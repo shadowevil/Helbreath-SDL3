@@ -12,6 +12,12 @@ Ground-up C++20 remake of the 1999 Helbreath MMORPG.
 
 Build: `& "C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe" helbreath.slnx /p:Configuration=Debug /p:Platform=x64 /m /v:minimal /nologo` → outputs in `build/bin/x64/debug/`. The client supports `--frames N` for unattended runs.
 
+## git, backups, and changelog (user rules, binding)
+
+- **Git: read-only commands only** (`status`, `log`, `diff`, `show`, `blame`). NEVER stage, commit, push, pull, reset, checkout, or branch — the user owns all writes to git. Editing `.gitignore` is allowed.
+- **Backup before modifying**: before editing or deleting any existing file, save it into a change set via `projects/tools/scripts/backup.ps1 save -Label <task> -Files <paths...>` (track created files with `-NewFiles`). Sets live in `.backups/` (gitignored). Keep the set until the change builds and the user confirms it works, then `purge`. `restore -Set <name>` rolls back.
+- **Maintain `changelog.md`** (repo root) for every completed change. Before writing, run `git status --porcelain`: uncommitted changes exist → **append** a new entry at the bottom; tree is clean → **clear the file and write fresh** (the changelog describes what is pending since the last commit). Entry format: first line is `## <title>` — one plain sentence summarizing the change, **no dates in the title**; then non-technical bullets (no jargon, paths, or API names); last line `Summary: <one or two sentences> (YYYY-MM-DD)`; entries separated by `---`. Never edit existing entries unless the user says otherwise.
+
 ## coding standards (summary — full version in docs/coding_standards.md)
 
 - **ASCII only in source files** — no unicode anywhere in code, comments, or string literals (no em dashes, curly quotes, emoji). User-facing text is data in `assets/lang.json`, never literals.

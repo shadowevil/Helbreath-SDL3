@@ -3,6 +3,10 @@
 *.vcxproj.user
 *.user
 
+# Claude's pre-change backup sets (projects/tools/scripts/backup.ps1) - local safety
+# net until changes are verified and committed; never version these
+.backups/
+
 # Build output — fully regenerable, never committed
 build/
 
