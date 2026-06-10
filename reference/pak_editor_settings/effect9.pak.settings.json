@@ -1,0 +1,809 @@
+{
+  "0": {
+    "ColorKeys": [
+      {
+        "ColorRgba": "0,0,0,255",
+        "X": 0,
+        "Y": 0
+      }
+    ],
+    "SelectedRectangles": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ],
+    "ApplyColorKeyRemoval": true,
+    "UseFuzzyMatch": true,
+    "UseClusterMatch": false,
+    "FuzzyThreshold": 3,
+    "ApplyBrightnessThreshold": true,
+    "BrightnessThreshold": 99
+  },
+  "1": {
+    "ColorKeys": [
+      {
+        "ColorRgba": "0,0,0,255",
+        "X": 0,
+        "Y": 0
+      }
+    ],
+    "SelectedRectangles": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ],
+    "ApplyColorKeyRemoval": true,
+    "UseFuzzyMatch": true,
+    "UseClusterMatch": false,
+    "FuzzyThreshold": 3,
+    "ApplyBrightnessThreshold": true,
+    "BrightnessThreshold": 99
+  },
+  "2": {
+    "ColorKeys": [
+      {
+        "ColorRgba": "0,0,0,255",
+        "X": 0,
+        "Y": 0
+      }
+    ],
+    "SelectedRectangles": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ],
+    "ApplyColorKeyRemoval": true,
+    "UseFuzzyMatch": true,
+    "UseClusterMatch": false,
+    "FuzzyThreshold": 3,
+    "ApplyBrightnessThreshold": true,
+    "BrightnessThreshold": 99
+  },
+  "3": {
+    "ColorKeys": [
+      {
+        "ColorRgba": "0,0,0,255",
+        "X": 0,
+        "Y": 0
+      }
+    ],
+    "SelectedRectangles": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ],
+    "ApplyColorKeyRemoval": true,
+    "UseFuzzyMatch": true,
+    "UseClusterMatch": false,
+    "FuzzyThreshold": 3,
+    "ApplyBrightnessThreshold": true,
+    "BrightnessThreshold": 99
+  },
+  "4": {
+    "ColorKeys": [
+      {
+        "ColorRgba": "0,0,0,255",
+        "X": 0,
+        "Y": 0
+      }
+    ],
+    "SelectedRectangles": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ],
+    "ApplyColorKeyRemoval": true,
+    "UseFuzzyMatch": true,
+    "UseClusterMatch": false,
+    "FuzzyThreshold": 3,
+    "ApplyBrightnessThreshold": true,
+    "BrightnessThreshold": 99
+  },
+  "5": {
+    "ColorKeys": [
+      {
+        "ColorRgba": "0,0,0,255",
+        "X": 0,
+        "Y": 0
+      }
+    ],
+    "SelectedRectangles": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ],
+    "ApplyColorKeyRemoval": true,
+    "UseFuzzyMatch": true,
+    "UseClusterMatch": false,
+    "FuzzyThreshold": 3,
+    "ApplyBrightnessThreshold": true,
+    "BrightnessThreshold": 99
+  },
+  "6": {
+    "ColorKeys": [
+      {
+        "ColorRgba": "0,0,0,255",
+        "X": 0,
+        "Y": 0
+      },
+      {
+        "ColorRgba": "16,0,8,255",
+        "X": 528,
+        "Y": 7
+      },
+      {
+        "ColorRgba": "16,8,8,255",
+        "X": 528,
+        "Y": 10
+      },
+      {
+        "ColorRgba": "8,0,0,255",
+        "X": 527,
+        "Y": 14
+      },
+      {
+        "ColorRgba": "24,16,16,255",
+        "X": 511,
+        "Y": 7
+      },
+      {
+        "ColorRgba": "24,8,24,255",
+        "X": 475,
+        "Y": 11
+      },
+      {
+        "ColorRgba": "24,8,8,255",
+        "X": 475,
+        "Y": 19
+      }
+    ],
+    "SelectedRectangles": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ],
+    "ApplyColorKeyRemoval": true,
+    "UseFuzzyMatch": true,
+    "UseClusterMatch": false,
+    "FuzzyThreshold": 3,
+    "ApplyBrightnessThreshold": true,
+    "BrightnessThreshold": 255
+  },
+  "7": {
+    "ColorKeys": [
+      {
+        "ColorRgba": "0,0,0,255",
+        "X": 0,
+        "Y": 0
+      }
+    ],
+    "SelectedRectangles": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ],
+    "ApplyColorKeyRemoval": true,
+    "UseFuzzyMatch": true,
+    "UseClusterMatch": false,
+    "FuzzyThreshold": 3,
+    "ApplyBrightnessThreshold": true,
+    "BrightnessThreshold": 128
+  },
+  "8": {
+    "ColorKeys": [
+      {
+        "ColorRgba": "0,0,0,255",
+        "X": 0,
+        "Y": 0
+      }
+    ],
+    "SelectedRectangles": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ],
+    "ApplyColorKeyRemoval": true,
+    "UseFuzzyMatch": true,
+    "UseClusterMatch": false,
+    "FuzzyThreshold": 3,
+    "ApplyBrightnessThreshold": true,
+    "BrightnessThreshold": 128
+  },
+  "9": {
+    "ColorKeys": [
+      {
+        "ColorRgba": "0,0,0,255",
+        "X": 0,
+        "Y": 0
+      }
+    ],
+    "SelectedRectangles": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ],
+    "ApplyColorKeyRemoval": true,
+    "UseFuzzyMatch": true,
+    "UseClusterMatch": false,
+    "FuzzyThreshold": 3,
+    "ApplyBrightnessThreshold": true,
+    "BrightnessThreshold": 255
+  },
+  "10": {
+    "ColorKeys": [
+      {
+        "ColorRgba": "0,0,0,255",
+        "X": 0,
+        "Y": 0
+      }
+    ],
+    "SelectedRectangles": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ],
+    "ApplyColorKeyRemoval": true,
+    "UseFuzzyMatch": true,
+    "UseClusterMatch": false,
+    "FuzzyThreshold": 3,
+    "ApplyBrightnessThreshold": true,
+    "BrightnessThreshold": 128
+  },
+  "11": {
+    "ColorKeys": [
+      {
+        "ColorRgba": "0,0,0,255",
+        "X": 0,
+        "Y": 0
+      }
+    ],
+    "SelectedRectangles": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ],
+    "ApplyColorKeyRemoval": true,
+    "UseFuzzyMatch": true,
+    "UseClusterMatch": false,
+    "FuzzyThreshold": 3,
+    "ApplyBrightnessThreshold": true,
+    "BrightnessThreshold": 128
+  },
+  "12": {
+    "ColorKeys": [
+      {
+        "ColorRgba": "0,0,0,255",
+        "X": 0,
+        "Y": 0
+      }
+    ],
+    "SelectedRectangles": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ],
+    "ApplyColorKeyRemoval": true,
+    "UseFuzzyMatch": true,
+    "UseClusterMatch": false,
+    "FuzzyThreshold": 3,
+    "ApplyBrightnessThreshold": true,
+    "BrightnessThreshold": 128
+  },
+  "13": {
+    "ColorKeys": [
+      {
+        "ColorRgba": "0,0,0,255",
+        "X": 0,
+        "Y": 0
+      }
+    ],
+    "SelectedRectangles": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ],
+    "ApplyColorKeyRemoval": true,
+    "UseFuzzyMatch": true,
+    "UseClusterMatch": false,
+    "FuzzyThreshold": 3,
+    "ApplyBrightnessThreshold": true,
+    "BrightnessThreshold": 191
+  },
+  "14": {
+    "ColorKeys": [
+      {
+        "ColorRgba": "0,0,0,255",
+        "X": 0,
+        "Y": 0
+      }
+    ],
+    "SelectedRectangles": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ],
+    "ApplyColorKeyRemoval": true,
+    "UseFuzzyMatch": true,
+    "UseClusterMatch": false,
+    "FuzzyThreshold": 3,
+    "ApplyBrightnessThreshold": true,
+    "BrightnessThreshold": 168
+  },
+  "15": {
+    "ColorKeys": [
+      {
+        "ColorRgba": "0,0,0,255",
+        "X": 0,
+        "Y": 0
+      }
+    ],
+    "SelectedRectangles": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ],
+    "ApplyColorKeyRemoval": true,
+    "UseFuzzyMatch": true,
+    "UseClusterMatch": false,
+    "FuzzyThreshold": 3,
+    "ApplyBrightnessThreshold": true,
+    "BrightnessThreshold": 128
+  },
+  "16": {
+    "ColorKeys": [
+      {
+        "ColorRgba": "0,0,0,255",
+        "X": 0,
+        "Y": 0
+      }
+    ],
+    "SelectedRectangles": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ],
+    "ApplyColorKeyRemoval": true,
+    "UseFuzzyMatch": true,
+    "UseClusterMatch": false,
+    "FuzzyThreshold": 3,
+    "ApplyBrightnessThreshold": true,
+    "BrightnessThreshold": 171
+  },
+  "17": {
+    "ColorKeys": [
+      {
+        "ColorRgba": "0,0,0,255",
+        "X": 0,
+        "Y": 0
+      }
+    ],
+    "SelectedRectangles": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ],
+    "ApplyColorKeyRemoval": true,
+    "UseFuzzyMatch": true,
+    "UseClusterMatch": false,
+    "FuzzyThreshold": 3,
+    "ApplyBrightnessThreshold": true,
+    "BrightnessThreshold": 128
+  },
+  "18": {
+    "ColorKeys": [
+      {
+        "ColorRgba": "0,0,0,255",
+        "X": 0,
+        "Y": 0
+      }
+    ],
+    "SelectedRectangles": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ],
+    "ApplyColorKeyRemoval": true,
+    "UseFuzzyMatch": true,
+    "UseClusterMatch": false,
+    "FuzzyThreshold": 3,
+    "ApplyBrightnessThreshold": true,
+    "BrightnessThreshold": 128
+  },
+  "19": {
+    "ColorKeys": [
+      {
+        "ColorRgba": "0,0,0,255",
+        "X": 0,
+        "Y": 0
+      }
+    ],
+    "SelectedRectangles": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ],
+    "ApplyColorKeyRemoval": true,
+    "UseFuzzyMatch": true,
+    "UseClusterMatch": false,
+    "FuzzyThreshold": 3,
+    "ApplyBrightnessThreshold": true,
+    "BrightnessThreshold": 128
+  },
+  "20": {
+    "ColorKeys": [
+      {
+        "ColorRgba": "0,0,0,255",
+        "X": 0,
+        "Y": 0
+      }
+    ],
+    "SelectedRectangles": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ],
+    "ApplyColorKeyRemoval": true,
+    "UseFuzzyMatch": true,
+    "UseClusterMatch": false,
+    "FuzzyThreshold": 3,
+    "ApplyBrightnessThreshold": false,
+    "BrightnessThreshold": 128
+  },
+  "21": {
+    "ColorKeys": [
+      {
+        "ColorRgba": "0,0,0,255",
+        "X": 0,
+        "Y": 0
+      }
+    ],
+    "SelectedRectangles": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ],
+    "ApplyColorKeyRemoval": true,
+    "UseFuzzyMatch": true,
+    "UseClusterMatch": false,
+    "FuzzyThreshold": 3,
+    "ApplyBrightnessThreshold": false,
+    "BrightnessThreshold": 128
+  }
+}

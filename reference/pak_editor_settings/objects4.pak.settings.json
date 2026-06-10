@@ -1,0 +1,67 @@
+{
+  "0": {
+    "ColorKeys": [
+      {
+        "ColorRgba": "0,12,255,255",
+        "X": 0,
+        "Y": 0
+      },
+      {
+        "ColorRgba": "255,0,0,255",
+        "X": 186,
+        "Y": 160
+      }
+    ],
+    "SelectedRectangles": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ],
+    "ApplyColorKeyRemoval": true,
+    "UseFuzzyMatch": true,
+    "UseClusterMatch": false,
+    "FuzzyThreshold": 3,
+    "ApplyBrightnessThreshold": false,
+    "BrightnessThreshold": 128
+  },
+  "1": {
+    "ColorKeys": [
+      {
+        "ColorRgba": "255,0,0,255",
+        "X": 0,
+        "Y": 0
+      }
+    ],
+    "SelectedRectangles": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ],
+    "ApplyColorKeyRemoval": true,
+    "UseFuzzyMatch": true,
+    "UseClusterMatch": false,
+    "FuzzyThreshold": 3,
+    "ApplyBrightnessThreshold": false,
+    "BrightnessThreshold": 128
+  }
+}

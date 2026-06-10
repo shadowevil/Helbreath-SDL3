@@ -1,0 +1,32 @@
+# helbreath remake
+
+Ground-up C++20 remake of the 1999 Helbreath MMORPG.
+
+- `docs/decisions.md` — the decisions ledger (architecture, asset pipeline, fidelity strategy). Update it when decisions land.
+- `docs/coding_standards.md` — full coding standards; summary below.
+- `docs/analysis/` — documentation of the original game source.
+- `projects/` — all our MSBuild projects (shared, client, server, loginserver, tools) + `props/common.props`.
+- `original/` — byte-frozen 1999 reference. Read-only, never modified, never restyled.
+- `reference/` — prior-work material (png_sprites.7z, sprites_final, item metadata, ConvertPAK2 settings). Read-only; design reference and verification ground truth, never consumed directly.
+- Root stays clean: tool output goes under `build/` only; durable generated assets under `assets/` only; nothing new at root.
+
+Build: `& "C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe" helbreath.slnx /p:Configuration=Debug /p:Platform=x64 /m /v:minimal /nologo` → outputs in `build/bin/x64/debug/`. The client supports `--frames N` for unattended runs.
+
+## coding standards (summary — full version in docs/coding_standards.md)
+
+- **ASCII only in source files** — no unicode anywhere in code, comments, or string literals (no em dashes, curly quotes, emoji). User-facing text is data in `assets/lang.json`, never literals.
+- **snake_case for every identifier** — types, functions, variables, constants, enum values. No PascalCase, no Hungarian, no `k` prefixes. Exceptions: template params (`T`), macros (`SCREAMING_CASE`).
+- **Tabs** for indentation. **Allman braces**. One-liner `if (x) return y;` allowed when condition+body fit one line.
+- Members: `m_` + snake_case. Plain data structs: bare snake_case fields, no `m_`. Names self-documenting — `mouse_x` not `ms_x`, `direction` not `dir`.
+- Constants: `constexpr` snake_case in appropriate scope. Never `#define`. **No magic numbers** — every literal gets a name.
+- Namespaces: `hb::shared::` / `hb::client::` / `hb::server::` / `hb::tools::`. Files: lowercase snake_case (repo-wide lowercase rule). `#pragma once`. No `using namespace` in headers.
+- Include order (blank-line separated): own header → project → shared → third-party (`<SDL3/SDL.h>`) → std → platform.
+- Ownership: `std::unique_ptr` + `std::make_unique` only. Never `new`/`delete`/`shared_ptr`. Non-owning: reference when always valid, raw pointer when nullable. `nullptr` only.
+- Errors: exceptions for fatal/corrupt-state, `bool` returns for recoverable. No `goto`, no integer error codes. No exceptions in per-frame hot paths.
+- Comments: `//` only; explain *why*, not *what*. `switch` always has `default`. Early returns over nesting. `override` without redundant `virtual`.
+- **Wire-protocol exception**: packed network structs keep Hungarian field names (`iBodyType`) to mirror the 1999 byte layout — only there.
+- JSON keys in authored data files: snake_case. All user-facing strings live in `assets/lang.json` (string IDs → per-locale values, `enUS` default), never hardcoded.
+- **All output through `hb::log`** (`shared/util/log.h`, the first shared client/server component): `log::debug|info|warning|error("x {}", y)` format-style. Console = short timestamp + colored level; `<app>.log` = full date+time. Crashes always land in `runtime_error.log`: `log::initialize("<app>")` is the first line of every `main()`, entry catch calls `log::report_crash`. Raw `std::cout`/`printf` highly unadvisable (CLI primary data output is the sole sanctioned exception).
+- Logic used by both client and server goes in `shared/`. Asset paths resolve from a runtime variable (default: executable-relative). Minimize Windows-proprietary APIs.
+
+(This file and `README.md`-style tooling names are the only casing exceptions to the lowercase rule.)

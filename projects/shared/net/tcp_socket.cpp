@@ -1,0 +1,310 @@
+#include "shared/net/tcp_socket.h"
+
+#include "shared/util/log.h"
+
+#include <utility>
+
+#include <winsock2.h>
+#include <ws2tcpip.h>
+
+// Link dependency ws2_32.lib is declared by consuming application vcxprojs, never via
+// #pragma comment (MSVC-only; link deps belong in build files - coding standards).
+
+namespace hb::shared::net
+{
+namespace
+{
+
+constexpr int listen_backlog = 16;
+
+SOCKET to_native(std::uintptr_t handle)
+{
+	return static_cast<SOCKET>(handle);
+}
+
+bool set_non_blocking(SOCKET native)
+{
+	u_long non_blocking = 1;
+	return ioctlsocket(native, FIONBIO, &non_blocking) == 0;
+}
+
+bool set_no_delay(SOCKET native)
+{
+	const int enabled = 1;
+	return setsockopt(native, IPPROTO_TCP, TCP_NODELAY,
+	                  reinterpret_cast<const char*>(&enabled), sizeof(enabled)) == 0;
+}
+
+// Applies the post-connect socket configuration shared by client and server sides.
+bool configure_connected_socket(SOCKET native)
+{
+	if (!set_non_blocking(native))
+	{
+		log::error("failed to set socket non-blocking (winsock error {})", WSAGetLastError());
+		return false;
+	}
+	if (!set_no_delay(native))
+	{
+		// Latency optimization only - log and continue.
+		log::warning("failed to set TCP_NODELAY (winsock error {})", WSAGetLastError());
+	}
+	return true;
+}
+
+} // namespace
+
+tcp_socket::tcp_socket(tcp_socket&& other) noexcept
+	: m_handle(std::exchange(other.m_handle, invalid_socket_handle))
+{
+}
+
+tcp_socket& tcp_socket::operator=(tcp_socket&& other) noexcept
+{
+	if (this != &other)
+	{
+		close();
+		m_handle = std::exchange(other.m_handle, invalid_socket_handle);
+	}
+	return *this;
+}
+
+tcp_socket::~tcp_socket()
+{
+	close();
+}
+
+bool tcp_socket::startup()
+{
+	WSADATA data{};
+	const int status = WSAStartup(MAKEWORD(2, 2), &data);
+	if (status != 0)
+	{
+		log::error("WSAStartup failed (winsock error {})", status);
+		return false;
+	}
+	return true;
+}
+
+void tcp_socket::shutdown()
+{
+	WSACleanup();
+}
+
+bool tcp_socket::connect(const std::string& host, std::uint16_t port)
+{
+	close();
+
+	addrinfo hints{};
+	hints.ai_family = AF_UNSPEC;
+	hints.ai_socktype = SOCK_STREAM;
+	hints.ai_protocol = IPPROTO_TCP;
+
+	addrinfo* results = nullptr;
+	const std::string port_text = std::to_string(port);
+	const int resolve_status = getaddrinfo(host.c_str(), port_text.c_str(), &hints, &results);
+	if (resolve_status != 0)
+	{
+		log::error("failed to resolve {}:{} (error {})", host, port, resolve_status);
+		return false;
+	}
+
+	SOCKET native = INVALID_SOCKET;
+	for (const addrinfo* candidate = results; candidate != nullptr; candidate = candidate->ai_next)
+	{
+		native = ::socket(candidate->ai_family, candidate->ai_socktype, candidate->ai_protocol);
+		if (native == INVALID_SOCKET)
+		{
+			continue;
+		}
+		if (::connect(native, candidate->ai_addr, static_cast<int>(candidate->ai_addrlen)) == 0)
+		{
+			break;
+		}
+		closesocket(native);
+		native = INVALID_SOCKET;
+	}
+	freeaddrinfo(results);
+
+	if (native == INVALID_SOCKET)
+	{
+		log::error("could not connect to {}:{}", host, port);
+		return false;
+	}
+	if (!configure_connected_socket(native))
+	{
+		closesocket(native);
+		return false;
+	}
+
+	m_handle = static_cast<std::uintptr_t>(native);
+	log::info("connected to {}:{}", host, port);
+	return true;
+}
+
+io_result tcp_socket::send_bytes(std::span<const std::uint8_t> data)
+{
+	if (!is_open())
+	{
+		return {socket_result::closed, 0};
+	}
+
+	const int sent = ::send(to_native(m_handle), reinterpret_cast<const char*>(data.data()),
+	                        static_cast<int>(data.size()), 0);
+	if (sent >= 0)
+	{
+		return {socket_result::ok, static_cast<std::size_t>(sent)};
+	}
+
+	const int last_error = WSAGetLastError();
+	if (last_error == WSAEWOULDBLOCK)
+	{
+		return {socket_result::would_block, 0};
+	}
+	if (last_error == WSAECONNRESET || last_error == WSAECONNABORTED)
+	{
+		return {socket_result::closed, 0};
+	}
+	log::error("send failed (winsock error {})", last_error);
+	return {socket_result::error, 0};
+}
+
+io_result tcp_socket::receive_bytes(std::span<std::uint8_t> out_buffer)
+{
+	if (!is_open())
+	{
+		return {socket_result::closed, 0};
+	}
+
+	const int received = ::recv(to_native(m_handle), reinterpret_cast<char*>(out_buffer.data()),
+	                            static_cast<int>(out_buffer.size()), 0);
+	if (received > 0)
+	{
+		return {socket_result::ok, static_cast<std::size_t>(received)};
+	}
+	if (received == 0)
+	{
+		// Orderly remote shutdown.
+		return {socket_result::closed, 0};
+	}
+
+	const int last_error = WSAGetLastError();
+	if (last_error == WSAEWOULDBLOCK)
+	{
+		return {socket_result::would_block, 0};
+	}
+	if (last_error == WSAECONNRESET || last_error == WSAECONNABORTED)
+	{
+		return {socket_result::closed, 0};
+	}
+	log::error("recv failed (winsock error {})", last_error);
+	return {socket_result::error, 0};
+}
+
+void tcp_socket::close()
+{
+	if (is_open())
+	{
+		closesocket(to_native(m_handle));
+		m_handle = invalid_socket_handle;
+	}
+}
+
+tcp_listener::tcp_listener(tcp_listener&& other) noexcept
+	: m_handle(std::exchange(other.m_handle, invalid_socket_handle))
+{
+}
+
+tcp_listener& tcp_listener::operator=(tcp_listener&& other) noexcept
+{
+	if (this != &other)
+	{
+		close();
+		m_handle = std::exchange(other.m_handle, invalid_socket_handle);
+	}
+	return *this;
+}
+
+tcp_listener::~tcp_listener()
+{
+	close();
+}
+
+bool tcp_listener::listen(std::uint16_t port)
+{
+	close();
+
+	const SOCKET native = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+	if (native == INVALID_SOCKET)
+	{
+		log::error("listener socket creation failed (winsock error {})", WSAGetLastError());
+		return false;
+	}
+
+	sockaddr_in address{};
+	address.sin_family = AF_INET;
+	address.sin_addr.s_addr = INADDR_ANY;
+	address.sin_port = htons(port);
+	if (::bind(native, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0)
+	{
+		log::error("bind to port {} failed (winsock error {})", port, WSAGetLastError());
+		closesocket(native);
+		return false;
+	}
+	if (::listen(native, listen_backlog) != 0)
+	{
+		log::error("listen on port {} failed (winsock error {})", port, WSAGetLastError());
+		closesocket(native);
+		return false;
+	}
+	if (!set_non_blocking(native))
+	{
+		log::error("failed to set listener non-blocking (winsock error {})", WSAGetLastError());
+		closesocket(native);
+		return false;
+	}
+
+	m_handle = static_cast<std::uintptr_t>(native);
+	log::info("listening on port {}", port);
+	return true;
+}
+
+socket_result tcp_listener::accept(tcp_socket& out_client)
+{
+	if (!is_open())
+	{
+		return socket_result::closed;
+	}
+
+	const SOCKET native = ::accept(to_native(m_handle), nullptr, nullptr);
+	if (native == INVALID_SOCKET)
+	{
+		const int last_error = WSAGetLastError();
+		if (last_error == WSAEWOULDBLOCK)
+		{
+			return socket_result::would_block;
+		}
+		log::error("accept failed (winsock error {})", last_error);
+		return socket_result::error;
+	}
+
+	if (!configure_connected_socket(native))
+	{
+		closesocket(native);
+		return socket_result::error;
+	}
+
+	out_client.close();
+	out_client.m_handle = static_cast<std::uintptr_t>(native);
+	return socket_result::ok;
+}
+
+void tcp_listener::close()
+{
+	if (is_open())
+	{
+		closesocket(to_native(m_handle));
+		m_handle = invalid_socket_handle;
+	}
+}
+
+} // namespace hb::shared::net

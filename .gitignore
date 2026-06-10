@@ -1,0 +1,18 @@
+# Visual Studio
+.vs/
+*.vcxproj.user
+*.user
+
+# Build output — fully regenerable, never committed
+build/
+
+# Runtime test-environment state (configs ARE tracked; logs/state are not)
+run/**/*.log
+run/**/logs/
+
+# Large reference binaries (tracking strategy — LFS vs untracked — not yet decided;
+# small reference files like item_sprite_metadata.json and pak_editor_settings/ ARE tracked)
+reference/png_sprites.7z
+reference/sprites_final/
+
+# NOTE: assets/ tracking strategy (Git LFS vs untracked) not yet decided.

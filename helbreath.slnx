@@ -1,0 +1,12 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+  </Configurations>
+  <Project Path="projects/shared/shared.vcxproj" Id="f47d4391-11d8-4a45-a270-10c1df3e503c" />
+  <Project Path="projects/client/client.vcxproj" Id="6c1e103b-d8e2-4044-b94c-bb6ea1d04c5e" />
+  <Project Path="projects/server/server.vcxproj" Id="134bdb13-cdc4-4f70-bc1b-ee7458dc7126" />
+  <Project Path="projects/loginserver/loginserver.vcxproj" Id="1bbae180-404d-48e0-bd37-330e82d7c2e2" />
+  <Folder Name="/tools/">
+    <Project Path="projects/tools/paktool/paktool.vcxproj" Id="69fe8eed-0bba-415f-8d4d-c41fc64e37b8" />
+  </Folder>
+</Solution>
