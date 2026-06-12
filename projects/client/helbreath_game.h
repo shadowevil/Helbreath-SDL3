@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include "entity_renderer.h"
 #include "font.h"
 #include "game.h"
 #include "screen.h"
@@ -38,11 +39,12 @@ private:
 	std::unique_ptr<font> m_font_medieval;
 	sprite_collection m_ui_screens;
 	sprite_collection m_ui_widgets;
+	// shared character compositor: its body/hair/underwear paks load once per
+	// process and survive screen transitions (exposed via screen_context)
+	std::optional<entity_renderer> m_entities;
 	screen_manager m_screen_manager;
 	client_session m_session;
 	std::optional<screen_context> m_screen_context;
-	int m_mouse_x = 320;
-	int m_mouse_y = 240;
 	bool m_quit_requested = false;
 };
 

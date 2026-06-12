@@ -41,15 +41,7 @@ public:
 	                            std::size_t first_slot = 0);
 
 	void set(std::size_t index, std::unique_ptr<sprite> loaded);
-	void remove(std::size_t index);
 	void clear();
-
-	[[nodiscard]] bool contains(std::size_t index) const;
-
-	[[nodiscard]] std::size_t size() const
-	{
-		return m_slots.size();
-	}
 
 private:
 	std::string m_name;

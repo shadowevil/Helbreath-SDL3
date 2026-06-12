@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <format>
+#include <string>
 
 namespace hb::client
 {
@@ -48,9 +49,9 @@ void loading_screen::render(renderer& target)
 	const int sweep = std::min(static_cast<int>(m_elapsed * sweep_pixels_per_second), bar_full_width);
 	m_context.ui_widgets[ui_widgets::loading_bar].draw_partial_width(target, 0, bar_x, bar_y, sweep);
 
-	m_context.font_regular.draw_text(target,
-	                                 std::format("client {}", hb::shared::build_description()),
-	                                 8, 460, color{140, 150, 165, 255});
+	// process-constant; formatted once instead of every frame
+	static const std::string version_line = std::format("client {}", hb::shared::build_description());
+	m_context.font_regular.draw_text(target, version_line, 8, 460, color{140, 150, 165, 255});
 }
 
 } // namespace hb::client

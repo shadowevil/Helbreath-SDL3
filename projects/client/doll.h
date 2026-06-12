@@ -18,14 +18,12 @@ public:
 	doll(hb::shared::game::entity& subject, int x, int y) : m_subject(&subject), m_x(x), m_y(y) {}
 
 	hb::shared::game::entity& subject() { return *m_subject; }
-	void set_subject(hb::shared::game::entity& subject) { m_subject = &subject; }
-	void set_position(int x, int y) { m_x = x; m_y = y; }
 
 	void update(double step_seconds) { m_subject->advance(step_seconds); }
 
-	void render(renderer& target, entity_renderer& sprites)
+	void render(entity_renderer& sprites)
 	{
-		sprites.draw(target, *m_subject, m_x, m_y);
+		sprites.draw(*m_subject, m_x, m_y);
 	}
 
 private:

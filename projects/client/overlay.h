@@ -8,6 +8,7 @@
 #include <functional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace hb::client
 {
@@ -30,16 +31,6 @@ public:
 	                  std::function<void()> on_dismiss = {});
 	void hide();
 
-	[[nodiscard]] bool is_active() const
-	{
-		return m_state != state::hidden;
-	}
-
-	[[nodiscard]] bool is_busy() const
-	{
-		return m_state == state::busy;
-	}
-
 	// returns true when the overlay consumed the event (always, while active)
 	bool handle_event(const event& incoming);
 	void update(double step_seconds);
@@ -53,12 +44,17 @@ private:
 		message,
 	};
 
+	[[nodiscard]] int panel_width() const;
+	[[nodiscard]] int panel_height() const;
+	void show(state new_state, std::string_view title, std::string_view text,
+	          std::function<void()> on_dismiss);
+
 	font& m_body_font;
 	font& m_title_font;
 	sprite& m_panel_art;
 	state m_state = state::hidden;
 	std::string m_title;
-	std::string m_text;
+	std::vector<std::string> m_lines; // the body, wrapped once when shown
 	std::function<void()> m_on_dismiss;
 	double m_elapsed = 0.0;
 };

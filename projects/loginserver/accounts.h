@@ -42,6 +42,11 @@ private:
 	                                              const std::string& password);
 	[[nodiscard]] std::vector<hb::shared::net::character_summary>
 	characters_of(std::int64_t account_id);
+	// validation through insert for an already-authenticated account; the caller
+	// attaches the refreshed character list once, whatever the verdict
+	[[nodiscard]] hb::shared::net::character_create_result
+	create_character_verdict(std::int64_t account_id,
+	                         const hb::shared::net::character_create_request& request);
 
 	hb::shared::db::database& m_player_db;
 	std::string m_pepper;

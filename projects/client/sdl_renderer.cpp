@@ -3,7 +3,9 @@
 #include "shared/util/log.h"
 
 #include <SDL3/SDL.h>
+#ifdef DEF_CLAUDE_TESTING
 #include <stb/stb_image_write.h>
+#endif
 
 #include <format>
 #include <stdexcept>
@@ -17,8 +19,8 @@ namespace
 class sdl_texture final : public texture
 {
 public:
-	sdl_texture(SDL_Texture* native, int width, int height)
-		: m_native(native), m_width(width), m_height(height)
+	explicit sdl_texture(SDL_Texture* native)
+		: m_native(native)
 	{
 	}
 
@@ -30,16 +32,6 @@ public:
 	sdl_texture(const sdl_texture&) = delete;
 	sdl_texture& operator=(const sdl_texture&) = delete;
 
-	[[nodiscard]] int get_width() const override
-	{
-		return m_width;
-	}
-
-	[[nodiscard]] int get_height() const override
-	{
-		return m_height;
-	}
-
 	[[nodiscard]] SDL_Texture* get_native() const
 	{
 		return m_native;
@@ -47,8 +39,6 @@ public:
 
 private:
 	SDL_Texture* m_native = nullptr;
-	int m_width = 0;
-	int m_height = 0;
 };
 
 const sdl_texture& to_sdl(const texture& source_texture)
@@ -103,7 +93,7 @@ std::unique_ptr<texture> sdl_renderer::create_texture(const std::uint8_t* rgba_p
 	}
 	SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND);
 	SDL_SetTextureScaleMode(native, SDL_SCALEMODE_NEAREST);
-	return std::make_unique<sdl_texture>(native, width, height);
+	return std::make_unique<sdl_texture>(native);
 }
 
 void sdl_renderer::draw(const texture& source_texture, const rect& source, int dest_x, int dest_y)
@@ -160,6 +150,7 @@ void sdl_renderer::pop_clip()
 	}
 }
 
+#ifdef DEF_CLAUDE_TESTING
 bool sdl_renderer::save_screenshot(const std::filesystem::path& output_path)
 {
 	SDL_Surface* frame = SDL_RenderReadPixels(m_renderer, nullptr);
@@ -187,6 +178,7 @@ bool sdl_renderer::save_screenshot(const std::filesystem::path& output_path)
 	log::info("screenshot saved: {}", path_text);
 	return true;
 }
+#endif // DEF_CLAUDE_TESTING
 
 std::string_view sdl_renderer::get_backend_name() const
 {

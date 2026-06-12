@@ -66,6 +66,7 @@
     <ClCompile Include="overlay.cpp" />
     <ClCompile Include="screen_manager.cpp" />
     <ClCompile Include="sdl_renderer.cpp" />
+    <ClCompile Include="server_request.cpp" />
     <ClCompile Include="splash_screen.cpp" />
     <ClCompile Include="sprite.cpp" />
     <ClCompile Include="sprite_collection.cpp" />
@@ -85,7 +86,7 @@
     <ClInclude Include="character_test_screen.h" />
     <ClInclude Include="appearance_colors.h" />
     <ClInclude Include="asset_ids.h" />
-    <ClInclude Include="body_actions.h" />
+    <ClInclude Include="autotest.h" />
     <ClInclude Include="clipboard.h" />
     <ClInclude Include="events.h" />
     <ClInclude Include="exit_screen.h" />
@@ -107,6 +108,7 @@
     <ClInclude Include="screen.h" />
     <ClInclude Include="screen_manager.h" />
     <ClInclude Include="sdl_renderer.h" />
+    <ClInclude Include="server_request.h" />
     <ClInclude Include="splash_screen.h" />
     <ClInclude Include="sprite.h" />
     <ClInclude Include="sprite_collection.h" />

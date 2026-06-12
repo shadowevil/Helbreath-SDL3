@@ -17,13 +17,6 @@ struct client_session
 	std::string account;
 	std::string password;
 	std::vector<hb::shared::net::character_summary> characters;
-
-	void reset()
-	{
-		account.clear();
-		password.clear();
-		characters.clear();
-	}
 };
 
 } // namespace hb::client

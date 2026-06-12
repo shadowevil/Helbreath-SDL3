@@ -66,42 +66,46 @@ application_config parse_arguments(int argc, char** argv)
 	for (int i = 1; i < argc; ++i)
 	{
 		const std::string_view argument{argv[i]};
-		if (argument == "--asset-root")
+		// the flag's value is the next argument; a missing one warns and skips the flag
+		const auto next_value = [&]() -> const char*
 		{
 			if (i + 1 >= argc)
 			{
-				log::warning("--asset-root requires a value");
-				continue;
+				log::warning("{} requires a value", argument);
+				return nullptr;
 			}
-			config.asset_root = argv[++i];
+			return argv[++i];
+		};
+		if (argument == "--asset-root")
+		{
+			if (const char* value = next_value())
+			{
+				config.asset_root = value;
+			}
 		}
 #ifdef DEF_CLAUDE_TESTING
 		else if (argument == "--screenshot")
 		{
-			if (i + 1 >= argc)
+			if (const char* value = next_value())
 			{
-				log::warning("--screenshot requires a value");
-				continue;
+				config.screenshot_path = value;
 			}
-			config.screenshot_path = argv[++i];
 		}
 		else if (argument == "--start-screen")
 		{
-			if (i + 1 >= argc)
+			if (const char* value = next_value())
 			{
-				log::warning("--start-screen requires a value");
-				continue;
+				config.start_screen = value;
 			}
-			config.start_screen = argv[++i];
 		}
 		else if (argument == "--frames")
 		{
-			if (i + 1 >= argc)
+			const char* raw = next_value();
+			if (raw == nullptr)
 			{
-				log::warning("--frames requires a value");
 				continue;
 			}
-			const std::string_view value{argv[++i]};
+			const std::string_view value{raw};
 			std::int64_t parsed = 0;
 			const auto [parse_end, parse_error] = std::from_chars(value.data(), value.data() + value.size(), parsed);
 			if (parse_error == std::errc{} && parse_end == value.data() + value.size() && parsed >= 0)

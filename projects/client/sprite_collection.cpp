@@ -89,23 +89,10 @@ void sprite_collection::set(std::size_t index, std::unique_ptr<sprite> loaded)
 	m_reported.erase(index);
 }
 
-void sprite_collection::remove(std::size_t index)
-{
-	if (index < m_slots.size())
-	{
-		m_slots[index].reset();
-	}
-}
-
 void sprite_collection::clear()
 {
 	m_slots.clear();
 	m_reported.clear();
-}
-
-bool sprite_collection::contains(std::size_t index) const
-{
-	return index < m_slots.size() && m_slots[index] != nullptr;
 }
 
 } // namespace hb::client

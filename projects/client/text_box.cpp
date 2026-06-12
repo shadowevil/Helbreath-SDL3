@@ -1,6 +1,7 @@
 ﻿#include "text_box.h"
 
 #include "clipboard.h"
+#include "panel.h"
 
 #include <algorithm>
 #include <utility>
@@ -313,11 +314,7 @@ void text_box::update(double step_seconds)
 void text_box::render(renderer& target)
 {
 	target.fill_rect(m_bounds, field_color);
-	const color& border = m_active ? border_active : border_inactive;
-	target.fill_rect(rect{m_bounds.x, m_bounds.y, m_bounds.width, 1}, border);
-	target.fill_rect(rect{m_bounds.x, m_bounds.y + m_bounds.height - 1, m_bounds.width, 1}, border);
-	target.fill_rect(rect{m_bounds.x, m_bounds.y, 1, m_bounds.height}, border);
-	target.fill_rect(rect{m_bounds.x + m_bounds.width - 1, m_bounds.y, 1, m_bounds.height}, border);
+	draw_outline(target, m_bounds, m_active ? border_active : border_inactive);
 
 	const rect inner{m_bounds.x + 1, m_bounds.y + 1, m_bounds.width - 2, m_bounds.height - 2};
 	target.push_clip(inner);

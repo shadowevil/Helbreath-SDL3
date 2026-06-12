@@ -39,7 +39,6 @@ private:
 	void apply_frozen_step();
 	void load_panel_doll(bool female);
 
-	entity_renderer m_entity_sprites;
 	std::vector<hb::shared::game::player> m_players; // one per action
 	std::vector<doll> m_dolls;                       // stationary presenters, one per cell
 

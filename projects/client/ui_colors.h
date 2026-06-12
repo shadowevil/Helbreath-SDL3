@@ -40,4 +40,15 @@ inline constexpr color gold_label{206, 174, 116, 255};
 // and experience on the slot plates (Game.cpp::UpdateScreen_OnSelectCharacter)
 inline constexpr color charselect_text{51, 0, 51, 255};
 
+// REMAKE: dark inks for form text on the original parchment/stone dialog art
+// (labels and values on character creation and the password form), echoing the
+// original's near-black RGB(5,5,5) label ink
+inline constexpr color parchment_ink{5, 5, 5, 255};
+inline constexpr color parchment_value_ink{25, 35, 25, 255};
+
+// REMAKE: live form feedback - green for satisfied/ready, red for mismatches
+// and destructive warnings
+inline constexpr color form_good{20, 90, 20, 255};
+inline constexpr color form_bad{120, 20, 20, 255};
+
 } // namespace hb::client::ui_colors

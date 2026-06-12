@@ -1,15 +1,13 @@
 #pragma once
 
 #include "doll.h"
-#include "entity_renderer.h"
 #include "overlay.h"
 #include "screen.h"
+#include "server_request.h"
 #include "text_box.h"
 
 #include "shared/game/player.h"
-#include "shared/net/connection.h"
 
-#include <optional>
 #include <string>
 #include <vector>
 
@@ -57,9 +55,9 @@ private:
 	void render_delete_confirm(renderer& target);
 	void render_password_change(renderer& target);
 
-	entity_renderer m_entities;
 	std::vector<hb::shared::game::player> m_characters; // one per filled slot
 	std::vector<doll> m_slot_dolls;
+	std::vector<std::string> m_slot_levels; // formatted once per roster change
 
 	panel_mode m_mode = panel_mode::none;
 	std::string m_delete_name; // the character the query is about
@@ -68,16 +66,12 @@ private:
 	text_box m_confirm_password;
 	text_box_group m_password_boxes;
 
-	std::optional<hb::shared::net::connection> m_connection;
-	double m_awaiting_elapsed = 0.0;
-	bool m_awaiting_response = false;
+	server_request m_request;
 	bool m_awaiting_delete = false; // which response type the pump expects
 
 	overlay m_overlay;
 	double m_turn_elapsed = 0.0;
 	int m_selected_slot = 0; // sticky like the original's focus
-	int m_mouse_x = 0;
-	int m_mouse_y = 0;
 	std::string m_autotest_spec;
 	bool m_autotest_fired = false;
 };

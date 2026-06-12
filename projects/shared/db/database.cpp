@@ -63,6 +63,22 @@ value read_column(sqlite3_stmt* statement, int column)
 	}
 }
 
+// Binds every field of a map in iteration order, advancing the shared 1-based
+// index across calls (update binds its SET fields, then its WHERE fields).
+bool bind_fields(sqlite3_stmt* statement, const fields& values, int& index,
+                 const std::string& database_name, const std::string& table)
+{
+	for (const auto& [name, bound] : values)
+	{
+		if (!bind_value(statement, index++, bound))
+		{
+			log::error("{}: bind failed for {}.{}", database_name, table, name);
+			return false;
+		}
+	}
+	return true;
+}
+
 // Builds "name1 = ?, name2 = ?" / "name1 = ? AND name2 = ?" fragments. Field names
 // come from code (never user input), values always go through bound parameters.
 std::string placeholder_list(const fields& values, const char* separator)
@@ -217,13 +233,9 @@ std::int64_t database::insert(const std::string& table, const fields& values)
 		return -1;
 	}
 	int index = 1;
-	for (const auto& [name, bound] : values)
+	if (!bind_fields(statement.get(), values, index, m_name, table))
 	{
-		if (!bind_value(statement.get(), index++, bound))
-		{
-			log::error("{}: bind failed for {}.{}", m_name, table, name);
-			return -1;
-		}
+		return -1;
 	}
 	if (sqlite3_step(statement.get()) != SQLITE_DONE)
 	{
@@ -247,19 +259,10 @@ std::int64_t database::update(const std::string& table, const fields& values, co
 		return -1;
 	}
 	int index = 1;
-	for (const auto& [name, bound] : values)
+	if (!bind_fields(statement.get(), values, index, m_name, table) ||
+	    !bind_fields(statement.get(), condition, index, m_name, table))
 	{
-		if (!bind_value(statement.get(), index++, bound))
-		{
-			return -1;
-		}
-	}
-	for (const auto& [name, bound] : condition)
-	{
-		if (!bind_value(statement.get(), index++, bound))
-		{
-			return -1;
-		}
+		return -1;
 	}
 	if (sqlite3_step(statement.get()) != SQLITE_DONE)
 	{
@@ -283,12 +286,9 @@ std::int64_t database::remove(const std::string& table, const where& condition)
 		return -1;
 	}
 	int index = 1;
-	for (const auto& [name, bound] : condition)
+	if (!bind_fields(statement.get(), condition, index, m_name, table))
 	{
-		if (!bind_value(statement.get(), index++, bound))
-		{
-			return -1;
-		}
+		return -1;
 	}
 	if (sqlite3_step(statement.get()) != SQLITE_DONE)
 	{
@@ -335,12 +335,9 @@ std::vector<row> database::select(const std::string& table, const std::vector<st
 		return results;
 	}
 	int index = 1;
-	for (const auto& [name, bound] : condition)
+	if (!bind_fields(statement.get(), condition, index, m_name, table))
 	{
-		if (!bind_value(statement.get(), index++, bound))
-		{
-			return results;
-		}
+		return results;
 	}
 
 	while (sqlite3_step(statement.get()) == SQLITE_ROW)
@@ -369,12 +366,9 @@ std::int64_t database::count(const std::string& table, const where& condition)
 		return -1;
 	}
 	int index = 1;
-	for (const auto& [name, bound] : condition)
+	if (!bind_fields(statement.get(), condition, index, m_name, table))
 	{
-		if (!bind_value(statement.get(), index++, bound))
-		{
-			return -1;
-		}
+		return -1;
 	}
 	if (sqlite3_step(statement.get()) != SQLITE_ROW)
 	{

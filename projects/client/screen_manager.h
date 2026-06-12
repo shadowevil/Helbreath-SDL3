@@ -44,11 +44,6 @@ public:
 	void update(double step_seconds);
 	void render(renderer& target);
 
-	[[nodiscard]] bool has_screen() const
-	{
-		return m_current != nullptr;
-	}
-
 	[[nodiscard]] bool is_transitioning() const
 	{
 		return m_phase != fade_phase::none || m_pending != nullptr;

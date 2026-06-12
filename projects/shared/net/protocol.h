@@ -38,6 +38,9 @@ inline constexpr std::size_t account_name_size = 10;
 inline constexpr std::size_t account_password_size = 10;
 inline constexpr std::size_t account_email_size = 50;
 inline constexpr std::size_t character_name_size = 10;
+// minimum lengths (validated server-side; the client pre-checks with the same values)
+inline constexpr std::size_t account_name_min_size = 3;
+inline constexpr std::size_t account_password_min_size = 4;
 inline constexpr std::size_t character_slot_count = 4;
 inline constexpr std::size_t character_stat_count = 6; // str, vit, dex, int, mag, chr
 inline constexpr int character_stat_minimum = 10;

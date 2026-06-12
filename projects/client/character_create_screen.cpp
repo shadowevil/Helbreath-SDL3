@@ -2,13 +2,14 @@
 
 #include "appearance_colors.h"
 #include "asset_ids.h"
+#include "autotest.h"
 #include "character_select_screen.h"
+#include "entity_renderer.h"
 #include "lang.h"
 #include "screen_manager.h"
 #include "ui_colors.h"
 
-#include "shared/net/ports.h"
-#include "shared/net/timing.h"
+#include "shared/net/protocol.h"
 #include "shared/util/claude_testing.h"
 #include "shared/util/log.h"
 
@@ -28,7 +29,7 @@ constexpr rect name_rect{193, 108, 105, 18}; // user-tuned to the baked field pl
 // every left-panel label shares one column, user-tuned
 constexpr int label_x = 80;
 constexpr int name_label_x = label_x;
-constexpr int name_max_length = 10;
+constexpr std::size_t name_max_length = hb::shared::net::character_name_size;
 constexpr int value_x = 204;
 constexpr int appearance_value_x = 190; // user-tuned: keeps "Female" clear of the studs
 constexpr int appearance_label_ys[5] = {156, 172, 188, 204, 220}; // user-tuned, 16px rows
@@ -58,15 +59,12 @@ constexpr int preview_x = 500, preview_y = 166; // user-tuned
 constexpr int panel_doll_center_x = 410; // user-tuned
 constexpr int panel_doll_center_y = 162;
 constexpr double preview_turn_seconds = 1.1;
-constexpr double request_timeout_seconds = hb::shared::net::request_timeout_seconds;
 
-// the login server lives on loopback during development; the client config file
-// arrives with the cache/login slice
-constexpr const char* login_server_host = "127.0.0.1";
-
-constexpr int stat_minimum = 10;
-constexpr int stat_maximum = 14;
-constexpr int stat_pool = 70;
+// the gameplay caps live with the wire format - the steppers physically cannot
+// build a character the server would size-reject
+constexpr int stat_minimum = hb::shared::net::character_stat_minimum;
+constexpr int stat_maximum = hb::shared::net::character_stat_maximum;
+constexpr int stat_pool = hb::shared::net::character_stat_pool;
 
 constexpr const char* appearance_lang_ids[5] = {"charcreate.gender", "charcreate.skin",
                                                 "charcreate.hair_style", "charcreate.hair_color",
@@ -76,9 +74,9 @@ constexpr const char* stat_lang_ids[6] = {"charcreate.strength", "charcreate.vit
                                           "charcreate.magic", "charcreate.charisma"};
 
 // dark ink on parchment, like the original's RGB(5,5,5) labels
-constexpr color ink{5, 5, 5, 255};
-constexpr color value_ink{25, 35, 25, 255};
-constexpr color status_ready_ink{20, 90, 20, 255};
+constexpr color ink = ui_colors::parchment_ink;
+constexpr color value_ink = ui_colors::parchment_value_ink;
+constexpr color status_ready_ink = ui_colors::form_good;
 
 // the form-state lines fill the space under the stats (centered in the column,
 // like the original's PutAlignedString 64..282); the hover-context area is the
@@ -94,10 +92,24 @@ constexpr int derived_label_x = 445;
 constexpr int derived_value_x = 550;
 constexpr int derived_ys[3] = {192, 208, 224};
 
+// the row whose y-band [top, top + height] contains y, or -1 - the lookup the
+// stepper clicks and the hover hints both run over the appearance and stat rows
+int band_at(int y, const int* tops, int count, int height)
+{
+	for (int row = 0; row < count; ++row)
+	{
+		if (y >= tops[row] && y <= tops[row] + height)
+		{
+			return row;
+		}
+	}
+	return -1;
+}
+
 } // namespace
 
 character_create_screen::character_create_screen(screen_context& context, std::string autotest_spec)
-	: screen(context), m_entities(context.target, context.asset_root),
+	: screen(context),
 	  m_preview_doll(m_preview, preview_x, preview_y), m_panel_doll("doll"),
 	  m_name(name_rect, context.font_regular, false, name_max_length),
 	  m_overlay(context.font_regular, context.font_medieval,
@@ -139,35 +151,12 @@ character_create_screen::character_create_screen(screen_context& context, std::s
 		}
 		m_name.set_value(name_part);
 	}
-	int* current = nullptr;
-	for (const char character : spec)
-	{
-		switch (character)
-		{
-		case 'g':
-			current = &m_gender;
-			break;
-		case 's':
-			current = &m_skin;
-			break;
-		case 'h':
-			current = &m_hair_style;
-			break;
-		case 'c':
-			current = &m_hair_color;
-			break;
-		case 'u':
-			current = &m_underwear_color;
-			break;
-		default:
-			if (current != nullptr && character >= '0' && character <= '9')
-			{
-				*current = *current * 10 + (character - '0');
-			}
-			continue;
-		}
-		*current = 0;
-	}
+	const autotest::letter_target targets[] = {{'g', &m_gender},
+	                                           {'s', &m_skin},
+	                                           {'h', &m_hair_style},
+	                                           {'c', &m_hair_color},
+	                                           {'u', &m_underwear_color}};
+	autotest::parse_letter_spec(spec, targets);
 	m_gender %= game::appearance_sex_count;
 	m_skin %= game::appearance_skin_count;
 	m_hair_style %= game::appearance_hair_style_count;
@@ -189,8 +178,8 @@ int character_create_screen::points_left() const
 
 const char* character_create_screen::hover_hint_id() const
 {
-	const int x = m_mouse_x;
-	const int y = m_mouse_y;
+	const int x = m_context.mouse_x;
+	const int y = m_context.mouse_y;
 
 	// bottom button row: presets, create, cancel
 	if (y >= button_y && y <= button_y + button_height)
@@ -219,12 +208,10 @@ const char* character_create_screen::hover_hint_id() const
 	{
 		constexpr const char* derived_ids[3] = {"charcreate.hint_health", "charcreate.hint_mana",
 		                                        "charcreate.hint_stamina"};
-		for (int row = 0; row < 3; ++row)
+		const int row = band_at(y, derived_ys, 3, 14);
+		if (row >= 0)
 		{
-			if (y >= derived_ys[row] && y <= derived_ys[row] + 14)
-			{
-				return derived_ids[row];
-			}
+			return derived_ids[row];
 		}
 	}
 
@@ -239,23 +226,19 @@ const char* character_create_screen::hover_hint_id() const
 		                                           "charcreate.hint_hair_style",
 		                                           "charcreate.hint_hair_color",
 		                                           "charcreate.hint_underwear"};
-		for (int row = 0; row < 5; ++row)
+		const int appearance_row = band_at(y, appearance_row_ys, 5, arrow_row_height);
+		if (appearance_row >= 0)
 		{
-			if (y >= appearance_row_ys[row] && y <= appearance_row_ys[row] + arrow_row_height)
-			{
-				return appearance_ids[row];
-			}
+			return appearance_ids[appearance_row];
 		}
 		constexpr const char* stat_ids[6] = {"charcreate.hint_strength", "charcreate.hint_vitality",
 		                                     "charcreate.hint_dexterity",
 		                                     "charcreate.hint_intelligence", "charcreate.hint_magic",
 		                                     "charcreate.hint_charisma"};
-		for (int row = 0; row < 6; ++row)
+		const int stat_row = band_at(y, stat_row_ys, 6, arrow_row_height);
+		if (stat_row >= 0)
 		{
-			if (y >= stat_row_ys[row] && y <= stat_row_ys[row] + arrow_row_height)
-			{
-				return stat_ids[row];
-			}
+			return stat_ids[stat_row];
 		}
 	}
 
@@ -293,12 +276,6 @@ void character_create_screen::load_panel_doll()
 
 void character_create_screen::handle_event(const event& incoming)
 {
-	if (incoming.type == event_type::mouse_move)
-	{
-		m_mouse_x = incoming.x;
-		m_mouse_y = incoming.y;
-	}
-
 	// the overlay is modal: while visible it consumes everything; on success its
 	// dismiss callback navigates back to character select
 	if (m_overlay.handle_event(incoming))
@@ -325,16 +302,13 @@ void character_create_screen::handle_event(const event& incoming)
 	const int y = incoming.y;
 
 	// appearance steppers: < at the left stud, > at the right
-	constexpr int counts[5] = {game::appearance_sex_count, game::appearance_skin_count,
-	                           game::appearance_hair_style_count, game::appearance_hair_color_count,
-	                           game::appearance_underwear_color_count};
-	int* values[5] = {&m_gender, &m_skin, &m_hair_style, &m_hair_color, &m_underwear_color};
-	for (int row = 0; row < 5; ++row)
+	if (const int row = band_at(y, appearance_row_ys, 5, arrow_row_height); row >= 0)
 	{
-		if (y < appearance_row_ys[row] || y > appearance_row_ys[row] + arrow_row_height)
-		{
-			continue;
-		}
+		constexpr int counts[5] = {game::appearance_sex_count, game::appearance_skin_count,
+		                           game::appearance_hair_style_count,
+		                           game::appearance_hair_color_count,
+		                           game::appearance_underwear_color_count};
+		int* values[5] = {&m_gender, &m_skin, &m_hair_style, &m_hair_color, &m_underwear_color};
 		if (x >= left_arrow_x0 && x <= left_arrow_x1)
 		{
 			*values[row] = (*values[row] + counts[row] - 1) % counts[row];
@@ -350,12 +324,8 @@ void character_create_screen::handle_event(const event& incoming)
 	}
 
 	// stat steppers: + left, - right (each stat 10..14 from the 70-point pool)
-	for (int row = 0; row < 6; ++row)
+	if (const int row = band_at(y, stat_row_ys, 6, arrow_row_height); row >= 0)
 	{
-		if (y < stat_row_ys[row] || y > stat_row_ys[row] + arrow_row_height)
-		{
-			continue;
-		}
 		if (x >= left_arrow_x0 && x <= left_arrow_x1 && points_left() > 0 &&
 		    m_stats[row] < stat_maximum)
 		{
@@ -395,18 +365,10 @@ void character_create_screen::handle_event(const event& incoming)
 
 void character_create_screen::on_create()
 {
-	if (m_awaiting_response || m_name.get_value().empty() || points_left() != 0)
+	if (m_request.active() || m_name.get_value().empty() || points_left() != 0)
 	{
 		return;
 	}
-
-	hb::shared::net::tcp_socket socket;
-	if (!socket.connect_begin(login_server_host, hb::shared::net::login_server_port))
-	{
-		finish_request("charcreate.failed_connect", false);
-		return;
-	}
-	m_connection.emplace(std::move(socket));
 
 	// optimistic send: the server re-validates everything and answers with a
 	// verdict plus the refreshed character list
@@ -419,10 +381,11 @@ void character_create_screen::on_create()
 	{
 		request.stats[i] = static_cast<std::uint8_t>(m_stats[i]);
 	}
-	m_connection->queue_message(request.serialize());
-
-	m_awaiting_response = true;
-	m_awaiting_elapsed = 0.0;
+	if (!m_request.begin(request.serialize()))
+	{
+		finish_request("charcreate.failed_connect", false);
+		return;
+	}
 	m_overlay.show_busy(lang::get("charcreate.title"), lang::get("charcreate.creating"));
 }
 
@@ -433,12 +396,7 @@ void character_create_screen::on_cancel()
 
 void character_create_screen::finish_request(std::string_view lang_id, bool success)
 {
-	m_awaiting_response = false;
-	if (m_connection.has_value())
-	{
-		m_connection->close();
-		m_connection.reset();
-	}
+	m_request.finish();
 #ifdef DEF_CLAUDE_TESTING
 	if (!m_autotest_spec.empty())
 	{
@@ -490,14 +448,8 @@ void character_create_screen::update(double step_seconds)
 	}
 #endif
 
-	if (!m_awaiting_response)
-	{
-		return;
-	}
-	m_awaiting_elapsed += step_seconds;
-
 	std::vector<hb::shared::net::message> received;
-	const bool alive = m_connection->pump_receive(received);
+	const server_request::status state = m_request.update(step_seconds, received);
 	for (const auto& incoming : received)
 	{
 		const auto response = hb::shared::net::character_create_response::deserialize(incoming);
@@ -534,7 +486,7 @@ void character_create_screen::update(double step_seconds)
 		}
 		return;
 	}
-	if (!alive || !m_connection->flush() || m_awaiting_elapsed > request_timeout_seconds)
+	if (state == server_request::status::failed)
 	{
 		finish_request("charcreate.failed_connect", false);
 	}
@@ -613,60 +565,39 @@ void character_create_screen::render(renderer& target)
 			status = lang::get("charcreate.status_ready");
 			status_color = &status_ready_ink;
 		}
-		int line_y = status_y;
-		for (const std::string& line :
-		     body_font.wrap_text(status, status_right - status_left))
-		{
-			body_font.draw_text(target, line,
-			                    status_left +
-			                        (status_right - status_left - body_font.measure_text(line)) / 2,
-			                    line_y, *status_color);
-			line_y += hint_line_height;
-		}
+		body_font.draw_wrapped_centered(target, status, status_left, status_right - status_left,
+		                                status_y, hint_line_height, *status_color);
 	}
 
 	// hover context in the original's hint area: what the pointed-at thing does
 	if (const char* hint_id = hover_hint_id(); hint_id != nullptr)
 	{
-		int line_y = hint_y;
-		for (const std::string& line :
-		     body_font.wrap_text(lang::get(hint_id), hint_right - hint_left))
-		{
-			body_font.draw_text(target, line,
-			                    hint_left + (hint_right - hint_left - body_font.measure_text(line)) / 2,
-			                    line_y, ink);
-			line_y += hint_line_height;
-		}
+		body_font.draw_wrapped_centered(target, lang::get(hint_id), hint_left,
+		                                hint_right - hint_left, hint_y, hint_line_height, ink);
 	}
 
 	// the live preview: a player entity walking in the porthole, exactly as in game
-	m_preview_doll.render(target, m_entities);
+	m_preview_doll.render(m_context.entities);
 
 	// the equipment-panel portrait beside it, driven by the same appearance
 	{
-		const color skin_tint =
-			appearance::skin_tints[static_cast<std::size_t>(m_skin)];
-		const color underwear_tint =
-			m_gender == 1
-				? appearance::underwear_tints_female[static_cast<std::size_t>(m_underwear_color)]
-				: appearance::underwear_tints_male[static_cast<std::size_t>(m_underwear_color)];
-		const color hair_tint = appearance::hair_tints[static_cast<std::size_t>(m_hair_color)];
-
+		const appearance::appearance_tints tints = appearance::tints_for(m_preview.look());
 		const hb::shared::pak::sprite_frame body_frame = m_panel_doll[0].get_frame(0);
 		const int base_x = panel_doll_center_x - body_frame.width / 2 - body_frame.pivot_x;
 		const int base_y = panel_doll_center_y - body_frame.height / 2 - body_frame.pivot_y;
-		m_panel_doll[0].draw_tinted(target, 0, base_x, base_y, skin_tint);
-		m_panel_doll[1].draw_tinted(target, 0, base_x, base_y, underwear_tint);
+		m_panel_doll[0].draw_tinted(target, 0, base_x, base_y, tints.skin);
+		m_panel_doll[1].draw_tinted(target, 0, base_x, base_y, tints.underwear);
 		m_panel_doll[2].draw_tinted(target, static_cast<std::size_t>(m_hair_style), base_x, base_y,
-		                            hair_tint);
+		                            tints.hair);
 	}
 
 	// buttons from the atlas, (idle, hover) pairs: the three class presets at the
 	// left, Create / Cancel at the right - all on the original's button row
 	sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
-	const bool in_button_row = m_mouse_y >= button_y && m_mouse_y <= button_y + button_height;
+	const bool in_button_row =
+		m_context.mouse_y >= button_y && m_context.mouse_y <= button_y + button_height;
 	const auto over = [&](int x)
-	{ return in_button_row && m_mouse_x >= x && m_mouse_x <= x + button_width; };
+	{ return in_button_row && m_context.mouse_x >= x && m_context.mouse_x <= x + button_width; };
 	constexpr std::size_t preset_idles[3] = {ui_widgets::warrior_idle, ui_widgets::magician_idle,
 	                                         ui_widgets::master_idle};
 	for (int preset = 0; preset < 3; ++preset)

@@ -23,7 +23,7 @@ class entity_renderer
 public:
 	entity_renderer(renderer& target, const std::filesystem::path& asset_root);
 
-	void draw(renderer& target, const hb::shared::game::entity& subject, int x, int y);
+	void draw(const hb::shared::game::entity& subject, int x, int y);
 
 private:
 	struct sex_set

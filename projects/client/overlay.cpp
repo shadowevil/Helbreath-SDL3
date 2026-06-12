@@ -34,30 +34,59 @@ overlay::overlay(font& body_font, font& title_font, sprite& panel_art)
 {
 }
 
+int overlay::panel_width() const
+{
+	if (!m_panel_art.is_empty())
+	{
+		const hb::shared::pak::sprite_frame frame = m_panel_art.get_frame(0);
+		if (frame.width > 0)
+		{
+			return frame.width;
+		}
+	}
+	return fallback_width;
+}
+
+int overlay::panel_height() const
+{
+	if (!m_panel_art.is_empty())
+	{
+		const hb::shared::pak::sprite_frame frame = m_panel_art.get_frame(0);
+		if (frame.height > 0)
+		{
+			return frame.height;
+		}
+	}
+	return fallback_height;
+}
+
+void overlay::show(state new_state, std::string_view title, std::string_view text,
+                   std::function<void()> on_dismiss)
+{
+	m_state = new_state;
+	m_title = title;
+	// the panel never resizes while shown, so the wrap happens once here, not per frame
+	m_lines = m_body_font.wrap_text(text, panel_width() - text_side_margin * 2);
+	m_on_dismiss = std::move(on_dismiss);
+	m_elapsed = 0.0;
+}
+
 void overlay::show_busy(std::string_view title, std::string_view text)
 {
-	m_state = state::busy;
-	m_title = title;
-	m_text = text;
-	m_on_dismiss = {};
-	m_elapsed = 0.0;
+	show(state::busy, title, text, {});
 }
 
 void overlay::show_message(std::string_view title, std::string_view text,
                            std::function<void()> on_dismiss)
 {
-	m_state = state::message;
-	m_title = title;
-	m_text = text;
-	m_on_dismiss = std::move(on_dismiss);
-	m_elapsed = 0.0;
+	show(state::message, title, text, std::move(on_dismiss));
 }
 
 void overlay::hide()
 {
 	m_state = state::hidden;
 	m_title.clear();
-	m_text.clear();
+	m_lines.clear();
 	m_on_dismiss = {};
 }
 
@@ -106,60 +135,53 @@ void overlay::render(renderer& target)
 	target.fill_rect(rect{0, 0, 640, 480}, veil_color);
 
 	// the original stone panel when its art is loaded; the drawn panel otherwise
-	const bool sprite_panel = !m_panel_art.is_empty();
-	int panel_x = 0, panel_y = 0, panel_width = 0, panel_height = 0;
-	if (sprite_panel)
+	const int width = panel_width();
+	const int height = panel_height();
+	const int panel_x = (640 - width) / 2;
+	const int panel_y = (480 - height) / 2;
+	if (!m_panel_art.is_empty())
 	{
-		const hb::shared::pak::sprite_frame frame = m_panel_art.get_frame(0);
-		panel_width = (frame.width > 0) ? frame.width : fallback_width;
-		panel_height = (frame.height > 0) ? frame.height : fallback_height;
-		panel_x = (640 - panel_width) / 2;
-		panel_y = (480 - panel_height) / 2;
 		m_panel_art.draw(target, 0, panel_x, panel_y);
 	}
 	else
 	{
-		panel_width = fallback_width;
-		panel_height = fallback_height;
-		panel_x = (640 - panel_width) / 2;
-		panel_y = (480 - panel_height) / 2;
-		draw_panel(target, rect{panel_x, panel_y, panel_width, panel_height});
+		draw_panel(target, rect{panel_x, panel_y, width, height});
 	}
 
 	// nothing escapes the panel even if a message is absurdly long
-	target.push_clip(rect{panel_x, panel_y, panel_width, panel_height});
+	target.push_clip(rect{panel_x, panel_y, width, height});
 
 	int content_top = panel_y + title_top_offset;
 	if (!m_title.empty())
 	{
 		// the original headline treatment: deep red over the warm emboss under-pass
-		const int title_x = panel_x + (panel_width - m_title_font.measure_text(m_title)) / 2;
+		const int title_x = panel_x + (width - m_title_font.measure_text(m_title)) / 2;
 		m_title_font.draw_text_embossed(target, m_title, title_x, panel_y + title_top_offset,
 		                                ui_colors::sprfont_headline,
 		                                ui_colors::sprfont_headline_emboss);
 		content_top += m_title_font.get_line_height() + line_gap;
 	}
 
-	// body: word-wrapped, every line centered, the block centered between the title
-	// and the hint areas
-	const int wrap_width = panel_width - text_side_margin * 2;
-	const std::vector<std::string> lines = m_body_font.wrap_text(m_text, wrap_width);
+	// body: the pre-wrapped lines, each centered, the block centered between the
+	// title and the hint areas
 	const int line_height = m_body_font.get_line_height() + line_gap;
-	const int content_bottom = panel_y + panel_height - hint_bottom_offset;
-	const int block_height = static_cast<int>(lines.size()) * line_height - line_gap;
+	const int content_bottom = panel_y + height - hint_bottom_offset;
+	const int block_height = static_cast<int>(m_lines.size()) * line_height - line_gap;
 	int line_y = content_top + (content_bottom - content_top - block_height) / 2;
 
-	for (std::size_t i = 0; i < lines.size(); ++i)
+	for (std::size_t i = 0; i < m_lines.size(); ++i)
 	{
-		std::string shown = lines[i];
-		if (m_state == state::busy && i == lines.size() - 1)
+		const std::string* shown = &m_lines[i];
+		std::string with_dots;
+		if (m_state == state::busy && i == m_lines.size() - 1)
 		{
 			// animated dots ride the last line; centering measures without them (no wobble)
 			const int dots = 1 + static_cast<int>(m_elapsed / dot_interval_seconds) % dot_count;
-			shown.append(static_cast<std::size_t>(dots), '.');
+			with_dots = m_lines[i] + std::string(static_cast<std::size_t>(dots), '.');
+			shown = &with_dots;
 		}
-		const int line_x = panel_x + (panel_width - m_body_font.measure_text(lines[i])) / 2;
-		m_body_font.draw_text_shadowed(target, shown, line_x, line_y, ui_colors::panel_body,
+		const int line_x = panel_x + (width - m_body_font.measure_text(m_lines[i])) / 2;
+		m_body_font.draw_text_shadowed(target, *shown, line_x, line_y, ui_colors::panel_body,
 		                               ui_colors::text_shadow);
 		line_y += line_height;
 	}
@@ -167,9 +189,8 @@ void overlay::render(renderer& target)
 	if (m_state == state::message)
 	{
 		const std::string_view hint = lang::get("overlay.continue_hint");
-		const int hint_x = panel_x + (panel_width - m_body_font.measure_text(hint)) / 2;
-		m_body_font.draw_text_shadowed(target, hint, hint_x,
-		                               panel_y + panel_height - hint_bottom_offset,
+		const int hint_x = panel_x + (width - m_body_font.measure_text(hint)) / 2;
+		m_body_font.draw_text_shadowed(target, hint, hint_x, panel_y + height - hint_bottom_offset,
 		                               ui_colors::panel_hint, ui_colors::text_shadow);
 	}
 

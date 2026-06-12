@@ -30,7 +30,7 @@ void entity_renderer::ensure_loaded(std::uint8_t sex)
 	set.loaded = true;
 }
 
-void entity_renderer::draw(renderer& target, const game::entity& subject, int x, int y)
+void entity_renderer::draw(const game::entity& subject, int x, int y)
 {
 	const game::appearance& look = subject.look();
 	ensure_loaded(look.sex);
@@ -38,21 +38,13 @@ void entity_renderer::draw(renderer& target, const game::entity& subject, int x,
 
 	const auto action = static_cast<std::size_t>(subject.action());
 	const std::size_t frame = subject.animation_frame();
+	const appearance::appearance_tints tints = appearance::tints_for(look);
 
-	const color skin_tint = appearance::skin_tints[look.skin % game::appearance_skin_count];
-	const color underwear_tint =
-		(look.sex % game::appearance_sex_count) == 1
-			? appearance::underwear_tints_female[look.underwear_color %
-			                                     game::appearance_underwear_color_count]
-			: appearance::underwear_tints_male[look.underwear_color %
-			                                   game::appearance_underwear_color_count];
-	const color hair_tint = appearance::hair_tints[look.hair_color % game::appearance_hair_color_count];
-
-	set.body[action].draw_tinted(target, frame, x, y, skin_tint);
-	set.underwear[action].draw_tinted(target, frame, x, y, underwear_tint);
+	set.body[action].draw_tinted(m_target, frame, x, y, tints.skin);
+	set.underwear[action].draw_tinted(m_target, frame, x, y, tints.underwear);
 	const std::size_t hair_sprite =
 		(look.hair_style % game::appearance_hair_style_count) * game::entity_action_count + action;
-	set.hair[hair_sprite].draw_tinted(target, frame, x, y, hair_tint);
+	set.hair[hair_sprite].draw_tinted(m_target, frame, x, y, tints.hair);
 }
 
 } // namespace hb::client

@@ -3,14 +3,15 @@
 #include "character_create_screen.h"
 
 #include "asset_ids.h"
+#include "autotest.h"
+#include "entity_renderer.h"
 #include "lang.h"
 #include "login_screen.h"
 #include "main_menu_screen.h"
 #include "screen_manager.h"
 #include "ui_colors.h"
 
-#include "shared/net/ports.h"
-#include "shared/net/timing.h"
+#include "shared/net/protocol.h"
 #include "shared/util/claude_testing.h"
 #include "shared/util/log.h"
 
@@ -53,7 +54,6 @@ constexpr int slot_name_y = 178;
 constexpr int slot_level_x_first = 138;
 constexpr int slot_level_y = 195;
 constexpr double slot_turn_seconds = 1.1;
-constexpr color slot_ink{51, 0, 51, 255}; // the original's RGB(51,0,51)
 
 // delete query layout (original UpdateScreen_OnQueryDeleteCharacter): the stone
 // message panel at (162,125), sprite-font title, name line, question, Yes / No
@@ -86,17 +86,13 @@ constexpr int password_match_y = 254;
 constexpr int password_hint1_y = 272;
 constexpr int password_hint2_y = 287;
 constexpr int password_warning_y = 302;
-constexpr color password_match_color{20, 90, 20, 255};
-constexpr color password_nomatch_color{120, 20, 20, 255};
 constexpr int password_change_x = 197, password_cancel_x = 370, password_buttons_y = 320;
-constexpr std::size_t password_max = 10;
+constexpr std::size_t password_max = hb::shared::net::account_password_size;
 
 constexpr int query_button_width = 74, query_button_height = 20;
-constexpr double request_timeout_seconds = hb::shared::net::request_timeout_seconds;
-constexpr const char* login_server_host = "127.0.0.1";
 
-constexpr color ink{5, 5, 5, 255};
-constexpr color value_ink{25, 35, 25, 255};
+constexpr color ink = ui_colors::parchment_ink;
+constexpr color value_ink = ui_colors::parchment_value_ink;
 
 int button_at(int x, int y)
 {
@@ -116,36 +112,13 @@ int button_at(int x, int y)
 
 bool inside_button(int x, int y, int button_x, int button_y)
 {
-	return x >= button_x && x <= button_x + query_button_width && y >= button_y &&
-	       y <= button_y + query_button_height;
+	return rect{button_x, button_y, query_button_width, query_button_height}.contains(x, y);
 }
-
-#ifdef DEF_CLAUDE_TESTING
-std::vector<std::string> split_csv(const std::string& text)
-{
-	std::vector<std::string> parts;
-	std::string current;
-	for (const char character : text)
-	{
-		if (character == ',')
-		{
-			parts.push_back(current);
-			current.clear();
-		}
-		else
-		{
-			current.push_back(character);
-		}
-	}
-	parts.push_back(current);
-	return parts;
-}
-#endif
 
 } // namespace
 
 character_select_screen::character_select_screen(screen_context& context, std::string autotest_spec)
-	: screen(context), m_entities(context.target, context.asset_root),
+	: screen(context),
 	  m_old_password(password_field_rects[0], context.font_regular, true, password_max),
 	  m_new_password(password_field_rects[1], context.font_regular, true, password_max),
 	  m_confirm_password(password_field_rects[2], context.font_regular, true, password_max),
@@ -164,6 +137,7 @@ void character_select_screen::rebuild_slot_dolls()
 	namespace game = hb::shared::game;
 
 	m_slot_dolls.clear();
+	m_slot_levels.clear();
 	m_characters.clear();
 	const auto& summaries = m_context.session.characters;
 	m_characters.resize(summaries.size());
@@ -178,17 +152,12 @@ void character_select_screen::rebuild_slot_dolls()
 		m_slot_dolls.emplace_back(character,
 		                          slot_character_x_first + static_cast<int>(i) * slot_x_step,
 		                          slot_character_y);
+		m_slot_levels.push_back(std::format("{}", summaries[i].level));
 	}
 }
 
 void character_select_screen::handle_event(const event& incoming)
 {
-	if (incoming.type == event_type::mouse_move)
-	{
-		m_mouse_x = incoming.x;
-		m_mouse_y = incoming.y;
-	}
-
 	if (m_overlay.handle_event(incoming))
 	{
 		return;
@@ -331,26 +300,20 @@ void character_select_screen::close_panel()
 
 void character_select_screen::send_delete(const std::string& name)
 {
-	if (m_awaiting_response)
+	if (m_request.active())
 	{
 		return;
 	}
-	hb::shared::net::tcp_socket socket;
-	if (!socket.connect_begin(login_server_host, hb::shared::net::login_server_port))
-	{
-		finish_request("account.error_connect", false);
-		return;
-	}
-	m_connection.emplace(std::move(socket));
-
 	hb::shared::net::delete_character_request request;
 	request.account = m_context.session.account;
 	request.password = m_context.session.password;
 	request.name = name;
-	m_connection->queue_message(request.serialize());
-	m_awaiting_response = true;
 	m_awaiting_delete = true;
-	m_awaiting_elapsed = 0.0;
+	if (!m_request.begin(request.serialize()))
+	{
+		finish_request("account.error_connect", false);
+		return;
+	}
 	m_overlay.show_busy(lang::get("charselect.delete_title"), lang::get("charselect.deleting"));
 }
 
@@ -362,7 +325,7 @@ void character_select_screen::submit_password_form()
 		                       lang::get("charselect.password_mismatch"));
 		return;
 	}
-	if (m_new_password.get_value().size() < 4)
+	if (m_new_password.get_value().size() < hb::shared::net::account_password_min_size)
 	{
 		m_overlay.show_message(lang::get("charselect.password_title"),
 		                       lang::get("charselect.password_invalid"));
@@ -374,26 +337,20 @@ void character_select_screen::submit_password_form()
 void character_select_screen::send_password_change(const std::string& old_password,
                                                    const std::string& new_password)
 {
-	if (m_awaiting_response)
+	if (m_request.active())
 	{
 		return;
 	}
-	hb::shared::net::tcp_socket socket;
-	if (!socket.connect_begin(login_server_host, hb::shared::net::login_server_port))
-	{
-		finish_request("account.error_connect", false);
-		return;
-	}
-	m_connection.emplace(std::move(socket));
-
 	hb::shared::net::change_password_request request;
 	request.account = m_context.session.account;
 	request.old_password = old_password;
 	request.new_password = new_password;
-	m_connection->queue_message(request.serialize());
-	m_awaiting_response = true;
 	m_awaiting_delete = false;
-	m_awaiting_elapsed = 0.0;
+	if (!m_request.begin(request.serialize()))
+	{
+		finish_request("account.error_connect", false);
+		return;
+	}
 	m_overlay.show_busy(lang::get("charselect.password_title"),
 	                    lang::get("charselect.password_changing"));
 	// remembered on success so subsequent requests re-authenticate correctly
@@ -402,12 +359,7 @@ void character_select_screen::send_password_change(const std::string& old_passwo
 
 void character_select_screen::finish_request(std::string_view lang_id, bool success)
 {
-	m_awaiting_response = false;
-	if (m_connection.has_value())
-	{
-		m_connection->close();
-		m_connection.reset();
-	}
+	m_request.finish();
 #ifdef DEF_CLAUDE_TESTING
 	if (!m_autotest_spec.empty())
 	{
@@ -447,7 +399,7 @@ void character_select_screen::update(double step_seconds)
 	if (!m_autotest_spec.empty() && !m_autotest_fired)
 	{
 		m_autotest_fired = true;
-		const auto parts = split_csv(m_autotest_spec);
+		const auto parts = autotest::split_csv(m_autotest_spec);
 		const std::string& op = parts[0];
 		if (parts.size() >= 3)
 		{
@@ -474,14 +426,8 @@ void character_select_screen::update(double step_seconds)
 	}
 #endif
 
-	if (!m_awaiting_response)
-	{
-		return;
-	}
-	m_awaiting_elapsed += step_seconds;
-
 	std::vector<hb::shared::net::message> received;
-	const bool alive = m_connection.has_value() && m_connection->pump_receive(received);
+	const server_request::status state = m_request.update(step_seconds, received);
 	for (const auto& incoming : received)
 	{
 		if (m_awaiting_delete)
@@ -536,8 +482,7 @@ void character_select_screen::update(double step_seconds)
 		}
 		return;
 	}
-	if (!alive || (m_connection.has_value() && !m_connection->flush()) ||
-	    m_awaiting_elapsed > request_timeout_seconds)
+	if (state == server_request::status::failed)
 	{
 		finish_request("account.error_connect", false);
 	}
@@ -563,8 +508,10 @@ void character_select_screen::render_delete_confirm(renderer& target)
 	body.draw_text(target, question, question_x, delete_question_y, ink);
 
 	sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
-	const bool over_yes = inside_button(m_mouse_x, m_mouse_y, delete_yes_x, delete_buttons_y);
-	const bool over_no = inside_button(m_mouse_x, m_mouse_y, delete_no_x, delete_buttons_y);
+	const bool over_yes =
+		inside_button(m_context.mouse_x, m_context.mouse_y, delete_yes_x, delete_buttons_y);
+	const bool over_no =
+		inside_button(m_context.mouse_x, m_context.mouse_y, delete_no_x, delete_buttons_y);
 	buttons.draw(target, over_yes ? ui_widgets::yes_hover : ui_widgets::yes_idle, delete_yes_x,
 	             delete_buttons_y);
 	buttons.draw(target, over_no ? ui_widgets::no_hover : ui_widgets::no_idle, delete_no_x,
@@ -599,18 +546,17 @@ void character_select_screen::render_password_change(renderer& target)
 	{
 		const bool match = m_new_password.get_value() == m_confirm_password.get_value();
 		draw_centered(lang::get(match ? "charselect.password_match" : "charselect.password_nomatch"),
-		              password_match_y, match ? password_match_color : password_nomatch_color);
+		              password_match_y, match ? ui_colors::form_good : ui_colors::form_bad);
 	}
 	draw_centered(lang::get("charselect.password_hint1"), password_hint1_y, ink);
 	draw_centered(lang::get("charselect.password_hint2"), password_hint2_y, ink);
-	draw_centered(lang::get("charselect.password_warning"), password_warning_y,
-	              password_nomatch_color);
+	draw_centered(lang::get("charselect.password_warning"), password_warning_y, ui_colors::form_bad);
 
 	sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
 	const bool over_change =
-		inside_button(m_mouse_x, m_mouse_y, password_change_x, password_buttons_y);
+		inside_button(m_context.mouse_x, m_context.mouse_y, password_change_x, password_buttons_y);
 	const bool over_cancel =
-		inside_button(m_mouse_x, m_mouse_y, password_cancel_x, password_buttons_y);
+		inside_button(m_context.mouse_x, m_context.mouse_y, password_cancel_x, password_buttons_y);
 	buttons.draw(target, over_change ? ui_widgets::change_hover : ui_widgets::change_idle,
 	             password_change_x, password_buttons_y);
 	buttons.draw(target, over_cancel ? ui_widgets::cancel_hover : ui_widgets::cancel_idle,
@@ -645,11 +591,12 @@ void character_select_screen::render(renderer& target)
 			// the character walking in the slot's oval, name and level at the
 			// engraved label lines (user-calibrated positions)
 			const auto& summary = m_context.session.characters[static_cast<std::size_t>(i)];
-			m_slot_dolls[static_cast<std::size_t>(i)].render(target, m_entities);
+			m_slot_dolls[static_cast<std::size_t>(i)].render(m_context.entities);
 			body.draw_text(target, summary.name, slot_name_x_first + i * slot_x_step, slot_name_y,
-			               slot_ink);
-			body.draw_text(target, std::format("{}", summary.level),
-			               slot_level_x_first + i * slot_x_step, slot_level_y, slot_ink);
+			               ui_colors::charselect_text);
+			body.draw_text(target, m_slot_levels[static_cast<std::size_t>(i)],
+			               slot_level_x_first + i * slot_x_step, slot_level_y,
+			               ui_colors::charselect_text);
 		}
 		else
 		{
@@ -662,7 +609,7 @@ void character_select_screen::render(renderer& target)
 	}
 
 	// hover variant over the idle when the mouse is in a button band
-	const int hovered = button_at(m_mouse_x, m_mouse_y);
+	const int hovered = button_at(m_context.mouse_x, m_context.mouse_y);
 	if (hovered >= 0 && m_mode == panel_mode::none)
 	{
 		pieces.draw(target, ui_widgets::select_hover_first + static_cast<std::size_t>(hovered), 0, 0);

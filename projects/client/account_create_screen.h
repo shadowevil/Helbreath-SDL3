@@ -2,11 +2,9 @@
 
 #include "overlay.h"
 #include "screen.h"
+#include "server_request.h"
 #include "text_box.h"
 
-#include "shared/net/connection.h"
-
-#include <optional>
 #include <string>
 
 namespace hb::client
@@ -40,13 +38,9 @@ private:
 	text_box m_email;
 	text_box_group m_boxes;
 	overlay m_overlay;
-	std::optional<hb::shared::net::connection> m_connection;
-	double m_awaiting_elapsed = 0.0;
-	bool m_awaiting_response = false;
+	server_request m_request;
 	std::string m_autotest_spec;
 	bool m_autotest_fired = false;
-	int m_mouse_x = 0;
-	int m_mouse_y = 0;
 };
 
 } // namespace hb::client

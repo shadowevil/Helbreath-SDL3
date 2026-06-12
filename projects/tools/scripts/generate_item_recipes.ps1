@@ -103,7 +103,7 @@ function New-Name($raw) {
 	return $n
 }
 
-function New-SlotSet($table, $rule, $counts, $entry, $tolerance) {
+function New-SlotSet($rule, $counts, $entry, $tolerance) {
 	$slots = @()
 	if ($rule -eq "armor") {
 		for ($s = 0; $s -lt 12; $s++) {
@@ -204,7 +204,7 @@ $artMap = @()
 $generated = 0
 $skipped = @()
 
-function New-PlaceholderSet($actions, $placeholder) {
+function New-PlaceholderSet {
 	$set = @()
 	for ($s = 0; $s -lt 12; $s++) {
 		$set += [ordered]@{ name = $actions[$s]; notes = "no art for this sex"; frames = @([ordered]@{ source_image = $placeholder }) }
@@ -223,8 +223,8 @@ function Build-ItemPak($name, $members, $tableM, $tableW, $apprM, $apprW, $rule)
 
 	$sprites = @()
 	$tolerance = if ($keyNeutralMax.ContainsKey($members[0].equip_pos)) { $keyNeutralMax[$members[0].equip_pos] } else { 0 }
-	$maleSet = if ($entryM) { New-SlotSet $tableM $rule $countsM $entryM $tolerance } else { New-PlaceholderSet $actions $placeholder }
-	$femaleSet = if ($entryW) { New-SlotSet $tableW $rule $countsW $entryW $tolerance } else { New-PlaceholderSet $actions $placeholder }
+	$maleSet = if ($entryM) { New-SlotSet $rule $countsM $entryM $tolerance } else { New-PlaceholderSet }
+	$femaleSet = if ($entryW) { New-SlotSet $rule $countsW $entryW $tolerance } else { New-PlaceholderSet }
 	foreach ($s in $maleSet) { $s.name = "male_" + $s.name; $sprites += $s }
 	foreach ($s in $femaleSet) { $s.name = "female_" + $s.name; $sprites += $s }
 
@@ -283,7 +283,7 @@ foreach ($job in ($jobs | Sort-Object order)) {
 	if ($failure) { $skipped += "$(@($job.members)[0].name): $failure"; continue }
 	$generated++
 	foreach ($member in $job.members) {
-		$artMap += [pscustomobject]@{ id = $member.id; name = $member.name; art = $name; color = $member.color; equip_pos = $member.equip_pos; appearance = $member.appr; ground_sprite = $member.ground_sprite; ground_frame = $member.ground_frame }
+		$artMap += [pscustomobject]@{ id = $member.id; name = $member.name; art = $name; color = $member.color; equip_pos = $member.equip_pos; appearance = $member.appr; gender = $member.gender; ground_sprite = $member.ground_sprite; ground_frame = $member.ground_frame }
 	}
 }
 
@@ -323,7 +323,7 @@ Write-Host ("baked-doll cleanup applied to {0} recipes" -f $dollCleanup.Count)
 
 # non-wearable items still get mapping rows (atlas references only)
 foreach ($member in ($items | Where-Object { $_.appr -le 0 -or -not $posMap.ContainsKey($_.equip_pos) })) {
-	$artMap += [pscustomobject]@{ id = $member.id; name = $member.name; art = $null; color = $member.color; equip_pos = $member.equip_pos; appearance = $member.appr; ground_sprite = $member.ground_sprite; ground_frame = $member.ground_frame }
+	$artMap += [pscustomobject]@{ id = $member.id; name = $member.name; art = $null; color = $member.color; equip_pos = $member.equip_pos; appearance = $member.appr; gender = $member.gender; ground_sprite = $member.ground_sprite; ground_frame = $member.ground_frame }
 }
 
 # ---------------------------------------------- atlas frame index resolution ---
@@ -340,7 +340,7 @@ $equipCountsW = Get-Counts "item-equipW"
 function Get-CumulativeOffsets($counts) {
 	$offsets = @(); $running = 0
 	foreach ($c in $counts) { $offsets += $running; $running += $c }
-	return @($offsets) + @($running) # final entry = total
+	return @($offsets)
 }
 $groundOffsets = Get-CumulativeOffsets $groundCounts
 $packOffsets = Get-CumulativeOffsets $packCounts
@@ -380,11 +380,10 @@ foreach ($row in ($artMap | Sort-Object id)) {
 			if ($frame -lt $equipCountsW[$ps]) { $equipFemale = (Get-EquipAtlasOffset $ps $equipCountsM $equipCountsW $true) + $frame }
 		}
 	}
-	$sourceItem = $items | Where-Object { $_.id -eq $row.id } | Select-Object -First 1
 	$runtimeItems += [ordered]@{
 		id = $row.id; name = $row.name; model = $row.art; color = $row.color
 		equip_pos = $row.equip_pos
-		gender = $(if ($sourceItem) { $sourceItem.gender } else { 0 })
+		gender = $row.gender
 		ground_frame = $ground; pack_frame = $pack
 		equip_frame_male = $equipMale; equip_frame_female = $equipFemale
 	}

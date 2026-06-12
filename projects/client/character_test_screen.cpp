@@ -3,6 +3,7 @@
 #ifdef DEF_CLAUDE_TESTING
 
 #include "appearance_colors.h"
+#include "autotest.h"
 #include "lang.h"
 #include "main_menu_screen.h"
 #include "screen_manager.h"
@@ -47,7 +48,7 @@ constexpr const char* action_lang_ids[game::entity_action_count] = {
 } // namespace
 
 character_test_screen::character_test_screen(screen_context& context, std::string autotest_spec)
-	: screen(context), m_entity_sprites(context.target, context.asset_root), m_doll("doll"),
+	: screen(context), m_doll("doll"),
 	  m_weapon("weapon"), m_armor("armor"), m_atlases("atlases")
 {
 	const std::filesystem::path sprites = m_context.asset_root / "sprites";
@@ -125,47 +126,14 @@ character_test_screen::character_test_screen(screen_context& context, std::strin
 		                     grid_top + row * cell_height + anchor_offset_y);
 	}
 
-	// "u3h2c5s1g1d6f2" presets the settings (any subset, any order)
+	// "u3h2c5s1g1d6f2" presets the settings (any subset, any order); a bare 'f'
+	// freezes at step 0 because the key itself zeroes m_frozen_step (-1 = animate)
 	int sex = 0;
-	int* current = nullptr;
-	for (const char character : autotest_spec)
-	{
-		switch (character)
-		{
-		case 'u':
-			current = &m_underwear_color;
-			break;
-		case 'h':
-			current = &m_hair_style;
-			break;
-		case 'c':
-			current = &m_hair_color;
-			break;
-		case 's':
-			current = &m_skin;
-			break;
-		case 'g':
-			current = &sex;
-			break;
-		case 'd':
-			current = &m_direction;
-			break;
-		case 'w':
-			current = &m_equip_state;
-			break;
-		case 'f':
-			m_frozen_step = 0;
-			current = &m_frozen_step;
-			break;
-		default:
-			if (current != nullptr && character >= '0' && character <= '9')
-			{
-				*current = *current * 10 + (character - '0');
-			}
-			continue;
-		}
-		*current = 0;
-	}
+	const autotest::letter_target targets[] = {{'u', &m_underwear_color}, {'h', &m_hair_style},
+	                                           {'c', &m_hair_color},      {'s', &m_skin},
+	                                           {'g', &sex},               {'d', &m_direction},
+	                                           {'w', &m_equip_state},     {'f', &m_frozen_step}};
+	autotest::parse_letter_spec(autotest_spec, targets);
 	m_female = (sex == 1);
 	m_equip_state %= 4;
 	m_underwear_color %= game::appearance_underwear_color_count;
@@ -289,7 +257,7 @@ void character_test_screen::render(renderer& target)
 		const int anchor_x = column * cell_width + cell_width / 2;
 		const int anchor_y = grid_top + row * cell_height + anchor_offset_y;
 
-		m_dolls[action].render(target, m_entity_sprites);
+		m_dolls[action].render(m_context.entities);
 
 		// demo item layers: sprite = action (+12 female); placeholder slots (single
 		// tiny frame) mean "no art for this action" and are skipped. These move into
@@ -314,11 +282,9 @@ void character_test_screen::render(renderer& target)
 		                             label_shadow);
 	}
 
-	const color skin_tint = appearance::skin_tints[static_cast<std::size_t>(m_skin)];
-	const color underwear_tint =
-		m_female ? appearance::underwear_tints_female[static_cast<std::size_t>(m_underwear_color)]
-		         : appearance::underwear_tints_male[static_cast<std::size_t>(m_underwear_color)];
-	const color hair_tint = appearance::hair_tints[static_cast<std::size_t>(m_hair_color)];
+	// the same appearance lookup the world renderer uses (one panel-doll appearance
+	// for the whole grid; player 0 carries it like every other player)
+	const appearance::appearance_tints tints = appearance::tints_for(m_players[0].look());
 
 	// the equipment-panel paper doll on the right edge, vertically centered, driven
 	// by the same appearance settings. The frames carry the original's panel-position
@@ -336,10 +302,10 @@ void character_test_screen::render(renderer& target)
 		const int base_x = doll_left - body_frame.pivot_x;
 		const int base_y = doll_top - body_frame.pivot_y;
 
-		m_doll[doll_body].draw_tinted(target, 0, base_x, base_y, skin_tint);
-		m_doll[doll_underwear].draw_tinted(target, 0, base_x, base_y, underwear_tint);
+		m_doll[doll_body].draw_tinted(target, 0, base_x, base_y, tints.skin);
+		m_doll[doll_underwear].draw_tinted(target, 0, base_x, base_y, tints.underwear);
 		m_doll[doll_hair].draw_tinted(target, static_cast<std::size_t>(m_hair_style), base_x, base_y,
-		                              hair_tint);
+		                              tints.hair);
 
 		// the equip overlay at its faithful per-slot anchor (DrawDialogBox_Character:
 		// the doll draws at dialog point (171,290); body-worn pieces share it, held

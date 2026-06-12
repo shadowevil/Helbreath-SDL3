@@ -12,6 +12,7 @@
 namespace hb::client
 {
 
+class entity_renderer;
 class screen_manager;
 
 // Standard screen-fade timing (user rule, docs/decisions.md): every screen fades
@@ -28,13 +29,20 @@ struct screen_context
 	font& font_bold;
 	font& font_medieval; // the original's calligraphic sprite font (titles, names)
 	screen_manager& manager;
-	// screens that own additional art (character layers, world) load it themselves
+	// screens that own additional art (world art) load it themselves
 	renderer& target;
 	std::filesystem::path asset_root;
 	// the signed-in account and its character list, shared across screens
 	client_session& session;
 	// asks the application to shut down cleanly (main menu exit, fatal screens)
 	std::function<void()> request_quit;
+	// the shared character compositor: owned by the game so body/hair/underwear
+	// paks load once per process, not once per screen transition
+	entity_renderer& entities;
+	// the cursor position the game already tracks for its cursor draw; screens
+	// read it here instead of each mirroring mouse_move events
+	int mouse_x = 320;
+	int mouse_y = 240;
 };
 
 // Base class for one game screen (splash, loading, main menu, login, ...). One screen

@@ -1,14 +1,13 @@
 ﻿#include "account_create_screen.h"
 
 #include "asset_ids.h"
+#include "autotest.h"
 #include "lang.h"
 #include "main_menu_screen.h"
 #include "panel.h"
 #include "screen_manager.h"
 #include "ui_colors.h"
 
-#include "shared/net/ports.h"
-#include "shared/net/timing.h"
 #include "shared/net/protocol.h"
 #include "shared/util/claude_testing.h"
 #include "shared/util/log.h"
@@ -48,11 +47,6 @@ constexpr std::size_t username_max = hb::shared::net::account_name_size;
 constexpr std::size_t password_max = hb::shared::net::account_password_size;
 constexpr std::size_t email_max = hb::shared::net::account_email_size;
 
-// the login server lives on loopback during development; the client config file
-// arrives with the cache/login slice
-constexpr const char* login_server_host = "127.0.0.1";
-constexpr double response_timeout_seconds = hb::shared::net::request_timeout_seconds;
-
 int button_at(int x, int y)
 {
 	if (y < button_y || y > button_y + button_height)
@@ -89,12 +83,6 @@ account_create_screen::account_create_screen(screen_context& context, std::strin
 
 void account_create_screen::handle_event(const event& incoming)
 {
-	if (incoming.type == event_type::mouse_move)
-	{
-		m_mouse_x = incoming.x;
-		m_mouse_y = incoming.y;
-	}
-
 	// the overlay is modal: while visible it consumes everything
 	if (m_overlay.handle_event(incoming))
 	{
@@ -133,6 +121,11 @@ void account_create_screen::handle_event(const event& incoming)
 
 void account_create_screen::on_create()
 {
+	if (m_request.active())
+	{
+		return;
+	}
+
 	// client-side convenience checks only; the server re-validates everything
 	if (m_username.get_value().empty() || m_password.get_value().empty())
 	{
@@ -145,33 +138,21 @@ void account_create_screen::on_create()
 		return;
 	}
 
-	hb::shared::net::tcp_socket socket;
-	if (!socket.connect_begin(login_server_host, hb::shared::net::login_server_port))
-	{
-		finish_request("account.error_connect", false);
-		return;
-	}
-	m_connection.emplace(std::move(socket));
-
 	hb::shared::net::account_create_request request;
 	request.name = m_username.get_value();
 	request.password = m_password.get_value();
 	request.email = m_email.get_value();
-	m_connection->queue_message(request.serialize());
-
-	m_awaiting_response = true;
-	m_awaiting_elapsed = 0.0;
+	if (!m_request.begin(request.serialize()))
+	{
+		finish_request("account.error_connect", false);
+		return;
+	}
 	m_overlay.show_busy(lang::get("account.title"), lang::get("account.creating"));
 }
 
 void account_create_screen::finish_request(std::string_view lang_id, bool success)
 {
-	m_awaiting_response = false;
-	if (m_connection.has_value())
-	{
-		m_connection->close();
-		m_connection.reset();
-	}
+	m_request.finish();
 
 #ifdef DEF_CLAUDE_TESTING
 	// the autotest path reports through the log for the automation to verify
@@ -203,7 +184,7 @@ void account_create_screen::on_clear()
 
 void account_create_screen::on_cancel()
 {
-	if (m_awaiting_response)
+	if (m_request.active())
 	{
 		return; // a request is in flight; the overlay owns the screen
 	}
@@ -220,21 +201,7 @@ void account_create_screen::update(double step_seconds)
 	if (!m_autotest_spec.empty() && !m_autotest_fired)
 	{
 		m_autotest_fired = true;
-		std::vector<std::string> parts;
-		std::string current;
-		for (const char character : m_autotest_spec)
-		{
-			if (character == ',')
-			{
-				parts.push_back(current);
-				current.clear();
-			}
-			else
-			{
-				current.push_back(character);
-			}
-		}
-		parts.push_back(current);
+		const std::vector<std::string> parts = autotest::split_csv(m_autotest_spec);
 		m_username.set_value(!parts.empty() ? parts[0] : "");
 		m_password.set_value(parts.size() > 1 ? parts[1] : "");
 		m_confirm.set_value(parts.size() > 1 ? parts[1] : "");
@@ -243,14 +210,8 @@ void account_create_screen::update(double step_seconds)
 	}
 #endif
 
-	if (!m_awaiting_response)
-	{
-		return;
-	}
-	m_awaiting_elapsed += step_seconds;
-
 	std::vector<hb::shared::net::message> received;
-	const bool alive = m_connection->pump_receive(received);
+	const server_request::status state = m_request.update(step_seconds, received);
 	for (const auto& incoming : received)
 	{
 		const auto response = hb::shared::net::account_create_response::deserialize(incoming);
@@ -277,12 +238,7 @@ void account_create_screen::update(double step_seconds)
 		return;
 	}
 
-	if (!alive || !m_connection->flush())
-	{
-		finish_request("account.error_connect", false);
-		return;
-	}
-	if (m_awaiting_elapsed >= response_timeout_seconds)
+	if (state == server_request::status::failed)
 	{
 		finish_request("account.error_connect", false);
 	}
@@ -314,7 +270,7 @@ void account_create_screen::render(renderer& target)
 	m_boxes.render(target);
 
 	// create / clear / cancel from the button atlas, (idle, hover) pairs
-	const int hovered = button_at(m_mouse_x, m_mouse_y);
+	const int hovered = button_at(m_context.mouse_x, m_context.mouse_y);
 	sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
 	const std::size_t frame_pairs[3] = {ui_widgets::create_idle, ui_widgets::clear_idle,
 	                                    ui_widgets::cancel_idle};

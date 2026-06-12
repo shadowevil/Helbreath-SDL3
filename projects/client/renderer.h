@@ -1,5 +1,7 @@
 #pragma once
 
+#include "shared/util/claude_testing.h"
+
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -22,6 +24,13 @@ struct rect
 	int y = 0;
 	int width = 0;
 	int height = 0;
+
+	// inclusive on all edges - matching the original's hit-box tests, which the
+	// screen hit rects are calibrated against
+	[[nodiscard]] constexpr bool contains(int point_x, int point_y) const
+	{
+		return point_x >= x && point_x <= x + width && point_y >= y && point_y <= y + height;
+	}
 };
 
 // Opaque GPU texture handle owned by whoever created it (RAII).
@@ -29,9 +38,6 @@ class texture
 {
 public:
 	virtual ~texture() = default;
-
-	[[nodiscard]] virtual int get_width() const = 0;
-	[[nodiscard]] virtual int get_height() const = 0;
 };
 
 // Abstract rendering interface. The draw vocabulary grows as the rendering analysis
@@ -65,8 +71,10 @@ public:
 	virtual void push_clip(const rect& area) = 0;
 	virtual void pop_clip() = 0;
 
+#ifdef DEF_CLAUDE_TESTING
 	// Saves the current frame to a PNG (agent/test tooling; see --screenshot).
 	virtual bool save_screenshot(const std::filesystem::path& output_path) = 0;
+#endif
 
 	[[nodiscard]] virtual std::string_view get_backend_name() const = 0;
 };

@@ -31,7 +31,9 @@ public:
 	void push_clip(const rect& area) override;
 	void pop_clip() override;
 
+#ifdef DEF_CLAUDE_TESTING
 	bool save_screenshot(const std::filesystem::path& output_path) override;
+#endif
 
 	[[nodiscard]] std::string_view get_backend_name() const override;
 

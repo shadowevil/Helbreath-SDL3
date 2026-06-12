@@ -1,8 +1,8 @@
 #include "exit_screen.h"
 
 #include "asset_ids.h"
+#include "panel.h"
 
-#include <algorithm>
 #include <cstdint>
 
 namespace hb::client
@@ -16,28 +16,9 @@ constexpr color background_color{0, 0, 0, 255};
 constexpr int overlay_x = 255;
 constexpr int overlay_y = 123;
 
-// original timings were frame counts at the nominal 60 fps: overlay ramps in over
-// counts 15..20, the window destroys itself at count 100
-constexpr double overlay_fade_start_seconds = 15.0 / 60.0;
-constexpr double overlay_fade_end_seconds = 20.0 / 60.0;
+// original timing: the overlay reveals over the shared 15..20 frame-count ramp
+// (panel.h), the window destroys itself at count 100
 constexpr double auto_quit_seconds = 100.0 / 60.0;
-
-// the original ramped the overlay with its 25% additive blend (PutTransSprite25);
-// an alpha ramp approximates that here until the renderer grows additive draws
-std::uint8_t overlay_alpha(double elapsed)
-{
-	if (elapsed < overlay_fade_start_seconds)
-	{
-		return 0;
-	}
-	if (elapsed >= overlay_fade_end_seconds)
-	{
-		return 255;
-	}
-	const double progress = (elapsed - overlay_fade_start_seconds) /
-	                        (overlay_fade_end_seconds - overlay_fade_start_seconds);
-	return static_cast<std::uint8_t>(std::clamp(progress, 0.0, 1.0) * 255.0);
-}
 
 } // namespace
 
@@ -75,7 +56,8 @@ void exit_screen::render(renderer& target)
 	sprite& page = m_context.ui_screens[ui_screens::quit];
 	page.draw(target, ui_screens::quit_page, 0, 0);
 
-	const std::uint8_t alpha = overlay_alpha(m_elapsed);
+	const std::uint8_t alpha = ramp_alpha(m_elapsed, original_overlay_fade_start_seconds,
+	                                      original_overlay_fade_end_seconds);
 	if (alpha > 0)
 	{
 		page.draw_tinted(target, ui_screens::quit_overlay, overlay_x, overlay_y,

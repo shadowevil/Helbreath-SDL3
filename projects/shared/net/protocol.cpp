@@ -117,6 +117,79 @@ std::optional<message_id> peek_message_id(const message& received)
 	return static_cast<message_id>(received.payload[0] | (received.payload[1] << 8));
 }
 
+namespace
+{
+
+// The shared deserialize frame every message uses: the id check up front, the
+// caller's field reads in the middle, the validity check at the end. Field order
+// stays visible at each call site, declared once per message instead of twice.
+template <typename message_type, typename read_fields_type>
+std::optional<message_type> read_message(const message& received, read_fields_type&& read_fields)
+{
+	payload_reader reader(received.payload);
+	if (static_cast<message_id>(reader.read_u16()) != message_type::id)
+	{
+		return std::nullopt;
+	}
+	message_type value;
+	read_fields(reader, value);
+	if (!reader.is_valid())
+	{
+		return std::nullopt;
+	}
+	return value;
+}
+
+// appearance travels as its five raw bytes (protocol principles: no bit-packing)
+void write_appearance(payload_writer& writer, const hb::shared::game::appearance& look)
+{
+	writer.write_u8(look.sex);
+	writer.write_u8(look.skin);
+	writer.write_u8(look.hair_style);
+	writer.write_u8(look.hair_color);
+	writer.write_u8(look.underwear_color);
+}
+
+void read_appearance(payload_reader& reader, hb::shared::game::appearance& look)
+{
+	look.sex = reader.read_u8();
+	look.skin = reader.read_u8();
+	look.hair_style = reader.read_u8();
+	look.hair_color = reader.read_u8();
+	look.underwear_color = reader.read_u8();
+}
+
+void write_character_list(payload_writer& writer, const std::vector<character_summary>& characters)
+{
+	const std::size_t count = std::min(characters.size(), character_slot_count);
+	writer.write_u8(static_cast<std::uint8_t>(count));
+	for (std::size_t i = 0; i < count; ++i)
+	{
+		const character_summary& entry = characters[i];
+		writer.write_fixed_string(entry.name, character_name_size);
+		write_appearance(writer, entry.look);
+		writer.write_u16(entry.level);
+	}
+}
+
+std::vector<character_summary> read_character_list(payload_reader& reader)
+{
+	std::vector<character_summary> characters;
+	const std::size_t count = std::min<std::size_t>(reader.read_u8(), character_slot_count);
+	characters.reserve(count);
+	for (std::size_t i = 0; i < count; ++i)
+	{
+		character_summary entry;
+		entry.name = reader.read_fixed_string(character_name_size);
+		read_appearance(reader, entry.look);
+		entry.level = reader.read_u16();
+		characters.push_back(std::move(entry));
+	}
+	return characters;
+}
+
+} // namespace
+
 //============================================================================
 // account creation
 //============================================================================
@@ -132,20 +205,12 @@ message account_create_request::serialize() const
 
 std::optional<account_create_request> account_create_request::deserialize(const message& received)
 {
-	payload_reader reader(received.payload);
-	if (static_cast<message_id>(reader.read_u16()) != id)
+	return read_message<account_create_request>(received, [](payload_reader& reader, auto& request)
 	{
-		return std::nullopt;
-	}
-	account_create_request request;
-	request.name = reader.read_fixed_string(account_name_size);
-	request.password = reader.read_fixed_string(account_password_size);
-	request.email = reader.read_fixed_string(account_email_size);
-	if (!reader.is_valid())
-	{
-		return std::nullopt;
-	}
-	return request;
+		request.name = reader.read_fixed_string(account_name_size);
+		request.password = reader.read_fixed_string(account_password_size);
+		request.email = reader.read_fixed_string(account_email_size);
+	});
 }
 
 message account_create_response::serialize() const
@@ -157,65 +222,15 @@ message account_create_response::serialize() const
 
 std::optional<account_create_response> account_create_response::deserialize(const message& received)
 {
-	payload_reader reader(received.payload);
-	if (static_cast<message_id>(reader.read_u16()) != id)
+	return read_message<account_create_response>(received, [](payload_reader& reader, auto& response)
 	{
-		return std::nullopt;
-	}
-	account_create_response response;
-	response.result = static_cast<account_create_result>(reader.read_u8());
-	if (!reader.is_valid())
-	{
-		return std::nullopt;
-	}
-	return response;
+		response.result = static_cast<account_create_result>(reader.read_u8());
+	});
 }
 
 //============================================================================
 // login and the character list
 //============================================================================
-
-namespace
-{
-
-void write_character_list(payload_writer& writer, const std::vector<character_summary>& characters)
-{
-	const std::size_t count = std::min(characters.size(), character_slot_count);
-	writer.write_u8(static_cast<std::uint8_t>(count));
-	for (std::size_t i = 0; i < count; ++i)
-	{
-		const character_summary& entry = characters[i];
-		writer.write_fixed_string(entry.name, character_name_size);
-		writer.write_u8(entry.look.sex);
-		writer.write_u8(entry.look.skin);
-		writer.write_u8(entry.look.hair_style);
-		writer.write_u8(entry.look.hair_color);
-		writer.write_u8(entry.look.underwear_color);
-		writer.write_u16(entry.level);
-	}
-}
-
-std::vector<character_summary> read_character_list(payload_reader& reader)
-{
-	std::vector<character_summary> characters;
-	const std::size_t count = std::min<std::size_t>(reader.read_u8(), character_slot_count);
-	characters.reserve(count);
-	for (std::size_t i = 0; i < count; ++i)
-	{
-		character_summary entry;
-		entry.name = reader.read_fixed_string(character_name_size);
-		entry.look.sex = reader.read_u8();
-		entry.look.skin = reader.read_u8();
-		entry.look.hair_style = reader.read_u8();
-		entry.look.hair_color = reader.read_u8();
-		entry.look.underwear_color = reader.read_u8();
-		entry.level = reader.read_u16();
-		characters.push_back(std::move(entry));
-	}
-	return characters;
-}
-
-} // namespace
 
 message login_request::serialize() const
 {
@@ -227,19 +242,11 @@ message login_request::serialize() const
 
 std::optional<login_request> login_request::deserialize(const message& received)
 {
-	payload_reader reader(received.payload);
-	if (static_cast<message_id>(reader.read_u16()) != id)
+	return read_message<login_request>(received, [](payload_reader& reader, auto& request)
 	{
-		return std::nullopt;
-	}
-	login_request request;
-	request.name = reader.read_fixed_string(account_name_size);
-	request.password = reader.read_fixed_string(account_password_size);
-	if (!reader.is_valid())
-	{
-		return std::nullopt;
-	}
-	return request;
+		request.name = reader.read_fixed_string(account_name_size);
+		request.password = reader.read_fixed_string(account_password_size);
+	});
 }
 
 message login_response::serialize() const
@@ -252,19 +259,11 @@ message login_response::serialize() const
 
 std::optional<login_response> login_response::deserialize(const message& received)
 {
-	payload_reader reader(received.payload);
-	if (static_cast<message_id>(reader.read_u16()) != id)
+	return read_message<login_response>(received, [](payload_reader& reader, auto& response)
 	{
-		return std::nullopt;
-	}
-	login_response response;
-	response.result = static_cast<login_result>(reader.read_u8());
-	response.characters = read_character_list(reader);
-	if (!reader.is_valid())
-	{
-		return std::nullopt;
-	}
-	return response;
+		response.result = static_cast<login_result>(reader.read_u8());
+		response.characters = read_character_list(reader);
+	});
 }
 
 //============================================================================
@@ -277,11 +276,7 @@ message character_create_request::serialize() const
 	writer.write_fixed_string(account, account_name_size);
 	writer.write_fixed_string(password, account_password_size);
 	writer.write_fixed_string(name, character_name_size);
-	writer.write_u8(look.sex);
-	writer.write_u8(look.skin);
-	writer.write_u8(look.hair_style);
-	writer.write_u8(look.hair_color);
-	writer.write_u8(look.underwear_color);
+	write_appearance(writer, look);
 	for (const std::uint8_t stat : stats)
 	{
 		writer.write_u8(stat);
@@ -291,29 +286,17 @@ message character_create_request::serialize() const
 
 std::optional<character_create_request> character_create_request::deserialize(const message& received)
 {
-	payload_reader reader(received.payload);
-	if (static_cast<message_id>(reader.read_u16()) != id)
+	return read_message<character_create_request>(received, [](payload_reader& reader, auto& request)
 	{
-		return std::nullopt;
-	}
-	character_create_request request;
-	request.account = reader.read_fixed_string(account_name_size);
-	request.password = reader.read_fixed_string(account_password_size);
-	request.name = reader.read_fixed_string(character_name_size);
-	request.look.sex = reader.read_u8();
-	request.look.skin = reader.read_u8();
-	request.look.hair_style = reader.read_u8();
-	request.look.hair_color = reader.read_u8();
-	request.look.underwear_color = reader.read_u8();
-	for (std::uint8_t& stat : request.stats)
-	{
-		stat = reader.read_u8();
-	}
-	if (!reader.is_valid())
-	{
-		return std::nullopt;
-	}
-	return request;
+		request.account = reader.read_fixed_string(account_name_size);
+		request.password = reader.read_fixed_string(account_password_size);
+		request.name = reader.read_fixed_string(character_name_size);
+		read_appearance(reader, request.look);
+		for (std::uint8_t& stat : request.stats)
+		{
+			stat = reader.read_u8();
+		}
+	});
 }
 
 message character_create_response::serialize() const
@@ -327,19 +310,11 @@ message character_create_response::serialize() const
 std::optional<character_create_response>
 character_create_response::deserialize(const message& received)
 {
-	payload_reader reader(received.payload);
-	if (static_cast<message_id>(reader.read_u16()) != id)
+	return read_message<character_create_response>(received, [](payload_reader& reader, auto& response)
 	{
-		return std::nullopt;
-	}
-	character_create_response response;
-	response.result = static_cast<character_create_result>(reader.read_u8());
-	response.characters = read_character_list(reader);
-	if (!reader.is_valid())
-	{
-		return std::nullopt;
-	}
-	return response;
+		response.result = static_cast<character_create_result>(reader.read_u8());
+		response.characters = read_character_list(reader);
+	});
 }
 
 //============================================================================
@@ -357,20 +332,12 @@ message change_password_request::serialize() const
 
 std::optional<change_password_request> change_password_request::deserialize(const message& received)
 {
-	payload_reader reader(received.payload);
-	if (static_cast<message_id>(reader.read_u16()) != id)
+	return read_message<change_password_request>(received, [](payload_reader& reader, auto& request)
 	{
-		return std::nullopt;
-	}
-	change_password_request request;
-	request.account = reader.read_fixed_string(account_name_size);
-	request.old_password = reader.read_fixed_string(account_password_size);
-	request.new_password = reader.read_fixed_string(account_password_size);
-	if (!reader.is_valid())
-	{
-		return std::nullopt;
-	}
-	return request;
+		request.account = reader.read_fixed_string(account_name_size);
+		request.old_password = reader.read_fixed_string(account_password_size);
+		request.new_password = reader.read_fixed_string(account_password_size);
+	});
 }
 
 message change_password_response::serialize() const
@@ -383,18 +350,10 @@ message change_password_response::serialize() const
 std::optional<change_password_response>
 change_password_response::deserialize(const message& received)
 {
-	payload_reader reader(received.payload);
-	if (static_cast<message_id>(reader.read_u16()) != id)
+	return read_message<change_password_response>(received, [](payload_reader& reader, auto& response)
 	{
-		return std::nullopt;
-	}
-	change_password_response response;
-	response.result = static_cast<change_password_result>(reader.read_u8());
-	if (!reader.is_valid())
-	{
-		return std::nullopt;
-	}
-	return response;
+		response.result = static_cast<change_password_result>(reader.read_u8());
+	});
 }
 
 //============================================================================
@@ -412,20 +371,12 @@ message delete_character_request::serialize() const
 
 std::optional<delete_character_request> delete_character_request::deserialize(const message& received)
 {
-	payload_reader reader(received.payload);
-	if (static_cast<message_id>(reader.read_u16()) != id)
+	return read_message<delete_character_request>(received, [](payload_reader& reader, auto& request)
 	{
-		return std::nullopt;
-	}
-	delete_character_request request;
-	request.account = reader.read_fixed_string(account_name_size);
-	request.password = reader.read_fixed_string(account_password_size);
-	request.name = reader.read_fixed_string(character_name_size);
-	if (!reader.is_valid())
-	{
-		return std::nullopt;
-	}
-	return request;
+		request.account = reader.read_fixed_string(account_name_size);
+		request.password = reader.read_fixed_string(account_password_size);
+		request.name = reader.read_fixed_string(character_name_size);
+	});
 }
 
 message delete_character_response::serialize() const
@@ -439,19 +390,11 @@ message delete_character_response::serialize() const
 std::optional<delete_character_response>
 delete_character_response::deserialize(const message& received)
 {
-	payload_reader reader(received.payload);
-	if (static_cast<message_id>(reader.read_u16()) != id)
+	return read_message<delete_character_response>(received, [](payload_reader& reader, auto& response)
 	{
-		return std::nullopt;
-	}
-	delete_character_response response;
-	response.result = static_cast<delete_character_result>(reader.read_u8());
-	response.characters = read_character_list(reader);
-	if (!reader.is_valid())
-	{
-		return std::nullopt;
-	}
-	return response;
+		response.result = static_cast<delete_character_result>(reader.read_u8());
+		response.characters = read_character_list(reader);
+	});
 }
 
 } // namespace hb::shared::net

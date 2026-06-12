@@ -42,6 +42,21 @@ nlohmann::json default_config()
 	};
 }
 
+// Deserializes the request, hands it to the service call, and queues the serialized
+// answer - the one shape every login-server message follows.
+template <typename request_type, typename handler_type>
+void respond(hb::shared::net::connection& client, const hb::shared::net::message& received,
+             const char* label, handler_type&& handler)
+{
+	const auto request = request_type::deserialize(received);
+	if (!request.has_value())
+	{
+		log::warning("malformed {} - ignored", label);
+		return;
+	}
+	client.queue_message(handler(*request).serialize());
+}
+
 void dispatch(hb::shared::net::connection& client, const hb::shared::net::message& received,
               account_service& accounts)
 {
@@ -55,62 +70,33 @@ void dispatch(hb::shared::net::connection& client, const hb::shared::net::messag
 	switch (*id)
 	{
 	case message_id::account_create_request:
-	{
-		const auto request = account_create_request::deserialize(received);
-		if (!request.has_value())
-		{
-			log::warning("malformed account_create_request - ignored");
-			return;
-		}
-		account_create_response response;
-		response.result = accounts.create(*request);
-		client.queue_message(response.serialize());
+		respond<account_create_request>(client, received, "account_create_request",
+		                                [&](const auto& request)
+		                                {
+			                                account_create_response response;
+			                                response.result = accounts.create(request);
+			                                return response;
+		                                });
 		break;
-	}
 	case message_id::login_request:
-	{
-		const auto request = login_request::deserialize(received);
-		if (!request.has_value())
-		{
-			log::warning("malformed login_request - ignored");
-			return;
-		}
-		client.queue_message(accounts.login(*request).serialize());
+		respond<login_request>(client, received, "login_request",
+		                       [&](const auto& request) { return accounts.login(request); });
 		break;
-	}
 	case message_id::character_create_request:
-	{
-		const auto request = character_create_request::deserialize(received);
-		if (!request.has_value())
-		{
-			log::warning("malformed character_create_request - ignored");
-			return;
-		}
-		client.queue_message(accounts.create_character(*request).serialize());
+		respond<character_create_request>(client, received, "character_create_request",
+		                                  [&](const auto& request)
+		                                  { return accounts.create_character(request); });
 		break;
-	}
 	case message_id::change_password_request:
-	{
-		const auto request = change_password_request::deserialize(received);
-		if (!request.has_value())
-		{
-			log::warning("malformed change_password_request - ignored");
-			return;
-		}
-		client.queue_message(accounts.change_password(*request).serialize());
+		respond<change_password_request>(client, received, "change_password_request",
+		                                 [&](const auto& request)
+		                                 { return accounts.change_password(request); });
 		break;
-	}
 	case message_id::delete_character_request:
-	{
-		const auto request = delete_character_request::deserialize(received);
-		if (!request.has_value())
-		{
-			log::warning("malformed delete_character_request - ignored");
-			return;
-		}
-		client.queue_message(accounts.delete_character(*request).serialize());
+		respond<delete_character_request>(client, received, "delete_character_request",
+		                                  [&](const auto& request)
+		                                  { return accounts.delete_character(request); });
 		break;
-	}
 	default:
 		log::warning("unhandled message id 0x{:04x}", static_cast<std::uint16_t>(*id));
 		break;
@@ -170,7 +156,9 @@ int run(int argc, char** argv)
 		hb::shared::net::tcp_socket::shutdown();
 		return 1;
 	}
-	log::info("login server listening on {}:{}", config.at("bind_address").get<std::string>(), port);
+	// the listener binds every interface today; bind_address stays in the config
+	// for the future listen-on-address support, but is not echoed as if honored
+	log::info("login server listening on port {}", port);
 
 	std::vector<hb::shared::net::connection> clients;
 	std::vector<hb::shared::net::message> received;

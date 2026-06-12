@@ -129,18 +129,17 @@ font::font(renderer& target, const std::filesystem::path& pak_path, std::size_t 
 	int tallest = 0;
 	for (std::size_t i = 0; i < bank.frames.size(); ++i)
 	{
-		const int character = first_char + static_cast<int>(i);
-		if (character < first_glyph || character > first_glyph + glyph_count - 1)
+		glyph* destination = find_glyph(first_char + static_cast<int>(i));
+		if (destination == nullptr)
 		{
 			continue;
 		}
 		const hb::shared::pak::sprite_frame& frame = bank.frames[i];
-		glyph& destination = m_glyphs[static_cast<std::size_t>(character - first_glyph)];
-		destination.source = rect{frame.x, frame.y, frame.width, frame.height};
-		destination.x_offset = 0.0f;
-		destination.y_offset = 0.0f;
-		destination.advance = (i < advances.size()) ? static_cast<float>(advances[i])
-		                                            : static_cast<float>(frame.width + 1);
+		destination->source = rect{frame.x, frame.y, frame.width, frame.height};
+		destination->x_offset = 0.0f;
+		destination->y_offset = 0.0f;
+		destination->advance = (i < advances.size()) ? static_cast<float>(advances[i])
+		                                             : static_cast<float>(frame.width + 1);
 		tallest = std::max(tallest, static_cast<int>(frame.height));
 	}
 	m_line_height = tallest;
@@ -155,18 +154,18 @@ void font::draw_text(renderer& target, std::string_view text, int x, int y, cons
 	const float baseline = static_cast<float>(y) + m_ascent;
 	for (const char character : text)
 	{
-		if (character < first_glyph || character > first_glyph + glyph_count - 1)
+		const glyph* current = find_glyph(character);
+		if (current == nullptr)
 		{
 			continue;
 		}
-		const glyph& current = m_glyphs[static_cast<std::size_t>(character - first_glyph)];
-		if (current.source.width > 0)
+		if (current->source.width > 0)
 		{
-			target.draw_tinted(*m_atlas, current.source,
-			                   static_cast<int>(std::lround(cursor + current.x_offset)),
-			                   static_cast<int>(std::lround(baseline + current.y_offset)), text_color);
+			target.draw_tinted(*m_atlas, current->source,
+			                   static_cast<int>(std::lround(cursor + current->x_offset)),
+			                   static_cast<int>(std::lround(baseline + current->y_offset)), text_color);
 		}
-		cursor += current.advance;
+		cursor += current->advance;
 	}
 }
 
@@ -237,13 +236,29 @@ int font::measure_text(std::string_view text) const
 	float width = 0.0f;
 	for (const char character : text)
 	{
-		if (character < first_glyph || character > first_glyph + glyph_count - 1)
+		if (const glyph* current = find_glyph(character))
 		{
-			continue;
+			width += current->advance;
 		}
-		width += m_glyphs[static_cast<std::size_t>(character - first_glyph)].advance;
 	}
 	return static_cast<int>(std::ceil(width));
+}
+
+void font::draw_text_centered(renderer& target, std::string_view text, int left, int width, int y,
+                              const color& text_color)
+{
+	draw_text(target, text, left + (width - measure_text(text)) / 2, y, text_color);
+}
+
+void font::draw_wrapped_centered(renderer& target, std::string_view text, int left, int width,
+                                 int top, int line_height, const color& text_color)
+{
+	int line_y = top;
+	for (const std::string& line : wrap_text(text, width))
+	{
+		draw_text_centered(target, line, left, width, line_y, text_color);
+		line_y += line_height;
+	}
 }
 
 } // namespace hb::client

@@ -78,10 +78,11 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 		return false;
 	}
 
+	m_entities.emplace(target, asset_root);
 	m_screen_context.emplace(screen_context{m_ui_screens, m_ui_widgets, *m_font_regular,
 	                                        *m_font_bold, *m_font_medieval, m_screen_manager,
 	                                        target, asset_root, m_session,
-	                                        [this]() { m_quit_requested = true; }});
+	                                        [this]() { m_quit_requested = true; }, *m_entities});
 	m_screen_manager.set_context(*m_screen_context);
 
 #ifdef DEF_CLAUDE_TESTING
@@ -160,10 +161,12 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 
 void helbreath_game::handle_event(const event& incoming)
 {
-	if (incoming.type == event_type::mouse_move)
+	// cursor position lives in the context: the cursor draw and every screen's
+	// hover logic read the same value
+	if (incoming.type == event_type::mouse_move && m_screen_context.has_value())
 	{
-		m_mouse_x = incoming.x;
-		m_mouse_y = incoming.y;
+		m_screen_context->mouse_x = incoming.x;
+		m_screen_context->mouse_y = incoming.y;
 	}
 	m_screen_manager.handle_event(incoming);
 }
@@ -180,9 +183,10 @@ void helbreath_game::render(renderer& target, double interpolation_alpha)
 
 	// the game cursor draws above interactive screens (the OS cursor is hidden;
 	// passive screens like splash/loading opt out via shows_cursor)
-	if (m_screen_manager.cursor_visible())
+	if (m_screen_manager.cursor_visible() && m_screen_context.has_value())
 	{
-		m_ui_widgets[ui_widgets::cursor].draw(target, 0, m_mouse_x, m_mouse_y);
+		m_ui_widgets[ui_widgets::cursor].draw(target, 0, m_screen_context->mouse_x,
+		                                      m_screen_context->mouse_y);
 	}
 }
 

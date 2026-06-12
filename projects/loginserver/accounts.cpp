@@ -16,12 +16,10 @@ namespace
 
 using hb::shared::net::account_create_result;
 
-constexpr std::size_t name_min = 3;
-constexpr std::size_t password_min = 4;
-
 bool is_valid_name(const std::string& name)
 {
-	if (name.size() < name_min || name.size() > hb::shared::net::account_name_size)
+	if (name.size() < hb::shared::net::account_name_min_size ||
+	    name.size() > hb::shared::net::account_name_size)
 	{
 		return false;
 	}
@@ -33,7 +31,8 @@ bool is_valid_name(const std::string& name)
 
 bool is_valid_password(const std::string& password)
 {
-	if (password.size() < password_min || password.size() > hb::shared::net::account_password_size)
+	if (password.size() < hb::shared::net::account_password_min_size ||
+	    password.size() > hb::shared::net::account_password_size)
 	{
 		return false;
 	}
@@ -216,6 +215,17 @@ account_service::create_character(const hb::shared::net::character_create_reques
 		return response;
 	}
 
+	response.result = create_character_verdict(account_id, request);
+	response.characters = characters_of(account_id);
+	return response;
+}
+
+hb::shared::net::character_create_result
+account_service::create_character_verdict(std::int64_t account_id,
+                                          const hb::shared::net::character_create_request& request)
+{
+	using result = hb::shared::net::character_create_result;
+
 	// the client sent optimistically; everything is re-validated here
 	int stat_sum = 0;
 	bool stats_in_range = true;
@@ -230,23 +240,17 @@ account_service::create_character(const hb::shared::net::character_create_reques
 	    !stats_in_range || stat_sum != hb::shared::net::character_stat_pool)
 	{
 		log::info("character create rejected (invalid input): '{}'", request.name);
-		response.result = result::invalid_input;
-		response.characters = characters_of(account_id);
-		return response;
+		return result::invalid_input;
 	}
 
 	if (m_player_db.count("characters", {{"account_id", account_id}}) >=
 	    static_cast<std::int64_t>(hb::shared::net::character_slot_count))
 	{
-		response.result = result::account_full;
-		response.characters = characters_of(account_id);
-		return response;
+		return result::account_full;
 	}
 	if (m_player_db.count("characters", {{"name", request.name}}) != 0)
 	{
-		response.result = result::name_taken;
-		response.characters = characters_of(account_id);
-		return response;
+		return result::name_taken;
 	}
 
 	const std::int64_t row_id = m_player_db.insert(
@@ -268,17 +272,12 @@ account_service::create_character(const hb::shared::net::character_create_reques
 	if (row_id < 0)
 	{
 		// the UNIQUE constraint also backstops creation races
-		response.result = m_player_db.count("characters", {{"name", request.name}}) != 0
-		                      ? result::name_taken
-		                      : result::server_error;
-		response.characters = characters_of(account_id);
-		return response;
+		return m_player_db.count("characters", {{"name", request.name}}) != 0 ? result::name_taken
+		                                                                      : result::server_error;
 	}
 
 	log::info("character created: '{}' (id {}, account {})", request.name, row_id, account_id);
-	response.result = result::ok;
-	response.characters = characters_of(account_id);
-	return response;
+	return result::ok;
 }
 
 hb::shared::net::change_password_response
@@ -335,21 +334,15 @@ account_service::delete_character(const hb::shared::net::delete_character_reques
 	// child rows cascade via their foreign keys
 	const std::int64_t removed =
 		m_player_db.remove("characters", {{"account_id", account_id}, {"name", request.name}});
-	if (removed < 0)
+	if (removed > 0)
 	{
-		response.result = result::server_error;
-		response.characters = characters_of(account_id);
-		return response;
+		log::info("character deleted: '{}' (account {})", request.name, account_id);
+		response.result = result::ok;
 	}
-	if (removed == 0)
+	else
 	{
-		response.result = result::not_found;
-		response.characters = characters_of(account_id);
-		return response;
+		response.result = (removed < 0) ? result::server_error : result::not_found;
 	}
-
-	log::info("character deleted: '{}' (account {})", request.name, account_id);
-	response.result = result::ok;
 	response.characters = characters_of(account_id);
 	return response;
 }

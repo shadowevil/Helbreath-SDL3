@@ -86,14 +86,15 @@ struct cropped_frame
 	std::array<std::uint8_t, 3> sheet_key{};
 };
 
-rgba_image decode_image_file(const fs::path& path, const std::string& context)
+// Wraps an stbi decode result: throws with context + stbi's reason on failure,
+// otherwise copies the pixels into an rgba_image and frees the stbi buffer.
+rgba_image from_stbi(stbi_uc* decoded, int width, int height, const std::string& failure_context)
 {
-	int width = 0, height = 0, channels = 0;
-	stbi_uc* decoded = stbi_load(path.string().c_str(), &width, &height, &channels, 4);
 	if (decoded == nullptr)
 	{
-		throw std::runtime_error(std::format("{}: image load failed ({}): {}", context, path.string(),
-		                                     stbi_failure_reason()));
+		const char* reason = stbi_failure_reason();
+		throw std::runtime_error(std::format("{}: {}", failure_context,
+		                                     (reason != nullptr) ? reason : "unknown decode error"));
 	}
 	rgba_image image;
 	image.width = width;
@@ -103,22 +104,21 @@ rgba_image decode_image_file(const fs::path& path, const std::string& context)
 	return image;
 }
 
+rgba_image decode_image_file(const fs::path& path, const std::string& context)
+{
+	int width = 0, height = 0, channels = 0;
+	stbi_uc* decoded = stbi_load(path.string().c_str(), &width, &height, &channels, 4);
+	return from_stbi(decoded, width, height,
+	                 std::format("{}: image load failed ({})", context, path.string()));
+}
+
 rgba_image decode_sheet(const hb::shared::pak::sprite& source_sprite, const std::string& context)
 {
 	int width = 0, height = 0, channels = 0;
 	stbi_uc* decoded = stbi_load_from_memory(source_sprite.image_data.data(),
 	                                         static_cast<int>(source_sprite.image_data.size()),
 	                                         &width, &height, &channels, 4);
-	if (decoded == nullptr)
-	{
-		throw std::runtime_error(std::format("{}: image decode failed: {}", context, stbi_failure_reason()));
-	}
-	rgba_image image;
-	image.width = width;
-	image.height = height;
-	image.pixels.assign(decoded, decoded + static_cast<std::size_t>(width) * height * 4);
-	stbi_image_free(decoded);
-	return image;
+	return from_stbi(decoded, width, height, std::format("{}: image decode failed", context));
 }
 
 rgba_image crop(const rgba_image& sheet, int x, int y, int width, int height, const std::string& context)
@@ -263,7 +263,8 @@ std::vector<std::uint8_t> encode_png(const rgba_image& image, const std::string&
 	return bytes;
 }
 
-// Source paks load once per recipe run.
+// Source paks load once per assetc run - batch runs share sources (the item
+// recipes pull from the same Msw/Wsw/Msh/Wsh sheets dozens of times).
 hb::shared::pak::pak_file& load_source_pak(std::map<std::string, hb::shared::pak::pak_file>& cache,
                                            const fs::path& path)
 {
@@ -276,7 +277,8 @@ hb::shared::pak::pak_file& load_source_pak(std::map<std::string, hb::shared::pak
 	return cache.emplace(key, hb::shared::pak::load(path)).first->second;
 }
 
-void build_recipe(const fs::path& recipe_path)
+void build_recipe(const fs::path& recipe_path,
+                  std::map<std::string, hb::shared::pak::pak_file>& source_cache)
 {
 	std::ifstream recipe_file(recipe_path);
 	if (!recipe_file.is_open())
@@ -291,7 +293,6 @@ void build_recipe(const fs::path& recipe_path)
 	const fs::path manifest_path =
 		recipe.contains("manifest") ? fs::path(recipe.at("manifest").get<std::string>()) : fs::path{};
 
-	std::map<std::string, hb::shared::pak::pak_file> source_cache;
 	hb::shared::pak::pak_file output;
 	output.source_path = output_pak_path;
 	nlohmann::ordered_json manifest;
@@ -587,10 +588,11 @@ int main(int argc, char* argv[])
 	}
 	try
 	{
+		std::map<std::string, hb::shared::pak::pak_file> source_cache;
 		for (int i = 1; i < argc; ++i)
 		{
 			std::cout << std::format("building {}\n", argv[i]);
-			build_recipe(argv[i]);
+			build_recipe(argv[i], source_cache);
 		}
 		return 0;
 	}

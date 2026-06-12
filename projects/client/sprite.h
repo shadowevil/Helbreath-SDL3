@@ -45,11 +45,6 @@ public:
 	// Zero-sized frame when out of range.
 	[[nodiscard]] hb::shared::pak::sprite_frame get_frame(std::size_t frame_index) const;
 
-	[[nodiscard]] const std::string& get_name() const
-	{
-		return m_name;
-	}
-
 private:
 	// Validates the frame index; reports (once per index) and returns nullptr when the
 	// sprite is empty or the index is out of range.

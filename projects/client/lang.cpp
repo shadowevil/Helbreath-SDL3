@@ -16,9 +16,23 @@ namespace
 
 constexpr std::string_view default_locale = "enUS";
 
-std::unordered_map<std::string, std::string>& get_table()
+// transparent hashing lets get() look up a string_view without allocating a
+// key string - get() runs many times per rendered frame
+struct string_hash
 {
-	static std::unordered_map<std::string, std::string> table;
+	using is_transparent = void;
+
+	[[nodiscard]] std::size_t operator()(std::string_view text) const noexcept
+	{
+		return std::hash<std::string_view>{}(text);
+	}
+};
+
+using string_table = std::unordered_map<std::string, std::string, string_hash, std::equal_to<>>;
+
+string_table& get_table()
+{
+	static string_table table;
 	return table;
 }
 
@@ -63,7 +77,7 @@ bool load(const std::filesystem::path& lang_file)
 std::string_view get(std::string_view id)
 {
 	const auto& table = get_table();
-	const auto found = table.find(std::string{id});
+	const auto found = table.find(id);
 	if (found != table.end())
 	{
 		return found->second;

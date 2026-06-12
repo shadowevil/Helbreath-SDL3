@@ -43,22 +43,21 @@ struct action_timing
 	int frame_period_ms;              // time one sprite frame stays on screen
 	std::size_t frames_per_direction; // animation length per facing direction
 	bool loops;                       // looping actions repeat; one-shot actions finish
-	bool holds_last;                  // one-shot that freezes on its final frame (dying)
 };
 
 constexpr std::array<action_timing, entity_action_count> action_timings{{
-	{64, 8, true, false},   // stand_peace
-	{64, 8, true, false},   // stand_combat
-	{68, 8, true, false},   // walk_peace
-	{68, 8, true, false},   // walk_combat
-	{38, 8, true, false},   // run
-	{74, 8, false, false},  // attack_peace
-	{74, 8, false, false},  // attack_combat
-	{74, 8, false, false},  // bow_attack
-	{80, 16, false, false}, // spell_charge
-	{100, 4, false, false}, // pickup
-	{64, 4, false, false},  // hit
-	{80, 8, false, true},   // dying
+	{64, 8, true},   // stand_peace
+	{64, 8, true},   // stand_combat
+	{68, 8, true},   // walk_peace
+	{68, 8, true},   // walk_combat
+	{38, 8, true},   // run
+	{74, 8, false},  // attack_peace
+	{74, 8, false},  // attack_combat
+	{74, 8, false},  // bow_attack
+	{80, 16, false}, // spell_charge
+	{100, 4, false}, // pickup
+	{64, 4, false},  // hit
+	{80, 8, false},  // dying (one-shot animations hold their final frame)
 }};
 
 constexpr const action_timing& timing_of(entity_action action)

@@ -1,16 +1,14 @@
 ﻿#pragma once
 
 #include "doll.h"
-#include "entity_renderer.h"
 #include "overlay.h"
 #include "screen.h"
+#include "server_request.h"
 #include "sprite_collection.h"
 #include "text_box.h"
 
 #include "shared/game/player.h"
-#include "shared/net/connection.h"
 
-#include <optional>
 #include <string>
 
 namespace hb::client
@@ -43,7 +41,6 @@ private:
 
 	void load_panel_doll();
 
-	entity_renderer m_entities;
 	hb::shared::game::player m_preview;
 	doll m_preview_doll;
 	sprite_collection m_panel_doll; // the equipment-panel portrait (equip_doll_*.pak)
@@ -53,9 +50,7 @@ private:
 	text_box m_name;
 	text_box_group m_boxes;
 	overlay m_overlay;
-	std::optional<hb::shared::net::connection> m_connection;
-	double m_awaiting_elapsed = 0.0;
-	bool m_awaiting_response = false;
+	server_request m_request;
 
 	int m_gender = 0; // 0 male, 1 female
 	int m_skin = 0;
@@ -66,8 +61,6 @@ private:
 
 	std::string m_autotest_spec;
 	bool m_autotest_fired = false;
-	int m_mouse_x = 0;
-	int m_mouse_y = 0;
 };
 
 } // namespace hb::client
