@@ -1,0 +1,602 @@
+#include "shared/game/pak.h"
+
+#include <nlohmann/json.hpp>
+#include <stb/stb_image.h>
+#include <stb/stb_image_write.h>
+
+#include <array>
+#include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <iostream>
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace fs = std::filesystem;
+
+// assetc - the asset compiler. v0 scope: build new-generation UI paks by cropping
+// frames out of source pak sprite sheets (PNG payloads) and repacking them into
+// semantically named sprites, with a provenance manifest alongside each output pak.
+//
+// Usage: assetc <recipe.json> [<recipe.json> ...]   (paths in recipes are repo-relative;
+// run from the repository root)
+
+namespace
+{
+
+constexpr std::string_view usage = R"(assetc - Helbreath asset compiler (v0)
+
+Usage:
+  assetc <recipe.json> [<recipe.json> ...]
+
+Recipe format (paths relative to the working directory):
+  {
+    "output_pak": "assets/ui_screens.pak",
+    "manifest": "assets/ui_screens.manifest.json",
+    "sprites": [
+      { "name": "main_menu",
+        "frames": [ { "source_pak": "build/png_sprites/New-Dialog.pak",
+                      "sprite": 1, "frame": 0 } ] },
+      { "name": "cursor",
+        "frames": [ { "source_pak": "build/png_sprites/interface.pak",
+                      "sprite": 0, "first": 0, "last": 12 } ] }
+    ]
+  }
+)";
+
+// Maximum sheet row width when packing multiple frames; single-frame sprites use the
+// frame's own size. Padding keeps neighboring frames from bleeding under filtering.
+constexpr int pack_row_width_limit = 1024;
+// exactly 1px between assets (user rule: sheets as compact as possible, 1px gaps)
+constexpr int pack_padding = 1;
+
+struct rgba_image
+{
+	int width = 0;
+	int height = 0;
+	std::vector<std::uint8_t> pixels; // RGBA, width * height * 4
+};
+
+struct frame_source
+{
+	// pak-sourced frame ...
+	fs::path source_pak;
+	std::size_t sprite_index = 0;
+	std::size_t frame_index = 0;
+	// ... or a loose image file, optionally cropped (x, y, w, h) - never resized
+	fs::path source_image;
+	std::array<int, 4> crop_rect{};
+	bool from_image = false;
+	bool has_crop = false;
+};
+
+struct cropped_frame
+{
+	rgba_image image;
+	std::int16_t pivot_x = 0;
+	std::int16_t pivot_y = 0;
+	frame_source source;
+	// first pixel of the SOURCE sheet - the original engine's per-sheet colorkey rule
+	std::array<std::uint8_t, 3> sheet_key{};
+};
+
+rgba_image decode_image_file(const fs::path& path, const std::string& context)
+{
+	int width = 0, height = 0, channels = 0;
+	stbi_uc* decoded = stbi_load(path.string().c_str(), &width, &height, &channels, 4);
+	if (decoded == nullptr)
+	{
+		throw std::runtime_error(std::format("{}: image load failed ({}): {}", context, path.string(),
+		                                     stbi_failure_reason()));
+	}
+	rgba_image image;
+	image.width = width;
+	image.height = height;
+	image.pixels.assign(decoded, decoded + static_cast<std::size_t>(width) * height * 4);
+	stbi_image_free(decoded);
+	return image;
+}
+
+rgba_image decode_sheet(const hb::shared::pak::sprite& source_sprite, const std::string& context)
+{
+	int width = 0, height = 0, channels = 0;
+	stbi_uc* decoded = stbi_load_from_memory(source_sprite.image_data.data(),
+	                                         static_cast<int>(source_sprite.image_data.size()),
+	                                         &width, &height, &channels, 4);
+	if (decoded == nullptr)
+	{
+		throw std::runtime_error(std::format("{}: image decode failed: {}", context, stbi_failure_reason()));
+	}
+	rgba_image image;
+	image.width = width;
+	image.height = height;
+	image.pixels.assign(decoded, decoded + static_cast<std::size_t>(width) * height * 4);
+	stbi_image_free(decoded);
+	return image;
+}
+
+rgba_image crop(const rgba_image& sheet, int x, int y, int width, int height, const std::string& context)
+{
+	if (x < 0 || y < 0 || width <= 0 || height <= 0 || x + width > sheet.width || y + height > sheet.height)
+	{
+		throw std::runtime_error(std::format("{}: frame rect {}x{} at ({},{}) outside sheet {}x{}",
+		                                     context, width, height, x, y, sheet.width, sheet.height));
+	}
+	rgba_image result;
+	result.width = width;
+	result.height = height;
+	result.pixels.resize(static_cast<std::size_t>(width) * height * 4);
+	for (int row = 0; row < height; ++row)
+	{
+		const std::uint8_t* from = sheet.pixels.data() + (static_cast<std::size_t>(y + row) * sheet.width + x) * 4;
+		std::uint8_t* to = result.pixels.data() + static_cast<std::size_t>(row) * width * 4;
+		std::memcpy(to, from, static_cast<std::size_t>(width) * 4);
+	}
+	return result;
+}
+
+// Packs crops into a compact sheet: PLACEMENT runs tallest-first into shelves with
+// 1px gaps and a near-square target width, while frame ORDER in the pak stays the
+// recipe order (frame indices are meaning - glyphs, button maps - and never move).
+// row_group > 0 switches to a grouped grid: exactly row_group frames per row, in
+// recipe order - used by animation sheets so each direction reads as one row.
+rgba_image pack_sheet(const std::vector<cropped_frame>& crops, int row_group,
+                      std::vector<hb::shared::pak::sprite_frame>& out_frames)
+{
+	std::vector<std::pair<int, int>> positions(crops.size());
+	int sheet_width = 0;
+	int sheet_height = 0;
+
+	if (row_group > 0)
+	{
+		int cursor_x = 0, cursor_y = 0, row_height = 0;
+		for (std::size_t i = 0; i < crops.size(); ++i)
+		{
+			if (i > 0 && i % static_cast<std::size_t>(row_group) == 0)
+			{
+				cursor_x = 0;
+				cursor_y += row_height + pack_padding;
+				row_height = 0;
+			}
+			const rgba_image& image = crops[i].image;
+			positions[i] = {cursor_x, cursor_y};
+			row_height = std::max(row_height, image.height);
+			cursor_x += image.width + pack_padding;
+			sheet_width = std::max(sheet_width, cursor_x - pack_padding);
+		}
+		sheet_height = cursor_y + row_height;
+	}
+	else
+	{
+		std::vector<std::size_t> order(crops.size());
+		for (std::size_t i = 0; i < order.size(); ++i)
+		{
+			order[i] = i;
+		}
+		std::stable_sort(order.begin(), order.end(), [&crops](std::size_t a, std::size_t b)
+		                 {
+			                 if (crops[a].image.height != crops[b].image.height)
+			                 {
+				                 return crops[a].image.height > crops[b].image.height;
+			                 }
+			                 return crops[a].image.width > crops[b].image.width;
+		                 });
+
+		// aim near-square: width from total padded area, never narrower than the
+		// widest frame, capped at the row limit
+		long long padded_area = 0;
+		int widest = 0;
+		for (const cropped_frame& current : crops)
+		{
+			padded_area += static_cast<long long>(current.image.width + pack_padding) *
+			               (current.image.height + pack_padding);
+			widest = std::max(widest, current.image.width);
+		}
+		const int target_width = std::clamp(static_cast<int>(std::ceil(std::sqrt(
+		                                        static_cast<double>(padded_area)))),
+		                                    widest, pack_row_width_limit);
+
+		int cursor_x = 0, cursor_y = 0, row_height = 0;
+		for (const std::size_t index : order)
+		{
+			const rgba_image& image = crops[index].image;
+			if (cursor_x > 0 && cursor_x + image.width > target_width)
+			{
+				cursor_x = 0;
+				cursor_y += row_height + pack_padding;
+				row_height = 0;
+			}
+			positions[index] = {cursor_x, cursor_y};
+			row_height = std::max(row_height, image.height);
+			cursor_x += image.width + pack_padding;
+			sheet_width = std::max(sheet_width, cursor_x - pack_padding);
+		}
+		sheet_height = cursor_y + row_height;
+	}
+
+	rgba_image sheet;
+	sheet.width = sheet_width;
+	sheet.height = sheet_height;
+	sheet.pixels.assign(static_cast<std::size_t>(sheet_width) * sheet_height * 4, 0);
+	for (std::size_t i = 0; i < crops.size(); ++i)
+	{
+		const auto [px, py] = positions[i];
+		const rgba_image& image = crops[i].image;
+		for (int row = 0; row < image.height; ++row)
+		{
+			std::memcpy(sheet.pixels.data() + (static_cast<std::size_t>(py + row) * sheet_width + px) * 4,
+			            image.pixels.data() + static_cast<std::size_t>(row) * image.width * 4,
+			            static_cast<std::size_t>(image.width) * 4);
+		}
+		hb::shared::pak::sprite_frame frame;
+		frame.x = static_cast<std::uint16_t>(px);
+		frame.y = static_cast<std::uint16_t>(py);
+		frame.width = static_cast<std::uint16_t>(image.width);
+		frame.height = static_cast<std::uint16_t>(image.height);
+		frame.pivot_x = crops[i].pivot_x;
+		frame.pivot_y = crops[i].pivot_y;
+		out_frames.push_back(frame);
+	}
+	return sheet;
+}
+
+std::vector<std::uint8_t> encode_png(const rgba_image& image, const std::string& context)
+{
+	std::vector<std::uint8_t> bytes;
+	const auto append_chunk = [](void* sink, void* data, int size)
+	{
+		auto* out = static_cast<std::vector<std::uint8_t>*>(sink);
+		const auto* begin = static_cast<const std::uint8_t*>(data);
+		out->insert(out->end(), begin, begin + size);
+	};
+	if (stbi_write_png_to_func(append_chunk, &bytes, image.width, image.height, 4,
+	                           image.pixels.data(), image.width * 4) == 0)
+	{
+		throw std::runtime_error(std::format("{}: png encode failed", context));
+	}
+	return bytes;
+}
+
+// Source paks load once per recipe run.
+hb::shared::pak::pak_file& load_source_pak(std::map<std::string, hb::shared::pak::pak_file>& cache,
+                                           const fs::path& path)
+{
+	const std::string key = path.string();
+	const auto existing = cache.find(key);
+	if (existing != cache.end())
+	{
+		return existing->second;
+	}
+	return cache.emplace(key, hb::shared::pak::load(path)).first->second;
+}
+
+void build_recipe(const fs::path& recipe_path)
+{
+	std::ifstream recipe_file(recipe_path);
+	if (!recipe_file.is_open())
+	{
+		throw std::runtime_error(std::format("cannot open recipe: {}", recipe_path.string()));
+	}
+	const nlohmann::json recipe = nlohmann::json::parse(recipe_file);
+
+	const fs::path output_pak_path = recipe.at("output_pak").get<std::string>();
+	// manifest sidecar is optional - the recipe itself (tracked in git) is the
+	// authoritative provenance record; assets/ carries only the paks the game loads
+	const fs::path manifest_path =
+		recipe.contains("manifest") ? fs::path(recipe.at("manifest").get<std::string>()) : fs::path{};
+
+	std::map<std::string, hb::shared::pak::pak_file> source_cache;
+	hb::shared::pak::pak_file output;
+	output.source_path = output_pak_path;
+	nlohmann::ordered_json manifest;
+	manifest["pak"] = output_pak_path.filename().string();
+	manifest["generated_by"] = "assetc v0";
+	manifest["sprites"] = nlohmann::ordered_json::array();
+
+	for (const auto& sprite_recipe : recipe.at("sprites"))
+	{
+		const std::string name = sprite_recipe.at("name").get<std::string>();
+
+		// an empty frames array is a deliberate EMPTY SLOT (item paks: actions the
+		// item has no art for keep their slot so action indices stay uniform)
+		if (sprite_recipe.at("frames").empty())
+		{
+			hb::shared::pak::sprite empty_sprite;
+			std::printf("  [%zu] %s - empty slot\n", output.sprites.size(), name.c_str());
+			nlohmann::ordered_json sprite_json;
+			sprite_json["index"] = output.sprites.size();
+			sprite_json["name"] = name;
+			sprite_json["empty"] = true;
+			manifest["sprites"].push_back(std::move(sprite_json));
+			output.sprites.push_back(std::move(empty_sprite));
+			continue;
+		}
+
+		// expand frame entries ("frame" or "first".."last" ranges)
+		std::vector<frame_source> sources;
+		for (const auto& entry : sprite_recipe.at("frames"))
+		{
+			frame_source base;
+			if (entry.contains("source_image"))
+			{
+				base.from_image = true;
+				base.source_image = entry.at("source_image").get<std::string>();
+				if (entry.contains("crop"))
+				{
+					base.has_crop = true;
+					for (std::size_t c = 0; c < 4; ++c)
+					{
+						base.crop_rect[c] = entry.at("crop").at(c).get<int>();
+					}
+				}
+				sources.push_back(base);
+				continue;
+			}
+			base.source_pak = entry.at("source_pak").get<std::string>();
+			base.sprite_index = entry.at("sprite").get<std::size_t>();
+			if (entry.contains("frame"))
+			{
+				base.frame_index = entry.at("frame").get<std::size_t>();
+				sources.push_back(base);
+			}
+			else
+			{
+				const auto first = entry.at("first").get<std::size_t>();
+				const auto last = entry.at("last").get<std::size_t>();
+				for (std::size_t i = first; i <= last; ++i)
+				{
+					base.frame_index = i;
+					sources.push_back(base);
+				}
+			}
+		}
+
+		std::vector<cropped_frame> crops;
+		crops.reserve(sources.size());
+		std::map<std::string, rgba_image> sheet_cache;
+		for (const frame_source& source : sources)
+		{
+			if (source.from_image)
+			{
+				const std::string context = std::format("{}:{}", name, source.source_image.filename().string());
+				const std::string sheet_key = std::format("img|{}", source.source_image.string());
+				if (!sheet_cache.contains(sheet_key))
+				{
+					sheet_cache.emplace(sheet_key, decode_image_file(source.source_image, context));
+				}
+				const rgba_image& sheet = sheet_cache.at(sheet_key);
+				const int crop_x = source.has_crop ? source.crop_rect[0] : 0;
+				const int crop_y = source.has_crop ? source.crop_rect[1] : 0;
+				const int crop_w = source.has_crop ? source.crop_rect[2] : sheet.width;
+				const int crop_h = source.has_crop ? source.crop_rect[3] : sheet.height;
+
+				cropped_frame cropped;
+				cropped.image = crop(sheet, crop_x, crop_y, crop_w, crop_h, context);
+				cropped.source = source;
+				cropped.sheet_key = {sheet.pixels[0], sheet.pixels[1], sheet.pixels[2]};
+				crops.push_back(std::move(cropped));
+				continue;
+			}
+
+			const std::string context = std::format("{}:{}[{}].frame[{}]", name,
+			                                        source.source_pak.filename().string(),
+			                                        source.sprite_index, source.frame_index);
+			hb::shared::pak::pak_file& source_pak = load_source_pak(source_cache, source.source_pak);
+			if (source.sprite_index >= source_pak.sprites.size())
+			{
+				throw std::runtime_error(std::format("{}: sprite index out of range", context));
+			}
+			const hb::shared::pak::sprite& source_sprite = source_pak.sprites[source.sprite_index];
+			if (source.frame_index >= source_sprite.frames.size())
+			{
+				throw std::runtime_error(std::format("{}: frame index out of range", context));
+			}
+
+			const std::string sheet_key = std::format("{}|{}", source.source_pak.string(), source.sprite_index);
+			if (!sheet_cache.contains(sheet_key))
+			{
+				sheet_cache.emplace(sheet_key, decode_sheet(source_sprite, context));
+			}
+			const hb::shared::pak::sprite_frame& frame = source_sprite.frames[source.frame_index];
+
+			cropped_frame cropped;
+			const rgba_image& source_sheet = sheet_cache.at(sheet_key);
+			cropped.image = crop(source_sheet, frame.x, frame.y, frame.width, frame.height, context);
+			cropped.pivot_x = frame.pivot_x;
+			cropped.pivot_y = frame.pivot_y;
+			cropped.source = source;
+			cropped.sheet_key = {source_sheet.pixels[0], source_sheet.pixels[1], source_sheet.pixels[2]};
+			crops.push_back(std::move(cropped));
+		}
+
+		// optional font-mask transform ("font_mask": true): dark-on-light glyph art
+		// becomes a white tintable mask - alpha from darkness (255 - luminance), color
+		// forced white. Replaces colorkey for sprite-font sheets; antialiasing survives
+		// as partial alpha.
+		if (sprite_recipe.value("font_mask", false))
+		{
+			for (cropped_frame& cropped : crops)
+			{
+				std::vector<std::uint8_t>& pixels = cropped.image.pixels;
+				for (std::size_t p = 0; p + 3 < pixels.size(); p += 4)
+				{
+					const int luminance = (pixels[p] + pixels[p + 1] + pixels[p + 2]) / 3;
+					pixels[p + 3] = static_cast<std::uint8_t>(255 - luminance);
+					pixels[p] = 255;
+					pixels[p + 1] = 255;
+					pixels[p + 2] = 255;
+				}
+			}
+		}
+
+		// optional colorkey -> alpha bake: exact-match key pixels go transparent, RGB
+		// preserved underneath (decisions.md asset pipeline). "first_pixel" follows the
+		// original engine's rule (key = first pixel of the source sheet); an explicit
+		// [r,g,b] overrides. Frames listed in colorkey_exempt_frames are left untouched
+		// (e.g. art that is legitimately key-colored, like an all-black cursor frame).
+		if (sprite_recipe.contains("colorkey"))
+		{
+			std::vector<std::size_t> exempt;
+			if (sprite_recipe.contains("colorkey_exempt_frames"))
+			{
+				exempt = sprite_recipe.at("colorkey_exempt_frames").get<std::vector<std::size_t>>();
+			}
+			const auto& key_setting = sprite_recipe.at("colorkey");
+			for (std::size_t i = 0; i < crops.size(); ++i)
+			{
+				if (std::find(exempt.begin(), exempt.end(), i) != exempt.end())
+				{
+					continue;
+				}
+				std::array<std::uint8_t, 3> key = crops[i].sheet_key;
+				if (key_setting.is_array())
+				{
+					key = {key_setting.at(0).get<std::uint8_t>(), key_setting.at(1).get<std::uint8_t>(),
+					       key_setting.at(2).get<std::uint8_t>()};
+				}
+				// "colorkey_tolerance": N also clears pixels within N per channel of
+				// the key. "colorkey_neutral_max": N additionally clears NEUTRAL dark
+				// pixels (max channel <= N, channel spread <= 4) - removes the black
+				// alignment mannequin and its gray anti-aliasing baked into cape and
+				// mantle sheets while keeping the tinted fabric (blue/red/gold) intact.
+				const int tolerance = sprite_recipe.value("colorkey_tolerance", 0);
+				const int neutral_max = sprite_recipe.value("colorkey_neutral_max", 0);
+				constexpr int neutral_spread = 4;
+				std::vector<std::uint8_t>& pixels = crops[i].image.pixels;
+				for (std::size_t p = 0; p + 3 < pixels.size(); p += 4)
+				{
+					const int red = pixels[p], green = pixels[p + 1], blue = pixels[p + 2];
+					const bool keyed = std::abs(red - key[0]) <= tolerance &&
+					                   std::abs(green - key[1]) <= tolerance &&
+					                   std::abs(blue - key[2]) <= tolerance;
+					const int brightest = std::max({red, green, blue});
+					const int darkest = std::min({red, green, blue});
+					const bool neutral_dark = neutral_max > 0 && brightest <= neutral_max &&
+					                          (brightest - darkest) <= neutral_spread;
+					if (keyed || neutral_dark)
+					{
+						pixels[p + 3] = 0;
+					}
+				}
+			}
+		}
+
+		// optional grayscale-base transform ("grayscale_base": <reference>): art becomes
+		// a brightness mask - gray = max(r,g,b) scaled so <reference> maps to 255 - for
+		// layers recolored by draw-time tint (underwear). The reference is measured from
+		// the source art and recorded in the recipe so every action sheet normalizes
+		// identically.
+		if (sprite_recipe.contains("grayscale_base"))
+		{
+			const int reference = sprite_recipe.at("grayscale_base").get<int>();
+			for (cropped_frame& cropped : crops)
+			{
+				std::vector<std::uint8_t>& pixels = cropped.image.pixels;
+				for (std::size_t p = 0; p + 3 < pixels.size(); p += 4)
+				{
+					const int brightest = std::max({pixels[p], pixels[p + 1], pixels[p + 2]});
+					const int gray = std::min(255, (brightest * 255 + reference / 2) / reference);
+					pixels[p] = static_cast<std::uint8_t>(gray);
+					pixels[p + 1] = static_cast<std::uint8_t>(gray);
+					pixels[p + 2] = static_cast<std::uint8_t>(gray);
+				}
+			}
+		}
+
+		hb::shared::pak::sprite output_sprite;
+		const rgba_image sheet = pack_sheet(crops, sprite_recipe.value("row_group", 0),
+		                                    output_sprite.frames);
+		output_sprite.image_data = encode_png(sheet, name);
+
+		nlohmann::ordered_json sprite_json;
+		sprite_json["index"] = output.sprites.size();
+		sprite_json["name"] = name;
+		sprite_json["sheet_width"] = sheet.width;
+		sprite_json["sheet_height"] = sheet.height;
+		if (sprite_recipe.contains("colorkey"))
+		{
+			sprite_json["colorkey"] = sprite_recipe.at("colorkey");
+			if (sprite_recipe.contains("colorkey_exempt_frames"))
+			{
+				sprite_json["colorkey_exempt_frames"] = sprite_recipe.at("colorkey_exempt_frames");
+			}
+		}
+		if (sprite_recipe.contains("notes"))
+		{
+			sprite_json["notes"] = sprite_recipe.at("notes");
+		}
+		sprite_json["frames"] = nlohmann::ordered_json::array();
+		for (std::size_t i = 0; i < output_sprite.frames.size(); ++i)
+		{
+			const hb::shared::pak::sprite_frame& frame = output_sprite.frames[i];
+			nlohmann::ordered_json source_json;
+			if (crops[i].source.from_image)
+			{
+				source_json = {{"image", crops[i].source.source_image.filename().string()}};
+				if (crops[i].source.has_crop)
+				{
+					source_json["crop"] = crops[i].source.crop_rect;
+				}
+			}
+			else
+			{
+				source_json = {{"pak", crops[i].source.source_pak.filename().string()},
+				               {"sprite", crops[i].source.sprite_index},
+				               {"frame", crops[i].source.frame_index}};
+			}
+			sprite_json["frames"].push_back({
+				{"x", frame.x}, {"y", frame.y}, {"width", frame.width}, {"height", frame.height},
+				{"pivot_x", frame.pivot_x}, {"pivot_y", frame.pivot_y},
+				{"source", std::move(source_json)}});
+		}
+		manifest["sprites"].push_back(std::move(sprite_json));
+		output.sprites.push_back(std::move(output_sprite));
+
+		std::cout << std::format("  [{}] {} - {} frame(s), sheet {}x{}\n", output.sprites.size() - 1,
+		                         name, output.sprites.back().frames.size(), sheet.width, sheet.height);
+	}
+
+	fs::create_directories(output_pak_path.parent_path());
+	hb::shared::pak::save(output, output_pak_path);
+	if (!manifest_path.empty())
+	{
+		std::ofstream manifest_file(manifest_path);
+		manifest_file << manifest.dump(2) << '\n';
+		if (manifest_file.fail())
+		{
+			throw std::runtime_error(std::format("failed to write manifest: {}", manifest_path.string()));
+		}
+	}
+	std::cout << std::format("{} -> {} sprites\n", output_pak_path.string(), output.sprites.size());
+}
+
+} // namespace
+
+int main(int argc, char* argv[])
+{
+	if (argc < 2)
+	{
+		std::cout << usage;
+		return 1;
+	}
+	try
+	{
+		for (int i = 1; i < argc; ++i)
+		{
+			std::cout << std::format("building {}\n", argv[i]);
+			build_recipe(argv[i]);
+		}
+		return 0;
+	}
+	catch (const std::exception& error)
+	{
+		std::cerr << std::format("Error: {}\n", error.what());
+		return 1;
+	}
+}

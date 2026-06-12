@@ -54,7 +54,8 @@ bool configure_connected_socket(SOCKET native)
 } // namespace
 
 tcp_socket::tcp_socket(tcp_socket&& other) noexcept
-	: m_handle(std::exchange(other.m_handle, invalid_socket_handle))
+	: m_handle(std::exchange(other.m_handle, invalid_socket_handle)),
+	  m_connecting(std::exchange(other.m_connecting, false))
 {
 }
 
@@ -64,6 +65,7 @@ tcp_socket& tcp_socket::operator=(tcp_socket&& other) noexcept
 	{
 		close();
 		m_handle = std::exchange(other.m_handle, invalid_socket_handle);
+		m_connecting = std::exchange(other.m_connecting, false);
 	}
 	return *this;
 }
@@ -141,6 +143,110 @@ bool tcp_socket::connect(const std::string& host, std::uint16_t port)
 	return true;
 }
 
+bool tcp_socket::connect_begin(const std::string& host, std::uint16_t port)
+{
+	close();
+	m_connecting = false;
+
+	addrinfo hints{};
+	hints.ai_family = AF_UNSPEC;
+	hints.ai_socktype = SOCK_STREAM;
+	hints.ai_protocol = IPPROTO_TCP;
+
+	addrinfo* results = nullptr;
+	const std::string port_text = std::to_string(port);
+	const int resolve_status = getaddrinfo(host.c_str(), port_text.c_str(), &hints, &results);
+	if (resolve_status != 0 || results == nullptr)
+	{
+		log::error("failed to resolve {}:{} (error {})", host, port, resolve_status);
+		return false;
+	}
+
+	// non-blocking from the start: ::connect returns immediately and the handshake
+	// completes (or fails) in the background while frames keep rendering
+	const addrinfo* candidate = results;
+	SOCKET native = ::socket(candidate->ai_family, candidate->ai_socktype, candidate->ai_protocol);
+	if (native == INVALID_SOCKET || !set_non_blocking(native))
+	{
+		log::error("socket creation failed (winsock error {})", WSAGetLastError());
+		if (native != INVALID_SOCKET)
+		{
+			closesocket(native);
+		}
+		freeaddrinfo(results);
+		return false;
+	}
+	const int connect_result =
+		::connect(native, candidate->ai_addr, static_cast<int>(candidate->ai_addrlen));
+	freeaddrinfo(results);
+	if (connect_result != 0 && WSAGetLastError() != WSAEWOULDBLOCK)
+	{
+		log::error("could not start connect to {}:{} (winsock error {})", host, port,
+		           WSAGetLastError());
+		closesocket(native);
+		return false;
+	}
+
+	m_handle = static_cast<std::uintptr_t>(native);
+	m_connecting = true;
+	return true;
+}
+
+connect_status tcp_socket::connect_poll()
+{
+	if (!m_connecting)
+	{
+		return is_open() ? connect_status::connected : connect_status::failed;
+	}
+	if (!is_open())
+	{
+		m_connecting = false;
+		return connect_status::failed;
+	}
+
+	const SOCKET native = to_native(m_handle);
+	fd_set writable;
+	fd_set failed;
+	FD_ZERO(&writable);
+	FD_ZERO(&failed);
+	FD_SET(native, &writable);
+	FD_SET(native, &failed);
+	timeval no_wait{0, 0};
+	const int ready = ::select(0, nullptr, &writable, &failed, &no_wait);
+	if (ready == 0)
+	{
+		return connect_status::pending;
+	}
+	if (ready < 0 || FD_ISSET(native, &failed))
+	{
+		log::error("connect failed (winsock error {})", WSAGetLastError());
+		close();
+		m_connecting = false;
+		return connect_status::failed;
+	}
+
+	int socket_error = 0;
+	int option_length = sizeof(socket_error);
+	if (getsockopt(native, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&socket_error),
+	               &option_length) != 0 ||
+	    socket_error != 0)
+	{
+		log::error("connect failed (socket error {})", socket_error);
+		close();
+		m_connecting = false;
+		return connect_status::failed;
+	}
+
+	// already non-blocking; latency option joins now that the socket is live
+	if (!set_no_delay(native))
+	{
+		log::warning("failed to set TCP_NODELAY (winsock error {})", WSAGetLastError());
+	}
+	m_connecting = false;
+	log::info("connected");
+	return connect_status::connected;
+}
+
 io_result tcp_socket::send_bytes(std::span<const std::uint8_t> data)
 {
 	if (!is_open())
@@ -207,6 +313,7 @@ void tcp_socket::close()
 		closesocket(to_native(m_handle));
 		m_handle = invalid_socket_handle;
 	}
+	m_connecting = false;
 }
 
 tcp_listener::tcp_listener(tcp_listener&& other) noexcept

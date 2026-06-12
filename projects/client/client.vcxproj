@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">
     <ProjectConfiguration Include="Debug|x64">
@@ -29,8 +29,9 @@
   <Import Project="$(SolutionDir)projects\props\common.props" />
   <!-- External dependencies are opt-in. Uncomment as the systems that use them land: -->
   <Import Project="$(SolutionDir)external\sdl3\sdl3.props" />
+  <Import Project="$(SolutionDir)external\stb\stb.props" />
+  <Import Project="$(SolutionDir)external\nlohmann_json\nlohmann_json.props" />
   <!-- <Import Project="$(SolutionDir)external\miniaudio\miniaudio.props" /> -->
-  <!-- <Import Project="$(SolutionDir)external\nlohmann_json\nlohmann_json.props" /> -->
   <PropertyGroup>
     <LocalDebuggerWorkingDirectory>$(SolutionDir)run\client\</LocalDebuggerWorkingDirectory>
     <DebuggerFlavor>WindowsLocalDebugger</DebuggerFlavor>
@@ -45,19 +46,71 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="account_create_screen.cpp" />
     <ClCompile Include="application.cpp" />
+    <ClCompile Include="character_create_screen.cpp" />
+    <ClCompile Include="character_select_screen.cpp" />
+    <ClCompile Include="character_test_screen.cpp" />
+    <ClCompile Include="clipboard.cpp" />
+    <ClCompile Include="exit_screen.cpp" />
+    <ClCompile Include="entity_renderer.cpp" />
+    <ClCompile Include="font.cpp" />
+    <ClCompile Include="lang.cpp" />
+    <ClCompile Include="panel.cpp" />
+    <ClCompile Include="text_box.cpp" />
     <ClCompile Include="helbreath_game.cpp" />
+    <ClCompile Include="loading_screen.cpp" />
+    <ClCompile Include="login_screen.cpp" />
     <ClCompile Include="main.cpp" />
+    <ClCompile Include="main_menu_screen.cpp" />
+    <ClCompile Include="overlay.cpp" />
+    <ClCompile Include="screen_manager.cpp" />
     <ClCompile Include="sdl_renderer.cpp" />
+    <ClCompile Include="splash_screen.cpp" />
+    <ClCompile Include="sprite.cpp" />
+    <ClCompile Include="sprite_collection.cpp" />
+    <ClCompile Include="stb_implementation.cpp">
+      <!-- third-party single-header implementations; relaxed warnings here, never via
+           in-source pragmas (coding standards) -->
+      <WarningLevel>Level1</WarningLevel>
+      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
     <ClCompile Include="window.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="account_create_screen.h" />
     <ClInclude Include="application.h" />
+    <ClInclude Include="character_create_screen.h" />
+    <ClInclude Include="character_select_screen.h" />
+    <ClInclude Include="character_test_screen.h" />
+    <ClInclude Include="appearance_colors.h" />
+    <ClInclude Include="asset_ids.h" />
+    <ClInclude Include="body_actions.h" />
+    <ClInclude Include="clipboard.h" />
     <ClInclude Include="events.h" />
+    <ClInclude Include="exit_screen.h" />
+    <ClInclude Include="lang.h" />
+    <ClInclude Include="panel.h" />
+    <ClInclude Include="text_box.h" />
+    <ClInclude Include="ui_colors.h" />
+    <ClInclude Include="client_session.h" />
+    <ClInclude Include="doll.h" />
+    <ClInclude Include="entity_renderer.h" />
+    <ClInclude Include="font.h" />
     <ClInclude Include="game.h" />
     <ClInclude Include="helbreath_game.h" />
+    <ClInclude Include="loading_screen.h" />
+    <ClInclude Include="login_screen.h" />
+    <ClInclude Include="main_menu_screen.h" />
+    <ClInclude Include="overlay.h" />
     <ClInclude Include="renderer.h" />
+    <ClInclude Include="screen.h" />
+    <ClInclude Include="screen_manager.h" />
     <ClInclude Include="sdl_renderer.h" />
+    <ClInclude Include="splash_screen.h" />
+    <ClInclude Include="sprite.h" />
+    <ClInclude Include="sprite_collection.h" />
+    <ClInclude Include="sprite_font_tables.h" />
     <ClInclude Include="window.h" />
   </ItemGroup>
   <ItemGroup>
@@ -66,4 +119,15 @@
     </ProjectReference>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <!-- Mirror the CONTENTS of assets/ into the debug working directory (run/client)
+       after every build - run/client IS the asset root, like the original's game
+       directory. Only changed files copy. -->
+  <Target Name="CopyAssetsToRunDir" AfterTargets="Build">
+    <ItemGroup>
+      <AssetFiles Include="$(SolutionDir)assets\**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(AssetFiles)"
+          DestinationFiles="@(AssetFiles->'$(SolutionDir)run\client\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+  </Target>
 </Project>

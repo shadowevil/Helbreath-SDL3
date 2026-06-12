@@ -1,0 +1,5682 @@
+﻿[
+    {
+        "id":  1,
+        "name":  "Dagger",
+        "art":  "dirk",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  1,
+        "ground_sprite":  1,
+        "ground_frame":  0
+    },
+    {
+        "id":  2,
+        "name":  "Dagger(S.C)",
+        "art":  "dirk",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  1,
+        "ground_sprite":  1,
+        "ground_frame":  0
+    },
+    {
+        "id":  3,
+        "name":  "Dagger(Swd.breaker)",
+        "art":  "dirk",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  1,
+        "ground_sprite":  1,
+        "ground_frame":  0
+    },
+    {
+        "id":  4,
+        "name":  "Dagger+1",
+        "art":  "dirk",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  1,
+        "ground_sprite":  1,
+        "ground_frame":  0
+    },
+    {
+        "id":  6,
+        "name":  "KightDagger",
+        "art":  "dirk",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  1,
+        "ground_sprite":  1,
+        "ground_frame":  0
+    },
+    {
+        "id":  7,
+        "name":  "Dirk",
+        "art":  "dirk",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  1,
+        "ground_sprite":  1,
+        "ground_frame":  0
+    },
+    {
+        "id":  8,
+        "name":  "ShortSword",
+        "art":  "gradius",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  2,
+        "ground_sprite":  1,
+        "ground_frame":  1
+    },
+    {
+        "id":  9,
+        "name":  "ShortSword+1",
+        "art":  "gradius",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  2,
+        "ground_sprite":  1,
+        "ground_frame":  1
+    },
+    {
+        "id":  11,
+        "name":  "ShortSword(S.C)",
+        "art":  "gradius",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  2,
+        "ground_sprite":  1,
+        "ground_frame":  1
+    },
+    {
+        "id":  12,
+        "name":  "MainGauche",
+        "art":  "gradius",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  2,
+        "ground_sprite":  1,
+        "ground_frame":  1
+    },
+    {
+        "id":  13,
+        "name":  "MainGauche+1",
+        "art":  "gradius",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  2,
+        "ground_sprite":  1,
+        "ground_frame":  1
+    },
+    {
+        "id":  14,
+        "name":  "MainGauche(S.C)",
+        "art":  "gradius",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  2,
+        "ground_sprite":  1,
+        "ground_frame":  1
+    },
+    {
+        "id":  15,
+        "name":  "Gradius",
+        "art":  "gradius",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  2,
+        "ground_sprite":  1,
+        "ground_frame":  1
+    },
+    {
+        "id":  16,
+        "name":  "Gradius+1",
+        "art":  "gradius",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  2,
+        "ground_sprite":  1,
+        "ground_frame":  1
+    },
+    {
+        "id":  17,
+        "name":  "LongSword",
+        "art":  "longsword",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  3,
+        "ground_sprite":  1,
+        "ground_frame":  2
+    },
+    {
+        "id":  18,
+        "name":  "LongSword+1",
+        "art":  "longsword",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  3,
+        "ground_sprite":  1,
+        "ground_frame":  2
+    },
+    {
+        "id":  19,
+        "name":  "LongSword+2",
+        "art":  "longsword",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  3,
+        "ground_sprite":  1,
+        "ground_frame":  2
+    },
+    {
+        "id":  20,
+        "name":  "Excaliber",
+        "art":  "excaliber",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  5,
+        "ground_sprite":  1,
+        "ground_frame":  19
+    },
+    {
+        "id":  22,
+        "name":  "LongSword(S.C)",
+        "art":  "longsword",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  3,
+        "ground_sprite":  1,
+        "ground_frame":  2
+    },
+    {
+        "id":  23,
+        "name":  "Sabre",
+        "art":  "sabre",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  4,
+        "ground_sprite":  1,
+        "ground_frame":  3
+    },
+    {
+        "id":  24,
+        "name":  "Sabre+1",
+        "art":  "sabre",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  4,
+        "ground_sprite":  1,
+        "ground_frame":  3
+    },
+    {
+        "id":  25,
+        "name":  "Scimitar",
+        "art":  "scimitar",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  6,
+        "ground_sprite":  1,
+        "ground_frame":  4
+    },
+    {
+        "id":  26,
+        "name":  "Scimitar+1",
+        "art":  "scimitar",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  6,
+        "ground_sprite":  1,
+        "ground_frame":  4
+    },
+    {
+        "id":  27,
+        "name":  "Scimitar+2",
+        "art":  "scimitar",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  6,
+        "ground_sprite":  1,
+        "ground_frame":  4
+    },
+    {
+        "id":  28,
+        "name":  "Falchion",
+        "art":  "scimitar",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  6,
+        "ground_sprite":  1,
+        "ground_frame":  5
+    },
+    {
+        "id":  29,
+        "name":  "Falchion+1",
+        "art":  "scimitar",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  6,
+        "ground_sprite":  1,
+        "ground_frame":  5
+    },
+    {
+        "id":  30,
+        "name":  "Falchion+2",
+        "art":  "scimitar",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  6,
+        "ground_sprite":  1,
+        "ground_frame":  5
+    },
+    {
+        "id":  31,
+        "name":  "Esterk",
+        "art":  "esterk",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  7,
+        "ground_sprite":  1,
+        "ground_frame":  6
+    },
+    {
+        "id":  32,
+        "name":  "Esterk+1",
+        "art":  "esterk",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  7,
+        "ground_sprite":  1,
+        "ground_frame":  6
+    },
+    {
+        "id":  33,
+        "name":  "Esterk+2",
+        "art":  "esterk",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  7,
+        "ground_sprite":  1,
+        "ground_frame":  6
+    },
+    {
+        "id":  34,
+        "name":  "Rapier",
+        "art":  "esterk",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  7,
+        "ground_sprite":  1,
+        "ground_frame":  6
+    },
+    {
+        "id":  35,
+        "name":  "Rapier+1",
+        "art":  "esterk",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  7,
+        "ground_sprite":  1,
+        "ground_frame":  6
+    },
+    {
+        "id":  36,
+        "name":  "Rapier+2",
+        "art":  "esterk",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  7,
+        "ground_sprite":  1,
+        "ground_frame":  6
+    },
+    {
+        "id":  37,
+        "name":  "TemplerSword",
+        "art":  "esterk",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  7,
+        "ground_sprite":  1,
+        "ground_frame":  6
+    },
+    {
+        "id":  38,
+        "name":  "BroadSword",
+        "art":  "broadsword",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  8,
+        "ground_sprite":  1,
+        "ground_frame":  7
+    },
+    {
+        "id":  39,
+        "name":  "BroadSword+1",
+        "art":  "broadsword",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  8,
+        "ground_sprite":  1,
+        "ground_frame":  7
+    },
+    {
+        "id":  40,
+        "name":  "BroadSword+2",
+        "art":  "broadsword",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  8,
+        "ground_sprite":  1,
+        "ground_frame":  7
+    },
+    {
+        "id":  41,
+        "name":  "BroadSword(S.C)",
+        "art":  "broadsword",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  8,
+        "ground_sprite":  1,
+        "ground_frame":  7
+    },
+    {
+        "id":  42,
+        "name":  "BastadSword",
+        "art":  "bastadsword",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  9,
+        "ground_sprite":  1,
+        "ground_frame":  8
+    },
+    {
+        "id":  43,
+        "name":  "BastadSword+1",
+        "art":  "bastadsword",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  9,
+        "ground_sprite":  1,
+        "ground_frame":  8
+    },
+    {
+        "id":  44,
+        "name":  "BastadSword+2",
+        "art":  "bastadsword",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  9,
+        "ground_sprite":  1,
+        "ground_frame":  8
+    },
+    {
+        "id":  45,
+        "name":  "BastadSword(S.C)",
+        "art":  "bastadsword",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  9,
+        "ground_sprite":  1,
+        "ground_frame":  8
+    },
+    {
+        "id":  46,
+        "name":  "Claymore",
+        "art":  "claymore",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  10,
+        "ground_sprite":  1,
+        "ground_frame":  9
+    },
+    {
+        "id":  47,
+        "name":  "Claymore+1",
+        "art":  "claymore",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  10,
+        "ground_sprite":  1,
+        "ground_frame":  9
+    },
+    {
+        "id":  48,
+        "name":  "Claymore+2",
+        "art":  "claymore",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  10,
+        "ground_sprite":  1,
+        "ground_frame":  9
+    },
+    {
+        "id":  49,
+        "name":  "Claymore(S.C)",
+        "art":  "claymore",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  10,
+        "ground_sprite":  1,
+        "ground_frame":  9
+    },
+    {
+        "id":  50,
+        "name":  "GreatSword",
+        "art":  "greatsword",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  11,
+        "ground_sprite":  1,
+        "ground_frame":  10
+    },
+    {
+        "id":  51,
+        "name":  "GreatSword+1",
+        "art":  "greatsword",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  11,
+        "ground_sprite":  1,
+        "ground_frame":  10
+    },
+    {
+        "id":  52,
+        "name":  "GreatSword+2",
+        "art":  "greatsword",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  11,
+        "ground_sprite":  1,
+        "ground_frame":  10
+    },
+    {
+        "id":  53,
+        "name":  "GreatSword(S.C)",
+        "art":  "greatsword",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  11,
+        "ground_sprite":  1,
+        "ground_frame":  10
+    },
+    {
+        "id":  54,
+        "name":  "Flameberge",
+        "art":  "flameberge",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  12,
+        "ground_sprite":  1,
+        "ground_frame":  11
+    },
+    {
+        "id":  55,
+        "name":  "Flameberge+1",
+        "art":  "flameberge",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  12,
+        "ground_sprite":  1,
+        "ground_frame":  11
+    },
+    {
+        "id":  56,
+        "name":  "Flameberge+2",
+        "art":  "flameberge",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  12,
+        "ground_sprite":  1,
+        "ground_frame":  11
+    },
+    {
+        "id":  57,
+        "name":  "Flameberge(S.C)",
+        "art":  "flameberge",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  12,
+        "ground_sprite":  1,
+        "ground_frame":  11
+    },
+    {
+        "id":  59,
+        "name":  "LightAxe",
+        "art":  "tomahoc",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  22,
+        "ground_sprite":  15,
+        "ground_frame":  2
+    },
+    {
+        "id":  60,
+        "name":  "LightAxe+1",
+        "art":  "tomahoc",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  22,
+        "ground_sprite":  15,
+        "ground_frame":  2
+    },
+    {
+        "id":  61,
+        "name":  "LightAxe+2",
+        "art":  "tomahoc",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  22,
+        "ground_sprite":  15,
+        "ground_frame":  2
+    },
+    {
+        "id":  62,
+        "name":  "Tomahoc",
+        "art":  "tomahoc",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  22,
+        "ground_sprite":  15,
+        "ground_frame":  2
+    },
+    {
+        "id":  63,
+        "name":  "Tomahoc+1",
+        "art":  "tomahoc",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  22,
+        "ground_sprite":  15,
+        "ground_frame":  2
+    },
+    {
+        "id":  64,
+        "name":  "Tomahoc+2",
+        "art":  "tomahoc",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  22,
+        "ground_sprite":  15,
+        "ground_frame":  2
+    },
+    {
+        "id":  65,
+        "name":  "SexonAxe",
+        "art":  "sexonaxe",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  23,
+        "ground_sprite":  15,
+        "ground_frame":  3
+    },
+    {
+        "id":  66,
+        "name":  "SexonAxe+1",
+        "art":  "sexonaxe",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  23,
+        "ground_sprite":  15,
+        "ground_frame":  3
+    },
+    {
+        "id":  67,
+        "name":  "SexonAxe+2",
+        "art":  "sexonaxe",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  23,
+        "ground_sprite":  15,
+        "ground_frame":  3
+    },
+    {
+        "id":  68,
+        "name":  "DoubleAxe",
+        "art":  "doubleaxe",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  20,
+        "ground_sprite":  15,
+        "ground_frame":  0
+    },
+    {
+        "id":  69,
+        "name":  "DoubleAxe+1",
+        "art":  "doubleaxe",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  20,
+        "ground_sprite":  15,
+        "ground_frame":  0
+    },
+    {
+        "id":  70,
+        "name":  "DoubleAxe+2",
+        "art":  "doubleaxe",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  20,
+        "ground_sprite":  15,
+        "ground_frame":  0
+    },
+    {
+        "id":  71,
+        "name":  "WarAxe",
+        "art":  "waraxe",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  21,
+        "ground_sprite":  15,
+        "ground_frame":  1
+    },
+    {
+        "id":  72,
+        "name":  "WarAxe+1",
+        "art":  "waraxe",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  21,
+        "ground_sprite":  15,
+        "ground_frame":  1
+    },
+    {
+        "id":  73,
+        "name":  "WarAxe+2",
+        "art":  "waraxe",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  21,
+        "ground_sprite":  15,
+        "ground_frame":  1
+    },
+    {
+        "id":  74,
+        "name":  "4BladeGoldenAxe",
+        "art":  "goldenaxe",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  24,
+        "ground_sprite":  15,
+        "ground_frame":  4
+    },
+    {
+        "id":  75,
+        "name":  "ShortBow",
+        "art":  "shortbow",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  40,
+        "ground_sprite":  2,
+        "ground_frame":  0
+    },
+    {
+        "id":  76,
+        "name":  "LongBow",
+        "art":  "longbow",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  41,
+        "ground_sprite":  2,
+        "ground_frame":  1
+    },
+    {
+        "id":  77,
+        "name":  "Arrow",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  10
+    },
+    {
+        "id":  78,
+        "name":  "PoisonArrow",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  10
+    },
+    {
+        "id":  79,
+        "name":  "WoodShield",
+        "art":  "woodshield",
+        "color":  0,
+        "equip_pos":  7,
+        "appearance":  1,
+        "ground_sprite":  3,
+        "ground_frame":  0
+    },
+    {
+        "id":  80,
+        "name":  "LeatherShield",
+        "art":  "leathershield",
+        "color":  0,
+        "equip_pos":  7,
+        "appearance":  2,
+        "ground_sprite":  3,
+        "ground_frame":  1
+    },
+    {
+        "id":  81,
+        "name":  "TargeShield",
+        "art":  "targeshield",
+        "color":  0,
+        "equip_pos":  7,
+        "appearance":  3,
+        "ground_sprite":  3,
+        "ground_frame":  2
+    },
+    {
+        "id":  82,
+        "name":  "ScootermShield",
+        "art":  "scootermshield",
+        "color":  0,
+        "equip_pos":  7,
+        "appearance":  4,
+        "ground_sprite":  3,
+        "ground_frame":  3
+    },
+    {
+        "id":  83,
+        "name":  "BlondeShield",
+        "art":  "blondeshield",
+        "color":  0,
+        "equip_pos":  7,
+        "appearance":  5,
+        "ground_sprite":  3,
+        "ground_frame":  4
+    },
+    {
+        "id":  84,
+        "name":  "IronShield",
+        "art":  "ironshield",
+        "color":  0,
+        "equip_pos":  7,
+        "appearance":  6,
+        "ground_sprite":  3,
+        "ground_frame":  5
+    },
+    {
+        "id":  85,
+        "name":  "LagiShield",
+        "art":  "lagishield",
+        "color":  0,
+        "equip_pos":  7,
+        "appearance":  7,
+        "ground_sprite":  3,
+        "ground_frame":  6
+    },
+    {
+        "id":  86,
+        "name":  "KnightShield",
+        "art":  "gmshield",
+        "color":  0,
+        "equip_pos":  7,
+        "appearance":  8,
+        "ground_sprite":  3,
+        "ground_frame":  7
+    },
+    {
+        "id":  87,
+        "name":  "TowerShield",
+        "art":  "towershield",
+        "color":  0,
+        "equip_pos":  7,
+        "appearance":  9,
+        "ground_sprite":  3,
+        "ground_frame":  8
+    },
+    {
+        "id":  88,
+        "name":  "GuildAdmissionTicket",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  9
+    },
+    {
+        "id":  89,
+        "name":  "GuildSecessionTicket",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  9
+    },
+    {
+        "id":  90,
+        "name":  "Gold",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  0
+    },
+    {
+        "id":  91,
+        "name":  "RedPotion",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  1
+    },
+    {
+        "id":  92,
+        "name":  "BigRedPotion",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  2
+    },
+    {
+        "id":  93,
+        "name":  "BluePotion",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  3
+    },
+    {
+        "id":  94,
+        "name":  "BigBluePotion",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  4
+    },
+    {
+        "id":  95,
+        "name":  "GreenPotion",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  5
+    },
+    {
+        "id":  96,
+        "name":  "BigGreenPotion",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  6
+    },
+    {
+        "id":  97,
+        "name":  "DilutionPotion",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  5
+    },
+    {
+        "id":  98,
+        "name":  "Baguette",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  8
+    },
+    {
+        "id":  99,
+        "name":  "Meat",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  7
+    },
+    {
+        "id":  100,
+        "name":  "Fish",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  11
+    },
+    {
+        "id":  101,
+        "name":  "RedFish",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  14
+    },
+    {
+        "id":  102,
+        "name":  "GreenFish",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  15
+    },
+    {
+        "id":  103,
+        "name":  "YellowFish",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  16
+    },
+    {
+        "id":  104,
+        "name":  "Map",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  9
+    },
+    {
+        "id":  105,
+        "name":  "FishingRod",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  14,
+        "ground_frame":  0
+    },
+    {
+        "id":  106,
+        "name":  "PretendCorpseManual",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  92
+    },
+    {
+        "id":  107,
+        "name":  "ArcheryManual",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  92
+    },
+    {
+        "id":  108,
+        "name":  "ShieldManual",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  92
+    },
+    {
+        "id":  109,
+        "name":  "LongSwordManual",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  92
+    },
+    {
+        "id":  110,
+        "name":  "FencingManual",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  92
+    },
+    {
+        "id":  111,
+        "name":  "FishingManual",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  92
+    },
+    {
+        "id":  112,
+        "name":  "AxeManual",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  92
+    },
+    {
+        "id":  113,
+        "name":  "MagicResistManual",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  92
+    },
+    {
+        "id":  114,
+        "name":  "RecallScroll",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  9
+    },
+    {
+        "id":  115,
+        "name":  "InvisibilityScroll",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  9
+    },
+    {
+        "id":  116,
+        "name":  "DetectInviScroll",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  9
+    },
+    {
+        "id":  117,
+        "name":  "BleedingIslandTicket",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  9
+    },
+    {
+        "id":  188,
+        "name":  "SnakeMeat",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  17
+    },
+    {
+        "id":  189,
+        "name":  "SnakeSkin",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  18
+    },
+    {
+        "id":  190,
+        "name":  "SnakeTeeth",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  19
+    },
+    {
+        "id":  191,
+        "name":  "SnakeTongue",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  20
+    },
+    {
+        "id":  192,
+        "name":  "AntLeg",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  21
+    },
+    {
+        "id":  193,
+        "name":  "AntFeeler",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  22
+    },
+    {
+        "id":  194,
+        "name":  "CyclopsEye",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  23
+    },
+    {
+        "id":  195,
+        "name":  "CyclopsHandEdge",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  24
+    },
+    {
+        "id":  196,
+        "name":  "CyclopsHeart",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  25
+    },
+    {
+        "id":  197,
+        "name":  "CyclopsMeat",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  26
+    },
+    {
+        "id":  198,
+        "name":  "CyclopsLeather",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  27
+    },
+    {
+        "id":  199,
+        "name":  "HelboundHeart",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  28
+    },
+    {
+        "id":  200,
+        "name":  "HelboundLeather",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  29
+    },
+    {
+        "id":  201,
+        "name":  "HelboundTail",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  30
+    },
+    {
+        "id":  202,
+        "name":  "HelboundTeeth",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  31
+    },
+    {
+        "id":  203,
+        "name":  "HelboundClaw",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  32
+    },
+    {
+        "id":  204,
+        "name":  "HelboundTongue",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  33
+    },
+    {
+        "id":  205,
+        "name":  "LumpofClay",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  34
+    },
+    {
+        "id":  206,
+        "name":  "OrcMeat",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  35
+    },
+    {
+        "id":  207,
+        "name":  "OrcLeather",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  36
+    },
+    {
+        "id":  208,
+        "name":  "OrcTeeth",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  37
+    },
+    {
+        "id":  209,
+        "name":  "OgreHair",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  38
+    },
+    {
+        "id":  210,
+        "name":  "OgreHeart",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  39
+    },
+    {
+        "id":  211,
+        "name":  "OgreMeat",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  40
+    },
+    {
+        "id":  212,
+        "name":  "OgreLeather",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  41
+    },
+    {
+        "id":  213,
+        "name":  "OgreTeeth",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  42
+    },
+    {
+        "id":  214,
+        "name":  "OgreClaw",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  43
+    },
+    {
+        "id":  215,
+        "name":  "ScorpionPincers",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  44
+    },
+    {
+        "id":  216,
+        "name":  "ScorpionMeat",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  45
+    },
+    {
+        "id":  217,
+        "name":  "ScorpionSting",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  46
+    },
+    {
+        "id":  218,
+        "name":  "ScorpionSkin",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  47
+    },
+    {
+        "id":  219,
+        "name":  "SkeletonBones",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  48
+    },
+    {
+        "id":  220,
+        "name":  "SlimeJelly",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  49
+    },
+    {
+        "id":  221,
+        "name":  "StoneGolemPiece",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  50
+    },
+    {
+        "id":  222,
+        "name":  "TrollHeart",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  51
+    },
+    {
+        "id":  223,
+        "name":  "TrollMeat",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  52
+    },
+    {
+        "id":  224,
+        "name":  "TrollLeather",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  53
+    },
+    {
+        "id":  225,
+        "name":  "TrollClaw",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  54
+    },
+    {
+        "id":  226,
+        "name":  "AlchemyManual",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  92
+    },
+    {
+        "id":  227,
+        "name":  "AlchemyBowl",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  55
+    },
+    {
+        "id":  230,
+        "name":  "MiningManual",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  92
+    },
+    {
+        "id":  231,
+        "name":  "PickAxe",
+        "art":  "pickaxe",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  25,
+        "ground_sprite":  15,
+        "ground_frame":  5
+    },
+    {
+        "id":  232,
+        "name":  "Hoe",
+        "art":  "hoe",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  27,
+        "ground_sprite":  15,
+        "ground_frame":  9
+    },
+    {
+        "id":  235,
+        "name":  "ManufacturingManual",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  92
+    },
+    {
+        "id":  236,
+        "name":  "ManufacturingHammer",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  113
+    },
+    {
+        "id":  237,
+        "name":  "HammerAttackManual",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  92
+    },
+    {
+        "id":  245,
+        "name":  "AresdenFlag(Master)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  56
+    },
+    {
+        "id":  246,
+        "name":  "ElvineFlag(Master)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  57
+    },
+    {
+        "id":  247,
+        "name":  "AresdenFlag",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  56
+    },
+    {
+        "id":  248,
+        "name":  "ElvineFlag",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  57
+    },
+    {
+        "id":  250,
+        "name":  "WandAttackManual",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  92
+    },
+    {
+        "id":  256,
+        "name":  "MagicWand(MS20)",
+        "art":  "magicwand",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  36,
+        "ground_sprite":  17,
+        "ground_frame":  1
+    },
+    {
+        "id":  257,
+        "name":  "MagicWand(MS10)",
+        "art":  "magicwand",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  36,
+        "ground_sprite":  17,
+        "ground_frame":  1
+    },
+    {
+        "id":  258,
+        "name":  "MagicWand(MS0)",
+        "art":  "magicwand",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  36,
+        "ground_sprite":  17,
+        "ground_frame":  1
+    },
+    {
+        "id":  259,
+        "name":  "MagicWand(M.Shield)",
+        "art":  "magicwand",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  36,
+        "ground_sprite":  17,
+        "ground_frame":  1
+    },
+    {
+        "id":  270,
+        "name":  "HairColorPotion",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  5
+    },
+    {
+        "id":  271,
+        "name":  "HairStylePotion",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  5
+    },
+    {
+        "id":  272,
+        "name":  "SkinColorPotion",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  5
+    },
+    {
+        "id":  273,
+        "name":  "InvisibilityPotion",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  5
+    },
+    {
+        "id":  274,
+        "name":  "SexChangePotion",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  5
+    },
+    {
+        "id":  275,
+        "name":  "OgrePotion",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  5
+    },
+    {
+        "id":  276,
+        "name":  "UnderWearPotion",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  5
+    },
+    {
+        "id":  290,
+        "name":  "Flameberge+3(LLF)",
+        "art":  "flameberge",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  12,
+        "ground_sprite":  1,
+        "ground_frame":  11
+    },
+    {
+        "id":  291,
+        "name":  "MagicWand(MS30-LLF)",
+        "art":  "magicwand_35",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  35,
+        "ground_sprite":  17,
+        "ground_frame":  0
+    },
+    {
+        "id":  292,
+        "name":  "GoldenAxe(LLF)",
+        "art":  "goldenaxe",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  24,
+        "ground_sprite":  15,
+        "ground_frame":  4
+    },
+    {
+        "id":  300,
+        "name":  "MagicNecklace(RM10)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  6,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  4
+    },
+    {
+        "id":  305,
+        "name":  "MagicNecklace(DM+1)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  6,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  5
+    },
+    {
+        "id":  308,
+        "name":  "MagicNecklace(MS10)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  6,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  7
+    },
+    {
+        "id":  311,
+        "name":  "MagicNecklace(DF+10)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  6,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  6
+    },
+    {
+        "id":  315,
+        "name":  "GoldNecklace",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  6,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  8
+    },
+    {
+        "id":  316,
+        "name":  "SilverNecklace",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  6,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  9
+    },
+    {
+        "id":  331,
+        "name":  "GoldRing",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  10,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  14
+    },
+    {
+        "id":  332,
+        "name":  "SilverRing",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  10,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  15
+    },
+    {
+        "id":  333,
+        "name":  "PlatinumRing",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  10,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  15
+    },
+    {
+        "id":  334,
+        "name":  "LuckyGoldRing",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  10,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  13
+    },
+    {
+        "id":  335,
+        "name":  "EmeraldRing",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  10,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  10
+    },
+    {
+        "id":  336,
+        "name":  "SapphireRing",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  10,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  11
+    },
+    {
+        "id":  337,
+        "name":  "RubyRing",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  10,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  12
+    },
+    {
+        "id":  338,
+        "name":  "MemorialRing",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  10,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  12
+    },
+    {
+        "id":  350,
+        "name":  "Diamond",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  16,
+        "ground_frame":  42
+    },
+    {
+        "id":  351,
+        "name":  "Ruby",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  16,
+        "ground_frame":  43
+    },
+    {
+        "id":  352,
+        "name":  "Sapphire",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  16,
+        "ground_frame":  44
+    },
+    {
+        "id":  353,
+        "name":  "Emerald",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  16,
+        "ground_frame":  45
+    },
+    {
+        "id":  354,
+        "name":  "GoldNugget",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  16,
+        "ground_frame":  21
+    },
+    {
+        "id":  355,
+        "name":  "Coal",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  16,
+        "ground_frame":  22
+    },
+    {
+        "id":  356,
+        "name":  "SilverNugget",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  16,
+        "ground_frame":  23
+    },
+    {
+        "id":  357,
+        "name":  "IronOre",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  16,
+        "ground_frame":  24
+    },
+    {
+        "id":  358,
+        "name":  "Crystal",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  16,
+        "ground_frame":  46
+    },
+    {
+        "id":  360,
+        "name":  "Dye(Indigo)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  58
+    },
+    {
+        "id":  361,
+        "name":  "Dye(Crimson-Red)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  58
+    },
+    {
+        "id":  362,
+        "name":  "Dye(Brown)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  58
+    },
+    {
+        "id":  363,
+        "name":  "Dye(Gold)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  58
+    },
+    {
+        "id":  364,
+        "name":  "Dye(Green)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  62
+    },
+    {
+        "id":  365,
+        "name":  "Dye(Gray)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  63
+    },
+    {
+        "id":  366,
+        "name":  "Dye(Aqua)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  58
+    },
+    {
+        "id":  367,
+        "name":  "Dye(Pink)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  58
+    },
+    {
+        "id":  368,
+        "name":  "Dye(Violet)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  66
+    },
+    {
+        "id":  369,
+        "name":  "Dye(Blue)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  67
+    },
+    {
+        "id":  370,
+        "name":  "Dye(Tan)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  68
+    },
+    {
+        "id":  371,
+        "name":  "Dye(Khaki)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  69
+    },
+    {
+        "id":  372,
+        "name":  "Dye(Yellow)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  70
+    },
+    {
+        "id":  373,
+        "name":  "Dye(Red)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  71
+    },
+    {
+        "id":  374,
+        "name":  "Dye(Black)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  58
+    },
+    {
+        "id":  375,
+        "name":  "DecolorationPotion",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  58
+    },
+    {
+        "id":  380,
+        "name":  "IceStormManual",
+        "art":  null,
+        "color":  1,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  91
+    },
+    {
+        "id":  381,
+        "name":  "MassFireStrikeManual",
+        "art":  null,
+        "color":  2,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  91
+    },
+    {
+        "id":  382,
+        "name":  "BloodyShockW.Manual",
+        "art":  null,
+        "color":  2,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  91
+    },
+    {
+        "id":  385,
+        "name":  "HandAttackManual",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  92
+    },
+    {
+        "id":  386,
+        "name":  "ShortSwordManual",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  92
+    },
+    {
+        "id":  390,
+        "name":  "PowerGreenPotion",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  5
+    },
+    {
+        "id":  391,
+        "name":  "SuperGreenPotion",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  5
+    },
+    {
+        "id":  400,
+        "name":  "AresdenHeroCape",
+        "art":  "aresdenherocape",
+        "color":  0,
+        "equip_pos":  12,
+        "appearance":  1,
+        "ground_sprite":  20,
+        "ground_frame":  0
+    },
+    {
+        "id":  401,
+        "name":  "ElvineHeroCape",
+        "art":  "elvineherocape",
+        "color":  0,
+        "equip_pos":  12,
+        "appearance":  2,
+        "ground_sprite":  20,
+        "ground_frame":  1
+    },
+    {
+        "id":  402,
+        "name":  "Cape",
+        "art":  "cape",
+        "color":  0,
+        "equip_pos":  12,
+        "appearance":  3,
+        "ground_sprite":  20,
+        "ground_frame":  2
+    },
+    {
+        "id":  403,
+        "name":  "aHeroHelm(M)",
+        "art":  "aherohelm",
+        "color":  0,
+        "equip_pos":  1,
+        "appearance":  10,
+        "ground_sprite":  21,
+        "ground_frame":  7
+    },
+    {
+        "id":  404,
+        "name":  "aHeroHelm(W)",
+        "art":  "aherohelm",
+        "color":  0,
+        "equip_pos":  1,
+        "appearance":  10,
+        "ground_sprite":  21,
+        "ground_frame":  7
+    },
+    {
+        "id":  405,
+        "name":  "eHeroHelm(M)",
+        "art":  "eherohelm",
+        "color":  0,
+        "equip_pos":  1,
+        "appearance":  9,
+        "ground_sprite":  21,
+        "ground_frame":  6
+    },
+    {
+        "id":  406,
+        "name":  "eHeroHelm(W)",
+        "art":  "eherohelm",
+        "color":  0,
+        "equip_pos":  1,
+        "appearance":  9,
+        "ground_sprite":  21,
+        "ground_frame":  6
+    },
+    {
+        "id":  407,
+        "name":  "aHeroCap(M)",
+        "art":  "aherocap",
+        "color":  0,
+        "equip_pos":  1,
+        "appearance":  12,
+        "ground_sprite":  21,
+        "ground_frame":  9
+    },
+    {
+        "id":  408,
+        "name":  "aHeroCap(W)",
+        "art":  "aherocap",
+        "color":  0,
+        "equip_pos":  1,
+        "appearance":  12,
+        "ground_sprite":  21,
+        "ground_frame":  9
+    },
+    {
+        "id":  409,
+        "name":  "eHeroCap(M)",
+        "art":  "eherocap",
+        "color":  0,
+        "equip_pos":  1,
+        "appearance":  11,
+        "ground_sprite":  21,
+        "ground_frame":  8
+    },
+    {
+        "id":  410,
+        "name":  "eHeroCap(W)",
+        "art":  "eherocap",
+        "color":  0,
+        "equip_pos":  1,
+        "appearance":  11,
+        "ground_sprite":  21,
+        "ground_frame":  8
+    },
+    {
+        "id":  411,
+        "name":  "aHeroArmor(M)",
+        "art":  "aheroarmor",
+        "color":  0,
+        "equip_pos":  2,
+        "appearance":  9,
+        "ground_sprite":  9,
+        "ground_frame":  8
+    },
+    {
+        "id":  412,
+        "name":  "aHeroArmor(W)",
+        "art":  "aheroarmor",
+        "color":  0,
+        "equip_pos":  2,
+        "appearance":  10,
+        "ground_sprite":  13,
+        "ground_frame":  9
+    },
+    {
+        "id":  413,
+        "name":  "eHeroArmor(M)",
+        "art":  "eheroarmor",
+        "color":  0,
+        "equip_pos":  2,
+        "appearance":  8,
+        "ground_sprite":  9,
+        "ground_frame":  7
+    },
+    {
+        "id":  414,
+        "name":  "eHeroArmor(W)",
+        "art":  "eheroarmor",
+        "color":  0,
+        "equip_pos":  2,
+        "appearance":  9,
+        "ground_sprite":  13,
+        "ground_frame":  8
+    },
+    {
+        "id":  415,
+        "name":  "aHeroRobe(M)",
+        "art":  "aherorobe",
+        "color":  0,
+        "equip_pos":  2,
+        "appearance":  11,
+        "ground_sprite":  9,
+        "ground_frame":  10
+    },
+    {
+        "id":  416,
+        "name":  "aHeroRobe(W)",
+        "art":  "aherorobe",
+        "color":  0,
+        "equip_pos":  2,
+        "appearance":  12,
+        "ground_sprite":  13,
+        "ground_frame":  11
+    },
+    {
+        "id":  417,
+        "name":  "eHeroRobe(M)",
+        "art":  "eherorobe",
+        "color":  0,
+        "equip_pos":  2,
+        "appearance":  10,
+        "ground_sprite":  9,
+        "ground_frame":  9
+    },
+    {
+        "id":  418,
+        "name":  "eHeroRobe(W)",
+        "art":  "eherorobe",
+        "color":  0,
+        "equip_pos":  2,
+        "appearance":  11,
+        "ground_sprite":  13,
+        "ground_frame":  10
+    },
+    {
+        "id":  419,
+        "name":  "aHeroHauberk(M)",
+        "art":  "aherohauberk",
+        "color":  0,
+        "equip_pos":  3,
+        "appearance":  4,
+        "ground_sprite":  7,
+        "ground_frame":  3
+    },
+    {
+        "id":  420,
+        "name":  "aHeroHauberk(W)",
+        "art":  "aherohauberk",
+        "color":  0,
+        "equip_pos":  3,
+        "appearance":  5,
+        "ground_sprite":  11,
+        "ground_frame":  4
+    },
+    {
+        "id":  421,
+        "name":  "eHeroHauberk(M)",
+        "art":  "eherohauberk",
+        "color":  0,
+        "equip_pos":  3,
+        "appearance":  3,
+        "ground_sprite":  7,
+        "ground_frame":  2
+    },
+    {
+        "id":  422,
+        "name":  "eHeroHauberk(W)",
+        "art":  "eherohauberk",
+        "color":  0,
+        "equip_pos":  3,
+        "appearance":  4,
+        "ground_sprite":  11,
+        "ground_frame":  3
+    },
+    {
+        "id":  423,
+        "name":  "aHeroLeggings(M)",
+        "art":  "aheroleggings",
+        "color":  0,
+        "equip_pos":  4,
+        "appearance":  6,
+        "ground_sprite":  8,
+        "ground_frame":  5
+    },
+    {
+        "id":  424,
+        "name":  "aHeroLeggings(W)",
+        "art":  "aheroleggings",
+        "color":  0,
+        "equip_pos":  4,
+        "appearance":  7,
+        "ground_sprite":  12,
+        "ground_frame":  6
+    },
+    {
+        "id":  425,
+        "name":  "eHeroLeggings(M)",
+        "art":  "eheroleggings",
+        "color":  0,
+        "equip_pos":  4,
+        "appearance":  5,
+        "ground_sprite":  8,
+        "ground_frame":  4
+    },
+    {
+        "id":  426,
+        "name":  "eHeroLeggings(W)",
+        "art":  "eheroleggings",
+        "color":  0,
+        "equip_pos":  4,
+        "appearance":  6,
+        "ground_sprite":  12,
+        "ground_frame":  5
+    },
+    {
+        "id":  427,
+        "name":  "AresdenHeroCape+1",
+        "art":  "aresdenherocape_4",
+        "color":  0,
+        "equip_pos":  12,
+        "appearance":  4,
+        "ground_sprite":  20,
+        "ground_frame":  3
+    },
+    {
+        "id":  428,
+        "name":  "ElvineHeroCape+1",
+        "art":  "elvineherocape_5",
+        "color":  0,
+        "equip_pos":  12,
+        "appearance":  5,
+        "ground_sprite":  20,
+        "ground_frame":  4
+    },
+    {
+        "id":  429,
+        "name":  "Cape+1",
+        "art":  "cape_6",
+        "color":  0,
+        "equip_pos":  12,
+        "appearance":  6,
+        "ground_sprite":  20,
+        "ground_frame":  5
+    },
+    {
+        "id":  450,
+        "name":  "Shoes",
+        "art":  "shoes",
+        "color":  0,
+        "equip_pos":  5,
+        "appearance":  1,
+        "ground_sprite":  5,
+        "ground_frame":  0
+    },
+    {
+        "id":  451,
+        "name":  "LongBoots",
+        "art":  "longboots",
+        "color":  0,
+        "equip_pos":  5,
+        "appearance":  2,
+        "ground_sprite":  5,
+        "ground_frame":  1
+    },
+    {
+        "id":  453,
+        "name":  "Shirt(M)",
+        "art":  "shirt",
+        "color":  0,
+        "equip_pos":  3,
+        "appearance":  1,
+        "ground_sprite":  7,
+        "ground_frame":  0
+    },
+    {
+        "id":  454,
+        "name":  "Hauberk(M)",
+        "art":  "hauberk",
+        "color":  0,
+        "equip_pos":  3,
+        "appearance":  2,
+        "ground_sprite":  7,
+        "ground_frame":  1
+    },
+    {
+        "id":  455,
+        "name":  "LeatherArmor(M)",
+        "art":  "leatherarmor",
+        "color":  0,
+        "equip_pos":  2,
+        "appearance":  1,
+        "ground_sprite":  9,
+        "ground_frame":  0
+    },
+    {
+        "id":  456,
+        "name":  "ChainMail(M)",
+        "art":  "chainmail",
+        "color":  0,
+        "equip_pos":  2,
+        "appearance":  2,
+        "ground_sprite":  9,
+        "ground_frame":  1
+    },
+    {
+        "id":  457,
+        "name":  "ScaleMail(M)",
+        "art":  "scalemail",
+        "color":  0,
+        "equip_pos":  2,
+        "appearance":  3,
+        "ground_sprite":  9,
+        "ground_frame":  2
+    },
+    {
+        "id":  458,
+        "name":  "PlateMail(M)",
+        "art":  "platemail",
+        "color":  0,
+        "equip_pos":  2,
+        "appearance":  4,
+        "ground_sprite":  9,
+        "ground_frame":  3
+    },
+    {
+        "id":  459,
+        "name":  "Trousers(M)",
+        "art":  "trousers",
+        "color":  0,
+        "equip_pos":  4,
+        "appearance":  1,
+        "ground_sprite":  8,
+        "ground_frame":  0
+    },
+    {
+        "id":  460,
+        "name":  "KneeTrousers(M)",
+        "art":  "kneetrousers",
+        "color":  0,
+        "equip_pos":  4,
+        "appearance":  2,
+        "ground_sprite":  8,
+        "ground_frame":  1
+    },
+    {
+        "id":  461,
+        "name":  "ChainHose(M)",
+        "art":  "chainhose",
+        "color":  0,
+        "equip_pos":  4,
+        "appearance":  3,
+        "ground_sprite":  8,
+        "ground_frame":  2
+    },
+    {
+        "id":  462,
+        "name":  "PlateLeggings(M)",
+        "art":  "plateleggings",
+        "color":  0,
+        "equip_pos":  4,
+        "appearance":  4,
+        "ground_sprite":  8,
+        "ground_frame":  3
+    },
+    {
+        "id":  470,
+        "name":  "Chemise(W)",
+        "art":  "chemise",
+        "color":  0,
+        "equip_pos":  3,
+        "appearance":  1,
+        "ground_sprite":  11,
+        "ground_frame":  0
+    },
+    {
+        "id":  471,
+        "name":  "Shirt(W)",
+        "art":  "shirt",
+        "color":  0,
+        "equip_pos":  3,
+        "appearance":  2,
+        "ground_sprite":  11,
+        "ground_frame":  1
+    },
+    {
+        "id":  472,
+        "name":  "Hauberk(W)",
+        "art":  "hauberk",
+        "color":  0,
+        "equip_pos":  3,
+        "appearance":  3,
+        "ground_sprite":  11,
+        "ground_frame":  2
+    },
+    {
+        "id":  473,
+        "name":  "Bodice(W)",
+        "art":  "bodice",
+        "color":  0,
+        "equip_pos":  2,
+        "appearance":  1,
+        "ground_sprite":  13,
+        "ground_frame":  0
+    },
+    {
+        "id":  474,
+        "name":  "LongBodice(W)",
+        "art":  "longbodice",
+        "color":  0,
+        "equip_pos":  2,
+        "appearance":  2,
+        "ground_sprite":  13,
+        "ground_frame":  1
+    },
+    {
+        "id":  475,
+        "name":  "LeatherArmor(W)",
+        "art":  "leatherarmor",
+        "color":  0,
+        "equip_pos":  2,
+        "appearance":  3,
+        "ground_sprite":  13,
+        "ground_frame":  2
+    },
+    {
+        "id":  476,
+        "name":  "ChainMail(W)",
+        "art":  "chainmail",
+        "color":  0,
+        "equip_pos":  2,
+        "appearance":  4,
+        "ground_sprite":  13,
+        "ground_frame":  3
+    },
+    {
+        "id":  477,
+        "name":  "ScaleMail(W)",
+        "art":  "scalemail",
+        "color":  0,
+        "equip_pos":  2,
+        "appearance":  5,
+        "ground_sprite":  13,
+        "ground_frame":  4
+    },
+    {
+        "id":  478,
+        "name":  "PlateMail(W)",
+        "art":  "platemail",
+        "color":  0,
+        "equip_pos":  2,
+        "appearance":  6,
+        "ground_sprite":  13,
+        "ground_frame":  5
+    },
+    {
+        "id":  479,
+        "name":  "Skirt(W)",
+        "art":  "skirt",
+        "color":  0,
+        "equip_pos":  4,
+        "appearance":  1,
+        "ground_sprite":  12,
+        "ground_frame":  0
+    },
+    {
+        "id":  480,
+        "name":  "Trousers(W)",
+        "art":  "trousers",
+        "color":  0,
+        "equip_pos":  4,
+        "appearance":  2,
+        "ground_sprite":  12,
+        "ground_frame":  1
+    },
+    {
+        "id":  481,
+        "name":  "KneeTrousers(W)",
+        "art":  "kneetrousers",
+        "color":  0,
+        "equip_pos":  4,
+        "appearance":  3,
+        "ground_sprite":  12,
+        "ground_frame":  2
+    },
+    {
+        "id":  482,
+        "name":  "ChainHose(W)",
+        "art":  "chainhose",
+        "color":  0,
+        "equip_pos":  4,
+        "appearance":  4,
+        "ground_sprite":  12,
+        "ground_frame":  3
+    },
+    {
+        "id":  483,
+        "name":  "PlateLeggings(W)",
+        "art":  "plateleggings",
+        "color":  0,
+        "equip_pos":  4,
+        "appearance":  5,
+        "ground_sprite":  12,
+        "ground_frame":  4
+    },
+    {
+        "id":  484,
+        "name":  "Tunic(M)",
+        "art":  "tunic",
+        "color":  0,
+        "equip_pos":  2,
+        "appearance":  5,
+        "ground_sprite":  9,
+        "ground_frame":  4
+    },
+    {
+        "id":  490,
+        "name":  "BloodSword",
+        "art":  "broadsword",
+        "color":  9,
+        "equip_pos":  9,
+        "appearance":  8,
+        "ground_sprite":  1,
+        "ground_frame":  7
+    },
+    {
+        "id":  491,
+        "name":  "BloodAxe",
+        "art":  "waraxe",
+        "color":  9,
+        "equip_pos":  8,
+        "appearance":  21,
+        "ground_sprite":  15,
+        "ground_frame":  1
+    },
+    {
+        "id":  492,
+        "name":  "BloodRapier",
+        "art":  "esterk",
+        "color":  9,
+        "equip_pos":  8,
+        "appearance":  7,
+        "ground_sprite":  1,
+        "ground_frame":  6
+    },
+    {
+        "id":  500,
+        "name":  "IronIngot",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  76
+    },
+    {
+        "id":  501,
+        "name":  "SuperCoal",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  88
+    },
+    {
+        "id":  502,
+        "name":  "UltraCoal",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  88
+    },
+    {
+        "id":  503,
+        "name":  "GoldIngot",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  74
+    },
+    {
+        "id":  504,
+        "name":  "SilverIngot",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  75
+    },
+    {
+        "id":  505,
+        "name":  "BlondeIngot",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  77
+    },
+    {
+        "id":  506,
+        "name":  "MithralIngot",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  78
+    },
+    {
+        "id":  507,
+        "name":  "BlondeStone",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  79
+    },
+    {
+        "id":  508,
+        "name":  "Mithral",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  80
+    },
+    {
+        "id":  511,
+        "name":  "ArenaTicket",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  89
+    },
+    {
+        "id":  513,
+        "name":  "ArenaTicket(2)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  89
+    },
+    {
+        "id":  515,
+        "name":  "ArenaTicket(3)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  89
+    },
+    {
+        "id":  517,
+        "name":  "ArenaTicket(4)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  89
+    },
+    {
+        "id":  520,
+        "name":  "Bouquette",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  81
+    },
+    {
+        "id":  521,
+        "name":  "FlowerBasket",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  82
+    },
+    {
+        "id":  522,
+        "name":  "Flowerpot",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  83
+    },
+    {
+        "id":  530,
+        "name":  "ArenaTicket(5)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  89
+    },
+    {
+        "id":  531,
+        "name":  "ArenaTicket(6)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  89
+    },
+    {
+        "id":  532,
+        "name":  "ArenaTicket(7)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  89
+    },
+    {
+        "id":  533,
+        "name":  "ArenaTicket(8)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  89
+    },
+    {
+        "id":  534,
+        "name":  "ArenaTicket(9)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  89
+    },
+    {
+        "id":  540,
+        "name":  "DemonEye",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  93
+    },
+    {
+        "id":  541,
+        "name":  "DemonHeart",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  94
+    },
+    {
+        "id":  542,
+        "name":  "DemonMeat",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  95
+    },
+    {
+        "id":  543,
+        "name":  "DemonLeather",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  96
+    },
+    {
+        "id":  544,
+        "name":  "UnicornHeart",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  97
+    },
+    {
+        "id":  545,
+        "name":  "UnicornHorn",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  98
+    },
+    {
+        "id":  546,
+        "name":  "UnicornMeat",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  99
+    },
+    {
+        "id":  547,
+        "name":  "UnicornLeather",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  100
+    },
+    {
+        "id":  548,
+        "name":  "WerewolfHeart",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  101
+    },
+    {
+        "id":  549,
+        "name":  "WerewolfNail",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  102
+    },
+    {
+        "id":  550,
+        "name":  "WerewolfMeat",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  103
+    },
+    {
+        "id":  551,
+        "name":  "WerewolfTail",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  104
+    },
+    {
+        "id":  552,
+        "name":  "WerewolfTeeth",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  105
+    },
+    {
+        "id":  553,
+        "name":  "WerewolfLeather",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  106
+    },
+    {
+        "id":  554,
+        "name":  "WerewolfClaw",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  107
+    },
+    {
+        "id":  560,
+        "name":  "BattleAxe",
+        "art":  "battleaxe",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  26,
+        "ground_sprite":  15,
+        "ground_frame":  6
+    },
+    {
+        "id":  570,
+        "name":  "RedCarp",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  14
+    },
+    {
+        "id":  571,
+        "name":  "GreenCarp",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  15
+    },
+    {
+        "id":  572,
+        "name":  "GoldCarp",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  16
+    },
+    {
+        "id":  573,
+        "name":  "CrucianCarp",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  12
+    },
+    {
+        "id":  574,
+        "name":  "BlueSeaBream",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  84
+    },
+    {
+        "id":  575,
+        "name":  "Salmon",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  85
+    },
+    {
+        "id":  576,
+        "name":  "RedSeaBream",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  86
+    },
+    {
+        "id":  577,
+        "name":  "GrayMullet",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  87
+    },
+    {
+        "id":  580,
+        "name":  "BattleAxe+1",
+        "art":  "battleaxe",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  26,
+        "ground_sprite":  15,
+        "ground_frame":  6
+    },
+    {
+        "id":  581,
+        "name":  "BattleAxe+2",
+        "art":  "battleaxe",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  26,
+        "ground_sprite":  15,
+        "ground_frame":  6
+    },
+    {
+        "id":  582,
+        "name":  "Sabre+2",
+        "art":  "sabre",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  4,
+        "ground_sprite":  1,
+        "ground_frame":  3
+    },
+    {
+        "id":  590,
+        "name":  "Robe(M)",
+        "art":  "robe",
+        "color":  0,
+        "equip_pos":  2,
+        "appearance":  6,
+        "ground_sprite":  9,
+        "ground_frame":  5
+    },
+    {
+        "id":  591,
+        "name":  "Robe(W)",
+        "art":  "robe",
+        "color":  0,
+        "equip_pos":  2,
+        "appearance":  7,
+        "ground_sprite":  13,
+        "ground_frame":  6
+    },
+    {
+        "id":  600,
+        "name":  "Helm(M)",
+        "art":  "helm",
+        "color":  0,
+        "equip_pos":  1,
+        "appearance":  4,
+        "ground_sprite":  21,
+        "ground_frame":  0
+    },
+    {
+        "id":  601,
+        "name":  "FullHelm(M)",
+        "art":  "fullhelm",
+        "color":  0,
+        "equip_pos":  1,
+        "appearance":  1,
+        "ground_sprite":  21,
+        "ground_frame":  1
+    },
+    {
+        "id":  602,
+        "name":  "Helm(W)",
+        "art":  "helm",
+        "color":  0,
+        "equip_pos":  1,
+        "appearance":  4,
+        "ground_sprite":  21,
+        "ground_frame":  0
+    },
+    {
+        "id":  603,
+        "name":  "FullHelm(W)",
+        "art":  "fullhelm",
+        "color":  0,
+        "equip_pos":  1,
+        "appearance":  1,
+        "ground_sprite":  21,
+        "ground_frame":  1
+    },
+    {
+        "id":  610,
+        "name":  "XelimaBlade",
+        "art":  "greatsword",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  11,
+        "ground_sprite":  1,
+        "ground_frame":  13
+    },
+    {
+        "id":  611,
+        "name":  "XelimaAxe",
+        "art":  "battleaxe",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  26,
+        "ground_sprite":  1,
+        "ground_frame":  12
+    },
+    {
+        "id":  612,
+        "name":  "XelimaRapier",
+        "art":  "esterk",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  7,
+        "ground_sprite":  1,
+        "ground_frame":  14
+    },
+    {
+        "id":  613,
+        "name":  "SwordofMedusa",
+        "art":  "greatsword",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  11,
+        "ground_sprite":  1,
+        "ground_frame":  16
+    },
+    {
+        "id":  614,
+        "name":  "SwordofIceElemental",
+        "art":  "greatsword",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  11,
+        "ground_sprite":  1,
+        "ground_frame":  15
+    },
+    {
+        "id":  615,
+        "name":  "GiantSword",
+        "art":  "giantsword",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  13,
+        "ground_sprite":  1,
+        "ground_frame":  18
+    },
+    {
+        "id":  616,
+        "name":  "DemonSlayer",
+        "art":  "giantsword",
+        "color":  9,
+        "equip_pos":  9,
+        "appearance":  13,
+        "ground_sprite":  1,
+        "ground_frame":  17
+    },
+    {
+        "id":  617,
+        "name":  "CompositeBow",
+        "art":  "longbow",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  41,
+        "ground_sprite":  2,
+        "ground_frame":  2
+    },
+    {
+        "id":  618,
+        "name":  "DarkElfBow",
+        "art":  "shortbow",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  40,
+        "ground_sprite":  2,
+        "ground_frame":  3
+    },
+    {
+        "id":  620,
+        "name":  "MerienShield",
+        "art":  "towershield",
+        "color":  0,
+        "equip_pos":  7,
+        "appearance":  9,
+        "ground_sprite":  3,
+        "ground_frame":  9
+    },
+    {
+        "id":  621,
+        "name":  "MerienPlateMailM",
+        "art":  "platemail",
+        "color":  5,
+        "equip_pos":  2,
+        "appearance":  4,
+        "ground_sprite":  9,
+        "ground_frame":  3
+    },
+    {
+        "id":  622,
+        "name":  "MerienPlateMailW",
+        "art":  "platemail",
+        "color":  5,
+        "equip_pos":  2,
+        "appearance":  6,
+        "ground_sprite":  13,
+        "ground_frame":  5
+    },
+    {
+        "id":  623,
+        "name":  "GM-Shield",
+        "art":  "gmshield",
+        "color":  0,
+        "equip_pos":  7,
+        "appearance":  8,
+        "ground_sprite":  3,
+        "ground_frame":  7
+    },
+    {
+        "id":  630,
+        "name":  "RingoftheXelima",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  10,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  25
+    },
+    {
+        "id":  631,
+        "name":  "RingoftheAbaddon",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  10,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  26
+    },
+    {
+        "id":  632,
+        "name":  "RingofOgrepower",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  10,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  29
+    },
+    {
+        "id":  633,
+        "name":  "RingofDemonpower",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  10,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  28
+    },
+    {
+        "id":  634,
+        "name":  "RingofWizard",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  10,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  30
+    },
+    {
+        "id":  635,
+        "name":  "RingofMage",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  10,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  31
+    },
+    {
+        "id":  636,
+        "name":  "RingofGrandMage",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  10,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  32
+    },
+    {
+        "id":  637,
+        "name":  "KnecklaceOfLightPro",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  6,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  33
+    },
+    {
+        "id":  638,
+        "name":  "KnecklaceOfFirePro",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  6,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  34
+    },
+    {
+        "id":  639,
+        "name":  "KnecklaceOfPoisonPro",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  6,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  35
+    },
+    {
+        "id":  640,
+        "name":  "KnecklaceOfSufferent",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  6,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  36
+    },
+    {
+        "id":  641,
+        "name":  "KnecklaceOfMedusa",
+        "art":  null,
+        "color":  5,
+        "equip_pos":  6,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  36
+    },
+    {
+        "id":  642,
+        "name":  "KnecklaceOfIcePro",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  6,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  37
+    },
+    {
+        "id":  643,
+        "name":  "KnecklaceOfIceEle",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  6,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  38
+    },
+    {
+        "id":  644,
+        "name":  "KnecklaceOfAirEle",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  6,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  40
+    },
+    {
+        "id":  645,
+        "name":  "KnecklaceOfEfreet",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  6,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  41
+    },
+    {
+        "id":  646,
+        "name":  "NecklaceOfBeholder",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  6,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  47
+    },
+    {
+        "id":  647,
+        "name":  "NecklaceOfStoneGol",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  6,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  48
+    },
+    {
+        "id":  648,
+        "name":  "NecklaceOfLiche",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  6,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  51
+    },
+    {
+        "id":  650,
+        "name":  "ZemstoneofSacrifice",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  39
+    },
+    {
+        "id":  651,
+        "name":  "GreenBall",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  123
+    },
+    {
+        "id":  652,
+        "name":  "RedBall",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  124
+    },
+    {
+        "id":  653,
+        "name":  "YellowBall",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  125
+    },
+    {
+        "id":  654,
+        "name":  "BlueBall",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  126
+    },
+    {
+        "id":  655,
+        "name":  "PearlBall",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  127
+    },
+    {
+        "id":  656,
+        "name":  "StoneOfXelima",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  128
+    },
+    {
+        "id":  657,
+        "name":  "StoneOfMerien",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  129
+    },
+    {
+        "id":  658,
+        "name":  "AresdenMinePotion",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  1
+    },
+    {
+        "id":  659,
+        "name":  "ElvineMinePotion",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  1
+    },
+    {
+        "id":  660,
+        "name":  "UnfreezePotion",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  130
+    },
+    {
+        "id":  671,
+        "name":  "KnightRapier",
+        "art":  "esterk",
+        "color":  11,
+        "equip_pos":  8,
+        "appearance":  7,
+        "ground_sprite":  1,
+        "ground_frame":  6
+    },
+    {
+        "id":  672,
+        "name":  "KnightGreatSword",
+        "art":  "greatsword",
+        "color":  11,
+        "equip_pos":  9,
+        "appearance":  11,
+        "ground_sprite":  1,
+        "ground_frame":  10
+    },
+    {
+        "id":  673,
+        "name":  "KnightFlameberge",
+        "art":  "flameberge",
+        "color":  11,
+        "equip_pos":  9,
+        "appearance":  12,
+        "ground_sprite":  1,
+        "ground_frame":  11
+    },
+    {
+        "id":  674,
+        "name":  "KnightWarAxe",
+        "art":  "waraxe",
+        "color":  11,
+        "equip_pos":  8,
+        "appearance":  21,
+        "ground_sprite":  15,
+        "ground_frame":  1
+    },
+    {
+        "id":  675,
+        "name":  "KnightPlateMail(M)",
+        "art":  "platemail",
+        "color":  11,
+        "equip_pos":  2,
+        "appearance":  4,
+        "ground_sprite":  9,
+        "ground_frame":  3
+    },
+    {
+        "id":  676,
+        "name":  "KnightPlateMail(W)",
+        "art":  "platemail",
+        "color":  11,
+        "equip_pos":  2,
+        "appearance":  6,
+        "ground_sprite":  13,
+        "ground_frame":  5
+    },
+    {
+        "id":  677,
+        "name":  "KnightPlateLeg(M)",
+        "art":  "plateleggings",
+        "color":  11,
+        "equip_pos":  4,
+        "appearance":  4,
+        "ground_sprite":  8,
+        "ground_frame":  3
+    },
+    {
+        "id":  678,
+        "name":  "KnightPlateLeg(W)",
+        "art":  "plateleggings",
+        "color":  11,
+        "equip_pos":  4,
+        "appearance":  5,
+        "ground_sprite":  12,
+        "ground_frame":  4
+    },
+    {
+        "id":  679,
+        "name":  "KnightFullHelm(M)",
+        "art":  "fullhelm",
+        "color":  11,
+        "equip_pos":  1,
+        "appearance":  1,
+        "ground_sprite":  21,
+        "ground_frame":  1
+    },
+    {
+        "id":  680,
+        "name":  "KnightFullHelm(W)",
+        "art":  "fullhelm",
+        "color":  11,
+        "equip_pos":  1,
+        "appearance":  1,
+        "ground_sprite":  21,
+        "ground_frame":  1
+    },
+    {
+        "id":  681,
+        "name":  "WizardHauberk(M)",
+        "art":  "hauberk",
+        "color":  11,
+        "equip_pos":  3,
+        "appearance":  2,
+        "ground_sprite":  7,
+        "ground_frame":  1
+    },
+    {
+        "id":  682,
+        "name":  "WizardHauberk(W)",
+        "art":  "hauberk",
+        "color":  11,
+        "equip_pos":  3,
+        "appearance":  3,
+        "ground_sprite":  11,
+        "ground_frame":  2
+    },
+    {
+        "id":  683,
+        "name":  "WizMagicWand(MS20)",
+        "art":  "magicwand",
+        "color":  4,
+        "equip_pos":  8,
+        "appearance":  36,
+        "ground_sprite":  17,
+        "ground_frame":  1
+    },
+    {
+        "id":  684,
+        "name":  "WizMagicWand(MS10)",
+        "art":  "magicwand",
+        "color":  4,
+        "equip_pos":  8,
+        "appearance":  36,
+        "ground_sprite":  17,
+        "ground_frame":  1
+    },
+    {
+        "id":  685,
+        "name":  "WizardRobe(M)",
+        "art":  "robe",
+        "color":  11,
+        "equip_pos":  2,
+        "appearance":  6,
+        "ground_sprite":  9,
+        "ground_frame":  5
+    },
+    {
+        "id":  686,
+        "name":  "WizardRobe(W)",
+        "art":  "robe",
+        "color":  11,
+        "equip_pos":  2,
+        "appearance":  7,
+        "ground_sprite":  13,
+        "ground_frame":  6
+    },
+    {
+        "id":  687,
+        "name":  "KnightHauberk(M)",
+        "art":  "hauberk",
+        "color":  11,
+        "equip_pos":  3,
+        "appearance":  2,
+        "ground_sprite":  7,
+        "ground_frame":  1
+    },
+    {
+        "id":  688,
+        "name":  "KnightHauberk(W)",
+        "art":  "hauberk",
+        "color":  11,
+        "equip_pos":  3,
+        "appearance":  3,
+        "ground_sprite":  11,
+        "ground_frame":  2
+    },
+    {
+        "id":  700,
+        "name":  "SangAhHauberk",
+        "art":  "hauberk",
+        "color":  6,
+        "equip_pos":  3,
+        "appearance":  2,
+        "ground_sprite":  7,
+        "ground_frame":  1
+    },
+    {
+        "id":  701,
+        "name":  "SangAhFullHel",
+        "art":  "fullhelm",
+        "color":  6,
+        "equip_pos":  1,
+        "appearance":  1,
+        "ground_sprite":  21,
+        "ground_frame":  1
+    },
+    {
+        "id":  702,
+        "name":  "SangAhLeggings",
+        "art":  "plateleggings",
+        "color":  6,
+        "equip_pos":  4,
+        "appearance":  4,
+        "ground_sprite":  8,
+        "ground_frame":  3
+    },
+    {
+        "id":  703,
+        "name":  "SangAhFlameberge",
+        "art":  "flameberge",
+        "color":  6,
+        "equip_pos":  9,
+        "appearance":  12,
+        "ground_sprite":  1,
+        "ground_frame":  11
+    },
+    {
+        "id":  704,
+        "name":  "SangAhPlateMail",
+        "art":  "platemail",
+        "color":  6,
+        "equip_pos":  2,
+        "appearance":  4,
+        "ground_sprite":  9,
+        "ground_frame":  3
+    },
+    {
+        "id":  705,
+        "name":  "SangAhJewel",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  16,
+        "ground_frame":  42
+    },
+    {
+        "id":  706,
+        "name":  "DarkKnightHauberk",
+        "art":  "hauberk",
+        "color":  6,
+        "equip_pos":  3,
+        "appearance":  2,
+        "ground_sprite":  7,
+        "ground_frame":  1
+    },
+    {
+        "id":  707,
+        "name":  "DarkKnightFullHelm",
+        "art":  "fullhelm",
+        "color":  6,
+        "equip_pos":  1,
+        "appearance":  1,
+        "ground_sprite":  21,
+        "ground_frame":  1
+    },
+    {
+        "id":  708,
+        "name":  "DarkKnightLeggings",
+        "art":  "plateleggings",
+        "color":  6,
+        "equip_pos":  4,
+        "appearance":  4,
+        "ground_sprite":  8,
+        "ground_frame":  3
+    },
+    {
+        "id":  709,
+        "name":  "DarkKnightFlameberge",
+        "art":  "flameberge",
+        "color":  6,
+        "equip_pos":  9,
+        "appearance":  12,
+        "ground_sprite":  1,
+        "ground_frame":  11
+    },
+    {
+        "id":  710,
+        "name":  "DarkKnightPlateMail",
+        "art":  "platemail",
+        "color":  6,
+        "equip_pos":  2,
+        "appearance":  4,
+        "ground_sprite":  9,
+        "ground_frame":  3
+    },
+    {
+        "id":  711,
+        "name":  "DarkMageHauberk",
+        "art":  "hauberk",
+        "color":  6,
+        "equip_pos":  3,
+        "appearance":  2,
+        "ground_sprite":  7,
+        "ground_frame":  1
+    },
+    {
+        "id":  712,
+        "name":  "DarkMageChainMail",
+        "art":  "chainmail",
+        "color":  6,
+        "equip_pos":  2,
+        "appearance":  2,
+        "ground_sprite":  9,
+        "ground_frame":  1
+    },
+    {
+        "id":  713,
+        "name":  "DarkMageLeggings",
+        "art":  "plateleggings",
+        "color":  6,
+        "equip_pos":  4,
+        "appearance":  4,
+        "ground_sprite":  8,
+        "ground_frame":  3
+    },
+    {
+        "id":  714,
+        "name":  "DarkMageMagicStaff",
+        "art":  "magicwand",
+        "color":  6,
+        "equip_pos":  8,
+        "appearance":  36,
+        "ground_sprite":  17,
+        "ground_frame":  1
+    },
+    {
+        "id":  715,
+        "name":  "DarkMageRobe",
+        "art":  "robe",
+        "color":  6,
+        "equip_pos":  2,
+        "appearance":  6,
+        "ground_sprite":  9,
+        "ground_frame":  5
+    },
+    {
+        "id":  716,
+        "name":  "DarkMageLedderArmor",
+        "art":  "leatherarmor",
+        "color":  6,
+        "equip_pos":  2,
+        "appearance":  1,
+        "ground_sprite":  9,
+        "ground_frame":  0
+    },
+    {
+        "id":  717,
+        "name":  "DarkKnightRapier",
+        "art":  "esterk",
+        "color":  6,
+        "equip_pos":  8,
+        "appearance":  7,
+        "ground_sprite":  1,
+        "ground_frame":  6
+    },
+    {
+        "id":  718,
+        "name":  "DarkKnightGreatSword",
+        "art":  "greatsword",
+        "color":  6,
+        "equip_pos":  9,
+        "appearance":  11,
+        "ground_sprite":  1,
+        "ground_frame":  10
+    },
+    {
+        "id":  719,
+        "name":  "DarkMageScaleMail",
+        "art":  "scalemail",
+        "color":  6,
+        "equip_pos":  2,
+        "appearance":  3,
+        "ground_sprite":  9,
+        "ground_frame":  2
+    },
+    {
+        "id":  720,
+        "name":  "Songpyon",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  115
+    },
+    {
+        "id":  721,
+        "name":  "Ginseng",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  114
+    },
+    {
+        "id":  722,
+        "name":  "BeefRibSet",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  116
+    },
+    {
+        "id":  723,
+        "name":  "Wine",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  117
+    },
+    {
+        "id":  724,
+        "name":  "DarkKnightHauberkW",
+        "art":  "hauberk",
+        "color":  6,
+        "equip_pos":  3,
+        "appearance":  3,
+        "ground_sprite":  11,
+        "ground_frame":  2
+    },
+    {
+        "id":  725,
+        "name":  "DarkKnightFullHelmW",
+        "art":  "fullhelm",
+        "color":  6,
+        "equip_pos":  1,
+        "appearance":  1,
+        "ground_sprite":  21,
+        "ground_frame":  1
+    },
+    {
+        "id":  726,
+        "name":  "DarkKnightLeggingsW",
+        "art":  "plateleggings",
+        "color":  6,
+        "equip_pos":  4,
+        "appearance":  5,
+        "ground_sprite":  12,
+        "ground_frame":  4
+    },
+    {
+        "id":  727,
+        "name":  "DarkKnightFlamebergW",
+        "art":  "flameberge",
+        "color":  6,
+        "equip_pos":  9,
+        "appearance":  12,
+        "ground_sprite":  1,
+        "ground_frame":  11
+    },
+    {
+        "id":  728,
+        "name":  "DarkKnightPlateMailW",
+        "art":  "platemail",
+        "color":  6,
+        "equip_pos":  2,
+        "appearance":  6,
+        "ground_sprite":  13,
+        "ground_frame":  5
+    },
+    {
+        "id":  729,
+        "name":  "DarkMageHauberkW",
+        "art":  "hauberk",
+        "color":  6,
+        "equip_pos":  3,
+        "appearance":  3,
+        "ground_sprite":  11,
+        "ground_frame":  2
+    },
+    {
+        "id":  730,
+        "name":  "DarkMageChainMailW",
+        "art":  "chainmail",
+        "color":  6,
+        "equip_pos":  2,
+        "appearance":  4,
+        "ground_sprite":  13,
+        "ground_frame":  3
+    },
+    {
+        "id":  731,
+        "name":  "DarkMageLeggingsW",
+        "art":  "plateleggings",
+        "color":  6,
+        "equip_pos":  4,
+        "appearance":  5,
+        "ground_sprite":  12,
+        "ground_frame":  4
+    },
+    {
+        "id":  732,
+        "name":  "DarkMageMagicStaffW",
+        "art":  "magicwand",
+        "color":  6,
+        "equip_pos":  8,
+        "appearance":  36,
+        "ground_sprite":  17,
+        "ground_frame":  1
+    },
+    {
+        "id":  733,
+        "name":  "DarkMageRobeW",
+        "art":  "robe",
+        "color":  6,
+        "equip_pos":  2,
+        "appearance":  7,
+        "ground_sprite":  13,
+        "ground_frame":  6
+    },
+    {
+        "id":  734,
+        "name":  "RingofArcmage",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  10,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  49
+    },
+    {
+        "id":  735,
+        "name":  "RingofDragonpower",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  10,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  50
+    },
+    {
+        "id":  736,
+        "name":  "SangAhGiantSword",
+        "art":  "giantsword",
+        "color":  6,
+        "equip_pos":  9,
+        "appearance":  13,
+        "ground_sprite":  1,
+        "ground_frame":  18
+    },
+    {
+        "id":  737,
+        "name":  "DarkKnightGiantSword",
+        "art":  "giantsword",
+        "color":  6,
+        "equip_pos":  9,
+        "appearance":  13,
+        "ground_sprite":  1,
+        "ground_frame":  18
+    },
+    {
+        "id":  738,
+        "name":  "DarkMageMagicWand",
+        "art":  "magicwand_35",
+        "color":  6,
+        "equip_pos":  8,
+        "appearance":  35,
+        "ground_sprite":  17,
+        "ground_frame":  0
+    },
+    {
+        "id":  740,
+        "name":  "5000GoldPocket",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  118
+    },
+    {
+        "id":  741,
+        "name":  "10000GoldPocket",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  119
+    },
+    {
+        "id":  742,
+        "name":  "50000GoldPocket",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  120
+    },
+    {
+        "id":  743,
+        "name":  "100000GoldPocket",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  121
+    },
+    {
+        "id":  744,
+        "name":  "1000000GoldPocket",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  122
+    },
+    {
+        "id":  745,
+        "name":  "BlackKnightTemple",
+        "art":  "blackknighttemple",
+        "color":  6,
+        "equip_pos":  9,
+        "appearance":  14,
+        "ground_sprite":  1,
+        "ground_frame":  20
+    },
+    {
+        "id":  746,
+        "name":  "BlackMageTemple",
+        "art":  "blackmagetemple",
+        "color":  6,
+        "equip_pos":  8,
+        "appearance":  37,
+        "ground_sprite":  17,
+        "ground_frame":  2
+    },
+    {
+        "id":  750,
+        "name":  "Horned-Helm(M)",
+        "art":  "hornedhelm",
+        "color":  0,
+        "equip_pos":  1,
+        "appearance":  5,
+        "ground_sprite":  21,
+        "ground_frame":  2
+    },
+    {
+        "id":  751,
+        "name":  "Wings-Helm(M)",
+        "art":  "wingshelm",
+        "color":  0,
+        "equip_pos":  1,
+        "appearance":  6,
+        "ground_sprite":  21,
+        "ground_frame":  3
+    },
+    {
+        "id":  752,
+        "name":  "Wizard-Cap(M)",
+        "art":  "wizardcap",
+        "color":  0,
+        "equip_pos":  1,
+        "appearance":  7,
+        "ground_sprite":  21,
+        "ground_frame":  4
+    },
+    {
+        "id":  753,
+        "name":  "Wizard-Hat(M)",
+        "art":  "wizardhat",
+        "color":  0,
+        "equip_pos":  1,
+        "appearance":  8,
+        "ground_sprite":  21,
+        "ground_frame":  5
+    },
+    {
+        "id":  754,
+        "name":  "Horned-Helm(W)",
+        "art":  "hornedhelm",
+        "color":  0,
+        "equip_pos":  1,
+        "appearance":  5,
+        "ground_sprite":  21,
+        "ground_frame":  2
+    },
+    {
+        "id":  755,
+        "name":  "Wings-Helm(W)",
+        "art":  "wingshelm",
+        "color":  0,
+        "equip_pos":  1,
+        "appearance":  6,
+        "ground_sprite":  21,
+        "ground_frame":  3
+    },
+    {
+        "id":  756,
+        "name":  "Wizard-Cap(W)",
+        "art":  "wizardcap",
+        "color":  0,
+        "equip_pos":  1,
+        "appearance":  7,
+        "ground_sprite":  21,
+        "ground_frame":  4
+    },
+    {
+        "id":  757,
+        "name":  "Wizard-Hat(W)",
+        "art":  "wizardhat",
+        "color":  0,
+        "equip_pos":  1,
+        "appearance":  8,
+        "ground_sprite":  21,
+        "ground_frame":  5
+    },
+    {
+        "id":  760,
+        "name":  "Hammer",
+        "art":  "hammer",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  30,
+        "ground_sprite":  15,
+        "ground_frame":  7
+    },
+    {
+        "id":  761,
+        "name":  "BattleHammer",
+        "art":  "battlehammer",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  31,
+        "ground_sprite":  15,
+        "ground_frame":  8
+    },
+    {
+        "id":  762,
+        "name":  "GiantBattleHammer",
+        "art":  "battlehammer",
+        "color":  9,
+        "equip_pos":  9,
+        "appearance":  31,
+        "ground_sprite":  15,
+        "ground_frame":  8
+    },
+    {
+        "id":  765,
+        "name":  "ThirdMemorialRing",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  10,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  11
+    },
+    {
+        "id":  770,
+        "name":  "SantaCostume(M)",
+        "art":  "santacostume",
+        "color":  0,
+        "equip_pos":  13,
+        "appearance":  7,
+        "ground_sprite":  9,
+        "ground_frame":  6
+    },
+    {
+        "id":  771,
+        "name":  "SantaCostume(W)",
+        "art":  "santacostume",
+        "color":  0,
+        "equip_pos":  13,
+        "appearance":  8,
+        "ground_sprite":  13,
+        "ground_frame":  7
+    },
+    {
+        "id":  780,
+        "name":  "RedCandy",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  131
+    },
+    {
+        "id":  781,
+        "name":  "BlueCandy",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  132
+    },
+    {
+        "id":  782,
+        "name":  "GreenCandy",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  133
+    },
+    {
+        "id":  800,
+        "name":  "FarmingManual",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  92
+    },
+    {
+        "id":  801,
+        "name":  "SeedBag(WaterMelon)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  137
+    },
+    {
+        "id":  802,
+        "name":  "SeedBag(Pumpkin)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  137
+    },
+    {
+        "id":  803,
+        "name":  "SeedBag(Garlic)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  137
+    },
+    {
+        "id":  804,
+        "name":  "SeedBag(Barley)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  137
+    },
+    {
+        "id":  805,
+        "name":  "SeedBag(Carrot)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  137
+    },
+    {
+        "id":  806,
+        "name":  "SeedBag(Radish)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  137
+    },
+    {
+        "id":  807,
+        "name":  "SeedBag(Corn)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  137
+    },
+    {
+        "id":  808,
+        "name":  "SeedBag(CBellflower)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  137
+    },
+    {
+        "id":  809,
+        "name":  "SeedBag(Melone)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  137
+    },
+    {
+        "id":  810,
+        "name":  "SeedBag(Tommato)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  137
+    },
+    {
+        "id":  811,
+        "name":  "SeedBag(Grapes)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  137
+    },
+    {
+        "id":  812,
+        "name":  "SeedBag(BlueGrapes)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  137
+    },
+    {
+        "id":  813,
+        "name":  "SeedBag(Mushroom)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  137
+    },
+    {
+        "id":  814,
+        "name":  "SeedBag(Ginseng)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  137
+    },
+    {
+        "id":  820,
+        "name":  "WaterMelon",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  138
+    },
+    {
+        "id":  821,
+        "name":  "Pumpkin",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  139
+    },
+    {
+        "id":  822,
+        "name":  "Garlic",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  140
+    },
+    {
+        "id":  823,
+        "name":  "Barley",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  141
+    },
+    {
+        "id":  824,
+        "name":  "Carrot",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  142
+    },
+    {
+        "id":  825,
+        "name":  "Radish",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  143
+    },
+    {
+        "id":  826,
+        "name":  "Corn",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  144
+    },
+    {
+        "id":  827,
+        "name":  "ChineseBellflower",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  145
+    },
+    {
+        "id":  828,
+        "name":  "Melone",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  146
+    },
+    {
+        "id":  829,
+        "name":  "Tommato",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  147
+    },
+    {
+        "id":  830,
+        "name":  "Grapes",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  148
+    },
+    {
+        "id":  831,
+        "name":  "BlueGrapes",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  149
+    },
+    {
+        "id":  832,
+        "name":  "Mushroom",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  6,
+        "ground_frame":  150
+    },
+    {
+        "id":  840,
+        "name":  "SuperRedPotion",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  134
+    },
+    {
+        "id":  841,
+        "name":  "SuperBluePotion",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  135
+    },
+    {
+        "id":  842,
+        "name":  "SuperGreenPotion",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  136
+    },
+    {
+        "id":  843,
+        "name":  "BarbarianHammer",
+        "art":  "barbarianhammer",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  32,
+        "ground_sprite":  15,
+        "ground_frame":  10
+    },
+    {
+        "id":  844,
+        "name":  "BlackShadowSword",
+        "art":  "blackshadowsword",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  33,
+        "ground_sprite":  1,
+        "ground_frame":  25
+    },
+    {
+        "id":  845,
+        "name":  "StormBringer",
+        "art":  "stormbringer",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  15,
+        "ground_sprite":  1,
+        "ground_frame":  26
+    },
+    {
+        "id":  846,
+        "name":  "The_Devastator",
+        "art":  "thedevastator",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  19,
+        "ground_sprite":  1,
+        "ground_frame":  21
+    },
+    {
+        "id":  847,
+        "name":  "DarkExecutor",
+        "art":  "darkexecutor",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  16,
+        "ground_sprite":  1,
+        "ground_frame":  24
+    },
+    {
+        "id":  848,
+        "name":  "LightingBlade",
+        "art":  "lightingblade",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  29,
+        "ground_sprite":  1,
+        "ground_frame":  22
+    },
+    {
+        "id":  849,
+        "name":  "KlonessBlade",
+        "art":  "klonessblade",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  17,
+        "ground_sprite":  1,
+        "ground_frame":  23
+    },
+    {
+        "id":  850,
+        "name":  "KlonessAxe",
+        "art":  "klonessaxe",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  28,
+        "ground_sprite":  15,
+        "ground_frame":  11
+    },
+    {
+        "id":  851,
+        "name":  "KlonessEsterk",
+        "art":  "klonessesterk",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  18,
+        "ground_sprite":  1,
+        "ground_frame":  27
+    },
+    {
+        "id":  852,
+        "name":  "CancelManual",
+        "art":  null,
+        "color":  1,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  91
+    },
+    {
+        "id":  853,
+        "name":  "E.S.W.Manual",
+        "art":  null,
+        "color":  1,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  91
+    },
+    {
+        "id":  857,
+        "name":  "I.M.CManual",
+        "art":  null,
+        "color":  1,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  91
+    },
+    {
+        "id":  858,
+        "name":  "NecklaceOfMerien",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  6,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  54
+    },
+    {
+        "id":  859,
+        "name":  "NecklaceOfKloness",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  6,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  52
+    },
+    {
+        "id":  860,
+        "name":  "NecklaceOfXelima",
+        "art":  null,
+        "color":  5,
+        "equip_pos":  6,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  53
+    },
+    {
+        "id":  861,
+        "name":  "BerserkWand(MS.20)",
+        "art":  "berserkwand",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  34,
+        "ground_sprite":  17,
+        "ground_frame":  4
+    },
+    {
+        "id":  862,
+        "name":  "BerserkWand(MS.10)",
+        "art":  "berserkwand",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  34,
+        "ground_sprite":  17,
+        "ground_frame":  4
+    },
+    {
+        "id":  863,
+        "name":  "KlonessWand(MS.20)",
+        "art":  "klonesswand",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  39,
+        "ground_sprite":  17,
+        "ground_frame":  5
+    },
+    {
+        "id":  864,
+        "name":  "KlonessWand(MS.10)",
+        "art":  "klonesswand",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  39,
+        "ground_sprite":  17,
+        "ground_frame":  5
+    },
+    {
+        "id":  865,
+        "name":  "ResurWand(MS.20)",
+        "art":  "resurwand",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  38,
+        "ground_sprite":  17,
+        "ground_frame":  3
+    },
+    {
+        "id":  866,
+        "name":  "ResurWand(MS.10)",
+        "art":  "resurwand",
+        "color":  0,
+        "equip_pos":  8,
+        "appearance":  38,
+        "ground_sprite":  17,
+        "ground_frame":  3
+    },
+    {
+        "id":  867,
+        "name":  "AcientTablet",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  155
+    },
+    {
+        "id":  868,
+        "name":  "AcientTablet(LU)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  151
+    },
+    {
+        "id":  869,
+        "name":  "AcientTablet(LD)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  152
+    },
+    {
+        "id":  870,
+        "name":  "AcientTablet(RU)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  153
+    },
+    {
+        "id":  871,
+        "name":  "AcientTablet(RD)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  154
+    },
+    {
+        "id":  873,
+        "name":  "Fire-Bow",
+        "art":  "firebow",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  43,
+        "ground_sprite":  2,
+        "ground_frame":  5
+    },
+    {
+        "id":  874,
+        "name":  "Direction-Bow",
+        "art":  "directionbow",
+        "color":  0,
+        "equip_pos":  9,
+        "appearance":  42,
+        "ground_sprite":  2,
+        "ground_frame":  4
+    },
+    {
+        "id":  875,
+        "name":  "SummonScroll(SOR)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  9
+    },
+    {
+        "id":  876,
+        "name":  "SummonScroll(ATK)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  9
+    },
+    {
+        "id":  877,
+        "name":  "SummonScroll(ELF)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  9
+    },
+    {
+        "id":  878,
+        "name":  "SummonScroll(DSK)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  9
+    },
+    {
+        "id":  879,
+        "name":  "SummonScroll(HBT)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  9
+    },
+    {
+        "id":  880,
+        "name":  "SummonScroll(BAR)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  9
+    },
+    {
+        "id":  881,
+        "name":  "ArmorDye(Indigo)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  58
+    },
+    {
+        "id":  882,
+        "name":  "ArmorDye(CrimsonRed)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  61
+    },
+    {
+        "id":  883,
+        "name":  "ArmorDye(Gold)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  60
+    },
+    {
+        "id":  884,
+        "name":  "ArmorDye(Aqua)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  54
+    },
+    {
+        "id":  885,
+        "name":  "ArmorDye(Pink)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  65
+    },
+    {
+        "id":  886,
+        "name":  "ArmorDye(Violet)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  66
+    },
+    {
+        "id":  887,
+        "name":  "ArmorDye(Blue)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  67
+    },
+    {
+        "id":  888,
+        "name":  "ArmorDye(Khaki)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  69
+    },
+    {
+        "id":  889,
+        "name":  "ArmorDye(Yellow)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  70
+    },
+    {
+        "id":  890,
+        "name":  "ArmorDye(Red)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  71
+    },
+    {
+        "id":  1081,
+        "name":  "MaginDiamond",
+        "art":  null,
+        "color":  9,
+        "equip_pos":  11,
+        "appearance":  -1,
+        "ground_sprite":  22,
+        "ground_frame":  6
+    },
+    {
+        "id":  1082,
+        "name":  "MaginRuby",
+        "art":  null,
+        "color":  9,
+        "equip_pos":  11,
+        "appearance":  -1,
+        "ground_sprite":  22,
+        "ground_frame":  8
+    },
+    {
+        "id":  1083,
+        "name":  "MagicEmerald",
+        "art":  null,
+        "color":  9,
+        "equip_pos":  11,
+        "appearance":  -1,
+        "ground_sprite":  22,
+        "ground_frame":  7
+    },
+    {
+        "id":  1084,
+        "name":  "MagicSapphire",
+        "art":  null,
+        "color":  9,
+        "equip_pos":  11,
+        "appearance":  -1,
+        "ground_sprite":  22,
+        "ground_frame":  9
+    },
+    {
+        "id":  1085,
+        "name":  "LuckyPrizeTicket",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  6,
+        "ground_frame":  9
+    },
+    {
+        "id":  1086,
+        "name":  "MagicNecklace(DF+15)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  6,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  6
+    },
+    {
+        "id":  1087,
+        "name":  "MagicNecklace(DF+20)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  6,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  6
+    },
+    {
+        "id":  1088,
+        "name":  "MagicNecklace(DF+25)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  6,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  6
+    },
+    {
+        "id":  1089,
+        "name":  "MagicNecklace(DF+30)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  6,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  6
+    },
+    {
+        "id":  1090,
+        "name":  "MagicNecklace(DM+2)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  6,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  5
+    },
+    {
+        "id":  1091,
+        "name":  "MagicNecklace(DM+3)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  6,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  5
+    },
+    {
+        "id":  1092,
+        "name":  "MagicNecklace(DM+4)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  6,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  5
+    },
+    {
+        "id":  1093,
+        "name":  "MagicNecklace(DM+5)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  6,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  5
+    },
+    {
+        "id":  1094,
+        "name":  "MagicNecklace(MS12)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  6,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  7
+    },
+    {
+        "id":  1095,
+        "name":  "MagicNecklace(MS14)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  6,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  7
+    },
+    {
+        "id":  1096,
+        "name":  "MagicNecklace(MS16)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  6,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  7
+    },
+    {
+        "id":  1097,
+        "name":  "MagicNecklace(MS18)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  6,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  7
+    },
+    {
+        "id":  1098,
+        "name":  "MagicNecklace(RM15)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  6,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  4
+    },
+    {
+        "id":  1099,
+        "name":  "MagicNecklace(RM20)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  6,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  4
+    },
+    {
+        "id":  1100,
+        "name":  "MagicNecklace(RM25)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  6,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  4
+    },
+    {
+        "id":  1101,
+        "name":  "MagicNecklace(RM30)",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  6,
+        "appearance":  -1,
+        "ground_sprite":  16,
+        "ground_frame":  4
+    },
+    {
+        "id":  1102,
+        "name":  "DiamondWare",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  22,
+        "ground_frame":  1
+    },
+    {
+        "id":  1103,
+        "name":  "RubyWare",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  22,
+        "ground_frame":  3
+    },
+    {
+        "id":  1104,
+        "name":  "SapphireWare",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  22,
+        "ground_frame":  4
+    },
+    {
+        "id":  1105,
+        "name":  "EmeraldWare",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  22,
+        "ground_frame":  2
+    },
+    {
+        "id":  1106,
+        "name":  "CrystalWare",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  1,
+        "ground_sprite":  22,
+        "ground_frame":  5
+    },
+    {
+        "id":  1107,
+        "name":  "CraftingVessel",
+        "art":  null,
+        "color":  0,
+        "equip_pos":  0,
+        "appearance":  -1,
+        "ground_sprite":  22,
+        "ground_frame":  0
+    },
+    {
+        "id":  1108,
+        "name":  "AngelicPandent(STR)",
+        "art":  null,
+        "color":  6,
+        "equip_pos":  11,
+        "appearance":  -1,
+        "ground_sprite":  22,
+        "ground_frame":  11
+    },
+    {
+        "id":  1109,
+        "name":  "AngelicPandent(DEX)",
+        "art":  null,
+        "color":  6,
+        "equip_pos":  11,
+        "appearance":  -1,
+        "ground_sprite":  22,
+        "ground_frame":  10
+    },
+    {
+        "id":  1110,
+        "name":  "AngelicPandent(INT)",
+        "art":  null,
+        "color":  6,
+        "equip_pos":  11,
+        "appearance":  -1,
+        "ground_sprite":  22,
+        "ground_frame":  12
+    },
+    {
+        "id":  1111,
+        "name":  "AngelicPandent(MAG)",
+        "art":  null,
+        "color":  6,
+        "equip_pos":  11,
+        "appearance":  -1,
+        "ground_sprite":  22,
+        "ground_frame":  13
+    }
+]

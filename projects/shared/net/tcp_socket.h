@@ -15,6 +15,13 @@ enum class socket_result : std::uint8_t
 	error,
 };
 
+enum class connect_status : std::uint8_t
+{
+	pending,
+	connected,
+	failed,
+};
+
 struct io_result
 {
 	socket_result result = socket_result::error;
@@ -40,6 +47,20 @@ public:
 	// then switches to non-blocking with TCP_NODELAY so per-frame IO never blocks.
 	bool connect(const std::string& host, std::uint16_t port);
 
+	// Starts a NON-BLOCKING connect so the frame loop never hitches: returns true
+	// when the attempt is underway; poll connect_poll() each tick for the outcome.
+	// (Name resolution is synchronous - use numeric addresses on hot paths.)
+	bool connect_begin(const std::string& host, std::uint16_t port);
+
+	// pending until the handshake settles; connected configures the socket for
+	// per-frame IO; failed closes it.
+	[[nodiscard]] connect_status connect_poll();
+
+	[[nodiscard]] bool is_connecting() const
+	{
+		return m_connecting;
+	}
+
 	[[nodiscard]] bool is_open() const
 	{
 		return m_handle != invalid_socket_handle;
@@ -59,6 +80,7 @@ private:
 	friend class tcp_listener;
 
 	std::uintptr_t m_handle = invalid_socket_handle;
+	bool m_connecting = false;
 };
 
 // Non-blocking accept socket for the server side.

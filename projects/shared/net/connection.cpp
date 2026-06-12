@@ -42,6 +42,11 @@ bool connection::flush()
 	{
 		return false;
 	}
+	if (m_socket.is_connecting())
+	{
+		// the handshake is still settling; buffered messages go out right after
+		return true;
+	}
 	if (m_outbound.empty())
 	{
 		return true;
@@ -70,6 +75,21 @@ bool connection::pump_receive(std::vector<message>& out_messages)
 	if (!m_socket.is_open())
 	{
 		return false;
+	}
+	if (m_socket.is_connecting())
+	{
+		// settle the background handshake first: alive while pending, dead on
+		// failure; on success this same call falls through to normal receiving
+		switch (m_socket.connect_poll())
+		{
+		case connect_status::pending:
+			return true;
+		case connect_status::failed:
+			return false;
+		case connect_status::connected:
+		default:
+			break;
+		}
 	}
 
 	bool stream_alive = true;

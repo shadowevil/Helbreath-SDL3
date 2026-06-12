@@ -7,6 +7,73 @@
 
 namespace hb::client
 {
+namespace
+{
+
+key_code translate_key(SDL_Keycode native)
+{
+	switch (native)
+	{
+	case SDLK_UP:
+		return key_code::up;
+	case SDLK_DOWN:
+		return key_code::down;
+	case SDLK_LEFT:
+		return key_code::left;
+	case SDLK_RIGHT:
+		return key_code::right;
+	case SDLK_RETURN:
+	case SDLK_KP_ENTER:
+		return key_code::enter;
+	case SDLK_ESCAPE:
+		return key_code::escape;
+	case SDLK_BACKSPACE:
+		return key_code::backspace;
+	case SDLK_DELETE:
+		return key_code::del;
+	case SDLK_HOME:
+		return key_code::home;
+	case SDLK_END:
+		return key_code::end;
+	case SDLK_TAB:
+		return key_code::tab;
+	case SDLK_A:
+		return key_code::a;
+	case SDLK_C:
+		return key_code::c;
+	case SDLK_G:
+		return key_code::g;
+	case SDLK_H:
+		return key_code::h;
+	case SDLK_S:
+		return key_code::s;
+	case SDLK_U:
+		return key_code::u;
+	case SDLK_V:
+		return key_code::v;
+	case SDLK_W:
+		return key_code::w;
+	case SDLK_X:
+		return key_code::x;
+	default:
+		return key_code::other;
+	}
+}
+
+mouse_button translate_button(std::uint8_t native)
+{
+	switch (native)
+	{
+	case SDL_BUTTON_LEFT:
+		return mouse_button::left;
+	case SDL_BUTTON_RIGHT:
+		return mouse_button::right;
+	default:
+		return mouse_button::other;
+	}
+}
+
+} // namespace
 
 window::window(const std::string& title, int width, int height)
 {
@@ -21,6 +88,12 @@ window::window(const std::string& title, int width, int height)
 		SDL_Quit();
 		throw std::runtime_error(std::format("SDL_CreateWindow failed: {}", SDL_GetError()));
 	}
+
+	// the game draws its own cursor sprite (original behavior)
+	SDL_HideCursor();
+
+	// textboxes consume text_input events; always-on is harmless for now
+	SDL_StartTextInput(m_window);
 }
 
 window::~window()
@@ -39,6 +112,41 @@ void window::poll_events(std::vector<event>& out_events)
 		case SDL_EVENT_QUIT:
 			out_events.push_back(event{event_type::quit});
 			break;
+		case SDL_EVENT_MOUSE_MOTION:
+		{
+			event moved{event_type::mouse_move};
+			moved.x = static_cast<int>(sdl_event.motion.x);
+			moved.y = static_cast<int>(sdl_event.motion.y);
+			out_events.push_back(moved);
+			break;
+		}
+		case SDL_EVENT_MOUSE_BUTTON_DOWN:
+		case SDL_EVENT_MOUSE_BUTTON_UP:
+		{
+			event clicked{sdl_event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? event_type::mouse_button_down
+			                                                            : event_type::mouse_button_up};
+			clicked.x = static_cast<int>(sdl_event.button.x);
+			clicked.y = static_cast<int>(sdl_event.button.y);
+			clicked.button = translate_button(sdl_event.button.button);
+			out_events.push_back(clicked);
+			break;
+		}
+		case SDL_EVENT_KEY_DOWN:
+		{
+			event pressed{event_type::key_down};
+			pressed.key = translate_key(sdl_event.key.key);
+			pressed.shift = (sdl_event.key.mod & SDL_KMOD_SHIFT) != 0;
+			pressed.ctrl = (sdl_event.key.mod & SDL_KMOD_CTRL) != 0;
+			out_events.push_back(pressed);
+			break;
+		}
+		case SDL_EVENT_TEXT_INPUT:
+		{
+			event typed{event_type::text_input};
+			typed.text = sdl_event.text.text;
+			out_events.push_back(typed);
+			break;
+		}
 		default:
 			break;
 		}

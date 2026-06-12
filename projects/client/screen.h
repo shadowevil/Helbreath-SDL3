@@ -1,0 +1,87 @@
+#pragma once
+
+#include "client_session.h"
+#include "events.h"
+#include "font.h"
+#include "renderer.h"
+#include "sprite_collection.h"
+
+#include <filesystem>
+#include <functional>
+
+namespace hb::client
+{
+
+class screen_manager;
+
+// Standard screen-fade timing (user rule, docs/decisions.md): every screen fades
+// quickly in and out unless the screen overrides its own durations.
+inline constexpr double standard_screen_fade_seconds = 0.25;
+
+// Everything a screen needs to live: shared assets plus the manager that owns it
+// (screens request their successor through the manager).
+struct screen_context
+{
+	sprite_collection& ui_screens;
+	sprite_collection& ui_widgets;
+	font& font_regular;
+	font& font_bold;
+	font& font_medieval; // the original's calligraphic sprite font (titles, names)
+	screen_manager& manager;
+	// screens that own additional art (character layers, world) load it themselves
+	renderer& target;
+	std::filesystem::path asset_root;
+	// the signed-in account and its character list, shared across screens
+	client_session& session;
+	// asks the application to shut down cleanly (main menu exit, fatal screens)
+	std::function<void()> request_quit;
+};
+
+// Base class for one game screen (splash, loading, main menu, login, ...). One screen
+// per .h/.cpp pair. Construction is screen entry, destruction is screen exit - own
+// your resources via RAII members.
+class screen
+{
+public:
+	explicit screen(screen_context& context)
+		: m_context(context)
+	{
+	}
+
+	virtual ~screen() = default;
+
+	screen(const screen&) = delete;
+	screen& operator=(const screen&) = delete;
+
+	virtual void handle_event(const event& incoming)
+	{
+		static_cast<void>(incoming);
+	}
+
+	virtual void update(double step_seconds) = 0;
+	virtual void render(renderer& target) = 0;
+
+	// Standard quick fades by default; a screen that choreographs its own entrance or
+	// exit (like the splash) overrides these to 0.
+	[[nodiscard]] virtual double fade_in_duration() const
+	{
+		return standard_screen_fade_seconds;
+	}
+
+	[[nodiscard]] virtual double fade_out_duration() const
+	{
+		return standard_screen_fade_seconds;
+	}
+
+	// Interactive screens show the game cursor; passive ones (splash, loading)
+	// override to false.
+	[[nodiscard]] virtual bool shows_cursor() const
+	{
+		return true;
+	}
+
+protected:
+	screen_context& m_context;
+};
+
+} // namespace hb::client

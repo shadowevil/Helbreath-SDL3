@@ -1,0 +1,249 @@
+#include "font.h"
+
+#include "shared/game/pak.h"
+#include "shared/util/log.h"
+
+#include <stb/stb_image.h>
+#include <stb/stb_truetype.h>
+
+#include <algorithm>
+#include <cmath>
+#include <format>
+#include <fstream>
+#include <stdexcept>
+#include <vector>
+
+namespace hb::client
+{
+namespace
+{
+
+// Generous for sizes up to ~40px over 95 glyphs; bake failure throws regardless.
+constexpr int atlas_width = 512;
+constexpr int atlas_height = 256;
+
+std::vector<std::uint8_t> read_file(const std::filesystem::path& path)
+{
+	std::ifstream file(path, std::ios::binary | std::ios::ate);
+	if (!file.is_open())
+	{
+		throw std::runtime_error(std::format("font not found: {}", path.string()));
+	}
+	const auto size = static_cast<std::size_t>(file.tellg());
+	file.seekg(0, std::ios::beg);
+	std::vector<std::uint8_t> data(size);
+	file.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(size));
+	if (file.fail())
+	{
+		throw std::runtime_error(std::format("failed to read font: {}", path.string()));
+	}
+	return data;
+}
+
+} // namespace
+
+font::font(renderer& target, const std::filesystem::path& ttf_path, float pixel_height)
+{
+	const std::vector<std::uint8_t> ttf = read_file(ttf_path);
+
+	stbtt_fontinfo info;
+	if (stbtt_InitFont(&info, ttf.data(), stbtt_GetFontOffsetForIndex(ttf.data(), 0)) == 0)
+	{
+		throw std::runtime_error(std::format("not a valid TrueType font: {}", ttf_path.string()));
+	}
+	const float scale = stbtt_ScaleForPixelHeight(&info, pixel_height);
+	int ascent = 0, descent = 0, line_gap = 0;
+	stbtt_GetFontVMetrics(&info, &ascent, &descent, &line_gap);
+	m_ascent = static_cast<float>(ascent) * scale;
+	m_line_height = static_cast<int>(std::ceil(static_cast<float>(ascent - descent + line_gap) * scale));
+
+	std::vector<std::uint8_t> alpha(static_cast<std::size_t>(atlas_width) * atlas_height);
+	std::vector<stbtt_bakedchar> baked(glyph_count);
+	const int bake_result = stbtt_BakeFontBitmap(ttf.data(), 0, pixel_height, alpha.data(),
+	                                             atlas_width, atlas_height, first_glyph, glyph_count,
+	                                             baked.data());
+	if (bake_result <= 0)
+	{
+		throw std::runtime_error(std::format("glyph atlas bake failed for {} at {}px",
+		                                     ttf_path.string(), pixel_height));
+	}
+
+	// white glyphs + alpha: one atlas serves every text color via tinting
+	std::vector<std::uint8_t> rgba(alpha.size() * 4);
+	for (std::size_t i = 0; i < alpha.size(); ++i)
+	{
+		rgba[i * 4 + 0] = 255;
+		rgba[i * 4 + 1] = 255;
+		rgba[i * 4 + 2] = 255;
+		rgba[i * 4 + 3] = alpha[i];
+	}
+	m_atlas = target.create_texture(rgba.data(), atlas_width, atlas_height);
+
+	for (int i = 0; i < glyph_count; ++i)
+	{
+		const stbtt_bakedchar& source = baked[static_cast<std::size_t>(i)];
+		glyph& destination = m_glyphs[static_cast<std::size_t>(i)];
+		destination.source = rect{source.x0, source.y0, source.x1 - source.x0, source.y1 - source.y0};
+		destination.x_offset = source.xoff;
+		destination.y_offset = source.yoff;
+		destination.advance = source.xadvance;
+	}
+
+	log::debug("font baked: {} at {}px (line height {})", ttf_path.filename().string(), pixel_height,
+	           m_line_height);
+}
+
+font::font(renderer& target, const std::filesystem::path& pak_path, std::size_t sprite_index,
+           int first_char, std::span<const std::uint8_t> advances, int default_advance)
+{
+	const hb::shared::pak::pak_file pak = hb::shared::pak::load(pak_path);
+	if (sprite_index >= pak.sprites.size())
+	{
+		throw std::runtime_error(std::format("sprite font: {} has no sprite {}", pak_path.string(),
+		                                     sprite_index));
+	}
+	const hb::shared::pak::sprite& bank = pak.sprites[sprite_index];
+
+	int width = 0, height = 0, channels = 0;
+	stbi_uc* decoded = stbi_load_from_memory(bank.image_data.data(),
+	                                         static_cast<int>(bank.image_data.size()), &width,
+	                                         &height, &channels, 4);
+	if (decoded == nullptr)
+	{
+		throw std::runtime_error(std::format("sprite font: sheet decode failed for {}[{}]: {}",
+		                                     pak_path.string(), sprite_index, stbi_failure_reason()));
+	}
+	m_atlas = target.create_texture(decoded, width, height);
+	stbi_image_free(decoded);
+
+	// sprite fonts draw from the glyph's top-left: no baseline shift
+	m_ascent = 0.0f;
+
+	// characters without a frame (space, anything past the bank) advance by the
+	// original's fixed default
+	for (glyph& entry : m_glyphs)
+	{
+		entry.advance = static_cast<float>(default_advance);
+	}
+
+	int tallest = 0;
+	for (std::size_t i = 0; i < bank.frames.size(); ++i)
+	{
+		const int character = first_char + static_cast<int>(i);
+		if (character < first_glyph || character > first_glyph + glyph_count - 1)
+		{
+			continue;
+		}
+		const hb::shared::pak::sprite_frame& frame = bank.frames[i];
+		glyph& destination = m_glyphs[static_cast<std::size_t>(character - first_glyph)];
+		destination.source = rect{frame.x, frame.y, frame.width, frame.height};
+		destination.x_offset = 0.0f;
+		destination.y_offset = 0.0f;
+		destination.advance = (i < advances.size()) ? static_cast<float>(advances[i])
+		                                            : static_cast<float>(frame.width + 1);
+		tallest = std::max(tallest, static_cast<int>(frame.height));
+	}
+	m_line_height = tallest;
+
+	log::debug("sprite font loaded: {}[{}] ({} glyph(s), line height {})",
+	           pak_path.filename().string(), sprite_index, bank.frames.size(), m_line_height);
+}
+
+void font::draw_text(renderer& target, std::string_view text, int x, int y, const color& text_color)
+{
+	float cursor = static_cast<float>(x);
+	const float baseline = static_cast<float>(y) + m_ascent;
+	for (const char character : text)
+	{
+		if (character < first_glyph || character > first_glyph + glyph_count - 1)
+		{
+			continue;
+		}
+		const glyph& current = m_glyphs[static_cast<std::size_t>(character - first_glyph)];
+		if (current.source.width > 0)
+		{
+			target.draw_tinted(*m_atlas, current.source,
+			                   static_cast<int>(std::lround(cursor + current.x_offset)),
+			                   static_cast<int>(std::lround(baseline + current.y_offset)), text_color);
+		}
+		cursor += current.advance;
+	}
+}
+
+void font::draw_text_shadowed(renderer& target, std::string_view text, int x, int y,
+                              const color& text_color, const color& shadow_color)
+{
+	// the original's exact three passes (Game.cpp::PutString, cBGtype 1)
+	draw_text(target, text, x, y + 1, shadow_color);
+	draw_text(target, text, x + 1, y + 1, shadow_color);
+	draw_text(target, text, x + 1, y, shadow_color);
+	draw_text(target, text, x, y, text_color);
+}
+
+void font::draw_text_embossed(renderer& target, std::string_view text, int x, int y,
+                              const color& text_color, const color& emboss_color)
+{
+	// the original sprite-font under-pass at (+1, 0) (Game.cpp::PutString_SprFont)
+	draw_text(target, text, x + 1, y, emboss_color);
+	draw_text(target, text, x, y, text_color);
+}
+
+std::vector<std::string> font::wrap_text(std::string_view text, int max_width) const
+{
+	std::vector<std::string> lines;
+	std::string current;
+
+	std::size_t position = 0;
+	while (position < text.size())
+	{
+		// take the next word (or run of spaces collapses to the break)
+		std::size_t word_end = text.find(' ', position);
+		if (word_end == std::string_view::npos)
+		{
+			word_end = text.size();
+		}
+		const std::string_view word = text.substr(position, word_end - position);
+		position = (word_end < text.size()) ? word_end + 1 : word_end;
+
+		std::string candidate = current.empty() ? std::string(word)
+		                                        : current + " " + std::string(word);
+		if (measure_text(candidate) <= max_width || current.empty())
+		{
+			// force-break a single word that is wider than the whole line
+			while (measure_text(candidate) > max_width && candidate.size() > 1)
+			{
+				std::size_t cut = candidate.size() - 1;
+				while (cut > 1 && measure_text(std::string_view(candidate).substr(0, cut)) > max_width)
+				{
+					--cut;
+				}
+				lines.push_back(candidate.substr(0, cut));
+				candidate = candidate.substr(cut);
+			}
+			current = std::move(candidate);
+		}
+		else
+		{
+			lines.push_back(std::move(current));
+			current = word;
+		}
+	}
+	lines.push_back(std::move(current));
+	return lines;
+}
+
+int font::measure_text(std::string_view text) const
+{
+	float width = 0.0f;
+	for (const char character : text)
+	{
+		if (character < first_glyph || character > first_glyph + glyph_count - 1)
+		{
+			continue;
+		}
+		width += m_glyphs[static_cast<std::size_t>(character - first_glyph)].advance;
+	}
+	return static_cast<int>(std::ceil(width));
+}
+
+} // namespace hb::client

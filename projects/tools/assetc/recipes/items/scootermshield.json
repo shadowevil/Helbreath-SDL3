@@ -1,0 +1,278 @@
+﻿{
+    "output_pak":  "assets/sprites/items/scootermshield.pak",
+    "notes":  "item art \u0027scootermshield\u0027 (shield rule; sources Msh/Wsh, appearance M=4 W=4). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: ScootermShield (id 82, color 0)",
+    "sprites":  [
+                    {
+                        "name":  "male_stand_peace",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Msh.pak",
+                                           "sprite":  21,
+                                           "first":  0,
+                                           "last":  63
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "male_stand_combat",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Msh.pak",
+                                           "sprite":  22,
+                                           "first":  0,
+                                           "last":  63
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "male_walk_peace",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Msh.pak",
+                                           "sprite":  23,
+                                           "first":  0,
+                                           "last":  63
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "male_walk_combat",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Msh.pak",
+                                           "sprite":  24,
+                                           "first":  0,
+                                           "last":  63
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "male_run",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Msh.pak",
+                                           "sprite":  27,
+                                           "first":  0,
+                                           "last":  63
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "male_attack_peace",
+                        "notes":  "unused for this item type",
+                        "frames":  [
+                                       {
+                                           "source_image":  "projects/tools/assetc/unused_placeholder.png"
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "male_attack_combat",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Msh.pak",
+                                           "sprite":  25,
+                                           "first":  0,
+                                           "last":  63
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "male_bow_attack",
+                        "notes":  "unused for this item type",
+                        "frames":  [
+                                       {
+                                           "source_image":  "projects/tools/assetc/unused_placeholder.png"
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "male_spell_charge",
+                        "notes":  "unused for this item type",
+                        "frames":  [
+                                       {
+                                           "source_image":  "projects/tools/assetc/unused_placeholder.png"
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "male_pickup",
+                        "notes":  "unused for this item type",
+                        "frames":  [
+                                       {
+                                           "source_image":  "projects/tools/assetc/unused_placeholder.png"
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "male_hit",
+                        "colorkey":  "first_pixel",
+                        "row_group":  4,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Msh.pak",
+                                           "sprite":  26,
+                                           "first":  0,
+                                           "last":  31
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "male_dying",
+                        "notes":  "unused for this item type",
+                        "frames":  [
+                                       {
+                                           "source_image":  "projects/tools/assetc/unused_placeholder.png"
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "female_stand_peace",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsh.pak",
+                                           "sprite":  21,
+                                           "first":  0,
+                                           "last":  63
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "female_stand_combat",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsh.pak",
+                                           "sprite":  22,
+                                           "first":  0,
+                                           "last":  63
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "female_walk_peace",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsh.pak",
+                                           "sprite":  23,
+                                           "first":  0,
+                                           "last":  63
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "female_walk_combat",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsh.pak",
+                                           "sprite":  24,
+                                           "first":  0,
+                                           "last":  63
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "female_run",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsh.pak",
+                                           "sprite":  27,
+                                           "first":  0,
+                                           "last":  63
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "female_attack_peace",
+                        "notes":  "unused for this item type",
+                        "frames":  [
+                                       {
+                                           "source_image":  "projects/tools/assetc/unused_placeholder.png"
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "female_attack_combat",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsh.pak",
+                                           "sprite":  25,
+                                           "first":  0,
+                                           "last":  63
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "female_bow_attack",
+                        "notes":  "unused for this item type",
+                        "frames":  [
+                                       {
+                                           "source_image":  "projects/tools/assetc/unused_placeholder.png"
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "female_spell_charge",
+                        "notes":  "unused for this item type",
+                        "frames":  [
+                                       {
+                                           "source_image":  "projects/tools/assetc/unused_placeholder.png"
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "female_pickup",
+                        "notes":  "unused for this item type",
+                        "frames":  [
+                                       {
+                                           "source_image":  "projects/tools/assetc/unused_placeholder.png"
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "female_hit",
+                        "colorkey":  "first_pixel",
+                        "row_group":  4,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsh.pak",
+                                           "sprite":  26,
+                                           "first":  0,
+                                           "last":  31
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "female_dying",
+                        "notes":  "unused for this item type",
+                        "frames":  [
+                                       {
+                                           "source_image":  "projects/tools/assetc/unused_placeholder.png"
+                                       }
+                                   ]
+                    }
+                ]
+}

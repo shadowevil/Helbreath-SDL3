@@ -1,0 +1,64 @@
+#pragma once
+
+#include "renderer.h"
+
+#include "shared/game/pak.h"
+
+#include <memory>
+#include <string>
+#include <unordered_set>
+#include <vector>
+
+namespace hb::client
+{
+
+// A loaded sprite: one GPU texture (the sheet) plus its frame table. Draw positions
+// apply the frame pivot exactly like the original's PutSpriteFast (dest = x + pivot).
+//
+// A default-constructed sprite is the EMPTY sprite: every draw is a safe no-op and
+// frame queries return zeros - missing assets degrade to invisible, never to a crash.
+// Out-of-range frame indices report once per frame index, then no-op.
+class sprite
+{
+public:
+	sprite() = default;
+	sprite(std::string name, std::unique_ptr<texture> sheet,
+	       std::vector<hb::shared::pak::sprite_frame> frames);
+
+	void draw(renderer& target, std::size_t frame_index, int x, int y);
+	void draw_tinted(renderer& target, std::size_t frame_index, int x, int y, const color& tint);
+
+	// Draws only the leftmost clip_width pixels of the frame (the original's
+	// PutSpriteFastWidth - e.g. the loading progress bar).
+	void draw_partial_width(renderer& target, std::size_t frame_index, int x, int y, int clip_width);
+
+	[[nodiscard]] bool is_empty() const
+	{
+		return m_sheet == nullptr;
+	}
+
+	[[nodiscard]] std::size_t get_frame_count() const
+	{
+		return m_frames.size();
+	}
+
+	// Zero-sized frame when out of range.
+	[[nodiscard]] hb::shared::pak::sprite_frame get_frame(std::size_t frame_index) const;
+
+	[[nodiscard]] const std::string& get_name() const
+	{
+		return m_name;
+	}
+
+private:
+	// Validates the frame index; reports (once per index) and returns nullptr when the
+	// sprite is empty or the index is out of range.
+	const hb::shared::pak::sprite_frame* resolve_frame(std::size_t frame_index);
+
+	std::string m_name = "(empty)";
+	std::unique_ptr<texture> m_sheet;
+	std::vector<hb::shared::pak::sprite_frame> m_frames;
+	std::unordered_set<std::size_t> m_reported_frames;
+};
+
+} // namespace hb::client

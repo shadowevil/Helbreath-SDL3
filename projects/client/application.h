@@ -4,7 +4,11 @@
 #include "sdl_renderer.h"
 #include "window.h"
 
+#include "shared/util/claude_testing.h"
+
 #include <cstdint>
+#include <filesystem>
+#include <string>
 
 namespace hb::client
 {
@@ -14,13 +18,26 @@ namespace hb::client
 constexpr int native_width = 640;
 constexpr int native_height = 480;
 
+#ifdef DEF_CLAUDE_TESTING
 // "--frames N": render N frames then exit cleanly. Lets tooling (and the agent test
 // harness) run the client unattended. Absent flag = run until closed.
 constexpr std::int64_t run_until_closed = -1;
+#endif
 
 struct application_config
 {
+	// "--asset-root <path>": explicit asset directory. Empty = resolve at startup:
+	// working-directory assets/ first (run/client workflow), then walking upward
+	// (dev builds run from anywhere inside the repo).
+	std::filesystem::path asset_root;
+#ifdef DEF_CLAUDE_TESTING
 	std::int64_t frame_limit = run_until_closed;
+	// "--screenshot <path>": save the final rendered frame as PNG (agent/test tooling).
+	std::filesystem::path screenshot_path;
+	// "--start-screen <name>": boot directly into a screen (agent/test tooling;
+	// empty = normal splash boot).
+	std::string start_screen;
+#endif
 };
 
 [[nodiscard]] application_config parse_arguments(int argc, char** argv);

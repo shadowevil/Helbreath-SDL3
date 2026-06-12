@@ -1,0 +1,100 @@
+﻿{
+    "output_pak":  "assets/sprites/ui_screens.pak",
+    "sprites":  [
+                    {
+                        "name":  "main_menu",
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/New-Dialog.pak",
+                                           "sprite":  1,
+                                           "frame":  0
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "login",
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/LoginDialog.pak",
+                                           "sprite":  0,
+                                           "frame":  0
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "loading",
+                        "notes":  "the original page art is 637x477 (not 640x480) - drawn at the screen origin, faithful to source",
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/New-Dialog.pak",
+                                           "sprite":  0,
+                                           "frame":  0
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "splash",
+                        "notes":  "user-supplied 800x600 logo on transparency, center-CROPPED to 640x480 (never resized); shown over black with fade in/out",
+                        "frames":  [
+                                       {
+                                           "source_image":  "reference/New-Dialog_sprite_3.png",
+                                           "crop":  [
+                                                        80,
+                                                        60,
+                                                        640,
+                                                        480
+                                                    ]
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "account",
+                        "notes":  "user-supplied 640x480 background for the redesigned account creation screen (panel and fields are drawn by the game, not baked)",
+                        "frames":  [
+                                       {
+                                           "source_image":  "reference/account_creation.png"
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "character_select",
+                        "notes":  "the character selection page (GameDialog sprite 8 = ND_SELECTCHAR, drawn full screen at the origin)",
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/GameDialog.pak",
+                                           "sprite":  8,
+                                           "frame":  0
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "quit",
+                        "notes":  "exit/credits page: frame 0 = full page, frame 1 = overlay drawn at (255,123) fading in (original: additive 25% during frames 15-20, then solid; Game.cpp:25530+)",
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/New-Dialog.pak",
+                                           "sprite":  2,
+                                           "frame":  0
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/New-Dialog.pak",
+                                           "sprite":  2,
+                                           "frame":  1
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "character_create",
+                        "notes":  "the create-new-character page (GameDialog s9): form column left, preview porthole top right",
+                        "colorkey":  "first_pixel",
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/GameDialog.pak",
+                                           "sprite":  9,
+                                           "first":  0,
+                                           "last":  0
+                                       }
+                                   ]
+                    }
+                ]
+}

@@ -1,15 +1,15 @@
-#include "shared/game/version.h"
+﻿#include "app.h"
+
 #include "shared/util/log.h"
 
 #include <exception>
 
-int main()
+int main(int argc, char** argv)
 {
-	hb::log::initialize("server");
+	hb::log::initialize("worldserver");
 	try
 	{
-		hb::log::info("Helbreath Game Server {}", hb::shared::build_description());
-		return 0;
+		return hb::server::run(argc, argv);
 	}
 	catch (const std::exception& error)
 	{

@@ -1,0 +1,46 @@
+﻿{
+    "output_pak":  "assets/sprites/equip_doll_female.pak",
+    "notes":  "the equipment-panel paper doll (item-equipW sprites 0/9/10), UI components drawn inside the inventory/character panel. Same dynamic appearance system as the world sprites: body = white-skin frame only (original baked black/white/yellow as frames 0/1/2) x skin_tints; underwear = grayscale brightness mask (original baked 8 colors) x underwear_tints; hair = 8 style frames as grayscale masks (original tinted additively at draw) x hair_tints - all from appearance_colors.h.",
+    "sprites":  [
+                    {
+                        "name":  "body",
+                        "notes":  "white-skin portrait (source frame 1); skin applied as draw tint",
+                        "colorkey":  "first_pixel",
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/item-equipW.pak",
+                                           "sprite":  0,
+                                           "frame":  1
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "underwear",
+                        "notes":  "brightness mask from the original\u0027s first color variant; grayscale_base = measured max gray",
+                        "colorkey":  "first_pixel",
+                        "grayscale_base":  101,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/item-equipW.pak",
+                                           "sprite":  10,
+                                           "frame":  0
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "hair",
+                        "notes":  "8 hair styles as brightness masks; grayscale_base = p90 strand brightness - mid strands render near full tint and the top ~10 percent clip, mirroring the original\u0027s additive saturation",
+                        "colorkey":  "first_pixel",
+                        "grayscale_base":  95,
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/item-equipW.pak",
+                                           "sprite":  9,
+                                           "first":  0,
+                                           "last":  7
+                                       }
+                                   ]
+                    }
+                ]
+}

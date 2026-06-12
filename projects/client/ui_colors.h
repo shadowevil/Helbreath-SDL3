@@ -1,0 +1,43 @@
+#pragma once
+
+#include "renderer.h"
+
+namespace hb::client::ui_colors
+{
+
+// The audited UI palette. Colors marked ORIGINAL are measured from the 1999 source
+// (citations inline); colors marked REMAKE are this project's design choices. This
+// header is the forerunner of the "game colors" cache table (docs/decisions.md,
+// cache data system) - when that lands, these values move into gamedata.
+
+// ORIGINAL: the universal GDI text shadow - PutString cBGtype 1 draws RGB(5,5,5) at
+// (0,+1), (+1,+1), (+1,0) under the text color (Game.cpp::PutString)
+inline constexpr color text_shadow{5, 5, 5, 255};
+
+// ORIGINAL: sprite-font headline on the stone message panel - PutString_SprFont
+// ("Connection Lost!", 7,0,0): pure-black glyph art + (7,0,0) in 5-bit add units
+// = (56,0,0) in 8-bit terms (Game.cpp::UpdateScreen_OnConnectionLost; Sprite.cpp::
+// PutSpriteRGB add-tables; glyph art sampled pure black)
+inline constexpr color sprfont_headline{56, 0, 0, 255};
+
+// ORIGINAL: the sprite font's emboss under-pass at (+1, 0) - colors are the main
+// pass shifted by (+11,+7,+6) 5-bit units = (+88,+56,+48): for the headline that is
+// (144,56,48); for black sprite-font text it is (88,56,48) (Game.cpp::PutString_SprFont)
+inline constexpr color sprfont_headline_emboss{144, 56, 48, 255};
+inline constexpr color sprfont_black_emboss{88, 56, 48, 255};
+
+// REMAKE: light body text used on the stone panel for readability (the original drew
+// plain black with no shadow there - the legibility complaint this palette fixes);
+// the shadow under it is the ORIGINAL text_shadow value
+inline constexpr color panel_body{244, 238, 222, 255};
+inline constexpr color panel_hint{210, 196, 170, 255};
+
+// REMAKE: the gold used for this project's panel titles and field labels
+inline constexpr color gold_title{232, 196, 122, 255};
+inline constexpr color gold_label{206, 174, 116, 255};
+
+// ORIGINAL: character-select slot text - PutString RGB(51,0,51) for names, level
+// and experience on the slot plates (Game.cpp::UpdateScreen_OnSelectCharacter)
+inline constexpr color charselect_text{51, 0, 51, 255};
+
+} // namespace hb::client::ui_colors

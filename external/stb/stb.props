@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Opt-in: import this from a .vcxproj to use stb single-header libraries.
+     Include as: #include <stb/stb_image.h> / <stb/stb_image_write.h>
+     Exactly one .cpp in the importing project defines STB_IMAGE_IMPLEMENTATION /
+     STB_IMAGE_WRITE_IMPLEMENTATION (see assetc's stb_implementation.cpp). -->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(SolutionDir)external\stb\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+  </ItemDefinitionGroup>
+</Project>

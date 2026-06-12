@@ -1,0 +1,342 @@
+﻿{
+    "output_pak":  "assets/sprites/items/cape.pak",
+    "notes":  "item art \u0027cape\u0027 (armor rule; sources Mmantle03/Wmantle03, appearance M=3 W=3). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: Cape (id 402, color 0)",
+    "sprites":  [
+                    {
+                        "name":  "male_stand_peace",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Mmantle03.pak",
+                                           "sprite":  0,
+                                           "first":  0,
+                                           "last":  63
+                                       }
+                                   ],
+                        "colorkey_neutral_max":  70
+                    },
+                    {
+                        "name":  "male_stand_combat",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Mmantle03.pak",
+                                           "sprite":  1,
+                                           "first":  0,
+                                           "last":  63
+                                       }
+                                   ],
+                        "colorkey_neutral_max":  70
+                    },
+                    {
+                        "name":  "male_walk_peace",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Mmantle03.pak",
+                                           "sprite":  2,
+                                           "first":  0,
+                                           "last":  63
+                                       }
+                                   ],
+                        "colorkey_neutral_max":  70
+                    },
+                    {
+                        "name":  "male_walk_combat",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Mmantle03.pak",
+                                           "sprite":  3,
+                                           "first":  0,
+                                           "last":  63
+                                       }
+                                   ],
+                        "colorkey_neutral_max":  70
+                    },
+                    {
+                        "name":  "male_run",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Mmantle03.pak",
+                                           "sprite":  4,
+                                           "first":  0,
+                                           "last":  63
+                                       }
+                                   ],
+                        "colorkey_neutral_max":  70
+                    },
+                    {
+                        "name":  "male_attack_peace",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Mmantle03.pak",
+                                           "sprite":  5,
+                                           "first":  0,
+                                           "last":  63
+                                       }
+                                   ],
+                        "colorkey_neutral_max":  70
+                    },
+                    {
+                        "name":  "male_attack_combat",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Mmantle03.pak",
+                                           "sprite":  6,
+                                           "first":  0,
+                                           "last":  63
+                                       }
+                                   ],
+                        "colorkey_neutral_max":  70
+                    },
+                    {
+                        "name":  "male_bow_attack",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Mmantle03.pak",
+                                           "sprite":  7,
+                                           "first":  0,
+                                           "last":  63
+                                       }
+                                   ],
+                        "colorkey_neutral_max":  70
+                    },
+                    {
+                        "name":  "male_spell_charge",
+                        "colorkey":  "first_pixel",
+                        "row_group":  16,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Mmantle03.pak",
+                                           "sprite":  8,
+                                           "first":  0,
+                                           "last":  127
+                                       }
+                                   ],
+                        "colorkey_neutral_max":  70
+                    },
+                    {
+                        "name":  "male_pickup",
+                        "colorkey":  "first_pixel",
+                        "row_group":  4,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Mmantle03.pak",
+                                           "sprite":  9,
+                                           "first":  0,
+                                           "last":  31
+                                       }
+                                   ],
+                        "colorkey_neutral_max":  70
+                    },
+                    {
+                        "name":  "male_hit",
+                        "colorkey":  "first_pixel",
+                        "row_group":  4,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Mmantle03.pak",
+                                           "sprite":  10,
+                                           "first":  0,
+                                           "last":  31
+                                       }
+                                   ],
+                        "colorkey_neutral_max":  70
+                    },
+                    {
+                        "name":  "male_dying",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Mmantle03.pak",
+                                           "sprite":  11,
+                                           "first":  0,
+                                           "last":  63
+                                       }
+                                   ],
+                        "colorkey_neutral_max":  70
+                    },
+                    {
+                        "name":  "female_stand_peace",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Wmantle03.pak",
+                                           "sprite":  0,
+                                           "first":  0,
+                                           "last":  63
+                                       }
+                                   ],
+                        "colorkey_neutral_max":  70
+                    },
+                    {
+                        "name":  "female_stand_combat",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Wmantle03.pak",
+                                           "sprite":  1,
+                                           "first":  0,
+                                           "last":  63
+                                       }
+                                   ],
+                        "colorkey_neutral_max":  70
+                    },
+                    {
+                        "name":  "female_walk_peace",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Wmantle03.pak",
+                                           "sprite":  2,
+                                           "first":  0,
+                                           "last":  63
+                                       }
+                                   ],
+                        "colorkey_neutral_max":  70
+                    },
+                    {
+                        "name":  "female_walk_combat",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Wmantle03.pak",
+                                           "sprite":  3,
+                                           "first":  0,
+                                           "last":  63
+                                       }
+                                   ],
+                        "colorkey_neutral_max":  70
+                    },
+                    {
+                        "name":  "female_run",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Wmantle03.pak",
+                                           "sprite":  4,
+                                           "first":  0,
+                                           "last":  63
+                                       }
+                                   ],
+                        "colorkey_neutral_max":  70
+                    },
+                    {
+                        "name":  "female_attack_peace",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Wmantle03.pak",
+                                           "sprite":  5,
+                                           "first":  0,
+                                           "last":  63
+                                       }
+                                   ],
+                        "colorkey_neutral_max":  70
+                    },
+                    {
+                        "name":  "female_attack_combat",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Wmantle03.pak",
+                                           "sprite":  6,
+                                           "first":  0,
+                                           "last":  63
+                                       }
+                                   ],
+                        "colorkey_neutral_max":  70
+                    },
+                    {
+                        "name":  "female_bow_attack",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Wmantle03.pak",
+                                           "sprite":  7,
+                                           "first":  0,
+                                           "last":  63
+                                       }
+                                   ],
+                        "colorkey_neutral_max":  70
+                    },
+                    {
+                        "name":  "female_spell_charge",
+                        "colorkey":  "first_pixel",
+                        "row_group":  16,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Wmantle03.pak",
+                                           "sprite":  8,
+                                           "first":  0,
+                                           "last":  127
+                                       }
+                                   ],
+                        "colorkey_neutral_max":  70
+                    },
+                    {
+                        "name":  "female_pickup",
+                        "colorkey":  "first_pixel",
+                        "row_group":  4,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Wmantle03.pak",
+                                           "sprite":  9,
+                                           "first":  0,
+                                           "last":  31
+                                       }
+                                   ],
+                        "colorkey_neutral_max":  70
+                    },
+                    {
+                        "name":  "female_hit",
+                        "colorkey":  "first_pixel",
+                        "row_group":  4,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Wmantle03.pak",
+                                           "sprite":  10,
+                                           "first":  0,
+                                           "last":  31
+                                       }
+                                   ],
+                        "colorkey_neutral_max":  70
+                    },
+                    {
+                        "name":  "female_dying",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Wmantle03.pak",
+                                           "sprite":  11,
+                                           "first":  0,
+                                           "last":  63
+                                       }
+                                   ],
+                        "colorkey_neutral_max":  70
+                    }
+                ]
+}

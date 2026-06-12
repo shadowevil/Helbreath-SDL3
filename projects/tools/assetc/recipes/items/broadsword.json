@@ -1,0 +1,774 @@
+﻿{
+    "output_pak":  "assets/sprites/items/broadsword.pak",
+    "notes":  "item art \u0027broadsword\u0027 (melee rule; sources Msw/Wsw, appearance M=8 W=8). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: BroadSword (id 38, color 0); BroadSword+1 (id 39, color 0); BroadSword+2 (id 40, color 0); BroadSword(S.C) (id 41, color 0); BloodSword (id 490, color 9)",
+    "sprites":  [
+                    {
+                        "name":  "male_stand_peace",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  392,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  393,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  394,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  395,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  396,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  397,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  398,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  399,
+                                           "first":  0,
+                                           "last":  7
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "male_stand_combat",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  400,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  401,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  402,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  403,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  404,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  405,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  406,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  407,
+                                           "first":  0,
+                                           "last":  7
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "male_walk_peace",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  408,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  409,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  410,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  411,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  412,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  413,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  414,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  415,
+                                           "first":  0,
+                                           "last":  7
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "male_walk_combat",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  416,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  417,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  418,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  419,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  420,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  421,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  422,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  423,
+                                           "first":  0,
+                                           "last":  7
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "male_run",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  440,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  441,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  442,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  443,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  444,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  445,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  446,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  447,
+                                           "first":  0,
+                                           "last":  7
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "male_attack_peace",
+                        "notes":  "unused for this item type",
+                        "frames":  [
+                                       {
+                                           "source_image":  "projects/tools/assetc/unused_placeholder.png"
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "male_attack_combat",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  424,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  425,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  426,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  427,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  428,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  429,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  430,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Msw.pak",
+                                           "sprite":  431,
+                                           "first":  0,
+                                           "last":  7
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "male_bow_attack",
+                        "notes":  "unused for this item type",
+                        "frames":  [
+                                       {
+                                           "source_image":  "projects/tools/assetc/unused_placeholder.png"
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "male_spell_charge",
+                        "notes":  "unused for this item type",
+                        "frames":  [
+                                       {
+                                           "source_image":  "projects/tools/assetc/unused_placeholder.png"
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "male_pickup",
+                        "notes":  "unused for this item type",
+                        "frames":  [
+                                       {
+                                           "source_image":  "projects/tools/assetc/unused_placeholder.png"
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "male_hit",
+                        "notes":  "unused for this item type",
+                        "frames":  [
+                                       {
+                                           "source_image":  "projects/tools/assetc/unused_placeholder.png"
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "male_dying",
+                        "notes":  "unused for this item type",
+                        "frames":  [
+                                       {
+                                           "source_image":  "projects/tools/assetc/unused_placeholder.png"
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "female_stand_peace",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  392,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  393,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  394,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  395,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  396,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  397,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  398,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  399,
+                                           "first":  0,
+                                           "last":  7
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "female_stand_combat",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  400,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  401,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  402,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  403,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  404,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  405,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  406,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  407,
+                                           "first":  0,
+                                           "last":  7
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "female_walk_peace",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  408,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  409,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  410,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  411,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  412,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  413,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  414,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  415,
+                                           "first":  0,
+                                           "last":  7
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "female_walk_combat",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  416,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  417,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  418,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  419,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  420,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  421,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  422,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  423,
+                                           "first":  0,
+                                           "last":  7
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "female_run",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  440,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  441,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  442,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  443,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  444,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  445,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  446,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  447,
+                                           "first":  0,
+                                           "last":  7
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "female_attack_peace",
+                        "notes":  "unused for this item type",
+                        "frames":  [
+                                       {
+                                           "source_image":  "projects/tools/assetc/unused_placeholder.png"
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "female_attack_combat",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  424,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  425,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  426,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  427,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  428,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  429,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  430,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wsw.pak",
+                                           "sprite":  431,
+                                           "first":  0,
+                                           "last":  7
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "female_bow_attack",
+                        "notes":  "unused for this item type",
+                        "frames":  [
+                                       {
+                                           "source_image":  "projects/tools/assetc/unused_placeholder.png"
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "female_spell_charge",
+                        "notes":  "unused for this item type",
+                        "frames":  [
+                                       {
+                                           "source_image":  "projects/tools/assetc/unused_placeholder.png"
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "female_pickup",
+                        "notes":  "unused for this item type",
+                        "frames":  [
+                                       {
+                                           "source_image":  "projects/tools/assetc/unused_placeholder.png"
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "female_hit",
+                        "notes":  "unused for this item type",
+                        "frames":  [
+                                       {
+                                           "source_image":  "projects/tools/assetc/unused_placeholder.png"
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "female_dying",
+                        "notes":  "unused for this item type",
+                        "frames":  [
+                                       {
+                                           "source_image":  "projects/tools/assetc/unused_placeholder.png"
+                                       }
+                                   ]
+                    }
+                ]
+}

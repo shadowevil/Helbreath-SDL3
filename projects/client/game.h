@@ -3,6 +3,9 @@
 #include "events.h"
 #include "renderer.h"
 
+#include <filesystem>
+#include <string_view>
+
 namespace hb::client
 {
 
@@ -15,9 +18,22 @@ class game
 public:
 	virtual ~game() = default;
 
+	// One-time setup after the renderer exists: bootstrap assets (loading screen,
+	// cursor, fonts) load here, synchronously, before the first frame.
+	// debug_start_screen (agent/test tooling) boots directly into a named screen;
+	// empty = the normal splash boot.
+	[[nodiscard]] virtual bool initialize(renderer& target, const std::filesystem::path& asset_root,
+	                                      std::string_view debug_start_screen) = 0;
+
 	virtual void handle_event(const event& incoming) = 0;
 	virtual void update(double step_seconds) = 0;
 	virtual void render(renderer& target, double interpolation_alpha) = 0;
+
+	// Polled by the application each frame; true ends the run loop cleanly.
+	[[nodiscard]] virtual bool wants_quit() const
+	{
+		return false;
+	}
 };
 
 } // namespace hb::client

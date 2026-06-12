@@ -1,0 +1,29 @@
+{
+  "output_pak": "assets/sprites/sprite_fonts.pak",
+  "sprites": [
+    {
+      "name": "medieval",
+      "notes": "the classic calligraphic sprite font (sprfonts sprite 0): chars 33..126, frame = char-33; advances come from the original __cSpace table (Game.cpp). font_mask converts dark-on-white art to a white tintable alpha mask.",
+      "font_mask": true,
+      "frames": [
+        { "source_pak": "build/png_sprites/sprfonts.pak", "sprite": 0, "first": 0, "last": 93 }
+      ]
+    },
+    {
+      "name": "small_serif",
+      "notes": "small serif bank (sprfonts sprite 1), chars from 33; used by the original for compact numbers/labels",
+      "font_mask": true,
+      "frames": [
+        { "source_pak": "build/png_sprites/sprfonts.pak", "sprite": 1, "first": 0, "last": 90 }
+      ]
+    },
+    {
+      "name": "outlined",
+      "notes": "outlined in-game text (interface2 sprite 1): 3 banks x 95 frames, chars 32..126 per bank (regular / italic / small) - the original's chat and name font",
+      "font_mask": true,
+      "frames": [
+        { "source_pak": "build/png_sprites/interface2.pak", "sprite": 1, "first": 0, "last": 284 }
+      ]
+    }
+  ]
+}

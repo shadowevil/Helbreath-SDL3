@@ -1,0 +1,10 @@
+{
+  "bind_address": "0.0.0.0",
+  "databases": {
+    "gamedata": "data/gamedata.db",
+    "player": "data/player.db",
+    "world": "data/world.db"
+  },
+  "max_players": 500,
+  "port": 18201
+}

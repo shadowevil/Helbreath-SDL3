@@ -3,6 +3,8 @@
 #include "renderer.h"
 #include "window.h"
 
+#include <vector>
+
 struct SDL_Renderer;
 
 namespace hb::client
@@ -20,10 +22,22 @@ public:
 	void clear(const color& clear_color) override;
 	void present() override;
 
+	[[nodiscard]] std::unique_ptr<texture> create_texture(const std::uint8_t* rgba_pixels,
+	                                                      int width, int height) override;
+	void draw(const texture& source_texture, const rect& source, int dest_x, int dest_y) override;
+	void draw_tinted(const texture& source_texture, const rect& source, int dest_x, int dest_y,
+	                 const color& tint) override;
+	void fill_rect(const rect& area, const color& fill) override;
+	void push_clip(const rect& area) override;
+	void pop_clip() override;
+
+	bool save_screenshot(const std::filesystem::path& output_path) override;
+
 	[[nodiscard]] std::string_view get_backend_name() const override;
 
 private:
 	SDL_Renderer* m_renderer = nullptr;
+	std::vector<rect> m_clip_stack;
 };
 
 } // namespace hb::client

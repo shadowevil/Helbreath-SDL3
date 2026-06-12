@@ -7,6 +7,7 @@
   <Project Path="projects/server/server.vcxproj" Id="134bdb13-cdc4-4f70-bc1b-ee7458dc7126" />
   <Project Path="projects/loginserver/loginserver.vcxproj" Id="1bbae180-404d-48e0-bd37-330e82d7c2e2" />
   <Folder Name="/tools/">
+    <Project Path="projects/tools/assetc/assetc.vcxproj" Id="8c2f4b16-5d93-4e7a-a6b1-3f0d92c7e518" />
     <Project Path="projects/tools/paktool/paktool.vcxproj" Id="69fe8eed-0bba-415f-8d4d-c41fc64e37b8" />
   </Folder>
 </Solution>

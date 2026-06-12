@@ -1,0 +1,186 @@
+﻿{
+    "output_pak":  "assets/sprites/underwear_male.pak",
+    "notes":  "underwear (Mpt style 0 only): a brightness mask recolored by draw-time tint - the original\u0027s 8 baked color styles are exact single-hue ramps of one design (measured, stddev 0), reproduced as tints in appearance_colors.h. grayscale_base = measured max base gray so all action sheets normalize identically.",
+    "sprites":  [
+                    {
+                        "name":  "stand_peace",
+                        "notes":  "action 0, 8 directions x 8 frame(s), direction-major, one direction per row",
+                        "colorkey":  "first_pixel",
+                        "grayscale_base":  130,
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Mpt.pak",
+                                           "sprite":  0,
+                                           "first":  0,
+                                           "last":  63
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "stand_combat",
+                        "notes":  "action 1, 8 directions x 8 frame(s), direction-major, one direction per row",
+                        "colorkey":  "first_pixel",
+                        "grayscale_base":  130,
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Mpt.pak",
+                                           "sprite":  1,
+                                           "first":  0,
+                                           "last":  63
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "walk_peace",
+                        "notes":  "action 2, 8 directions x 8 frame(s), direction-major, one direction per row",
+                        "colorkey":  "first_pixel",
+                        "grayscale_base":  130,
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Mpt.pak",
+                                           "sprite":  2,
+                                           "first":  0,
+                                           "last":  63
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "walk_combat",
+                        "notes":  "action 3, 8 directions x 8 frame(s), direction-major, one direction per row",
+                        "colorkey":  "first_pixel",
+                        "grayscale_base":  130,
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Mpt.pak",
+                                           "sprite":  3,
+                                           "first":  0,
+                                           "last":  63
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "run",
+                        "notes":  "action 4, 8 directions x 8 frame(s), direction-major, one direction per row",
+                        "colorkey":  "first_pixel",
+                        "grayscale_base":  130,
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Mpt.pak",
+                                           "sprite":  4,
+                                           "first":  0,
+                                           "last":  63
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "attack_peace",
+                        "notes":  "action 5, 8 directions x 8 frame(s), direction-major, one direction per row",
+                        "colorkey":  "first_pixel",
+                        "grayscale_base":  130,
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Mpt.pak",
+                                           "sprite":  5,
+                                           "first":  0,
+                                           "last":  63
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "attack_combat",
+                        "notes":  "action 6, 8 directions x 8 frame(s), direction-major, one direction per row",
+                        "colorkey":  "first_pixel",
+                        "grayscale_base":  130,
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Mpt.pak",
+                                           "sprite":  6,
+                                           "first":  0,
+                                           "last":  63
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "bow_attack",
+                        "notes":  "action 7, 8 directions x 8 frame(s), direction-major, one direction per row",
+                        "colorkey":  "first_pixel",
+                        "grayscale_base":  130,
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Mpt.pak",
+                                           "sprite":  7,
+                                           "first":  0,
+                                           "last":  63
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "spell_charge",
+                        "notes":  "action 8, 8 directions x 16 frame(s), direction-major, one direction per row",
+                        "colorkey":  "first_pixel",
+                        "grayscale_base":  130,
+                        "row_group":  16,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Mpt.pak",
+                                           "sprite":  8,
+                                           "first":  0,
+                                           "last":  127
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "pickup",
+                        "notes":  "action 9, 8 directions x 4 frame(s), direction-major, one direction per row",
+                        "colorkey":  "first_pixel",
+                        "grayscale_base":  130,
+                        "row_group":  4,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Mpt.pak",
+                                           "sprite":  9,
+                                           "first":  0,
+                                           "last":  31
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "hit",
+                        "notes":  "action 10, 8 directions x 4 frame(s), direction-major, one direction per row",
+                        "colorkey":  "first_pixel",
+                        "grayscale_base":  130,
+                        "row_group":  4,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Mpt.pak",
+                                           "sprite":  10,
+                                           "first":  0,
+                                           "last":  31
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "dying",
+                        "notes":  "action 11, 8 directions x 8 frame(s), direction-major, one direction per row",
+                        "colorkey":  "first_pixel",
+                        "grayscale_base":  130,
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Mpt.pak",
+                                           "sprite":  11,
+                                           "first":  0,
+                                           "last":  63
+                                       }
+                                   ]
+                    }
+                ]
+}

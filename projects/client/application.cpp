@@ -1,6 +1,7 @@
 #include "application.h"
 
 #include "shared/game/version.h"
+#include "shared/net/tcp_socket.h"
 #include "shared/util/log.h"
 
 #include <charconv>
@@ -22,6 +23,41 @@ constexpr double simulation_step_seconds = 1.0 / simulation_hz;
 // frame and drop the rest of the lag instead of spiraling.
 constexpr int max_updates_per_frame = 5;
 
+// Asset root resolution (decisions.md: runtime variable, never compile-time):
+// explicit override -> the working directory itself when it holds asset content
+// (run/client and shipped installs carry fonts/, sprites/, ... directly) -> walk
+// upward looking for the repository's assets/ folder (dev runs from anywhere).
+std::filesystem::path resolve_asset_root(const std::filesystem::path& override_path)
+{
+	namespace fs = std::filesystem;
+	if (!override_path.empty())
+	{
+		return override_path;
+	}
+	// fonts/ is the bootstrap-critical marker of an asset root
+	if (fs::exists(fs::current_path() / "fonts"))
+	{
+		return fs::current_path();
+	}
+	fs::path probe = fs::current_path();
+	while (true)
+	{
+		if (fs::exists(probe / "assets"))
+		{
+			return probe / "assets";
+		}
+		const fs::path parent = probe.parent_path();
+		if (parent == probe)
+		{
+			break;
+		}
+		probe = parent;
+	}
+	// pre-asset-load fatal: one of the few sanctioned baked-in strings
+	throw std::runtime_error("assets directory not found (searched upward from the working directory; "
+	                         "pass --asset-root)");
+}
+
 } // namespace
 
 application_config parse_arguments(int argc, char** argv)
@@ -30,7 +66,35 @@ application_config parse_arguments(int argc, char** argv)
 	for (int i = 1; i < argc; ++i)
 	{
 		const std::string_view argument{argv[i]};
-		if (argument == "--frames")
+		if (argument == "--asset-root")
+		{
+			if (i + 1 >= argc)
+			{
+				log::warning("--asset-root requires a value");
+				continue;
+			}
+			config.asset_root = argv[++i];
+		}
+#ifdef DEF_CLAUDE_TESTING
+		else if (argument == "--screenshot")
+		{
+			if (i + 1 >= argc)
+			{
+				log::warning("--screenshot requires a value");
+				continue;
+			}
+			config.screenshot_path = argv[++i];
+		}
+		else if (argument == "--start-screen")
+		{
+			if (i + 1 >= argc)
+			{
+				log::warning("--start-screen requires a value");
+				continue;
+			}
+			config.start_screen = argv[++i];
+		}
+		else if (argument == "--frames")
 		{
 			if (i + 1 >= argc)
 			{
@@ -49,6 +113,7 @@ application_config parse_arguments(int argc, char** argv)
 				log::warning("invalid --frames value: {}", value);
 			}
 		}
+#endif
 		else
 		{
 			log::warning("unknown argument: {}", argument);
@@ -70,6 +135,26 @@ int application::run()
 	log::info("Helbreath Client {} - {}x{}, renderer: {}",
 	          hb::shared::build_description(), native_width, native_height,
 	          m_renderer.get_backend_name());
+
+	// network screens (account creation, login) open sockets on demand
+	if (!hb::shared::net::tcp_socket::startup())
+	{
+		log::error("socket startup failed");
+		return 1;
+	}
+
+	const std::filesystem::path asset_root = resolve_asset_root(m_config.asset_root);
+	log::info("asset root: {}", asset_root.string());
+#ifdef DEF_CLAUDE_TESTING
+	const std::string_view boot_screen = m_config.start_screen;
+#else
+	const std::string_view boot_screen;
+#endif
+	if (!m_game.initialize(m_renderer, asset_root, boot_screen))
+	{
+		log::error("game initialization failed");
+		return 1;
+	}
 
 	std::vector<event> events;
 	auto previous_time = std::chrono::steady_clock::now();
@@ -94,7 +179,20 @@ int application::run()
 		}
 
 		const auto current_time = std::chrono::steady_clock::now();
-		accumulator_seconds += std::chrono::duration<double>(current_time - previous_time).count();
+#ifdef DEF_CLAUDE_TESTING
+		if (m_config.frame_limit != run_until_closed)
+		{
+			// frame-limited runs are captures: advance exactly one 60Hz tick per
+			// rendered frame so results are deterministic regardless of vsync
+			// availability, machine load, or startup stalls
+			constexpr double capture_step_seconds = 1.0 / 60.0;
+			accumulator_seconds += capture_step_seconds;
+		}
+		else
+#endif
+		{
+			accumulator_seconds += std::chrono::duration<double>(current_time - previous_time).count();
+		}
 		previous_time = current_time;
 
 		int updates_this_frame = 0;
@@ -104,6 +202,10 @@ int application::run()
 			accumulator_seconds -= simulation_step_seconds;
 			++updates_this_frame;
 		}
+		if (m_game.wants_quit())
+		{
+			running = false;
+		}
 		if (updates_this_frame == max_updates_per_frame)
 		{
 			accumulator_seconds = 0.0;
@@ -111,15 +213,23 @@ int application::run()
 
 		const double interpolation_alpha = accumulator_seconds / simulation_step_seconds;
 		m_game.render(m_renderer, interpolation_alpha);
-		m_renderer.present();
 
 		++frames_rendered;
+#ifdef DEF_CLAUDE_TESTING
 		if (m_config.frame_limit != run_until_closed && frames_rendered >= m_config.frame_limit)
 		{
 			running = false;
+			// capture before present, while the frame is still the render target
+			if (!m_config.screenshot_path.empty())
+			{
+				m_renderer.save_screenshot(m_config.screenshot_path);
+			}
 		}
+#endif
+		m_renderer.present();
 	}
 
+	hb::shared::net::tcp_socket::shutdown();
 	log::info("clean exit after {} frames", frames_rendered);
 	return 0;
 }

@@ -1,4 +1,4 @@
-#include "pakformat.h"
+#include "shared/game/pak.h"
 
 #include <nlohmann/json.hpp>
 
@@ -73,20 +73,20 @@ std::optional<options> parse_arguments(std::span<const std::string_view> argumen
 	return parsed;
 }
 
-std::string_view format_name(hb::tools::pak::image_format format)
+std::string_view format_name(hb::shared::pak::image_format format)
 {
 	switch (format)
 	{
-	case hb::tools::pak::image_format::bmp:
+	case hb::shared::pak::image_format::bmp:
 		return "bmp";
-	case hb::tools::pak::image_format::png:
+	case hb::shared::pak::image_format::png:
 		return "png";
 	default:
 		return "unknown";
 	}
 }
 
-void print_info(const hb::tools::pak::pak_file& pak)
+void print_info(const hb::shared::pak::pak_file& pak)
 {
 	std::size_t total_frames = 0;
 	std::size_t total_image_bytes = 0;
@@ -108,7 +108,7 @@ void print_info(const hb::tools::pak::pak_file& pak)
 	}
 }
 
-void print_list(const hb::tools::pak::pak_file& pak)
+void print_list(const hb::shared::pak::pak_file& pak)
 {
 	for (std::size_t i = 0; i < pak.sprites.size(); ++i)
 	{
@@ -121,7 +121,7 @@ void print_list(const hb::tools::pak::pak_file& pak)
 	}
 }
 
-void extract_pak(const hb::tools::pak::pak_file& pak, const fs::path& out_root)
+void extract_pak(const hb::shared::pak::pak_file& pak, const fs::path& out_root)
 {
 	const std::string pak_name = pak.source_path.stem().string();
 	const fs::path out_dir = out_root / pak_name;
@@ -231,12 +231,12 @@ int main(int argc, char* argv[])
 				parsed->input.parent_path() / (parsed->input.stem().string() + "_extracted"));
 			for (const auto& file : files)
 			{
-				extract_pak(hb::tools::pak::load(file, parsed->key), out_root);
+				extract_pak(hb::shared::pak::load(file, parsed->key), out_root);
 			}
 			return 0;
 		}
 
-		const auto pak = hb::tools::pak::load(parsed->input, parsed->key);
+		const auto pak = hb::shared::pak::load(parsed->input, parsed->key);
 		if (parsed->command == "info")
 		{
 			print_info(pak);

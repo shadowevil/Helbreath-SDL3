@@ -45,6 +45,12 @@ public:
 		return m_socket.is_open();
 	}
 
+	// true once the background handshake settled and the socket is live
+	[[nodiscard]] bool is_established() const
+	{
+		return m_socket.is_open() && !m_socket.is_connecting();
+	}
+
 	void close();
 
 private:

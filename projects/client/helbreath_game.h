@@ -1,18 +1,49 @@
-#pragma once
+﻿#pragma once
 
+#include "font.h"
 #include "game.h"
+#include "screen.h"
+#include "client_session.h"
+#include "screen_manager.h"
+#include "sprite_collection.h"
+
+#include <memory>
+#include <optional>
 
 namespace hb::client
 {
 
-// The Helbreath game. Will host the screen state machine (login, character select,
-// on-game, ...) that replaces the original's DEF_GAMEMODE_* dispatch.
+// The Helbreath game: owns the shared assets and the screen manager; all gameplay
+// and presentation logic lives in the individual screen classes (one .h/.cpp each).
 class helbreath_game final : public game
 {
 public:
+	helbreath_game();
+
+	[[nodiscard]] bool initialize(renderer& target, const std::filesystem::path& asset_root,
+	                              std::string_view debug_start_screen) override;
+
 	void handle_event(const event& incoming) override;
 	void update(double step_seconds) override;
 	void render(renderer& target, double interpolation_alpha) override;
+
+	[[nodiscard]] bool wants_quit() const override
+	{
+		return m_quit_requested;
+	}
+
+private:
+	std::unique_ptr<font> m_font_regular;
+	std::unique_ptr<font> m_font_bold;
+	std::unique_ptr<font> m_font_medieval;
+	sprite_collection m_ui_screens;
+	sprite_collection m_ui_widgets;
+	screen_manager m_screen_manager;
+	client_session m_session;
+	std::optional<screen_context> m_screen_context;
+	int m_mouse_x = 320;
+	int m_mouse_y = 240;
+	bool m_quit_requested = false;
 };
 
 } // namespace hb::client

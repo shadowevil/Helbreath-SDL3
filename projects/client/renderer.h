@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
+#include <memory>
 #include <string_view>
 
 namespace hb::client
@@ -14,9 +16,27 @@ struct color
 	std::uint8_t a = 255;
 };
 
+struct rect
+{
+	int x = 0;
+	int y = 0;
+	int width = 0;
+	int height = 0;
+};
+
+// Opaque GPU texture handle owned by whoever created it (RAII).
+class texture
+{
+public:
+	virtual ~texture() = default;
+
+	[[nodiscard]] virtual int get_width() const = 0;
+	[[nodiscard]] virtual int get_height() const = 0;
+};
+
 // Abstract rendering interface. The draw vocabulary grows as the rendering analysis
-// (docs/analysis/rendering.md) maps each original draw operation to its SDL3 equivalent;
-// game code only ever talks to this interface, never to SDL directly.
+// (docs/analysis/refined/rendering.md) maps original draw operations to SDL3
+// equivalents; game code only ever talks to this interface, never to SDL directly.
 class renderer
 {
 public:
@@ -24,6 +44,29 @@ public:
 
 	virtual void clear(const color& clear_color) = 0;
 	virtual void present() = 0;
+
+	// Creates a static texture from tightly-packed RGBA8 pixels (alpha-blended,
+	// nearest-neighbor sampled - this is a pixel-art game).
+	[[nodiscard]] virtual std::unique_ptr<texture> create_texture(const std::uint8_t* rgba_pixels,
+	                                                              int width, int height) = 0;
+
+	// Blits a source rectangle of the texture 1:1 at the destination.
+	virtual void draw(const texture& source_texture, const rect& source, int dest_x, int dest_y) = 0;
+
+	// Same, modulated by a tint color (including alpha) - used for text and fades.
+	virtual void draw_tinted(const texture& source_texture, const rect& source, int dest_x, int dest_y,
+	                         const color& tint) = 0;
+
+	// Alpha-blended filled rectangle - screen fades, dialog shading.
+	virtual void fill_rect(const rect& area, const color& fill) = 0;
+
+	// Scissor stack: drawing is clipped to the intersection-free top rect until popped
+	// (textbox overflow control). Push/pop must balance within a frame.
+	virtual void push_clip(const rect& area) = 0;
+	virtual void pop_clip() = 0;
+
+	// Saves the current frame to a PNG (agent/test tooling; see --screenshot).
+	virtual bool save_screenshot(const std::filesystem::path& output_path) = 0;
 
 	[[nodiscard]] virtual std::string_view get_backend_name() const = 0;
 };

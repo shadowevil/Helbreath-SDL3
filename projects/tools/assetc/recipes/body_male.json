@@ -1,0 +1,678 @@
+﻿{
+    "output_pak":  "assets/sprites/body_male.pak",
+    "notes":  "player body (Wm), restructured: one sprite per action, frames hold all 8 directions in direction-major order, one direction per sheet row. Skin tones are applied at draw time (white base x measured tint), never baked - Ym/Bm/Yw/Bw are intentionally not repacked. Action order confirmed by the user: stand/walk/attack have peace+combat variants (peace attack bows at the target), run is shared, spell charge is the 16-frame wind-up, pickup and being-hit are 4 frames, dying throws the arms up and falls.",
+    "sprites":  [
+                    {
+                        "name":  "stand_peace",
+                        "notes":  "action 0, 8 directions x 8 frame(s), direction-major, one direction per row",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  0,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  1,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  2,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  3,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  4,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  5,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  6,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  7,
+                                           "first":  0,
+                                           "last":  7
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "stand_combat",
+                        "notes":  "action 1, 8 directions x 8 frame(s), direction-major, one direction per row",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  8,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  9,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  10,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  11,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  12,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  13,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  14,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  15,
+                                           "first":  0,
+                                           "last":  7
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "walk_peace",
+                        "notes":  "action 2, 8 directions x 8 frame(s), direction-major, one direction per row",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  16,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  17,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  18,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  19,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  20,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  21,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  22,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  23,
+                                           "first":  0,
+                                           "last":  7
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "walk_combat",
+                        "notes":  "action 3, 8 directions x 8 frame(s), direction-major, one direction per row",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  24,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  25,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  26,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  27,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  28,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  29,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  30,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  31,
+                                           "first":  0,
+                                           "last":  7
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "run",
+                        "notes":  "action 4, 8 directions x 8 frame(s), direction-major, one direction per row",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  32,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  33,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  34,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  35,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  36,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  37,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  38,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  39,
+                                           "first":  0,
+                                           "last":  7
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "attack_peace",
+                        "notes":  "action 5, 8 directions x 8 frame(s), direction-major, one direction per row",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  40,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  41,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  42,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  43,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  44,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  45,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  46,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  47,
+                                           "first":  0,
+                                           "last":  7
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "attack_combat",
+                        "notes":  "action 6, 8 directions x 8 frame(s), direction-major, one direction per row",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  48,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  49,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  50,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  51,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  52,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  53,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  54,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  55,
+                                           "first":  0,
+                                           "last":  7
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "bow_attack",
+                        "notes":  "action 7, 8 directions x 8 frame(s), direction-major, one direction per row",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  56,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  57,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  58,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  59,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  60,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  61,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  62,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  63,
+                                           "first":  0,
+                                           "last":  7
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "spell_charge",
+                        "notes":  "action 8, 8 directions x 16 frame(s), direction-major, one direction per row",
+                        "colorkey":  "first_pixel",
+                        "row_group":  16,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  64,
+                                           "first":  0,
+                                           "last":  15
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  65,
+                                           "first":  0,
+                                           "last":  15
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  66,
+                                           "first":  0,
+                                           "last":  15
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  67,
+                                           "first":  0,
+                                           "last":  15
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  68,
+                                           "first":  0,
+                                           "last":  15
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  69,
+                                           "first":  0,
+                                           "last":  15
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  70,
+                                           "first":  0,
+                                           "last":  15
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  71,
+                                           "first":  0,
+                                           "last":  15
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "pickup",
+                        "notes":  "action 9, 8 directions x 4 frame(s), direction-major, one direction per row",
+                        "colorkey":  "first_pixel",
+                        "row_group":  4,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  72,
+                                           "first":  0,
+                                           "last":  3
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  73,
+                                           "first":  0,
+                                           "last":  3
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  74,
+                                           "first":  0,
+                                           "last":  3
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  75,
+                                           "first":  0,
+                                           "last":  3
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  76,
+                                           "first":  0,
+                                           "last":  3
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  77,
+                                           "first":  0,
+                                           "last":  3
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  78,
+                                           "first":  0,
+                                           "last":  3
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  79,
+                                           "first":  0,
+                                           "last":  3
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "hit",
+                        "notes":  "action 10, 8 directions x 4 frame(s), direction-major, one direction per row",
+                        "colorkey":  "first_pixel",
+                        "row_group":  4,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  80,
+                                           "first":  0,
+                                           "last":  3
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  81,
+                                           "first":  0,
+                                           "last":  3
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  82,
+                                           "first":  0,
+                                           "last":  3
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  83,
+                                           "first":  0,
+                                           "last":  3
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  84,
+                                           "first":  0,
+                                           "last":  3
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  85,
+                                           "first":  0,
+                                           "last":  3
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  86,
+                                           "first":  0,
+                                           "last":  3
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  87,
+                                           "first":  0,
+                                           "last":  3
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "dying",
+                        "notes":  "action 11, 8 directions x 8 frame(s), direction-major, one direction per row",
+                        "colorkey":  "first_pixel",
+                        "row_group":  8,
+                        "frames":  [
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  88,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  89,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  90,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  91,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  92,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  93,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  94,
+                                           "first":  0,
+                                           "last":  7
+                                       },
+                                       {
+                                           "source_pak":  "build/png_sprites/Wm.pak",
+                                           "sprite":  95,
+                                           "first":  0,
+                                           "last":  7
+                                       }
+                                   ]
+                    }
+                ]
+}

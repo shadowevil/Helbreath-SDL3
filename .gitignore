@@ -13,6 +13,14 @@ build/
 # Runtime test-environment state (configs ARE tracked; logs/state are not)
 run/**/*.log
 run/**/logs/
+# server databases (data/ inside the single server folder)
+run/server/data/
+# build-time mirror of the assets/ CONTENTS into the debug working directories
+run/*/fonts/
+run/*/sprites/
+run/*/maps/
+run/*/music/
+run/*/sounds/
 
 # Large reference binaries (tracking strategy — LFS vs untracked — not yet decided;
 # small reference files like item_sprite_metadata.json and pak_editor_settings/ ARE tracked)

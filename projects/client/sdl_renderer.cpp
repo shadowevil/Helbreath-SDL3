@@ -1,12 +1,62 @@
 #include "sdl_renderer.h"
 
+#include "shared/util/log.h"
+
 #include <SDL3/SDL.h>
+#include <stb/stb_image_write.h>
 
 #include <format>
 #include <stdexcept>
+#include <string>
 
 namespace hb::client
 {
+namespace
+{
+
+class sdl_texture final : public texture
+{
+public:
+	sdl_texture(SDL_Texture* native, int width, int height)
+		: m_native(native), m_width(width), m_height(height)
+	{
+	}
+
+	~sdl_texture() override
+	{
+		SDL_DestroyTexture(m_native);
+	}
+
+	sdl_texture(const sdl_texture&) = delete;
+	sdl_texture& operator=(const sdl_texture&) = delete;
+
+	[[nodiscard]] int get_width() const override
+	{
+		return m_width;
+	}
+
+	[[nodiscard]] int get_height() const override
+	{
+		return m_height;
+	}
+
+	[[nodiscard]] SDL_Texture* get_native() const
+	{
+		return m_native;
+	}
+
+private:
+	SDL_Texture* m_native = nullptr;
+	int m_width = 0;
+	int m_height = 0;
+};
+
+const sdl_texture& to_sdl(const texture& source_texture)
+{
+	return static_cast<const sdl_texture&>(source_texture);
+}
+
+} // namespace
 
 sdl_renderer::sdl_renderer(window& target)
 {
@@ -14,6 +64,11 @@ sdl_renderer::sdl_renderer(window& target)
 	if (m_renderer == nullptr)
 	{
 		throw std::runtime_error(std::format("SDL_CreateRenderer failed: {}", SDL_GetError()));
+	}
+	// present blocks on vblank - the main loop's only blocking point (docs/decisions.md)
+	if (!SDL_SetRenderVSync(m_renderer, 1))
+	{
+		log::warning("vsync unavailable: {}", SDL_GetError());
 	}
 }
 
@@ -31,6 +86,106 @@ void sdl_renderer::clear(const color& clear_color)
 void sdl_renderer::present()
 {
 	SDL_RenderPresent(m_renderer);
+}
+
+std::unique_ptr<texture> sdl_renderer::create_texture(const std::uint8_t* rgba_pixels, int width, int height)
+{
+	SDL_Texture* native = SDL_CreateTexture(m_renderer, SDL_PIXELFORMAT_RGBA32,
+	                                        SDL_TEXTUREACCESS_STATIC, width, height);
+	if (native == nullptr)
+	{
+		throw std::runtime_error(std::format("SDL_CreateTexture {}x{} failed: {}", width, height, SDL_GetError()));
+	}
+	if (!SDL_UpdateTexture(native, nullptr, rgba_pixels, width * 4))
+	{
+		SDL_DestroyTexture(native);
+		throw std::runtime_error(std::format("SDL_UpdateTexture failed: {}", SDL_GetError()));
+	}
+	SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND);
+	SDL_SetTextureScaleMode(native, SDL_SCALEMODE_NEAREST);
+	return std::make_unique<sdl_texture>(native, width, height);
+}
+
+void sdl_renderer::draw(const texture& source_texture, const rect& source, int dest_x, int dest_y)
+{
+	draw_tinted(source_texture, source, dest_x, dest_y, color{255, 255, 255, 255});
+}
+
+void sdl_renderer::draw_tinted(const texture& source_texture, const rect& source, int dest_x, int dest_y,
+                               const color& tint)
+{
+	SDL_Texture* native = to_sdl(source_texture).get_native();
+	SDL_SetTextureColorMod(native, tint.r, tint.g, tint.b);
+	SDL_SetTextureAlphaMod(native, tint.a);
+	const SDL_FRect source_rect{static_cast<float>(source.x), static_cast<float>(source.y),
+	                            static_cast<float>(source.width), static_cast<float>(source.height)};
+	const SDL_FRect dest_rect{static_cast<float>(dest_x), static_cast<float>(dest_y),
+	                          static_cast<float>(source.width), static_cast<float>(source.height)};
+	SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
+}
+
+void sdl_renderer::fill_rect(const rect& area, const color& fill)
+{
+	SDL_SetRenderDrawBlendMode(m_renderer, SDL_BLENDMODE_BLEND);
+	SDL_SetRenderDrawColor(m_renderer, fill.r, fill.g, fill.b, fill.a);
+	const SDL_FRect dest{static_cast<float>(area.x), static_cast<float>(area.y),
+	                     static_cast<float>(area.width), static_cast<float>(area.height)};
+	SDL_RenderFillRect(m_renderer, &dest);
+}
+
+void sdl_renderer::push_clip(const rect& area)
+{
+	m_clip_stack.push_back(area);
+	const SDL_Rect clip{area.x, area.y, area.width, area.height};
+	SDL_SetRenderClipRect(m_renderer, &clip);
+}
+
+void sdl_renderer::pop_clip()
+{
+	if (m_clip_stack.empty())
+	{
+		log::warning("pop_clip without matching push_clip");
+		return;
+	}
+	m_clip_stack.pop_back();
+	if (m_clip_stack.empty())
+	{
+		SDL_SetRenderClipRect(m_renderer, nullptr);
+	}
+	else
+	{
+		const rect& top = m_clip_stack.back();
+		const SDL_Rect clip{top.x, top.y, top.width, top.height};
+		SDL_SetRenderClipRect(m_renderer, &clip);
+	}
+}
+
+bool sdl_renderer::save_screenshot(const std::filesystem::path& output_path)
+{
+	SDL_Surface* frame = SDL_RenderReadPixels(m_renderer, nullptr);
+	if (frame == nullptr)
+	{
+		log::error("screenshot readback failed: {}", SDL_GetError());
+		return false;
+	}
+	SDL_Surface* converted = SDL_ConvertSurface(frame, SDL_PIXELFORMAT_RGBA32);
+	SDL_DestroySurface(frame);
+	if (converted == nullptr)
+	{
+		log::error("screenshot conversion failed: {}", SDL_GetError());
+		return false;
+	}
+	const std::string path_text = output_path.string();
+	const int written = stbi_write_png(path_text.c_str(), converted->w, converted->h, 4,
+	                                   converted->pixels, converted->pitch);
+	SDL_DestroySurface(converted);
+	if (written == 0)
+	{
+		log::error("screenshot encode failed: {}", path_text);
+		return false;
+	}
+	log::info("screenshot saved: {}", path_text);
+	return true;
 }
 
 std::string_view sdl_renderer::get_backend_name() const
