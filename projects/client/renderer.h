@@ -59,6 +59,10 @@ public:
 	// Blits a source rectangle of the texture 1:1 at the destination.
 	virtual void draw(const texture& source_texture, const rect& source, int dest_x, int dest_y) = 0;
 
+	// Blits a source rectangle into a destination rectangle, scaling (nearest-neighbor) to fit -
+	// the minimap draws its baked map this way at the current zoom.
+	virtual void draw_scaled(const texture& source_texture, const rect& source, const rect& dest) = 0;
+
 	// Same, modulated by a tint color (including alpha) - used for text and fades.
 	virtual void draw_tinted(const texture& source_texture, const rect& source, int dest_x, int dest_y,
 	                         const color& tint) = 0;
@@ -74,6 +78,11 @@ public:
 #ifdef DEF_CLAUDE_TESTING
 	// Saves the current frame to a PNG (agent/test tooling; see --screenshot).
 	virtual bool save_screenshot(const std::filesystem::path& output_path) = 0;
+
+	// Scales all subsequent drawing coordinates and sizes by (scale_x, scale_y) until reset to
+	// 1,1. Used by the debug whole-map overview to zoom the ground out to fit the window. Reset
+	// to 1,1 before drawing anything that must stay at native size (UI, cursor).
+	virtual void set_render_scale(float scale_x, float scale_y) = 0;
 #endif
 
 	[[nodiscard]] virtual std::string_view get_backend_name() const = 0;

@@ -29,6 +29,10 @@ public:
 	virtual void update(double step_seconds) = 0;
 	virtual void render(renderer& target, double interpolation_alpha) = 0;
 
+	// Per-frame keyboard modifier state (polled by the application). Default no-op; the real game stores
+	// it for screens that need "held" modifiers (e.g. hold-shift-to-run).
+	virtual void set_input_modifiers(input_modifiers mods) { static_cast<void>(mods); }
+
 	// Polled by the application each frame; true ends the run loop cleanly.
 	[[nodiscard]] virtual bool wants_quit() const
 	{

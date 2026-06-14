@@ -6,6 +6,8 @@
 #include "renderer.h"
 #include "sprite_collection.h"
 
+#include "shared/util/claude_testing.h" // DEF_CLAUDE_TESTING must be defined consistently for the struct
+
 #include <filesystem>
 #include <functional>
 
@@ -18,6 +20,13 @@ class screen_manager;
 // Standard screen-fade timing (user rule, docs/decisions.md): every screen fades
 // quickly in and out unless the screen overrides its own durations.
 inline constexpr double standard_screen_fade_seconds = 0.25;
+
+// Fixed simulation tick the main loop runs at; rendering interpolates between ticks. Placeholder
+// cadence until the timing analysis pins the original's update rate (docs/analysis). One source of
+// truth shared by the loop (application.cpp) and the screens that sample sub-tick motion - a screen
+// turns the frame interpolation factor into seconds with interpolation_alpha * simulation_step_seconds.
+inline constexpr double simulation_hz = 60.0;
+inline constexpr double simulation_step_seconds = 1.0 / simulation_hz;
 
 // Everything a screen needs to live: shared assets plus the manager that owns it
 // (screens request their successor through the manager).
@@ -43,6 +52,19 @@ struct screen_context
 	// read it here instead of each mirroring mouse_move events
 	int mouse_x = 320;
 	int mouse_y = 240;
+	// current keyboard modifier state, refreshed each frame by helbreath_game from the window poll.
+	// Screens read these for "held" inputs (e.g. hold-shift-to-run) that have no discrete key event.
+	bool shift_down = false;
+	bool ctrl_down = false;
+	// render-frame interpolation factor in [0,1): the fraction of a fixed sim step elapsed since the
+	// last update, set each frame by helbreath_game::render. Screens use it to interpolate sub-tile
+	// motion smoothly between sim steps (entity movement / camera). 0 until the world screen uses it.
+	double interpolation_alpha = 0.0;
+#ifdef DEF_CLAUDE_TESTING
+	// test hook (the "automove+" start-screen prefix): the in-world screen auto-walks a short path right
+	// after a networked spawn, so the move protocol can be exercised end-to-end without a human mouse.
+	bool auto_move_after_enter = false;
+#endif
 };
 
 // Base class for one game screen (splash, loading, main menu, login, ...). One screen

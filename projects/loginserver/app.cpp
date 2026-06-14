@@ -1,6 +1,7 @@
 ﻿#include "app.h"
 
 #include "accounts.h"
+#include "world_link.h"
 
 #include "shared/db/database.h"
 #include "shared/db/schemas.h"
@@ -15,6 +16,7 @@
 #include "shared/util/password.h"
 
 #include <chrono>
+#include <filesystem>
 #include <string>
 #include <thread>
 #include <vector>
@@ -39,6 +41,14 @@ nlohmann::json default_config()
 		{"password_pepper", hb::shared::password::generate_salt_hex()},
 		// both servers run from one server folder and share data/ inside it
 		{"databases", {{"player", "data/player.db"}}},
+		// assets root (versioned .sql migrations live under <assets_dir>/db/<name>/);
+		// default resolves the repo's assets/ from the run/server working directory
+		{"assets_dir", "../../assets"},
+		// the world server: where to reach its internal channel for enter-game preloads,
+		// and the address+port the client is told to connect to once admitted
+		{"world_address", "127.0.0.1"},
+		{"world_interserver_port", hb::shared::net::world_interserver_port},
+		{"world_game_port", hb::shared::net::game_server_port},
 	};
 }
 
@@ -57,8 +67,68 @@ void respond(hb::shared::net::connection& client, const hb::shared::net::message
 	client.queue_message(handler(*request).serialize());
 }
 
+// Authorizes the request, mints a single-use ticket, asks the world server to preload the
+// character, and maps the world's verdict onto the client-facing result. On success the
+// response carries the world endpoint + ticket for the client to connect with.
+hb::shared::net::enter_game_response handle_enter_game(account_service& accounts, world_link& world,
+                                                      const std::string& world_host,
+                                                      std::uint16_t world_port,
+                                                      const hb::shared::net::enter_game_request& request)
+{
+	using hb::shared::net::enter_game_result;
+	using hb::shared::net::preload_result;
+	hb::shared::net::enter_game_response response;
+
+	const enter_game_prep prep = accounts.resolve_enter_game(request);
+	if (prep.result != enter_game_result::ok)
+	{
+		response.result = prep.result;
+		return response;
+	}
+
+	const std::string ticket = hb::shared::password::generate_salt_hex();
+	hb::shared::net::preload_request preload;
+	preload.ticket = ticket;
+	preload.account_id = static_cast<std::uint64_t>(prep.account_id);
+	preload.character_id = static_cast<std::uint64_t>(prep.character_id);
+	preload.character_name = request.character;
+
+	const auto preload_reply = world.request_preload(preload);
+	if (!preload_reply.has_value())
+	{
+		response.result = enter_game_result::world_unavailable;
+		return response;
+	}
+
+	switch (preload_reply->result)
+	{
+	case preload_result::ok:
+		response.result = enter_game_result::ok;
+		response.world_host = world_host;
+		response.world_port = world_port;
+		response.ticket = ticket;
+		log::info("enter-game granted: '{}' -> {}:{}", request.character, world_host, world_port);
+		break;
+	case preload_result::position_invalid:
+		response.result = enter_game_result::position_invalid;
+		break;
+	case preload_result::world_full:
+		response.result = enter_game_result::world_full;
+		break;
+	case preload_result::character_not_found:
+		response.result = enter_game_result::not_owner;
+		break;
+	case preload_result::server_error:
+	default:
+		response.result = enter_game_result::server_error;
+		break;
+	}
+	return response;
+}
+
 void dispatch(hb::shared::net::connection& client, const hb::shared::net::message& received,
-              account_service& accounts)
+              account_service& accounts, world_link& world, const std::string& world_host,
+              std::uint16_t world_port)
 {
 	using namespace hb::shared::net;
 
@@ -97,6 +167,18 @@ void dispatch(hb::shared::net::connection& client, const hb::shared::net::messag
 		                                  [&](const auto& request)
 		                                  { return accounts.delete_character(request); });
 		break;
+	case message_id::enter_game_request:
+	{
+		const auto request = enter_game_request::deserialize(received);
+		if (!request.has_value())
+		{
+			log::warning("malformed enter_game_request - ignored");
+			return;
+		}
+		client.queue_message(
+			handle_enter_game(accounts, world, world_host, world_port, *request).serialize());
+		break;
+	}
 	default:
 		log::warning("unhandled message id 0x{:04x}", static_cast<std::uint16_t>(*id));
 		break;
@@ -133,14 +215,23 @@ int run(int argc, char** argv)
 	const nlohmann::json config = hb::shared::config::load_or_create("loginserver.json", default_config());
 	const auto pepper = config.at("password_pepper").get<std::string>();
 	const auto max_connections = config.at("max_connections").get<std::size_t>();
+	const std::filesystem::path assets_dir = config.value("assets_dir", std::string("../../assets"));
 
 	hb::shared::db::database player;
 	if (!player.open(config.at("databases").at("player").get<std::string>(),
-	                 hb::shared::db::player_migrations()))
+	                 hb::shared::db::migrations_dir(assets_dir, "player")))
 	{
 		return 1;
 	}
 	account_service accounts(player, pepper);
+
+	// link to the world server's internal channel, and the endpoint handed to admitted
+	// clients (the world's address + its client-facing game port)
+	const auto world_address = config.value("world_address", std::string("127.0.0.1"));
+	const auto world_interserver = config.value("world_interserver_port",
+	                                            hb::shared::net::world_interserver_port);
+	const auto world_game_port = config.value("world_game_port", hb::shared::net::game_server_port);
+	world_link world(world_address, world_interserver);
 
 	if (!hb::shared::net::tcp_socket::startup())
 	{
@@ -192,7 +283,7 @@ int run(int argc, char** argv)
 			const bool alive = client->pump_receive(received);
 			for (const auto& incoming : received)
 			{
-				dispatch(*client, incoming, accounts);
+				dispatch(*client, incoming, accounts, world, world_address, world_game_port);
 			}
 			if (!alive || !client->flush())
 			{

@@ -50,6 +50,7 @@ private:
 	void close_panel();
 	void send_delete(const std::string& name);
 	void send_password_change(const std::string& old_password, const std::string& new_password);
+	void send_enter_game();
 	void submit_password_form();
 	void finish_request(std::string_view lang_id, bool success);
 	void render_delete_confirm(renderer& target);
@@ -66,8 +67,17 @@ private:
 	text_box m_confirm_password;
 	text_box_group m_password_boxes;
 
+	// which response the in-flight request expects (one request at a time)
+	enum class pending_request : std::uint8_t
+	{
+		none,
+		delete_character,
+		change_password,
+		enter_game,
+	};
+
 	server_request m_request;
-	bool m_awaiting_delete = false; // which response type the pump expects
+	pending_request m_pending = pending_request::none;
 
 	overlay m_overlay;
 	double m_turn_elapsed = 0.0;

@@ -11,6 +11,16 @@
 namespace hb::server::login
 {
 
+// Result of authorizing an enter-game request: the verdict plus the resolved ids the
+// caller needs to ask the world server to preload the character. Ids are valid only
+// when result == ok.
+struct enter_game_prep
+{
+	hb::shared::net::enter_game_result result = hb::shared::net::enter_game_result::server_error;
+	std::int64_t account_id = -1;
+	std::int64_t character_id = -1;
+};
+
 // Account and character operations against player.db. Server authoritative: every
 // rule is enforced here regardless of what the client validated - the client acts
 // optimistically and these verdicts are what actually happened.
@@ -18,6 +28,11 @@ class account_service
 {
 public:
 	account_service(hb::shared::db::database& player_db, std::string pepper);
+
+	// Authorizes an enter-game request: re-authenticates the account and confirms it owns
+	// the named character, returning the account/character ids for the world preload. Does
+	// NOT touch the world server (the caller owns the handoff).
+	[[nodiscard]] enter_game_prep resolve_enter_game(const hb::shared::net::enter_game_request& request);
 
 	[[nodiscard]] hb::shared::net::account_create_result
 	create(const hb::shared::net::account_create_request& request);

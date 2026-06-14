@@ -101,6 +101,18 @@ void sdl_renderer::draw(const texture& source_texture, const rect& source, int d
 	draw_tinted(source_texture, source, dest_x, dest_y, color{255, 255, 255, 255});
 }
 
+void sdl_renderer::draw_scaled(const texture& source_texture, const rect& source, const rect& dest)
+{
+	SDL_Texture* native = to_sdl(source_texture).get_native();
+	SDL_SetTextureColorMod(native, 255, 255, 255);
+	SDL_SetTextureAlphaMod(native, 255);
+	const SDL_FRect source_rect{static_cast<float>(source.x), static_cast<float>(source.y),
+	                            static_cast<float>(source.width), static_cast<float>(source.height)};
+	const SDL_FRect dest_rect{static_cast<float>(dest.x), static_cast<float>(dest.y),
+	                          static_cast<float>(dest.width), static_cast<float>(dest.height)};
+	SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
+}
+
 void sdl_renderer::draw_tinted(const texture& source_texture, const rect& source, int dest_x, int dest_y,
                                const color& tint)
 {
@@ -177,6 +189,14 @@ bool sdl_renderer::save_screenshot(const std::filesystem::path& output_path)
 	}
 	log::info("screenshot saved: {}", path_text);
 	return true;
+}
+
+void sdl_renderer::set_render_scale(float scale_x, float scale_y)
+{
+	if (!SDL_SetRenderScale(m_renderer, scale_x, scale_y))
+	{
+		log::warning("set render scale failed: {}", SDL_GetError());
+	}
 }
 #endif // DEF_CLAUDE_TESTING
 

@@ -1,11 +1,21 @@
 #include "app.h"
 
+#include "map_service.h"
+#include "pending_entries.h"
+#include "world_runtime.h"
+
 #include "shared/db/database.h"
 #include "shared/db/schemas.h"
+#include "shared/game/spawn.h"
 #include "shared/game/version.h"
 #include "shared/net/ports.h"
+#include "shared/net/tcp_socket.h"
+#include "shared/util/claude_testing.h"
 #include "shared/util/config.h"
 #include "shared/util/log.h"
+
+#include <filesystem>
+#include <string>
 
 namespace hb::server
 {
@@ -23,34 +33,200 @@ nlohmann::json default_config()
 		 {{"player", "data/player.db"},
 		  {"gamedata", "data/gamedata.db"},
 		  {"world", "data/world.db"}}},
+		// internal login <-> world channel port (never client-facing)
+		{"interserver_port", hb::shared::net::world_interserver_port},
+		// assets root (versioned .sql migrations live under <assets_dir>/db/<name>/, maps
+		// under <assets_dir>/maps/); default resolves the repo's assets/ from run/server
+		{"assets_dir", "../../assets"},
 	};
 }
+
+#ifdef DEF_CLAUDE_TESTING
+// In-process self-test of the spawn-validation and reservation logic (no networking, no
+// seeded characters needed). The DB-backed preload path is exercised end-to-end by the
+// handoff integration test instead.
+bool run_self_test(const map_service& maps)
+{
+	bool ok = true;
+	const auto check = [&ok](bool condition, const char* what)
+	{
+		if (condition)
+		{
+			log::info("self-test ok: {}", what);
+		}
+		else
+		{
+			log::error("self-test FAIL: {}", what);
+			ok = false;
+		}
+	};
+
+	using namespace hb::shared::game;
+
+	const auto valid = maps.resolve_spawn(starting_map_name, position_use_initial_point,
+	                                      position_use_initial_point, default_spawn_direction);
+	check(valid.has_value(), "initial-point spawn resolves");
+	const map_data* map = maps.map_of(starting_map_name);
+	check(map != nullptr, "starting map loaded");
+	if (valid.has_value() && map != nullptr)
+	{
+		check(map->is_walkable(valid->x, valid->y), "resolved spawn is walkable");
+	}
+
+	check(!maps.resolve_spawn("nosuchmap", position_use_initial_point, position_use_initial_point,
+	                          default_spawn_direction).has_value(),
+	      "unknown map rejected");
+	check(!maps.resolve_spawn(starting_map_name, 100000, 100000, default_spawn_direction).has_value(),
+	      "out-of-bounds spawn rejected");
+
+	if (map != nullptr)
+	{
+		bool tested_blocked = false;
+		for (int y = 0; y < map->height && !tested_blocked; ++y)
+		{
+			for (int x = 0; x < map->width && !tested_blocked; ++x)
+			{
+				if (map->is_blocked(x, y))
+				{
+					check(!maps.resolve_spawn(starting_map_name, x, y, default_spawn_direction).has_value(),
+					      "blocked tile spawn rejected");
+					tested_blocked = true;
+				}
+			}
+		}
+		check(tested_blocked, "found a blocked tile to test");
+	}
+
+	// Reservation table.
+	pending_entries pending;
+	pending_entry first;
+	first.ticket = "aaaa";
+	first.account_id = 1;
+	first.deadline_seconds = 100.0;
+	pending_entry second;
+	second.ticket = "bbbb";
+	second.account_id = 2;
+	second.deadline_seconds = 100.0;
+	pending.reserve(first);
+	pending.reserve(second);
+	check(pending.size() == 2 && pending.has_account(1), "two reservations held");
+
+	pending_entry replacement;
+	replacement.ticket = "cccc";
+	replacement.account_id = 1;
+	replacement.deadline_seconds = 100.0;
+	pending.reserve(replacement);
+	check(pending.size() == 2 && pending.find("aaaa") == nullptr && pending.find("cccc") != nullptr,
+	      "re-reserve supersedes same account");
+
+	check(pending.claim("cccc").has_value() && pending.find("cccc") == nullptr && pending.size() == 1,
+	      "claim is single-use");
+	pending.cancel("bbbb");
+	check(pending.size() == 0, "cancel frees a reservation");
+
+	pending_entry expiring;
+	expiring.ticket = "dddd";
+	expiring.deadline_seconds = 50.0;
+	pending.reserve(expiring);
+	check(pending.sweep(49.0) == 0 && pending.size() == 1, "sweep keeps unexpired reservations");
+	check(pending.sweep(50.0) == 1 && pending.size() == 0, "sweep drops expired reservations");
+
+	log::info("world self-test {}", ok ? "PASSED" : "FAILED");
+	return ok;
+}
+#endif
 
 } // namespace
 
 int run(int argc, char** argv)
 {
+	log::info("Helbreath World Server {}", hb::shared::build_description());
+
+	// "--run-seconds <n>": exit after n seconds. "--self-test": run the in-process spawn /
+	// reservation checks and exit. Both are test/automation only.
+	double run_seconds = 0.0;
+	bool self_test = false;
+#ifdef DEF_CLAUDE_TESTING
+	for (int i = 1; i < argc; ++i)
+	{
+		const std::string arg = argv[i];
+		if (arg == "--self-test")
+		{
+			self_test = true;
+		}
+		else if (arg == "--run-seconds" && i + 1 < argc)
+		{
+			run_seconds = std::stod(argv[i + 1]);
+		}
+	}
+#else
 	static_cast<void>(argc);
 	static_cast<void>(argv);
-
-	log::info("Helbreath World Server {}", hb::shared::build_description());
+	static_cast<void>(self_test);
+#endif
 
 	const nlohmann::json config = hb::shared::config::load_or_create("worldserver.json", default_config());
 	const nlohmann::json& databases = config.at("databases");
+	const std::filesystem::path assets_dir = config.value("assets_dir", std::string("../../assets"));
 
 	hb::shared::db::database player;
 	hb::shared::db::database gamedata;
 	hb::shared::db::database world;
-	if (!player.open(databases.at("player").get<std::string>(), hb::shared::db::player_migrations()) ||
-	    !gamedata.open(databases.at("gamedata").get<std::string>(), hb::shared::db::gamedata_migrations()) ||
-	    !world.open(databases.at("world").get<std::string>(), hb::shared::db::world_migrations()))
+	if (!player.open(databases.at("player").get<std::string>(),
+	                 hb::shared::db::migrations_dir(assets_dir, "player")) ||
+	    !gamedata.open(databases.at("gamedata").get<std::string>(),
+	                   hb::shared::db::migrations_dir(assets_dir, "gamedata")) ||
+	    !world.open(databases.at("world").get<std::string>(),
+	                hb::shared::db::migrations_dir(assets_dir, "world")))
 	{
 		return 1;
 	}
 
-	log::info("game server configured: {}:{} (world tick arrives with the tick-architecture decision)",
-	          config.at("bind_address").get<std::string>(), config.at("port").get<int>());
-	return 0;
+	// Load the active maps the world admits players to, and confirm the starting map's
+	// initial point is a valid spawn (the enter-game path uses this same resolution).
+	map_service maps;
+	if (!maps.load(assets_dir / "maps", world))
+	{
+		return 1;
+	}
+	const auto spawn = maps.resolve_spawn(hb::shared::game::starting_map_name,
+	                                      hb::shared::game::position_use_initial_point,
+	                                      hb::shared::game::position_use_initial_point,
+	                                      hb::shared::game::default_spawn_direction);
+	if (spawn.has_value())
+	{
+		log::info("starting map '{}' initial spawn ({},{}) dir {} is valid",
+		          hb::shared::game::starting_map_name, spawn->x, spawn->y, spawn->direction);
+	}
+	else
+	{
+		log::warning("starting map '{}' has no valid initial spawn", hb::shared::game::starting_map_name);
+	}
+
+#ifdef DEF_CLAUDE_TESTING
+	if (self_test)
+	{
+		return run_self_test(maps) ? 0 : 1;
+	}
+#endif
+
+	if (!hb::shared::net::tcp_socket::startup())
+	{
+		log::error("socket startup failed");
+		return 1;
+	}
+
+	const auto interserver_port =
+		config.value("interserver_port", hb::shared::net::world_interserver_port);
+	const auto game_port = config.at("port").get<std::uint16_t>();
+	const auto max_players = config.at("max_players").get<std::size_t>();
+	log::info("game server configured: {}:{}", config.at("bind_address").get<std::string>(), game_port);
+
+	world_runtime runtime(player, maps, interserver_port, game_port, max_players);
+	const int code = runtime.run(run_seconds);
+
+	hb::shared::net::tcp_socket::shutdown();
+	return code;
 }
 
 } // namespace hb::server

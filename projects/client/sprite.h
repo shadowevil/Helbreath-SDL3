@@ -28,6 +28,10 @@ public:
 	void draw(renderer& target, std::size_t frame_index, int x, int y);
 	void draw_tinted(renderer& target, std::size_t frame_index, int x, int y, const color& tint);
 
+	// Draws the frame scaled into a destination rectangle (the minimap's live-atlas tier). The pivot
+	// is ignored - tiles have none.
+	void draw_scaled(renderer& target, std::size_t frame_index, const rect& dest);
+
 	// Draws only the leftmost clip_width pixels of the frame (the original's
 	// PutSpriteFastWidth - e.g. the loading progress bar).
 	void draw_partial_width(renderer& target, std::size_t frame_index, int x, int y, int clip_width);

@@ -48,6 +48,7 @@
   <ItemGroup>
     <ClCompile Include="account_create_screen.cpp" />
     <ClCompile Include="application.cpp" />
+    <ClCompile Include="camera.cpp" />
     <ClCompile Include="character_create_screen.cpp" />
     <ClCompile Include="character_select_screen.cpp" />
     <ClCompile Include="character_test_screen.cpp" />
@@ -59,10 +60,12 @@
     <ClCompile Include="panel.cpp" />
     <ClCompile Include="text_box.cpp" />
     <ClCompile Include="helbreath_game.cpp" />
+    <ClCompile Include="in_game_screen.cpp" />
     <ClCompile Include="loading_screen.cpp" />
     <ClCompile Include="login_screen.cpp" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="main_menu_screen.cpp" />
+    <ClCompile Include="minimap.cpp" />
     <ClCompile Include="overlay.cpp" />
     <ClCompile Include="screen_manager.cpp" />
     <ClCompile Include="sdl_renderer.cpp" />
@@ -70,6 +73,9 @@
     <ClCompile Include="splash_screen.cpp" />
     <ClCompile Include="sprite.cpp" />
     <ClCompile Include="sprite_collection.cpp" />
+    <ClCompile Include="tile_atlas.cpp" />
+    <ClCompile Include="tile_sheet_set.cpp" />
+    <ClCompile Include="world_connection.cpp" />
     <ClCompile Include="stb_implementation.cpp">
       <!-- third-party single-header implementations; relaxed warnings here, never via
            in-source pragmas (coding standards) -->
@@ -81,6 +87,7 @@
   <ItemGroup>
     <ClInclude Include="account_create_screen.h" />
     <ClInclude Include="application.h" />
+    <ClInclude Include="camera.h" />
     <ClInclude Include="character_create_screen.h" />
     <ClInclude Include="character_select_screen.h" />
     <ClInclude Include="character_test_screen.h" />
@@ -100,9 +107,11 @@
     <ClInclude Include="font.h" />
     <ClInclude Include="game.h" />
     <ClInclude Include="helbreath_game.h" />
+    <ClInclude Include="in_game_screen.h" />
     <ClInclude Include="loading_screen.h" />
     <ClInclude Include="login_screen.h" />
     <ClInclude Include="main_menu_screen.h" />
+    <ClInclude Include="minimap.h" />
     <ClInclude Include="overlay.h" />
     <ClInclude Include="renderer.h" />
     <ClInclude Include="screen.h" />
@@ -113,7 +122,10 @@
     <ClInclude Include="sprite.h" />
     <ClInclude Include="sprite_collection.h" />
     <ClInclude Include="sprite_font_tables.h" />
+    <ClInclude Include="tile_atlas.h" />
+    <ClInclude Include="tile_sheet_set.h" />
     <ClInclude Include="window.h" />
+    <ClInclude Include="world_connection.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="$(SolutionDir)projects\shared\shared.vcxproj">

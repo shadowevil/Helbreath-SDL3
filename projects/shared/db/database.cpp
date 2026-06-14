@@ -4,7 +4,12 @@
 
 #include <sqlite/sqlite3.h>
 
+#include <algorithm>
+#include <cctype>
+#include <fstream>
 #include <format>
+#include <iterator>
+#include <vector>
 
 namespace hb::shared::db
 {
@@ -124,6 +129,45 @@ private:
 	sqlite3_stmt* m_statement = nullptr;
 };
 
+// One discovered migration file: version parsed from its NNNN_ filename prefix.
+struct migration_file
+{
+	int version = 0;
+	std::filesystem::path path;
+	std::string description;
+};
+
+// Parses the leading decimal version from a stem like "0003_character_position".
+// Returns false when there is no leading digit (the file is skipped, not fatal).
+bool parse_migration_stem(const std::string& stem, migration_file& out)
+{
+	std::size_t i = 0;
+	long long version = 0;
+	while (i < stem.size() && std::isdigit(static_cast<unsigned char>(stem[i])) != 0)
+	{
+		version = version * 10 + (stem[i] - '0');
+		++i;
+	}
+	if (i == 0)
+	{
+		return false;
+	}
+	out.version = static_cast<int>(version);
+	out.description = (i < stem.size() && stem[i] == '_') ? stem.substr(i + 1) : stem.substr(i);
+	return true;
+}
+
+bool read_text_file(const std::filesystem::path& path, std::string& out)
+{
+	std::ifstream file(path, std::ios::binary);
+	if (!file.is_open())
+	{
+		return false;
+	}
+	out.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+	return !file.bad();
+}
+
 } // namespace
 
 database::~database()
@@ -153,7 +197,7 @@ int database::get_schema_version()
 	return 0;
 }
 
-bool database::open(const std::filesystem::path& path, const std::vector<migration>& migrations)
+bool database::open(const std::filesystem::path& path, const std::filesystem::path& migrations_dir)
 {
 	close();
 	m_name = path.filename().string();
@@ -178,27 +222,90 @@ bool database::open(const std::filesystem::path& path, const std::vector<migrati
 		return false;
 	}
 
+	if (!apply_migrations(migrations_dir))
+	{
+		close();
+		return false;
+	}
+
+	log::info("{}: open (schema {})", m_name, get_schema_version());
+	return true;
+}
+
+bool database::apply_migrations(const std::filesystem::path& migrations_dir)
+{
+	std::error_code ec;
+	if (!std::filesystem::is_directory(migrations_dir, ec))
+	{
+		// No directory == no migrations. Legitimate for a database whose tables have not
+		// been authored yet; a server that needs tables will fail later, loudly.
+		log::warning("{}: migrations directory not found: {} (no migrations applied)", m_name,
+		             migrations_dir.string());
+		return true;
+	}
+
+	std::vector<migration_file> steps;
+	for (const auto& entry : std::filesystem::directory_iterator(migrations_dir))
+	{
+		if (!entry.is_regular_file())
+		{
+			continue;
+		}
+		std::string extension = entry.path().extension().string();
+		std::ranges::transform(extension, extension.begin(),
+		                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+		if (extension != ".sql")
+		{
+			continue;
+		}
+
+		migration_file step;
+		if (!parse_migration_stem(entry.path().stem().string(), step))
+		{
+			log::warning("{}: skipping migration without version prefix: {}", m_name,
+			             entry.path().filename().string());
+			continue;
+		}
+		step.path = entry.path();
+		steps.push_back(std::move(step));
+	}
+
+	std::ranges::sort(steps, {}, &migration_file::version);
+	for (std::size_t i = 1; i < steps.size(); ++i)
+	{
+		if (steps[i].version == steps[i - 1].version)
+		{
+			log::error("{}: duplicate migration version {} ({} and {})", m_name, steps[i].version,
+			           steps[i - 1].path.filename().string(), steps[i].path.filename().string());
+			return false;
+		}
+	}
+
 	const int current = get_schema_version();
-	for (const migration& step : migrations)
+	for (const migration_file& step : steps)
 	{
 		if (step.version <= current)
 		{
 			continue;
 		}
+
+		std::string sql;
+		if (!read_text_file(step.path, sql))
+		{
+			log::error("{}: cannot read migration {}", m_name, step.path.filename().string());
+			return false;
+		}
+
 		transaction guard(*this);
-		if (!exec_raw(step.sql) ||
-		    !exec_raw(std::format("PRAGMA user_version = {}", step.version).c_str()) ||
-		    !guard.commit())
+		if (!exec_raw(sql.c_str()) ||
+		    !exec_raw(std::format("PRAGMA user_version = {}", step.version).c_str()) || !guard.commit())
 		{
 			log::error("{}: migration {} ({}) failed - refusing to run", m_name, step.version,
 			           step.description);
-			close();
 			return false;
 		}
 		log::info("{}: migrated to schema {} ({})", m_name, step.version, step.description);
 	}
-
-	log::info("{}: open (schema {})", m_name, get_schema_version());
 	return true;
 }
 

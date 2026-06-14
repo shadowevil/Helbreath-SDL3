@@ -45,10 +45,12 @@
     <ClCompile Include="accounts.cpp" />
     <ClCompile Include="app.cpp" />
     <ClCompile Include="main.cpp" />
+    <ClCompile Include="world_link.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="accounts.h" />
     <ClInclude Include="app.h" />
+    <ClInclude Include="world_link.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="$(SolutionDir)projects\shared\shared.vcxproj">

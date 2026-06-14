@@ -48,6 +48,17 @@ void sprite::draw_tinted(renderer& target, std::size_t frame_index, int x, int y
 	target.draw_tinted(*m_sheet, source, x + frame->pivot_x, y + frame->pivot_y, tint);
 }
 
+void sprite::draw_scaled(renderer& target, std::size_t frame_index, const rect& dest)
+{
+	const hb::shared::pak::sprite_frame* frame = resolve_frame(frame_index);
+	if (frame == nullptr)
+	{
+		return;
+	}
+	const rect source{frame->x, frame->y, frame->width, frame->height};
+	target.draw_scaled(*m_sheet, source, dest);
+}
+
 void sprite::draw_partial_width(renderer& target, std::size_t frame_index, int x, int y, int clip_width)
 {
 	const hb::shared::pak::sprite_frame* frame = resolve_frame(frame_index);

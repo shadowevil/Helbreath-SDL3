@@ -25,6 +25,9 @@ public:
 	// Drains the platform event queue, appending translated events.
 	void poll_events(std::vector<event>& out_events);
 
+	// Current keyboard modifier state (polled, not event-driven) - for "held" inputs like run-on-shift.
+	[[nodiscard]] input_modifiers current_modifiers() const;
+
 	[[nodiscard]] SDL_Window* get_native_handle() const
 	{
 		return m_window;

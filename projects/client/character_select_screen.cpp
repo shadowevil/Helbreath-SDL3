@@ -1,6 +1,7 @@
 ﻿#include "character_select_screen.h"
 
 #include "character_create_screen.h"
+#include "in_game_screen.h"
 
 #include "asset_ids.h"
 #include "autotest.h"
@@ -258,8 +259,7 @@ void character_select_screen::activate_button(int button)
 		open_password_change();
 		break;
 	case button_start:
-		// entering the world arrives with the world server slice
-		m_overlay.show_message(lang::get("charselect.title"), lang::get("charselect.deferred"));
+		send_enter_game();
 		break;
 	case button_back:
 		m_context.manager.set_screen<main_menu_screen>(); // original: back to the menu
@@ -308,7 +308,7 @@ void character_select_screen::send_delete(const std::string& name)
 	request.account = m_context.session.account;
 	request.password = m_context.session.password;
 	request.name = name;
-	m_awaiting_delete = true;
+	m_pending = pending_request::delete_character;
 	if (!m_request.begin(request.serialize()))
 	{
 		finish_request("account.error_connect", false);
@@ -345,7 +345,7 @@ void character_select_screen::send_password_change(const std::string& old_passwo
 	request.account = m_context.session.account;
 	request.old_password = old_password;
 	request.new_password = new_password;
-	m_awaiting_delete = false;
+	m_pending = pending_request::change_password;
 	if (!m_request.begin(request.serialize()))
 	{
 		finish_request("account.error_connect", false);
@@ -355,6 +355,31 @@ void character_select_screen::send_password_change(const std::string& old_passwo
 	                    lang::get("charselect.password_changing"));
 	// remembered on success so subsequent requests re-authenticate correctly
 	m_context.session.password = new_password;
+}
+
+void character_select_screen::send_enter_game()
+{
+	if (m_request.active())
+	{
+		return;
+	}
+	const auto& characters = m_context.session.characters;
+	if (static_cast<std::size_t>(m_selected_slot) >= characters.size())
+	{
+		m_overlay.show_message(lang::get("charselect.title"), lang::get("charselect.no_character"));
+		return;
+	}
+	hb::shared::net::enter_game_request request;
+	request.account = m_context.session.account;
+	request.password = m_context.session.password;
+	request.character = characters[static_cast<std::size_t>(m_selected_slot)].name;
+	m_pending = pending_request::enter_game;
+	if (!m_request.begin(request.serialize()))
+	{
+		finish_request("account.error_connect", false);
+		return;
+	}
+	m_overlay.show_busy(lang::get("entergame.title"), lang::get("world.entering"));
 }
 
 void character_select_screen::finish_request(std::string_view lang_id, bool success)
@@ -370,9 +395,22 @@ void character_select_screen::finish_request(std::string_view lang_id, bool succ
 	{
 		close_panel();
 	}
-	m_overlay.show_message(lang::get(m_awaiting_delete ? "charselect.delete_title"
-	                                                   : "charselect.password_title"),
-	                       lang::get(lang_id));
+	std::string_view title_id = "charselect.title";
+	switch (m_pending)
+	{
+	case pending_request::delete_character:
+		title_id = "charselect.delete_title";
+		break;
+	case pending_request::change_password:
+		title_id = "charselect.password_title";
+		break;
+	case pending_request::enter_game:
+		title_id = "entergame.title";
+		break;
+	case pending_request::none:
+		break;
+	}
+	m_overlay.show_message(lang::get(title_id), lang::get(lang_id));
 }
 
 void character_select_screen::update(double step_seconds)
@@ -423,6 +461,16 @@ void character_select_screen::update(double step_seconds)
 			m_delete_name = parts[3];
 			m_mode = panel_mode::confirm_delete;
 		}
+		else if (op == "enter" && parts.size() >= 4)
+		{
+			// seed a slot for the named character, then enter the world through the real flow
+			hb::shared::net::character_summary summary;
+			summary.name = parts[3];
+			m_context.session.characters = {summary};
+			rebuild_slot_dolls();
+			m_selected_slot = 0;
+			send_enter_game();
+		}
 	}
 #endif
 
@@ -430,7 +478,9 @@ void character_select_screen::update(double step_seconds)
 	const server_request::status state = m_request.update(step_seconds, received);
 	for (const auto& incoming : received)
 	{
-		if (m_awaiting_delete)
+		switch (m_pending)
+		{
+		case pending_request::delete_character:
 		{
 			const auto response = hb::shared::net::delete_character_response::deserialize(incoming);
 			if (!response.has_value())
@@ -458,29 +508,90 @@ void character_select_screen::update(double step_seconds)
 			}
 			return;
 		}
-		const auto response = hb::shared::net::change_password_response::deserialize(incoming);
-		if (!response.has_value())
+		case pending_request::change_password:
 		{
-			continue;
+			const auto response = hb::shared::net::change_password_response::deserialize(incoming);
+			if (!response.has_value())
+			{
+				continue;
+			}
+			using result = hb::shared::net::change_password_result;
+			if (response->result == result::ok)
+			{
+				finish_request("charselect.password_changed", true);
+			}
+			else if (response->result == result::bad_credentials)
+			{
+				finish_request("login.failed_credentials", false);
+			}
+			else if (response->result == result::invalid_input)
+			{
+				finish_request("charselect.password_invalid", false);
+			}
+			else
+			{
+				finish_request("charselect.password_failed", false);
+			}
+			return;
 		}
-		using result = hb::shared::net::change_password_result;
-		if (response->result == result::ok)
+		case pending_request::enter_game:
 		{
-			finish_request("charselect.password_changed", true);
+			const auto response = hb::shared::net::enter_game_response::deserialize(incoming);
+			if (!response.has_value())
+			{
+				continue;
+			}
+			using result = hb::shared::net::enter_game_result;
+			if (response->result == result::ok)
+			{
+				m_request.finish();
+#ifdef DEF_CLAUDE_TESTING
+				if (!m_autotest_spec.empty())
+				{
+					log::info("charselect autotest result: enter ok ({}:{})", response->world_host,
+					          response->world_port);
+				}
+#endif
+				m_overlay.hide();
+				const std::string character =
+					m_context.session.characters[static_cast<std::size_t>(m_selected_slot)].name;
+				m_context.manager.set_screen<in_game_screen>(response->world_host, response->world_port,
+				                                             response->ticket, character);
+				return;
+			}
+			std::string_view lang_id = "entergame.failed_unknown";
+			switch (response->result)
+			{
+			case result::bad_credentials:
+				lang_id = "login.failed_credentials";
+				break;
+			case result::not_owner:
+				lang_id = "entergame.failed_not_owner";
+				break;
+			case result::position_invalid:
+				lang_id = "entergame.failed_position";
+				break;
+			case result::world_full:
+				lang_id = "entergame.failed_world_full";
+				break;
+			case result::already_in_game:
+				lang_id = "entergame.failed_already_in_game";
+				break;
+			case result::world_unavailable:
+				lang_id = "entergame.failed_unavailable";
+				break;
+			case result::ok:
+			case result::server_error:
+			default:
+				lang_id = "entergame.failed_unknown";
+				break;
+			}
+			finish_request(lang_id, false);
+			return;
 		}
-		else if (response->result == result::bad_credentials)
-		{
-			finish_request("login.failed_credentials", false);
+		case pending_request::none:
+			break;
 		}
-		else if (response->result == result::invalid_input)
-		{
-			finish_request("charselect.password_invalid", false);
-		}
-		else
-		{
-			finish_request("charselect.password_failed", false);
-		}
-		return;
 	}
 	if (state == server_request::status::failed)
 	{

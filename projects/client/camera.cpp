@@ -1,0 +1,157 @@
+#include "camera.h"
+
+#include <cmath>
+
+namespace hb::client
+{
+namespace
+{
+
+// How fast the eased follow closes the gap to the target, per second (exponential smoothing rate).
+// Tuned tight so the player stays within a couple of pixels of the anchor while walking, yet target
+// switches and free-cam pans still glide rather than teleport.
+constexpr double follow_responsiveness = 25.0;
+
+// A target that jumps farther than this (a warp / teleport / reject snap-back) is snapped to instead
+// of dragged across the map. One and a half tiles: bigger than any single walk/run step.
+constexpr double snap_threshold_tiles = 1.5;
+
+} // namespace
+
+world_point entity_render_center(const hb::shared::game::entity& subject, double extra_seconds,
+                                 int tile_pixels)
+{
+	const double tile_center = tile_pixels / 2.0;
+	// Only a MOVING entity slides between tiles. A standing (or attacking, etc.) entity sits exactly on
+	// its tile. Lerping a non-moving entity would replay its last from->to slide using the new action's
+	// clock - which restarts at 0 - making the view snap back a tile and re-slide forward when a walk
+	// stops. Guarding on is_moving() keeps a stop crisp.
+	if (!subject.is_moving())
+	{
+		return world_point{static_cast<double>(subject.tile_x()) * tile_pixels + tile_center,
+		                   static_cast<double>(subject.tile_y()) * tile_pixels + tile_center};
+	}
+	const double progress = subject.move_progress(extra_seconds);
+	const double from_x = static_cast<double>(subject.from_tile_x());
+	const double from_y = static_cast<double>(subject.from_tile_y());
+	const double to_x = static_cast<double>(subject.tile_x());
+	const double to_y = static_cast<double>(subject.tile_y());
+	const double render_tile_x = from_x + (to_x - from_x) * progress;
+	const double render_tile_y = from_y + (to_y - from_y) * progress;
+	return world_point{render_tile_x * tile_pixels + tile_center, render_tile_y * tile_pixels + tile_center};
+}
+
+camera::camera(int view_w, int view_h, int anchor_x, int anchor_y, int tile_pixels)
+	: m_view_width(view_w), m_view_height(view_h), m_anchor_x(anchor_x), m_anchor_y(anchor_y),
+	  m_tile_pixels(tile_pixels)
+{
+}
+
+void camera::follow(const hb::shared::game::entity& target)
+{
+	m_target = &target;
+}
+
+void camera::set_free_position(double world_x, double world_y)
+{
+	m_target = nullptr;
+	m_free_x = world_x;
+	m_free_y = world_y;
+}
+
+void camera::pan_free(double dx, double dy)
+{
+	if (m_target != nullptr)
+	{
+		return; // panning only applies to the free-cam
+	}
+	m_free_x += dx;
+	m_free_y += dy;
+}
+
+world_point camera::desired_center(double extra_seconds) const
+{
+	if (m_target != nullptr)
+	{
+		return entity_render_center(*m_target, extra_seconds, m_tile_pixels);
+	}
+	return world_point{m_free_x, m_free_y};
+}
+
+void camera::update(double extra_seconds, double frame_seconds)
+{
+	const world_point desired = desired_center(extra_seconds);
+	if (m_target != nullptr)
+	{
+		// following an entity: hard-lock to it so the player stays dead-center (the authentic 1999
+		// feel); the only motion is the sub-tile slide of the world beneath a fixed player.
+		m_center_x = desired.x;
+		m_center_y = desired.y;
+		m_has_center = true;
+		return;
+	}
+
+	// free-cam (detached): ease toward the free position so panning glides rather than snapping.
+	if (!m_has_center)
+	{
+		m_center_x = desired.x;
+		m_center_y = desired.y;
+		m_has_center = true;
+		return;
+	}
+	const double dx = desired.x - m_center_x;
+	const double dy = desired.y - m_center_y;
+	const double snap_threshold = snap_threshold_tiles * m_tile_pixels;
+	if (dx * dx + dy * dy > snap_threshold * snap_threshold)
+	{
+		// teleport-sized jump: snap so the view does not drag across the map
+		m_center_x = desired.x;
+		m_center_y = desired.y;
+		return;
+	}
+	// exponential smoothing toward the target, framerate-independent via the real frame time
+	const double blend = 1.0 - std::exp(-follow_responsiveness * frame_seconds);
+	m_center_x += dx * blend;
+	m_center_y += dy * blend;
+}
+
+void camera::set_center(double world_x, double world_y)
+{
+	m_center_x = world_x;
+	m_center_y = world_y;
+	m_has_center = true;
+}
+
+int camera::origin_x() const
+{
+	// the center world pixel lands on the anchor; world pixel 0 is that many pixels to its left.
+	// one rounded shift for the whole frame keeps every tile blit on the same integer grid.
+	return m_anchor_x - static_cast<int>(std::lround(m_center_x));
+}
+
+int camera::origin_y() const
+{
+	return m_anchor_y - static_cast<int>(std::lround(m_center_y));
+}
+
+int camera::to_screen_x(double world_x) const
+{
+	return origin_x() + static_cast<int>(std::lround(world_x));
+}
+
+int camera::to_screen_y(double world_y) const
+{
+	return origin_y() + static_cast<int>(std::lround(world_y));
+}
+
+double camera::to_world_x(int screen_x) const
+{
+	return static_cast<double>(screen_x - origin_x());
+}
+
+double camera::to_world_y(int screen_y) const
+{
+	return static_cast<double>(screen_y - origin_y());
+}
+
+} // namespace hb::client

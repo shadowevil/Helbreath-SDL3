@@ -29,6 +29,7 @@
   <Import Project="$(SolutionDir)projects\props\common.props" />
   <Import Project="$(SolutionDir)external\nlohmann_json\nlohmann_json.props" />
   <Import Project="$(SolutionDir)external\sqlite\sqlite.props" />
+  <Import Project="$(SolutionDir)external\stb\stb.props" />
   <ItemDefinitionGroup>
     <ClCompile>
       <AdditionalIncludeDirectories>$(SolutionDir)projects;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
@@ -38,8 +39,19 @@
     <ClCompile Include="db\database.cpp" />
     <ClCompile Include="db\schemas.cpp" />
     <ClCompile Include="game\entity.cpp" />
+    <ClCompile Include="game\map_file.cpp" />
+    <ClCompile Include="game\map_repository.cpp" />
     <ClCompile Include="game\pak.cpp" />
+    <ClCompile Include="game\pathfinding.cpp" />
+    <ClCompile Include="game\tile_registry.cpp" />
     <ClCompile Include="game\version.cpp" />
+    <ClCompile Include="util\compression.cpp">
+      <!-- compiles the stb single-header zlib codec (internal linkage); third-party
+           headers build at a relaxed warning level via this per-file setting, never
+           via in-source pragmas (coding standards) -->
+      <WarningLevel>Level1</WarningLevel>
+      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
     <ClCompile Include="net\connection.cpp" />
     <ClCompile Include="net\protocol.cpp" />
     <ClCompile Include="net\tcp_socket.cpp" />
@@ -68,10 +80,16 @@
     <ClInclude Include="db\database.h" />
     <ClInclude Include="db\schemas.h" />
     <ClInclude Include="game\appearance.h" />
+    <ClInclude Include="game\direction.h" />
     <ClInclude Include="game\entity.h" />
     <ClInclude Include="game\entity_action.h" />
+    <ClInclude Include="game\map_file.h" />
+    <ClInclude Include="game\map_repository.h" />
     <ClInclude Include="game\pak.h" />
+    <ClInclude Include="game\pathfinding.h" />
     <ClInclude Include="game\player.h" />
+    <ClInclude Include="game\tile_registry.h" />
+    <ClInclude Include="game\spawn.h" />
     <ClInclude Include="game\version.h" />
     <ClInclude Include="net\connection.h" />
     <ClInclude Include="net\message.h" />
@@ -80,6 +98,7 @@
     <ClInclude Include="net\tcp_socket.h" />
     <ClInclude Include="net\timing.h" />
     <ClInclude Include="util\claude_testing.h" />
+    <ClInclude Include="util\compression.h" />
     <ClInclude Include="util\config.h" />
     <ClInclude Include="util\log.h" />
     <ClInclude Include="util\password.h" />

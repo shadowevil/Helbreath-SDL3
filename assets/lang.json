@@ -116,5 +116,17 @@
   "test.doll": { "enUS": "panel doll" },
   "test.equip": { "enUS": "equip" },
   "test.item_views": { "enUS": "item views" },
-  "test.help": { "enUS": "U underwear   H hair style   C hair color   S skin   G body   W equip   arrows rotate   Esc menu" }
+  "test.help": { "enUS": "U underwear   H hair style   C hair color   S skin   G body   W equip   arrows rotate   Esc menu" },
+  "entergame.title": { "enUS": "Enter Game" },
+  "entergame.failed_not_owner": { "enUS": "That character does not belong to this account." },
+  "entergame.failed_position": { "enUS": "Your last location could not be reached. Please try again." },
+  "entergame.failed_world_full": { "enUS": "The world is full right now. Please try again in a moment." },
+  "entergame.failed_already_in_game": { "enUS": "This character is already in the world. Please wait a moment and try again." },
+  "entergame.failed_unavailable": { "enUS": "The world is not available right now. Please try again shortly." },
+  "entergame.failed_unknown": { "enUS": "Could not enter the world. Please try again." },
+  "world.title": { "enUS": "Helbreath" },
+  "world.entering": { "enUS": "Entering the world..." },
+  "world.location": { "enUS": "{}  ({}, {})" },
+  "world.enter_failed": { "enUS": "Lost connection while entering the world. Returning to character selection." },
+  "world.exit_hint": { "enUS": "Esc - leave the world" }
 }

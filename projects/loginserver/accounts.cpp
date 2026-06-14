@@ -1,5 +1,6 @@
 #include "accounts.h"
 
+#include "shared/game/spawn.h"
 #include "shared/util/log.h"
 #include "shared/util/password.h"
 
@@ -7,6 +8,7 @@
 #include <array>
 #include <chrono>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace hb::server::login
@@ -253,6 +255,10 @@ account_service::create_character_verdict(std::int64_t account_id,
 		return result::name_taken;
 	}
 
+	// The character row and its starting-position row are written atomically: a character
+	// must never exist without a position the world server can read.
+	hb::shared::db::database::transaction guard(m_player_db);
+
 	const std::int64_t row_id = m_player_db.insert(
 		"characters",
 		{{"account_id", account_id},
@@ -276,8 +282,56 @@ account_service::create_character_verdict(std::int64_t account_id,
 		                                                                      : result::server_error;
 	}
 
+	// A new character is parked at the starting map's initial point (sentinel position),
+	// resolved to a concrete tile by the world server at entry.
+	const std::int64_t position_id = m_player_db.insert(
+		"character_position",
+		{{"character_id", row_id},
+	     {"map_name", std::string(hb::shared::game::starting_map_name)},
+	     {"x", static_cast<std::int64_t>(hb::shared::game::position_use_initial_point)},
+	     {"y", static_cast<std::int64_t>(hb::shared::game::position_use_initial_point)},
+	     {"direction", static_cast<std::int64_t>(hb::shared::game::default_spawn_direction)}});
+	if (position_id < 0 || !guard.commit())
+	{
+		log::error("character create: failed to store starting position for '{}'", request.name);
+		return result::server_error;
+	}
+
 	log::info("character created: '{}' (id {}, account {})", request.name, row_id, account_id);
 	return result::ok;
+}
+
+enter_game_prep account_service::resolve_enter_game(const hb::shared::net::enter_game_request& request)
+{
+	using result = hb::shared::net::enter_game_result;
+	enter_game_prep prep;
+
+	const std::int64_t account_id = verify_credentials(request.account, request.password);
+	if (account_id < 0)
+	{
+		log::info("enter-game rejected (bad credentials) for account '{}'", request.account);
+		prep.result = result::bad_credentials;
+		return prep;
+	}
+
+	// ownership: the character must belong to THIS account (closes the original's
+	// cross-account enter-game gap by construction)
+	const auto rows = m_player_db.select("characters", {"id"},
+	                                     {{"account_id", account_id}, {"name", request.character}}, 1);
+	if (rows.empty())
+	{
+		log::info("enter-game rejected (not owner): '{}' on account '{}'", request.character,
+		          request.account);
+		prep.result = result::not_owner;
+		return prep;
+	}
+
+	prep.account_id = account_id;
+	prep.character_id = std::get<std::int64_t>(rows.front().at("id"));
+	prep.result = result::ok;
+	log::info("enter-game authorized: '{}' (id {}) for account '{}'", request.character,
+	          prep.character_id, request.account);
+	return prep;
 }
 
 hb::shared::net::change_password_response

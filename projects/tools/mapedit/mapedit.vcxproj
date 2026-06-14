@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>18.0</VCProjectVersion>
+    <ProjectGuid>{B7E4D9A1-6C28-4F53-9D7E-2A91C5B8F360}</ProjectGuid>
+    <RootNamespace>mapedit</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <PlatformToolset>v145</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Debug'">true</UseDebugLibraries>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Release'">false</UseDebugLibraries>
+    <WholeProgramOptimization Condition="'$(Configuration)'=='Release'">true</WholeProgramOptimization>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <Import Project="$(SolutionDir)projects\props\common.props" />
+  <Import Project="$(SolutionDir)external\nlohmann_json\nlohmann_json.props" />
+  <Import Project="$(SolutionDir)external\stb\stb.props" />
+  <Import Project="$(SolutionDir)external\sdl3\sdl3.props" />
+  <Import Project="$(SolutionDir)external\imgui\imgui.props" />
+  <PropertyGroup>
+    <LocalDebuggerWorkingDirectory>$(SolutionDir)run\mapedit</LocalDebuggerWorkingDirectory>
+    <DebuggerFlavor>WindowsLocalDebugger</DebuggerFlavor>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(SolutionDir)projects;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="main.cpp" />
+    <ClCompile Include="app.cpp" />
+    <ClCompile Include="ui.cpp" />
+    <ClCompile Include="amd_map.cpp" />
+    <ClCompile Include="canvas.cpp" />
+    <ClCompile Include="override.cpp" />
+    <ClCompile Include="teleports.cpp" />
+    <ClCompile Include="tile_art.cpp" />
+    <!-- mining walks 6.2M tile adjacencies and the solver is bitmask-heavy; both are
+         compiled optimized in every configuration (password.cpp precedent,
+         decisions.md) - debug runtime library and iterator debugging stay unchanged -->
+    <ClCompile Include="pattern_db.cpp">
+      <Optimization Condition="'$(Configuration)'=='Debug'">MaxSpeed</Optimization>
+      <BasicRuntimeChecks Condition="'$(Configuration)'=='Debug'">Default</BasicRuntimeChecks>
+    </ClCompile>
+    <ClCompile Include="solver.cpp">
+      <Optimization Condition="'$(Configuration)'=='Debug'">MaxSpeed</Optimization>
+      <BasicRuntimeChecks Condition="'$(Configuration)'=='Debug'">Default</BasicRuntimeChecks>
+    </ClCompile>
+    <ClCompile Include="stb_implementation.cpp">
+      <!-- third-party single-header implementation; relaxed warnings here, never via
+           in-source pragmas (coding standards) -->
+      <WarningLevel>Level1</WarningLevel>
+      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="app.h" />
+    <ClInclude Include="amd_map.h" />
+    <ClInclude Include="canvas.h" />
+    <ClInclude Include="override.h" />
+    <ClInclude Include="pattern_db.h" />
+    <ClInclude Include="solver.h" />
+    <ClInclude Include="teleports.h" />
+    <ClInclude Include="tile_art.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(SolutionDir)projects\shared\shared.vcxproj">
+      <Project>{F47D4391-11D8-4A45-A270-10C1DF3E503C}</Project>
+    </ProjectReference>
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

@@ -397,4 +397,287 @@ delete_character_response::deserialize(const message& received)
 	});
 }
 
+//============================================================================
+// enter game
+//============================================================================
+
+message enter_game_request::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_fixed_string(account, account_name_size);
+	writer.write_fixed_string(password, account_password_size);
+	writer.write_fixed_string(character, character_name_size);
+	return writer.take();
+}
+
+std::optional<enter_game_request> enter_game_request::deserialize(const message& received)
+{
+	return read_message<enter_game_request>(received, [](payload_reader& reader, auto& request)
+	{
+		request.account = reader.read_fixed_string(account_name_size);
+		request.password = reader.read_fixed_string(account_password_size);
+		request.character = reader.read_fixed_string(character_name_size);
+	});
+}
+
+message enter_game_response::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u8(static_cast<std::uint8_t>(result));
+	writer.write_fixed_string(world_host, host_name_size);
+	writer.write_u16(world_port);
+	writer.write_fixed_string(ticket, ticket_hex_size);
+	return writer.take();
+}
+
+std::optional<enter_game_response> enter_game_response::deserialize(const message& received)
+{
+	return read_message<enter_game_response>(received, [](payload_reader& reader, auto& response)
+	{
+		response.result = static_cast<enter_game_result>(reader.read_u8());
+		response.world_host = reader.read_fixed_string(host_name_size);
+		response.world_port = reader.read_u16();
+		response.ticket = reader.read_fixed_string(ticket_hex_size);
+	});
+}
+
+//============================================================================
+// world entry
+//============================================================================
+
+message world_enter_request::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_fixed_string(character, character_name_size);
+	writer.write_fixed_string(ticket, ticket_hex_size);
+	return writer.take();
+}
+
+std::optional<world_enter_request> world_enter_request::deserialize(const message& received)
+{
+	return read_message<world_enter_request>(received, [](payload_reader& reader, auto& request)
+	{
+		request.character = reader.read_fixed_string(character_name_size);
+		request.ticket = reader.read_fixed_string(ticket_hex_size);
+	});
+}
+
+message world_enter_response::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u8(static_cast<std::uint8_t>(result));
+	writer.write_u32(object_id);
+	writer.write_fixed_string(map_name, map_name_size);
+	writer.write_i32(x);
+	writer.write_i32(y);
+	writer.write_u8(direction);
+	write_appearance(writer, look);
+	writer.write_fixed_string(name, character_name_size);
+	writer.write_u16(level);
+	return writer.take();
+}
+
+std::optional<world_enter_response> world_enter_response::deserialize(const message& received)
+{
+	return read_message<world_enter_response>(received, [](payload_reader& reader, auto& response)
+	{
+		response.result = static_cast<world_enter_result>(reader.read_u8());
+		response.object_id = reader.read_u32();
+		response.map_name = reader.read_fixed_string(map_name_size);
+		response.x = reader.read_i32();
+		response.y = reader.read_i32();
+		response.direction = reader.read_u8();
+		read_appearance(reader, response.look);
+		response.name = reader.read_fixed_string(character_name_size);
+		response.level = reader.read_u16();
+	});
+}
+
+//============================================================================
+// in-world movement
+//============================================================================
+
+message move_request::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u16(sequence);
+	writer.write_u16(static_cast<std::uint16_t>(from_x));
+	writer.write_u16(static_cast<std::uint16_t>(from_y));
+	writer.write_u16(static_cast<std::uint16_t>(to_x));
+	writer.write_u16(static_cast<std::uint16_t>(to_y));
+	writer.write_u8(direction);
+	writer.write_u8(running);
+	return writer.take();
+}
+
+std::optional<move_request> move_request::deserialize(const message& received)
+{
+	return read_message<move_request>(received, [](payload_reader& reader, auto& request)
+	{
+		request.sequence = reader.read_u16();
+		request.from_x = static_cast<std::int16_t>(reader.read_u16());
+		request.from_y = static_cast<std::int16_t>(reader.read_u16());
+		request.to_x = static_cast<std::int16_t>(reader.read_u16());
+		request.to_y = static_cast<std::int16_t>(reader.read_u16());
+		request.direction = reader.read_u8();
+		request.running = reader.read_u8();
+	});
+}
+
+message move_confirm::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u16(sequence);
+	return writer.take();
+}
+
+std::optional<move_confirm> move_confirm::deserialize(const message& received)
+{
+	return read_message<move_confirm>(received, [](payload_reader& reader, auto& response)
+	{
+		response.sequence = reader.read_u16();
+	});
+}
+
+message move_reject::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u16(sequence);
+	writer.write_u16(static_cast<std::uint16_t>(x));
+	writer.write_u16(static_cast<std::uint16_t>(y));
+	writer.write_u8(direction);
+	return writer.take();
+}
+
+std::optional<move_reject> move_reject::deserialize(const message& received)
+{
+	return read_message<move_reject>(received, [](payload_reader& reader, auto& response)
+	{
+		response.sequence = reader.read_u16();
+		response.x = static_cast<std::int16_t>(reader.read_u16());
+		response.y = static_cast<std::int16_t>(reader.read_u16());
+		response.direction = reader.read_u8();
+	});
+}
+
+message entity_appeared::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(object_id);
+	writer.write_u16(static_cast<std::uint16_t>(x));
+	writer.write_u16(static_cast<std::uint16_t>(y));
+	writer.write_u8(direction);
+	write_appearance(writer, look);
+	writer.write_fixed_string(name, character_name_size);
+	return writer.take();
+}
+
+std::optional<entity_appeared> entity_appeared::deserialize(const message& received)
+{
+	return read_message<entity_appeared>(received, [](payload_reader& reader, auto& value)
+	{
+		value.object_id = reader.read_u32();
+		value.x = static_cast<std::int16_t>(reader.read_u16());
+		value.y = static_cast<std::int16_t>(reader.read_u16());
+		value.direction = reader.read_u8();
+		read_appearance(reader, value.look);
+		value.name = reader.read_fixed_string(character_name_size);
+	});
+}
+
+message entity_moved::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(object_id);
+	writer.write_u16(static_cast<std::uint16_t>(x));
+	writer.write_u16(static_cast<std::uint16_t>(y));
+	writer.write_u8(direction);
+	writer.write_u8(running);
+	return writer.take();
+}
+
+std::optional<entity_moved> entity_moved::deserialize(const message& received)
+{
+	return read_message<entity_moved>(received, [](payload_reader& reader, auto& value)
+	{
+		value.object_id = reader.read_u32();
+		value.x = static_cast<std::int16_t>(reader.read_u16());
+		value.y = static_cast<std::int16_t>(reader.read_u16());
+		value.direction = reader.read_u8();
+		value.running = reader.read_u8();
+	});
+}
+
+message entity_vanished::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(object_id);
+	return writer.take();
+}
+
+std::optional<entity_vanished> entity_vanished::deserialize(const message& received)
+{
+	return read_message<entity_vanished>(received, [](payload_reader& reader, auto& value)
+	{
+		value.object_id = reader.read_u32();
+	});
+}
+
+//============================================================================
+// login <-> world server channel
+//============================================================================
+
+message preload_request::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_fixed_string(ticket, ticket_hex_size);
+	writer.write_u64(account_id);
+	writer.write_u64(character_id);
+	writer.write_fixed_string(character_name, character_name_size);
+	return writer.take();
+}
+
+std::optional<preload_request> preload_request::deserialize(const message& received)
+{
+	return read_message<preload_request>(received, [](payload_reader& reader, auto& request)
+	{
+		request.ticket = reader.read_fixed_string(ticket_hex_size);
+		request.account_id = reader.read_u64();
+		request.character_id = reader.read_u64();
+		request.character_name = reader.read_fixed_string(character_name_size);
+	});
+}
+
+message preload_response::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_fixed_string(ticket, ticket_hex_size);
+	writer.write_u8(static_cast<std::uint8_t>(result));
+	return writer.take();
+}
+
+std::optional<preload_response> preload_response::deserialize(const message& received)
+{
+	return read_message<preload_response>(received, [](payload_reader& reader, auto& response)
+	{
+		response.ticket = reader.read_fixed_string(ticket_hex_size);
+		response.result = static_cast<preload_result>(reader.read_u8());
+	});
+}
+
+message preload_cancel::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_fixed_string(ticket, ticket_hex_size);
+	return writer.take();
+}
+
+std::optional<preload_cancel> preload_cancel::deserialize(const message& received)
+{
+	return read_message<preload_cancel>(received, [](payload_reader& reader, auto& request)
+	{
+		request.ticket = reader.read_fixed_string(ticket_hex_size);
+	});
+}
+
 } // namespace hb::shared::net

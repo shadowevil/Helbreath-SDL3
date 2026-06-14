@@ -25,6 +25,7 @@ public:
 	[[nodiscard]] std::unique_ptr<texture> create_texture(const std::uint8_t* rgba_pixels,
 	                                                      int width, int height) override;
 	void draw(const texture& source_texture, const rect& source, int dest_x, int dest_y) override;
+	void draw_scaled(const texture& source_texture, const rect& source, const rect& dest) override;
 	void draw_tinted(const texture& source_texture, const rect& source, int dest_x, int dest_y,
 	                 const color& tint) override;
 	void fill_rect(const rect& area, const color& fill) override;
@@ -33,6 +34,7 @@ public:
 
 #ifdef DEF_CLAUDE_TESTING
 	bool save_screenshot(const std::filesystem::path& output_path) override;
+	void set_render_scale(float scale_x, float scale_y) override;
 #endif
 
 	[[nodiscard]] std::string_view get_backend_name() const override;

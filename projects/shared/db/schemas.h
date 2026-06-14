@@ -1,17 +1,16 @@
 #pragma once
 
-#include "shared/db/database.h"
-
-#include <vector>
+#include <filesystem>
+#include <string_view>
 
 namespace hb::shared::db
 {
 
-// Schema migrations for the three databases (docs/decisions.md, server data
-// architecture). SHARED single source of truth: every process that opens a database
-// must use the same list, so schemas can never diverge between servers.
-[[nodiscard]] const std::vector<migration>& player_migrations();
-[[nodiscard]] const std::vector<migration>& gamedata_migrations();
-[[nodiscard]] const std::vector<migration>& world_migrations();
+// Versioned .sql migrations live under <assets_dir>/db/<database_key>/ as files named
+// NNNN_<description>.sql, applied in version order by database::open. This is the single
+// shared place that knows the on-disk layout, so every process that opens a database
+// migrates it identically (docs/decisions.md, server data architecture).
+[[nodiscard]] std::filesystem::path migrations_dir(const std::filesystem::path& assets_dir,
+                                                   std::string_view database_key);
 
 } // namespace hb::shared::db

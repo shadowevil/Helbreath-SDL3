@@ -24,14 +24,6 @@ using row = std::map<std::string, value>;
 // (Richer comparisons arrive when a system needs them.)
 using where = std::map<std::string, value>;
 
-// One schema migration step: runs inside a transaction; version records automatically.
-struct migration
-{
-	int version = 0;
-	const char* description = "";
-	const char* sql = ""; // predefined DDL - the only place raw SQL is allowed
-};
-
 // A SQLite database with a structured access layer (docs/decisions.md, server data
 // architecture): call sites never write SQL - they use explicit insert / update /
 // remove / select methods with field maps and conditions; statements are constructed
@@ -45,10 +37,13 @@ public:
 	database(const database&) = delete;
 	database& operator=(const database&) = delete;
 
-	// Opens (creating if missing) and applies pending migrations. Returns false after
-	// logging on any failure - a server must not run on a half-migrated database.
+	// Opens (creating if missing) and applies any pending versioned .sql migrations from
+	// migrations_dir (files named NNNN_<description>.sql; each whose version exceeds the
+	// stored schema version runs in a transaction, then the version is stamped). A missing
+	// migrations_dir is treated as "no migrations" (logged). Returns false after logging on
+	// any failure - a server must not run on a half-migrated database.
 	[[nodiscard]] bool open(const std::filesystem::path& path,
-	                        const std::vector<migration>& migrations);
+	                        const std::filesystem::path& migrations_dir);
 	void close();
 
 	[[nodiscard]] bool is_open() const
@@ -90,6 +85,7 @@ public:
 
 private:
 	[[nodiscard]] bool exec_raw(const char* sql);
+	[[nodiscard]] bool apply_migrations(const std::filesystem::path& migrations_dir);
 	[[nodiscard]] int get_schema_version();
 
 	sqlite3* m_handle = nullptr;

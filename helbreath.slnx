@@ -8,6 +8,8 @@
   <Project Path="projects/loginserver/loginserver.vcxproj" Id="1bbae180-404d-48e0-bd37-330e82d7c2e2" />
   <Folder Name="/tools/">
     <Project Path="projects/tools/assetc/assetc.vcxproj" Id="8c2f4b16-5d93-4e7a-a6b1-3f0d92c7e518" />
+    <Project Path="projects/tools/handoff_probe/handoff_probe.vcxproj" Id="a1b2c3d4-0001-4a5b-8c7d-100000000001" />
+    <Project Path="projects/tools/mapedit/mapedit.vcxproj" Id="b7e4d9a1-6c28-4f53-9d7e-2a91c5b8f360" />
     <Project Path="projects/tools/paktool/paktool.vcxproj" Id="69fe8eed-0bba-415f-8d4d-c41fc64e37b8" />
   </Folder>
 </Solution>

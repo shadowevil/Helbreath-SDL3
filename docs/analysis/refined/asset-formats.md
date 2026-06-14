@@ -186,12 +186,18 @@ Tile coordinate → pixel: one tile = **32×32 px**; the client converts with `(
 math (e.g. original/Client/Game.cpp:40258-40259) and pans in 32px steps (`ResponsePanningHandler`,
 Game.cpp:22527-22536).
 
-**Modern mapping:** the asset compiler converts each `.amd` into a single JSON+binary map asset
-consumed by *both* new client and server (one parser in `shared/`): header → JSON (width, height,
-provenance), tile records → a tight binary blob (the 5 `int16`s as-is, or split into layers).
-Attribute bits get named enum flags (`blocked`, `teleport`, `farm`); `water` should be *baked by
-the compiler* from `floorSpriteId == 19` into an explicit flag so the magic number dies at compile
-time. Do not reject non-square maps — fix the stride and ledger the original aliasing (quirk #1).
+**Modern mapping:** the asset compiler converts each `.amd` into the compiled `.map` format
+(spec + rationale in `decisions.md` → "map data & .map format"; one shared reader in `shared/`).
+Planar deflated sections, **floor tiles and attributes only** — `floor_id`, `floor_frame`,
+`attributes`, `provenance`. **Objects (id/frame), the region plane, and the teleport flag are
+all dropped from the `.map`** (user directive 2026-06-13): object data is read only for
+provenance during conversion, never emitted; objects go to a `<name>.mapobj.json` sidecar and
+teleport tiles to a `<name>.maptele.json` sidecar, both server-owned (imported into `world.db`).
+Attribute bits get named enum flags (`blocked`, `farm`); `water` is *baked by the compiler*
+from `floorSpriteId == 19` into an explicit flag so the magic number dies at compile time
+(**teleport is no longer a `.map` attribute** — see the sidecar above). Do not reject
+non-square maps — fix the stride and ledger the original aliasing (quirk #1). (The shelved
+seamless-world experiment that consumed this data is in `docs/world-composition-trial.md`.)
 
 ### 1.2 client static-map usage
 
@@ -255,10 +261,14 @@ Ids 100-145 (trees) get special draw paths: object ids `<100` or `>=200` draw as
 table at Game.cpp:2268-2281 (low-detail mode swaps in canonical trunks `m_pTileSpr[104/109/123/132]`,
 chosen by id ranges `<111`, `<123`, `<132`).
 
-**Modern mapping:** the compiler emits this registry as data (`assets/maps/tile-registry.json`:
-id → {pak, sprite, class: floor/object/tree/shadow}) and validates every `.amd` id against it
-(report ids with no registered sprite — id 19 water, ids 46-69 etc. have gaps in the original too;
-unknown ids drew nothing via the null check at Game.cpp:2194).
+**Modern mapping:** the compiler validates every `.amd` id against this registry (report ids
+with no registered sprite — id 19 water, ids 46-69 etc. have gaps in the original too; unknown
+ids drew nothing via the null check at Game.cpp:2194). For the **object-free `.map`** decision
+(`decisions.md` → "map data & .map format"), the registry the runtime client map renderer
+needs is only the **floor-id → pak/sprite** subset; the object/tree/shadow classes are kept
+for conversion-time validation/provenance and do not become renderable map content (objects
+are extracted to a `<name>.mapobj.json` sidecar for the server). The full per-class registry
+remains the faithful record of the original id space.
 
 ### 1.4 server per-map `.txt` (`__bReadMapInfo`, original/HGServer/Game.cpp:21925-23813)
 

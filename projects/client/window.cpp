@@ -45,6 +45,10 @@ key_code translate_key(SDL_Keycode native)
 		return key_code::g;
 	case SDLK_H:
 		return key_code::h;
+	case SDLK_P:
+		return key_code::p;
+	case SDLK_R:
+		return key_code::r;
 	case SDLK_S:
 		return key_code::s;
 	case SDLK_U:
@@ -102,6 +106,15 @@ window::~window()
 	SDL_Quit();
 }
 
+input_modifiers window::current_modifiers() const
+{
+	const SDL_Keymod mod = SDL_GetModState();
+	input_modifiers modifiers;
+	modifiers.shift = (mod & SDL_KMOD_SHIFT) != 0;
+	modifiers.ctrl = (mod & SDL_KMOD_CTRL) != 0;
+	return modifiers;
+}
+
 void window::poll_events(std::vector<event>& out_events)
 {
 	SDL_Event sdl_event;
@@ -145,6 +158,15 @@ void window::poll_events(std::vector<event>& out_events)
 			event typed{event_type::text_input};
 			typed.text = sdl_event.text.text;
 			out_events.push_back(typed);
+			break;
+		}
+		case SDL_EVENT_MOUSE_WHEEL:
+		{
+			event wheeled{event_type::mouse_wheel};
+			wheeled.wheel = sdl_event.wheel.y > 0.0f ? 1 : (sdl_event.wheel.y < 0.0f ? -1 : 0);
+			wheeled.x = static_cast<int>(sdl_event.wheel.mouse_x);
+			wheeled.y = static_cast<int>(sdl_event.wheel.mouse_y);
+			out_events.push_back(wheeled);
 			break;
 		}
 		default:

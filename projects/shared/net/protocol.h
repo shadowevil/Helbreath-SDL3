@@ -31,6 +31,22 @@ enum class message_id : std::uint16_t
 	change_password_response = 0x0041,
 	delete_character_request = 0x0050,
 	delete_character_response = 0x0051,
+	enter_game_request = 0x0060,
+	enter_game_response = 0x0061,
+	world_enter_request = 0x0070,
+	world_enter_response = 0x0071,
+	// in-world gameplay (client <-> world server)
+	move_request = 0x0080,  // client: I am stepping from one tile to an adjacent one
+	move_confirm = 0x0081,  // server: that step is accepted (matched by sequence)
+	move_reject = 0x0082,   // server: rejected - here is your authoritative tile to snap back to
+	// entity streaming: the server tells a client about other entities inside its interest area
+	entity_appeared = 0x0083, // a nearby entity entered view (or you just arrived near it)
+	entity_moved = 0x0084,    // a known nearby entity stepped to an adjacent tile
+	entity_vanished = 0x0085, // a known entity left your interest area (or disconnected)
+	// internal login <-> world server channel (never sent by clients)
+	preload_request = 0x0100,
+	preload_response = 0x0101,
+	preload_cancel = 0x0102,
 };
 
 // fixed wire widths (also the gameplay caps; the client's textboxes match)
@@ -46,6 +62,15 @@ inline constexpr std::size_t character_stat_count = 6; // str, vit, dex, int, ma
 inline constexpr int character_stat_minimum = 10;
 inline constexpr int character_stat_maximum = 14;
 inline constexpr int character_stat_pool = 70;
+// single-use enter-game ticket: a random lowercase-hex string (matches the salt format,
+// 16 bytes -> 32 hex chars). Binds the login server's world preload to the client's
+// subsequent connection to the world server.
+inline constexpr std::size_t ticket_hex_size = 32;
+// world-server address handed back to the client on a successful enter-game (an IP or
+// host name); fixed-size zero-padded like every other wire string.
+inline constexpr std::size_t host_name_size = 64;
+// map internal name on the wire (lowercase [a-z0-9_], <= 31 chars; matches the .map header).
+inline constexpr std::size_t map_name_size = 32;
 
 // Sequential little-endian payload writer: the message id goes first, fields follow
 // in declaration order.
@@ -280,6 +305,243 @@ struct delete_character_response
 
 	[[nodiscard]] message serialize() const;
 	[[nodiscard]] static std::optional<delete_character_response> deserialize(const message& received);
+};
+
+//============================================================================
+// enter game (client asks the login server to hand it to the world)
+//============================================================================
+
+struct enter_game_request
+{
+	static constexpr message_id id = message_id::enter_game_request;
+
+	std::string account;   // <= account_name_size (re-authenticated)
+	std::string password;  // <= account_password_size
+	std::string character; // <= character_name_size (must be owned by the account)
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<enter_game_request> deserialize(const message& received);
+};
+
+enum class enter_game_result : std::uint8_t
+{
+	ok = 0,
+	bad_credentials = 1,
+	not_owner = 2,        // the account does not own a character by that name
+	position_invalid = 3, // the world rejected the stored spawn position
+	world_full = 4,
+	already_in_game = 5,
+	world_unavailable = 6, // the world server did not answer in time
+	server_error = 7,
+};
+
+// On ok the client disconnects from the login server, connects to world_host:world_port,
+// and presents ticket. On any failure the client shows a generic "unable to enter" message
+// keyed by result; the host/port/ticket fields are unused.
+struct enter_game_response
+{
+	static constexpr message_id id = message_id::enter_game_response;
+
+	enter_game_result result = enter_game_result::server_error;
+	std::string world_host; // <= host_name_size
+	std::uint16_t world_port = 0;
+	std::string ticket;     // ticket_hex_size
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<enter_game_response> deserialize(const message& received);
+};
+
+//============================================================================
+// world entry (client connects to the world server and claims its ticket)
+//============================================================================
+
+struct world_enter_request
+{
+	static constexpr message_id id = message_id::world_enter_request;
+
+	std::string character; // <= character_name_size (must match the reserved entry)
+	std::string ticket;    // ticket_hex_size (single-use, from the enter-game response)
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<world_enter_request> deserialize(const message& received);
+};
+
+enum class world_enter_result : std::uint8_t
+{
+	ok = 0,
+	bad_ticket = 1,   // no matching reservation (wrong/expired/already-claimed ticket)
+	server_error = 2,
+};
+
+// The world-entry blob: the spawned character's server-assigned object id, where it is, and
+// what it looks like - enough for the client to render and place it.
+struct world_enter_response
+{
+	static constexpr message_id id = message_id::world_enter_response;
+
+	world_enter_result result = world_enter_result::server_error;
+	std::uint32_t object_id = 0;
+	std::string map_name; // <= map_name_size
+	std::int32_t x = 0;
+	std::int32_t y = 0;
+	std::uint8_t direction = 0;
+	hb::shared::game::appearance look{};
+	std::string name; // <= character_name_size
+	std::uint16_t level = 1;
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<world_enter_response> deserialize(const message& received);
+};
+
+//============================================================================
+// in-world movement (client <-> world server)
+//============================================================================
+
+// The client predicts its own movement (it walks immediately) and reports each one-tile step. The
+// server is authoritative: it checks the claimed origin matches where it has the character, that the
+// destination is adjacent and standable, and that the step is not faster than allowed, then confirms
+// or rejects. The sequence number lets a confirm/reject be matched to the step that produced it while
+// several are in flight (the client caps how far ahead it predicts).
+struct move_request
+{
+	static constexpr message_id id = message_id::move_request;
+
+	std::uint16_t sequence = 0; // client step counter
+	std::int16_t from_x = 0;    // tile the step starts on (server checks it matches its record)
+	std::int16_t from_y = 0;
+	std::int16_t to_x = 0;      // destination tile (must be an adjacent, standable tile)
+	std::int16_t to_y = 0;
+	std::uint8_t direction = 0; // facing for the step (0-7)
+	std::uint8_t running = 0;   // 0 = walk, 1 = run (sets the speed the server times against)
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<move_request> deserialize(const message& received);
+};
+
+// The step identified by sequence was accepted; the client's prediction stands and it can retire that
+// in-flight step. (Position is implied - the client already moved there.)
+struct move_confirm
+{
+	static constexpr message_id id = message_id::move_confirm;
+
+	std::uint16_t sequence = 0;
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<move_confirm> deserialize(const message& received);
+};
+
+// The step identified by sequence was refused (bad origin, blocked/occupied destination, too fast).
+// The client snaps to the authoritative tile/facing carried here and re-plans from there.
+struct move_reject
+{
+	static constexpr message_id id = message_id::move_reject;
+
+	std::uint16_t sequence = 0;
+	std::int16_t x = 0;         // authoritative tile to snap back to
+	std::int16_t y = 0;
+	std::uint8_t direction = 0; // authoritative facing
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<move_reject> deserialize(const message& received);
+};
+
+// A nearby OTHER entity, enough for the client to render and label it. Sent when the entity enters the
+// client's interest area (or the client just spawned near it). The client creates a remote entity from
+// this and slides it on subsequent entity_moved messages.
+struct entity_appeared
+{
+	static constexpr message_id id = message_id::entity_appeared;
+
+	std::uint32_t object_id = 0;
+	std::int16_t x = 0;
+	std::int16_t y = 0;
+	std::uint8_t direction = 0;
+	hb::shared::game::appearance look{};
+	std::string name; // <= character_name_size
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<entity_appeared> deserialize(const message& received);
+};
+
+// A known nearby entity stepped to an adjacent tile. The client slides it there with the same smooth
+// move-state machine the local player uses.
+struct entity_moved
+{
+	static constexpr message_id id = message_id::entity_moved;
+
+	std::uint32_t object_id = 0;
+	std::int16_t x = 0;         // destination tile
+	std::int16_t y = 0;
+	std::uint8_t direction = 0;
+	std::uint8_t running = 0;
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<entity_moved> deserialize(const message& received);
+};
+
+// A known entity left the client's interest area (moved away, or disconnected). The client drops it.
+struct entity_vanished
+{
+	static constexpr message_id id = message_id::entity_vanished;
+
+	std::uint32_t object_id = 0;
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<entity_vanished> deserialize(const message& received);
+};
+
+//============================================================================
+// login <-> world server channel (internal; never sent by a client)
+//============================================================================
+
+// The login server, after authenticating an enter-game request and confirming ownership,
+// asks the world server to expect this character with a single-use ticket. The world
+// server reads the character's stored position, validates the spawn against the map,
+// reserves a slot, and answers. (The login server is trusted, but the world server still
+// re-confirms ownership against player.db - defense in depth.)
+struct preload_request
+{
+	static constexpr message_id id = message_id::preload_request;
+
+	std::string ticket;            // ticket_hex_size
+	std::uint64_t account_id = 0;
+	std::uint64_t character_id = 0;
+	std::string character_name;    // <= character_name_size
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<preload_request> deserialize(const message& received);
+};
+
+enum class preload_result : std::uint8_t
+{
+	ok = 0,
+	position_invalid = 1,
+	character_not_found = 2,
+	world_full = 3,
+	server_error = 4,
+};
+
+struct preload_response
+{
+	static constexpr message_id id = message_id::preload_response;
+
+	std::string ticket; // echoes the request ticket so the login server can correlate
+	preload_result result = preload_result::server_error;
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<preload_response> deserialize(const message& received);
+};
+
+// Frees a reservation the client will never claim (the login server saw the client drop
+// before it could be told to proceed). Fire-and-forget; the TTL sweep is the backstop.
+struct preload_cancel
+{
+	static constexpr message_id id = message_id::preload_cancel;
+
+	std::string ticket; // ticket_hex_size
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<preload_cancel> deserialize(const message& received);
 };
 
 } // namespace hb::shared::net

@@ -1,4 +1,7 @@
+#include "map_convert.h"
+
 #include "shared/game/pak.h"
+#include "shared/game/tile_registry.h"
 
 #include <nlohmann/json.hpp>
 #include <stb/stb_image.h>
@@ -13,6 +16,7 @@
 #include <iostream>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <map>
 #include <stdexcept>
 #include <string>
@@ -34,6 +38,22 @@ constexpr std::string_view usage = R"(assetc - Helbreath asset compiler (v0)
 
 Usage:
   assetc <recipe.json> [<recipe.json> ...]
+  assetc map <input.amd> <internal_name> <output.map> [<registry.json>] [<tiles_dir>]
+  assetc tiles <registry.json> <output.pak> [<tiles_dir>]
+
+The map command converts an original .amd into the compiled .map (HBM1, single tile_id
+plane) plus its server-owned sidecars (<stem>.mapobj.json, <stem>.maptele.json) next to
+the output, growing the append-only tile registry (default: <output_dir>/tile_registry.json)
+and resolving 32x32 tiles against the tile paks in tiles_dir (default: build/png_sprites).
+It then verifies the result round-trips against the source. internal_name is lowercase
+[a-z0-9_], 1..31 chars.
+
+The tiles command builds the runtime tile art into a single compact pak: exactly the
+registered tiles, in tile_id order, each a 32x32 opaque cell (no colorkey - tiles are solid
+ground). Tiles are split across sprites of at most 1000 frames, so a tile_id resolves to its
+(sprite, frame) cell arithmetically; the client decodes only the cells a map uses into its
+per-map atlas. It then verifies every tile_id round-trips to a 32x32, fully opaque, pixel-
+identical cell. tiles_dir defaults to build/png_sprites.
 
 Recipe format (paths relative to the working directory):
   {
@@ -577,6 +597,153 @@ void build_recipe(const fs::path& recipe_path,
 	std::cout << std::format("{} -> {} sprites\n", output_pak_path.string(), output.sprites.size());
 }
 
+// Forces every pixel of an rgba image opaque (alpha = 255). Ground tiles are solid: the
+// original engine blits them with no transparency, so the runtime tile art carries no
+// colorkey and no alpha - this normalizes any stray transparency out of the source art.
+void force_opaque(rgba_image& image)
+{
+	for (std::size_t p = 3; p < image.pixels.size(); p += 4)
+	{
+		image.pixels[p] = 255;
+	}
+}
+
+// Side length, in pixels, of a ground tile. Anything not exactly this is not a tile (it is a
+// building/object part) and is never registered, so the registry only ever points at 32x32 cells.
+constexpr int tile_pixels = 32;
+
+static_assert(hb::shared::game::tiles_per_sheet <= hb::shared::pak::max_frames,
+              "tiles_per_sheet must fit under the pak frame cap");
+
+// Reads the 32x32 source cell a registry entry points at, as an opaque crop. Throws if the source
+// cell is missing or not 32x32 (the registry should never hold such an entry).
+cropped_frame read_tile_cell(const hb::shared::game::tile_entry& entry, const fs::path& tiles_dir,
+                             std::map<std::string, hb::shared::pak::pak_file>& source_cache,
+                             std::map<std::string, rgba_image>& sheet_cache)
+{
+	const std::string context = std::format("tile {}[{}].{}", entry.pak, entry.sprite, entry.frame);
+	hb::shared::pak::pak_file& source_pak =
+		load_source_pak(source_cache, tiles_dir / (entry.pak + ".pak"));
+	if (entry.sprite >= source_pak.sprites.size())
+	{
+		throw std::runtime_error(std::format("{}: sprite index out of range", context));
+	}
+	const hb::shared::pak::sprite& source_sprite = source_pak.sprites[entry.sprite];
+	if (entry.frame >= source_sprite.frames.size())
+	{
+		throw std::runtime_error(std::format("{}: frame index out of range", context));
+	}
+	const hb::shared::pak::sprite_frame& frame = source_sprite.frames[entry.frame];
+	if (frame.width != tile_pixels || frame.height != tile_pixels)
+	{
+		throw std::runtime_error(std::format("{}: source cell is {}x{}, not {}x{}", context, frame.width,
+		                                     frame.height, tile_pixels, tile_pixels));
+	}
+
+	const std::string sheet_key = std::format("{}|{}", entry.pak, entry.sprite);
+	if (!sheet_cache.contains(sheet_key))
+	{
+		sheet_cache.emplace(sheet_key, decode_sheet(source_sprite, context));
+	}
+	cropped_frame cell;
+	cell.image = crop(sheet_cache.at(sheet_key), frame.x, frame.y, tile_pixels, tile_pixels, context);
+	force_opaque(cell.image);
+	return cell;
+}
+
+// Builds the runtime tile art from the tile registry into a single compact pak: exactly the
+// registered tiles, in tile_id order, each a 32x32 opaque cell - nothing else (no non-tile cells,
+// no unused frames). Tiles are split across sprites of tiles_per_sheet, each one packed sheet, so a
+// tile_id resolves to its (sprite, frame) cell arithmetically (tile_sheet_cell_of). The client's
+// per-map atlas (built at runtime) reads only the cells a map uses straight from here. After
+// writing, verifies every tile_id round-trips to a 32x32, fully opaque, pixel-identical cell.
+void build_tiles(const fs::path& registry_path, const fs::path& out_pak_path, const fs::path& tiles_dir)
+{
+	hb::shared::game::tile_registry registry;
+	if (!registry.load(registry_path))
+	{
+		throw std::runtime_error(std::format("cannot load tile registry: {}", registry_path.string()));
+	}
+	if (registry.size() == 0)
+	{
+		throw std::runtime_error("tile registry is empty - run 'assetc map' first to register tiles");
+	}
+
+	// collect every registered tile's 32x32 opaque cell, in tile_id order
+	std::map<std::string, hb::shared::pak::pak_file> source_cache;
+	std::map<std::string, rgba_image> sheet_cache;
+	std::vector<cropped_frame> tiles;
+	tiles.reserve(registry.size());
+	for (std::uint16_t id = 1; id <= registry.size(); ++id)
+	{
+		const hb::shared::game::tile_entry* entry = registry.entry_of(id);
+		if (entry == nullptr)
+		{
+			throw std::runtime_error(std::format("registry gap at tile_id {}", id));
+		}
+		tiles.push_back(read_tile_cell(*entry, tiles_dir, source_cache, sheet_cache));
+	}
+
+	// pack into sprites of at most tiles_per_sheet, in tile_id order (frame order == tile order)
+	hb::shared::pak::pak_file output;
+	output.source_path = out_pak_path;
+	for (std::size_t base = 0; base < tiles.size(); base += hb::shared::game::tiles_per_sheet)
+	{
+		const std::size_t end = std::min(base + hb::shared::game::tiles_per_sheet, tiles.size());
+		std::vector<cropped_frame> chunk(tiles.begin() + static_cast<std::ptrdiff_t>(base),
+		                                 tiles.begin() + static_cast<std::ptrdiff_t>(end));
+		hb::shared::pak::sprite out_sprite;
+		const rgba_image sheet = pack_sheet(chunk, 0, out_sprite.frames);
+		out_sprite.image_data = encode_png(sheet, std::format("tiles[{}]", output.sprites.size()));
+		std::cout << std::format("  sheet {} - {} tiles, {}x{}\n", output.sprites.size(),
+		                         out_sprite.frames.size(), sheet.width, sheet.height);
+		output.sprites.push_back(std::move(out_sprite));
+	}
+
+	fs::create_directories(out_pak_path.parent_path());
+	hb::shared::pak::save(output, out_pak_path);
+
+	// verify: every tile_id resolves to a 32x32, fully opaque cell that is pixel-identical to its
+	// source tile (alpha forced to 255). The runtime pak is reloaded so the on-disk bytes are checked.
+	const hb::shared::pak::pak_file reloaded = hb::shared::pak::load(out_pak_path);
+	std::vector<rgba_image> reloaded_sheets;
+	reloaded_sheets.reserve(reloaded.sprites.size());
+	for (std::size_t s = 0; s < reloaded.sprites.size(); ++s)
+	{
+		reloaded_sheets.push_back(decode_sheet(reloaded.sprites[s], std::format("verify sheet {}", s)));
+	}
+	for (std::uint16_t id = 1; id <= registry.size(); ++id)
+	{
+		const hb::shared::game::tile_sheet_cell cell = hb::shared::game::tile_sheet_cell_of(id);
+		if (cell.sprite >= reloaded.sprites.size() ||
+		    cell.frame >= reloaded.sprites[cell.sprite].frames.size())
+		{
+			throw std::runtime_error(std::format("verify: tile_id {} has no cell in the output", id));
+		}
+		const hb::shared::pak::sprite_frame& frame = reloaded.sprites[cell.sprite].frames[cell.frame];
+		if (frame.width != tile_pixels || frame.height != tile_pixels)
+		{
+			throw std::runtime_error(std::format("verify: tile_id {} cell is {}x{}, not {}x{}", id,
+			                                     frame.width, frame.height, tile_pixels, tile_pixels));
+		}
+		const rgba_image& sheet = reloaded_sheets[cell.sprite];
+		const std::vector<std::uint8_t>& want = tiles[id - 1].image.pixels;
+		for (int row = 0; row < tile_pixels; ++row)
+		{
+			const std::size_t to = (static_cast<std::size_t>(frame.y + row) * sheet.width + frame.x) * 4;
+			const std::size_t from = static_cast<std::size_t>(row) * tile_pixels * 4;
+			if (std::memcmp(sheet.pixels.data() + to, want.data() + from,
+			                static_cast<std::size_t>(tile_pixels) * 4) != 0)
+			{
+				throw std::runtime_error(std::format("verify: tile_id {} does not match its source cell", id));
+			}
+		}
+	}
+	std::cout << std::format("tiles: {} tiles in {} sheet(s) -> {} ({} B), all verified 32x32 + opaque\n",
+	                         registry.size(), output.sprites.size(), out_pak_path.string(),
+	                         fs::file_size(out_pak_path));
+}
+
 } // namespace
 
 int main(int argc, char* argv[])
@@ -588,6 +755,42 @@ int main(int argc, char* argv[])
 	}
 	try
 	{
+		if (std::string_view(argv[1]) == "map")
+		{
+			if (argc < 5 || argc > 7)
+			{
+				std::cout << usage;
+				return 1;
+			}
+			const std::filesystem::path input_amd = argv[2];
+			const std::string internal_name = argv[3];
+			const std::filesystem::path output_map = argv[4];
+			const std::filesystem::path registry_path =
+				argc >= 6 ? std::filesystem::path(argv[5])
+				          : output_map.parent_path() / "tile_registry.json";
+			const std::filesystem::path tiles_dir =
+				argc >= 7 ? std::filesystem::path(argv[6]) : std::filesystem::path("build/png_sprites");
+			hb::tools::assetc::convert_amd_to_map(input_amd, internal_name, output_map, registry_path,
+			                                      tiles_dir);
+			return hb::tools::assetc::verify_round_trip(input_amd, internal_name, output_map, registry_path)
+			           ? 0
+			           : 1;
+		}
+
+		if (std::string_view(argv[1]) == "tiles")
+		{
+			if (argc < 4 || argc > 5)
+			{
+				std::cout << usage;
+				return 1;
+			}
+			const fs::path registry_path = argv[2];
+			const fs::path out_pak = argv[3];
+			const fs::path tiles_dir = argc >= 5 ? fs::path(argv[4]) : fs::path("build/png_sprites");
+			build_tiles(registry_path, out_pak, tiles_dir);
+			return 0;
+		}
+
 		std::map<std::string, hb::shared::pak::pak_file> source_cache;
 		for (int i = 1; i < argc; ++i)
 		{

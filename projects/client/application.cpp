@@ -1,5 +1,7 @@
 #include "application.h"
 
+#include "screen.h" // simulation tick constants (shared with screens)
+
 #include "shared/game/version.h"
 #include "shared/net/tcp_socket.h"
 #include "shared/util/log.h"
@@ -13,11 +15,6 @@ namespace hb::client
 {
 namespace
 {
-
-// Simulation tick rate. Placeholder until the timing analysis pins down the original's
-// authentic update cadence (docs/analysis); rendering interpolates between ticks either way.
-constexpr double simulation_hz = 60.0;
-constexpr double simulation_step_seconds = 1.0 / simulation_hz;
 
 // After a stall (debugger break, window drag), cap how many catch-up steps run in one
 // frame and drop the rest of the lag instead of spiraling.
@@ -170,6 +167,8 @@ int application::run()
 	{
 		events.clear();
 		m_window.poll_events(events);
+		// publish the current modifier state each frame (polled, not event-driven) for held inputs
+		m_game.set_input_modifiers(m_window.current_modifiers());
 		for (const event& incoming : events)
 		{
 			if (incoming.type == event_type::quit)

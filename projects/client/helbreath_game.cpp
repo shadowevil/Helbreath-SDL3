@@ -2,10 +2,12 @@
 
 #include "account_create_screen.h"
 #include "asset_ids.h"
+#include "autotest.h"
 #include "character_create_screen.h"
 #include "character_select_screen.h"
 #include "character_test_screen.h" // self-guarded: empty outside DEF_CLAUDE_TESTING
 #include "exit_screen.h"
+#include "in_game_screen.h"
 #include "lang.h"
 #include "login_screen.h"
 #include "main_menu_screen.h"
@@ -86,6 +88,13 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 	m_screen_manager.set_context(*m_screen_context);
 
 #ifdef DEF_CLAUDE_TESTING
+	// optional "automove+" prefix: the in-world screen auto-walks after a networked spawn (move-protocol
+	// end-to-end test). Strip it here and flag the context; the rest of the spec boots as usual.
+	if (debug_start_screen.starts_with("automove+"))
+	{
+		m_screen_context->auto_move_after_enter = true;
+		debug_start_screen.remove_prefix(std::string_view("automove+").size());
+	}
 	// agent/test tooling: boot straight into a named screen
 	if (debug_start_screen == "menu")
 	{
@@ -135,6 +144,21 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 		m_screen_manager.set_screen<character_create_screen>(
 			std::string(debug_start_screen.substr(std::string_view("charcreate:").size())));
 	}
+	else if (debug_start_screen.starts_with("ingame-test:"))
+	{
+		// server-less map render / perf test: ingame-test:<map>[,<mode>[,<x>,<y>]]
+		const std::string spec(debug_start_screen.substr(std::string_view("ingame-test:").size()));
+		const std::vector<std::string> parts = autotest::split_csv(spec);
+		in_game_screen::local_test test;
+		test.map_name = !parts.empty() ? parts[0] : std::string{};
+		test.mode = parts.size() > 1 ? parts[1] : std::string{};
+		if (parts.size() > 3 && !parts[2].empty() && !parts[3].empty())
+		{
+			test.spawn_x = std::stoi(parts[2]);
+			test.spawn_y = std::stoi(parts[3]);
+		}
+		m_screen_manager.set_screen<in_game_screen>(std::move(test));
+	}
 	else if (debug_start_screen == "test")
 	{
 		m_screen_manager.set_screen<character_test_screen>();
@@ -171,6 +195,16 @@ void helbreath_game::handle_event(const event& incoming)
 	m_screen_manager.handle_event(incoming);
 }
 
+void helbreath_game::set_input_modifiers(input_modifiers mods)
+{
+	// refresh the shared modifier state each frame so screens can react to held keys (run-on-shift)
+	if (m_screen_context.has_value())
+	{
+		m_screen_context->shift_down = mods.shift;
+		m_screen_context->ctrl_down = mods.ctrl;
+	}
+}
+
 void helbreath_game::update(double step_seconds)
 {
 	m_screen_manager.update(step_seconds);
@@ -178,7 +212,12 @@ void helbreath_game::update(double step_seconds)
 
 void helbreath_game::render(renderer& target, double interpolation_alpha)
 {
-	static_cast<void>(interpolation_alpha);
+	// publish the render-frame interpolation factor so screens can interpolate sub-tile motion
+	// smoothly between fixed sim steps (consumed by the in-world screen from Phase 2 on)
+	if (m_screen_context.has_value())
+	{
+		m_screen_context->interpolation_alpha = interpolation_alpha;
+	}
 	m_screen_manager.render(target);
 
 	// the game cursor draws above interactive screens (the OS cursor is hidden;

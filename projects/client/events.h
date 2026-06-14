@@ -17,6 +17,7 @@ enum class event_type : std::uint8_t
 	mouse_button_up,
 	key_down,
 	text_input,
+	mouse_wheel,
 };
 
 enum class mouse_button : std::uint8_t
@@ -43,12 +44,23 @@ enum class key_code : std::uint8_t
 	c,
 	g,
 	h,
+	p,
+	r,
 	s,
 	u,
 	v,
 	w,
 	x,
 	other,
+};
+
+// Current keyboard modifier state, polled once per frame (the original game polled too). Unlike the
+// per-event shift/ctrl flags below, this reflects keys held RIGHT NOW even with no event this frame -
+// needed for "hold shift to run", where pressing/releasing shift produces no actionable key event.
+struct input_modifiers
+{
+	bool shift = false;
+	bool ctrl = false;
 };
 
 struct event
@@ -63,6 +75,8 @@ struct event
 	bool ctrl = false;
 	// UTF-8 text for text_input events (textboxes filter to printable ASCII)
 	std::string text;
+	// mouse_wheel: vertical notches, positive = scroll up / zoom in
+	int wheel = 0;
 };
 
 } // namespace hb::client

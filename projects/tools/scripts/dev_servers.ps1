@@ -1,0 +1,90 @@
+# dev_servers.ps1 - keeps the login + world servers running for local play.
+#
+# Runs both servers against the persistent run/server config + databases (so accounts/characters
+# survive restarts), monitors them, and auto-restarts the pair whenever either exits - so you never
+# have to relaunch them by hand. It runs COPIES of the freshly built binaries (copied into run/server)
+# rather than the build/bin originals, so a rebuild is never blocked by a running server. To deploy a
+# new build, just restart this supervisor.
+#
+# Crash handling: a one-off exit is logged (with the dead server's last log lines) and the pair is
+# restarted after a short backoff. A crash LOOP (3 exits within 30s) is treated as a real fault: the
+# supervisor logs both servers' tails and exits, so the problem gets looked at instead of hammering a
+# broken build. Everything is written to run/server/supervisor.log.
+
+param(
+	[ValidateSet('Debug', 'Release')][string]$Configuration = 'Debug',
+	[int]$CrashLoopCount = 3,
+	[int]$CrashLoopWindowSeconds = 30,
+	[int]$RestartBackoffSeconds = 2
+)
+
+$ErrorActionPreference = 'Stop'
+$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
+$binDir = Join-Path $repoRoot ("build\bin\x64\{0}" -f $Configuration.ToLower())
+$serverDir = Join-Path $repoRoot 'run\server'
+$superLog = Join-Path $serverDir 'supervisor.log'
+
+function Log([string]$message) {
+	$line = '[{0}] {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $message
+	Add-Content -Path $superLog -Value $line
+}
+
+function TailLog([string]$name) {
+	$path = Join-Path $serverDir "$name.log"
+	if (Test-Path $path) { return ((Get-Content $path -Tail 15) -join "`n") }
+	return "(no $name.log)"
+}
+
+# clean slate: stop any servers already running (including an orphaned set from a prior supervisor)
+foreach ($name in 'worldserver', 'loginserver') {
+	Get-Process -Name $name -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+}
+Start-Sleep -Milliseconds 500
+
+Log "supervisor starting (config $Configuration, bin $binDir)"
+
+$crashTimes = New-Object System.Collections.Generic.List[datetime]
+while ($true) {
+	# deploy the latest build into run/server, then run those copies (keeps build/bin unlocked)
+	try {
+		Copy-Item (Join-Path $binDir 'worldserver.exe') $serverDir -Force
+		Copy-Item (Join-Path $binDir 'loginserver.exe') $serverDir -Force
+	}
+	catch {
+		Log "could not copy server binaries: $($_.Exception.Message)"
+		Start-Sleep -Seconds $RestartBackoffSeconds
+		continue
+	}
+
+	# world first so the login server's interserver link finds it up
+	$world = Start-Process -FilePath (Join-Path $serverDir 'worldserver.exe') -WorkingDirectory $serverDir -PassThru -WindowStyle Hidden
+	Start-Sleep -Milliseconds 700
+	$login = Start-Process -FilePath (Join-Path $serverDir 'loginserver.exe') -WorkingDirectory $serverDir -PassThru -WindowStyle Hidden
+	Log ('servers up (world pid {0}, login pid {1})' -f $world.Id, $login.Id)
+
+	while (-not $world.HasExited -and -not $login.HasExited) { Start-Sleep -Seconds 1 }
+
+	$dead = if ($world.HasExited) { 'worldserver' } else { 'loginserver' }
+	$code = if ($world.HasExited) { $world.ExitCode } else { $login.ExitCode }
+	Log ("{0} exited (code {1}); last log:`n{2}" -f $dead, $code, (TailLog $dead))
+
+	# stop the survivor so the pair restarts cleanly together
+	foreach ($proc in @($world, $login)) {
+		if (-not $proc.HasExited) { try { Stop-Process -Id $proc.Id -Force } catch {} }
+	}
+
+	$crashTimes.Add((Get-Date))
+	$cutoff = (Get-Date).AddSeconds(-$CrashLoopWindowSeconds)
+	$recent = @($crashTimes | Where-Object { $_ -ge $cutoff })
+	$crashTimes = New-Object System.Collections.Generic.List[datetime]
+	$recent | ForEach-Object { $crashTimes.Add($_) }
+	if ($recent.Count -ge $CrashLoopCount) {
+		Log ('CRASH-LOOP: {0} exits within {1}s - stopping so the fault can be reviewed' -f $recent.Count, $CrashLoopWindowSeconds)
+		Log ("worldserver tail:`n{0}" -f (TailLog 'worldserver'))
+		Log ("loginserver tail:`n{0}" -f (TailLog 'loginserver'))
+		exit 1
+	}
+
+	Log "restarting in ${RestartBackoffSeconds}s..."
+	Start-Sleep -Seconds $RestartBackoffSeconds
+}

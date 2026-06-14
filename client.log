@@ -1,2 +1,93 @@
-[2026-06-10 14:29:40.464] [INFO] Helbreath Client 0.1.0-dev - 640x480, renderer: direct3d11
-[2026-06-10 14:29:40.532] [INFO] clean exit after 30 frames
+[2026-06-14 13:52:19.487] [INFO] Helbreath Client 0.1.0-dev - 640x480, renderer: direct3d11
+[2026-06-14 13:52:19.500] [INFO] asset root: C:\Users\ShadowEvil\source\repos4\Helbreath\assets
+[2026-06-14 13:52:19.505] [DEBUG] font baked: tahoma.ttf at 16px (line height 16)
+[2026-06-14 13:52:19.510] [DEBUG] font baked: tahoma_bold.ttf at 16px (line height 16)
+[2026-06-14 13:52:19.701] [INFO] sprite collection 'ui_screens': loaded 8 sprite(s) from ui_screens
+[2026-06-14 13:52:19.728] [INFO] sprite collection 'ui_widgets': loaded 6 sprite(s) from ui_widgets
+[2026-06-14 13:52:19.730] [DEBUG] sprite font loaded: sprite_fonts.pak[0] (94 glyph(s), line height 20)
+[2026-06-14 13:52:19.733] [INFO] language loaded: 130 string(s) from lang.json
+[2026-06-14 13:52:19.967] [INFO] tile atlas: 2131 tiles packed into 1504x1472 (8648 KB on the GPU)
+[2026-06-14 13:52:19.968] [INFO] map load timing: read+pak 9.3 ms, atlas build 224.7 ms
+[2026-06-14 13:52:19.969] [INFO] minimap: coarse base 1020x1020 (6 px/tile), filling incrementally over ~85 frames
+[2026-06-14 13:52:19.969] [INFO] in_game local test: map 'default' mode 'autorun' at (85,85)
+[2026-06-14 13:52:19.970] [INFO] autowalk step -> tile (86,85)
+[2026-06-14 13:52:19.970] [DEBUG] rundbg act=4 step=0 mp=0.000 tile=(86,85) from=(85,85) unconf=0
+[2026-06-14 13:52:20.045] [INFO] sprite collection 'body': loaded 12 sprite(s) from body_male
+[2026-06-14 13:52:20.052] [INFO] sprite collection 'underwear': loaded 12 sprite(s) from underwear_male
+[2026-06-14 13:52:20.084] [INFO] sprite collection 'hair': loaded 96 sprite(s) from hair_male
+[2026-06-14 13:52:20.088] [INFO] minimap coarse band 1: 2.92 ms (2 rows)
+[2026-06-14 13:52:20.094] [DEBUG] rundbg act=4 step=0 mp=0.055 tile=(86,85) from=(85,85) unconf=0
+[2026-06-14 13:52:20.098] [INFO] minimap coarse band 2: 2.93 ms (2 rows)
+[2026-06-14 13:52:20.102] [DEBUG] rundbg act=4 step=0 mp=0.110 tile=(86,85) from=(85,85) unconf=0
+[2026-06-14 13:52:20.105] [INFO] minimap coarse band 3: 2.54 ms (2 rows)
+[2026-06-14 13:52:20.111] [DEBUG] rundbg act=4 step=1 mp=0.164 tile=(86,85) from=(85,85) unconf=0
+[2026-06-14 13:52:20.121] [DEBUG] rundbg act=4 step=1 mp=0.219 tile=(86,85) from=(85,85) unconf=0
+[2026-06-14 13:52:20.131] [DEBUG] rundbg act=4 step=2 mp=0.274 tile=(86,85) from=(85,85) unconf=0
+[2026-06-14 13:52:20.151] [DEBUG] rundbg act=4 step=2 mp=0.329 tile=(86,85) from=(85,85) unconf=0
+[2026-06-14 13:52:20.161] [DEBUG] rundbg act=4 step=3 mp=0.384 tile=(86,85) from=(85,85) unconf=0
+[2026-06-14 13:52:20.171] [DEBUG] rundbg act=4 step=3 mp=0.439 tile=(86,85) from=(85,85) unconf=0
+[2026-06-14 13:52:20.181] [DEBUG] rundbg act=4 step=3 mp=0.493 tile=(86,85) from=(85,85) unconf=0
+[2026-06-14 13:52:20.191] [DEBUG] rundbg act=4 step=4 mp=0.548 tile=(86,85) from=(85,85) unconf=0
+[2026-06-14 13:52:20.201] [DEBUG] rundbg act=4 step=4 mp=0.603 tile=(86,85) from=(85,85) unconf=0
+[2026-06-14 13:52:20.211] [DEBUG] rundbg act=4 step=5 mp=0.658 tile=(86,85) from=(85,85) unconf=0
+[2026-06-14 13:52:20.221] [DEBUG] rundbg act=4 step=5 mp=0.713 tile=(86,85) from=(85,85) unconf=0
+[2026-06-14 13:52:20.231] [DEBUG] rundbg act=4 step=6 mp=0.768 tile=(86,85) from=(85,85) unconf=0
+[2026-06-14 13:52:20.240] [DEBUG] rundbg act=4 step=6 mp=0.822 tile=(86,85) from=(85,85) unconf=0
+[2026-06-14 13:52:20.251] [DEBUG] rundbg act=4 step=7 mp=0.877 tile=(86,85) from=(85,85) unconf=0
+[2026-06-14 13:52:20.261] [DEBUG] rundbg act=4 step=7 mp=0.932 tile=(86,85) from=(85,85) unconf=0
+[2026-06-14 13:52:20.271] [DEBUG] rundbg act=4 step=7 mp=0.987 tile=(86,85) from=(85,85) unconf=0
+[2026-06-14 13:52:20.281] [INFO] autowalk step -> tile (87,85)
+[2026-06-14 13:52:20.281] [DEBUG] rundbg act=4 step=0 mp=0.000 tile=(87,85) from=(86,85) unconf=0
+[2026-06-14 13:52:20.291] [DEBUG] rundbg act=4 step=0 mp=0.055 tile=(87,85) from=(86,85) unconf=0
+[2026-06-14 13:52:20.301] [DEBUG] rundbg act=4 step=1 mp=0.110 tile=(87,85) from=(86,85) unconf=0
+[2026-06-14 13:52:20.311] [DEBUG] rundbg act=4 step=1 mp=0.164 tile=(87,85) from=(86,85) unconf=0
+[2026-06-14 13:52:20.321] [DEBUG] rundbg act=4 step=2 mp=0.219 tile=(87,85) from=(86,85) unconf=0
+[2026-06-14 13:52:20.331] [DEBUG] rundbg act=4 step=2 mp=0.274 tile=(87,85) from=(86,85) unconf=0
+[2026-06-14 13:52:20.341] [DEBUG] rundbg act=4 step=2 mp=0.329 tile=(87,85) from=(86,85) unconf=0
+[2026-06-14 13:52:20.351] [DEBUG] rundbg act=4 step=3 mp=0.384 tile=(87,85) from=(86,85) unconf=0
+[2026-06-14 13:52:20.361] [DEBUG] rundbg act=4 step=3 mp=0.439 tile=(87,85) from=(86,85) unconf=0
+[2026-06-14 13:52:20.371] [DEBUG] rundbg act=4 step=4 mp=0.493 tile=(87,85) from=(86,85) unconf=0
+[2026-06-14 13:52:20.381] [DEBUG] rundbg act=4 step=4 mp=0.548 tile=(87,85) from=(86,85) unconf=0
+[2026-06-14 13:52:20.391] [DEBUG] rundbg act=4 step=5 mp=0.603 tile=(87,85) from=(86,85) unconf=0
+[2026-06-14 13:52:20.401] [DEBUG] rundbg act=4 step=5 mp=0.658 tile=(87,85) from=(86,85) unconf=0
+[2026-06-14 13:52:20.411] [DEBUG] rundbg act=4 step=6 mp=0.713 tile=(87,85) from=(86,85) unconf=0
+[2026-06-14 13:52:20.421] [DEBUG] rundbg act=4 step=6 mp=0.768 tile=(87,85) from=(86,85) unconf=0
+[2026-06-14 13:52:20.431] [DEBUG] rundbg act=4 step=6 mp=0.822 tile=(87,85) from=(86,85) unconf=0
+[2026-06-14 13:52:20.441] [DEBUG] rundbg act=4 step=7 mp=0.877 tile=(87,85) from=(86,85) unconf=0
+[2026-06-14 13:52:20.451] [DEBUG] rundbg act=4 step=7 mp=0.932 tile=(87,85) from=(86,85) unconf=0
+[2026-06-14 13:52:20.461] [DEBUG] rundbg act=4 step=0 mp=0.987 tile=(87,85) from=(86,85) unconf=0
+[2026-06-14 13:52:20.471] [INFO] autowalk step -> tile (88,85)
+[2026-06-14 13:52:20.471] [DEBUG] rundbg act=4 step=0 mp=0.000 tile=(88,85) from=(87,85) unconf=0
+[2026-06-14 13:52:20.481] [DEBUG] rundbg act=4 step=1 mp=0.055 tile=(88,85) from=(87,85) unconf=0
+[2026-06-14 13:52:20.491] [DEBUG] rundbg act=4 step=1 mp=0.110 tile=(88,85) from=(87,85) unconf=0
+[2026-06-14 13:52:20.501] [DEBUG] rundbg act=4 step=1 mp=0.164 tile=(88,85) from=(87,85) unconf=0
+[2026-06-14 13:52:20.511] [DEBUG] rundbg act=4 step=2 mp=0.219 tile=(88,85) from=(87,85) unconf=0
+[2026-06-14 13:52:20.521] [DEBUG] rundbg act=4 step=2 mp=0.274 tile=(88,85) from=(87,85) unconf=0
+[2026-06-14 13:52:20.531] [DEBUG] rundbg act=4 step=3 mp=0.329 tile=(88,85) from=(87,85) unconf=0
+[2026-06-14 13:52:20.541] [DEBUG] rundbg act=4 step=3 mp=0.384 tile=(88,85) from=(87,85) unconf=0
+[2026-06-14 13:52:20.551] [DEBUG] rundbg act=4 step=4 mp=0.439 tile=(88,85) from=(87,85) unconf=0
+[2026-06-14 13:52:20.561] [DEBUG] rundbg act=4 step=4 mp=0.493 tile=(88,85) from=(87,85) unconf=0
+[2026-06-14 13:52:20.571] [DEBUG] rundbg act=4 step=5 mp=0.548 tile=(88,85) from=(87,85) unconf=0
+[2026-06-14 13:52:20.581] [DEBUG] rundbg act=4 step=5 mp=0.603 tile=(88,85) from=(87,85) unconf=0
+[2026-06-14 13:52:20.591] [DEBUG] rundbg act=4 step=5 mp=0.658 tile=(88,85) from=(87,85) unconf=0
+[2026-06-14 13:52:20.601] [DEBUG] rundbg act=4 step=6 mp=0.713 tile=(88,85) from=(87,85) unconf=0
+[2026-06-14 13:52:20.611] [DEBUG] rundbg act=4 step=6 mp=0.768 tile=(88,85) from=(87,85) unconf=0
+[2026-06-14 13:52:20.621] [DEBUG] rundbg act=4 step=7 mp=0.822 tile=(88,85) from=(87,85) unconf=0
+[2026-06-14 13:52:20.631] [DEBUG] rundbg act=4 step=7 mp=0.877 tile=(88,85) from=(87,85) unconf=0
+[2026-06-14 13:52:20.641] [DEBUG] rundbg act=4 step=0 mp=0.932 tile=(88,85) from=(87,85) unconf=0
+[2026-06-14 13:52:20.651] [DEBUG] rundbg act=4 step=0 mp=0.987 tile=(88,85) from=(87,85) unconf=0
+[2026-06-14 13:52:20.661] [INFO] autowalk step -> tile (89,85)
+[2026-06-14 13:52:20.661] [DEBUG] rundbg act=4 step=1 mp=0.000 tile=(89,85) from=(88,85) unconf=0
+[2026-06-14 13:52:20.671] [DEBUG] rundbg act=4 step=1 mp=0.055 tile=(89,85) from=(88,85) unconf=0
+[2026-06-14 13:52:20.681] [DEBUG] rundbg act=4 step=1 mp=0.110 tile=(89,85) from=(88,85) unconf=0
+[2026-06-14 13:52:20.691] [DEBUG] rundbg act=4 step=2 mp=0.164 tile=(89,85) from=(88,85) unconf=0
+[2026-06-14 13:52:20.701] [DEBUG] rundbg act=4 step=2 mp=0.219 tile=(89,85) from=(88,85) unconf=0
+[2026-06-14 13:52:20.711] [DEBUG] rundbg act=4 step=3 mp=0.274 tile=(89,85) from=(88,85) unconf=0
+[2026-06-14 13:52:20.721] [DEBUG] rundbg act=4 step=3 mp=0.329 tile=(89,85) from=(88,85) unconf=0
+[2026-06-14 13:52:20.731] [DEBUG] rundbg act=4 step=4 mp=0.384 tile=(89,85) from=(88,85) unconf=0
+[2026-06-14 13:52:20.741] [DEBUG] rundbg act=4 step=4 mp=0.439 tile=(89,85) from=(88,85) unconf=0
+[2026-06-14 13:52:20.751] [DEBUG] rundbg act=4 step=4 mp=0.493 tile=(89,85) from=(88,85) unconf=0
+[2026-06-14 13:52:20.761] [DEBUG] rundbg act=4 step=5 mp=0.548 tile=(89,85) from=(88,85) unconf=0
+[2026-06-14 13:52:20.771] [DEBUG] rundbg act=4 step=5 mp=0.603 tile=(89,85) from=(88,85) unconf=0
+[2026-06-14 13:52:20.781] [DEBUG] rundbg act=4 step=6 mp=0.658 tile=(89,85) from=(88,85) unconf=0
+[2026-06-14 13:52:20.791] [INFO] clean exit after 70 frames
