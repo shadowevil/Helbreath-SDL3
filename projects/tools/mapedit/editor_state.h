@@ -1,8 +1,8 @@
 #pragma once
 
-#include <cstddef>
+#include "layers.h"
+
 #include <cstdint>
-#include <vector>
 
 namespace hb::tools::mapedit
 {
@@ -15,35 +15,16 @@ inline constexpr int tile_pixels = 32;
 inline constexpr float min_zoom = 0.125f;
 inline constexpr float max_zoom = 16.0f;
 
-// The editing tools in the left toolbox.
+// The editing tools in the left toolbox. All tools edit the ACTIVE LAYER; the loaded map is a
+// locked background. select/stamp replace the old rectangular clone with an irregular flow.
 enum class tool : std::uint8_t
 {
-	brush,   // paint the foreground tile
-	dropper, // sample a tile into the foreground slot
-	eraser,  // revert a tile to the original map's tile
+	brush,   // paint the foreground tile onto the active layer
+	dropper, // sample the composited tile into the foreground slot
+	eraser,  // clear the active layer's cell (reveal what is beneath)
 	blocker, // paint the non-walkable (blocked) attribute (stroke direction from the first cell)
-	clone,   // capture a rectangle of tiles and stamp it elsewhere
-};
-
-// A captured rectangle of tile ids that the clone tool stamps. Row-major, x fastest.
-struct clone_clip
-{
-	int width = 0;
-	int height = 0;
-	std::vector<std::uint16_t> tiles;
-
-	[[nodiscard]] bool valid() const
-	{
-		return width > 0 && height > 0 &&
-		       tiles.size() == static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
-	}
-
-	void clear()
-	{
-		width = 0;
-		height = 0;
-		tiles.clear();
-	}
+	select,  // free paint-select cells into an irregular selection (Shift+drag removes)
+	stamp,   // place the current pattern onto the active layer
 };
 
 // Which per-tile attribute overlays are drawn over the canvas.
@@ -69,8 +50,9 @@ struct editor_state
 	overlay_flags overlays;
 	bool show_grid = false;
 
-	// The clone tool's captured selection (empty until the user picks one).
-	clone_clip clip;
+	// The stamp tool's current pattern: either a live capture from the selection or a pattern
+	// loaded from the saved library.
+	tile_pattern current_pattern;
 
 	// Palette navigation: a middle-click on the canvas asks the tile box to scroll to a tile
 	// and highlight it WITHOUT selecting it. scroll_to_tile is consumed (reset) once applied.

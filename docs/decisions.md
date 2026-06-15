@@ -594,34 +594,40 @@ in ~15.6 ms (~0.54 us/tile, ~47x tiles -> ~49x time, i.e. linear in unbatched dr
 radial viewport has ~50x headroom, and the whole-map worst case nearly fills a 60 Hz frame - a flag
 that batching would matter only if a single frame ever needs to draw on that scale (it does not).
 
-**Minimap (BUILT 2026-06-14).** A WoW-style, player-centered, zoomable minimap in the top-right
-corner - **unconditional client code** (an earlier `REAL_MINIMAP` feature flag and a
-`real_minimap.h` were removed once the approach was confirmed; the `draw_scaled` renderer
-primitive and the `mouse_wheel` event are now permanent). The current design (it superseded a v1
-single-baked-overview / continuous-zoom tier):
+**Minimap (REBUILT 2026-06-15; supersedes the 2026-06-14 runtime-bake design).** A player-centered,
+zoomable corner minimap backed by **pre-baked per-map LOD pyramid paks** - the runtime no longer bakes
+anything. The earlier design box-averaged a coarse overview from the tile atlas incrementally at map
+entry; once the maps were composited offline (the missing-terrain fix exposed the full ground) that
+whole machinery was deleted and replaced with a thin pak viewer.
 
-- **Three discrete zoom modes** cycled by the wheel (zoom fires only while the cursor is over the
-  widget): **one chunk** (closest), **2x2 chunks** (default), **full map** (a "chunk" =
-  `minimap_chunk_tiles` = 32 tiles).
-- **Zoomed-in modes are player-centered and drawn live from the per-map atlas** - the chunk-sized
-  window slides with the player, straddling up to four chunks seamlessly; no per-chunk textures,
-  nothing pre-baked. **Full-map mode** fits the whole map to the widget (no black bars on square
-  maps) with the cursor moving freely to the player's real position, drawn from a coarse base.
-- **Coarse base** = the whole map at <=8 px/tile, box-averaged, baked **incrementally** (a band of
-  rows per frame, `coarse_fill_frames` = 150, with progressive re-upload) so **map entry never
-  freezes** - the ~2.3 s worst-case bake (measured on a 524x524 `middleland` test bed) becomes
-  ~12 ms/frame over ~2.2 s in the background while the live near-view is instant. A **shared
-  `tile_sheet_set`** decoded once and handed from the atlas to the minimap cut the total bake to
-  ~1.45 s (no double decode). Memory: coarse base capped ~4 MB (freed once baked) + the
-  already-resident atlas; no per-tile textures.
-- **Downsampling: box-average kept; point-sample rejected** - at low resolution (big maps, exactly
-  where the bake hurts) point-sample is visibly grainy with tile-line artifacts; at high resolution
-  the two are indistinguishable. **Why not a single full-res / 8k bake:** full 32px detail for a
-  500x500 worst case is ~1 GB (at the GPU texture-size ceiling) and a single 8k bake is ~64-256 MB
-  and mostly wasted; the live-from-atlas detail tier gives accurate-at-max-zoom for ~free.
-- Verified on `default` and `middleland` via the DEF_CLAUDE_TESTING server-less
-  `ingame-test:<map>[,<mode>[,<x>,<y>]]` entry; hardened by two adversarial review passes.
-  **Future options:** a true worker-thread bake and an on-disk cache (invalidate on map/tile change).
+- **Per-map pyramid pak (assetc `minimap` -> `minimap-pak`).** `assetc minimap` composites each map's
+  ground + streamed objects to a 16 px/tile PNG (`build/minimaps`, inspection only); `assetc minimap-pak`
+  turns each into a **4-level LOD pyramid pak** at `assets/client/sprites/minimaps/<map>.pak`. The
+  **finest level is fitted by DIMENSION to 2096 px** (the larger side), NOT by px/tile - a px/tile cap
+  shrinks small maps into uselessness, whereas a dimension cap lets big maps land near 4 px/tile
+  (middleland 8384 -> 2096) while small maps keep proportionally more detail (a base already under the
+  cap is left alone; the only upscales are a couple of maps ~9% under). The other three levels are
+  2096/2, /4, and **the whole map at the 170 px widget size** (full zoom-out). Each level is one whole
+  image (a pak sprite); **NO chunk grid** - chunking stored as frames into one image gives no streaming
+  benefit (you still upload the whole level), and a true tile quadtree blows the pak's 1000-frame cap on
+  the big maps (middleland's finest would be 64x64 = 4096 tiles). Real per-tile streaming is deferred to
+  the future full-screen pan/zoom view, which will re-bake the base as separate tile images.
+- **Runtime is a thin LOD viewer (`minimap.h/.cpp`), no bake.** `load` decodes the three minimap levels
+  (1048/524/170 for a 2096-finest map; sprite 0, the full-view level, is skipped - the corner widget
+  never needs it) to GPU textures. `draw` blits a **clamped source sub-rect** of the chosen level
+  (sliding source, never chunks; the source is clamped to the level bounds because `draw_scaled` does
+  not clamp). Three zoom modes - **+/- keys** (and the wheel over the widget) cycle them: zoomed-in
+  (finest level, a widget-size window), mid, and full-out (the whole-map level). The **player marker
+  stays centered and the view slides under it**, sliding to the player's real spot only at map edges
+  (where the window clamps) and re-centering fluidly when the player moves back in - one clamped window
+  expresses all of that. A map with **no pak (an interior) loads empty and draws nothing** (no crash).
+- **Why 4 levels / 2096 finest / dimension cap:** the finest level doubles as the source for the future
+  full-screen pan/zoom map (user-confirmed 4 px/tile is acceptable for middleland, the biggest map);
+  the corner widget itself only uses the three coarser levels. The full set is large (~663 MB across 47
+  maps, dominated by the 2096 full-view levels) - **gitignored + regenerable** (`assets/client/sprites/minimaps/`),
+  shipped to `run/client` by the normal client deploy. Verified on `default` (full / mid / max-zoom
+  captures) and the end-to-end client enter; only the 47 exterior maps have paks (interiors degrade to no
+  minimap).
 
 **Objects - world objects (IN PROGRESS, 2026-06-14).** The map object layer (the `.amd` object
 ids/frames, split to the `<name>.mapobj.json` sidecars at conversion) gets the SAME treatment as

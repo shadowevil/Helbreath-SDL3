@@ -49,6 +49,7 @@
     <ClCompile Include="map_document.cpp" />
     <ClCompile Include="map_writer.cpp" />
     <ClCompile Include="map_view.cpp" />
+    <ClCompile Include="pattern_library.cpp" />
     <!-- Windows shell dialog code: the platform headers do not compile clean at /W4, so this
          single isolated translation unit is dialed back to Level3 (never via in-source pragmas,
          per coding standards). -->
@@ -65,11 +66,13 @@
   <ItemGroup>
     <ClInclude Include="app.h" />
     <ClInclude Include="editor_state.h" />
+    <ClInclude Include="layers.h" />
     <ClInclude Include="client_assets.h" />
     <ClInclude Include="tile_sheets.h" />
     <ClInclude Include="map_document.h" />
     <ClInclude Include="map_writer.h" />
     <ClInclude Include="map_view.h" />
+    <ClInclude Include="pattern_library.h" />
     <ClInclude Include="folder_dialog.h" />
   </ItemGroup>
   <ItemGroup>

@@ -50,7 +50,7 @@ constexpr int status_y = 220;
 constexpr int hint_y = 452;
 
 // A square minimap widget flush in the top-right corner of the view.
-constexpr int minimap_size = 180;
+constexpr int minimap_size = 170; // matches the minimap pak's whole-map (full zoom-out) level
 constexpr int minimap_margin = 0;
 
 constexpr int tile_pixels = 32;
@@ -147,8 +147,8 @@ in_game_screen::in_game_screen(screen_context& context, local_test test)
 {
 	m_camera.follow(m_player); // the view tracks the spawned player by default
 	// no servers: load the named map locally, stand at its center, go straight to entered so the
-	// renderer / minimap can be measured on any map (load_world_map builds the atlas + starts the
-	// minimap's incremental coarse bake)
+	// renderer / minimap can be measured on any map (load_world_map builds the atlas + loads the
+	// minimap's pre-baked LOD pyramid pak)
 	m_map_name = std::move(test.map_name);
 	load_world_map();
 	if (m_map.width > 0 && m_map.height > 0)
@@ -169,11 +169,11 @@ in_game_screen::in_game_screen(screen_context& context, local_test test)
 	}
 	else if (test.mode == "full")
 	{
-		m_minimap.cycle_zoom(-2); // full-map mode (whole map, cursor moves freely)
+		m_minimap.cycle_zoom(-2); // full zoom-out (whole map, marker rides to the player)
 	}
 	else if (test.mode == "1chunk")
 	{
-		m_minimap.cycle_zoom(2); // one-chunk mode (closest, player-centered)
+		m_minimap.cycle_zoom(2); // max zoom-in (player-centered window)
 	}
 	else if (test.mode == "autowalk" || test.mode == "autorun")
 	{
@@ -267,7 +267,7 @@ void in_game_screen::load_world_map()
 #endif
 		m_map = hb::shared::game::load_map(map_path);
 		const std::filesystem::path tile_pak = m_context.asset_root / "sprites" / "tiles.pak";
-		// one decode of the tile sheets, shared by the atlas and the minimap's coarse-base bake
+		// decode the tile sheets for the atlas (the minimap loads its own pre-baked pak separately)
 		tile_sheet_set sheets(tile_pak);
 #ifdef DEF_CLAUDE_TESTING
 		const auto load_t1 = std::chrono::steady_clock::now();
@@ -284,8 +284,9 @@ void in_game_screen::load_world_map()
 		{
 			hb::log::warning("map '{}' tiles unavailable - drawing the player without ground", m_map_name);
 		}
-		// hand the decoded sheets to the minimap; it bakes the coarse base incrementally (no freeze)
-		m_minimap.begin_build(std::move(sheets), m_map);
+		// point the minimap at this map's pre-baked LOD pyramid pak (missing pak -> empty, no-op draw)
+		m_minimap.load(m_context.target,
+		               m_context.asset_root / "sprites" / "minimaps" / (m_map_name + ".pak"), m_map);
 	}
 	catch (const std::exception& error)
 	{
@@ -762,7 +763,18 @@ void in_game_screen::handle_event(const event& incoming)
 	if (incoming.type == event_type::mouse_wheel && incoming.wheel != 0 &&
 	    minimap_widget_rect().contains(incoming.x, incoming.y))
 	{
-		m_minimap.cycle_zoom(incoming.wheel > 0 ? 1 : -1); // wheel up = zoom in (toward one chunk)
+		m_minimap.cycle_zoom(incoming.wheel > 0 ? 1 : -1); // wheel up = zoom in (toward zoomed-in)
+		return;
+	}
+	// the + / - keys zoom the minimap too (no cursor position needed)
+	if (incoming.type == event_type::key_down && incoming.key == key_code::plus)
+	{
+		m_minimap.cycle_zoom(1);
+		return;
+	}
+	if (incoming.type == event_type::key_down && incoming.key == key_code::minus)
+	{
+		m_minimap.cycle_zoom(-1);
 		return;
 	}
 
@@ -1127,8 +1139,9 @@ void in_game_screen::render(renderer& target)
 		// debug hotkey list, stacked just above the exit hint so the available toggles are visible
 		// (hardcoded ASCII like the perf overlay - a dev aid, gated out of release builds)
 		constexpr std::string_view hotkey_lines[] = {"ctrl+r  run", "g  tile grid", "p  path",
-		                                              "v  map overview", "c  free cam", "h  tile tints"};
-		constexpr int hotkey_count = 6;
+		                                              "v  map overview", "c  free cam", "h  tile tints",
+		                                              "+/-  minimap zoom"};
+		constexpr int hotkey_count = 7;
 		const int hotkey_step = body.get_line_height();
 		for (int i = 0; i < hotkey_count; ++i)
 		{
@@ -1139,8 +1152,7 @@ void in_game_screen::render(renderer& target)
 		body.draw_text_shadowed(target, lang::get("world.exit_hint"), 12, hint_y, label_color,
 		                        label_shadow);
 
-		m_minimap.update(target); // advance the incremental coarse-base bake (no-op once complete)
-		m_minimap.draw(target, minimap_widget_rect(), m_player.tile_x(), m_player.tile_y(), m_tiles);
+		m_minimap.draw(target, minimap_widget_rect(), m_player.tile_x(), m_player.tile_y());
 		return;
 	}
 

@@ -35,11 +35,16 @@ constexpr std::uint16_t tile_pixels = 32;
 // lives here once and never in the runtime (docs/decisions.md, quirk note).
 constexpr std::uint16_t water_floor_id = 19;
 
-// The CLEAN 32x32 tile bands from the original client load order (Game.cpp MakeTileSpr,
-// 3482-3532), restricted to the ground-tile paks: object/tree/shadow ranges and the
-// building paks (Tile370-381 / 382-387 / 422-429, which are non-32x32) are deliberately
-// omitted - a floor id outside these bands resolves to "no tile" and is ignored. Sprite
-// index within a pak = floor_id - base.
+// The ground-tile bands from the original client load order (Game.cpp MakeTileSpr, 3482-3532).
+// Only the ground-tile paks are listed: the tree/object/building paks (Trees1, objects1-7,
+// TreeShadows, Tile370-381 / 382-387 / 422-429, ...) are absent because they are drawn as OBJECTS
+// in a separate layer and handled by the object pipeline (object_build) - they are omitted by
+// ROLE, not by pixel size, so a 32x32 object frame still does not belong here. A cross-map scan
+// confirms the only floor-layer ids that ever fall outside these bands are structures1's two slots
+// (51 and 55, both 32x32 ground tile-sheets the original loaded by hand), matched explicitly in
+// resolve_floor. Any
+// floor id outside the bands resolves to "no tile" and is dropped; the is_tile_cell guard then
+// also drops any in-band frame that is not exactly 32x32. Sprite index within a pak = floor_id - base.
 struct tile_band
 {
 	std::uint16_t base;
@@ -64,8 +69,23 @@ struct floor_source
 	bool found = false;
 };
 
+// The original loaded structures1 into two tile slots by hand (Game.cpp 3485-3486): m_pTileSpr[1+50]
+// = structures1 sprite 1 (floor_id 51) and m_pTileSpr[5+50] = structures1 sprite 5 (floor_id 55), so
+// the sprite index is floor_id - 50. Both are 32x32 ground tile-sheets (user-verified); sprite 5
+// also carries some all-black filler frames, which register as harmless opaque-black tiles (the
+// build_tiles force_opaque pass normalizes them, and the is_tile_cell guard still drops any frame
+// that is not exactly 32x32). These two slots sit in a gap the tile_bands table does not cover, so
+// they are matched explicitly.
+constexpr std::uint16_t structures1_slot_a = 51;
+constexpr std::uint16_t structures1_slot_b = 55;
+constexpr std::uint16_t structures1_slot_offset = 50;
+
 floor_source resolve_floor(std::uint16_t floor_id)
 {
+	if (floor_id == structures1_slot_a || floor_id == structures1_slot_b)
+	{
+		return {"structures1", static_cast<std::uint16_t>(floor_id - structures1_slot_offset), true};
+	}
 	for (const tile_band& band : tile_bands)
 	{
 		const int end = static_cast<int>(band.base) + band.count;
@@ -75,6 +95,50 @@ floor_source resolve_floor(std::uint16_t floor_id)
 		}
 	}
 	return {};
+}
+
+// The COMPLETE original sprite load order (Game.cpp MakeTileSpr, 3482-3532) - every tile/object/
+// tree/shadow/building pak, not just the ground-tile subset in tile_bands. Used only by the void
+// diagnostic to name the source (pak, sprite) any floor_id was loaded from, so a dropped cell can
+// be traced to its original art. The LAST band covering an id wins (load-order overwrite).
+struct full_band
+{
+	std::uint16_t base;
+	std::uint16_t count;
+	const char* pak;
+};
+constexpr full_band full_load_order[] = {
+	{0, 32, "maptiles1"},      {70, 27, "Sinside1"},        {100, 46, "Trees1"},
+	{150, 46, "TreeShadows"},  {200, 10, "objects1"},       {211, 5, "objects2"},
+	{216, 4, "objects3"},      {220, 2, "objects4"},        {223, 3, "Tile223-225"},
+	{226, 4, "Tile226-229"},   {230, 9, "objects5"},        {238, 4, "objects6"},
+	{242, 7, "objects7"},      {300, 15, "maptiles2"},      {320, 10, "maptiles4"},
+	{330, 19, "maptiles5"},    {349, 4, "maptiles6"},       {353, 9, "maptiles353-361"},
+	{363, 4, "Tile363-366"},   {367, 1, "Tile367-367"},     {370, 12, "Tile370-381"},
+	{382, 6, "Tile382-387"},   {388, 15, "Tile388-402"},    {403, 3, "Tile403-405"},
+	{406, 16, "Tile406-421"},  {422, 8, "Tile422-429"},     {430, 14, "Tile430-443"},
+	{444, 1, "Tile444-444"},   {445, 17, "Tile445-461"},    {462, 12, "Tile462-473"},
+	{474, 5, "Tile474-478"},   {479, 10, "Tile479-488"},    {489, 34, "Tile489-522"},
+	{523, 8, "Tile523-530"},   {531, 10, "Tile531-540"},    {541, 5, "Tile541-545"},
+};
+
+// Resolves a floor_id to the (pak, sprite) the original loaded it from, or found=false for a slot
+// the original never loaded (the engine drew nothing there). structures1's two hand-placed slots
+// (Game.cpp 3485-3486) are outside the contiguous bands, so they are matched first.
+floor_source full_resolve(std::uint16_t floor_id)
+{
+	if (floor_id == 51) return {"structures1", 1, true};
+	if (floor_id == 55) return {"structures1", 5, true};
+	floor_source result;
+	for (const full_band& band : full_load_order)
+	{
+		const int end = static_cast<int>(band.base) + band.count;
+		if (floor_id >= band.base && floor_id < end)
+		{
+			result = {band.pak, static_cast<std::uint16_t>(floor_id - band.base), true};
+		}
+	}
+	return result;
 }
 
 // Lazily loads tile paks from a directory and answers whether a (pak, sprite, frame) cell is
@@ -546,6 +610,40 @@ bool verify_round_trip(const std::filesystem::path& input_amd, const std::string
 		          expected_objects.size(), expected_teleports.size());
 	}
 	return ok;
+}
+
+void diagnose_unresolved_floors(const std::filesystem::path& input_amd, const std::filesystem::path& tiles_dir)
+{
+	const amd_map source = load_amd(input_amd);
+	tile_pak_cache paks(tiles_dir);
+	std::map<std::uint32_t, std::size_t> tally; // key = (floor_id << 16) | frame -> count, void cells only
+	std::size_t total = 0;
+	for (std::size_t i = 0; i < source.floor_id.size(); ++i)
+	{
+		const std::uint16_t fid = source.floor_id[i];
+		const std::uint16_t frame = source.floor_frame[i];
+		const floor_source resolved = resolve_floor(fid);
+		// The EXACT condition convert_amd_to_map uses to store a real tile vs "no tile" (tile_id 0).
+		if (resolved.found && paks.is_tile_cell(resolved.pak, resolved.sprite, frame)) continue;
+		++total;
+		++tally[(static_cast<std::uint32_t>(fid) << 16) | frame];
+	}
+	log::info("{}: {} void cell(s) ({}x{}) from {} distinct (floor_id, frame) pair(s)",
+	          input_amd.filename().string(), total, source.width, source.height, tally.size());
+	// One machine-parseable line per distinct void source so a batch run can aggregate across maps:
+	// VOID|pak|sprite|frame|floor_id|reason|count
+	for (const auto& [key, count] : tally)
+	{
+		const std::uint16_t fid = static_cast<std::uint16_t>(key >> 16);
+		const std::uint16_t frame = static_cast<std::uint16_t>(key & 0xffffu);
+		const floor_source origin = full_resolve(fid);
+		const char* pak = origin.found ? origin.pak : "(unloaded-slot)";
+		const int sprite = origin.found ? static_cast<int>(origin.sprite) : -1;
+		// Why the converter dropped it: floor_id outside the ground tile_bands, or in a band but the
+		// frame is not a 32x32 cell.
+		const char* reason = resolve_floor(fid).found ? "frame-not-32x32" : "not-in-tile-bands";
+		log::info("VOID|{}|{}|{}|{}|{}|{}", pak, sprite, frame, fid, reason, count);
+	}
 }
 
 } // namespace hb::tools::assetc

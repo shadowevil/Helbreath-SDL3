@@ -3,6 +3,7 @@
 #include "client_assets.h"
 #include "folder_dialog.h"
 #include "map_writer.h"
+#include "pattern_library.h"
 #include "tile_sheets.h"
 
 #include "shared/game/map_file.h"
@@ -29,17 +30,16 @@ constexpr int default_window_width = 1600;
 constexpr int default_window_height = 900;
 constexpr int idle_redraw_milliseconds = 100; // interaction redraws at event rate (vsync-capped)
 
-// Anchored panel sizes (window pixels). The canvas is whatever is left in the middle.
 constexpr float left_panel_width = 240.0f;
 constexpr float right_panel_width = 330.0f;
-constexpr float bottom_panel_height = 200.0f;
+constexpr float bottom_panel_height = 210.0f;
 
-// Canvas clear color (the void around/under the map).
 constexpr std::uint8_t canvas_clear_r = 26;
 constexpr std::uint8_t canvas_clear_g = 26;
 constexpr std::uint8_t canvas_clear_b = 30;
 
 constexpr const char* session_file_name = "mapedit_session.json";
+constexpr const char* editor_data_dir = "mapedit_data";
 constexpr const char* window_title = "helbreath mapedit";
 
 int wheel_steps(float wheel_y)
@@ -64,6 +64,7 @@ bool shift_held()
 app::app(const std::vector<std::string>& arguments)
 {
 	m_session_path = session_file_name;
+	m_data_dir = editor_data_dir;
 
 	for (std::size_t i = 0; i < arguments.size(); ++i)
 	{
@@ -75,6 +76,8 @@ app::app(const std::vector<std::string>& arguments)
 		else if (argument == "--frames" && has_value) m_frame_limit = std::atoi(arguments[++i].c_str());
 		else if (argument == "--shot" && has_value) m_screenshot_path = arguments[++i];
 		else if (argument == "--selftest" && has_value) m_selftest_map = arguments[++i];
+		else if (argument == "--undotest" && has_value) m_undotest_map = arguments[++i];
+		else if (argument == "--layertest" && has_value) m_layertest_map = arguments[++i];
 		else log::warning("unknown argument ignored: {}", argument);
 #else
 		(void)has_value;
@@ -128,6 +131,8 @@ void app::initialize()
 	ImGui_ImplSDL3_InitForSDLRenderer(m_window, m_renderer);
 	ImGui_ImplSDLRenderer3_Init(m_renderer);
 
+	m_patterns = std::make_unique<pattern_library>(m_data_dir / "patterns.json");
+
 	load_session();
 
 #ifdef DEF_CLAUDE_TESTING
@@ -145,15 +150,22 @@ void app::initialize()
 #ifdef DEF_CLAUDE_TESTING
 	if (!m_selftest_map.empty())
 	{
-		// Round-trip self-test runs headless and exits; no dialog, no main loop.
-		if (!client_loaded)
-		{
-			log::error("selftest: no client folder (pass --client <folder>)");
-		}
-		else
-		{
-			run_round_trip_selftest(m_selftest_map);
-		}
+		if (!client_loaded) log::error("selftest: no client folder (pass --client <folder>)");
+		else run_round_trip_selftest(m_selftest_map);
+		m_running = false;
+		return;
+	}
+	if (!m_undotest_map.empty())
+	{
+		if (!client_loaded) log::error("undotest: no client folder (pass --client <folder>)");
+		else run_undo_selftest(m_undotest_map);
+		m_running = false;
+		return;
+	}
+	if (!m_layertest_map.empty())
+	{
+		if (!client_loaded) log::error("layertest: no client folder (pass --client <folder>)");
+		else run_layer_selftest(m_layertest_map);
 		m_running = false;
 		return;
 	}
@@ -162,8 +174,6 @@ void app::initialize()
 	const bool automated_run = false;
 #endif
 
-	// Interactive launch with no usable client folder: ask for one (the editor is initialized
-	// from a client directory). Automated capture runs never prompt - they pass --client.
 	if (!client_loaded && !automated_run) prompt_open_client();
 
 	std::string want_map = m_last_map;
@@ -177,7 +187,11 @@ void app::initialize()
 
 void app::shutdown()
 {
-	// Textures (owned by tile_sheets) must die before the renderer they belong to.
+	if (m_document.is_loaded())
+	{
+		m_document.save_layers(layer_sidecar_path(m_document.internal_name()));
+	}
+
 	m_sheets.reset();
 	m_assets.reset();
 	if (m_renderer != nullptr)
@@ -243,8 +257,7 @@ void app::process_event(const SDL_Event& event)
 		{
 		case SDL_BUTTON_LEFT:
 			if (m_space_down) m_panning = true;
-			else if (m_state.active == tool::clone && (shift_held() || !m_state.clip.valid()))
-				begin_clone_capture(event.button.x, event.button.y);
+			else if (m_state.active == tool::select) begin_select(event.button.x, event.button.y);
 			else begin_paint(event.button.x, event.button.y);
 			break;
 		case SDL_BUTTON_MIDDLE:
@@ -261,7 +274,8 @@ void app::process_event(const SDL_Event& event)
 	case SDL_EVENT_MOUSE_BUTTON_UP:
 		if (event.button.button == SDL_BUTTON_LEFT)
 		{
-			if (m_clone_capturing) finish_clone_capture();
+			if (m_selecting) finish_selection();
+			if (m_painting) m_document.commit_edit();
 			m_panning = false;
 			m_painting = false;
 			m_last_applied_x = -1;
@@ -274,9 +288,9 @@ void app::process_event(const SDL_Event& event)
 		{
 			m_view.pan(event.motion.xrel, event.motion.yrel);
 		}
-		else if (m_clone_capturing)
+		else if (m_selecting)
 		{
-			update_clone_capture(event.motion.x, event.motion.y);
+			continue_select(event.motion.x, event.motion.y);
 		}
 		else if (m_painting && !io.WantCaptureMouse)
 		{
@@ -293,11 +307,38 @@ void app::process_event(const SDL_Event& event)
 		case SDLK_D: m_state.active = tool::dropper; break;
 		case SDLK_E: m_state.active = tool::eraser; break;
 		case SDLK_K: m_state.active = tool::blocker; break;
-		case SDLK_C: m_state.active = tool::clone; break;
+		case SDLK_L: m_state.active = tool::select; break;
+		case SDLK_T: m_state.active = tool::stamp; break;
 		case SDLK_X: m_state.swap_slots(); break;
 		case SDLK_G: m_state.show_grid = !m_state.show_grid; break;
+		case SDLK_ESCAPE: clear_selection(); break;
 		case SDLK_S:
-			if ((SDL_GetModState() & SDL_KMOD_CTRL) != 0) save_map();
+			if ((SDL_GetModState() & SDL_KMOD_CTRL) != 0) save_document();
+			break;
+		case SDLK_Z:
+		{
+			const SDL_Keymod mods = SDL_GetModState();
+			if ((mods & SDL_KMOD_CTRL) != 0 && !m_painting)
+			{
+				if ((mods & SDL_KMOD_SHIFT) != 0)
+				{
+					m_status = m_document.can_redo() ? "redo" : "nothing to redo";
+					m_document.redo();
+				}
+				else
+				{
+					m_status = m_document.can_undo() ? "undid last change" : "nothing to undo";
+					m_document.undo();
+				}
+			}
+			break;
+		}
+		case SDLK_Y:
+			if ((SDL_GetModState() & SDL_KMOD_CTRL) != 0 && !m_painting)
+			{
+				m_status = m_document.can_redo() ? "redo" : "nothing to redo";
+				m_document.redo();
+			}
 			break;
 		default: break;
 		}
@@ -380,12 +421,11 @@ void app::render_frame()
 		if (m_sheets != nullptr)
 		{
 			m_view.render_map(m_renderer, *m_sheets, m_document, m_state);
-			if (m_clone_capturing)
+			if (!m_selection.empty())
 			{
-				m_view.render_selection_outline(m_renderer, m_clone_anchor_x, m_clone_anchor_y,
-				                                m_clone_end_x, m_clone_end_y);
+				m_view.render_selection(m_renderer, m_selection, m_document.width());
 			}
-			else if (m_hover_valid)
+			if (m_hover_valid)
 			{
 				m_view.render_cursor(m_renderer, *m_sheets, m_document, m_state, m_hover_x, m_hover_y);
 			}
@@ -452,6 +492,11 @@ bool app::load_client(const std::filesystem::path& folder)
 	}
 }
 
+std::filesystem::path app::layer_sidecar_path(const std::string& internal_name) const
+{
+	return m_data_dir / "layers" / (internal_name + ".maplayers.json");
+}
+
 void app::open_map(const std::string& internal_name)
 {
 	if (m_assets == nullptr) return;
@@ -461,12 +506,21 @@ void app::open_map(const std::string& internal_name)
 		m_status = std::format("unknown map: {}", internal_name);
 		return;
 	}
+
+	// Preserve the current map's layers before switching away.
+	if (m_document.is_loaded())
+	{
+		m_document.save_layers(layer_sidecar_path(m_document.internal_name()));
+	}
+
 	if (m_document.load(*path))
 	{
+		m_document.load_layers(layer_sidecar_path(internal_name));
 		m_last_map = internal_name;
 		m_needs_frame = true;
-		m_status = std::format("opened {} ({}x{})", internal_name, m_document.width(),
-		                       m_document.height());
+		clear_selection();
+		m_status = std::format("opened {} ({}x{}, {} layer(s))", internal_name, m_document.width(),
+		                       m_document.height(), m_document.layer_count());
 		SDL_SetWindowTitle(m_window, std::format("{} - {}", window_title, internal_name).c_str());
 		save_session();
 	}
@@ -476,38 +530,26 @@ void app::open_map(const std::string& internal_name)
 	}
 }
 
-void app::save_map()
+void app::save_document()
 {
 	if (!m_document.is_loaded()) return;
-	try
-	{
-		write_map(m_document.path(), m_document.map());
-		m_document.mark_clean();
-		m_status = std::format("saved {}", m_document.internal_name());
-	}
-	catch (const std::exception& error)
-	{
-		log::error("save failed: {}", error.what());
-		m_status = std::format("save failed: {}", error.what());
-	}
+	m_document.save_layers(layer_sidecar_path(m_document.internal_name()));
+	m_document.mark_clean();
+	m_status = std::format("saved layers for {}", m_document.internal_name());
 }
 
-void app::save_map_as()
+void app::flatten_to_map()
 {
 	if (!m_document.is_loaded()) return;
-	const std::optional<std::filesystem::path> chosen =
-		pick_save_file("Save map as", m_document.internal_name() + ".map");
-	if (!chosen.has_value()) return;
 	try
 	{
-		write_map(*chosen, m_document.map());
-		m_document.mark_clean();
-		m_status = std::format("saved copy to {}", chosen->filename().string());
+		write_map(m_document.path(), m_document.flatten());
+		m_status = std::format("flattened {} into the map", m_document.internal_name());
 	}
 	catch (const std::exception& error)
 	{
-		log::error("save-as failed: {}", error.what());
-		m_status = std::format("save failed: {}", error.what());
+		log::error("flatten failed: {}", error.what());
+		m_status = std::format("flatten failed: {}", error.what());
 	}
 }
 
@@ -518,20 +560,19 @@ void app::begin_paint(float screen_x, float screen_y)
 	if (!m_view.screen_to_tile(screen_x, screen_y, tile_x, tile_y)) return;
 	if (!m_document.in_bounds(tile_x, tile_y)) return;
 
-	if (m_state.active == tool::clone && !m_state.clip.valid())
+	if (m_state.active == tool::stamp && !m_state.current_pattern.valid())
 	{
-		m_status = "clone: Shift+drag to pick a selection first";
+		m_status = "stamp: pick a pattern or make a selection first";
 		return;
 	}
 	if (m_state.active == tool::blocker)
 	{
-		// The first cell decides the whole stroke: if it is currently blocked, the stroke
-		// unblocks; otherwise it blocks. Drag then writes that one value to every cell.
 		const bool currently_blocked =
 			(m_document.attribute_at(tile_x, tile_y) & hb::shared::game::map_flags::blocked) != 0;
 		m_blocker_target = !currently_blocked;
 	}
 
+	m_document.begin_edit(); // the whole stroke (down + drag) becomes one undo step
 	m_painting = true;
 	m_last_applied_x = -1;
 	m_last_applied_y = -1;
@@ -555,7 +596,7 @@ void app::apply_tool(int tile_x, int tile_y, bool is_drag)
 	switch (m_state.active)
 	{
 	case tool::brush:
-		m_document.set_tile(tile_x, tile_y, m_state.foreground_tile);
+		m_document.paint_tile(tile_x, tile_y, m_state.foreground_tile);
 		break;
 	case tool::dropper:
 		if (!is_drag)
@@ -566,83 +607,91 @@ void app::apply_tool(int tile_x, int tile_y, bool is_drag)
 		}
 		break;
 	case tool::eraser:
-		m_document.revert_tile(tile_x, tile_y);
+		m_document.erase_cell(tile_x, tile_y);
 		break;
 	case tool::blocker:
-		// Whole stroke writes the value chosen from the first cell (block vs unblock).
 		m_document.set_attribute_bit(tile_x, tile_y, hb::shared::game::map_flags::blocked,
 		                             m_blocker_target);
 		break;
-	case tool::clone:
-		stamp_clip(tile_x, tile_y);
+	case tool::stamp:
+		m_document.stamp_pattern(tile_x, tile_y, m_state.current_pattern);
 		break;
 	default:
 		break;
 	}
 }
 
-void app::stamp_clip(int anchor_tile_x, int anchor_tile_y)
-{
-	const clone_clip& clip = m_state.clip;
-	if (!clip.valid()) return;
-	for (int cy = 0; cy < clip.height; ++cy)
-	{
-		for (int cx = 0; cx < clip.width; ++cx)
-		{
-			const std::uint16_t id =
-				clip.tiles[static_cast<std::size_t>(cy) * static_cast<std::size_t>(clip.width) +
-				           static_cast<std::size_t>(cx)];
-			m_document.set_tile(anchor_tile_x + cx, anchor_tile_y + cy, id);
-		}
-	}
-}
-
-void app::begin_clone_capture(float screen_x, float screen_y)
+void app::begin_select(float screen_x, float screen_y)
 {
 	int tile_x = 0;
 	int tile_y = 0;
 	if (!m_view.screen_to_tile(screen_x, screen_y, tile_x, tile_y)) return;
 	if (!m_document.in_bounds(tile_x, tile_y)) return;
-	m_clone_capturing = true;
-	m_clone_anchor_x = tile_x;
-	m_clone_anchor_y = tile_y;
-	m_clone_end_x = tile_x;
-	m_clone_end_y = tile_y;
+	m_selecting = true;
+	m_select_subtract = shift_held();
+	m_last_applied_x = -1;
+	m_last_applied_y = -1;
+	continue_select(screen_x, screen_y);
 }
 
-void app::update_clone_capture(float screen_x, float screen_y)
+void app::continue_select(float screen_x, float screen_y)
 {
 	int tile_x = 0;
 	int tile_y = 0;
 	m_view.screen_to_tile(screen_x, screen_y, tile_x, tile_y);
-	m_clone_end_x = std::clamp(tile_x, 0, m_document.width() - 1);
-	m_clone_end_y = std::clamp(tile_y, 0, m_document.height() - 1);
+	if (!m_document.in_bounds(tile_x, tile_y)) return;
+	if (tile_x == m_last_applied_x && tile_y == m_last_applied_y) return;
+	m_last_applied_x = tile_x;
+	m_last_applied_y = tile_y;
+
+	const std::size_t cell = static_cast<std::size_t>(tile_y) *
+	                             static_cast<std::size_t>(m_document.width()) +
+	                         static_cast<std::size_t>(tile_x);
+	if (m_select_subtract) m_selection.erase(cell);
+	else m_selection.insert(cell);
 }
 
-void app::finish_clone_capture()
+void app::finish_selection()
 {
-	m_clone_capturing = false;
-	const int x0 = std::min(m_clone_anchor_x, m_clone_end_x);
-	const int y0 = std::min(m_clone_anchor_y, m_clone_end_y);
-	const int x1 = std::max(m_clone_anchor_x, m_clone_end_x);
-	const int y1 = std::max(m_clone_anchor_y, m_clone_end_y);
-	const int width = x1 - x0 + 1;
-	const int height = y1 - y0 + 1;
+	m_selecting = false;
+	update_current_pattern_from_selection();
+}
 
-	clone_clip clip;
-	clip.width = width;
-	clip.height = height;
-	clip.tiles.resize(static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
-	for (int cy = 0; cy < height; ++cy)
+void app::clear_selection()
+{
+	m_selection.clear();
+}
+
+void app::update_current_pattern_from_selection()
+{
+	if (m_selection.empty()) return;
+	const std::vector<std::size_t> cells(m_selection.begin(), m_selection.end());
+	m_state.current_pattern = m_document.capture_pattern(cells, std::string());
+	m_status = std::format("selection: {} tiles (Stamp to place, or save as a pattern)",
+	                       m_selection.size());
+}
+
+void app::save_selection_as_pattern(const std::string& name)
+{
+	if (m_selection.empty())
 	{
-		for (int cx = 0; cx < width; ++cx)
-		{
-			clip.tiles[static_cast<std::size_t>(cy) * static_cast<std::size_t>(width) +
-			           static_cast<std::size_t>(cx)] = m_document.tile_at(x0 + cx, y0 + cy);
-		}
+		m_status = "select some tiles first (Select tool)";
+		return;
 	}
-	m_state.clip = std::move(clip);
-	m_status = std::format("clone selection: {} x {} tiles", width, height);
+	if (m_patterns == nullptr) return;
+	const std::vector<std::size_t> cells(m_selection.begin(), m_selection.end());
+	tile_pattern pattern = m_document.capture_pattern(cells, name);
+	m_patterns->add(pattern);
+	m_state.current_pattern = std::move(pattern);
+	m_status = std::format("saved pattern '{}' ({} tiles)", name, cells.size());
+}
+
+void app::use_pattern(std::size_t index)
+{
+	if (m_patterns == nullptr || index >= m_patterns->size()) return;
+	m_state.current_pattern = m_patterns->patterns()[index];
+	m_state.active = tool::stamp;
+	m_status = std::format("stamp pattern '{}'", m_state.current_pattern.name);
 }
 
 void app::navigate_palette_to(float screen_x, float screen_y)
@@ -752,6 +801,118 @@ bool app::run_round_trip_selftest(const std::string& internal_name)
 		log::error("selftest FAIL: {} threw {}", internal_name, error.what());
 		return false;
 	}
+}
+
+bool app::run_undo_selftest(const std::string& internal_name)
+{
+	const std::filesystem::path* path = m_assets->map_path(internal_name);
+	if (path == nullptr || !m_document.load(*path))
+	{
+		log::error("undotest FAIL: cannot open {}", internal_name);
+		return false;
+	}
+
+	constexpr int test_x = 10;
+	constexpr int test_y = 10;
+	if (!m_document.in_bounds(test_x, test_y))
+	{
+		log::error("undotest FAIL: test cell out of bounds in {}", internal_name);
+		return false;
+	}
+
+	const std::uint16_t original_tile = m_document.tile_at(test_x, test_y);
+	const std::uint8_t original_attribute = m_document.attribute_at(test_x, test_y);
+	const std::uint16_t new_tile = static_cast<std::uint16_t>(original_tile == 5 ? 6 : 5);
+
+	// One grouped action on the active layer that changes both planes.
+	m_document.begin_edit();
+	m_document.paint_tile(test_x, test_y, new_tile);
+	m_document.set_attribute_bit(test_x, test_y, hb::shared::game::map_flags::blocked, true);
+	m_document.commit_edit();
+
+	const bool edited_ok =
+		m_document.tile_at(test_x, test_y) == new_tile &&
+		(m_document.attribute_at(test_x, test_y) & hb::shared::game::map_flags::blocked) != 0;
+
+	m_document.undo();
+	const bool undo_ok = m_document.tile_at(test_x, test_y) == original_tile &&
+	                     m_document.attribute_at(test_x, test_y) == original_attribute;
+
+	m_document.redo();
+	const bool redo_ok =
+		m_document.tile_at(test_x, test_y) == new_tile &&
+		(m_document.attribute_at(test_x, test_y) & hb::shared::game::map_flags::blocked) != 0;
+
+	m_document.undo();
+	const bool stack_ok = !m_document.can_undo() && m_document.can_redo();
+
+	if (edited_ok && undo_ok && redo_ok && stack_ok)
+	{
+		log::info("undotest PASS: {} (layer edit, undo, redo, stack bookkeeping)", internal_name);
+		return true;
+	}
+	log::error("undotest FAIL: {} edited={} undo={} redo={} stack={}", internal_name, edited_ok,
+	           undo_ok, redo_ok, stack_ok);
+	return false;
+}
+
+bool app::run_layer_selftest(const std::string& internal_name)
+{
+	const std::filesystem::path* path = m_assets->map_path(internal_name);
+	if (path == nullptr || !m_document.load(*path))
+	{
+		log::error("layertest FAIL: cannot open {}", internal_name);
+		return false;
+	}
+
+	constexpr int test_x = 10;
+	constexpr int test_y = 10;
+	if (!m_document.in_bounds(test_x, test_y))
+	{
+		log::error("layertest FAIL: test cell out of bounds in {}", internal_name);
+		return false;
+	}
+
+	const std::uint16_t background = m_document.background_tile_at(test_x, test_y);
+	const std::uint16_t painted = static_cast<std::uint16_t>(background == 7 ? 8 : 7);
+
+	// A second, top layer overrides the cell.
+	m_document.add_layer();
+	const std::size_t layers = m_document.layer_count();
+	m_document.paint_tile(test_x, test_y, painted);
+	const bool composite_ok = m_document.tile_at(test_x, test_y) == painted;
+
+	// Hiding the top layer reveals the background again.
+	m_document.set_layer_visible(m_document.active_layer(), false);
+	const bool hidden_ok = m_document.tile_at(test_x, test_y) == background;
+	m_document.set_layer_visible(m_document.active_layer(), true);
+
+	// Flatten bakes the visible composite into a single plane.
+	const hb::shared::game::map_data flat = m_document.flatten();
+	const bool flatten_ok = flat.tile_id[flat.index(test_x, test_y)] == painted;
+
+	// The layer sidecar round-trips the layers (count + painted override).
+	const std::filesystem::path sidecar =
+		std::filesystem::temp_directory_path() / "mapedit_layertest.maplayers.json";
+	m_document.save_layers(sidecar);
+	if (!m_document.load(*path))
+	{
+		log::error("layertest FAIL: reload of {} failed", internal_name);
+		return false;
+	}
+	m_document.load_layers(sidecar);
+	const bool reload_ok =
+		m_document.layer_count() == layers && m_document.tile_at(test_x, test_y) == painted;
+
+	if (composite_ok && hidden_ok && flatten_ok && reload_ok)
+	{
+		log::info("layertest PASS: {} (composite, visibility, flatten, sidecar round-trip)",
+		          internal_name);
+		return true;
+	}
+	log::error("layertest FAIL: {} composite={} hidden={} flatten={} reload={}", internal_name,
+	           composite_ok, hidden_ok, flatten_ok, reload_ok);
+	return false;
 }
 #endif
 

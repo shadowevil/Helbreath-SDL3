@@ -46,4 +46,12 @@ map_convert_stats convert_amd_to_map(const std::filesystem::path& input_amd,
                                      const std::filesystem::path& output_map,
                                      const std::filesystem::path& registry_path);
 
+// Diagnostic: reads the source .amd and reports every floor cell the converter stores as "no tile"
+// (the exact resolve_floor + 32x32 condition convert_amd_to_map uses), tracing each distinct void
+// (floor_id, frame) back to the original (pak, sprite) it was loaded from and why it was dropped.
+// Emits one machine-parseable "VOID|pak|sprite|frame|floor_id|reason|count" line per source so a
+// batch run can aggregate across maps. tiles_dir is the source pak directory (build/png_sprites).
+void diagnose_unresolved_floors(const std::filesystem::path& input_amd,
+                                const std::filesystem::path& tiles_dir);
+
 } // namespace hb::tools::assetc

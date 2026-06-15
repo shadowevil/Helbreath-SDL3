@@ -59,6 +59,13 @@ key_code translate_key(SDL_Keycode native)
 		return key_code::w;
 	case SDLK_X:
 		return key_code::x;
+	case SDLK_PLUS:
+	case SDLK_EQUALS:
+	case SDLK_KP_PLUS:
+		return key_code::plus;
+	case SDLK_MINUS:
+	case SDLK_KP_MINUS:
+		return key_code::minus;
 	default:
 		return key_code::other;
 	}

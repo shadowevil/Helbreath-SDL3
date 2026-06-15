@@ -4,6 +4,9 @@
 
 #include <SDL3/SDL.h>
 
+#include <cstddef>
+#include <unordered_set>
+
 namespace hb::tools::mapedit
 {
 
@@ -47,13 +50,13 @@ public:
 	void render_cursor(SDL_Renderer* renderer, tile_sheets& sheets, const map_document& document,
 	                   const editor_state& state, int hover_tile_x, int hover_tile_y) const;
 
-	// Ghosts a captured clip with its top-left at (anchor_tile_x, anchor_tile_y).
-	void render_clip_ghost(SDL_Renderer* renderer, tile_sheets& sheets, const clone_clip& clip,
-	                       int anchor_tile_x, int anchor_tile_y) const;
+	// Ghosts the current stamp pattern with its top-left at (anchor_tile_x, anchor_tile_y).
+	void render_pattern_ghost(SDL_Renderer* renderer, tile_sheets& sheets, const tile_pattern& pattern,
+	                          int anchor_tile_x, int anchor_tile_y) const;
 
-	// Outlines the rectangle of tiles between two corners (the clone-capture marquee).
-	void render_selection_outline(SDL_Renderer* renderer, int tile_x0, int tile_y0, int tile_x1,
-	                              int tile_y1) const;
+	// Highlights an irregular selection (a set of background cell indices).
+	void render_selection(SDL_Renderer* renderer, const std::unordered_set<std::size_t>& cells,
+	                      int map_width) const;
 
 private:
 	[[nodiscard]] double world_x_at_screen(float screen_x) const;

@@ -51,6 +51,8 @@ enum class key_code : std::uint8_t
 	v,
 	w,
 	x,
+	plus,  // '+' / '=' / keypad + (minimap zoom in)
+	minus, // '-' / keypad - (minimap zoom out)
 	other,
 };
 

@@ -25,11 +25,14 @@ namespace
 // One sprite band from the original load order: pak sprite i is reachable at registry slot
 // (base + i), so the sprite index within the pak = id - base (same arithmetic the floor path
 // uses in map_convert.cpp). This is the COMPLETE map sprite load order from the original
-// (Game.cpp MakeTileSpr calls, 3482-3532), MINUS the two shadow sources (user directive: ignore
-// shadows): the TreeShadows pak (base 150) and the two structures1 shadow slots (51, 55). It
-// is a superset of the floor tile_bands - it adds the tree/object/building paks the floor path
-// drops because they are not 32x32. Bands may overlap (objects5 230-238 then objects6 238-241);
-// the LAST band covering an id wins, mirroring the original's load-order overwrite.
+// (Game.cpp MakeTileSpr calls, 3482-3532), restricted to the object paks - a superset of the
+// floor tile_bands that adds the tree/object/building paks the floor layer leaves to the object
+// layer. No active shadow exclusion is needed: the baked-shadow sprites (TreeShadows at base 150,
+// and the objects2 sprite 4 / objects6 sprites 1,3 slots) were a separate draw pass in the
+// original and are never placed as an object_id, so no map sidecar references them and they never
+// reach the registry (verified). structures1's two loaded slots (51, 55) are FLOOR tiles handled
+// by map_convert, not objects. Bands may overlap (objects5 230-238 then objects6 238-241); the
+// LAST band covering an id wins, mirroring the original's load-order overwrite.
 struct sprite_band
 {
 	std::uint16_t base;

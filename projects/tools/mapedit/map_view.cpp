@@ -39,11 +39,12 @@ constexpr rgba brush_outline{90, 230, 120, 255};
 constexpr rgba dropper_outline{80, 210, 230, 255};
 constexpr rgba eraser_outline{240, 150, 60, 255};
 constexpr rgba blocker_outline{235, 70, 70, 255};
-constexpr rgba clone_outline{185, 125, 240, 255};
+constexpr rgba select_outline{255, 235, 120, 255};
+constexpr rgba stamp_outline{185, 125, 240, 255};
 constexpr rgba outline_shadow{20, 20, 24, 220};
 
-constexpr rgba selection_outline{255, 255, 255, 235};
-constexpr rgba selection_fill{255, 255, 255, 40};
+constexpr rgba selection_outline{255, 235, 120, 235};
+constexpr rgba selection_fill{255, 235, 120, 70};
 
 int floor_to_int(double value)
 {
@@ -63,7 +64,8 @@ rgba outline_for(tool active)
 	case tool::dropper: return dropper_outline;
 	case tool::eraser: return eraser_outline;
 	case tool::blocker: return blocker_outline;
-	case tool::clone: return clone_outline;
+	case tool::select: return select_outline;
+	case tool::stamp: return stamp_outline;
 	default: return brush_outline;
 	}
 }
@@ -228,10 +230,10 @@ void map_view::render_cursor(SDL_Renderer* renderer, tile_sheets& sheets,
 {
 	if (!document.in_bounds(hover_tile_x, hover_tile_y)) return;
 
-	// Clone with a captured selection: preview the whole clip footprint, not a single cell.
-	if (state.active == tool::clone && state.clip.valid())
+	// Stamp with a current pattern: preview the whole pattern footprint, not a single cell.
+	if (state.active == tool::stamp && state.current_pattern.valid())
 	{
-		render_clip_ghost(renderer, sheets, state.clip, hover_tile_x, hover_tile_y);
+		render_pattern_ghost(renderer, sheets, state.current_pattern, hover_tile_x, hover_tile_y);
 		return;
 	}
 
@@ -261,59 +263,58 @@ void map_view::render_cursor(SDL_Renderer* renderer, tile_sheets& sheets,
 	SDL_RenderRect(renderer, &dest);
 }
 
-void map_view::render_clip_ghost(SDL_Renderer* renderer, tile_sheets& sheets,
-                                 const clone_clip& clip, int anchor_tile_x, int anchor_tile_y) const
+void map_view::render_pattern_ghost(SDL_Renderer* renderer, tile_sheets& sheets,
+                                    const tile_pattern& pattern, int anchor_tile_x,
+                                    int anchor_tile_y) const
 {
 	resolved_tile art;
-	for (int cy = 0; cy < clip.height; ++cy)
+	for (const pattern_cell& source : pattern.cells)
 	{
-		for (int cx = 0; cx < clip.width; ++cx)
-		{
-			const std::uint16_t id =
-				clip.tiles[static_cast<std::size_t>(cy) * static_cast<std::size_t>(clip.width) +
-				           static_cast<std::size_t>(cx)];
-			if (id == hb::shared::game::tile_registry::none) continue;
-			if (!sheets.resolve(id, art) || art.texture == nullptr) continue;
-			const SDL_FRect source{static_cast<float>(art.frame.x), static_cast<float>(art.frame.y),
-			                       static_cast<float>(art.frame.width),
-			                       static_cast<float>(art.frame.height)};
-			const SDL_FRect dest = tile_screen_rect(anchor_tile_x + cx, anchor_tile_y + cy);
-			SDL_SetTextureAlphaMod(art.texture, ghost_alpha);
-			SDL_RenderTexture(renderer, art.texture, &source, &dest);
-			SDL_SetTextureAlphaMod(art.texture, 255);
-		}
+		if (!source.has_tile || source.tile == hb::shared::game::tile_registry::none) continue;
+		if (!sheets.resolve(source.tile, art) || art.texture == nullptr) continue;
+		const SDL_FRect texture_source{static_cast<float>(art.frame.x),
+		                               static_cast<float>(art.frame.y),
+		                               static_cast<float>(art.frame.width),
+		                               static_cast<float>(art.frame.height)};
+		const SDL_FRect dest = tile_screen_rect(anchor_tile_x + source.dx, anchor_tile_y + source.dy);
+		SDL_SetTextureAlphaMod(art.texture, ghost_alpha);
+		SDL_RenderTexture(renderer, art.texture, &texture_source, &dest);
+		SDL_SetTextureAlphaMod(art.texture, 255);
 	}
 
 	const SDL_FRect top_left = tile_screen_rect(anchor_tile_x, anchor_tile_y);
 	const float cell = tile_pixels * m_zoom;
-	const SDL_FRect footprint{top_left.x, top_left.y, cell * static_cast<float>(clip.width),
-	                          cell * static_cast<float>(clip.height)};
+	const SDL_FRect footprint{top_left.x, top_left.y, cell * static_cast<float>(pattern.width),
+	                          cell * static_cast<float>(pattern.height)};
 	SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
 	const SDL_FRect shadow{footprint.x - 1.0f, footprint.y - 1.0f, footprint.w + 2.0f,
 	                       footprint.h + 2.0f};
 	set_color(renderer, outline_shadow);
 	SDL_RenderRect(renderer, &shadow);
-	set_color(renderer, clone_outline);
+	set_color(renderer, stamp_outline);
 	SDL_RenderRect(renderer, &footprint);
 }
 
-void map_view::render_selection_outline(SDL_Renderer* renderer, int tile_x0, int tile_y0,
-                                        int tile_x1, int tile_y1) const
+void map_view::render_selection(SDL_Renderer* renderer, const std::unordered_set<std::size_t>& cells,
+                                int map_width) const
 {
-	const int left = std::min(tile_x0, tile_x1);
-	const int top = std::min(tile_y0, tile_y1);
-	const int width = std::abs(tile_x1 - tile_x0) + 1;
-	const int height = std::abs(tile_y1 - tile_y0) + 1;
-	const SDL_FRect top_left = tile_screen_rect(left, top);
-	const float cell = tile_pixels * m_zoom;
-	const SDL_FRect rect{top_left.x, top_left.y, cell * static_cast<float>(width),
-	                     cell * static_cast<float>(height)};
-
+	if (map_width <= 0 || cells.empty()) return;
 	SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-	set_color(renderer, selection_fill);
-	SDL_RenderFillRect(renderer, &rect);
-	set_color(renderer, selection_outline);
-	SDL_RenderRect(renderer, &rect);
+	for (const std::size_t cell : cells)
+	{
+		const int x = static_cast<int>(cell % static_cast<std::size_t>(map_width));
+		const int y = static_cast<int>(cell / static_cast<std::size_t>(map_width));
+		const SDL_FRect dest = tile_screen_rect(x, y);
+		if (dest.x + dest.w < m_viewport.x || dest.y + dest.h < m_viewport.y ||
+		    dest.x > m_viewport.x + m_viewport.w || dest.y > m_viewport.y + m_viewport.h)
+		{
+			continue; // outside the visible canvas
+		}
+		set_color(renderer, selection_fill);
+		SDL_RenderFillRect(renderer, &dest);
+		set_color(renderer, selection_outline);
+		SDL_RenderRect(renderer, &dest);
+	}
 }
 
 } // namespace hb::tools::mapedit

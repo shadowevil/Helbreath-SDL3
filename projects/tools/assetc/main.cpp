@@ -45,7 +45,11 @@ Usage:
   assetc tiles <registry.json> <output.pak> [<tiles_dir>]
   assetc objreg <object_registry.json> <maps_dir> [<tiles_dir>]
   assetc objects <object_registry.json> <output.pak> [<tiles_dir>]
-  assetc minimap <maps_dir> <sprites_dir> <data_dir> <out_dir>
+  assetc minimap <maps_dir> <sprites_dir> <data_dir> <out_dir> [<map_name>]
+  assetc minimap-pak <png_dir> <out_dir> [<map_name>]
+  assetc mapdiag <input.amd> [<tiles_dir>]
+  assetc pakinfo <input.pak>
+  assetc pakextract <input.pak> <out_dir>
 
 The map command converts an original .amd into the compiled .map (HBM1, single tile_id
 plane) plus its server-owned sidecars (<stem>.mapobj.json, <stem>.maptele.json) next to
@@ -139,6 +143,12 @@ rgba_image from_stbi(stbi_uc* decoded, int width, int height, const std::string&
 		const char* reason = stbi_failure_reason();
 		throw std::runtime_error(std::format("{}: {}", failure_context,
 		                                     (reason != nullptr) ? reason : "unknown decode error"));
+	}
+	if (width <= 0 || height <= 0)
+	{
+		stbi_image_free(decoded);
+		throw std::runtime_error(std::format("{}: decoded image has non-positive dimensions {}x{}",
+		                                     failure_context, width, height));
 	}
 	rgba_image image;
 	image.width = width;
@@ -975,6 +985,55 @@ rgba_image downscale_half(const rgba_image& src)
 	return out;
 }
 
+// General area-average resample to an explicit target size, up or down. Each destination pixel
+// averages the fractional source area it covers, RGB premultiplied by alpha (same rule as
+// downscale_half) so transparent borders do not bleed. When the target is LARGER than the source (a
+// few maps sit just under the full-view cap) the same math degrades to nearest-neighbour, which is
+// fine for the small (~10%) stretch. Used to fit a map's base exactly to a target larger-side.
+rgba_image resample_to(const rgba_image& src, int dst_w, int dst_h)
+{
+	rgba_image out;
+	out.width = dst_w;
+	out.height = dst_h;
+	out.pixels.assign(static_cast<std::size_t>(dst_w) * dst_h * 4, 0);
+	for (int oy = 0; oy < dst_h; ++oy)
+	{
+		const double sy0 = static_cast<double>(oy) * src.height / dst_h;
+		const double sy1 = static_cast<double>(oy + 1) * src.height / dst_h;
+		for (int ox = 0; ox < dst_w; ++ox)
+		{
+			const double sx0 = static_cast<double>(ox) * src.width / dst_w;
+			const double sx1 = static_cast<double>(ox + 1) * src.width / dst_w;
+			double sum_r = 0, sum_g = 0, sum_b = 0, sum_a = 0, cover = 0;
+			for (int sy = static_cast<int>(sy0); sy < src.height && sy < sy1; ++sy)
+			{
+				const double cy = std::min(sy1, static_cast<double>(sy + 1)) - std::max(sy0, static_cast<double>(sy));
+				for (int sx = static_cast<int>(sx0); sx < src.width && sx < sx1; ++sx)
+				{
+					const double cx = std::min(sx1, static_cast<double>(sx + 1)) - std::max(sx0, static_cast<double>(sx));
+					const double w = cx * cy;
+					const std::uint8_t* p = src.pixels.data() + (static_cast<std::size_t>(sy) * src.width + sx) * 4;
+					const double a = p[3];
+					sum_r += p[0] * a * w;
+					sum_g += p[1] * a * w;
+					sum_b += p[2] * a * w;
+					sum_a += a * w;
+					cover += w;
+				}
+			}
+			std::uint8_t* o = out.pixels.data() + (static_cast<std::size_t>(oy) * dst_w + ox) * 4;
+			if (sum_a > 0)
+			{
+				o[0] = static_cast<std::uint8_t>(std::lround(sum_r / sum_a));
+				o[1] = static_cast<std::uint8_t>(std::lround(sum_g / sum_a));
+				o[2] = static_cast<std::uint8_t>(std::lround(sum_b / sum_a));
+			}
+			o[3] = static_cast<std::uint8_t>(cover > 0 ? std::lround(sum_a / cover) : 0);
+		}
+	}
+	return out;
+}
+
 // Alpha-over composite of src onto dest at (dest_x, dest_y), clipped to dest (objects can overhang the
 // map edge). Opaque source pixels copy; partial alpha blends; fully transparent pixels are skipped.
 void composite_over(rgba_image& dest, int dest_x, int dest_y, const rgba_image& src)
@@ -1024,7 +1083,7 @@ rgba_image half_cell(const hb::shared::pak::pak_file& source, std::map<std::size
 // the runtime tiles.pak/objects.pak (the exact shipped pixels) and resolves placements through the
 // object registry. Inspection step only - no pyramid, no minimaps.pak, no runtime wiring.
 void build_minimaps(const fs::path& maps_dir, const fs::path& sprites_dir, const fs::path& data_dir,
-                    const fs::path& out_dir)
+                    const fs::path& out_dir, const std::string& map_filter)
 {
 	constexpr int bake_tile = 16; // half the game's 32 px/tile
 
@@ -1050,6 +1109,7 @@ void build_minimaps(const fs::path& maps_dir, const fs::path& sprites_dir, const
 	{
 		if (dir_entry.path().extension() != ".map") continue;
 		const std::string map_name = dir_entry.path().stem().string();
+		if (!map_filter.empty() && map_name != map_filter) continue;
 		const hb::shared::game::map_data map = hb::shared::game::load_map(dir_entry.path());
 
 		// the composite, cleared to the in-game opaque-black void (cells with no tile stay void)
@@ -1065,18 +1125,29 @@ void build_minimaps(const fs::path& maps_dir, const fs::path& sprites_dir, const
 		std::map<std::size_t, rgba_image> tile_sheets;
 		std::map<std::size_t, rgba_image> object_sheets;
 
-		// ground pass: one opaque 32x32 tile cell per non-empty tile, downscaled to 16x16
+		// ground pass: one opaque 32x32 tile cell per non-empty tile, downscaled to 16x16. Diagnostic
+		// counters distinguish a void cell (tile_id 0 - no 32x32 tile) from an out-of-range tile_id (a
+		// tiles.pak that does not hold that cell) - the two causes of a missing tile in the composite.
 		std::size_t ground_drawn = 0;
+		std::size_t void_cells = 0;
+		std::size_t oob_cells = 0;
+		std::uint16_t max_tile_id = 0;
 		for (int ty = 0; ty < map.height; ++ty)
 		{
 			for (int tx = 0; tx < map.width; ++tx)
 			{
 				const std::uint16_t id = map.tile_id[map.index(tx, ty)];
-				if (id == hb::shared::game::tile_registry::none) continue;
+				if (id == hb::shared::game::tile_registry::none)
+				{
+					++void_cells;
+					continue;
+				}
+				max_tile_id = std::max(max_tile_id, id);
 				const hb::shared::game::tile_sheet_cell cell = hb::shared::game::tile_sheet_cell_of(id);
 				if (cell.sprite >= tiles.sprites.size() ||
 				    cell.frame >= tiles.sprites[cell.sprite].frames.size())
 				{
+					++oob_cells;
 					continue;
 				}
 				composite_over(canvas, tx * bake_tile, ty * bake_tile,
@@ -1128,11 +1199,93 @@ void build_minimaps(const fs::path& maps_dir, const fs::path& sprites_dir, const
 		const fs::path out_path = out_dir / (map_name + ".png");
 		std::ofstream out(out_path, std::ios::binary);
 		out.write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
-		std::cout << std::format("{}: {}x{} px, {} ground, {} object(s) -> {}\n", map_name, canvas.width,
-		                         canvas.height, ground_drawn, object_drawn, out_path.string());
+		std::cout << std::format(
+			"{}: {}x{} px, {} ground, {} object(s), {} void, {} out-of-range (max tile_id {}) -> {}\n",
+			map_name, canvas.width, canvas.height, ground_drawn, object_drawn, void_cells, oob_cells,
+			max_tile_id, out_path.string());
 		++map_count;
 	}
 	std::cout << std::format("baked {} minimap(s) into {}\n", map_count, out_dir.string());
+}
+
+// One LOD-pyramid pak per map for the runtime corner minimap AND the full-view map. Sprite index IS
+// the LOD level, finest (sprite 0) to coarsest. The finest level is capped by DIMENSION, not by
+// px/tile: a base larger than minimap_max_dim is downscaled to fit it EXACTLY (default 2720 -> 2096,
+// middleland 8384 -> 2096), while a small map whose base already fits keeps full detail, never
+// upscaled - capping the dimension keeps small maps usably large without blowing them up. We halve
+// from the finest for the middle zoom levels, then force the COARSEST level to the whole map at
+// minimap_widget_dim (170px) so it fills the corner minimap widget 1:1 on every map (required). Each
+// sprite holds the whole level as one image with a single covering frame; the runtime derives px/tile from
+// level_width / map_width, so no manifest is needed. (No chunk grid: chunking only helps a pan/zoom
+// view if tiles are separate images, which the pak's caps cannot hold for the big maps - deferred to
+// when the full pan/zoom view is built.)
+constexpr int minimap_max_dim = 2096;    // finest level (full-view detail): every map's base fitted here
+constexpr int minimap_widget_dim = 170;  // coarsest level: whole map at the corner minimap widget size
+constexpr int minimap_lod_count = 4;     // full-view + zoom-in + mid + whole-map(widget)
+
+void build_one_minimap_pak(const fs::path& png_path, const fs::path& out_pak, const std::string& map_name)
+{
+	rgba_image base = decode_image_file(png_path, map_name);
+	const int base_dim = std::max(base.width, base.height); // the base composite is 16 px/tile
+	// Fit the whole base so its larger side is exactly target_long (aspect preserved). base is kept
+	// intact for reuse (the coarsest level resamples it again).
+	const auto fit = [&](int target_long)
+	{
+		const double scale = static_cast<double>(target_long) / base_dim;
+		return resample_to(base, std::max(1, static_cast<int>(std::lround(base.width * scale))),
+		                   std::max(1, static_cast<int>(std::lround(base.height * scale))));
+	};
+	std::vector<rgba_image> levels;
+	// Finest level (full-view) = base fitted to the cap, uniform across maps (almost always a
+	// downscale; the few maps just under the cap stretch up a few percent).
+	levels.push_back(fit(minimap_max_dim));
+	// Middle zoom levels: halve from the finest until one short of the count.
+	while (static_cast<int>(levels.size()) < minimap_lod_count - 1 &&
+	       std::min(levels.back().width, levels.back().height) > 1)
+	{
+		levels.push_back(downscale_half(levels.back()));
+	}
+	// Coarsest level (minimap full zoom-out): the whole map at the widget size, on every map.
+	levels.push_back(fit(minimap_widget_dim));
+
+	hb::shared::pak::pak_file out;
+	out.source_path = out_pak;
+	for (std::size_t level = 0; level < levels.size(); ++level)
+	{
+		const rgba_image& level_image = levels[level];
+		hb::shared::pak::sprite s;
+		hb::shared::pak::sprite_frame whole;
+		whole.width = static_cast<std::uint16_t>(level_image.width);
+		whole.height = static_cast<std::uint16_t>(level_image.height);
+		s.frames.push_back(whole);
+		s.image_data = encode_png(level_image, std::format("{} LOD {}", map_name, level));
+		out.sprites.push_back(std::move(s));
+	}
+	hb::shared::pak::save(out, out_pak);
+
+	const rgba_image& finest = levels.front();
+	const rgba_image& top = levels.back();
+	const double finest_px_per_tile = 16.0 * std::max(finest.width, finest.height) / base_dim;
+	std::cout << std::format(
+		"{}: base {} px -> finest {}x{} ({:g} px/tile), {} level(s), top {}x{}, {} B -> {}\n", map_name,
+		base_dim, finest.width, finest.height, finest_px_per_tile, levels.size(), top.width, top.height,
+		fs::file_size(out_pak), out_pak.string());
+}
+
+// Builds a per-map LOD-pyramid pak for every <map>.png in png_dir (or just map_filter when given).
+void build_minimap_paks(const fs::path& png_dir, const fs::path& out_dir, const std::string& map_filter)
+{
+	fs::create_directories(out_dir);
+	int count = 0;
+	for (const auto& entry : fs::directory_iterator(png_dir))
+	{
+		if (!entry.is_regular_file() || entry.path().extension() != ".png") continue;
+		const std::string map_name = entry.path().stem().string();
+		if (!map_filter.empty() && map_name != map_filter) continue;
+		build_one_minimap_pak(entry.path(), out_dir / (map_name + ".pak"), map_name);
+		++count;
+	}
+	std::cout << std::format("built {} minimap pak(s) into {}\n", count, out_dir.string());
 }
 
 } // namespace
@@ -1212,7 +1365,7 @@ int main(int argc, char* argv[])
 
 		if (std::string_view(argv[1]) == "minimap")
 		{
-			if (argc != 6)
+			if (argc < 6 || argc > 7)
 			{
 				std::cout << usage;
 				return 1;
@@ -1221,7 +1374,82 @@ int main(int argc, char* argv[])
 			const fs::path sprites_dir = argv[3];
 			const fs::path data_dir = argv[4];
 			const fs::path out_dir = argv[5];
-			build_minimaps(maps_dir, sprites_dir, data_dir, out_dir);
+			const std::string map_filter = argc >= 7 ? argv[6] : std::string{};
+			build_minimaps(maps_dir, sprites_dir, data_dir, out_dir, map_filter);
+			return 0;
+		}
+
+		if (std::string_view(argv[1]) == "minimap-pak")
+		{
+			if (argc < 4 || argc > 5)
+			{
+				std::cout << usage;
+				return 1;
+			}
+			const fs::path png_dir = argv[2];
+			const fs::path out_dir = argv[3];
+			const std::string map_filter = argc >= 5 ? argv[4] : std::string{};
+			build_minimap_paks(png_dir, out_dir, map_filter);
+			return 0;
+		}
+
+		if (std::string_view(argv[1]) == "mapdiag")
+		{
+			if (argc < 3 || argc > 4)
+			{
+				std::cout << usage;
+				return 1;
+			}
+			const fs::path tiles_dir = argc >= 4 ? fs::path(argv[3]) : fs::path("build/png_sprites");
+			hb::tools::assetc::diagnose_unresolved_floors(argv[2], tiles_dir);
+			return 0;
+		}
+
+		if (std::string_view(argv[1]) == "pakinfo")
+		{
+			if (argc != 3)
+			{
+				std::cout << usage;
+				return 1;
+			}
+			const hb::shared::pak::pak_file pf = hb::shared::pak::load(argv[2]);
+			std::cout << std::format("{}: {} sprite(s)\n", argv[2], pf.sprites.size());
+			for (std::size_t s = 0; s < pf.sprites.size(); ++s)
+			{
+				const hb::shared::pak::sprite& spr = pf.sprites[s];
+				if (spr.frames.empty())
+				{
+					std::cout << std::format("  sprite {:>3}: 0 frames\n", s);
+					continue;
+				}
+				const hb::shared::pak::sprite_frame& f0 = spr.frames.front();
+				std::cout << std::format("  sprite {:>3}: {:>4} frames, frame0 {}x{}\n", s,
+				                         spr.frames.size(), f0.width, f0.height);
+			}
+			return 0;
+		}
+
+		if (std::string_view(argv[1]) == "pakextract")
+		{
+			if (argc != 4)
+			{
+				std::cout << usage;
+				return 1;
+			}
+			const fs::path pak_path = argv[2];
+			const fs::path out_dir = argv[3];
+			fs::create_directories(out_dir);
+			const hb::shared::pak::pak_file pf = hb::shared::pak::load(pak_path);
+			const std::string stem = pak_path.stem().string();
+			for (std::size_t i = 0; i < pf.sprites.size(); ++i)
+			{
+				const hb::shared::pak::sprite& s = pf.sprites[i];
+				const fs::path out = out_dir / std::format("{}_L{}{}", stem, i, s.get_image_extension());
+				std::ofstream f(out, std::ios::binary);
+				f.write(reinterpret_cast<const char*>(s.image_data.data()),
+				        static_cast<std::streamsize>(s.image_data.size()));
+				std::cout << std::format("  sprite {} -> {} ({} B)\n", i, out.string(), s.image_data.size());
+			}
 			return 0;
 		}
 

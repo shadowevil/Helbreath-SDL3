@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "map": "aresden",
+  "active": 0,
+  "layers": [
+    {
+      "name": "Layer 1",
+      "visible": true,
+      "locked": false,
+      "cells": []
+    }
+  ]
+}

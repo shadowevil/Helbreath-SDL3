@@ -8,10 +8,12 @@
 
 #include <SDL3/SDL.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace hb::tools::mapedit
@@ -19,11 +21,12 @@ namespace hb::tools::mapedit
 
 class client_assets;
 class tile_sheets;
+class pattern_library;
 
 // The map editor application: owns the SDL window/renderer and the ImGui context, runs the
-// event loop, and orchestrates the canvas + panels. The SDL window/renderer are raw owning
-// pointers (the one sanctioned exception to unique_ptr-only ownership, matching the renderer
-// teardown order requirement); everything else is a unique_ptr or a value member.
+// event loop, and orchestrates the layered canvas + panels. The SDL window/renderer are raw
+// owning pointers (the one sanctioned exception to unique_ptr-only ownership, for the renderer
+// teardown order); everything else is a unique_ptr or a value member.
 class app
 {
 public:
@@ -48,17 +51,21 @@ private:
 	void prompt_open_client();
 	bool load_client(const std::filesystem::path& folder);
 	void open_map(const std::string& internal_name);
-	void save_map();
-	void save_map_as();
+	void save_document();   // writes the editor layer sidecar (does not touch the .map)
+	void flatten_to_map();  // composites visible layers into the .map the game reads
+	[[nodiscard]] std::filesystem::path layer_sidecar_path(const std::string& internal_name) const;
 
 	// Canvas interaction.
 	void begin_paint(float screen_x, float screen_y);
 	void continue_paint(float screen_x, float screen_y);
 	void apply_tool(int tile_x, int tile_y, bool is_drag);
-	void stamp_clip(int anchor_tile_x, int anchor_tile_y);
-	void begin_clone_capture(float screen_x, float screen_y);
-	void update_clone_capture(float screen_x, float screen_y);
-	void finish_clone_capture();
+	void begin_select(float screen_x, float screen_y);
+	void continue_select(float screen_x, float screen_y);
+	void finish_selection();
+	void clear_selection();
+	void update_current_pattern_from_selection();
+	void save_selection_as_pattern(const std::string& name);
+	void use_pattern(std::size_t index);
 	void navigate_palette_to(float screen_x, float screen_y);
 	void open_context_menu(float screen_x, float screen_y);
 
@@ -71,13 +78,19 @@ private:
 	void draw_menu_bar();
 	void draw_toolbox();
 	void draw_info_panel();
+	void draw_layers_panel();
 	void draw_tile_box();
+	void draw_tiles_tab();
+	void draw_patterns_tab();
 	void draw_context_menu();
+	void draw_pattern_name_popup();
 	void draw_tile_image(std::uint16_t tile_id, float size);
 	bool draw_tile_button(std::uint16_t tile_id, float size, int highlight_kind);
 
 #ifdef DEF_CLAUDE_TESTING
 	bool run_round_trip_selftest(const std::string& internal_name);
+	bool run_undo_selftest(const std::string& internal_name);
+	bool run_layer_selftest(const std::string& internal_name);
 #endif
 
 	SDL_Window* m_window = nullptr;
@@ -86,6 +99,7 @@ private:
 
 	std::unique_ptr<client_assets> m_assets;
 	std::unique_ptr<tile_sheets> m_sheets;
+	std::unique_ptr<pattern_library> m_patterns;
 	map_document m_document;
 	map_view m_view;
 	editor_state m_state;
@@ -113,19 +127,22 @@ private:
 	// Blocker: the value the current stroke writes, decided by the first cell touched.
 	bool m_blocker_target = true;
 
-	// Clone: the in-progress rectangular capture marquee.
-	bool m_clone_capturing = false;
-	int m_clone_anchor_x = 0;
-	int m_clone_anchor_y = 0;
-	int m_clone_end_x = 0;
-	int m_clone_end_y = 0;
+	// Select tool: the in-progress irregular selection (background cell indices).
+	std::unordered_set<std::size_t> m_selection;
+	bool m_selecting = false;
+	bool m_select_subtract = false;
 
 	bool m_open_context = false;
 	int m_context_x = 0;
 	int m_context_y = 0;
 
+	// "Save selection as pattern" name prompt.
+	bool m_request_pattern_name = false;
+	std::string m_pattern_name;
+
 	std::string m_status;
 	std::filesystem::path m_session_path;
+	std::filesystem::path m_data_dir;
 	std::filesystem::path m_client_folder;
 	std::string m_last_map;
 
@@ -136,6 +153,8 @@ private:
 	std::filesystem::path m_client_arg;
 	std::string m_open_on_start;
 	std::string m_selftest_map;
+	std::string m_undotest_map;
+	std::string m_layertest_map;
 #endif
 };
 

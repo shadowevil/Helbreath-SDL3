@@ -1,0 +1,431 @@
+{
+  "map": "fightzone8",
+  "objects": [
+    {
+      "object_id": 200,
+      "frame": 0,
+      "x": 36,
+      "y": 11
+    },
+    {
+      "object_id": 200,
+      "frame": 0,
+      "x": 36,
+      "y": 13
+    },
+    {
+      "object_id": 200,
+      "frame": 0,
+      "x": 36,
+      "y": 15
+    },
+    {
+      "object_id": 200,
+      "frame": 0,
+      "x": 36,
+      "y": 17
+    },
+    {
+      "object_id": 218,
+      "frame": 30,
+      "x": 110,
+      "y": 17
+    },
+    {
+      "object_id": 115,
+      "frame": 0,
+      "x": 67,
+      "y": 18
+    },
+    {
+      "object_id": 200,
+      "frame": 0,
+      "x": 36,
+      "y": 19
+    },
+    {
+      "object_id": 119,
+      "frame": 0,
+      "x": 56,
+      "y": 19
+    },
+    {
+      "object_id": 218,
+      "frame": 16,
+      "x": 60,
+      "y": 20
+    },
+    {
+      "object_id": 200,
+      "frame": 0,
+      "x": 36,
+      "y": 21
+    },
+    {
+      "object_id": 217,
+      "frame": 22,
+      "x": 25,
+      "y": 22
+    },
+    {
+      "object_id": 218,
+      "frame": 15,
+      "x": 46,
+      "y": 22
+    },
+    {
+      "object_id": 218,
+      "frame": 16,
+      "x": 62,
+      "y": 22
+    },
+    {
+      "object_id": 200,
+      "frame": 0,
+      "x": 36,
+      "y": 23
+    },
+    {
+      "object_id": 218,
+      "frame": 10,
+      "x": 38,
+      "y": 24
+    },
+    {
+      "object_id": 200,
+      "frame": 0,
+      "x": 36,
+      "y": 25
+    },
+    {
+      "object_id": 218,
+      "frame": 19,
+      "x": 68,
+      "y": 26
+    },
+    {
+      "object_id": 200,
+      "frame": 0,
+      "x": 36,
+      "y": 27
+    },
+    {
+      "object_id": 218,
+      "frame": 9,
+      "x": 38,
+      "y": 27
+    },
+    {
+      "object_id": 218,
+      "frame": 31,
+      "x": 104,
+      "y": 29
+    },
+    {
+      "object_id": 225,
+      "frame": 3,
+      "x": 57,
+      "y": 30
+    },
+    {
+      "object_id": 218,
+      "frame": 17,
+      "x": 38,
+      "y": 31
+    },
+    {
+      "object_id": 224,
+      "frame": 24,
+      "x": 83,
+      "y": 31
+    },
+    {
+      "object_id": 218,
+      "frame": 18,
+      "x": 36,
+      "y": 32
+    },
+    {
+      "object_id": 200,
+      "frame": 5,
+      "x": 74,
+      "y": 32
+    },
+    {
+      "object_id": 218,
+      "frame": 19,
+      "x": 77,
+      "y": 32
+    },
+    {
+      "object_id": 217,
+      "frame": 14,
+      "x": 33,
+      "y": 34
+    },
+    {
+      "object_id": 200,
+      "frame": 5,
+      "x": 71,
+      "y": 34
+    },
+    {
+      "object_id": 119,
+      "frame": 0,
+      "x": 26,
+      "y": 35
+    },
+    {
+      "object_id": 224,
+      "frame": 17,
+      "x": 88,
+      "y": 35
+    },
+    {
+      "object_id": 200,
+      "frame": 5,
+      "x": 68,
+      "y": 36
+    },
+    {
+      "object_id": 217,
+      "frame": 14,
+      "x": 88,
+      "y": 39
+    },
+    {
+      "object_id": 218,
+      "frame": 20,
+      "x": 23,
+      "y": 41
+    },
+    {
+      "object_id": 224,
+      "frame": 12,
+      "x": 92,
+      "y": 42
+    },
+    {
+      "object_id": 218,
+      "frame": 38,
+      "x": 94,
+      "y": 44
+    },
+    {
+      "object_id": 218,
+      "frame": 21,
+      "x": 22,
+      "y": 47
+    },
+    {
+      "object_id": 224,
+      "frame": 27,
+      "x": 99,
+      "y": 47
+    },
+    {
+      "object_id": 218,
+      "frame": 39,
+      "x": 97,
+      "y": 48
+    },
+    {
+      "object_id": 109,
+      "frame": 0,
+      "x": 108,
+      "y": 50
+    },
+    {
+      "object_id": 200,
+      "frame": 3,
+      "x": 48,
+      "y": 52
+    },
+    {
+      "object_id": 218,
+      "frame": 38,
+      "x": 96,
+      "y": 52
+    },
+    {
+      "object_id": 218,
+      "frame": 27,
+      "x": 27,
+      "y": 53
+    },
+    {
+      "object_id": 218,
+      "frame": 38,
+      "x": 96,
+      "y": 53
+    },
+    {
+      "object_id": 217,
+      "frame": 22,
+      "x": 99,
+      "y": 53
+    },
+    {
+      "object_id": 218,
+      "frame": 18,
+      "x": 26,
+      "y": 54
+    },
+    {
+      "object_id": 200,
+      "frame": 3,
+      "x": 45,
+      "y": 54
+    },
+    {
+      "object_id": 218,
+      "frame": 30,
+      "x": 114,
+      "y": 54
+    },
+    {
+      "object_id": 218,
+      "frame": 18,
+      "x": 27,
+      "y": 55
+    },
+    {
+      "object_id": 218,
+      "frame": 17,
+      "x": 28,
+      "y": 55
+    },
+    {
+      "object_id": 218,
+      "frame": 36,
+      "x": 95,
+      "y": 55
+    },
+    {
+      "object_id": 200,
+      "frame": 3,
+      "x": 42,
+      "y": 56
+    },
+    {
+      "object_id": 217,
+      "frame": 14,
+      "x": 39,
+      "y": 58
+    },
+    {
+      "object_id": 218,
+      "frame": 35,
+      "x": 112,
+      "y": 58
+    },
+    {
+      "object_id": 225,
+      "frame": 3,
+      "x": 59,
+      "y": 60
+    },
+    {
+      "object_id": 218,
+      "frame": 35,
+      "x": 92,
+      "y": 61
+    },
+    {
+      "object_id": 218,
+      "frame": 31,
+      "x": 104,
+      "y": 61
+    },
+    {
+      "object_id": 218,
+      "frame": 33,
+      "x": 106,
+      "y": 62
+    },
+    {
+      "object_id": 218,
+      "frame": 19,
+      "x": 42,
+      "y": 64
+    },
+    {
+      "object_id": 218,
+      "frame": 32,
+      "x": 71,
+      "y": 65
+    },
+    {
+      "object_id": 217,
+      "frame": 14,
+      "x": 66,
+      "y": 68
+    },
+    {
+      "object_id": 109,
+      "frame": 0,
+      "x": 97,
+      "y": 68
+    },
+    {
+      "object_id": 218,
+      "frame": 26,
+      "x": 39,
+      "y": 71
+    },
+    {
+      "object_id": 218,
+      "frame": 26,
+      "x": 41,
+      "y": 71
+    },
+    {
+      "object_id": 218,
+      "frame": 18,
+      "x": 42,
+      "y": 71
+    },
+    {
+      "object_id": 218,
+      "frame": 26,
+      "x": 38,
+      "y": 72
+    },
+    {
+      "object_id": 218,
+      "frame": 27,
+      "x": 40,
+      "y": 72
+    },
+    {
+      "object_id": 218,
+      "frame": 19,
+      "x": 42,
+      "y": 72
+    },
+    {
+      "object_id": 218,
+      "frame": 27,
+      "x": 60,
+      "y": 72
+    },
+    {
+      "object_id": 218,
+      "frame": 17,
+      "x": 39,
+      "y": 73
+    },
+    {
+      "object_id": 218,
+      "frame": 16,
+      "x": 41,
+      "y": 73
+    },
+    {
+      "object_id": 217,
+      "frame": 22,
+      "x": 115,
+      "y": 82
+    }
+  ]
+}

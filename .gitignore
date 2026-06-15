@@ -32,4 +32,9 @@ run/*/lang.json
 reference/png_sprites.7z
 reference/sprites_final/
 
+# Pre-baked minimap LOD paks: large and fully regenerable from the maps (assetc minimap +
+# minimap-pak), so never tracked - unlike the small tiles.pak/objects.pak. The run-side copy is
+# already covered by run/*/sprites/ above.
+assets/client/sprites/minimaps/
+
 # NOTE: assets/ tracking strategy (Git LFS vs untracked) not yet decided.
