@@ -20,6 +20,7 @@ run/server/data/
 # gets db/ migrations + its own maps copy. Each side carries only its own data.
 run/*/fonts/
 run/*/sprites/
+run/*/minimaps/
 run/*/maps/
 run/*/music/
 run/*/sounds/
@@ -32,9 +33,6 @@ run/*/lang.json
 reference/png_sprites.7z
 reference/sprites_final/
 
-# Pre-baked minimap LOD paks: large and fully regenerable from the maps (assetc minimap +
-# minimap-pak), so never tracked - unlike the small tiles.pak/objects.pak. The run-side copy is
-# already covered by run/*/sprites/ above.
-assets/client/sprites/minimaps/
-
-# NOTE: assets/ tracking strategy (Git LFS vs untracked) not yet decided.
+# NOTE: assets/ tracking strategy (Git LFS vs untracked) not yet decided. The pre-baked minimap LOD
+# paks under assets/client/sprites/minimaps/ ARE tracked (committed, per user decision); only the
+# run-side deploy copies are ignored (the run/*/ rules above).
