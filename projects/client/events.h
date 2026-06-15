@@ -51,6 +51,7 @@ enum class key_code : std::uint8_t
 	v,
 	w,
 	x,
+	z,     // camera zoom toggle (near <-> far)
 	plus,  // '+' / '=' / keypad + (minimap zoom in)
 	minus, // '-' / keypad - (minimap zoom out)
 	other,

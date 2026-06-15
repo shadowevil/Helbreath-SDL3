@@ -1,5 +1,7 @@
 #include "minimap.h"
 
+#include "panel.h"
+
 #include "shared/game/pak.h"
 #include "shared/util/log.h"
 
@@ -14,7 +16,6 @@ namespace hb::client
 namespace
 {
 
-constexpr int frame_border_thickness = 1;
 constexpr color frame_background{0, 0, 0, 255};
 constexpr color frame_border{220, 220, 200, 255};
 constexpr color player_marker{255, 80, 80, 255};
@@ -95,9 +96,13 @@ std::size_t minimap::level_for(minimap_zoom mode) const
 
 void minimap::draw(renderer& target, const rect& widget_rect, int player_tile_x, int player_tile_y)
 {
+	if (m_map == nullptr || m_levels.empty())
+	{
+		return; // no pak for this map (e.g. an interior): draw nothing at all, not an empty framed box
+	}
+
 	target.fill_rect(widget_rect, frame_background);
 
-	if (m_map != nullptr && !m_levels.empty())
 	{
 		const lod_level& level = m_levels[level_for(m_view_mode)];
 
@@ -130,16 +135,7 @@ void minimap::draw(renderer& target, const rect& widget_rect, int player_tile_x,
 		target.pop_clip();
 	}
 
-	target.fill_rect(rect{widget_rect.x, widget_rect.y, widget_rect.width, frame_border_thickness},
-	                 frame_border);
-	target.fill_rect(rect{widget_rect.x, widget_rect.y + widget_rect.height - frame_border_thickness,
-	                      widget_rect.width, frame_border_thickness},
-	                 frame_border);
-	target.fill_rect(rect{widget_rect.x, widget_rect.y, frame_border_thickness, widget_rect.height},
-	                 frame_border);
-	target.fill_rect(rect{widget_rect.x + widget_rect.width - frame_border_thickness, widget_rect.y,
-	                      frame_border_thickness, widget_rect.height},
-	                 frame_border);
+	draw_outline(target, widget_rect, frame_border);
 }
 
 void minimap::cycle_zoom(int steps)

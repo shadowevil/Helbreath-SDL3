@@ -4,6 +4,7 @@
 #include "renderer.h"
 
 #include <filesystem>
+#include <functional>
 #include <string_view>
 
 namespace hb::client
@@ -21,9 +22,11 @@ public:
 	// One-time setup after the renderer exists: bootstrap assets (loading screen,
 	// cursor, fonts) load here, synchronously, before the first frame.
 	// debug_start_screen (agent/test tooling) boots directly into a named screen;
-	// empty = the normal splash boot.
+	// empty = the normal splash boot. settings is the live, mutable graphics settings (screens may
+	// flip e.g. the camera zoom); persist_settings saves them (the application owns the config path).
 	[[nodiscard]] virtual bool initialize(renderer& target, const std::filesystem::path& asset_root,
-	                                      std::string_view debug_start_screen) = 0;
+	                                      std::string_view debug_start_screen, graphics_settings& settings,
+	                                      std::function<void()> persist_settings) = 0;
 
 	virtual void handle_event(const event& incoming) = 0;
 	virtual void update(double step_seconds) = 0;
@@ -32,6 +35,10 @@ public:
 	// Per-frame keyboard modifier state (polled by the application). Default no-op; the real game stores
 	// it for screens that need "held" modifiers (e.g. hold-shift-to-run).
 	virtual void set_input_modifiers(input_modifiers mods) { static_cast<void>(mods); }
+
+	// Called by the application when the display output size changes (fullscreen toggle, resolution
+	// change). The game re-bakes its vector (TrueType) fonts crisp at the new scale. Default no-op.
+	virtual void on_display_changed(float logical_scale) { static_cast<void>(logical_scale); }
 
 	// Polled by the application each frame; true ends the run loop cleanly.
 	[[nodiscard]] virtual bool wants_quit() const

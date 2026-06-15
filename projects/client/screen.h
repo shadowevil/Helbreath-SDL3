@@ -48,6 +48,10 @@ struct screen_context
 	// the shared character compositor: owned by the game so body/hair/underwear
 	// paks load once per process, not once per screen transition
 	entity_renderer& entities;
+	// the live, mutable graphics settings (a screen may flip e.g. the camera zoom) and a callback that
+	// persists them to client.json - the application owns the file path, so screens never touch file IO.
+	graphics_settings& graphics;
+	std::function<void()> persist_graphics_settings;
 	// the cursor position the game already tracks for its cursor draw; screens
 	// read it here instead of each mirroring mouse_move events
 	int mouse_x = 320;

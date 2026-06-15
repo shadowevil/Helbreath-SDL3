@@ -273,6 +273,16 @@ void append_u32(std::vector<std::uint8_t>& buffer, std::uint32_t value)
 	buffer.push_back(static_cast<std::uint8_t>((value >> 24) & 0xff));
 }
 
+// Writes a little-endian u32 into a pre-reserved slot at byte offset `at` (the same layout append_u32
+// emits, but patched into a fixed position rather than appended) - for backfilling the entry table.
+void write_u32_at(std::vector<std::uint8_t>& buffer, std::size_t at, std::uint32_t value)
+{
+	buffer[at] = static_cast<std::uint8_t>(value & 0xff);
+	buffer[at + 1] = static_cast<std::uint8_t>((value >> 8) & 0xff);
+	buffer[at + 2] = static_cast<std::uint8_t>((value >> 16) & 0xff);
+	buffer[at + 3] = static_cast<std::uint8_t>((value >> 24) & 0xff);
+}
+
 void append_signature(std::vector<std::uint8_t>& buffer, std::string_view signature, std::size_t padded_size)
 {
 	buffer.insert(buffer.end(), signature.begin(), signature.end());
@@ -326,16 +336,10 @@ void save(const pak_file& pak, const std::filesystem::path& path)
 
 	for (std::size_t i = 0; i < entries.size(); ++i)
 	{
-		std::uint8_t* slot = buffer.data() + entry_table_offset + i * entry_size;
+		const std::size_t slot = entry_table_offset + i * entry_size;
 		const auto [offset, size] = entries[i];
-		slot[0] = static_cast<std::uint8_t>(offset & 0xff);
-		slot[1] = static_cast<std::uint8_t>((offset >> 8) & 0xff);
-		slot[2] = static_cast<std::uint8_t>((offset >> 16) & 0xff);
-		slot[3] = static_cast<std::uint8_t>((offset >> 24) & 0xff);
-		slot[4] = static_cast<std::uint8_t>(size & 0xff);
-		slot[5] = static_cast<std::uint8_t>((size >> 8) & 0xff);
-		slot[6] = static_cast<std::uint8_t>((size >> 16) & 0xff);
-		slot[7] = static_cast<std::uint8_t>((size >> 24) & 0xff);
+		write_u32_at(buffer, slot, offset);
+		write_u32_at(buffer, slot + sizeof(std::uint32_t), size);
 	}
 
 	std::ofstream file(path, std::ios::binary | std::ios::trunc);

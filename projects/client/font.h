@@ -21,13 +21,22 @@ namespace hb::client
 class font
 {
 public:
-	font(renderer& target, const std::filesystem::path& ttf_path, float pixel_height);
+	// pixel_height is the LOGICAL glyph height (640x480 space); device_scale is the output-pixels-
+	// per-logical-pixel the view is magnified by. The atlas bakes at pixel_height * device_scale so
+	// glyphs draw 1:1 crisp under the display scaling (never bitmap-upscaled); layout/metrics stay
+	// in logical units. device_scale 1.0 = no magnify.
+	font(renderer& target, const std::filesystem::path& ttf_path, float pixel_height, float device_scale);
 
 	// Loads a sprite-font bank from a pak: frame i = character (first_char + i),
 	// advances from the original's table (frame width + 1 beyond it); characters
 	// without a frame (e.g. space) advance by default_advance.
 	font(renderer& target, const std::filesystem::path& pak_path, std::size_t sprite_index,
 	     int first_char, std::span<const std::uint8_t> advances, int default_advance);
+
+	// Re-bakes a TrueType font's atlas at a new device scale (crisp text after a resolution /
+	// fullscreen change), updating this font IN PLACE so existing references stay valid. No-op for
+	// sprite fonts (fixed-resolution pixel art that magnifies with the world).
+	void rebake(renderer& target, float device_scale);
 
 	// Draws with (x, y) as the TOP-LEFT of the text line.
 	void draw_text(renderer& target, std::string_view text, int x, int y, const color& text_color);
@@ -89,10 +98,22 @@ private:
 		return const_cast<glyph*>(std::as_const(*this).find_glyph(character));
 	}
 
+	// Bakes (or re-bakes) the TrueType atlas + metrics at pixel_height * device_scale. Glyph source
+	// rects are atlas pixels; offsets/advances/ascent/line height are stored in LOGICAL units
+	// (atlas value / device_scale) so layout is scale-independent.
+	void bake_truetype(renderer& target, float pixel_height, float device_scale);
+
 	std::unique_ptr<texture> m_atlas;
 	std::array<glyph, glyph_count> m_glyphs{};
 	float m_ascent = 0.0f;
 	int m_line_height = 0;
+	// atlas pixels per logical pixel: device_scale for TrueType fonts, 1.0 for sprite fonts (which
+	// are fixed-resolution pixel art and block-magnify with the world). draw_text divides source
+	// sizes by this so a glyph occupies its logical box while sampling the atlas 1:1.
+	float m_atlas_scale = 1.0f;
+	// TrueType source kept so the atlas can be re-baked at a new device scale; empty for sprite fonts
+	std::filesystem::path m_ttf_path;
+	float m_pixel_height = 0.0f;
 };
 
 } // namespace hb::client

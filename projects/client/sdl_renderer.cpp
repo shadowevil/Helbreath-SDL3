@@ -1,5 +1,7 @@
 #include "sdl_renderer.h"
 
+#include "graphics_settings.h"
+
 #include "shared/util/log.h"
 
 #include <SDL3/SDL.h>
@@ -7,6 +9,8 @@
 #include <stb/stb_image_write.h>
 #endif
 
+#include <algorithm>
+#include <cmath>
 #include <format>
 #include <stdexcept>
 #include <string>
@@ -52,18 +56,129 @@ constexpr int world_layer_margin = 2;
 
 } // namespace
 
-sdl_renderer::sdl_renderer(window& target)
+sdl_renderer::sdl_renderer(window& target, const graphics_settings& settings, int logical_width,
+                           int logical_height)
+	: m_logical_width(logical_width), m_logical_height(logical_height)
 {
 	m_renderer = SDL_CreateRenderer(target.get_native_handle(), nullptr);
 	if (m_renderer == nullptr)
 	{
 		throw std::runtime_error(std::format("SDL_CreateRenderer failed: {}", SDL_GetError()));
 	}
-	// present blocks on vblank - the main loop's only blocking point (docs/decisions.md)
-	if (!SDL_SetRenderVSync(m_renderer, 1))
+	// vsync, the logical-presentation mode, and the magnify filter all come from the settings
+	apply_settings(settings);
+}
+
+void sdl_renderer::apply_settings(const graphics_settings& settings)
+{
+	// present blocks on vblank when on - the main loop's only blocking point (docs/decisions.md)
+	if (!SDL_SetRenderVSync(m_renderer, settings.vsync ? 1 : SDL_RENDERER_VSYNC_DISABLED))
 	{
-		log::warning("vsync unavailable: {}", SDL_GetError());
+		log::warning("vsync set failed: {}", SDL_GetError());
 	}
+
+	// presentation mode: stretch fills (distorts); otherwise letterbox (or integer-only for the
+	// purist filter). The game keeps drawing in logical_width x logical_height coordinates.
+	SDL_RendererLogicalPresentation mode = SDL_LOGICAL_PRESENTATION_LETTERBOX;
+	if (settings.aspect == aspect_mode::stretch)
+	{
+		mode = SDL_LOGICAL_PRESENTATION_STRETCH;
+	}
+	else if (settings.filter == scaling_filter::integer_perfect)
+	{
+		mode = SDL_LOGICAL_PRESENTATION_INTEGER_SCALE;
+	}
+	m_presentation_mode = static_cast<int>(mode);
+	if (!SDL_SetRenderLogicalPresentation(m_renderer, m_logical_width, m_logical_height, mode))
+	{
+		log::warning("logical presentation failed: {}", SDL_GetError());
+	}
+
+	// the resulting on-window content rect gives the true scale (output px per logical px). Fonts bake
+	// at the LARGER of the two axis ratios so neither axis is under-sampled (blurred): for LETTERBOX /
+	// INTEGER_SCALE the ratios are equal; for STRETCH on a non-4:3 output the larger axis is then 1:1
+	// crisp and the smaller axis is downsampled (still crisp, not soft).
+	SDL_FRect content{};
+	if (SDL_GetRenderLogicalPresentationRect(m_renderer, &content) && content.w > 0.0f && content.h > 0.0f)
+	{
+		const float scale_x = content.w / static_cast<float>(m_logical_width);
+		const float scale_y = content.h / static_cast<float>(m_logical_height);
+		m_logical_scale = std::max(scale_x, scale_y);
+	}
+	else
+	{
+		m_logical_scale = 1.0f;
+	}
+
+	// magnify filter for the world target. PIXELART (SDL sharp-bilinear) for the sharp-fill default:
+	// it stays sharp at any scale AND honors the sub-pixel scroll offset, so motion is smooth. NEAREST
+	// for the integer-perfect setting - pure pixels; end_world_layer then snaps the scroll offset so
+	// the un-interpolated NEAREST sample cannot jitter.
+	const SDL_ScaleMode world_mode = settings.filter == scaling_filter::integer_perfect
+	                                     ? SDL_SCALEMODE_NEAREST
+	                                     : SDL_SCALEMODE_PIXELART;
+	m_world_scale_mode = static_cast<int>(world_mode);
+	update_world_scale_mode();
+
+	int output_w = 0, output_h = 0;
+	SDL_GetRenderOutputSize(m_renderer, &output_w, &output_h);
+	log::info("display: output {}x{}, logical {}x{}, scale {:.3f}, filter {}, backend {}", output_w,
+	          output_h, m_logical_width, m_logical_height, m_logical_scale,
+	          world_mode == SDL_SCALEMODE_PIXELART ? "pixelart" : "nearest", SDL_GetRendererName(m_renderer));
+}
+
+void sdl_renderer::update_world_scale_mode()
+{
+	if (m_world_target != nullptr)
+	{
+		SDL_SetTextureScaleMode(m_world_target, static_cast<SDL_ScaleMode>(m_world_scale_mode));
+	}
+}
+
+void sdl_renderer::get_output_size(int& width, int& height) const
+{
+	int w = 0, h = 0;
+	SDL_GetRenderOutputSize(m_renderer, &w, &h);
+	width = w;
+	height = h;
+}
+
+float sdl_renderer::logical_scale() const
+{
+	return m_logical_scale;
+}
+
+void sdl_renderer::window_to_logical(int window_x, int window_y, int& logical_x, int& logical_y) const
+{
+	float fx = static_cast<float>(window_x);
+	float fy = static_cast<float>(window_y);
+	if (!SDL_RenderCoordinatesFromWindow(m_renderer, static_cast<float>(window_x),
+	                                     static_cast<float>(window_y), &fx, &fy))
+	{
+		// effectively unreachable (valid renderer + stack out-params), but never mask a failure as a
+		// valid coordinate - log and fall back to the clamped raw window position below
+		log::warning("window_to_logical: coordinate transform failed: {}", SDL_GetError());
+	}
+	// clamp to the last valid pixel index (0..dim-1), not the dimension itself, so a far-edge click
+	// can never yield an out-of-range logical coordinate
+	logical_x = std::clamp(static_cast<int>(std::lround(fx)), 0, m_logical_width - 1);
+	logical_y = std::clamp(static_cast<int>(std::lround(fy)), 0, m_logical_height - 1);
+}
+
+void sdl_renderer::fill_output(const color& fill)
+{
+	// drop to physical pixels so the fill covers the whole window, including letterbox bars, then
+	// restore the presentation immediately (well before present / the next event poll).
+	SDL_SetRenderLogicalPresentation(m_renderer, m_logical_width, m_logical_height,
+	                                 SDL_LOGICAL_PRESENTATION_DISABLED);
+	int w = 0, h = 0;
+	SDL_GetRenderOutputSize(m_renderer, &w, &h);
+	SDL_SetRenderDrawBlendMode(m_renderer, SDL_BLENDMODE_BLEND);
+	SDL_SetRenderDrawColor(m_renderer, fill.r, fill.g, fill.b, fill.a);
+	const SDL_FRect dest{0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h)};
+	SDL_RenderFillRect(m_renderer, &dest);
+	SDL_SetRenderLogicalPresentation(m_renderer, m_logical_width, m_logical_height,
+	                                 static_cast<SDL_RendererLogicalPresentation>(m_presentation_mode));
 }
 
 sdl_renderer::~sdl_renderer()
@@ -88,6 +203,10 @@ void sdl_renderer::present()
 
 void sdl_renderer::begin_world_layer(int view_width, int view_height)
 {
+	// remember the requested view size so end_world_layer knows whether the world is zoomed out
+	// (view larger than the 640x480 logical UI space) and must composite at its own presentation size.
+	m_world_view_w = view_width;
+	m_world_view_h = view_height;
 	const int want_w = view_width + world_layer_margin;
 	const int want_h = view_height + world_layer_margin;
 	if (m_world_target == nullptr || m_world_target_w != want_w || m_world_target_h != want_h)
@@ -106,8 +225,9 @@ void sdl_renderer::begin_world_layer(int view_width, int view_height)
 		}
 		m_world_target_w = want_w;
 		m_world_target_h = want_h;
-		// LINEAR so the fractional composite offset is honored; opaque since the layer covers the window.
-		SDL_SetTextureScaleMode(m_world_target, SDL_SCALEMODE_LINEAR);
+		// the chosen magnify filter (NEAREST at integer scale, PIXELART for sharp fractional fill)
+		// also smoothly honors the sub-pixel composite offset; opaque since the layer covers the view.
+		SDL_SetTextureScaleMode(m_world_target, static_cast<SDL_ScaleMode>(m_world_scale_mode));
 		SDL_SetTextureBlendMode(m_world_target, SDL_BLENDMODE_NONE);
 	}
 	if (!SDL_SetRenderTarget(m_renderer, m_world_target))
@@ -126,13 +246,35 @@ void sdl_renderer::end_world_layer(float offset_x, float offset_y)
 	{
 		return; // target creation failed earlier; the world drew straight to the window
 	}
-	// Composite the whole target to the window shifted up-left by the sub-pixel remainder. The target
-	// was drawn on the floored integer grid (target pixel == window pixel at offset 0); a [0,1) shift
-	// with LINEAR is what scrolls the world smoothly between whole pixels. At a standstill the offset is
-	// 0, so this is an exact 1:1 blit and the frame stays pixel-perfect crisp.
+	// NEAREST (integer-perfect mode) cannot represent a sub-pixel shift - it would jitter as the
+	// fraction crosses texel boundaries - so snap to whole logical pixels. PIXELART honors the
+	// fractional offset, scrolling smoothly between pixels while staying sharp.
+	if (m_world_scale_mode == static_cast<int>(SDL_SCALEMODE_NEAREST))
+	{
+		offset_x = std::round(offset_x);
+		offset_y = std::round(offset_y);
+	}
+	// Composite the whole target to the window shifted up-left by the (sub-pixel) remainder. The
+	// target was drawn on the floored integer grid; under the logical-presentation magnify this single
+	// blit both scales to the window (via the target's scale mode) and applies the smooth-scroll shift.
 	const SDL_FRect dest{-offset_x, -offset_y,
 	                     static_cast<float>(m_world_target_w), static_cast<float>(m_world_target_h)};
+	if (m_world_view_w == m_logical_width && m_world_view_h == m_logical_height)
+	{
+		// NEAR zoom: the world view IS the 640x480 logical view, so the active presentation already
+		// magnifies it to the window correctly.
+		SDL_RenderTexture(m_renderer, m_world_target, nullptr, &dest);
+		return;
+	}
+	// FAR zoom: the world view is larger than the 640x480 logical view. Present it at its OWN size for
+	// this one blit so SDL computes the same letterbox/stretch fit (and applies the sub-pixel shift) to
+	// the window from the larger view - avoiding a lossy downscale through the 640x480 bottleneck - then
+	// restore the 640x480 logical presentation so the UI/HUD pass (and the next frame's mouse mapping)
+	// draw in their normal space.
+	const auto mode = static_cast<SDL_RendererLogicalPresentation>(m_presentation_mode);
+	SDL_SetRenderLogicalPresentation(m_renderer, m_world_view_w, m_world_view_h, mode);
 	SDL_RenderTexture(m_renderer, m_world_target, nullptr, &dest);
+	SDL_SetRenderLogicalPresentation(m_renderer, m_logical_width, m_logical_height, mode);
 }
 
 std::unique_ptr<texture> sdl_renderer::create_texture(const std::uint8_t* rgba_pixels, int width, int height)
@@ -180,6 +322,18 @@ void sdl_renderer::draw_tinted(const texture& source_texture, const rect& source
 	                            static_cast<float>(source.width), static_cast<float>(source.height)};
 	const SDL_FRect dest_rect{static_cast<float>(dest_x), static_cast<float>(dest_y),
 	                          static_cast<float>(source.width), static_cast<float>(source.height)};
+	SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
+}
+
+void sdl_renderer::draw_tinted_scaled(const texture& source_texture, const rect& source, float dest_x,
+                                      float dest_y, float dest_width, float dest_height, const color& tint)
+{
+	SDL_Texture* native = to_sdl(source_texture).get_native();
+	SDL_SetTextureColorMod(native, tint.r, tint.g, tint.b);
+	SDL_SetTextureAlphaMod(native, tint.a);
+	const SDL_FRect source_rect{static_cast<float>(source.x), static_cast<float>(source.y),
+	                            static_cast<float>(source.width), static_cast<float>(source.height)};
+	const SDL_FRect dest_rect{dest_x, dest_y, dest_width, dest_height};
 	SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
 }
 

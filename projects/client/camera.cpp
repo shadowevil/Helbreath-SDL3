@@ -47,6 +47,16 @@ camera::camera(int view_w, int view_h, int anchor_x, int anchor_y, int tile_pixe
 {
 }
 
+void camera::set_viewport(int view_w, int view_h, int anchor_x, int anchor_y)
+{
+	// Only the viewport size and anchor change; the transform (origin/subpixel/to_screen/to_world)
+	// derives purely from these plus the world-pixel center, so it stays 1:1 and untouched.
+	m_view_width = view_w;
+	m_view_height = view_h;
+	m_anchor_x = anchor_x;
+	m_anchor_y = anchor_y;
+}
+
 void camera::follow(const hb::shared::game::entity& target)
 {
 	m_target = &target;

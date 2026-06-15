@@ -80,6 +80,12 @@ public:
 	[[nodiscard]] double to_world_x(int screen_x) const;
 	[[nodiscard]] double to_world_y(int screen_y) const;
 
+	// Resize the viewport and re-seat the anchor (the camera-zoom toggle). The world target becomes
+	// view_w x view_h and the player foot anchor moves to (anchor_x, anchor_y). The transform stays
+	// strictly 1:1 (world px == target px), so tiles always render at their native size; only the
+	// world-view size - and thus the composite's magnify-to-window - differs between zoom levels.
+	void set_viewport(int view_w, int view_h, int anchor_x, int anchor_y);
+
 	[[nodiscard]] int view_width() const { return m_view_width; }
 	[[nodiscard]] int view_height() const { return m_view_height; }
 

@@ -40,6 +40,9 @@ constexpr color label_shadow{10, 10, 14, 255};
 
 constexpr int view_width = 640;
 constexpr int view_height = 480;
+// teleport fade transition: fade to black, switch maps at full black, fade back in (<= 0.5s total)
+constexpr double warp_fade_out_seconds = 0.25;
+constexpr double warp_fade_in_seconds = 0.25;
 // foot anchor at the view center (the player owns the middle of the screen, as in game);
 // the sprite's pivots place the body upward from this point
 constexpr int character_anchor_x = 320;
@@ -54,17 +57,19 @@ constexpr int minimap_size = 170; // matches the minimap pak's whole-map (full z
 constexpr int minimap_margin = 0;
 
 constexpr int tile_pixels = 32;
-// Radius, in tiles, of the ground drawn around the player. This is a RENDER margin: 14 tiles
-// reaches past every corner of the 640x480 view (the farthest is ~12.7 tiles away), so the whole
-// visible area is always covered and the drawn boundary stays off-screen - room for oversized
-// objects and smooth scrolling later. (User directive: circular radial step outward, 14 tiles.)
-constexpr int render_radius_tiles = 14;
+// BASE radius (at zoom L=1), in tiles, of the ground drawn around the player. This is a RENDER margin:
+// 14 tiles reaches past every corner of the 640x480 view (the farthest is ~12.7 tiles away), so the
+// whole visible area is always covered and the drawn boundary stays off-screen - room for oversized
+// objects and smooth scrolling. (User directive: circular radial step outward, 14 tiles.) The live
+// radii (m_render_radius_tiles / m_object_render_radius_tiles) are this BASE times the zoom level L,
+// so the larger far-zoom view's corners stay covered.
+constexpr int base_render_radius_tiles = 14;
 
 // Objects are culled to 1.5x the tile render radius, NOT the tile radius. A large object (a tall tree
 // or building) whose anchor tile is past the ground edge can still overhang far into view, so it must
 // be drawn while its anchor is well outside the tile radius - otherwise it blips in as the player
 // nears it. 1.5x gives a generous overhang margin past the drawn ground.
-constexpr int object_render_radius_tiles = render_radius_tiles * 3 / 2; // 1.5x = 21 tiles
+constexpr int base_object_render_radius_tiles = base_render_radius_tiles * 3 / 2; // 1.5x = 21 tiles
 
 // A map object anchors to its tile exactly as the original did. The original drew objects at
 // (ix-16, iy-16) where ix,iy is the tile reference = the tile CENTER (the same point the player foot
@@ -124,6 +129,7 @@ in_game_screen::in_game_screen(screen_context& context, std::string world_host,
 	  m_camera(view_width, view_height, character_anchor_x, character_anchor_y, tile_pixels)
 {
 	m_camera.follow(m_player); // the view tracks the local player by default
+	apply_camera_zoom(m_context.graphics.camera_zoom); // seat the persisted zoom (view size + radii)
 	m_networked = true;        // connected play: predicted steps are validated by the world server
 #ifdef DEF_CLAUDE_TESTING
 	m_auto_move_on_enter = m_context.auto_move_after_enter; // end-to-end move-protocol test hook
@@ -146,6 +152,7 @@ in_game_screen::in_game_screen(screen_context& context, local_test test)
 	  m_camera(view_width, view_height, character_anchor_x, character_anchor_y, tile_pixels)
 {
 	m_camera.follow(m_player); // the view tracks the spawned player by default
+	apply_camera_zoom(m_context.graphics.camera_zoom); // seat the persisted zoom (view size + radii)
 	// no servers: load the named map locally, stand at its center, go straight to entered so the
 	// renderer / minimap can be measured on any map (load_world_map builds the atlas + loads the
 	// minimap's pre-baked LOD pyramid pak)
@@ -203,6 +210,25 @@ in_game_screen::in_game_screen(screen_context& context, local_test test)
 }
 #endif
 
+void in_game_screen::apply_camera_zoom(float zoom)
+{
+	// The world view is the 640x480 view scaled by the linear zoom factor: it stays 4:3 (so it fills
+	// the window with no extra bars and the mouse maps by a uniform scale), tiles render at native 32px
+	// (seamless), and the ORIGINAL anchor scaled by the zoom keeps the player tile centered. Partial
+	// tiles at the edges are fine. The camera transform stays 1:1; end_world_layer composites the larger
+	// view to the window (an exact integer magnify at zoom 1.0/2.0, sharp-bilinear in between). The
+	// UI/HUD/minimap never zoom (they keep the fixed 640x480 logical space). Render radii scale with the
+	// zoom so the larger view's corners stay covered.
+	m_camera_zoom = zoom;
+	const int view_w = static_cast<int>(std::lround(view_width * zoom));
+	const int view_h = static_cast<int>(std::lround(view_height * zoom));
+	const int anchor_x = static_cast<int>(std::lround(character_anchor_x * zoom));
+	const int anchor_y = static_cast<int>(std::lround(character_anchor_y * zoom));
+	m_camera.set_viewport(view_w, view_h, anchor_x, anchor_y);
+	m_render_radius_tiles = static_cast<int>(std::ceil(base_render_radius_tiles * zoom));
+	m_object_render_radius_tiles = static_cast<int>(std::ceil(base_object_render_radius_tiles * zoom));
+}
+
 void in_game_screen::apply_spawn(const hb::shared::net::world_enter_response& spawn)
 {
 	m_player.look() = spawn.look;
@@ -214,6 +240,12 @@ void in_game_screen::apply_spawn(const hb::shared::net::world_enter_response& sp
 	m_phase = phase::entered;
 	hb::log::info("entered world '{}' as '{}' (object {}) at ({},{})", spawn.map_name, spawn.name,
 	              spawn.object_id, spawn.x, spawn.y);
+	// fresh entry: no streamed world state yet (the server streams the spawn AOI right after this). This
+	// screen enters once, so these are empty already - but it keeps the invariant that the streamed object/
+	// teleport/entity sets are owned by the spawn/warp reset, since load_map_objects no longer clears them.
+	m_map_objects.clear();
+	m_teleport_tiles.clear();
+	m_remote_entities.clear();
 	load_world_map();
 
 #ifdef DEF_CLAUDE_TESTING
@@ -231,26 +263,46 @@ void in_game_screen::apply_spawn(const hb::shared::net::world_enter_response& sp
 void in_game_screen::apply_warp(const hb::shared::net::world_warp& warp)
 {
 	// Snap the player to the destination (no slide) facing the warp direction, standing. The server is
-	// authoritative; this is the same place/reset apply_spawn does, minus identity/appearance (unchanged).
+	// authoritative. This runs at the fade-out midpoint, behind full black, so the swap is hidden. The
+	// OLD-map dynamic state (objects, teleport tiles, remote entities, movement) was ALREADY dropped in
+	// begin_warp, BEFORE the server streamed the new map's AOI - so the streams that arrive during the
+	// fade survive into here instead of being wiped. This step only re-homes the view and loads the new
+	// map's tiles / art / minimap; it must NOT clear the streamed sets.
 	m_player.set_tile(warp.x, warp.y);
 	m_player.set_direction(warp.direction);
 	m_player.start_action(game::entity_action::stand_peace);
 	m_map_name = warp.map_name;
 
-	// stop any predicted movement / planned path - we are somewhere entirely new now
+	load_world_map(); // loads m_map + tile atlas + minimap + objects.pak art for the new map
+	hb::log::info("warped to '{}' at ({},{})", m_map_name, warp.x, warp.y);
+}
+
+void in_game_screen::begin_warp(const hb::shared::net::world_warp& warp)
+{
+	// Teleport transition: fade to black, switch maps at full black (apply_warp), fade back in - so the
+	// map swap is hidden and the whole teleport reads as a clean ~0.5s fade. Input is locked for the
+	// duration (the movement blocks and issue_move_to gate on m_warp_fade). The server has already warped
+	// us authoritatively and is streaming the new map's AOI; this is purely the visual transition.
+	m_pending_warp = warp;
+	m_warp_fade = warp_fade::out;
+	m_warp_fade_seconds = 0.0;
+	m_player.start_action(game::entity_action::stand_peace); // idle on the tile while the screen fades out
+
+	// Drop ALL old-map state the instant the warp arrives - this MUST happen here, not at the midpoint
+	// swap. The server streams the new map's AOI (objects, teleport tiles, entities) immediately after the
+	// warp message, in the same tick, so those streams reach the client DURING the fade. If we cleared at
+	// apply_warp (the midpoint) we would wipe them, and the new map would render empty until the player
+	// walked out of and back into range. Clearing here means the new streams land in an empty set and
+	// survive the swap. Movement/path go too: input is locked while fading, but a held mouse or a pending
+	// goal would otherwise re-path the moment we land.
+	m_map_objects.clear();
+	m_teleport_tiles.clear();
+	m_remote_entities.clear();
 	m_path.clear();
 	m_path_index = 0;
 	m_has_move_goal = false;
 	m_mouse_held = false;
 	m_unconfirmed_moves = 0;
-
-	// drop everything tied to the OLD map; the new map's AOI streams (entity/object/teleport-tile
-	// appeared) repopulate these. m_map_objects is cleared inside load_world_map -> load_map_objects.
-	m_remote_entities.clear();
-	m_teleport_tiles.clear();
-
-	load_world_map(); // loads m_map + tile atlas + minimap + objects.pak art for the new map
-	hb::log::info("warped to '{}' at ({},{})", m_map_name, warp.x, warp.y);
 }
 
 void in_game_screen::load_world_map()
@@ -306,12 +358,12 @@ std::size_t in_game_screen::draw_map(renderer& target)
 	// shift moves sub-tile with the slide so the ground scrolls smoothly while staying seamless.
 	const int origin_x = m_camera.origin_x();
 	const int origin_y = m_camera.origin_y();
-	constexpr int radius_squared = render_radius_tiles * render_radius_tiles;
+	const int radius_squared = m_render_radius_tiles * m_render_radius_tiles;
 
 	std::size_t drawn = 0;
-	for (int tile_y = player_y - render_radius_tiles; tile_y <= player_y + render_radius_tiles; ++tile_y)
+	for (int tile_y = player_y - m_render_radius_tiles; tile_y <= player_y + m_render_radius_tiles; ++tile_y)
 	{
-		for (int tile_x = player_x - render_radius_tiles; tile_x <= player_x + render_radius_tiles; ++tile_x)
+		for (int tile_x = player_x - m_render_radius_tiles; tile_x <= player_x + m_render_radius_tiles; ++tile_x)
 		{
 			const int offset_x = tile_x - player_x;
 			const int offset_y = tile_y - player_y;
@@ -337,11 +389,12 @@ std::size_t in_game_screen::draw_map(renderer& target)
 
 void in_game_screen::load_map_objects()
 {
-	m_map_objects.clear();
-	// objects.pak holds the runtime object ART - loaded once so any streamed display_id can be drawn.
-	// Object PLACEMENTS are SERVER-OWNED: they arrive only as object_appeared streams (which fill
-	// m_map_objects), never loaded from client-side files. The .mapobj.json sidecars + object registry
-	// are server / asset-pipeline data, not client assets.
+	// objects.pak holds the runtime object ART - one global file, (re)loaded so any streamed display_id can
+	// be drawn. Object PLACEMENTS are SERVER-OWNED: they arrive only as object_appeared streams (which fill
+	// m_map_objects), never loaded from client-side files. The .mapobj.json sidecars + object registry are
+	// server / asset-pipeline data, not client assets. The placement set is reset by the spawn/warp reset
+	// (apply_spawn / begin_warp), NOT here: this runs at the fade-out midpoint, AFTER the server has already
+	// streamed the new map's objects, so clearing here would wipe them.
 	static_cast<void>(
 		m_objects.load_pak(m_context.target, m_context.asset_root / "sprites" / "objects.pak"));
 }
@@ -352,7 +405,7 @@ void in_game_screen::draw_world_sorted(renderer& target, double extra_seconds)
 	const int player_y = m_player.tile_y();
 	const int origin_x = m_camera.origin_x();
 	const int origin_y = m_camera.origin_y();
-	constexpr int radius_squared = object_render_radius_tiles * object_render_radius_tiles;
+	const int radius_squared = m_object_render_radius_tiles * m_object_render_radius_tiles;
 
 	// One renderable: an object OR an entity, keyed by its anchor TILE for depth. Greater tile_y
 	// (then greater tile_x) draws LAST = on top - the original's row-major (y then x) object order.
@@ -430,14 +483,32 @@ bool in_game_screen::tile_walkable(int tile_x, int tile_y) const
 
 game::tile_coord in_game_screen::tile_at_screen(int screen_x, int screen_y) const
 {
-	const double world_x = m_camera.to_world_x(screen_x);
-	const double world_y = m_camera.to_world_y(screen_y);
+	// the mouse arrives in 640x480 logical space; the world view is 640*zoom wide and stays 4:3, so
+	// scaling the click by the zoom maps it into the world-view space the camera expects. Both share the
+	// same 4:3 letterbox, so this is exact at every zoom (a no-op at zoom 1.0).
+	const double world_x = m_camera.to_world_x(static_cast<int>(std::lround(screen_x * m_camera_zoom)));
+	const double world_y = m_camera.to_world_y(static_cast<int>(std::lround(screen_y * m_camera_zoom)));
 	return game::tile_coord{static_cast<int>(std::floor(world_x / tile_pixels)),
 	                        static_cast<int>(std::floor(world_y / tile_pixels))};
 }
 
+void in_game_screen::face_cursor(int screen_x, int screen_y)
+{
+	// turn to face the tile under the cursor, but only when it differs from the player's own tile
+	const game::tile_coord at = tile_at_screen(screen_x, screen_y);
+	if (at.x != m_player.tile_x() || at.y != m_player.tile_y())
+	{
+		m_player.set_direction(static_cast<std::uint8_t>(
+			game::direction_to(m_player.tile_x(), m_player.tile_y(), at.x, at.y)));
+	}
+}
+
 void in_game_screen::issue_move_to(int tile_x, int tile_y)
 {
+	if (m_warp_fade != warp_fade::none)
+	{
+		return; // locked during a teleport fade (covers click-to-move, which calls this directly)
+	}
 	m_move_goal = game::tile_coord{tile_x, tile_y};
 	m_has_move_goal = true;
 	const map_passability map(m_map);
@@ -509,6 +580,18 @@ void in_game_screen::advance_along_path()
 	{
 		send_move_request(from_x, from_y, next.x, next.y, dir, running);
 	}
+
+	// stepping onto a teleport tile: this is the last step we may take. The server locks us the instant
+	// this step lands and would reject anything further, so truncate the queued path here. The player
+	// slides fully onto the tile and comes to rest; the warp (and fade) resolve a slide-length later, with
+	// no rejected step or snap-back jitter in between. (Teleport decisions stay server-side; this only
+	// keeps the predicted path from running past a tile we already know teleports.)
+	if (m_teleport_tiles.contains(pack_tile(next.x, next.y)))
+	{
+		m_path.clear();
+		m_path_index = 0;
+		m_has_move_goal = false;
+	}
 }
 
 void in_game_screen::send_move_request(int from_x, int from_y, int to_x, int to_y,
@@ -570,14 +653,18 @@ void in_game_screen::draw_tile_grid(renderer& target)
 	const int origin_x = m_camera.origin_x();
 	const int origin_y = m_camera.origin_y();
 
-	// a 1px line on every tile boundary (boundaries sit at origin + k*tiles, normalized into view)
-	for (int x = ((origin_x % tile_pixels) + tile_pixels) % tile_pixels; x < view_width; x += tile_pixels)
+	// a 1px line on every tile boundary (boundaries sit at origin + k*tiles, normalized into view).
+	// Span the full world-view size (which grows with the camera zoom), not the fixed 640x480 base, so
+	// the lattice covers the whole zoomed-out view.
+	const int view_w = m_camera.view_width();
+	const int view_h = m_camera.view_height();
+	for (int x = ((origin_x % tile_pixels) + tile_pixels) % tile_pixels; x < view_w; x += tile_pixels)
 	{
-		target.fill_rect(rect{x, 0, 1, view_height}, grid_color);
+		target.fill_rect(rect{x, 0, 1, view_h}, grid_color);
 	}
-	for (int y = ((origin_y % tile_pixels) + tile_pixels) % tile_pixels; y < view_height; y += tile_pixels)
+	for (int y = ((origin_y % tile_pixels) + tile_pixels) % tile_pixels; y < view_h; y += tile_pixels)
 	{
-		target.fill_rect(rect{0, y, view_width, 1}, grid_color);
+		target.fill_rect(rect{0, y, view_w, 1}, grid_color);
 	}
 
 	// outline the player's own tile so character-on-tile alignment is unambiguous
@@ -595,7 +682,7 @@ void in_game_screen::draw_tile_tints(renderer& target)
 	const int player_y = m_player.tile_y();
 	const int origin_x = m_camera.origin_x();
 	const int origin_y = m_camera.origin_y();
-	constexpr int radius_squared = render_radius_tiles * render_radius_tiles;
+	const int radius_squared = m_render_radius_tiles * m_render_radius_tiles;
 
 	// gameobject tiles this frame (a tile is "object" if any streamed object stands on it)
 	std::unordered_set<std::uint32_t> object_tiles;
@@ -608,9 +695,9 @@ void in_game_screen::draw_tile_tints(renderer& target)
 	// one fill per tile over the same radial bounds + circular clip the ground uses; precedence per tile:
 	// teleport (blue) > gameobject (green) > non-walkable (red). Out-of-bounds tiles are skipped (else the
 	// non-walkable rule would paint the black void past the map edge).
-	for (int tile_y = player_y - render_radius_tiles; tile_y <= player_y + render_radius_tiles; ++tile_y)
+	for (int tile_y = player_y - m_render_radius_tiles; tile_y <= player_y + m_render_radius_tiles; ++tile_y)
 	{
-		for (int tile_x = player_x - render_radius_tiles; tile_x <= player_x + render_radius_tiles; ++tile_x)
+		for (int tile_x = player_x - m_render_radius_tiles; tile_x <= player_x + m_render_radius_tiles; ++tile_x)
 		{
 			const int offset_x = tile_x - player_x;
 			const int offset_y = tile_y - player_y;
@@ -677,14 +764,56 @@ std::size_t in_game_screen::draw_map_overview(renderer& target)
 	return drawn;
 }
 
+namespace
+{
+
+// refresh the displayed fps stats once per second so the readout is stable instead of jittering
+constexpr double perf_refresh_seconds = 1.0;
+// rolling window of recent frame times for the average + 1% low (bounds memory; ~14s at 144 fps)
+constexpr std::size_t perf_sample_cap = 2048;
+
+// average fps over the window = frame count / total elapsed time
+double average_fps(const std::deque<double>& frame_times)
+{
+	double total = 0.0;
+	for (const double seconds : frame_times)
+	{
+		total += seconds;
+	}
+	return total > 0.0 ? static_cast<double>(frame_times.size()) / total : 0.0;
+}
+
+// 1% low fps = the framerate during the slowest 1% of frames (the mean of those frame times, as
+// fps); surfaces hitches the average hides. Sorts a copy - cheap at the once-per-second cadence.
+double one_percent_low_fps(std::deque<double> frame_times)
+{
+	if (frame_times.empty())
+	{
+		return 0.0;
+	}
+	std::sort(frame_times.begin(), frame_times.end()); // ascending frame time, slowest last
+	const std::size_t worst = std::max<std::size_t>(1, frame_times.size() / 100);
+	double total = 0.0;
+	for (std::size_t i = frame_times.size() - worst; i < frame_times.size(); ++i)
+	{
+		total += frame_times[i];
+	}
+	return total > 0.0 ? static_cast<double>(worst) / total : 0.0;
+}
+
+} // namespace
+
 void in_game_screen::draw_perf_overlay(renderer& target)
 {
 	font& body = m_context.font_regular;
-	const double fps = m_smoothed_frame_seconds > 0.0 ? 1.0 / m_smoothed_frame_seconds : 0.0;
 	const double draw_ms = m_smoothed_render_seconds * 1000.0;
 	constexpr color text_color{120, 255, 140, 255};
 	constexpr color shadow_color{6, 12, 6, 255};
-	body.draw_text_shadowed(target, std::format("fps {:.0f}", fps), 8, 8, text_color, shadow_color);
+	// fps refreshes once per second; avg + 1% low are computed over the rolling frame-time window
+	body.draw_text_shadowed(target,
+	                        std::format("fps {:.0f}  avg {:.0f}  1% {:.0f}", m_display_fps,
+	                                    m_display_avg_fps, m_display_low_fps),
+	                        8, 8, text_color, shadow_color);
 	body.draw_text_shadowed(target, std::format("draw {:.2f} ms", draw_ms), 8, 24, text_color, shadow_color);
 	body.draw_text_shadowed(target, std::format("tiles {}", m_last_tiles_drawn), 8, 40, text_color,
 	                        shadow_color);
@@ -715,6 +844,22 @@ void in_game_screen::handle_event(const event& incoming)
 	{
 		m_run_toggle = !m_run_toggle;
 		hb::log::info("run toggle {}", m_run_toggle ? "on" : "off");
+		return;
+	}
+	// 'z' steps the camera zoom OUT by one quarter step (a persisted graphics setting), wrapping back to
+	// the close-up view past the maximum. Re-seats the camera viewport + render radii; the next
+	// begin_world_layer recreates the world target at the new size.
+	if (incoming.type == event_type::key_down && incoming.key == key_code::z)
+	{
+		float next = m_camera_zoom + camera_zoom_step;
+		if (next > max_camera_zoom + camera_zoom_step / 2.0f)
+		{
+			next = min_camera_zoom; // past 4x-area: wrap around to the close-up view
+		}
+		apply_camera_zoom(next);
+		m_context.graphics.camera_zoom = next;
+		m_context.persist_graphics_settings();
+		hb::log::info("camera zoom {:.2f}x", next);
 		return;
 	}
 #ifdef DEF_CLAUDE_TESTING
@@ -759,20 +904,21 @@ void in_game_screen::handle_event(const event& incoming)
 		}
 	}
 #endif
-	// zoom only when the cursor is over the minimap, so the wheel does not zoom it from anywhere
-	if (incoming.type == event_type::mouse_wheel && incoming.wheel != 0 &&
+	// zoom only when the cursor is over a VISIBLE minimap, so the wheel does not zoom from anywhere - and an
+	// interior map with no minimap never captures the wheel (the area stays a normal part of the view).
+	if (incoming.type == event_type::mouse_wheel && incoming.wheel != 0 && !m_minimap.is_empty() &&
 	    minimap_widget_rect().contains(incoming.x, incoming.y))
 	{
 		m_minimap.cycle_zoom(incoming.wheel > 0 ? 1 : -1); // wheel up = zoom in (toward zoomed-in)
 		return;
 	}
-	// the + / - keys zoom the minimap too (no cursor position needed)
-	if (incoming.type == event_type::key_down && incoming.key == key_code::plus)
+	// the + / - keys zoom the minimap too (no cursor position needed); ignored when this map has no minimap
+	if (incoming.type == event_type::key_down && incoming.key == key_code::plus && !m_minimap.is_empty())
 	{
 		m_minimap.cycle_zoom(1);
 		return;
 	}
-	if (incoming.type == event_type::key_down && incoming.key == key_code::minus)
+	if (incoming.type == event_type::key_down && incoming.key == key_code::minus && !m_minimap.is_empty())
 	{
 		m_minimap.cycle_zoom(-1);
 		return;
@@ -784,9 +930,10 @@ void in_game_screen::handle_event(const event& incoming)
 	}
 
 	// left click sets a walk destination and paths to it; holding re-paths toward the cursor (handled
-	// in update). Clicks over the minimap are zoom-only, never a move command.
+	// in update). Clicks over a VISIBLE minimap are zoom-only, never a move command; on a map with no
+	// minimap that whole corner is just part of the world and clicking it walks there as normal.
 	if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left &&
-	    !minimap_widget_rect().contains(incoming.x, incoming.y))
+	    (m_minimap.is_empty() || !minimap_widget_rect().contains(incoming.x, incoming.y)))
 	{
 		m_mouse_held = true;
 		m_repath_timer_seconds = 0.0;
@@ -806,12 +953,7 @@ void in_game_screen::handle_event(const event& incoming)
 		m_facing_timer_seconds = 0.0;
 		if (!m_player.is_moving())
 		{
-			const game::tile_coord at = tile_at_screen(incoming.x, incoming.y);
-			if (at.x != m_player.tile_x() || at.y != m_player.tile_y())
-			{
-				m_player.set_direction(static_cast<std::uint8_t>(
-					game::direction_to(m_player.tile_x(), m_player.tile_y(), at.x, at.y)));
-			}
+			face_cursor(incoming.x, incoming.y);
 		}
 	}
 	if (incoming.type == event_type::mouse_button_up && incoming.button == mouse_button::right)
@@ -835,10 +977,32 @@ void in_game_screen::update(double step_seconds)
 		return;
 	}
 
+	// teleport fade: drive the transition. At the fade-out midpoint (full black) the map is switched
+	// (apply_warp); the fade-in then reveals the new map. Movement is locked while fading (the movement
+	// blocks below and issue_move_to gate on m_warp_fade), so the player stays put for the whole teleport.
+	if (m_warp_fade == warp_fade::out)
+	{
+		m_warp_fade_seconds += step_seconds;
+		if (m_warp_fade_seconds >= warp_fade_out_seconds)
+		{
+			apply_warp(m_pending_warp); // swap maps hidden behind full black
+			m_warp_fade = warp_fade::in;
+			m_warp_fade_seconds = 0.0;
+		}
+	}
+	else if (m_warp_fade == warp_fade::in)
+	{
+		m_warp_fade_seconds += step_seconds;
+		if (m_warp_fade_seconds >= warp_fade_in_seconds)
+		{
+			m_warp_fade = warp_fade::none;
+		}
+	}
+
 #ifdef DEF_CLAUDE_TESTING
 	// scripted autowalk: when the current step's slide has completed (or the player is at rest), kick
 	// off the next one-tile step. Verifies the move-state machine + (from Phase 2) the smooth slide.
-	if (m_autowalk && m_phase == phase::entered)
+	if (m_autowalk && m_phase == phase::entered && m_warp_fade == warp_fade::none)
 	{
 		const bool step_done = !m_player.is_moving() || m_player.move_progress() >= 1.0;
 		if (step_done)
@@ -864,7 +1028,8 @@ void in_game_screen::update(double step_seconds)
 
 	// click-to-move: walk the planned path one tile per step, and while the button is held re-path
 	// toward the cursor each interval; right-hold keeps the facing aimed at the cursor (throttled).
-	if (m_phase == phase::entered)
+	// Skipped entirely while a teleport fade is playing - the player is locked in place.
+	if (m_phase == phase::entered && m_warp_fade == warp_fade::none)
 	{
 		advance_along_path();
 
@@ -894,12 +1059,7 @@ void in_game_screen::update(double step_seconds)
 			if (m_facing_timer_seconds >= facing_throttle_seconds)
 			{
 				m_facing_timer_seconds = 0.0;
-				const game::tile_coord at = tile_at_screen(m_context.mouse_x, m_context.mouse_y);
-				if (at.x != m_player.tile_x() || at.y != m_player.tile_y())
-				{
-					m_player.set_direction(static_cast<std::uint8_t>(
-						game::direction_to(m_player.tile_x(), m_player.tile_y(), at.x, at.y)));
-				}
+				face_cursor(m_context.mouse_x, m_context.mouse_y);
 			}
 		}
 	}
@@ -1002,10 +1162,11 @@ void in_game_screen::update(double step_seconds)
 			}
 			else if (id == hb::shared::net::message_id::world_warp)
 			{
-				// the server teleported us to another map: load it and reset all world state
+				// the server teleported us to another map: play the fade transition (the map switch
+				// happens at full black, mid-fade), rather than snapping instantly
 				if (const auto warp = hb::shared::net::world_warp::deserialize(incoming))
 				{
-					apply_warp(*warp);
+					begin_warp(*warp);
 				}
 			}
 			else if (id == hb::shared::net::message_id::teleport_tile_appeared)
@@ -1111,19 +1272,32 @@ void in_game_screen::render(renderer& target)
 		// frame rate = wall time between render() calls (vsync-capped); draw cost = time spent in
 		// this render() (the real, uncapped cost of drawing the frame)
 		const auto frame_end = std::chrono::steady_clock::now();
-		constexpr double smoothing = 0.1; // exponential moving average
+		constexpr double smoothing = 0.1; // exponential moving average for the draw-cost readout
 		const double render_seconds = std::chrono::duration<double>(frame_end - render_start).count();
 		m_smoothed_render_seconds =
 			m_smoothed_render_seconds == 0.0
 				? render_seconds
 				: m_smoothed_render_seconds + smoothing * (render_seconds - m_smoothed_render_seconds);
-		// frame_seconds (computed at the top of render) is the frame-to-frame time; 0 on the first frame
+		// frame_seconds (computed at the top of render) is the frame-to-frame wall time; 0 on the first
+		// frame. Feed the rolling window and refresh the displayed average / 1% low / current fps once
+		// per second, so the readout stays stable instead of jittering every frame.
 		if (frame_seconds > 0.0)
 		{
-			m_smoothed_frame_seconds =
-				m_smoothed_frame_seconds == 0.0
-					? frame_seconds
-					: m_smoothed_frame_seconds + smoothing * (frame_seconds - m_smoothed_frame_seconds);
+			m_frame_samples.push_back(frame_seconds);
+			while (m_frame_samples.size() > perf_sample_cap)
+			{
+				m_frame_samples.pop_front();
+			}
+			m_fps_window_seconds += frame_seconds;
+			++m_fps_window_frames;
+			if (m_fps_window_seconds >= perf_refresh_seconds)
+			{
+				m_display_fps = static_cast<double>(m_fps_window_frames) / m_fps_window_seconds;
+				m_display_avg_fps = average_fps(m_frame_samples);
+				m_display_low_fps = one_percent_low_fps(m_frame_samples);
+				m_fps_window_seconds = 0.0;
+				m_fps_window_frames = 0;
+			}
 		}
 		m_last_tiles_drawn = tiles_drawn;
 		draw_perf_overlay(target);
@@ -1138,21 +1312,48 @@ void in_game_screen::render(renderer& target)
 #ifdef DEF_CLAUDE_TESTING
 		// debug hotkey list, stacked just above the exit hint so the available toggles are visible
 		// (hardcoded ASCII like the perf overlay - a dev aid, gated out of release builds)
-		constexpr std::string_view hotkey_lines[] = {"ctrl+r  run", "g  tile grid", "p  path",
-		                                              "v  map overview", "c  free cam", "h  tile tints",
-		                                              "+/-  minimap zoom"};
-		constexpr int hotkey_count = 7;
+		constexpr std::string_view hotkey_lines[] = {"ctrl+r  run", "z  camera zoom", "g  tile grid",
+		                                              "p  path", "v  map overview", "c  free cam",
+		                                              "h  tile tints", "+/-  minimap zoom"};
+		constexpr int hotkey_count = 8;
 		const int hotkey_step = body.get_line_height();
 		for (int i = 0; i < hotkey_count; ++i)
 		{
 			body.draw_text_shadowed(target, hotkey_lines[i], 12, hint_y - (hotkey_count - i) * hotkey_step,
 			                        label_color, label_shadow);
 		}
+		// dynamic readout above the hotkey list: window resolution + the world view / tile span / zoom,
+		// which all change as the 'z' camera zoom steps
+		int out_w = 0;
+		int out_h = 0;
+		target.get_output_size(out_w, out_h);
+		const int zoom_view_w = m_camera.view_width();
+		const int zoom_view_h = m_camera.view_height();
+		const int zoom_tiles_w = (zoom_view_w + tile_pixels - 1) / tile_pixels;
+		const int zoom_tiles_h = (zoom_view_h + tile_pixels - 1) / tile_pixels;
+		body.draw_text_shadowed(target, std::format("res {}x{}  zoom {:.2f}x", out_w, out_h, m_camera_zoom),
+		                        12, hint_y - (hotkey_count + 2) * hotkey_step, label_color, label_shadow);
+		body.draw_text_shadowed(target,
+		                        std::format("view {}x{}  ({}x{} tiles)", zoom_view_w, zoom_view_h,
+		                                    zoom_tiles_w, zoom_tiles_h),
+		                        12, hint_y - (hotkey_count + 1) * hotkey_step, label_color, label_shadow);
 #endif
 		body.draw_text_shadowed(target, lang::get("world.exit_hint"), 12, hint_y, label_color,
 		                        label_shadow);
 
 		m_minimap.draw(target, minimap_widget_rect(), m_player.tile_x(), m_player.tile_y());
+
+		// teleport fade: a black overlay over EVERYTHING (world, UI, minimap), drawn last. Alpha ramps
+		// 0->1 fading out and 1->0 fading in, so the map switch at full black is hidden.
+		if (m_warp_fade != warp_fade::none)
+		{
+			const double progress = (m_warp_fade == warp_fade::out)
+			                            ? m_warp_fade_seconds / warp_fade_out_seconds
+			                            : 1.0 - m_warp_fade_seconds / warp_fade_in_seconds;
+			const auto alpha = static_cast<std::uint8_t>(std::clamp(progress, 0.0, 1.0) * 255.0);
+			// the whole window, including any letterbox bars - not just the 640x480 logical view
+			target.fill_output(color{0, 0, 0, alpha});
+		}
 		return;
 	}
 

@@ -1,7 +1,7 @@
 # helbreath remake — decisions & design directions
 
 Living ledger of every decision made for the ground-up remake. Updated as decisions land.
-Last updated: 2026-06-14.
+Last updated: 2026-06-15.
 
 ## mission
 
@@ -187,8 +187,10 @@ runtime extras may live there when genuinely required; all logic belongs in the 
   `SCREENX 80` / `SCREENY 60` (GlobalDef.h) — offsets baked into scattered coordinate literals.
   **New client: true 640×480 window**, origin (0,0); all ported coordinates normalized
   (offsets stripped). Analysis must catalog view-space vs map-space vs dialog-space coords.
-- Later: SDL3 `SDL_SetRenderLogicalPresentation` for upscale-to-any-window (equivalent of the
-  old SFML render-texture approach). Aspect-ratio policy deferred.
+- Upscale-to-any-window (the old SFML render-texture approach): DECIDED 2026-06-15 - a two-pass
+  composite (the 640x480 world magnified sharp-bilinear, letterboxed, with crisp native-resolution
+  TTF drawn on top) with all tunables in a graphics-settings object; aspect policy resolved to
+  letterbox. See *display scaling, upscaling, and the graphics settings object*.
 - **Main loop**: fixed-timestep accumulator; non-blocking network reads (currently pumped by the
   in-world screen, to be lifted into the loop); present is the only blocking point. Rendering
   must never starve simulation/networking.
@@ -585,7 +587,8 @@ objects, and other entities are later slices.
 
 **H3 debug diagnostics (DEF_CLAUDE_TESTING only).** Three debug aids on the in-world screen, all
 debug-build only: a tile-seam grid + player-tile outline (toggle `g`, default on); a top-left perf
-overlay showing vsync-capped frame rate, the real per-frame *draw* time measured inside `render()`
+overlay showing the frame rate (current / average / 1% low, refreshed once per second over a rolling
+frame-time window so the readout is stable), the real per-frame *draw* time measured inside `render()`
 (uncapped by vsync, so it reflects true cost), and the tile-draw count; and a whole-map overview
 (toggle `v`, default off) that scales the entire map to fit via a new debug-only renderer
 `set_render_scale` (SDL_SetRenderScale) and draws every tile - the worst case. Perf finding on
@@ -620,12 +623,15 @@ whole machinery was deleted and replaced with a thin pak viewer.
   (finest level, a widget-size window), mid, and full-out (the whole-map level). The **player marker
   stays centered and the view slides under it**, sliding to the player's real spot only at map edges
   (where the window clamps) and re-centering fluidly when the player moves back in - one clamped window
-  expresses all of that. A map with **no pak (an interior) loads empty and draws nothing** (no crash).
+  expresses all of that. A map with **no pak (an interior) loads empty and the widget is hidden entirely**
+  - `draw` is a true no-op (not even the framed box), and the input hit-tests gate on `is_empty()` so that
+  corner is just part of the world: the wheel/+/- do not zoom and a click there walks the player as normal.
 - **Why 4 levels / 2096 finest / dimension cap:** the finest level doubles as the source for the future
   full-screen pan/zoom map (user-confirmed 4 px/tile is acceptable for middleland, the biggest map);
   the corner widget itself only uses the three coarser levels. The full set is large (~663 MB across 47
-  maps, dominated by the 2096 full-view levels) - **gitignored + regenerable** (`assets/client/sprites/minimaps/`),
-  shipped to `run/client` by the normal client deploy. Verified on `default` (full / mid / max-zoom
+  maps, dominated by the 2096 full-view levels) - **tracked/committed** (`assets/client/sprites/minimaps/`,
+  per the user decision; regenerable from the maps if ever needed), shipped to `run/client` by the normal
+  client deploy (those run-side copies ARE gitignored). Verified on `default` (full / mid / max-zoom
   captures) and the end-to-end client enter; only the 47 exterior maps have paks (interiors degrade to no
   minimap).
 
@@ -713,8 +719,9 @@ object registry is read anywhere in the running server. Verified counts: default
 **O4 (streaming):** new protocol `object_appeared` (0x0086: object_id, display_id, x, y) and
 `object_vanished` (0x0087) - objects never move so there is NO object_moved. `world_runtime` keeps a
 per-session `known_object_ids` set parallel to the entity `known_ids`; `stream_objects` reconciles it
-against the objects in the player's AOI (`object_aoi_radius_tiles` = 24, past the client's 21-tile
-object render), called on enter (`announce_enter`) and after each accepted step (`broadcast_move`).
+against the objects in the player's AOI (`object_aoi_radius_tiles` = 30, past the client's object
+render radius at the locked 1.25x zoom - see *camera zoom*), called on enter (`announce_enter`) and
+after each accepted step (`broadcast_move`).
 The interest CENTER is the player's own authoritative tile (anti-maphack, same as entities).
 **Client:** the networked path no longer loads objects locally (that is gated to the server-less
 `ingame-test` harness only); `m_map_objects` is filled by `object_appeared` and drained by
@@ -938,6 +945,165 @@ persist from the same point (the "snapshot the whole instance, save what's neces
 end-to-end against the live server: a character at (134,37) walked 8 east and logged out -> stored
 position became (142,37) -> re-entering spawned at (142,37). Note: this also resolves a brand-new
 character's (-1,-1) "use initial spawn" sentinel into the real resolved tile on its first logout.
+
+**Teleportation (BUILT 2026-06-15; arrive-lock + fade added 2026-06-15, user).** Teleport tiles warp a
+player across (or within) maps. Design:
+- **Server-authoritative, players only.** The teleport decision lives entirely in `handle_move`, which
+  only player sessions run - NPCs never call it, so no entity except a player can ever teleport (a
+  hard structural guarantee, not a runtime check). `teleport_at(map, x, y)` resolves the tile; a
+  per-teleport `teleport_allowed()` hook (always true today) is the single future gate for level/quest
+  requirements. `perform_warp` resolves the destination (`-1,-1` -> the dest map's initial point), drops
+  the player from the old map's observers, switches map + snaps, resets all interest sets, tells the
+  client to load the new map, re-streams the new area of interest, and persists.
+- **Arrive-lock (deferred warp).** The server places the player on the destination tile *instantly* on
+  move-accept, but the client *slides* over the step's render duration. Warping the instant the step is
+  accepted would teleport the player while it still looks half a tile back. So stepping onto a teleport
+  tile now only ARMS the teleport: the step itself confirms (the client slides fully onto the tile) and
+  the warp is deferred to `accept_time + action_duration_seconds(slide_action)` (0.544s walk / 0.304s
+  run - the exact client slide length). `resolve_pending_teleports` (run each tick before
+  `service_clients`, so the warp + new-map streams flush in the same tick) fires it once that time
+  passes. While armed the player is **locked**: `handle_move` rejects every move (snap-back) until the
+  teleport resolves or is refused. A refused teleport clears the lock and logs once per source tile.
+- **Client fade transition (<=500ms).** The client never warps on its own; it reacts to the server's
+  warp message. On arrival it plays a fade: `begin_warp` starts a fade to black (0.25s), the map swap
+  (`apply_warp`) runs at full black so the swap is hidden, then a fade back in (0.25s) - 500ms total, a
+  black overlay drawn over everything including the UI. Input/movement is locked for the whole fade
+  (the movement blocks and click-to-move gate on the fade state). The queued path is cleared both when
+  the fade begins AND the moment the client predicts a step onto a tile it knows is a teleport (the
+  client renders teleport tiles already), so the player comes to rest on the tile with no rejected
+  extra step or snap-back jitter before the fade.
+- **Stream-ordering: drop old-map state at ARRIVAL, not at the swap.** The server streams the new map's
+  AOI (objects, teleport tiles, entities) in the SAME tick as the warp message, right after it - so those
+  appeared-messages reach the client DURING the fade-out, before the deferred map swap. The client
+  therefore clears its streamed sets in `begin_warp` (when the warp arrives), NOT in `apply_warp` (the
+  midpoint swap): clearing at the swap wiped the streams that had already arrived, leaving the destination
+  bare until the player walked out of and back into range (the server, having reset its own known-id sets
+  on warp, never re-sent them). `load_map_objects` only (re)loads the object ART now and no longer clears
+  placements; the placement/teleport/entity reset is owned by the spawn/warp reset path.
+
+## display scaling, upscaling, and the graphics settings object (DECIDED 2026-06-15)
+
+How the true-640x480 logical view (see *rendering & engine direction*) reaches modern displays.
+Resolves the long-open "aspect-ratio policy deferred" item. SDL is 3.4.10 (vendored); every API
+below was verified present in `external/sdl3/include/SDL3` - no GPU-backend switch, no custom
+shaders. BUILT 2026-06-15 (verified by headless screenshots at the 2x default and a
+fractional/letterbox scale; the Windows direct3d11 backend runs the PIXELART path crisply, so the
+SDL issue #12836 OpenGL/Vulkan fallback does not bite here).
+
+**Two-pass composite (the architecture).** Game code keeps drawing in the fixed 640x480 logical
+space. Per frame: (1) the pixel-art WORLD draws into the existing offscreen target
+(`begin/end_world_layer`, already built) at 640x480; (2) that target is magnified ONCE to the
+window; (3) UI and TTF text draw AFTER, in a separate NATIVE-resolution pass, so glyphs are never
+bitmap-upscaled. The world-vs-UI split this needs already exists in the draw order (`in_game_screen`
+composites the world, then draws UI/text straight to the window). SDL keeps logical-presentation
+state PER render target: the world target stays 1:1 640x480 (presentation off), the magnify happens
+at the composite blit, and the magnify FILTER is the target texture's scale mode - logical
+presentation (on the window) only governs the fit. Do NOT stack the existing sub-pixel-scroll LINEAR
+composite under the magnify (that double-blurs).
+
+**World upscaling = sharp-bilinear (DEFAULT), integer-perfect offered.** Sharp-bilinear
+(integer-prescale with NEAREST, then one LINEAR pass to the exact window size) fills any resolution
+with uniform, crisp pixels and only sub-texel-seam softening - no shimmer (plain nearest at
+fractional scale) and no global blur (plain bilinear); deterministic across backends, shader-free.
+SDL 3.4's one-call `SDL_SCALEMODE_PIXELART` is the same idea but can silently fall back to plain
+LINEAR on some D3D11/GL/Vulkan backends (SDL issue #12836), so it is NOT the default - probe
+`get_backend_name()` before trusting it. Integer-perfect (`INTEGER_SCALE` + NEAREST, true 1:1
+pixels, letterbox bars) ships as a selectable option for purists. Rejected: plain nearest/bilinear
+at fractional scale; reconstruction filters (xBRZ/hqx/Super-xBR/ScaleFX - they reinvent pixels,
+against fidelity); CRT/scanline (out of scope - would need the GPU-backend shader path).
+
+**Aspect policy = LETTERBOX (default) or STRETCH (toggleable - user directive).** 640x480 is 4:3;
+letterbox preserves it (bars on 16:9/16:10, square pixels, UI where designed). A STRETCH option
+("widescreen") fills the whole window and distorts pixels - offered because some players prefer
+filling the screen over bars (accepted distortion, never the default). OVERSCAN was rejected (crops
+edge tiles - unacceptable for a player-centered MMO view). Full-screen UI fills (e.g. the teleport
+fade) cover the WHOLE window including any bars via a dedicated output-space fill (`fill_output`),
+not the 640x480 logical rect.
+
+**Window = a fixed-size window at the configured resolution (default 1280x960 = 2x native), NOT
+freely resizable (user directive); Alt+Enter toggles borderless fullscreen.** The resolution changes
+only through the settings, never by dragging the window. Mouse/event coordinates are mapped back into
+the 640x480 logical space (`SDL_RenderCoordinatesFromWindow`) so hit-testing keeps working; the
+font/text re-bake keys off the OUTPUT pixel size (`SDL_GetRenderOutputSize`), not the window size.
+
+**Text: TTF stays crisp and 1:1; bitmap/sprite fonts upscale with the world.** The TTF glyph atlas
+is RE-BAKED at the output pixel height (the `font` ctor already takes a free pixel size) and
+`draw_text` multiplies the logical cursor/baseline by the device scale and rounds AFTER the multiply;
+`measure_text`/`wrap_text`/centering stay in 640x480 logical units so layout and caret math are
+untouched. Same-pixel drop-shadow/emboss offsets are scaled deliberately so a 1px shadow stays ~1px.
+The fixed glyph atlas must grow with the bake size. The original sprite fonts (medieval/outlined) are
+fixed-resolution pixel art and ride the world's nearest-neighbor look - NOT held to vector crispness.
+
+**In-world text = crisp TTF in the native overlay, world-positioned (user choice).** Names, floating
+combat numbers, chat, etc. are drawn in the native UI pass at the display's resolution, positioned by
+running the entity's world tile through the camera->logical->native transform, so they are
+razor-crisp and follow the entity. Consequence: this layer is always ON TOP of the world (it cannot
+be occluded by world geometry); for the cases where occlusion IS wanted, a deferred depth/occlusion
+"hacky" pass is acknowledged now and handled at implementation. In-world text that should look
+authentically 1999 instead uses the bitmap/sprite font in the WORLD layer (block-magnifies with
+everything else).
+
+**The graphics settings object (user directive).** All graphically-tunable settings live in ONE
+client-side settings object (a `graphics_settings` plain-data struct), persisted in the client config
+JSON (the project's config convention) and the SINGLE SOURCE OF TRUTH the window and renderer read
+from and a future options/video menu writes to - like a professional game's graphics settings. It
+holds at least: window mode (borderless-fullscreen / windowed / exclusive), output resolution (or
+"use desktop"), vsync on/off, an fps cap (used when vsync is off), the upscaling filter
+(sharp-bilinear / integer-perfect), and the aspect policy (letterbox); extensible for future options
+(ui scale, brightness, effect toggles, ...). The 640x480 LOGICAL render size is a FIXED engine
+constant, never a graphics setting - the object governs how that logical view is PRESENTED to the
+physical display, never the logical size. The composition root (`application`) owns it, loads it at
+boot, applies it to window+renderer, and re-applies on change (resize or a menu edit).
+
+**Known implementation risks (catalogued for the build, from the investigation).** Per-target
+logical-presentation ordering each frame; the once-per-frame event poll must see the window in the
+logical (letterbox) state at conversion time or mouse mapping breaks; glyph-atlas resize on re-bake;
+full-screen UI fills re-expressed in native units; reconciling the DEF_CLAUDE_TESTING
+`set_render_scale` debug overview so two scale mechanisms never compound; future additive blends onto
+the world target (use premultiplied alpha); and a 4K performance measurement on target hardware.
+
+## camera zoom (BUILT 2026-06-15, user)
+
+A camera zoom-out that steps the world view out in quarter (linear) increments, built on the
+display-scaling pipeline above. User directives: quarter steps up to 4x the area, the player tile
+always centered, tiles stay seamless (whole 32px), partial tiles at the view edges are fine, client
+camera only for now (server streaming unchanged).
+
+- **A quarter-step linear zoom factor (a persisted `graphics_settings.camera_zoom`, float in [1.0, 2.0]).**
+  1.0 = today's close-up (a 640x480 world view, 20x15 tiles); 1.25 = exactly the 800x600 view (25x19);
+  2.0 = 4x the area (a 1280x960 view, 40x30 tiles). Five quarter steps: 1.0 / 1.25 / 1.5 / 1.75 / 2.0.
+  The `z` key steps the zoom OUT by one quarter, wrapping back to the close-up past 2.0 (a shipping
+  feature, persisted to client.json, clamped + quarter-snapped on load). The shipping DEFAULT is LOCKED
+  to 1.25x (the 800x600 view, `default_camera_zoom`) per user decision; the step mechanism stays
+  available for future refinement.
+- **The camera transform stays strictly 1:1; the view is 640x480 scaled by the zoom.**
+  `apply_camera_zoom(zoom)` grows the camera viewport to round(640*zoom) x round(480*zoom) and the
+  anchor to round(320*zoom) x round(248*zoom) (`camera::set_viewport`), and scales the render radii by
+  the zoom; origin/to_screen/to_world/subpixel are unchanged. The view stays 4:3 (so it fills the window
+  with no extra bars and the player tile is centered - the original anchor scaled), and tiles always
+  render at their native 32px into the world layer (seamless, full detail) - never downscaled. Partial
+  tiles at the view edges are fine (user directive).
+- **The world layer composites at its own size when zoomed.** At zoom 1.0 the view IS the 640x480
+  logical view, composited through the always-on LETTERBOX presentation as before. When zoomed the view
+  is larger than the 640x480 logical UI space, so `end_world_layer` momentarily resizes the logical
+  presentation to the world-view size for the one composite blit - SDL then computes the letterbox fit
+  and applies the sub-pixel scroll - then restores the 640x480 presentation before returning (so the
+  UI/HUD/cursor pass and the next frame's mouse mapping stay in their normal space). At the default
+  1280x960 window the composite is an exact integer magnify at 1.0x (2x) and 2.0x (1x) and sharp-bilinear
+  in between; the UI / HUD / minimap / cursor never zoom.
+- **Mouse -> world under zoom.** The mouse arrives in 640x480 logical space; `tile_at_screen` multiplies
+  it by the zoom for the WORLD hit path only. Because the world view stays 4:3 and shares the same
+  letterbox as the UI, this is exact at every zoom (UI hit-tests are not remapped).
+- **Server stream range tuned for the locked 1.25x view (2026-06-15).** The world server's object AOI
+  (`object_aoi_radius_tiles`) was raised 24 -> 30 to cover the client's object render radius at 1.25x
+  (ceil(14*1.5*1.25) = 27) plus a few tiles of margin; it also bounds teleport-tile streaming. The
+  entity AOI (`aoi_radius_tiles` = 20, Chebyshev) already covers the 25x19 view (~13-tile half-extent),
+  so it was left unchanged. Zooming past 1.25x (still possible via `z`) would show the client-loaded
+  ground but thinning streamed objects/entities at the far edges until the AOI is raised again (or made
+  zoom-aware) - a later server task.
+- Verified by screenshot across the quarter steps (1.0 / 1.25 / 1.5 / 2.0: progressively more world,
+  player centered, sharp, no seams, UI/HUD fixed size); adversarial review clean. Mouse click-to-move
+  while zoomed needs a live click to confirm (the headless harness injects logical coords).
 
 ## open questions
 

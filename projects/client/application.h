@@ -1,6 +1,7 @@
 #pragma once
 
 #include "game.h"
+#include "graphics_settings.h"
 #include "sdl_renderer.h"
 #include "window.h"
 
@@ -30,6 +31,11 @@ struct application_config
 	// working-directory assets/ first (run/client workflow), then walking upward
 	// (dev builds run from anywhere inside the repo).
 	std::filesystem::path asset_root;
+	// graphically-tunable settings (resolution, vsync, window mode, scaling). Loaded from
+	// client.json in the working directory; the single source of truth for window + renderer.
+	graphics_settings graphics;
+	// path to client.json, retained so in-game setting changes (e.g. the camera-zoom toggle) persist.
+	std::filesystem::path config_path;
 #ifdef DEF_CLAUDE_TESTING
 	std::int64_t frame_limit = run_until_closed;
 	// "--screenshot <path>": save the final rendered frame as PNG (agent/test tooling).
@@ -37,6 +43,10 @@ struct application_config
 	// "--start-screen <name>": boot directly into a screen (agent/test tooling;
 	// empty = normal splash boot).
 	std::string start_screen;
+	// "--resolution WxH": override the configured output resolution (agent/test tooling, e.g. to
+	// exercise a fractional magnify like 1920x1080); 0 = use the client.json value.
+	int forced_output_width = 0;
+	int forced_output_height = 0;
 #endif
 };
 

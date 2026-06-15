@@ -1,6 +1,7 @@
 #pragma once
 
 #include "camera.h"
+#include "graphics_settings.h"
 #include "minimap.h"
 #include "screen.h"
 #include "tile_atlas.h"
@@ -16,6 +17,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -78,6 +80,10 @@ private:
 	// old-map world state (remote entities, objects, teleport tiles, predicted movement), and load the
 	// new map. Mirrors the entry reset in apply_spawn; the player's object id is unchanged.
 	void apply_warp(const hb::shared::net::world_warp& warp);
+	// A warp arrived: start the teleport fade (fade to black, switch maps at full black via apply_warp,
+	// fade back in - all within ~0.5s, input locked throughout). Drives m_warp_fade; the actual map
+	// switch runs at the fade-out midpoint so the swap is hidden behind black.
+	void begin_warp(const hb::shared::net::world_warp& warp);
 	void load_world_map();
 	// Draws the ground tiles in a radial step outward from the player. The radius is the RENDER
 	// margin, not a visible edge: it reaches past the viewport so multi-tile objects and smooth
@@ -100,12 +106,22 @@ private:
 	[[nodiscard]] bool tile_walkable(int tile_x, int tile_y) const;
 	// Tile under a screen point, via the camera transform (for click-to-move and hover).
 	[[nodiscard]] hb::shared::game::tile_coord tile_at_screen(int screen_x, int screen_y) const;
+	// Turn the player to face the tile under a screen point (shared by the right-click and right-hold
+	// facing paths); a no-op when the cursor is over the player's own tile.
+	void face_cursor(int screen_x, int screen_y);
 	// Pathfind from the player's current tile to (tile_x, tile_y) and adopt the result; the player then
 	// walks it one tile per step. Clears the path when no step is possible.
 	void issue_move_to(int tile_x, int tile_y);
 	// When the current step's slide completes, start the next step of the planned path (re-pathing if
 	// the next tile became unwalkable). Idles when the path is exhausted.
 	void advance_along_path();
+
+	// Apply a linear camera zoom factor (quarter steps in [min,max]): re-seat the camera viewport to a
+	// 640*zoom x 480*zoom world view (4:3, the original anchor scaled by zoom so the player tile stays
+	// centered) and scale the render radii. The transform stays 1:1 so tiles render at native 32px (no
+	// seams); only the world-view size - and thus the composite's magnify-to-window - changes. Partial
+	// edge tiles are fine. Called from both ctors and the 'z' zoom-step key.
+	void apply_camera_zoom(float zoom);
 
 #ifdef DEF_CLAUDE_TESTING
 	// Debug verification aid: a tile-boundary lattice plus an outline of the tile the player
@@ -140,14 +156,34 @@ private:
 	// test hook (HB_AUTOMOVE env var): after a networked spawn, auto-path a short walk so the move
 	// protocol can be exercised end-to-end against the real server without a human at the mouse
 	bool m_auto_move_on_enter = false;
-	double m_smoothed_frame_seconds = 0.0;
-	double m_smoothed_render_seconds = 0.0;
+	double m_smoothed_render_seconds = 0.0; // exponential average of per-frame draw cost ("draw X ms")
 	std::size_t m_last_tiles_drawn = 0;
+	// frame-rate stats for the perf overlay: a rolling window of recent frame times yields the average
+	// and the 1% low; the displayed values refresh once per second so the readout stays stable.
+	std::deque<double> m_frame_samples;
+	double m_fps_window_seconds = 0.0; // real time accumulated since the last display refresh
+	int m_fps_window_frames = 0;       // frames since the last display refresh
+	double m_display_fps = 0.0;        // frames over the last refresh second
+	double m_display_avg_fps = 0.0;    // mean fps across the rolling window
+	double m_display_low_fps = 0.0;    // 1% low fps (mean framerate of the slowest 1% of frames)
 #endif
 
 	world_connection m_connection;
 	std::string m_character;
 	phase m_phase = phase::connecting;
+
+	// camera zoom (a persisted graphics setting): the linear zoom factor scales the world view + render
+	// radii. apply_camera_zoom (both ctors + the 'z' key) sets all three; radii start 0 until then.
+	float m_camera_zoom = min_camera_zoom;
+	int m_render_radius_tiles = 0;        // ground render radius in tiles (ceil(base * zoom))
+	int m_object_render_radius_tiles = 0; // object render radius in tiles (ceil(base * zoom))
+
+	// teleport fade transition. 'none' = not transitioning; 'out' = fading to black (the map switch runs
+	// at the fade-out midpoint); 'in' = fading back in on the new map. Movement is locked while != none.
+	enum class warp_fade : std::uint8_t { none, out, in };
+	warp_fade m_warp_fade = warp_fade::none;
+	double m_warp_fade_seconds = 0.0;
+	hb::shared::net::world_warp m_pending_warp{}; // the warp applied at the fade-out midpoint
 
 	hb::shared::game::player m_player;
 	std::string m_map_name;

@@ -66,6 +66,13 @@ private:
 		// source teleport tiles whose BLOCKED attempt has already been logged this visit (packed x<<16|y),
 		// so a denied teleport logs once, not on every step onto it. Cleared on each warp.
 		std::unordered_set<std::uint32_t> logged_blocked_teleports;
+		// pending teleport: set when this player STEPS onto a teleport tile. The warp/rejection is deferred
+		// until teleport_resolve_seconds (the step's accept time + its render-slide duration), so the player
+		// teleports only once it is fully on the tile; until then it is locked (handle_move rejects its
+		// moves). Players only - npcs never run handle_move, so they can never teleport.
+		bool teleport_pending = false;
+		map_teleport pending_teleport{};
+		double teleport_resolve_seconds = 0.0;
 	};
 
 	void accept_peers();
@@ -120,6 +127,9 @@ private:
 	// player from the old map's observers, switch map + snap, reset the interest sets, tell the client to
 	// load the new map, re-stream the new AOI, and persist. No-op (logged) if the destination is invalid.
 	void perform_warp(client_session& session, const map_teleport& teleport);
+	// Completes any teleport whose mover has now finished sliding fully onto the tile (now >= the session's
+	// teleport_resolve_seconds): allowed -> warp; rejected -> clear the lock and log once. Players only.
+	void resolve_pending_teleports(double now);
 
 	// --- persistence ---
 	// Writes a session's authoritative position (map + tile + facing) back to its character_position

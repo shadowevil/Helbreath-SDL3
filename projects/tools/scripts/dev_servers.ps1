@@ -4,7 +4,8 @@
 # survive restarts), monitors them, and auto-restarts the pair whenever either exits - so you never
 # have to relaunch them by hand. It runs COPIES of the freshly built binaries (copied into run/server)
 # rather than the build/bin originals, so a rebuild is never blocked by a running server. To deploy a
-# new build, just restart this supervisor.
+# new build, just restart this supervisor. Starting a fresh instance force-closes any prior supervisor
+# (tracked via supervisor.pid) and any leftover servers first, so it always becomes the sole owner.
 #
 # Crash handling: a one-off exit is logged (with the dead server's last log lines) and the pair is
 # restarted after a short backoff. A crash LOOP (3 exits within 30s) is treated as a real fault: the
@@ -23,6 +24,7 @@ $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
 $binDir = Join-Path $repoRoot ("build\bin\x64\{0}" -f $Configuration.ToLower())
 $serverDir = Join-Path $repoRoot 'run\server'
 $superLog = Join-Path $serverDir 'supervisor.log'
+$pidFile = Join-Path $serverDir 'supervisor.pid'
 
 function Log([string]$message) {
 	$line = '[{0}] {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $message
@@ -40,7 +42,27 @@ function TailLog([string]$name) {
 # Idempotent: deploy_assets only touches differences, so it is safe to run every start.
 & (Join-Path $PSScriptRoot 'deploy_assets.ps1') -Side server -Dest $serverDir | Out-Null
 
-# clean slate: stop any servers already running (including an orphaned set from a prior supervisor)
+# clean slate, in order:
+#   1. a RIVAL SUPERVISOR: another running instance of this script would just resurrect the servers
+#      we are about to kill (the two then crash-loop fighting over them). Each supervisor records its
+#      own pid in supervisor.pid; on startup we read any prior pid and, if it is still a live
+#      PowerShell host (a PID-reuse guard so we never kill an unrelated process that inherited the
+#      number), force-close it so this instance becomes the sole owner.
+#   2. the SERVERS: stop any worldserver/loginserver still running - an orphaned set left by a
+#      supervisor that already exited, or the ones the rival we just killed had spawned.
+if (Test-Path $pidFile) {
+	$priorPid = 0
+	$raw = (Get-Content $pidFile -Raw -ErrorAction SilentlyContinue)
+	if ($raw -and [int]::TryParse($raw.Trim(), [ref]$priorPid) -and $priorPid -ne $PID) {
+		$prior = Get-Process -Id $priorPid -ErrorAction SilentlyContinue
+		if ($prior -and $prior.ProcessName -in @('powershell', 'pwsh')) {
+			Log "stopping rival supervisor (pid $priorPid) so it cannot respawn the servers"
+			Stop-Process -Id $priorPid -Force -ErrorAction SilentlyContinue
+		}
+	}
+}
+Set-Content -Path $pidFile -Value $PID -Encoding ascii
+
 foreach ($name in 'worldserver', 'loginserver') {
 	Get-Process -Name $name -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 }

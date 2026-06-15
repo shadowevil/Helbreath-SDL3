@@ -18,6 +18,8 @@
 #include "shared/util/claude_testing.h"
 #include "shared/util/log.h"
 
+#include <utility>
+
 namespace hb::client
 {
 namespace
@@ -37,15 +39,19 @@ helbreath_game::helbreath_game()
 }
 
 bool helbreath_game::initialize(renderer& target, const std::filesystem::path& asset_root,
-                                std::string_view debug_start_screen)
+                                std::string_view debug_start_screen, graphics_settings& settings,
+                                std::function<void()> persist_settings)
 {
 	// Bootstrap preload: fonts, the loading/splash screens and their widgets load
 	// first, synchronously, so something is on screen from the very first frame.
 	try
 	{
+		// bake the TrueType fonts crisp at the current display scale (the world is magnified from
+		// 640x480, but text renders at the output resolution - see docs/decisions.md)
+		const float device_scale = target.logical_scale();
 		const std::filesystem::path fonts = asset_root / "fonts";
-		m_font_regular = std::make_unique<font>(target, fonts / "tahoma.ttf", body_text_height);
-		m_font_bold = std::make_unique<font>(target, fonts / "tahoma_bold.ttf", body_text_height);
+		m_font_regular = std::make_unique<font>(target, fonts / "tahoma.ttf", body_text_height, device_scale);
+		m_font_bold = std::make_unique<font>(target, fonts / "tahoma_bold.ttf", body_text_height, device_scale);
 	}
 	catch (const std::exception& error)
 	{
@@ -85,7 +91,8 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 	m_screen_context.emplace(screen_context{m_ui_screens, m_ui_widgets, *m_font_regular,
 	                                        *m_font_bold, *m_font_medieval, m_screen_manager,
 	                                        target, asset_root, m_session,
-	                                        [this]() { m_quit_requested = true; }, *m_entities});
+	                                        [this]() { m_quit_requested = true; }, *m_entities,
+	                                        settings, std::move(persist_settings)});
 	m_screen_manager.set_context(*m_screen_context);
 
 #ifdef DEF_CLAUDE_TESTING
@@ -212,6 +219,30 @@ void helbreath_game::set_input_modifiers(input_modifiers mods)
 	{
 		m_screen_context->shift_down = mods.shift;
 		m_screen_context->ctrl_down = mods.ctrl;
+	}
+}
+
+void helbreath_game::on_display_changed(float logical_scale)
+{
+	// re-bake the TrueType fonts in place so text stays crisp at the new scale (a fullscreen toggle
+	// or resolution change); the references in screen_context keep pointing at the same font objects.
+	// The medieval sprite font is fixed-resolution pixel art - rebake() is a no-op for it.
+	if (!m_screen_context.has_value())
+	{
+		return;
+	}
+	// a failed re-bake (e.g. atlas overflow at an extreme scale) is recoverable: bake_truetype is
+	// atomic so the old atlas survives, and we keep playing with the previous-scale fonts rather than
+	// crashing the session (this runs from the main loop, outside the entry-point try/catch).
+	try
+	{
+		m_font_regular->rebake(m_screen_context->target, logical_scale);
+		m_font_bold->rebake(m_screen_context->target, logical_scale);
+	}
+	catch (const std::exception& error)
+	{
+		log::warning("font re-bake at scale {} failed, keeping current fonts: {}", logical_scale,
+		             error.what());
 	}
 }
 

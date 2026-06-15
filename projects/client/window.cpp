@@ -1,5 +1,9 @@
 #include "window.h"
 
+#include "graphics_settings.h"
+
+#include "shared/util/log.h"
+
 #include <SDL3/SDL.h>
 
 #include <format>
@@ -59,6 +63,8 @@ key_code translate_key(SDL_Keycode native)
 		return key_code::w;
 	case SDLK_X:
 		return key_code::x;
+	case SDLK_Z:
+		return key_code::z;
 	case SDLK_PLUS:
 	case SDLK_EQUALS:
 	case SDLK_KP_PLUS:
@@ -86,14 +92,18 @@ mouse_button translate_button(std::uint8_t native)
 
 } // namespace
 
-window::window(const std::string& title, int width, int height)
+window::window(const std::string& title, const graphics_settings& settings)
+	: m_fullscreen(settings.mode == window_mode::borderless_fullscreen)
 {
 	if (!SDL_Init(SDL_INIT_VIDEO))
 	{
 		throw std::runtime_error(std::format("SDL_Init failed: {}", SDL_GetError()));
 	}
 
-	m_window = SDL_CreateWindow(title.c_str(), width, height, 0);
+	// Fixed-size window at the configured resolution. No SDL_WINDOW_RESIZABLE: the size changes
+	// only through the resolution setting (user directive). Borderless fullscreen fills the desktop.
+	const SDL_WindowFlags flags = m_fullscreen ? SDL_WINDOW_FULLSCREEN : 0;
+	m_window = SDL_CreateWindow(title.c_str(), settings.output_width, settings.output_height, flags);
 	if (m_window == nullptr)
 	{
 		SDL_Quit();
@@ -111,6 +121,16 @@ window::~window()
 {
 	SDL_DestroyWindow(m_window);
 	SDL_Quit();
+}
+
+void window::toggle_fullscreen()
+{
+	m_fullscreen = !m_fullscreen;
+	if (!SDL_SetWindowFullscreen(m_window, m_fullscreen))
+	{
+		log::warning("fullscreen toggle failed: {}", SDL_GetError());
+		m_fullscreen = !m_fullscreen;
+	}
 }
 
 input_modifiers window::current_modifiers() const
@@ -153,6 +173,12 @@ void window::poll_events(std::vector<event>& out_events)
 		}
 		case SDL_EVENT_KEY_DOWN:
 		{
+			// Alt+Enter toggles fullscreen and is consumed here (never reaches the game as Enter)
+			if (sdl_event.key.key == SDLK_RETURN && (sdl_event.key.mod & SDL_KMOD_ALT) != 0)
+			{
+				toggle_fullscreen();
+				break;
+			}
 			event pressed{event_type::key_down};
 			pressed.key = translate_key(sdl_event.key.key);
 			pressed.shift = (sdl_event.key.mod & SDL_KMOD_SHIFT) != 0;

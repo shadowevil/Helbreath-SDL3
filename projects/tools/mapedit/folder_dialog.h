@@ -14,9 +14,4 @@ namespace hb::tools::mapedit
 // user cancelled or the dialog failed.
 [[nodiscard]] std::optional<std::filesystem::path> pick_folder(const std::string& title);
 
-// Opens the standard "save file" dialog seeded with default_name. Returns the chosen path,
-// or nullopt on cancel/failure.
-[[nodiscard]] std::optional<std::filesystem::path> pick_save_file(const std::string& title,
-                                                                  const std::string& default_name);
-
 } // namespace hb::tools::mapedit

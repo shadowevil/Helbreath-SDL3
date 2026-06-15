@@ -9,6 +9,8 @@
 #include <charconv>
 #include <chrono>
 #include <string_view>
+#include <thread>
+#include <utility>
 #include <vector>
 
 namespace hb::client
@@ -98,6 +100,41 @@ application_config parse_arguments(int argc, char** argv)
 				config.start_screen = value;
 			}
 		}
+		else if (argument == "--resolution")
+		{
+			// "WxH" - override the output resolution for a test run (e.g. 1920x1080 to hit a
+			// fractional magnify). Anything malformed warns and leaves the configured value.
+			if (const char* raw = next_value())
+			{
+				const std::string_view value{raw};
+				const std::size_t separator = value.find('x');
+				int width = 0;
+				int height = 0;
+				if (separator != std::string_view::npos)
+				{
+					const std::string_view w = value.substr(0, separator);
+					const std::string_view h = value.substr(separator + 1);
+					const auto width_ok = std::from_chars(w.data(), w.data() + w.size(), width);
+					const auto height_ok = std::from_chars(h.data(), h.data() + h.size(), height);
+					// require the WHOLE token to be consumed (reject "1920abcx1080" etc.), like --frames
+					if (width_ok.ec == std::errc{} && width_ok.ptr == w.data() + w.size()
+					    && height_ok.ec == std::errc{} && height_ok.ptr == h.data() + h.size()
+					    && width > 0 && height > 0)
+					{
+						config.forced_output_width = width;
+						config.forced_output_height = height;
+					}
+					else
+					{
+						log::warning("invalid --resolution value: {}", value);
+					}
+				}
+				else
+				{
+					log::warning("invalid --resolution value (expected WxH): {}", value);
+				}
+			}
+		}
 		else if (argument == "--frames")
 		{
 			const char* raw = next_value();
@@ -128,8 +165,8 @@ application_config parse_arguments(int argc, char** argv)
 
 application::application(const application_config& config, game& active_game)
 	: m_config(config),
-	  m_window(std::format("Helbreath {}", hb::shared::build_description()), native_width, native_height),
-	  m_renderer(m_window),
+	  m_window(std::format("Helbreath {}", hb::shared::build_description()), m_config.graphics),
+	  m_renderer(m_window, m_config.graphics, native_width, native_height),
 	  m_game(active_game)
 {
 }
@@ -154,7 +191,10 @@ int application::run()
 #else
 	const std::string_view boot_screen;
 #endif
-	if (!m_game.initialize(m_renderer, asset_root, boot_screen))
+	// the persist callback saves the live settings to client.json; the application owns the path, so
+	// screens can toggle a graphics setting (e.g. camera zoom) and persist it without touching file IO
+	auto persist_settings = [this]() { save_graphics_settings(m_config.graphics, m_config.config_path); };
+	if (!m_game.initialize(m_renderer, asset_root, boot_screen, m_config.graphics, std::move(persist_settings)))
 	{
 		log::error("game initialization failed");
 		return 1;
@@ -165,15 +205,28 @@ int application::run()
 	double accumulator_seconds = 0.0;
 	std::int64_t frames_rendered = 0;
 
+	// track the output size so a fullscreen toggle / resolution change re-applies presentation and
+	// re-bakes fonts at the new scale (the window is never freely resized, so this only fires on toggles)
+	int last_output_w = 0, last_output_h = 0;
+	m_renderer.get_output_size(last_output_w, last_output_h);
+
 	bool running = true;
 	while (running)
 	{
+		const auto frame_start = std::chrono::steady_clock::now();
 		events.clear();
 		m_window.poll_events(events);
 		// publish the current modifier state each frame (polled, not event-driven) for held inputs
 		m_game.set_input_modifiers(m_window.current_modifiers());
-		for (const event& incoming : events)
+		for (event& incoming : events)
 		{
+			// translate mouse positions from window pixels into the 640x480 logical space the game
+			// works in, so hit-testing stays correct under the display scaling
+			if (incoming.type == event_type::mouse_move || incoming.type == event_type::mouse_button_down
+			    || incoming.type == event_type::mouse_button_up || incoming.type == event_type::mouse_wheel)
+			{
+				m_renderer.window_to_logical(incoming.x, incoming.y, incoming.x, incoming.y);
+			}
 			if (incoming.type == event_type::quit)
 			{
 				running = false;
@@ -182,6 +235,18 @@ int application::run()
 			{
 				m_game.handle_event(incoming);
 			}
+		}
+
+		// a fullscreen toggle (Alt+Enter) or resolution change alters the output size: re-apply the
+		// presentation and tell the game to re-bake fonts crisp at the new scale
+		int output_w = 0, output_h = 0;
+		m_renderer.get_output_size(output_w, output_h);
+		if (output_w != last_output_w || output_h != last_output_h)
+		{
+			m_renderer.apply_settings(m_config.graphics);
+			m_game.on_display_changed(m_renderer.logical_scale());
+			last_output_w = output_w;
+			last_output_h = output_h;
 		}
 
 		const auto current_time = std::chrono::steady_clock::now();
@@ -233,6 +298,26 @@ int application::run()
 		}
 #endif
 		m_renderer.present();
+
+		// when vsync is on it paces the loop; when off, honor the fps cap (uncapped if 0).
+		// capture runs (frame-limited) always run flat out.
+		if (!m_config.graphics.vsync && m_config.graphics.fps_cap > 0)
+		{
+#ifdef DEF_CLAUDE_TESTING
+			const bool capturing = m_config.frame_limit != run_until_closed;
+#else
+			constexpr bool capturing = false;
+#endif
+			if (!capturing)
+			{
+				const std::chrono::duration<double> target(1.0 / m_config.graphics.fps_cap);
+				const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - frame_start;
+				if (elapsed < target)
+				{
+					std::this_thread::sleep_for(target - elapsed);
+				}
+			}
+		}
 	}
 
 	hb::shared::net::tcp_socket::shutdown();

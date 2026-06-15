@@ -35,14 +35,17 @@ constexpr double world_save_interval_seconds = 240.0;
 constexpr double min_move_interval_seconds = 0.18;
 
 // Interest radius in tiles: an entity is streamed to a client while within this Chebyshev distance of
-// the client's own character. Comfortably past the client's 14-tile render margin so entities are
-// known before they could be drawn, and small enough that distant players are never streamed.
+// the client's own character. At the locked 1.25x zoom the visible view is 25x19 tiles (~13-tile
+// half-extent from the centered player), so 20 keeps entities known a comfortable margin before they
+// reach the view edge, while distant players are never streamed.
 constexpr int aoi_radius_tiles = 20;
 
-// Static objects stream within a slightly larger radius than entities: the client renders objects out
-// to 1.5x its tile-render radius (21 tiles) so large objects do not blip in, so the server must have
-// streamed them a little past that. A few tiles of margin beyond the client's object render range.
-constexpr int object_aoi_radius_tiles = 24;
+// Static objects stream within a larger radius than entities because the client draws objects out to
+// 1.5x its tile-render radius so large objects (tall trees, buildings) do not blip in as they overhang
+// into view. At the locked 1.25x zoom that client object-render radius is ceil(14 * 1.5 * 1.25) = 27
+// tiles, so the server streams a few tiles past it. (Also used for teleport-tile streaming; they are
+// ground tiles with no overhang, so 30 is more than enough there.) A wider zoom would need this raised.
+constexpr int object_aoi_radius_tiles = 30;
 
 // NPC simulation: an npc only thinks while a player is within this range (dormancy culling - idle
 // NPCs cost nothing), and re-evaluates its behaviour / re-plans at most this often.
@@ -408,6 +411,14 @@ void world_runtime::handle_move(client_session& session, const hb::shared::net::
 		           request.sequence, request.from_x, request.from_y, request.to_x, request.to_y);
 	};
 
+	// 0. locked: a player who has committed to a teleport tile cannot move until the teleport resolves
+	//    (it fires once the slide finishes; a rejection clears this). Snap back any move until then.
+	if (session.teleport_pending)
+	{
+		reject();
+		return;
+	}
+
 	// 1. the claimed origin must match where the server has the character (anti-desync / anti-cheat)
 	if (request.from_x != session.entity.tile_x() || request.from_y != session.entity.tile_y())
 	{
@@ -462,24 +473,18 @@ void world_runtime::handle_move(client_session& session, const hb::shared::net::
 	           request.to_x, request.to_y);
 	broadcast_move(session);
 
-	// teleport: stepping onto a teleport tile warps the player (server-authoritative). Check first so a
-	// blocked teleport only logs once per tile per visit, not on every accepted step onto it.
+	// teleport: stepping onto a teleport tile STARTS a teleport, but the warp/rejection is deferred until
+	// the client's render slide finishes (the player is then fully on the tile). Record it and lock the
+	// player; resolve_pending_teleports completes it once teleport_resolve_seconds passes. The lock is set
+	// AFTER the step is accepted, so the step itself confirms and the client slides onto the tile.
 	if (const auto teleport = m_maps.teleport_at(session.map_name, request.to_x, request.to_y))
 	{
-		if (teleport_allowed(session, *teleport))
-		{
-			perform_warp(session, *teleport);
-		}
-		else
-		{
-			const std::uint32_t key = (static_cast<std::uint32_t>(request.to_x) << 16) |
-			                          static_cast<std::uint32_t>(request.to_y);
-			if (session.logged_blocked_teleports.insert(key).second)
-			{
-				log::info("teleport blocked: '{}' at {} ({},{}) -> {} (requirements not met)", session.name,
-				          session.map_name, request.to_x, request.to_y, teleport->dest_map);
-			}
-		}
+		const hb::shared::game::entity_action slide_action =
+			request.running != 0 ? hb::shared::game::entity_action::run
+			                     : hb::shared::game::entity_action::walk_peace;
+		session.teleport_pending = true;
+		session.pending_teleport = *teleport;
+		session.teleport_resolve_seconds = now + hb::shared::game::action_duration_seconds(slide_action);
 	}
 }
 
@@ -490,7 +495,7 @@ bool world_runtime::within_interest(const std::string& map_a, int ax, int ay, co
 	{
 		return false;
 	}
-	return std::max(std::abs(ax - bx), std::abs(ay - by)) <= aoi_radius_tiles;
+	return hb::shared::game::chebyshev_distance(ax, ay, bx, by) <= aoi_radius_tiles;
 }
 
 bool world_runtime::tile_occupied(const std::string& map_name, int x, int y,
@@ -752,14 +757,45 @@ void world_runtime::perform_warp(client_session& session, const map_teleport& te
 	warp.direction = static_cast<std::uint8_t>(spawn->direction);
 	session.conn.queue_message(warp.serialize());
 
-	// Re-establish the new map's AOI (entities + npcs + objects + teleport tiles) and persist the new
-	// authoritative position immediately.
+	// Re-establish the new map's AOI and persist the new authoritative position immediately. announce_enter
+	// streams everything in range to the (effectively new) arrival: other players + npcs, AND the static
+	// objects + teleport tiles (it calls stream_objects + stream_teleports itself), so the new map fills in.
 	announce_enter(session);
-	stream_teleports(session);
 	save_player(session);
 
 	log::info("teleport: '{}' warped {} -> {} ({},{})", session.name, from_map, session.map_name, spawn->x,
 	          spawn->y);
+}
+
+void world_runtime::resolve_pending_teleports(double now)
+{
+	// A teleport set by handle_move fires only once the mover's render slide has finished, so the player
+	// is fully on the tile before it warps. Players only - npcs have no session and never set this. Until
+	// it resolves the player stays locked (handle_move rejects its moves): allowed -> warp (re-snaps it
+	// onto the destination); rejected -> clear the lock so the player is free again, logging once per tile.
+	for (client_session& session : m_clients)
+	{
+		if (!session.entered || !session.teleport_pending || now < session.teleport_resolve_seconds)
+		{
+			continue;
+		}
+		const map_teleport teleport = session.pending_teleport;
+		session.teleport_pending = false;
+		if (teleport_allowed(session, teleport))
+		{
+			perform_warp(session, teleport);
+		}
+		else
+		{
+			const std::uint32_t key =
+				(static_cast<std::uint32_t>(teleport.x) << 16) | static_cast<std::uint32_t>(teleport.y);
+			if (session.logged_blocked_teleports.insert(key).second)
+			{
+				log::info("teleport blocked: '{}' at {} ({},{}) -> {} (requirements not met)", session.name,
+				          session.map_name, teleport.x, teleport.y, teleport.dest_map);
+			}
+		}
+	}
 }
 
 void world_runtime::announce_leave(const client_session& leaver)
@@ -844,8 +880,8 @@ world_runtime::client_session* world_runtime::nearest_player(const npc& subject,
 		{
 			continue;
 		}
-		const int distance = std::max(std::abs(client.entity.tile_x() - subject.entity.tile_x()),
-		                              std::abs(client.entity.tile_y() - subject.entity.tile_y()));
+		const int distance = hb::shared::game::chebyshev_distance(
+			client.entity.tile_x(), client.entity.tile_y(), subject.entity.tile_x(), subject.entity.tile_y());
 		if (distance <= radius && distance < best_distance)
 		{
 			best_distance = distance;
@@ -910,11 +946,10 @@ void world_runtime::decide_npc(npc& subject, const hb::shared::game::map_data& m
 	{
 		const bool target_ok = target != nullptr && target->map_name == subject.map_name;
 		const bool target_leashed =
-			target_ok && std::max(std::abs(target->entity.tile_x() - subject.spawn_x),
-			                      std::abs(target->entity.tile_y() - subject.spawn_y)) > subject.leash_radius;
+			target_ok && game::chebyshev_distance(target->entity.tile_x(), target->entity.tile_y(),
+			                                      subject.spawn_x, subject.spawn_y) > subject.leash_radius;
 		const bool we_strayed =
-			std::max(std::abs(here.x - subject.spawn_x), std::abs(here.y - subject.spawn_y)) >
-			subject.leash_radius;
+			game::chebyshev_distance(here.x, here.y, subject.spawn_x, subject.spawn_y) > subject.leash_radius;
 		if (!target_ok || target_leashed || we_strayed)
 		{
 			subject.target_id = 0;
@@ -1064,6 +1099,9 @@ int world_runtime::run(double run_seconds)
 		service_peers(now);
 		// step the NPCs first so their broadcasts flush in the same service_clients pass below
 		tick_npcs(now);
+		// fire any teleport whose mover has now finished sliding onto the tile, BEFORE servicing clients
+		// so the resulting warp message + new-map AOI streams flush in this same tick
+		resolve_pending_teleports(now);
 		service_clients(now);
 		if (now - m_last_world_save_seconds >= world_save_interval_seconds)
 		{

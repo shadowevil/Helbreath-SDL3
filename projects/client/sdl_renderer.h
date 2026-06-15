@@ -11,10 +11,14 @@ struct SDL_Texture;
 namespace hb::client
 {
 
+struct graphics_settings;
+
 class sdl_renderer final : public renderer
 {
 public:
-	explicit sdl_renderer(window& target);
+	// logical_width/height: the fixed game view (640x480) the renderer presents and scales to fill
+	// the window. settings drive vsync, the magnify filter, and the presentation mode.
+	sdl_renderer(window& target, const graphics_settings& settings, int logical_width, int logical_height);
 	~sdl_renderer() override;
 
 	sdl_renderer(const sdl_renderer&) = delete;
@@ -22,6 +26,13 @@ public:
 
 	void clear(const color& clear_color) override;
 	void present() override;
+
+	void apply_settings(const graphics_settings& settings) override;
+	void get_output_size(int& width, int& height) const override;
+	[[nodiscard]] float logical_scale() const override;
+	void window_to_logical(int window_x, int window_y, int& logical_x, int& logical_y) const override;
+	void fill_output(const color& fill) override;
+
 	void begin_world_layer(int view_width, int view_height) override;
 	void end_world_layer(float offset_x, float offset_y) override;
 
@@ -31,6 +42,9 @@ public:
 	void draw_scaled(const texture& source_texture, const rect& source, const rect& dest) override;
 	void draw_tinted(const texture& source_texture, const rect& source, int dest_x, int dest_y,
 	                 const color& tint) override;
+	void draw_tinted_scaled(const texture& source_texture, const rect& source, float dest_x,
+	                        float dest_y, float dest_width, float dest_height,
+	                        const color& tint) override;
 	void fill_rect(const rect& area, const color& fill) override;
 	void push_clip(const rect& area) override;
 	void pop_clip() override;
@@ -43,6 +57,11 @@ public:
 	[[nodiscard]] std::string_view get_backend_name() const override;
 
 private:
+	// Recomputes the magnify filter (world-target scale mode) for the current scale + filter setting:
+	// NEAREST at exact integer scales (perfect, backend-independent) and for integer-perfect mode,
+	// PIXELART (SDL sharp-bilinear) at fractional scales. Applied to the world target on (re)create.
+	void update_world_scale_mode();
+
 	SDL_Renderer* m_renderer = nullptr;
 	std::vector<rect> m_clip_stack;
 	// off-screen world layer for sub-pixel smooth scrolling: lazily created at the view size + margin,
@@ -51,6 +70,20 @@ private:
 	SDL_Texture* m_world_target = nullptr;
 	int m_world_target_w = 0;
 	int m_world_target_h = 0;
+	// the requested world VIEW size (before the margin). When it differs from the 640x480 logical view
+	// the world is zoomed out, so end_world_layer composites it at its OWN presentation size (it cannot
+	// route through the smaller 640x480 logical view without a lossy downscale).
+	int m_world_view_w = 0;
+	int m_world_view_h = 0;
+	// the fixed logical view (640x480) presented to the window, and the current presentation scale
+	// (output pixels per logical pixel, vertical) - the value fonts bake at.
+	int m_logical_width = 0;
+	int m_logical_height = 0;
+	float m_logical_scale = 1.0f;
+	// the world magnify filter chosen for the current scale/filter setting (an SDL_ScaleMode)
+	int m_world_scale_mode = 0;
+	// the active SDL_RendererLogicalPresentation, so fill_output can disable then restore it
+	int m_presentation_mode = 0;
 };
 
 } // namespace hb::client

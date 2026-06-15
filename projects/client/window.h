@@ -10,19 +10,24 @@ struct SDL_Window;
 namespace hb::client
 {
 
+struct graphics_settings;
+
 // Thin RAII wrapper over the SDL3 window. SDL is already the platform abstraction;
 // this class only owns lifetime and translates SDL events into hb::client events.
-// Owns SDL video subsystem init/quit - one window per application.
+// Owns SDL video subsystem init/quit - one window per application. The window is never
+// freely resizable: its size is the configured resolution, and Alt+Enter toggles
+// borderless fullscreen (user directive - resolution changes only via the settings).
 class window
 {
 public:
-	window(const std::string& title, int width, int height);
+	window(const std::string& title, const graphics_settings& settings);
 	~window();
 
 	window(const window&) = delete;
 	window& operator=(const window&) = delete;
 
-	// Drains the platform event queue, appending translated events.
+	// Drains the platform event queue, appending translated events. Alt+Enter is consumed here
+	// (toggles fullscreen) and never reaches the game.
 	void poll_events(std::vector<event>& out_events);
 
 	// Current keyboard modifier state (polled, not event-driven) - for "held" inputs like run-on-shift.
@@ -34,7 +39,10 @@ public:
 	}
 
 private:
+	void toggle_fullscreen();
+
 	SDL_Window* m_window = nullptr;
+	bool m_fullscreen = false;
 };
 
 } // namespace hb::client

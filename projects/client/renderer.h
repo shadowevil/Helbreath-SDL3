@@ -10,6 +10,8 @@
 namespace hb::client
 {
 
+struct graphics_settings; // graphics_settings.h - applied via apply_settings()
+
 struct color
 {
 	std::uint8_t r = 0;
@@ -51,6 +53,29 @@ public:
 	virtual void clear(const color& clear_color) = 0;
 	virtual void present() = 0;
 
+	// --- display scaling (upscale the 640x480 logical view to the window) ---
+	// Applies the graphics settings that affect presentation: vsync, the world magnify filter,
+	// and the logical-presentation mode/scale derived from the current output size. Call at
+	// startup and whenever the output size or these settings change. All game drawing stays in
+	// 640x480 logical coordinates; the renderer scales it to fill the window.
+	virtual void apply_settings(const graphics_settings& settings) = 0;
+
+	// Current output size in physical pixels (the window's drawable size). Changes on a
+	// fullscreen toggle or resolution change; the loop polls it to re-apply settings.
+	virtual void get_output_size(int& width, int& height) const = 0;
+
+	// Output pixels per logical pixel on the vertical axis - the scale fonts bake at to stay
+	// crisp. 1.0 before any presentation is applied.
+	[[nodiscard]] virtual float logical_scale() const = 0;
+
+	// Maps a point in window/output pixels into 640x480 logical space (mouse hit-testing under
+	// scaling). Clamped to the logical view.
+	virtual void window_to_logical(int window_x, int window_y, int& logical_x, int& logical_y) const = 0;
+
+	// Fills the ENTIRE output (including any letterbox bars) with a solid color, bypassing the
+	// logical view - for full-window overlays like the teleport fade. Alpha-blended.
+	virtual void fill_output(const color& fill) = 0;
+
 	// --- world layer (sub-pixel smooth scrolling) ---
 	// Begins an off-screen world layer: subsequent draws are captured to an internal target sized to the
 	// view (plus a small margin). The world draws on the crisp integer grid; end_world_layer then
@@ -77,6 +102,13 @@ public:
 	// Same, modulated by a tint color (including alpha) - used for text and fades.
 	virtual void draw_tinted(const texture& source_texture, const rect& source, int dest_x, int dest_y,
 	                         const color& tint) = 0;
+
+	// Blits a source rectangle into a float destination rectangle (its own size), tinted. The
+	// font uses this to draw a native-resolution glyph atlas into a logical-sized rect so text
+	// stays 1:1 crisp under the logical-presentation magnify instead of being bitmap-upscaled.
+	virtual void draw_tinted_scaled(const texture& source_texture, const rect& source, float dest_x,
+	                                float dest_y, float dest_width, float dest_height,
+	                                const color& tint) = 0;
 
 	// Alpha-blended filled rectangle - screen fades, dialog shading.
 	virtual void fill_rect(const rect& area, const color& fill) = 0;

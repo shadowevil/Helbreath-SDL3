@@ -22,12 +22,14 @@ public:
 	helbreath_game();
 
 	[[nodiscard]] bool initialize(renderer& target, const std::filesystem::path& asset_root,
-	                              std::string_view debug_start_screen) override;
+	                              std::string_view debug_start_screen, graphics_settings& settings,
+	                              std::function<void()> persist_settings) override;
 
 	void handle_event(const event& incoming) override;
 	void update(double step_seconds) override;
 	void render(renderer& target, double interpolation_alpha) override;
 	void set_input_modifiers(input_modifiers mods) override;
+	void on_display_changed(float logical_scale) override;
 
 	[[nodiscard]] bool wants_quit() const override
 	{

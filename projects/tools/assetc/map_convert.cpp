@@ -127,8 +127,14 @@ constexpr full_band full_load_order[] = {
 // (Game.cpp 3485-3486) are outside the contiguous bands, so they are matched first.
 floor_source full_resolve(std::uint16_t floor_id)
 {
-	if (floor_id == 51) return {"structures1", 1, true};
-	if (floor_id == 55) return {"structures1", 5, true};
+	if (floor_id == structures1_slot_a)
+	{
+		return {"structures1", static_cast<std::uint16_t>(structures1_slot_a - structures1_slot_offset), true};
+	}
+	if (floor_id == structures1_slot_b)
+	{
+		return {"structures1", static_cast<std::uint16_t>(structures1_slot_b - structures1_slot_offset), true};
+	}
 	floor_source result;
 	for (const full_band& band : full_load_order)
 	{

@@ -18,9 +18,11 @@ namespace hb::client
 namespace
 {
 
-// Generous for sizes up to ~40px over 95 glyphs; bake failure throws regardless.
-constexpr int atlas_width = 512;
-constexpr int atlas_height = 256;
+// Base atlas dimensions, good for a bake height up to ~40px over 95 glyphs; bake_truetype grows
+// them proportionally for larger device scales, and a bake failure throws regardless.
+constexpr int base_atlas_width = 512;
+constexpr int base_atlas_height = 256;
+constexpr float base_atlas_pixel_height = 40.0f;
 
 std::vector<std::uint8_t> read_file(const std::filesystem::path& path)
 {
@@ -42,30 +44,50 @@ std::vector<std::uint8_t> read_file(const std::filesystem::path& path)
 
 } // namespace
 
-font::font(renderer& target, const std::filesystem::path& ttf_path, float pixel_height)
+font::font(renderer& target, const std::filesystem::path& ttf_path, float pixel_height, float device_scale)
+	: m_ttf_path(ttf_path), m_pixel_height(pixel_height)
 {
-	const std::vector<std::uint8_t> ttf = read_file(ttf_path);
+	bake_truetype(target, pixel_height, device_scale);
+}
+
+void font::rebake(renderer& target, float device_scale)
+{
+	if (m_ttf_path.empty())
+	{
+		return; // sprite font: fixed-resolution art, magnifies with the world - nothing to re-bake
+	}
+	bake_truetype(target, m_pixel_height, device_scale);
+}
+
+void font::bake_truetype(renderer& target, float pixel_height, float device_scale)
+{
+	// bake at the OUTPUT pixel height so glyphs are full-resolution; metrics are kept logical below
+	const float bake_height = pixel_height * device_scale;
+	const std::vector<std::uint8_t> ttf = read_file(m_ttf_path);
 
 	stbtt_fontinfo info;
 	if (stbtt_InitFont(&info, ttf.data(), stbtt_GetFontOffsetForIndex(ttf.data(), 0)) == 0)
 	{
-		throw std::runtime_error(std::format("not a valid TrueType font: {}", ttf_path.string()));
+		throw std::runtime_error(std::format("not a valid TrueType font: {}", m_ttf_path.string()));
 	}
-	const float scale = stbtt_ScaleForPixelHeight(&info, pixel_height);
+	const float font_scale = stbtt_ScaleForPixelHeight(&info, bake_height);
 	int ascent = 0, descent = 0, line_gap = 0;
 	stbtt_GetFontVMetrics(&info, &ascent, &descent, &line_gap);
-	m_ascent = static_cast<float>(ascent) * scale;
-	m_line_height = static_cast<int>(std::ceil(static_cast<float>(ascent - descent + line_gap) * scale));
 
-	std::vector<std::uint8_t> alpha(static_cast<std::size_t>(atlas_width) * atlas_height);
+	// grow the atlas with the bake size so larger scales do not overflow
+	const int scale_factor = std::max(1, static_cast<int>(std::ceil(bake_height / base_atlas_pixel_height)));
+	const int atlas_w = base_atlas_width * scale_factor;
+	const int atlas_h = base_atlas_height * scale_factor;
+
+	std::vector<std::uint8_t> alpha(static_cast<std::size_t>(atlas_w) * atlas_h);
 	std::vector<stbtt_bakedchar> baked(glyph_count);
-	const int bake_result = stbtt_BakeFontBitmap(ttf.data(), 0, pixel_height, alpha.data(),
-	                                             atlas_width, atlas_height, first_glyph, glyph_count,
+	const int bake_result = stbtt_BakeFontBitmap(ttf.data(), 0, bake_height, alpha.data(),
+	                                             atlas_w, atlas_h, first_glyph, glyph_count,
 	                                             baked.data());
 	if (bake_result <= 0)
 	{
 		throw std::runtime_error(std::format("glyph atlas bake failed for {} at {}px",
-		                                     ttf_path.string(), pixel_height));
+		                                     m_ttf_path.string(), bake_height));
 	}
 
 	// white glyphs + alpha: one atlas serves every text color via tinting
@@ -77,20 +99,30 @@ font::font(renderer& target, const std::filesystem::path& ttf_path, float pixel_
 		rgba[i * 4 + 2] = 255;
 		rgba[i * 4 + 3] = alpha[i];
 	}
-	m_atlas = target.create_texture(rgba.data(), atlas_width, atlas_height);
+	std::unique_ptr<texture> new_atlas = target.create_texture(rgba.data(), atlas_w, atlas_h);
 
+	// All fallible work is done; commit to members atomically below so a failed re-bake (atlas
+	// overflow / texture creation) leaves the previously-working atlas and its matching scale intact.
+	m_atlas = std::move(new_atlas);
 	for (int i = 0; i < glyph_count; ++i)
 	{
 		const stbtt_bakedchar& source = baked[static_cast<std::size_t>(i)];
 		glyph& destination = m_glyphs[static_cast<std::size_t>(i)];
+		// source rect is ATLAS pixels; offsets/advance are LOGICAL (native value / device_scale)
 		destination.source = rect{source.x0, source.y0, source.x1 - source.x0, source.y1 - source.y0};
-		destination.x_offset = source.xoff;
-		destination.y_offset = source.yoff;
-		destination.advance = source.xadvance;
+		destination.x_offset = source.xoff / device_scale;
+		destination.y_offset = source.yoff / device_scale;
+		destination.advance = source.xadvance / device_scale;
 	}
+	// layout/metrics stay in LOGICAL units (atlas value / device_scale) so callers are scale-agnostic;
+	// m_atlas_scale is committed LAST so it always matches the atlas the glyph sources describe
+	m_ascent = static_cast<float>(ascent) * font_scale / device_scale;
+	m_line_height = static_cast<int>(
+		std::ceil(static_cast<float>(ascent - descent + line_gap) * font_scale / device_scale));
+	m_atlas_scale = device_scale;
 
-	log::debug("font baked: {} at {}px (line height {})", ttf_path.filename().string(), pixel_height,
-	           m_line_height);
+	log::debug("font baked: {} at {}px logical (x{} scale, line height {})",
+	           m_ttf_path.filename().string(), pixel_height, device_scale, m_line_height);
 }
 
 font::font(renderer& target, const std::filesystem::path& pak_path, std::size_t sprite_index,
@@ -152,6 +184,9 @@ void font::draw_text(renderer& target, std::string_view text, int x, int y, cons
 {
 	float cursor = static_cast<float>(x);
 	const float baseline = static_cast<float>(y) + m_ascent;
+	// the glyph occupies its LOGICAL box (atlas pixels / atlas_scale); the renderer's display scale
+	// then maps that back to the atlas's native size, so the atlas samples 1:1 and text stays crisp.
+	const float inverse_atlas_scale = 1.0f / m_atlas_scale;
 	for (const char character : text)
 	{
 		const glyph* current = find_glyph(character);
@@ -161,9 +196,12 @@ void font::draw_text(renderer& target, std::string_view text, int x, int y, cons
 		}
 		if (current->source.width > 0)
 		{
-			target.draw_tinted(*m_atlas, current->source,
-			                   static_cast<int>(std::lround(cursor + current->x_offset)),
-			                   static_cast<int>(std::lround(baseline + current->y_offset)), text_color);
+			target.draw_tinted_scaled(*m_atlas, current->source,
+			                          std::round(cursor + current->x_offset),
+			                          std::round(baseline + current->y_offset),
+			                          static_cast<float>(current->source.width) * inverse_atlas_scale,
+			                          static_cast<float>(current->source.height) * inverse_atlas_scale,
+			                          text_color);
 		}
 		cursor += current->advance;
 	}

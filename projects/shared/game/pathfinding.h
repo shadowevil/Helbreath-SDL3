@@ -22,6 +22,16 @@ struct tile_coord
 	return !(a == b);
 }
 
+// Chebyshev (king-move) distance between two tiles: the larger of the two axis deltas. The server's
+// AOI / leash ranges are squares of this radius. Branch-based and constexpr so the header pulls in no
+// extra includes (no <cstdlib>/<algorithm>).
+[[nodiscard]] constexpr int chebyshev_distance(int ax, int ay, int bx, int by)
+{
+	const int dx = ax > bx ? ax - bx : bx - ax;
+	const int dy = ay > by ? ay - by : by - ay;
+	return dx > dy ? dx : dy;
+}
+
 // Passability oracle injected into the pathfinder. The CLIENT backs it with the static map (in-bounds
 // AND not blocked AND not water - our deviation from the 1999 model, which let water pass) plus any
 // known dynamic blocks; the SERVER backs it with authoritative tile occupancy. Same A*, different data,
