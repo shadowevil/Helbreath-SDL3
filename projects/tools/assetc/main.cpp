@@ -735,11 +735,15 @@ void build_tiles(const fs::path& registry_path, const fs::path& out_pak_path, co
 	}
 
 	fs::create_directories(out_pak_path.parent_path());
-	hb::shared::pak::save(output, out_pak_path);
+	// tiles.pak is large (>100 MB) - split into size-capped parts (tiles1.pak, tiles2.pak, ...) so each
+	// stays well under common host file-size limits; the runtime + the verify below concatenate the
+	// parts via load_split (global sprite/tile_id indices are preserved across the split).
+	constexpr std::size_t tiles_part_cap = 90ull * 1024 * 1024;
+	const std::size_t tile_parts = hb::shared::pak::save_split(output, out_pak_path, tiles_part_cap);
 
 	// verify: every tile_id resolves to a 32x32, fully opaque cell that is pixel-identical to its
-	// source tile (alpha forced to 255). The runtime pak is reloaded so the on-disk bytes are checked.
-	const hb::shared::pak::pak_file reloaded = hb::shared::pak::load(out_pak_path);
+	// source tile (alpha forced to 255). The runtime parts are reloaded so the on-disk bytes are checked.
+	const hb::shared::pak::pak_file reloaded = hb::shared::pak::load_split(out_pak_path);
 	std::vector<rgba_image> reloaded_sheets;
 	reloaded_sheets.reserve(reloaded.sprites.size());
 	for (std::size_t s = 0; s < reloaded.sprites.size(); ++s)
@@ -773,9 +777,16 @@ void build_tiles(const fs::path& registry_path, const fs::path& out_pak_path, co
 			}
 		}
 	}
-	std::cout << std::format("tiles: {} tiles in {} sheet(s) -> {} ({} B), all verified 32x32 + opaque\n",
-	                         registry.size(), output.sprites.size(), out_pak_path.string(),
-	                         fs::file_size(out_pak_path));
+	std::uintmax_t total_bytes = 0;
+	for (std::size_t part = 1; part <= tile_parts; ++part)
+	{
+		total_bytes += fs::file_size(out_pak_path.parent_path() /
+		                             (out_pak_path.stem().string() + std::to_string(part) +
+		                              out_pak_path.extension().string()));
+	}
+	std::cout << std::format(
+		"tiles: {} tiles in {} sheet(s) across {} part(s) ({} B total), all verified 32x32 + opaque\n",
+		registry.size(), output.sprites.size(), tile_parts, total_bytes);
 }
 
 // Reads the variable-size source cell a registered object points at and bakes its per-sheet
@@ -1087,7 +1098,7 @@ void build_minimaps(const fs::path& maps_dir, const fs::path& sprites_dir, const
 {
 	constexpr int bake_tile = 16; // half the game's 32 px/tile
 
-	const hb::shared::pak::pak_file tiles = hb::shared::pak::load(sprites_dir / "tiles.pak");
+	const hb::shared::pak::pak_file tiles = hb::shared::pak::load_split(sprites_dir / "tiles.pak");
 	const hb::shared::pak::pak_file objects_art = hb::shared::pak::load(sprites_dir / "objects.pak");
 	hb::shared::game::object_registry registry;
 	const bool have_objects = registry.load(data_dir / "object_registry.json");

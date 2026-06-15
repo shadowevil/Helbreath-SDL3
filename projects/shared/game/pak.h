@@ -85,6 +85,17 @@ struct pak_file
 // Writes a pak in the exact on-disk layout above. Throws on IO failure or cap violation.
 void save(const pak_file& pak, const std::filesystem::path& path);
 
+// Loads a pak that save_split wrote as <stem>1.pak, <stem>2.pak, ... in base_path's directory,
+// concatenating the parts in order so global sprite indices are preserved. Falls back to a single
+// un-split pak at base_path when no numbered parts exist. Throws on malformed input / nothing found.
+[[nodiscard]] pak_file load_split(const std::filesystem::path& base_path, std::string_view decryption_key = {});
+
+// Writes a pak split across <stem>1.pak, <stem>2.pak, ... in base_path's directory, partitioning the
+// sprites in order so each part stays under cap_bytes and the parts are roughly even (so the parts
+// concatenate back to the original sprite sequence - used to keep a large pak under host file-size
+// limits). Removes a stale single base_path and any leftover higher-numbered parts. Returns the count.
+std::size_t save_split(const pak_file& pak, const std::filesystem::path& base_path, std::size_t cap_bytes);
+
 // Offset-aware rotate+XOR keystream used by .epak files (port of PAKLib's Encryption).
 void decrypt_bytes(std::span<std::uint8_t> data, std::string_view key, std::size_t start_offset = 0);
 

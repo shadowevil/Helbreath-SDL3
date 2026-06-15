@@ -12,7 +12,7 @@ constexpr int rgba_bytes = 4; // bytes per RGBA pixel
 } // namespace
 
 tile_sheet_set::tile_sheet_set(const std::filesystem::path& pak_path)
-	: m_pak(hb::shared::pak::load(pak_path)), m_sheets(m_pak.sprites.size())
+	: m_pak(hb::shared::pak::load_split(pak_path)), m_sheets(m_pak.sprites.size())
 {
 }
 

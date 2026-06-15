@@ -1,10 +1,12 @@
 #include "shared/game/pak.h"
 
+#include <algorithm>
 #include <bit>
 #include <cstring>
 #include <format>
 #include <fstream>
 #include <stdexcept>
+#include <system_error>
 
 namespace hb::shared::pak
 {
@@ -346,6 +348,98 @@ void save(const pak_file& pak, const std::filesystem::path& path)
 	{
 		throw std::runtime_error(std::format("failed to write: {}", path.string()));
 	}
+}
+
+pak_file load_split(const std::filesystem::path& base_path, std::string_view decryption_key)
+{
+	const std::filesystem::path dir = base_path.parent_path();
+	const std::string stem = base_path.stem().string();
+	const std::string ext = base_path.extension().string();
+	pak_file merged;
+	bool found_any = false;
+	for (int part = 1;; ++part)
+	{
+		const std::filesystem::path part_path = dir / (stem + std::to_string(part) + ext);
+		if (!std::filesystem::exists(part_path))
+		{
+			break;
+		}
+		pak_file loaded = load(part_path, decryption_key);
+		if (!found_any)
+		{
+			merged.source_path = part_path;
+			found_any = true;
+		}
+		for (sprite& current : loaded.sprites)
+		{
+			merged.sprites.push_back(std::move(current));
+		}
+	}
+	if (!found_any)
+	{
+		return load(base_path, decryption_key); // no numbered parts - a single un-split pak
+	}
+	return merged;
+}
+
+std::size_t save_split(const pak_file& pak, const std::filesystem::path& base_path, std::size_t cap_bytes)
+{
+	// the on-disk cost a sprite contributes (its entry-table slot + header + frames + padding + image)
+	const auto sprite_cost = [](const sprite& current) -> std::size_t
+	{
+		return entry_size + sprite_header_size + sizeof(std::uint32_t) +
+		       current.frames.size() * frame_size + post_frame_padding + current.image_data.size();
+	};
+	const std::size_t fixed = file_header_size + sizeof(std::uint32_t); // header + sprite count
+	std::size_t payload = 0;
+	for (const sprite& current : pak.sprites)
+	{
+		payload += sprite_cost(current);
+	}
+	const std::size_t usable = (cap_bytes > fixed) ? (cap_bytes - fixed) : 1;
+	const std::size_t parts = std::max<std::size_t>(1, (payload + usable - 1) / usable);
+	const std::size_t target = std::max<std::size_t>(1, (payload + parts - 1) / parts);
+
+	const std::filesystem::path dir = base_path.parent_path();
+	const std::string stem = base_path.stem().string();
+	const std::string ext = base_path.extension().string();
+
+	std::size_t index = 0;
+	for (std::size_t part = 1; part <= parts; ++part)
+	{
+		pak_file chunk;
+		std::size_t chunk_bytes = 0;
+		const bool last = (part == parts);
+		while (index < pak.sprites.size())
+		{
+			// the last part absorbs everything remaining; earlier parts fill to the even target
+			if (!last && !chunk.sprites.empty() &&
+			    chunk_bytes + sprite_cost(pak.sprites[index]) > target)
+			{
+				break;
+			}
+			chunk_bytes += sprite_cost(pak.sprites[index]);
+			chunk.sprites.push_back(pak.sprites[index]);
+			++index;
+		}
+		const std::filesystem::path part_path = dir / (stem + std::to_string(part) + ext);
+		chunk.source_path = part_path;
+		save(chunk, part_path);
+	}
+
+	// drop a stale single base_path and any higher-numbered parts left by a previous, larger split
+	std::error_code ec;
+	std::filesystem::remove(base_path, ec);
+	for (std::size_t extra = parts + 1;; ++extra)
+	{
+		const std::filesystem::path part_path = dir / (stem + std::to_string(extra) + ext);
+		if (!std::filesystem::exists(part_path))
+		{
+			break;
+		}
+		std::filesystem::remove(part_path, ec);
+	}
+	return parts;
 }
 
 } // namespace hb::shared::pak
