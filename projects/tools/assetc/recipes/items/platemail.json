@@ -1,5 +1,5 @@
-﻿{
-    "output_pak":  "assets/sprites/items/platemail.pak",
+{
+    "output_pak":  "assets/client/sprites/items/platemail.pak",
     "notes":  "item art \u0027platemail\u0027 (armor rule; sources MPMail/WPMail, appearance M=4 W=6). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: PlateMail(M) (id 458, color 0); MerienPlateMailM (id 621, color 5); KnightPlateMail(M) (id 675, color 11); SangAhPlateMail (id 704, color 6); DarkKnightPlateMail (id 710, color 6); PlateMail(W) (id 478, color 0); MerienPlateMailW (id 622, color 5); KnightPlateMail(W) (id 676, color 11); DarkKnightPlateMailW (id 728, color 6)",
     "sprites":  [
                     {

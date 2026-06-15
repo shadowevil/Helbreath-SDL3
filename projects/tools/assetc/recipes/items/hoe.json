@@ -1,5 +1,5 @@
-﻿{
-    "output_pak":  "assets/sprites/items/hoe.pak",
+{
+    "output_pak":  "assets/client/sprites/items/hoe.pak",
     "notes":  "item art \u0027hoe\u0027 (melee rule; sources Mhoe/Whoe, appearance M=27 W=27). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: Hoe (id 232, color 0)",
     "sprites":  [
                     {

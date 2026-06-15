@@ -25,8 +25,8 @@ function Fail([string]$message) {
 	exit 1
 }
 
-if (-not (Test-Path (Join-Path $assets 'maps\default.map'))) {
-	Fail 'assets/maps/default.map missing - run map_convert_verify.ps1 first'
+if (-not (Test-Path (Join-Path $assets 'shared\maps\default.map'))) {
+	Fail 'assets/shared/maps/default.map missing - run map_convert_verify.ps1 first'
 }
 
 Write-Output "[1/3] building worldserver ($Configuration)"
@@ -37,6 +37,9 @@ if ($LASTEXITCODE -ne 0) { Fail 'worldserver build failed' }
 Write-Output '[2/3] running world self-test'
 if (Test-Path $testDir) { Remove-Item $testDir -Recurse -Force }
 New-Item -ItemType Directory -Force $testDir | Out-Null
+# stage the server's OWN assets (db migrations + its own .map copy) into the throwaway run dir,
+# exactly as the real run/server deploy does - the server reads db + maps from here (assets_dir).
+& (Join-Path $PSScriptRoot 'deploy_assets.ps1') -Side server -Dest $testDir | Out-Null
 
 $config = [ordered]@{
 	bind_address = '127.0.0.1'
@@ -47,7 +50,7 @@ $config = [ordered]@{
 		gamedata = 'data/gamedata.db'
 		world    = 'data/world.db'
 	}
-	assets_dir   = $assets
+	assets_dir   = $testDir
 }
 Set-Content -Path (Join-Path $testDir 'worldserver.json') -Value ($config | ConvertTo-Json) -Encoding utf8
 

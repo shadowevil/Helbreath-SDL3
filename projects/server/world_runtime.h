@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <random>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace hb::server
@@ -55,6 +56,16 @@ private:
 		// client cannot ask to stream a distant region (anti-maphack). A future role gate opens it for
 		// trusted admin/observer accounts.
 		std::vector<std::uint32_t> known_ids;
+		// static map-object ids this connection has been told about (a parallel interest set, kept
+		// separate from known_ids so the two streams never collide). Objects never move, so this only
+		// changes when the observer itself crosses an object's interest range.
+		std::vector<std::uint32_t> known_object_ids;
+		// teleport tiles this connection has been told about, as packed (x<<16|y) keys (a parallel
+		// interest set, like known_object_ids). Teleport tiles never move; the client renders them.
+		std::vector<std::uint32_t> known_teleport_tiles;
+		// source teleport tiles whose BLOCKED attempt has already been logged this visit (packed x<<16|y),
+		// so a denied teleport logs once, not on every step onto it. Cleared on each warp.
+		std::unordered_set<std::uint32_t> logged_blocked_teleports;
 	};
 
 	void accept_peers();
@@ -93,6 +104,22 @@ private:
 	void announce_enter(client_session& newcomer);
 	// On exit: send vanished to everyone who currently knows the leaver.
 	void announce_leave(const client_session& leaver);
+	// Reconcile one observer's STATIC-OBJECT interest set against the objects now in its AOI: appeared
+	// for objects newly in range, vanished for objects that left. Objects never move, so this is driven
+	// purely by the observer's own movement (called on enter and after each accepted step).
+	void stream_objects(client_session& observer);
+	// Same reconcile for TELEPORT tiles (the client renders them, e.g. a debug tint). Driven purely by
+	// the observer's own movement; teleport tiles never move.
+	void stream_teleports(client_session& observer);
+
+	// --- teleportation ---
+	// Whether a player may take this teleport. NO requirements yet (always true) - the single future hook
+	// for per-teleport / map entry requirements.
+	[[nodiscard]] bool teleport_allowed(const client_session& session, const map_teleport& teleport) const;
+	// Warp a player onto a teleport: resolve the destination (-1,-1 -> dest map initial point), drop the
+	// player from the old map's observers, switch map + snap, reset the interest sets, tell the client to
+	// load the new map, re-stream the new AOI, and persist. No-op (logged) if the destination is invalid.
+	void perform_warp(client_session& session, const map_teleport& teleport);
 
 	// --- persistence ---
 	// Writes a session's authoritative position (map + tile + facing) back to its character_position

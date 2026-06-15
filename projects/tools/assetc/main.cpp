@@ -1,5 +1,8 @@
 #include "map_convert.h"
+#include "object_build.h"
 
+#include "shared/game/map_file.h"
+#include "shared/game/object_registry.h"
 #include "shared/game/pak.h"
 #include "shared/game/tile_registry.h"
 
@@ -40,6 +43,9 @@ Usage:
   assetc <recipe.json> [<recipe.json> ...]
   assetc map <input.amd> <internal_name> <output.map> [<registry.json>] [<tiles_dir>]
   assetc tiles <registry.json> <output.pak> [<tiles_dir>]
+  assetc objreg <object_registry.json> <maps_dir> [<tiles_dir>]
+  assetc objects <object_registry.json> <output.pak> [<tiles_dir>]
+  assetc minimap <maps_dir> <sprites_dir> <data_dir> <out_dir>
 
 The map command converts an original .amd into the compiled .map (HBM1, single tile_id
 plane) plus its server-owned sidecars (<stem>.mapobj.json, <stem>.maptele.json) next to
@@ -55,10 +61,28 @@ ground). Tiles are split across sprites of at most 1000 frames, so a tile_id res
 per-map atlas. It then verifies every tile_id round-trips to a 32x32, fully opaque, pixel-
 identical cell. tiles_dir defaults to build/png_sprites.
 
+The objreg command grows the append-only object registry - the translation table from raw .amd
+object ids to stable display ids. It scans every <name>.mapobj.json in maps_dir, resolves each
+(object_id, frame) to its source object sprite via the original load order (shadows excluded),
+and records the cell size + pivot; the raw sidecars are left untouched. tiles_dir defaults to
+build/png_sprites.
+
+The objects command builds the runtime object art into one compact pak (the objects.pak analog of
+tiles.pak): every registered object as a variable-size, pivoted, colorkey->alpha cell in display_id
+order, split across sprites of objects_per_sheet so object_sheet_cell_of resolves each. It verifies
+every cell round-trips (size + pivot + keyed pixels). tiles_dir defaults to build/png_sprites.
+
+The minimap command CPU-composites each map's ground tiles + objects into one PNG at 16 px/tile
+(half the game's 32) and writes <out_dir>/<map>.png for inspection. It reads back the runtime
+tiles.pak + objects.pak from sprites_dir (the exact pixels the client blits), resolves object
+placements from <data_dir>/<map>.mapobj.json through <data_dir>/object_registry.json, and draws
+objects depth-sorted (tile y then x) over the ground - matching the in-game look. No pak/pyramid
+yet; this produces inspectable images only.
+
 Recipe format (paths relative to the working directory):
   {
-    "output_pak": "assets/ui_screens.pak",
-    "manifest": "assets/ui_screens.manifest.json",
+    "output_pak": "assets/client/sprites/ui_screens.pak",
+    "manifest": "assets/client/sprites/ui_screens.manifest.json",
     "sprites": [
       { "name": "main_menu",
         "frames": [ { "source_pak": "build/png_sprites/New-Dialog.pak",
@@ -744,6 +768,373 @@ void build_tiles(const fs::path& registry_path, const fs::path& out_pak_path, co
 	                         fs::file_size(out_pak_path));
 }
 
+// Reads the variable-size source cell a registered object points at and bakes its per-sheet
+// colorkey (the sheet's first pixel - the original engine's rule, Sprite.cpp:80) to alpha 0 with
+// RGB preserved underneath: the 'keyed' processing class (map objects are transparent, unlike the
+// opaque ground tiles). Carries the source per-frame pivot so the renderer anchors the object
+// exactly. Throws if the source cell is missing.
+cropped_frame read_object_cell(const hb::shared::game::object_entry& entry, const fs::path& tiles_dir,
+                               std::map<std::string, hb::shared::pak::pak_file>& source_cache,
+                               std::map<std::string, rgba_image>& sheet_cache)
+{
+	const std::string context = std::format("object {}[{}].{}", entry.pak, entry.sprite, entry.frame);
+	hb::shared::pak::pak_file& source_pak =
+		load_source_pak(source_cache, tiles_dir / (entry.pak + ".pak"));
+	if (entry.sprite >= source_pak.sprites.size())
+	{
+		throw std::runtime_error(std::format("{}: sprite index out of range", context));
+	}
+	const hb::shared::pak::sprite& source_sprite = source_pak.sprites[entry.sprite];
+	if (entry.frame >= source_sprite.frames.size())
+	{
+		throw std::runtime_error(std::format("{}: frame index out of range", context));
+	}
+	const hb::shared::pak::sprite_frame& frame = source_sprite.frames[entry.frame];
+
+	const std::string sheet_key = std::format("{}|{}", entry.pak, entry.sprite);
+	if (!sheet_cache.contains(sheet_key))
+	{
+		sheet_cache.emplace(sheet_key, decode_sheet(source_sprite, context));
+	}
+	const rgba_image& sheet = sheet_cache.at(sheet_key);
+
+	cropped_frame cell;
+	cell.image = crop(sheet, frame.x, frame.y, frame.width, frame.height, context);
+	cell.pivot_x = frame.pivot_x;
+	cell.pivot_y = frame.pivot_y;
+
+	// Exact-match colorkey -> alpha 0 (the sheet's first pixel), every other pixel opaque. This is
+	// the original's per-sheet PutSpriteFast transparency rule; RGB is kept under the cleared pixels.
+	const std::array<std::uint8_t, 3> key = {sheet.pixels[0], sheet.pixels[1], sheet.pixels[2]};
+	std::vector<std::uint8_t>& pixels = cell.image.pixels;
+	for (std::size_t p = 0; p + 3 < pixels.size(); p += 4)
+	{
+		const bool keyed = pixels[p] == key[0] && pixels[p + 1] == key[1] && pixels[p + 2] == key[2];
+		pixels[p + 3] = keyed ? std::uint8_t{0} : std::uint8_t{255};
+	}
+	return cell;
+}
+
+// Builds the runtime object art from the object registry into one compact pak: every registered
+// object (in display_id order) as a keyed (colorkey->alpha) cell with its pivot, the analog of
+// build_tiles. Unlike tiles, cells are VARIABLE-size, so they shelf-pack (pack_sheet) and carry a
+// rect + pivot in the pak frame table; split across sprites of objects_per_sheet so a display_id
+// resolves to its (sprite, frame) cell arithmetically (object_sheet_cell_of). After writing, every
+// display_id is verified to round-trip to a cell of the right size + pivot + pixel-identical bake.
+void build_objects(const fs::path& registry_path, const fs::path& out_pak_path, const fs::path& tiles_dir)
+{
+	hb::shared::game::object_registry registry;
+	if (!registry.load(registry_path))
+	{
+		throw std::runtime_error(std::format("cannot load object registry: {}", registry_path.string()));
+	}
+	if (registry.size() == 0)
+	{
+		throw std::runtime_error("object registry is empty - run 'assetc objreg' first to register objects");
+	}
+
+	std::map<std::string, hb::shared::pak::pak_file> source_cache;
+	std::map<std::string, rgba_image> sheet_cache;
+	std::vector<cropped_frame> objects;
+	objects.reserve(registry.size());
+	for (std::uint16_t id = 1; id <= registry.size(); ++id)
+	{
+		const hb::shared::game::object_entry* entry = registry.entry_of(id);
+		if (entry == nullptr)
+		{
+			throw std::runtime_error(std::format("registry gap at display_id {}", id));
+		}
+		objects.push_back(read_object_cell(*entry, tiles_dir, source_cache, sheet_cache));
+	}
+
+	// Pack into sprites of at most objects_per_sheet, in display_id order (frame order == id order).
+	hb::shared::pak::pak_file output;
+	output.source_path = out_pak_path;
+	for (std::size_t base = 0; base < objects.size(); base += hb::shared::game::objects_per_sheet)
+	{
+		const std::size_t end = std::min(base + hb::shared::game::objects_per_sheet, objects.size());
+		std::vector<cropped_frame> chunk(objects.begin() + static_cast<std::ptrdiff_t>(base),
+		                                 objects.begin() + static_cast<std::ptrdiff_t>(end));
+		hb::shared::pak::sprite out_sprite;
+		const rgba_image sheet = pack_sheet(chunk, 0, out_sprite.frames);
+		out_sprite.image_data = encode_png(sheet, std::format("objects[{}]", output.sprites.size()));
+		std::cout << std::format("  sheet {} - {} objects, {}x{}\n", output.sprites.size(),
+		                         out_sprite.frames.size(), sheet.width, sheet.height);
+		output.sprites.push_back(std::move(out_sprite));
+	}
+
+	fs::create_directories(out_pak_path.parent_path());
+	hb::shared::pak::save(output, out_pak_path);
+
+	// Verify: every display_id resolves to a cell whose size + pivot match the source and whose
+	// pixels are identical to the baked (keyed) crop. The runtime pak is reloaded so on-disk bytes
+	// are checked.
+	const hb::shared::pak::pak_file reloaded = hb::shared::pak::load(out_pak_path);
+	std::vector<rgba_image> reloaded_sheets;
+	reloaded_sheets.reserve(reloaded.sprites.size());
+	for (std::size_t s = 0; s < reloaded.sprites.size(); ++s)
+	{
+		reloaded_sheets.push_back(decode_sheet(reloaded.sprites[s], std::format("verify sheet {}", s)));
+	}
+	for (std::uint16_t id = 1; id <= registry.size(); ++id)
+	{
+		const hb::shared::game::object_sheet_cell cell = hb::shared::game::object_sheet_cell_of(id);
+		if (cell.sprite >= reloaded.sprites.size() ||
+		    cell.frame >= reloaded.sprites[cell.sprite].frames.size())
+		{
+			throw std::runtime_error(std::format("verify: display_id {} has no cell in the output", id));
+		}
+		const hb::shared::pak::sprite_frame& frame = reloaded.sprites[cell.sprite].frames[cell.frame];
+		const cropped_frame& want = objects[id - 1];
+		if (frame.width != want.image.width || frame.height != want.image.height)
+		{
+			throw std::runtime_error(std::format("verify: display_id {} cell is {}x{}, expected {}x{}", id,
+			                                     frame.width, frame.height, want.image.width,
+			                                     want.image.height));
+		}
+		if (frame.pivot_x != want.pivot_x || frame.pivot_y != want.pivot_y)
+		{
+			throw std::runtime_error(std::format("verify: display_id {} pivot mismatch", id));
+		}
+		const rgba_image& sheet = reloaded_sheets[cell.sprite];
+		for (int row = 0; row < want.image.height; ++row)
+		{
+			const std::size_t to = (static_cast<std::size_t>(frame.y + row) * sheet.width + frame.x) * 4;
+			const std::size_t from = static_cast<std::size_t>(row) * want.image.width * 4;
+			if (std::memcmp(sheet.pixels.data() + to, want.image.pixels.data() + from,
+			                static_cast<std::size_t>(want.image.width) * 4) != 0)
+			{
+				throw std::runtime_error(
+					std::format("verify: display_id {} does not match its source cell", id));
+			}
+		}
+	}
+	std::cout << std::format("objects: {} objects in {} sheet(s) -> {} ({} B), all verified "
+	                         "(size + pivot + keyed pixels)\n",
+	                         registry.size(), output.sprites.size(), out_pak_path.string(),
+	                         fs::file_size(out_pak_path));
+}
+
+// Decodes a pak sprite to a full RGBA sheet once, caching by sprite index (a map references only a
+// small subset of sprites, so this avoids re-decoding the same sheet for every tile/object on it).
+const rgba_image& cached_sheet(const hb::shared::pak::pak_file& source, std::map<std::size_t, rgba_image>& cache,
+                               std::size_t sprite_index, const std::string& context)
+{
+	const auto found = cache.find(sprite_index);
+	if (found != cache.end())
+	{
+		return found->second;
+	}
+	const auto [inserted, ok] = cache.emplace(sprite_index, decode_sheet(source.sprites[sprite_index], context));
+	static_cast<void>(ok);
+	return inserted->second;
+}
+
+// Alpha-weighted 2x2 box downscale (half size). RGB is premultiplied by alpha before averaging so a
+// keyed cell's transparent-black border does not bleed dark fringes into the object's edges. Odd
+// dimensions clamp the sample box to the source bounds.
+rgba_image downscale_half(const rgba_image& src)
+{
+	rgba_image out;
+	out.width = std::max(1, (src.width + 1) / 2);
+	out.height = std::max(1, (src.height + 1) / 2);
+	out.pixels.assign(static_cast<std::size_t>(out.width) * out.height * 4, 0);
+	for (int oy = 0; oy < out.height; ++oy)
+	{
+		for (int ox = 0; ox < out.width; ++ox)
+		{
+			std::uint32_t sum_r = 0, sum_g = 0, sum_b = 0, sum_a = 0;
+			int samples = 0;
+			for (int dy = 0; dy < 2; ++dy)
+			{
+				const int sy = oy * 2 + dy;
+				if (sy >= src.height) continue;
+				for (int dx = 0; dx < 2; ++dx)
+				{
+					const int sx = ox * 2 + dx;
+					if (sx >= src.width) continue;
+					const std::uint8_t* p = src.pixels.data() + (static_cast<std::size_t>(sy) * src.width + sx) * 4;
+					const std::uint32_t a = p[3];
+					sum_r += p[0] * a;
+					sum_g += p[1] * a;
+					sum_b += p[2] * a;
+					sum_a += a;
+					++samples;
+				}
+			}
+			std::uint8_t* o = out.pixels.data() + (static_cast<std::size_t>(oy) * out.width + ox) * 4;
+			if (sum_a > 0)
+			{
+				o[0] = static_cast<std::uint8_t>(sum_r / sum_a);
+				o[1] = static_cast<std::uint8_t>(sum_g / sum_a);
+				o[2] = static_cast<std::uint8_t>(sum_b / sum_a);
+			}
+			o[3] = static_cast<std::uint8_t>(samples > 0 ? sum_a / static_cast<std::uint32_t>(samples) : 0);
+		}
+	}
+	return out;
+}
+
+// Alpha-over composite of src onto dest at (dest_x, dest_y), clipped to dest (objects can overhang the
+// map edge). Opaque source pixels copy; partial alpha blends; fully transparent pixels are skipped.
+void composite_over(rgba_image& dest, int dest_x, int dest_y, const rgba_image& src)
+{
+	for (int sy = 0; sy < src.height; ++sy)
+	{
+		const int ty = dest_y + sy;
+		if (ty < 0 || ty >= dest.height) continue;
+		for (int sx = 0; sx < src.width; ++sx)
+		{
+			const int tx = dest_x + sx;
+			if (tx < 0 || tx >= dest.width) continue;
+			const std::uint8_t* s = src.pixels.data() + (static_cast<std::size_t>(sy) * src.width + sx) * 4;
+			const std::uint32_t a = s[3];
+			if (a == 0) continue;
+			std::uint8_t* d = dest.pixels.data() + (static_cast<std::size_t>(ty) * dest.width + tx) * 4;
+			if (a == 255)
+			{
+				d[0] = s[0];
+				d[1] = s[1];
+				d[2] = s[2];
+				d[3] = 255;
+			}
+			else
+			{
+				const std::uint32_t ia = 255 - a;
+				d[0] = static_cast<std::uint8_t>((s[0] * a + d[0] * ia) / 255);
+				d[1] = static_cast<std::uint8_t>((s[1] * a + d[1] * ia) / 255);
+				d[2] = static_cast<std::uint8_t>((s[2] * a + d[2] * ia) / 255);
+				d[3] = static_cast<std::uint8_t>(a + (d[3] * ia) / 255);
+			}
+		}
+	}
+}
+
+// Crops a (sprite, frame) cell out of a runtime pak and downscales it to half size.
+rgba_image half_cell(const hb::shared::pak::pak_file& source, std::map<std::size_t, rgba_image>& cache,
+                     std::uint16_t sprite_index, std::uint16_t frame_index, const std::string& context)
+{
+	const rgba_image& sheet = cached_sheet(source, cache, sprite_index, context);
+	const hb::shared::pak::sprite_frame& f = source.sprites[sprite_index].frames[frame_index];
+	return downscale_half(crop(sheet, f.x, f.y, f.width, f.height, context));
+}
+
+// Bakes one inspectable PNG per map: the ground tiles + objects CPU-composited at 16 px/tile (half the
+// game's 32), matching the in-game look (depth-sorted objects with pivots over the ground). Reads back
+// the runtime tiles.pak/objects.pak (the exact shipped pixels) and resolves placements through the
+// object registry. Inspection step only - no pyramid, no minimaps.pak, no runtime wiring.
+void build_minimaps(const fs::path& maps_dir, const fs::path& sprites_dir, const fs::path& data_dir,
+                    const fs::path& out_dir)
+{
+	constexpr int bake_tile = 16; // half the game's 32 px/tile
+
+	const hb::shared::pak::pak_file tiles = hb::shared::pak::load(sprites_dir / "tiles.pak");
+	const hb::shared::pak::pak_file objects_art = hb::shared::pak::load(sprites_dir / "objects.pak");
+	hb::shared::game::object_registry registry;
+	const bool have_objects = registry.load(data_dir / "object_registry.json");
+	if (!have_objects)
+	{
+		std::cout << "minimap: object registry unavailable - baking ground only\n";
+	}
+	fs::create_directories(out_dir);
+
+	struct placed_object
+	{
+		int x = 0;
+		int y = 0;
+		std::uint16_t display_id = 0;
+	};
+
+	std::size_t map_count = 0;
+	for (const auto& dir_entry : fs::directory_iterator(maps_dir))
+	{
+		if (dir_entry.path().extension() != ".map") continue;
+		const std::string map_name = dir_entry.path().stem().string();
+		const hb::shared::game::map_data map = hb::shared::game::load_map(dir_entry.path());
+
+		// the composite, cleared to the in-game opaque-black void (cells with no tile stay void)
+		rgba_image canvas;
+		canvas.width = map.width * bake_tile;
+		canvas.height = map.height * bake_tile;
+		canvas.pixels.assign(static_cast<std::size_t>(canvas.width) * canvas.height * 4, 0);
+		for (std::size_t i = 3; i < canvas.pixels.size(); i += 4)
+		{
+			canvas.pixels[i] = 255;
+		}
+
+		std::map<std::size_t, rgba_image> tile_sheets;
+		std::map<std::size_t, rgba_image> object_sheets;
+
+		// ground pass: one opaque 32x32 tile cell per non-empty tile, downscaled to 16x16
+		std::size_t ground_drawn = 0;
+		for (int ty = 0; ty < map.height; ++ty)
+		{
+			for (int tx = 0; tx < map.width; ++tx)
+			{
+				const std::uint16_t id = map.tile_id[map.index(tx, ty)];
+				if (id == hb::shared::game::tile_registry::none) continue;
+				const hb::shared::game::tile_sheet_cell cell = hb::shared::game::tile_sheet_cell_of(id);
+				if (cell.sprite >= tiles.sprites.size() ||
+				    cell.frame >= tiles.sprites[cell.sprite].frames.size())
+				{
+					continue;
+				}
+				composite_over(canvas, tx * bake_tile, ty * bake_tile,
+				               half_cell(tiles, tile_sheets, cell.sprite, cell.frame, "tile"));
+				++ground_drawn;
+			}
+		}
+
+		// object pass: resolve placements, sort by tile y then x (the in-game depth order), composite
+		std::size_t object_drawn = 0;
+		const fs::path sidecar = data_dir / (map_name + ".mapobj.json");
+		if (have_objects && fs::exists(sidecar))
+		{
+			std::ifstream file(sidecar);
+			const nlohmann::json doc = nlohmann::json::parse(file);
+			std::vector<placed_object> items;
+			for (const auto& placement : doc.at("objects"))
+			{
+				const auto display = registry.find(placement.at("object_id").get<std::uint16_t>(),
+				                                    placement.at("frame").get<std::uint16_t>());
+				if (!display.has_value()) continue; // shadow / degenerate / unresolved - drawn as nothing
+				items.push_back({placement.at("x").get<int>(), placement.at("y").get<int>(), *display});
+			}
+			std::ranges::sort(items, [](const placed_object& a, const placed_object& b)
+			{
+				if (a.y != b.y) return a.y < b.y;
+				return a.x < b.x;
+			});
+			for (const placed_object& item : items)
+			{
+				const hb::shared::game::object_sheet_cell cell =
+					hb::shared::game::object_sheet_cell_of(item.display_id);
+				if (cell.sprite >= objects_art.sprites.size() ||
+				    cell.frame >= objects_art.sprites[cell.sprite].frames.size())
+				{
+					continue;
+				}
+				const hb::shared::pak::sprite_frame& f = objects_art.sprites[cell.sprite].frames[cell.frame];
+				// object cell top-left = tile + the sprite's own pivot, all at half scale
+				const int px = item.x * bake_tile + static_cast<int>(std::lround(f.pivot_x / 2.0));
+				const int py = item.y * bake_tile + static_cast<int>(std::lround(f.pivot_y / 2.0));
+				composite_over(canvas, px, py,
+				               half_cell(objects_art, object_sheets, cell.sprite, cell.frame, "object"));
+				++object_drawn;
+			}
+		}
+
+		const std::vector<std::uint8_t> png = encode_png(canvas, map_name);
+		const fs::path out_path = out_dir / (map_name + ".png");
+		std::ofstream out(out_path, std::ios::binary);
+		out.write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
+		std::cout << std::format("{}: {}x{} px, {} ground, {} object(s) -> {}\n", map_name, canvas.width,
+		                         canvas.height, ground_drawn, object_drawn, out_path.string());
+		++map_count;
+	}
+	std::cout << std::format("baked {} minimap(s) into {}\n", map_count, out_dir.string());
+}
+
 } // namespace
 
 int main(int argc, char* argv[])
@@ -788,6 +1179,49 @@ int main(int argc, char* argv[])
 			const fs::path out_pak = argv[3];
 			const fs::path tiles_dir = argc >= 5 ? fs::path(argv[4]) : fs::path("build/png_sprites");
 			build_tiles(registry_path, out_pak, tiles_dir);
+			return 0;
+		}
+
+		if (std::string_view(argv[1]) == "objreg")
+		{
+			if (argc < 4 || argc > 5)
+			{
+				std::cout << usage;
+				return 1;
+			}
+			const fs::path registry_path = argv[2];
+			const fs::path maps_dir = argv[3];
+			const fs::path tiles_dir = argc >= 5 ? fs::path(argv[4]) : fs::path("build/png_sprites");
+			hb::tools::assetc::build_object_registry(registry_path, maps_dir, tiles_dir);
+			return 0;
+		}
+
+		if (std::string_view(argv[1]) == "objects")
+		{
+			if (argc < 4 || argc > 5)
+			{
+				std::cout << usage;
+				return 1;
+			}
+			const fs::path registry_path = argv[2];
+			const fs::path out_pak = argv[3];
+			const fs::path tiles_dir = argc >= 5 ? fs::path(argv[4]) : fs::path("build/png_sprites");
+			build_objects(registry_path, out_pak, tiles_dir);
+			return 0;
+		}
+
+		if (std::string_view(argv[1]) == "minimap")
+		{
+			if (argc != 6)
+			{
+				std::cout << usage;
+				return 1;
+			}
+			const fs::path maps_dir = argv[2];
+			const fs::path sprites_dir = argv[3];
+			const fs::path data_dir = argv[4];
+			const fs::path out_dir = argv[5];
+			build_minimaps(maps_dir, sprites_dir, data_dir, out_dir);
 			return 0;
 		}
 

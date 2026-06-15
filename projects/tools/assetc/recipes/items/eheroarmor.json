@@ -1,5 +1,5 @@
-﻿{
-    "output_pak":  "assets/sprites/items/eheroarmor.pak",
+{
+    "output_pak":  "assets/client/sprites/items/eheroarmor.pak",
     "notes":  "item art \u0027eheroarmor\u0027 (armor rule; sources MHPMail1/WHPMail1, appearance M=8 W=9). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: eHeroArmor(M) (id 413, color 0); eHeroArmor(W) (id 414, color 0)",
     "sprites":  [
                     {

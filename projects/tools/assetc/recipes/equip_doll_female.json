@@ -1,5 +1,5 @@
-﻿{
-    "output_pak":  "assets/sprites/equip_doll_female.pak",
+{
+    "output_pak":  "assets/client/sprites/equip_doll_female.pak",
     "notes":  "the equipment-panel paper doll (item-equipW sprites 0/9/10), UI components drawn inside the inventory/character panel. Same dynamic appearance system as the world sprites: body = white-skin frame only (original baked black/white/yellow as frames 0/1/2) x skin_tints; underwear = grayscale brightness mask (original baked 8 colors) x underwear_tints; hair = 8 style frames as grayscale masks (original tinted additively at draw) x hair_tints - all from appearance_colors.h.",
     "sprites":  [
                     {

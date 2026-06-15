@@ -1,5 +1,5 @@
-﻿{
-    "output_pak":  "assets/sprites/ui_screens.pak",
+{
+    "output_pak":  "assets/client/sprites/ui_screens.pak",
     "sprites":  [
                     {
                         "name":  "main_menu",

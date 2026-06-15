@@ -1,8 +1,8 @@
 # world_boot_verify.ps1 - Phase C auto-test for the map registry + spawn validation.
 #
 # Boots the world server against a fresh, isolated set of databases under build/, with an
-# explicit config whose assets_dir points at the repo's assets/. Confirms the world.db map
-# registry seeds, the active map ('default') loads from its compiled .map, and the starting
+# explicit config whose assets_dir points at a staged server run dir. Confirms the world.db
+# map registry seeds, the active map ('default') loads from its compiled .map, and the starting
 # map's initial spawn point resolves to a valid (walkable, in-bounds) tile. Reads the
 # server's log file rather than stdout. Exits non-zero on failure.
 #
@@ -26,8 +26,8 @@ function Fail([string]$message) {
 }
 
 # The world server reads the compiled map; make sure it exists (Phase A output).
-if (-not (Test-Path (Join-Path $assets 'maps\default.map'))) {
-	Fail 'assets/maps/default.map missing - run map_convert_verify.ps1 first'
+if (-not (Test-Path (Join-Path $assets 'shared\maps\default.map'))) {
+	Fail 'assets/shared/maps/default.map missing - run map_convert_verify.ps1 first'
 }
 
 Write-Output "[1/3] building worldserver ($Configuration)"
@@ -39,6 +39,9 @@ if (-not (Test-Path $exe)) { Fail "worldserver.exe not found at $exe" }
 Write-Output '[2/3] booting against fresh databases'
 if (Test-Path $testDir) { Remove-Item $testDir -Recurse -Force }
 New-Item -ItemType Directory -Force $testDir | Out-Null
+# stage the server's OWN assets (db migrations + its own .map copy) into the throwaway run dir,
+# exactly as the real run/server deploy does - the server reads db + maps from here (assets_dir).
+& (Join-Path $PSScriptRoot 'deploy_assets.ps1') -Side server -Dest $testDir | Out-Null
 
 $config = [ordered]@{
 	bind_address = '127.0.0.1'
@@ -49,7 +52,7 @@ $config = [ordered]@{
 		gamedata = 'data/gamedata.db'
 		world    = 'data/world.db'
 	}
-	assets_dir   = $assets
+	assets_dir   = $testDir
 }
 Set-Content -Path (Join-Path $testDir 'worldserver.json') `
 	-Value ($config | ConvertTo-Json) -Encoding utf8

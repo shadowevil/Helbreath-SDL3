@@ -1,5 +1,5 @@
-﻿{
-    "output_pak":  "assets/sprites/items/blackshadowsword.pak",
+{
+    "output_pak":  "assets/client/sprites/items/blackshadowsword.pak",
     "notes":  "item art \u0027blackshadowsword\u0027 (melee rule; sources MBShadowSword/WBShadowSword, appearance M=33 W=33). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: BlackShadowSword (id 844, color 0)",
     "sprites":  [
                     {

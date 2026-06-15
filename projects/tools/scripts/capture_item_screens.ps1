@@ -23,7 +23,7 @@ $outDir = Join-Path $repo "build\screenshots\items"
 New-Item -ItemType Directory -Force $outDir | Out-Null
 
 if ($Items.Count -eq 0) {
-	$Items = Get-ChildItem (Join-Path $repo "assets\sprites\items") -Filter "*.pak" |
+	$Items = Get-ChildItem (Join-Path $repo "assets\client\sprites\items") -Filter "*.pak" |
 		Sort-Object Name | Select-Object -Skip $Skip -First $Count |
 		ForEach-Object { $_.BaseName }
 }

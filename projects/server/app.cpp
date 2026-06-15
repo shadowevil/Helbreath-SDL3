@@ -35,9 +35,10 @@ nlohmann::json default_config()
 		  {"world", "data/world.db"}}},
 		// internal login <-> world channel port (never client-facing)
 		{"interserver_port", hb::shared::net::world_interserver_port},
-		// assets root (versioned .sql migrations live under <assets_dir>/db/<name>/, maps
-		// under <assets_dir>/maps/); default resolves the repo's assets/ from run/server
-		{"assets_dir", "../../assets"},
+		// assets root: the server's OWN run folder. The deploy gives run/server its own db
+		// migrations (<assets_dir>/db/<name>/) and its own maps copy (<assets_dir>/maps/, .map
+		// only); "." resolves them from the working directory - never the client's asset tree.
+		{"assets_dir", "."},
 	};
 }
 
@@ -167,7 +168,7 @@ int run(int argc, char** argv)
 
 	const nlohmann::json config = hb::shared::config::load_or_create("worldserver.json", default_config());
 	const nlohmann::json& databases = config.at("databases");
-	const std::filesystem::path assets_dir = config.value("assets_dir", std::string("../../assets"));
+	const std::filesystem::path assets_dir = config.value("assets_dir", std::string("."));
 
 	hb::shared::db::database player;
 	hb::shared::db::database gamedata;

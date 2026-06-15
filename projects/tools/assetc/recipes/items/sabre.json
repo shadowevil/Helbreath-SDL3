@@ -1,5 +1,5 @@
-﻿{
-    "output_pak":  "assets/sprites/items/sabre.pak",
+{
+    "output_pak":  "assets/client/sprites/items/sabre.pak",
     "notes":  "item art \u0027sabre\u0027 (melee rule; sources Msw/Wsw, appearance M=4 W=4). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: Sabre (id 23, color 0); Sabre+1 (id 24, color 0); Sabre+2 (id 582, color 0)",
     "sprites":  [
                     {

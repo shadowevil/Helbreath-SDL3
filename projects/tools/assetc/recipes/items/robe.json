@@ -1,5 +1,5 @@
-﻿{
-    "output_pak":  "assets/sprites/items/robe.pak",
+{
+    "output_pak":  "assets/client/sprites/items/robe.pak",
     "notes":  "item art \u0027robe\u0027 (armor rule; sources MRobe1/WRobe1, appearance M=6 W=7). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: Robe(M) (id 590, color 0); WizardRobe(M) (id 685, color 11); DarkMageRobe (id 715, color 6); Robe(W) (id 591, color 0); WizardRobe(W) (id 686, color 11); DarkMageRobeW (id 733, color 6)",
     "sprites":  [
                     {

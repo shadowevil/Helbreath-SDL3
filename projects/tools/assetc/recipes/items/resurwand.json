@@ -1,5 +1,5 @@
-﻿{
-    "output_pak":  "assets/sprites/items/resurwand.pak",
+{
+    "output_pak":  "assets/client/sprites/items/resurwand.pak",
     "notes":  "item art \u0027resurwand\u0027 (melee rule; sources MReMagicWand/WReMagicWand, appearance M=38 W=38). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: ResurWand(MS.20) (id 865, color 0); ResurWand(MS.10) (id 866, color 0)",
     "sprites":  [
                     {

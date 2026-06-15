@@ -50,16 +50,19 @@ foreach ($proj in @('server\server.vcxproj', 'loginserver\loginserver.vcxproj',
 Write-Output '[2/6] preparing server run directory + databases'
 if (Test-Path $serverDir) { Remove-Item $serverDir -Recurse -Force }
 New-Item -ItemType Directory -Force $serverDir | Out-Null
+# stage the server's OWN assets (db migrations + its own .map copy) into the throwaway run dir,
+# exactly as the real run/server deploy does - the server reads db + maps from here (assets_dir).
+& (Join-Path $PSScriptRoot 'deploy_assets.ps1') -Side server -Dest $serverDir | Out-Null
 $loginConfig = [ordered]@{
 	bind_address = '127.0.0.1'; port = 18100; max_connections = 10
 	password_pepper = '00112233445566778899aabbccddeeff'
 	databases = [ordered]@{ player = 'data/player.db' }
-	assets_dir = $assets; world_address = '127.0.0.1'; world_interserver_port = 18301; world_game_port = 18201
+	assets_dir = $serverDir; world_address = '127.0.0.1'; world_interserver_port = 18301; world_game_port = 18201
 }
 $worldConfig = [ordered]@{
 	bind_address = '127.0.0.1'; port = 18201; interserver_port = 18301; max_players = 50
 	databases = [ordered]@{ player = 'data/player.db'; gamedata = 'data/gamedata.db'; world = 'data/world.db' }
-	assets_dir = $assets
+	assets_dir = $serverDir
 }
 Set-Content (Join-Path $serverDir 'loginserver.json') ($loginConfig | ConvertTo-Json) -Encoding utf8
 Set-Content (Join-Path $serverDir 'worldserver.json') ($worldConfig | ConvertTo-Json) -Encoding utf8

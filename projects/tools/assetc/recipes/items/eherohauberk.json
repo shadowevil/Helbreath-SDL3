@@ -1,5 +1,5 @@
-﻿{
-    "output_pak":  "assets/sprites/items/eherohauberk.pak",
+{
+    "output_pak":  "assets/client/sprites/items/eherohauberk.pak",
     "notes":  "item art \u0027eherohauberk\u0027 (armor rule; sources MHHauberk1/WHHauberk1, appearance M=3 W=4). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: eHeroHauberk(M) (id 421, color 0); eHeroHauberk(W) (id 422, color 0)",
     "sprites":  [
                     {

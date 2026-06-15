@@ -1,5 +1,5 @@
-﻿{
-    "output_pak":  "assets/sprites/items/goldenaxe.pak",
+{
+    "output_pak":  "assets/client/sprites/items/goldenaxe.pak",
     "notes":  "item art \u0027goldenaxe\u0027 (melee rule; sources MAxe5/WAxe5, appearance M=24 W=24). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: 4BladeGoldenAxe (id 74, color 0); GoldenAxe(LLF) (id 292, color 0)",
     "sprites":  [
                     {

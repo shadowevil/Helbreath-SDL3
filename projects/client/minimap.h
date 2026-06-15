@@ -35,8 +35,8 @@ enum class minimap_zoom : std::uint8_t
 //     four chunks at a chunk corner) - no per-chunk textures, nothing held beyond the current view.
 //
 // Zoomed in, the player cursor sits at the widget center and the world slides under it; zoomed fully
-// out, the map is fixed and the cursor moves to the player's real position. A default-constructed or
-// not-yet-built minimap is empty (draw is a safe no-op). Whole feature behind REAL_MINIMAP.
+// out, the map is fixed and the cursor moves to the player's real position. Before `begin_build`
+// binds a map, the minimap is empty (`is_empty()`) and draw is a safe no-op.
 class minimap
 {
 public:
@@ -48,7 +48,7 @@ public:
 	// Advances the incremental coarse-base bake (bounded work per frame). No-op once complete.
 	void update(renderer& target);
 
-	// Draws the minimap into widget_rect for the player's tile. No-op if not built.
+	// Draws the minimap into widget_rect for the player's tile. No-op while empty (before begin_build).
 	void draw(renderer& target, const rect& widget_rect, int player_tile_x, int player_tile_y,
 	          tile_atlas& atlas);
 

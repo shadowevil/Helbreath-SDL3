@@ -1,15 +1,16 @@
 #include "app.h"
 
-#include "shared/util/log.h"
+#include "client_assets.h"
+#include "tile_sheets.h"
+
+#include "shared/game/map_file.h"
+#include "shared/game/tile_registry.h"
 
 #include <imgui/imgui.h>
 
-#include <algorithm>
-#include <cstdlib>
-#include <format>
-#include <map>
-#include <string>
-#include <vector>
+#include <cfloat>
+#include <cstdint>
+#include <cstdio>
 
 namespace hb::tools::mapedit
 {
@@ -17,566 +18,393 @@ namespace hb::tools::mapedit
 namespace
 {
 
-// fixed dock geometry (logical pixels; the font scale enlarges contents within)
-constexpr float tool_column_width = 120.0f;
-constexpr float right_panel_width = 360.0f;
-constexpr float tool_options_height = 64.0f;
+namespace mf = hb::shared::game::map_flags;
 
-// edge-docked panels: pinned, non-movable, no scroll-to-front stealing
-constexpr ImGuiWindowFlags dock_flags = ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
-                                        ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar |
-                                        ImGuiWindowFlags_NoBringToFrontOnFocus;
-
-const ImVec4 accent_color{0.20f, 0.50f, 0.90f, 1.0f};
-const ImVec4 solving_color{0.50f, 0.80f, 1.0f, 1.0f};
-const ImVec4 ok_color{1.0f, 0.86f, 0.0f, 1.0f};
-const ImVec4 fail_color{1.0f, 0.35f, 0.35f, 1.0f};
-const ImVec4 island_color{1.0f, 0.55f, 0.20f, 1.0f};
-
-const char* tool_name(editor_tool tool)
+// Anchors a panel exactly to a window-pixel rect; the caller always pairs this with End().
+bool begin_panel(const char* name, const SDL_FRect& rect)
 {
-	switch (tool)
-	{
-	case editor_tool::select: return "Select";
-	case editor_tool::eyedrop: return "Eyedropper";
-	case editor_tool::brush: return "Brush";
-	case editor_tool::fill: return "Fill";
-	case editor_tool::rect_fill: return "Rectangle";
-	default: return "?";
-	}
+	ImGui::SetNextWindowPos(ImVec2(rect.x, rect.y));
+	ImGui::SetNextWindowSize(ImVec2(rect.w, rect.h));
+	const ImGuiWindowFlags flags = ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
+	                               ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoBringToFrontOnFocus;
+	return ImGui::Begin(name, nullptr, flags);
 }
 
-const char* tool_hint(editor_tool tool)
+// A colored swatch followed by an attribute-overlay checkbox (the legend doubles as a toggle).
+void overlay_checkbox(const char* label, bool* value, ImU32 color)
 {
-	switch (tool)
-	{
-	case editor_tool::select: return "left-drag a map to move it (snaps to the block grid)";
-	case editor_tool::eyedrop: return "click any tile to set the active terrain family";
-	case editor_tool::brush: return "left paints, right erases - sized/shaped stamp";
-	case editor_tool::fill: return "click empty space to flood it with the family";
-	case editor_tool::rect_fill: return "drag a rectangle; empty space inside is generated";
-	default: return "";
-	}
-}
-
-const char* attribute_text(std::uint8_t attribute)
-{
-	switch (attribute)
-	{
-	case tile_attribute::blocked: return "blocked";
-	case tile_attribute::teleport: return "teleport";
-	case tile_attribute::farm: return "farm";
-	case tile_attribute::none: return "-";
-	default: return "unexpected";
-	}
+	const ImVec2 origin = ImGui::GetCursorScreenPos();
+	const float box = ImGui::GetFrameHeight();
+	ImGui::GetWindowDrawList()->AddRectFilled(origin, ImVec2(origin.x + box, origin.y + box), color);
+	ImGui::GetWindowDrawList()->AddRect(origin, ImVec2(origin.x + box, origin.y + box),
+	                                    IM_COL32(255, 255, 255, 60));
+	ImGui::Dummy(ImVec2(box, box));
+	ImGui::SameLine();
+	ImGui::Checkbox(label, value);
 }
 
 } // namespace
 
 void app::draw_ui()
 {
-	const ImGuiIO& io = ImGui::GetIO();
-
 	draw_menu_bar();
-	const float menu_height = ImGui::GetFrameHeight();
-	const float status_height = ImGui::GetFrameHeightWithSpacing();
-	const float body_top = menu_height;
-	const float body_height = io.DisplaySize.y - menu_height - status_height;
-
-	draw_tool_column(0.0f, body_top, tool_column_width, body_height);
-
-	const float center_left = tool_column_width;
-	const float center_width = io.DisplaySize.x - tool_column_width - right_panel_width;
-	draw_tool_options(center_left, body_top, center_width, tool_options_height);
-
-	draw_right_panel(io.DisplaySize.x - right_panel_width, body_top, right_panel_width, body_height);
-	draw_status_bar(status_height);
-	draw_teleport_tooltip();
+	draw_toolbox();
+	draw_info_panel();
+	draw_tile_box();
+	draw_context_menu();
 }
 
 void app::draw_menu_bar()
 {
 	if (!ImGui::BeginMainMenuBar()) return;
+	m_menu_height = ImGui::GetWindowSize().y;
 
 	if (ImGui::BeginMenu("File"))
 	{
-		if (ImGui::MenuItem("Save session")) save_session();
-		if (ImGui::MenuItem("Load session")) load_session();
+		if (ImGui::MenuItem("Open client folder...")) prompt_open_client();
+		if (ImGui::BeginMenu("Open map", m_assets != nullptr))
+		{
+			if (m_assets != nullptr)
+			{
+				for (const std::string& name : m_assets->map_names())
+				{
+					const bool selected = m_document.is_loaded() && m_document.internal_name() == name;
+					if (ImGui::MenuItem(name.c_str(), nullptr, selected)) open_map(name);
+				}
+			}
+			ImGui::EndMenu();
+		}
 		ImGui::Separator();
-		if (ImGui::MenuItem("Quit")) m_running = false;
-		ImGui::EndMenu();
-	}
-	if (ImGui::BeginMenu("View"))
-	{
-		ImGui::MenuItem("Attributes", nullptr, &m_view.show_attributes);
-		ImGui::MenuItem("Teleports", nullptr, &m_view.show_teleports);
-		ImGui::MenuItem("Map borders", nullptr, &m_view.show_placement_borders);
-		ImGui::MenuItem("Override highlight", nullptr, &m_view.show_overrides);
+		if (ImGui::MenuItem("Save", "Ctrl+S", false, m_document.is_loaded())) save_map();
+		if (ImGui::MenuItem("Save As...", nullptr, false, m_document.is_loaded())) save_map_as();
 		ImGui::Separator();
-		if (ImGui::MenuItem("Frame all", "F")) m_frame_all_pending = true;
+		if (ImGui::MenuItem("Exit")) m_running = false;
 		ImGui::EndMenu();
 	}
 
-	// right-aligned live status: solving indicator + zoom
-	const std::string zoom = std::format("zoom {:.0f}%", m_canvas->zoom() * 100.0);
-	const char* solving = m_gen_running ? "solving... " : (m_layout_dirty ? "pending... " : "");
-	const float right = ImGui::GetWindowWidth() - ImGui::CalcTextSize(zoom.c_str()).x -
-	                    ImGui::CalcTextSize(solving).x - 30.0f;
-	ImGui::SameLine(std::max(right, 0.0f));
-	if (solving[0] != '\0') ImGui::TextColored(solving_color, "%s", solving);
-	ImGui::TextDisabled("%s", zoom.c_str());
+	if (ImGui::BeginMenu("View"))
+	{
+		ImGui::MenuItem("Blocked overlay", nullptr, &m_state.overlays.blocked);
+		ImGui::MenuItem("Farm overlay", nullptr, &m_state.overlays.farm);
+		ImGui::MenuItem("Water overlay", nullptr, &m_state.overlays.water);
+		ImGui::Separator();
+		if (ImGui::MenuItem("Show all attributes")) m_state.overlays = overlay_flags{true, true, true};
+		if (ImGui::MenuItem("Hide all attributes")) m_state.overlays = overlay_flags{};
+		ImGui::Separator();
+		ImGui::MenuItem("Tile grid", "G", &m_state.show_grid);
+		ImGui::EndMenu();
+	}
+
+	if (ImGui::BeginMenu("Tools"))
+	{
+		if (ImGui::MenuItem("Brush", "B", m_state.active == tool::brush)) m_state.active = tool::brush;
+		if (ImGui::MenuItem("Dropper", "D", m_state.active == tool::dropper)) m_state.active = tool::dropper;
+		if (ImGui::MenuItem("Eraser", "E", m_state.active == tool::eraser)) m_state.active = tool::eraser;
+		if (ImGui::MenuItem("Blocker", "K", m_state.active == tool::blocker)) m_state.active = tool::blocker;
+		if (ImGui::MenuItem("Clone", "C", m_state.active == tool::clone)) m_state.active = tool::clone;
+		ImGui::Separator();
+		if (ImGui::MenuItem("Swap foreground/background", "X")) m_state.swap_slots();
+		ImGui::EndMenu();
+	}
+
 	ImGui::EndMainMenuBar();
 }
 
-void app::draw_tool_column(float x, float y, float w, float h)
+void app::draw_toolbox()
 {
-	ImGui::SetNextWindowPos(ImVec2(x, y), ImGuiCond_Always);
-	ImGui::SetNextWindowSize(ImVec2(w, h), ImGuiCond_Always);
-	if (!ImGui::Begin("##tool_column", nullptr, dock_flags))
+	if (begin_panel("Toolbox##toolbox", m_left_rect))
 	{
-		ImGui::End();
-		return;
-	}
-
-	ImGui::TextDisabled("TOOLS");
-	ImGui::Separator();
-	const auto tool_button = [this](const char* label, const char* key, editor_tool tool)
-	{
-		const bool active = (m_tool == tool);
-		if (active) ImGui::PushStyleColor(ImGuiCol_Button, accent_color);
-		if (ImGui::Button(std::format("{}\n[{}]", label, key).c_str(), ImVec2(-1.0f, 42.0f)))
+		const auto tool_button = [this](const char* label, tool which)
 		{
-			m_tool = tool;
+			const bool active = m_state.active == which;
+			if (active) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.45f, 0.75f, 1.0f));
+			if (ImGui::Button(label, ImVec2(-FLT_MIN, 0.0f))) m_state.active = which;
+			if (active) ImGui::PopStyleColor();
+		};
+
+		ImGui::TextUnformatted("Tools");
+		tool_button("Brush (B)", tool::brush);
+		tool_button("Dropper (D)", tool::dropper);
+		tool_button("Eraser (E)", tool::eraser);
+		tool_button("Blocker (K)", tool::blocker);
+		tool_button("Clone (C)", tool::clone);
+
+		if (m_state.active == tool::clone)
+		{
+			if (m_state.clip.valid())
+			{
+				ImGui::Text("Clip: %d x %d", m_state.clip.width, m_state.clip.height);
+			}
+			else
+			{
+				ImGui::TextDisabled("No selection yet");
+			}
+			ImGui::TextDisabled("Shift+Drag: pick selection");
+			ImGui::TextDisabled("Drag: stamp the clip");
 		}
-		if (active) ImGui::PopStyleColor();
-	};
-	tool_button("Select", "V", editor_tool::select);
-	tool_button("Eyedrop", "E", editor_tool::eyedrop);
-	tool_button("Brush", "B", editor_tool::brush);
-	tool_button("Fill", "G", editor_tool::fill);
-	tool_button("Rect", "R", editor_tool::rect_fill);
 
-	ImGui::End();
-}
+		ImGui::Separator();
+		ImGui::TextUnformatted("Active tiles");
 
-void app::draw_tool_options(float x, float y, float w, float h)
-{
-	ImGui::SetNextWindowPos(ImVec2(x, y), ImGuiCond_Always);
-	ImGui::SetNextWindowSize(ImVec2(w, h), ImGuiCond_Always);
-	if (!ImGui::Begin("##tool_options", nullptr, dock_flags))
-	{
-		ImGui::End();
-		return;
-	}
-
-	ImGui::TextColored(accent_color, "%s", tool_name(m_tool));
-	ImGui::SameLine();
-	ImGui::TextDisabled("|");
-	ImGui::SameLine();
-	if (m_fill_floor_id != 0) ImGui::Text("family %u", m_fill_floor_id);
-	else ImGui::TextDisabled("no family (eyedrop a tile)");
-
-	if (m_tool == editor_tool::brush)
-	{
+		constexpr float slot_size = 48.0f;
+		ImGui::BeginGroup();
+		ImGui::TextUnformatted("FG");
+		draw_tile_image(m_state.foreground_tile, slot_size);
+		ImGui::Text("%u", m_state.foreground_tile);
+		ImGui::EndGroup();
 		ImGui::SameLine();
-		ImGui::SetNextItemWidth(170.0f);
-		ImGui::SliderInt("size", &m_brush_size, min_brush_size, max_brush_size, "%d blocks");
-		ImGui::SameLine();
-		ImGui::SetNextItemWidth(110.0f);
-		ImGui::Combo("shape", &m_brush_shape, "square\0circle\0");
-	}
+		ImGui::BeginGroup();
+		ImGui::TextUnformatted("BG");
+		draw_tile_image(m_state.background_tile, slot_size);
+		ImGui::Text("%u", m_state.background_tile);
+		ImGui::EndGroup();
+		if (ImGui::Button("Swap (X)", ImVec2(-FLT_MIN, 0.0f))) m_state.swap_slots();
 
-	ImGui::TextDisabled("%s", tool_hint(m_tool));
-	ImGui::End();
-}
-
-void app::draw_right_panel(float x, float y, float w, float h)
-{
-	ImGui::SetNextWindowPos(ImVec2(x, y), ImGuiCond_Always);
-	ImGui::SetNextWindowSize(ImVec2(w, h), ImGuiCond_Always);
-	if (!ImGui::Begin("##right_panel", nullptr, dock_flags))
-	{
-		ImGui::End();
-		return;
-	}
-
-	if (ImGui::BeginTabBar("##tabs"))
-	{
-		if (ImGui::BeginTabItem("Maps"))
-		{
-			draw_maps_tab();
-			ImGui::EndTabItem();
-		}
-		if (ImGui::BeginTabItem("Layout"))
-		{
-			draw_layout_tab();
-			ImGui::EndTabItem();
-		}
-		if (ImGui::BeginTabItem("Help"))
-		{
-			draw_view_tab();
-			ImGui::EndTabItem();
-		}
-		ImGui::EndTabBar();
+		ImGui::Separator();
+		ImGui::TextDisabled("Alt + Wheel : zoom");
+		ImGui::TextDisabled("Space + Drag: pan");
+		ImGui::TextDisabled("Middle click: find tile");
+		ImGui::TextDisabled("Right click : attributes");
 	}
 	ImGui::End();
 }
 
-void app::draw_maps_tab()
+void app::draw_info_panel()
 {
-	static char filter[64] = "";
-	ImGui::SetNextItemWidth(-1.0f);
-	ImGui::InputTextWithHint("##filter", "filter maps...", filter, sizeof(filter));
-
-	if (!ImGui::BeginTable("map_table", 4,
-	                       ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
-	                       ImGuiTableFlags_SizingStretchProp))
+	if (begin_panel("Inspector##info", m_right_rect))
 	{
-		return;
-	}
-	ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthStretch);
-	ImGui::TableSetupColumn("size", ImGuiTableColumnFlags_WidthFixed);
-	ImGui::TableSetupColumn("links", ImGuiTableColumnFlags_WidthFixed);
-	ImGui::TableSetupColumn("##action", ImGuiTableColumnFlags_WidthFixed);
-	ImGui::TableSetupScrollFreeze(0, 1);
-	ImGui::TableHeadersRow();
-
-	const std::string filter_text = filter;
-	for (const amd_entry& entry : m_map_entries)
-	{
-		if (!filter_text.empty() && entry.name.find(filter_text) == std::string::npos) continue;
-
-		ImGui::TableNextRow();
-		ImGui::TableNextColumn();
-		ImGui::TextUnformatted(entry.name.c_str());
-		if (m_teleports.is_isolated(entry.name))
+		if (m_assets != nullptr)
 		{
-			ImGui::SameLine();
-			ImGui::TextColored(island_color, "[island]");
-		}
-
-		ImGui::TableNextColumn();
-		ImGui::Text("%dx%d", entry.width, entry.height);
-
-		ImGui::TableNextColumn();
-		const auto connectivity = m_teleports.connectivity.find(entry.name);
-		if (connectivity != m_teleports.connectivity.end())
-		{
-			ImGui::Text("%d>%d", connectivity->second.inbound, connectivity->second.outbound);
+			ImGui::Text("Client: %s", m_assets->folder().filename().string().c_str());
 		}
 		else
 		{
-			ImGui::TextUnformatted("-");
+			ImGui::TextUnformatted("No client folder loaded.");
 		}
+		ImGui::Separator();
 
-		ImGui::TableNextColumn();
-		ImGui::PushID(entry.name.c_str());
-		placement* placed = m_canvas->find(entry.name);
-		if (placed == nullptr)
+		if (m_document.is_loaded())
 		{
-			if (ImGui::SmallButton("add"))
+			ImGui::Text("Map: %s%s", m_document.internal_name().c_str(),
+			            m_document.is_dirty() ? " *" : "");
+			ImGui::Text("Size: %d x %d", m_document.width(), m_document.height());
+			ImGui::Text("Zoom: %.2fx", static_cast<double>(m_view.zoom()));
+			ImGui::Separator();
+
+			ImGui::TextUnformatted("Hovered tile");
+			if (m_hover_valid)
 			{
-				add_map_to_canvas(entry, m_hover.world_tile_x, m_hover.world_tile_y);
-			}
-		}
-		else if (ImGui::SmallButton("focus"))
-		{
-			focus_placement(*placed);
-			m_selected = placed;
-		}
-		ImGui::PopID();
-	}
-	ImGui::EndTable();
-}
-
-void app::draw_layout_tab()
-{
-	ImGui::SeparatorText("placed maps");
-	if (m_canvas->placements().empty())
-	{
-		ImGui::TextDisabled("no maps placed - add one from the Maps tab");
-	}
-
-	const placement* remove_request = nullptr;
-	for (const auto& placed : m_canvas->placements())
-	{
-		ImGui::PushID(placed.get());
-		const bool is_selected = (placed.get() == m_selected);
-		if (ImGui::Selectable(placed->map.name.c_str(), is_selected,
-		                      ImGuiSelectableFlags_AllowDoubleClick))
-		{
-			m_selected = placed.get();
-			if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) focus_placement(*placed);
-		}
-		ImGui::SameLine();
-		ImGui::TextDisabled("(%d, %d)", placed->tile_x, placed->tile_y);
-		ImGui::SameLine(ImGui::GetContentRegionAvail().x);
-		if (ImGui::SmallButton("x")) remove_request = placed.get();
-		ImGui::PopID();
-	}
-	if (remove_request != nullptr)
-	{
-		finish_pending_generation(); // a worker may hold this map's pointer
-		if (m_selected == remove_request) m_selected = nullptr;
-		m_canvas->remove(remove_request);
-		mark_layout_changed();
-	}
-
-	if (m_selected != nullptr)
-	{
-		int position[2] = {m_selected->tile_x, m_selected->tile_y};
-		ImGui::SetNextItemWidth(180.0f);
-		if (ImGui::InputInt2(std::format("{}##sel", m_selected->map.name).c_str(), position))
-		{
-			m_selected->tile_x = position[0] - (((position[0] % block_width_tiles) + block_width_tiles) % block_width_tiles);
-			m_selected->tile_y = position[1] - (((position[1] % block_height_tiles) + block_height_tiles) % block_height_tiles);
-			mark_layout_changed();
-		}
-	}
-
-	ImGui::SeparatorText("map bounds");
-	if (ImGui::Checkbox("manual bounds", &m_manual_bounds) && m_manual_bounds)
-	{
-		if (const auto bounds = m_canvas->bounding_box(); bounds.has_value()) m_bounds = *bounds;
-		mark_layout_changed();
-	}
-	if (m_manual_bounds)
-	{
-		int origin[2] = {m_bounds.x, m_bounds.y};
-		int size[2] = {m_bounds.width, m_bounds.height};
-		bool changed = false;
-		ImGui::SetNextItemWidth(180.0f);
-		changed |= ImGui::InputInt2("origin", origin);
-		ImGui::SetNextItemWidth(180.0f);
-		changed |= ImGui::InputInt2("size", size);
-		if (changed)
-		{
-			m_bounds = {origin[0], origin[1], std::max(size[0], 0), std::max(size[1], 0)};
-			mark_layout_changed();
-		}
-		if (ImGui::SmallButton("from placements"))
-		{
-			if (const auto bounds = m_canvas->bounding_box(); bounds.has_value())
-			{
-				m_bounds = *bounds;
-				mark_layout_changed();
-			}
-		}
-	}
-	else if (const auto bounds = m_canvas->bounding_box(); bounds.has_value())
-	{
-		ImGui::TextDisabled("auto: %d x %d at (%d, %d)", bounds->width, bounds->height,
-		                    bounds->x, bounds->y);
-	}
-
-	ImGui::SeparatorText("generation");
-	if (!m_patterns.ready())
-	{
-		ImGui::TextDisabled("mining tile patterns...");
-		return;
-	}
-
-	if (ImGui::Button("re-roll seams"))
-	{
-		m_seam_salt++;
-		mark_layout_changed();
-	}
-	ImGui::SetNextItemWidth(180.0f);
-	if (ImGui::SliderInt("merge depth", &m_seam_margin, min_seam_margin_tiles,
-	                     max_seam_margin_tiles, "%d tiles"))
-	{
-		mark_layout_changed();
-	}
-
-	ImGui::Text("%zu fill | %zu rect | %zu brush", m_fill_operations.size(),
-	            m_rect_operations.size(), m_brush_blocks.size());
-	if (!m_fill_operations.empty())
-	{
-		if (ImGui::SmallButton("clear fills")) { m_fill_operations.clear(); mark_layout_changed(); }
-		ImGui::SameLine();
-	}
-	if (!m_rect_operations.empty())
-	{
-		if (ImGui::SmallButton("clear rects")) { m_rect_operations.clear(); mark_layout_changed(); }
-		ImGui::SameLine();
-	}
-	if (!m_brush_blocks.empty())
-	{
-		if (ImGui::SmallButton("clear brush")) m_brush_blocks.clear();
-		ImGui::SameLine();
-	}
-	ImGui::NewLine();
-	if (!m_removed_teleports.empty())
-	{
-		if (ImGui::SmallButton(std::format("restore {} removed warp(s)##restore",
-		                                   m_removed_teleports.size()).c_str()))
-		{
-			m_removed_teleports.clear();
-		}
-	}
-
-	if (m_gen_running)
-	{
-		ImGui::TextColored(solving_color, "solving in background...");
-	}
-	else if (m_layout_dirty)
-	{
-		ImGui::TextDisabled("waiting for rest...");
-	}
-
-	// per-region report (the quality numbers)
-	if (ImGui::BeginChild("##regions", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders))
-	{
-		for (const override_region& region : m_overrides.regions())
-		{
-			const char* kind = "seam";
-			if (region.source == override_source::fill) kind = "fill";
-			else if (region.source == override_source::rect_fill) kind = "rect";
-			if (region.state == region_state::solved)
-			{
-				ImGui::TextColored(ok_color, "%s %s%s%s", kind, region.pair_a.c_str(),
-				                   region.pair_a.empty() ? "" : "|", region.pair_b.c_str());
-				ImGui::SameLine();
-				ImGui::TextDisabled("%dx%d %ums novel %d quads %d path %s",
-				                    region.zone.width, region.zone.height,
-				                    region.solve_milliseconds, region.novel_pairs,
-				                    region.novel_quads, region.connected ? "yes" : "NO");
-				if (!region.failure_reason.empty())
+				ImGui::Text("Coords: %d, %d", m_hover_x, m_hover_y);
+				const std::uint16_t id = m_document.tile_at(m_hover_x, m_hover_y);
+				ImGui::Text("Tile id: %u", id);
+				if (m_assets != nullptr)
 				{
-					ImGui::TextColored(fail_color, "  %s", region.failure_reason.c_str());
+					const hb::shared::game::tile_entry* entry = m_assets->registry().entry_of(id);
+					if (entry != nullptr)
+					{
+						ImGui::Text("Source: floor %u, frame %u (%s)", entry->floor_id, entry->frame,
+						            entry->category.c_str());
+					}
+				}
+				const std::uint8_t attribute = m_document.attribute_at(m_hover_x, m_hover_y);
+				ImGui::TextUnformatted("Attributes:");
+				if (attribute == mf::none)
+				{
+					ImGui::BulletText("(none)");
+				}
+				else
+				{
+					if ((attribute & mf::blocked) != 0) ImGui::BulletText("blocked (non-walkable)");
+					if ((attribute & mf::farm) != 0) ImGui::BulletText("farm");
+					if ((attribute & mf::water) != 0) ImGui::BulletText("water");
 				}
 			}
-			else if (region.state == region_state::failed)
+			else
 			{
-				ImGui::TextColored(fail_color, "%s %s|%s: %s", kind, region.pair_a.c_str(),
-				                   region.pair_b.c_str(), region.failure_reason.c_str());
+				ImGui::TextDisabled("(hover the map)");
+			}
+			ImGui::Separator();
+			ImGui::Text("FG tile: %u    BG tile: %u", m_state.foreground_tile, m_state.background_tile);
+		}
+		else
+		{
+			ImGui::TextUnformatted("Open a map from the File menu.");
+		}
+		ImGui::Separator();
+
+		ImGui::TextUnformatted("Attribute overlays");
+		overlay_checkbox("Blocked", &m_state.overlays.blocked, IM_COL32(220, 50, 50, 255));
+		overlay_checkbox("Farm", &m_state.overlays.farm, IM_COL32(210, 175, 45, 255));
+		overlay_checkbox("Water", &m_state.overlays.water, IM_COL32(50, 120, 225, 255));
+		if (ImGui::SmallButton("All")) m_state.overlays = overlay_flags{true, true, true};
+		ImGui::SameLine();
+		if (ImGui::SmallButton("None")) m_state.overlays = overlay_flags{};
+
+		ImGui::Separator();
+		ImGui::TextWrapped("%s", m_status.c_str());
+	}
+	ImGui::End();
+}
+
+void app::draw_tile_box()
+{
+	if (begin_panel("Tile box##tiles", m_bottom_rect))
+	{
+		if (m_sheets == nullptr)
+		{
+			ImGui::TextUnformatted("Load a client folder to browse tiles.");
+		}
+		else
+		{
+			const std::size_t total = m_sheets->total_tiles();
+			const ImGuiStyle& style = ImGui::GetStyle();
+			constexpr float thumb = 40.0f;
+			const float cell_width = thumb + style.FramePadding.x * 2.0f + style.ItemSpacing.x;
+			const float row_height = thumb + style.FramePadding.y * 2.0f + style.ItemSpacing.y;
+			const float available = ImGui::GetContentRegionAvail().x;
+			const int columns = std::max(1, static_cast<int>(available / cell_width));
+			const int rows = static_cast<int>((total + static_cast<std::size_t>(columns) - 1) /
+			                                  static_cast<std::size_t>(columns));
+
+			// Middle-click on the canvas asks the tile box to jump to a tile (without selecting it).
+			if (m_state.scroll_to_tile != 0)
+			{
+				const int target_row = (m_state.scroll_to_tile - 1) / columns;
+				ImGui::SetScrollY(static_cast<float>(target_row) * row_height);
+				m_state.scroll_to_tile = 0;
+			}
+
+			ImGuiListClipper clipper;
+			clipper.Begin(rows, row_height);
+			while (clipper.Step())
+			{
+				for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row)
+				{
+					for (int column = 0; column < columns; ++column)
+					{
+						const std::size_t index =
+							static_cast<std::size_t>(row) * static_cast<std::size_t>(columns) +
+							static_cast<std::size_t>(column);
+						if (index >= total) break;
+						const std::uint16_t tile_id = static_cast<std::uint16_t>(index + 1);
+
+						int highlight_kind = 0;
+						if (tile_id == m_state.foreground_tile) highlight_kind = 1;
+						else if (tile_id == m_state.highlight_tile) highlight_kind = 2;
+
+						ImGui::PushID(static_cast<int>(tile_id));
+						if (draw_tile_button(tile_id, thumb, highlight_kind))
+						{
+							m_state.foreground_tile = tile_id;
+							m_state.highlight_tile = tile_id;
+						}
+						if (ImGui::IsItemHovered()) ImGui::SetTooltip("tile %u", tile_id);
+						ImGui::PopID();
+
+						if (column + 1 < columns) ImGui::SameLine();
+					}
+				}
+			}
+			clipper.End();
+		}
+	}
+	ImGui::End();
+}
+
+void app::draw_context_menu()
+{
+	if (m_open_context)
+	{
+		ImGui::OpenPopup("tile_attributes");
+		m_open_context = false;
+	}
+	if (ImGui::BeginPopup("tile_attributes"))
+	{
+		if (m_document.in_bounds(m_context_x, m_context_y))
+		{
+			ImGui::Text("Tile (%d, %d)", m_context_x, m_context_y);
+			ImGui::Text("id %u", m_document.tile_at(m_context_x, m_context_y));
+			ImGui::Separator();
+			const std::uint8_t attribute = m_document.attribute_at(m_context_x, m_context_y);
+			bool blocked = (attribute & mf::blocked) != 0;
+			bool farm = (attribute & mf::farm) != 0;
+			bool water = (attribute & mf::water) != 0;
+			if (ImGui::Checkbox("Blocked (non-walkable)", &blocked))
+			{
+				m_document.set_attribute_bit(m_context_x, m_context_y, mf::blocked, blocked);
+			}
+			if (ImGui::Checkbox("Farm", &farm))
+			{
+				m_document.set_attribute_bit(m_context_x, m_context_y, mf::farm, farm);
+			}
+			if (ImGui::Checkbox("Water", &water))
+			{
+				m_document.set_attribute_bit(m_context_x, m_context_y, mf::water, water);
 			}
 		}
-	}
-	ImGui::EndChild();
-}
-
-void app::draw_view_tab()
-{
-	ImGui::SeparatorText("overlays");
-	ImGui::Checkbox("attributes", &m_view.show_attributes);
-	ImGui::Checkbox("teleports", &m_view.show_teleports);
-	ImGui::Checkbox("map borders", &m_view.show_placement_borders);
-	ImGui::Checkbox("override highlight", &m_view.show_overrides);
-
-	ImGui::SeparatorText("shortcuts");
-	ImGui::TextDisabled("V / E / B / G / R    select tools");
-	ImGui::TextDisabled("Esc                   back to Select");
-	ImGui::TextDisabled("middle / right drag   pan");
-	ImGui::TextDisabled("wheel                 zoom");
-	ImGui::TextDisabled("arrows                nudge selected map");
-	ImGui::TextDisabled("Del                   remove selected map");
-	ImGui::TextDisabled("F                     frame all");
-	ImGui::TextDisabled("T                     remove hovered warps");
-
-	if (!m_session_message.empty())
-	{
-		ImGui::SeparatorText("last action");
-		ImGui::TextWrapped("%s", m_session_message.c_str());
-	}
-}
-
-void app::draw_teleport_tooltip()
-{
-	if (!m_view.show_teleports || m_hover.over == nullptr) return;
-	if (ImGui::GetIO().WantCaptureMouse) return; // never through a panel
-
-	constexpr int match_reach_tiles = 1;
-	const std::string& hovered_map = m_hover.over->map.name;
-	const auto within_reach = [](int a, int b) { return std::abs(a - b) <= match_reach_tiles; };
-
-	std::vector<std::string> gate_lines;
-	std::map<std::string, int> arrivals;
-	for (const teleport_link& link : m_teleports.links)
-	{
-		if (is_teleport_removed(link)) continue;
-		if (link.source_map == hovered_map && within_reach(link.source_x, m_hover.local_x) &&
-		    within_reach(link.source_y, m_hover.local_y))
+		else
 		{
-			const bool placed = m_canvas->find(link.destination_map) != nullptr;
-			std::string line = std::format("-> {} ({}, {}){}", link.destination_map,
-			                               link.destination_x, link.destination_y,
-			                               placed ? "" : "  [not placed]");
-			if (std::ranges::find(gate_lines, line) == gate_lines.end())
-			{
-				gate_lines.push_back(std::move(line));
-			}
+			ImGui::TextUnformatted("(out of bounds)");
 		}
-		if (link.destination_map == hovered_map && within_reach(link.destination_x, m_hover.local_x) &&
-		    within_reach(link.destination_y, m_hover.local_y))
-		{
-			arrivals[link.source_map]++;
-		}
+		ImGui::EndPopup();
 	}
-	if (gate_lines.empty() && arrivals.empty()) return;
-
-	ImGui::BeginTooltip();
-	for (const std::string& line : gate_lines)
-	{
-		ImGui::TextColored(ImVec4(0.4f, 1.0f, 1.0f, 1.0f), "%s", line.c_str());
-	}
-	for (const auto& [source_map, count] : arrivals)
-	{
-		ImGui::TextColored(ImVec4(0.5f, 1.0f, 0.6f, 1.0f), "<- %s (%d gate%s)",
-		                   source_map.c_str(), count, (count == 1) ? "" : "s");
-	}
-	ImGui::TextDisabled("T removes these warps");
-	ImGui::EndTooltip();
 }
 
-void app::draw_status_bar(float height)
+void app::draw_tile_image(std::uint16_t tile_id, float size)
 {
-	const ImGuiIO& io = ImGui::GetIO();
-	ImGui::SetNextWindowPos(ImVec2(0.0f, io.DisplaySize.y - height), ImGuiCond_Always);
-	ImGui::SetNextWindowSize(ImVec2(io.DisplaySize.x, height), ImGuiCond_Always);
-	constexpr ImGuiWindowFlags status_flags = dock_flags | ImGuiWindowFlags_NoScrollbar;
-	if (!ImGui::Begin("##status", nullptr, status_flags))
+	resolved_tile art;
+	if (m_sheets != nullptr && m_sheets->resolve(tile_id, art) && art.texture != nullptr &&
+	    art.sheet_width > 0 && art.sheet_height > 0)
 	{
-		ImGui::End();
-		return;
-	}
-
-	const auto brushed = brush_tile_at(m_hover.world_tile_x, m_hover.world_tile_y);
-	const auto override_view = m_overrides.at(m_hover.world_tile_x, m_hover.world_tile_y);
-	if (brushed.has_value())
-	{
-		ImGui::Text("world (%d, %d)   |   BRUSH   |   floor %u   |   %s",
-		            m_hover.world_tile_x, m_hover.world_tile_y,
-		            static_cast<std::uint16_t>(brushed->first >> 16),
-		            brushed->second ? "blocked" : "-");
-	}
-	else if (override_view.has_value())
-	{
-		const override_region& region = *override_view->region;
-		const auto floor_id = static_cast<std::uint16_t>(
-			region.display_keys[region.zone.index(m_hover.world_tile_x, m_hover.world_tile_y)] >> 16);
-		ImGui::Text("world (%d, %d)   |   OVERRIDE %s %s%s%s   |   floor %u   |   %s",
-		            m_hover.world_tile_x, m_hover.world_tile_y,
-		            (region.source == override_source::fill) ? "fill"
-		                : (region.source == override_source::rect_fill) ? "rect" : "seam",
-		            region.pair_a.c_str(), region.pair_a.empty() ? "" : "|", region.pair_b.c_str(),
-		            floor_id,
-		            ((override_view->attributes & tile_attribute::blocked) != 0) ? "blocked" : "-");
-	}
-	else if (m_hover.over != nullptr)
-	{
-		const amd_map& map = m_hover.over->map;
-		const std::size_t i = map.index(m_hover.local_x, m_hover.local_y);
-		ImGui::Text("world (%d, %d)   |   %s (%d, %d)   |   floor %u:%u   |   %s",
-		            m_hover.world_tile_x, m_hover.world_tile_y, map.name.c_str(),
-		            m_hover.local_x, m_hover.local_y,
-		            map.floor_id[i], map.floor_frame[i], attribute_text(map.attributes[i]));
+		const float sheet_w = static_cast<float>(art.sheet_width);
+		const float sheet_h = static_cast<float>(art.sheet_height);
+		const ImVec2 uv0(art.frame.x / sheet_w, art.frame.y / sheet_h);
+		const ImVec2 uv1((art.frame.x + art.frame.width) / sheet_w,
+		                 (art.frame.y + art.frame.height) / sheet_h);
+		ImGui::Image(static_cast<ImTextureID>(reinterpret_cast<intptr_t>(art.texture)),
+		             ImVec2(size, size), uv0, uv1);
 	}
 	else
 	{
-		ImGui::Text("world (%d, %d)", m_hover.world_tile_x, m_hover.world_tile_y);
+		ImGui::Dummy(ImVec2(size, size));
+		ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
+		                                    IM_COL32(90, 90, 100, 255));
 	}
-	ImGui::End();
+}
+
+bool app::draw_tile_button(std::uint16_t tile_id, float size, int highlight_kind)
+{
+	bool clicked = false;
+	resolved_tile art;
+	if (m_sheets != nullptr && m_sheets->resolve(tile_id, art) && art.texture != nullptr &&
+	    art.sheet_width > 0 && art.sheet_height > 0)
+	{
+		const float sheet_w = static_cast<float>(art.sheet_width);
+		const float sheet_h = static_cast<float>(art.sheet_height);
+		const ImVec2 uv0(art.frame.x / sheet_w, art.frame.y / sheet_h);
+		const ImVec2 uv1((art.frame.x + art.frame.width) / sheet_w,
+		                 (art.frame.y + art.frame.height) / sheet_h);
+		clicked = ImGui::ImageButton("##tile",
+		                             static_cast<ImTextureID>(reinterpret_cast<intptr_t>(art.texture)),
+		                             ImVec2(size, size), uv0, uv1);
+	}
+	else
+	{
+		const ImGuiStyle& style = ImGui::GetStyle();
+		char label[16];
+		std::snprintf(label, sizeof(label), "%u", tile_id);
+		clicked = ImGui::Button(label, ImVec2(size + style.FramePadding.x * 2.0f,
+		                                      size + style.FramePadding.y * 2.0f));
+	}
+
+	if (highlight_kind != 0)
+	{
+		const ImU32 color = highlight_kind == 1 ? IM_COL32(90, 230, 120, 255)
+		                                        : IM_COL32(80, 210, 230, 255);
+		ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), color,
+		                                    0.0f, 0, 2.0f);
+	}
+	return clicked;
 }
 
 } // namespace hb::tools::mapedit

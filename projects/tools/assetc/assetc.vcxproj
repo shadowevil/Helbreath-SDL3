@@ -42,6 +42,7 @@
     <ClCompile Include="amd_reader.cpp" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="map_convert.cpp" />
+    <ClCompile Include="object_build.cpp" />
     <ClCompile Include="stb_implementation.cpp">
       <!-- third-party single-header implementations; relaxed warnings here, never via
            in-source pragmas (coding standards) -->
@@ -52,6 +53,7 @@
   <ItemGroup>
     <ClInclude Include="amd_reader.h" />
     <ClInclude Include="map_convert.h" />
+    <ClInclude Include="object_build.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="$(SolutionDir)projects\shared\shared.vcxproj">

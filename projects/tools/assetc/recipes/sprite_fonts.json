@@ -1,5 +1,5 @@
 {
-  "output_pak": "assets/sprites/sprite_fonts.pak",
+  "output_pak": "assets/client/sprites/sprite_fonts.pak",
   "sprites": [
     {
       "name": "medieval",

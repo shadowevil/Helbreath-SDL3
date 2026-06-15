@@ -1,6 +1,6 @@
 # Composes the item review checklist (docs/analysis/item_review_checklist.md) from:
 #   - the pair audit (verify_item_pairs.ps1 report: build/itemreview/report.txt)
-#   - view coverage in assets/items.json (missing equip overlays, late-sheet views)
+#   - view coverage in assets/client/items.json (missing equip overlays, late-sheet views)
 # LOW and MEDIUM confidence entries and view-resolution risks are marked NEEDS REVIEW.
 # Run verify_item_pairs.ps1 first.
 
@@ -17,7 +17,7 @@ foreach ($line in Get-Content $reportPath) {
 	}
 }
 
-$map = (Get-Content (Join-Path $repo "assets\items.json") -Raw | ConvertFrom-Json).items
+$map = (Get-Content (Join-Path $repo "assets\client\items.json") -Raw | ConvertFrom-Json).items
 $byModel = @{}
 foreach ($row in $map) { if ($row.model) { if (-not $byModel[$row.model]) { $byModel[$row.model] = @() }; $byModel[$row.model] += $row } }
 

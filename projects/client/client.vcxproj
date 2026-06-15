@@ -52,6 +52,7 @@
     <ClCompile Include="character_create_screen.cpp" />
     <ClCompile Include="character_select_screen.cpp" />
     <ClCompile Include="character_test_screen.cpp" />
+    <ClCompile Include="object_gallery_screen.cpp" />
     <ClCompile Include="clipboard.cpp" />
     <ClCompile Include="exit_screen.cpp" />
     <ClCompile Include="entity_renderer.cpp" />
@@ -91,6 +92,7 @@
     <ClInclude Include="character_create_screen.h" />
     <ClInclude Include="character_select_screen.h" />
     <ClInclude Include="character_test_screen.h" />
+    <ClInclude Include="object_gallery_screen.h" />
     <ClInclude Include="appearance_colors.h" />
     <ClInclude Include="asset_ids.h" />
     <ClInclude Include="autotest.h" />
@@ -133,15 +135,12 @@
     </ProjectReference>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
-  <!-- Mirror the CONTENTS of assets/ into the debug working directory (run/client)
-       after every build - run/client IS the asset root, like the original's game
-       directory. Only changed files copy. -->
-  <Target Name="CopyAssetsToRunDir" AfterTargets="Build">
-    <ItemGroup>
-      <AssetFiles Include="$(SolutionDir)assets\**\*" />
-    </ItemGroup>
-    <Copy SourceFiles="@(AssetFiles)"
-          DestinationFiles="@(AssetFiles->'$(SolutionDir)run\client\%(RecursiveDir)%(Filename)%(Extension)')"
-          SkipUnchangedFiles="true" />
+  <!-- Deploy the client run folder (run/client) after every build via the shared, idempotent
+       per-side deploy: client-private assets (fonts, sprites, music, sounds, items.json,
+       lang.json) plus the client's OWN copy of the shared .map files - and NOTHING else (no
+       server db, no *.mapobj.json/*.maptele.json sidecars, no registries). run/client IS the
+       client asset root; the client and server share only compiled code, never a data tree. -->
+  <Target Name="DeployClientAssets" AfterTargets="Build">
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(SolutionDir)projects\tools\scripts\deploy_assets.ps1&quot; -Side client -Dest &quot;$(SolutionDir)run\client&quot;" />
   </Target>
 </Project>

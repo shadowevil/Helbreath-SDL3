@@ -14,7 +14,7 @@ namespace hb::client
 
 // A per-map GPU tile atlas: the only tile art the active map ever holds on the GPU.
 //
-// From the runtime tile pak (assets/sprites/tiles.pak) and the set of tile_ids a map actually
+// From the runtime tile pak (assets/client/sprites/tiles.pak) and the set of tile_ids a map actually
 // uses, build() decodes just those 32x32 cells and packs them into ONE texture uploaded once. A
 // tile is then drawn with a single sub-rect blit. tile_id 0 ("no tile") and any id the map does
 // not use draw nothing. A default-constructed atlas (or a failed build) is empty - every draw is

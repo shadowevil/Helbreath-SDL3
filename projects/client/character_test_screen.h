@@ -47,7 +47,7 @@ private:
 	sprite_collection m_armor;   // demo item: chainmail.pak (items/)
 	sprite_collection m_atlases; // item_atlases.pak (ground / pack / equip views)
 	int m_equip_state = 0;       // W cycles: none / weapon / weapon+armor / armor
-	// atlas frames for the verified item, resolved from assets/items.json per sex
+	// atlas frames for the verified item, resolved from assets/client/items.json per sex
 	// ([0] = male, [1] = female); gendered counterpart items are separate rows with
 	// their own icons (-1 = none)
 	int m_item_ground[2] = {-1, -1};

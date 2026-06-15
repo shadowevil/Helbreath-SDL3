@@ -35,6 +35,11 @@ function TailLog([string]$name) {
 	return "(no $name.log)"
 }
 
+# stage run/server's OWN assets (db migrations + its own .map copy) so the servers (assets_dir=".")
+# find db/ + maps/ even when this supervisor runs pre-built exes without an MSBuild deploy.
+# Idempotent: deploy_assets only touches differences, so it is safe to run every start.
+& (Join-Path $PSScriptRoot 'deploy_assets.ps1') -Side server -Dest $serverDir | Out-Null
+
 # clean slate: stop any servers already running (including an orphaned set from a prior supervisor)
 foreach ($name in 'worldserver', 'loginserver') {
 	Get-Process -Name $name -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue

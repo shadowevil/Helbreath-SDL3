@@ -1,5 +1,5 @@
-﻿{
-    "output_pak":  "assets/sprites/items/chemise.pak",
+{
+    "output_pak":  "assets/client/sprites/items/chemise.pak",
     "notes":  "item art \u0027chemise\u0027 (armor rule; sources none/WChemiss, appearance M= W=1). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: Chemise(W) (id 470, color 0)",
     "sprites":  [
                     {

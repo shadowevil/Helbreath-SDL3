@@ -6,6 +6,7 @@
 #include <vector>
 
 struct SDL_Renderer;
+struct SDL_Texture;
 
 namespace hb::client
 {
@@ -21,6 +22,8 @@ public:
 
 	void clear(const color& clear_color) override;
 	void present() override;
+	void begin_world_layer(int view_width, int view_height) override;
+	void end_world_layer(float offset_x, float offset_y) override;
 
 	[[nodiscard]] std::unique_ptr<texture> create_texture(const std::uint8_t* rgba_pixels,
 	                                                      int width, int height) override;
@@ -42,6 +45,12 @@ public:
 private:
 	SDL_Renderer* m_renderer = nullptr;
 	std::vector<rect> m_clip_stack;
+	// off-screen world layer for sub-pixel smooth scrolling: lazily created at the view size + margin,
+	// recreated if the view size changes. begin_world_layer redirects drawing here; end_world_layer
+	// composites it to the window shifted by the sub-pixel remainder.
+	SDL_Texture* m_world_target = nullptr;
+	int m_world_target_w = 0;
+	int m_world_target_h = 0;
 };
 
 } // namespace hb::client

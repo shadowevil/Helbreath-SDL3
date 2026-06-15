@@ -1,5 +1,5 @@
-﻿{
-    "output_pak":  "assets/sprites/items/magicwand_35.pak",
+{
+    "output_pak":  "assets/client/sprites/items/magicwand_35.pak",
     "notes":  "item art \u0027magicwand_35\u0027 (melee rule; sources Mstaff1/Wstaff1, appearance M=35 W=35). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: MagicWand(MS30-LLF) (id 291, color 0); DarkMageMagicWand (id 738, color 6)",
     "sprites":  [
                     {

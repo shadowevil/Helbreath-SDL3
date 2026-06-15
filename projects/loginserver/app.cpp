@@ -41,9 +41,10 @@ nlohmann::json default_config()
 		{"password_pepper", hb::shared::password::generate_salt_hex()},
 		// both servers run from one server folder and share data/ inside it
 		{"databases", {{"player", "data/player.db"}}},
-		// assets root (versioned .sql migrations live under <assets_dir>/db/<name>/);
-		// default resolves the repo's assets/ from the run/server working directory
-		{"assets_dir", "../../assets"},
+		// assets root: the server's OWN run folder. The deploy gives run/server its own db
+		// migrations (<assets_dir>/db/<name>/); "." resolves them from the working directory.
+		// Login needs only the player migrations (no maps).
+		{"assets_dir", "."},
 		// the world server: where to reach its internal channel for enter-game preloads,
 		// and the address+port the client is told to connect to once admitted
 		{"world_address", "127.0.0.1"},
@@ -215,7 +216,7 @@ int run(int argc, char** argv)
 	const nlohmann::json config = hb::shared::config::load_or_create("loginserver.json", default_config());
 	const auto pepper = config.at("password_pepper").get<std::string>();
 	const auto max_connections = config.at("max_connections").get<std::size_t>();
-	const std::filesystem::path assets_dir = config.value("assets_dir", std::string("../../assets"));
+	const std::filesystem::path assets_dir = config.value("assets_dir", std::string("."));
 
 	hb::shared::db::database player;
 	if (!player.open(config.at("databases").at("player").get<std::string>(),

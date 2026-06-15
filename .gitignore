@@ -15,12 +15,17 @@ run/**/*.log
 run/**/logs/
 # server databases (data/ inside the single server folder)
 run/server/data/
-# build-time mirror of the assets/ CONTENTS into the debug working directories
+# build-time deploy of each side's assets into its run directory (regenerable, never tracked):
+# the client gets fonts/sprites/music/sounds/items.json/lang.json + its own maps copy; the server
+# gets db/ migrations + its own maps copy. Each side carries only its own data.
 run/*/fonts/
 run/*/sprites/
 run/*/maps/
 run/*/music/
 run/*/sounds/
+run/*/db/
+run/*/items.json
+run/*/lang.json
 
 # Large reference binaries (tracking strategy — LFS vs untracked — not yet decided;
 # small reference files like item_sprite_metadata.json and pak_editor_settings/ ARE tracked)

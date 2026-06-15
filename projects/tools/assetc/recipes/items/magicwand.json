@@ -1,5 +1,5 @@
-﻿{
-    "output_pak":  "assets/sprites/items/magicwand.pak",
+{
+    "output_pak":  "assets/client/sprites/items/magicwand.pak",
     "notes":  "item art \u0027magicwand\u0027 (melee rule; sources Mstaff2/Wstaff2, appearance M=36 W=36). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: MagicWand(MS20) (id 256, color 0); MagicWand(MS10) (id 257, color 0); MagicWand(MS0) (id 258, color 0); MagicWand(M.Shield) (id 259, color 0); WizMagicWand(MS20) (id 683, color 4); WizMagicWand(MS10) (id 684, color 4); DarkMageMagicStaff (id 714, color 6); DarkMageMagicStaffW (id 732, color 6)",
     "sprites":  [
                     {

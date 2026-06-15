@@ -1,5 +1,5 @@
-﻿{
-    "output_pak":  "assets/sprites/ui_widgets.pak",
+{
+    "output_pak":  "assets/client/sprites/ui_widgets.pak",
     "sprites":  [
                     {
                         "name":  "buttons",

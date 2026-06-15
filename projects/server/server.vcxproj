@@ -64,4 +64,11 @@
     </ProjectReference>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <!-- Deploy the server run folder (run/server) after every build via the shared, idempotent
+       per-side deploy: the server's db migrations (player/world/...) plus its OWN copy of the
+       shared .map files - and nothing client-side. Both servers run from run/server and share
+       this db/ + maps/; assets_dir defaults to "." so they resolve from here. -->
+  <Target Name="DeployServerAssets" AfterTargets="Build">
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(SolutionDir)projects\tools\scripts\deploy_assets.ps1&quot; -Side server -Dest &quot;$(SolutionDir)run\server&quot;" />
+  </Target>
 </Project>

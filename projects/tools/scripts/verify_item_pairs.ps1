@@ -1,4 +1,4 @@
-# Audits every combined item pak in assets/sprites/items: compares the male side
+# Audits every combined item pak in assets/client/sprites/items: compares the male side
 # (sprite 0, stand_peace) against the female side (sprite 12) and rates how confident
 # we are that both show the SAME item with gender-appropriate shaping.
 #
@@ -11,7 +11,7 @@ $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing
 $repo = Resolve-Path (Join-Path $PSScriptRoot "..\..\..")
 $paktool = Join-Path $repo "build\bin\x64\debug\paktool.exe"
-$itemsDir = Join-Path $repo "assets\sprites\items"
+$itemsDir = Join-Path $repo "assets\client\sprites\items"
 $reviewDir = Join-Path $repo "build\itemreview"
 New-Item -ItemType Directory -Force $reviewDir | Out-Null
 

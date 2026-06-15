@@ -1,5 +1,5 @@
-﻿{
-    "output_pak":  "assets/sprites/items/longsword.pak",
+{
+    "output_pak":  "assets/client/sprites/items/longsword.pak",
     "notes":  "item art \u0027longsword\u0027 (melee rule; sources Msw/Wsw, appearance M=3 W=3). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: LongSword (id 17, color 0); LongSword+1 (id 18, color 0); LongSword+2 (id 19, color 0); LongSword(S.C) (id 22, color 0)",
     "sprites":  [
                     {

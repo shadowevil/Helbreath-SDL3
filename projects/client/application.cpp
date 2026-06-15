@@ -22,8 +22,10 @@ constexpr int max_updates_per_frame = 5;
 
 // Asset root resolution (decisions.md: runtime variable, never compile-time):
 // explicit override -> the working directory itself when it holds asset content
-// (run/client and shipped installs carry fonts/, sprites/, ... directly) -> walk
-// upward looking for the repository's assets/ folder (dev runs from anywhere).
+// (run/client and shipped installs carry fonts/, sprites/, ... directly) -> walk upward to
+// the repo root and use its run/client deploy. The client/server split keeps the client's
+// assets (and its own copy of the shared maps) in run/client, never in the source assets/
+// tree - so a dev run from anywhere resolves to the deployed client root, not assets/.
 std::filesystem::path resolve_asset_root(const std::filesystem::path& override_path)
 {
 	namespace fs = std::filesystem;
@@ -39,9 +41,10 @@ std::filesystem::path resolve_asset_root(const std::filesystem::path& override_p
 	fs::path probe = fs::current_path();
 	while (true)
 	{
+		// the repo root holds the source assets/ tree; the client runs from its deploy, run/client
 		if (fs::exists(probe / "assets"))
 		{
-			return probe / "assets";
+			return probe / "run" / "client";
 		}
 		const fs::path parent = probe.parent_path();
 		if (parent == probe)

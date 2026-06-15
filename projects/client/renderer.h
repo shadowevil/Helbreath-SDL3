@@ -51,6 +51,17 @@ public:
 	virtual void clear(const color& clear_color) = 0;
 	virtual void present() = 0;
 
+	// --- world layer (sub-pixel smooth scrolling) ---
+	// Begins an off-screen world layer: subsequent draws are captured to an internal target sized to the
+	// view (plus a small margin). The world draws on the crisp integer grid; end_world_layer then
+	// composites it to the window shifted by a sub-pixel fraction, so ground/objects/entities scroll
+	// smoothly BETWEEN whole pixels at ANY refresh rate while staying pixel-perfect at a standstill. UI
+	// must be drawn AFTER end_world_layer, straight to the window (never inside the layer, or it softens).
+	virtual void begin_world_layer(int view_width, int view_height) = 0;
+	// Ends the world layer and composites it to the window shifted by (offset_x, offset_y) sub-pixels
+	// (each in [0,1), the camera's floored-away remainder); restores drawing to the window.
+	virtual void end_world_layer(float offset_x, float offset_y) = 0;
+
 	// Creates a static texture from tightly-packed RGBA8 pixels (alpha-blended,
 	// nearest-neighbor sampled - this is a pixel-art game).
 	[[nodiscard]] virtual std::unique_ptr<texture> create_texture(const std::uint8_t* rgba_pixels,

@@ -6,15 +6,15 @@
 #
 #   python item_review_tool.py        starts http://127.0.0.1:8077 and opens it
 #
-# Reads  : the assets directory only, exactly like the game does: assets/items.json,
-#          assets/lang.json, assets/sprites/*.pak (body/underwear/hair/equip_doll,
-#          item_atlases, items/<model>), the appearance tint tables from
+# Reads  : the client assets, exactly like the game does: assets/client/items.json,
+#          assets/client/lang.json, assets/client/sprites/*.pak (body/underwear/hair/
+#          equip_doll, item_atlases, items/<model>), the appearance tint tables from
 #          projects/client/appearance_colors.h - paks extracted on demand via
 #          paktool into a build cache.
-# Writes : assets/items.json            (corrected frames, immediate effect)
-#          assets/items_overrides.json  (durable record of every hand correction;
-#                                        generate_item_recipes.ps1 re-applies it,
-#                                        so regeneration never loses your edits)
+# Writes : assets/client/items.json     (corrected frames, immediate effect)
+#          projects/tools/assetc/items_overrides.json (durable record of every hand
+#                                        correction; generate_item_recipes.ps1 re-applies
+#                                        it, so regeneration never loses your edits)
 #          build/itemreview/review_state.json (per-item verified checkmarks)
 
 import json
@@ -27,8 +27,8 @@ from pathlib import Path
 
 repo = Path(__file__).resolve().parents[3]
 paktool = repo / "build" / "bin" / "x64" / "debug" / "paktool.exe"
-items_path = repo / "assets" / "items.json"
-lang_path = repo / "assets" / "lang.json"
+items_path = repo / "assets" / "client" / "items.json"
+lang_path = repo / "assets" / "client" / "lang.json"
 colors_header = repo / "projects" / "client" / "appearance_colors.h"
 overrides_path = repo / "projects" / "tools" / "assetc" / "items_overrides.json"
 state_path = repo / "build" / "itemreview" / "review_state.json"
@@ -49,8 +49,8 @@ def ensure_extracted(pak_path, name):
 
 
 def find_pak(name):
-	for candidate in [repo / "assets" / "sprites" / f"{name}.pak",
-	                  repo / "assets" / "sprites" / "items" / f"{name}.pak"]:
+	for candidate in [repo / "assets" / "client" / "sprites" / f"{name}.pak",
+	                  repo / "assets" / "client" / "sprites" / "items" / f"{name}.pak"]:
 		if candidate.exists():
 			return candidate
 	return None

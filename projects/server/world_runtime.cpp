@@ -11,6 +11,7 @@
 #include <random>
 #include <string_view>
 #include <thread>
+#include <unordered_set>
 #include <variant>
 
 namespace hb::server
@@ -37,6 +38,11 @@ constexpr double min_move_interval_seconds = 0.18;
 // the client's own character. Comfortably past the client's 14-tile render margin so entities are
 // known before they could be drawn, and small enough that distant players are never streamed.
 constexpr int aoi_radius_tiles = 20;
+
+// Static objects stream within a slightly larger radius than entities: the client renders objects out
+// to 1.5x its tile-render radius (21 tiles) so large objects do not blip in, so the server must have
+// streamed them a little past that. A few tiles of margin beyond the client's object render range.
+constexpr int object_aoi_radius_tiles = 24;
 
 // NPC simulation: an npc only thinks while a player is within this range (dormancy culling - idle
 // NPCs cost nothing), and re-evaluates its behaviour / re-plans at most this often.
@@ -455,6 +461,26 @@ void world_runtime::handle_move(client_session& session, const hb::shared::net::
 	log::debug("move ok: object {} seq {} -> ({},{})", session.entity.id(), request.sequence,
 	           request.to_x, request.to_y);
 	broadcast_move(session);
+
+	// teleport: stepping onto a teleport tile warps the player (server-authoritative). Check first so a
+	// blocked teleport only logs once per tile per visit, not on every accepted step onto it.
+	if (const auto teleport = m_maps.teleport_at(session.map_name, request.to_x, request.to_y))
+	{
+		if (teleport_allowed(session, *teleport))
+		{
+			perform_warp(session, *teleport);
+		}
+		else
+		{
+			const std::uint32_t key = (static_cast<std::uint32_t>(request.to_x) << 16) |
+			                          static_cast<std::uint32_t>(request.to_y);
+			if (session.logged_blocked_teleports.insert(key).second)
+			{
+				log::info("teleport blocked: '{}' at {} ({},{}) -> {} (requirements not met)", session.name,
+				          session.map_name, request.to_x, request.to_y, teleport->dest_map);
+			}
+		}
+	}
 }
 
 bool world_runtime::within_interest(const std::string& map_a, int ax, int ay, const std::string& map_b,
@@ -552,6 +578,9 @@ void world_runtime::broadcast_move(client_session& mover)
 	{
 		stream_to(mover, other.entity.id(), other.map_name, other.entity, npc_display_name);
 	}
+	// the mover's view of static objects and teleport tiles also changes as it moves (neither moves itself)
+	stream_objects(mover);
+	stream_teleports(mover);
 }
 
 void world_runtime::broadcast_npc_move(npc& subject)
@@ -585,6 +614,152 @@ void world_runtime::announce_enter(client_session& newcomer)
 	{
 		stream_to(newcomer, other.entity.id(), other.map_name, other.entity, npc_display_name);
 	}
+	stream_objects(newcomer);
+	stream_teleports(newcomer);
+}
+
+void world_runtime::stream_objects(client_session& observer)
+{
+	std::vector<map_object_instance> in_range;
+	m_maps.objects_in_interest(observer.map_name, observer.entity.tile_x(), observer.entity.tile_y(),
+	                           object_aoi_radius_tiles, in_range);
+
+	// appeared: in range now, not yet known
+	std::unordered_set<std::uint32_t> in_range_ids;
+	in_range_ids.reserve(in_range.size());
+	for (const map_object_instance& object : in_range)
+	{
+		in_range_ids.insert(object.object_id);
+		if (known_contains(observer.known_object_ids, object.object_id))
+		{
+			continue;
+		}
+		hb::shared::net::object_appeared message;
+		message.object_id = object.object_id;
+		message.display_id = object.display_id;
+		message.x = static_cast<std::int16_t>(object.x);
+		message.y = static_cast<std::int16_t>(object.y);
+		observer.conn.queue_message(message.serialize());
+		observer.known_object_ids.push_back(object.object_id);
+	}
+
+	// vanished: known but no longer in range (swap-erase; order does not matter)
+	for (std::size_t i = 0; i < observer.known_object_ids.size();)
+	{
+		const std::uint32_t id = observer.known_object_ids[i];
+		if (in_range_ids.contains(id))
+		{
+			++i;
+			continue;
+		}
+		hb::shared::net::object_vanished message;
+		message.object_id = id;
+		observer.conn.queue_message(message.serialize());
+		observer.known_object_ids[i] = observer.known_object_ids.back();
+		observer.known_object_ids.pop_back();
+	}
+}
+
+void world_runtime::stream_teleports(client_session& observer)
+{
+	std::vector<map_teleport> in_range;
+	m_maps.teleports_in_interest(observer.map_name, observer.entity.tile_x(), observer.entity.tile_y(),
+	                             object_aoi_radius_tiles, in_range);
+
+	// appeared: in range now, not yet known. Teleport tiles are keyed by their packed (x<<16|y) tile.
+	std::unordered_set<std::uint32_t> in_range_keys;
+	in_range_keys.reserve(in_range.size());
+	for (const map_teleport& teleport : in_range)
+	{
+		const std::uint32_t key = (static_cast<std::uint32_t>(teleport.x) << 16) |
+		                          static_cast<std::uint32_t>(teleport.y);
+		in_range_keys.insert(key);
+		if (known_contains(observer.known_teleport_tiles, key))
+		{
+			continue;
+		}
+		hb::shared::net::teleport_tile_appeared message;
+		message.x = static_cast<std::int16_t>(teleport.x);
+		message.y = static_cast<std::int16_t>(teleport.y);
+		observer.conn.queue_message(message.serialize());
+		observer.known_teleport_tiles.push_back(key);
+	}
+
+	// vanished: known but no longer in range (swap-erase; order does not matter)
+	for (std::size_t i = 0; i < observer.known_teleport_tiles.size();)
+	{
+		const std::uint32_t key = observer.known_teleport_tiles[i];
+		if (in_range_keys.contains(key))
+		{
+			++i;
+			continue;
+		}
+		hb::shared::net::teleport_tile_vanished message;
+		message.x = static_cast<std::int16_t>((key >> 16) & 0xffffu);
+		message.y = static_cast<std::int16_t>(key & 0xffffu);
+		observer.conn.queue_message(message.serialize());
+		observer.known_teleport_tiles[i] = observer.known_teleport_tiles.back();
+		observer.known_teleport_tiles.pop_back();
+	}
+}
+
+bool world_runtime::teleport_allowed(const client_session& session, const map_teleport& teleport) const
+{
+	// No requirements yet: every teleport is allowed. This is the single future hook where per-teleport
+	// and map-entry requirements (level gates, items, faction, etc.) will be checked.
+	static_cast<void>(session);
+	static_cast<void>(teleport);
+	return true;
+}
+
+void world_runtime::perform_warp(client_session& session, const map_teleport& teleport)
+{
+	// Resolve the destination, reusing spawn validation: dest_x/dest_y of -1 -> the dest map's initial
+	// point; otherwise that exact tile (facing south, the spawn default - the teleport table has no
+	// direction column). An invalid/blocked destination aborts the warp (the player simply stays put).
+	constexpr int default_facing = static_cast<int>(hb::shared::game::direction::south);
+	const auto spawn = m_maps.resolve_spawn(teleport.dest_map, teleport.dest_x, teleport.dest_y, default_facing);
+	if (!spawn)
+	{
+		log::warning("teleport aborted: '{}' -> {} ({},{}) is not a valid destination", session.name,
+		             teleport.dest_map, teleport.dest_x, teleport.dest_y);
+		return;
+	}
+
+	const std::string from_map = session.map_name;
+
+	// Drop the player from the OLD map's observers FIRST, while the session still names the old map.
+	announce_leave(session);
+
+	// Switch map and SNAP the player to the destination (no slide), standing and facing the spawn dir.
+	session.map_name = teleport.dest_map;
+	session.entity.set_tile(static_cast<std::int16_t>(spawn->x), static_cast<std::int16_t>(spawn->y));
+	session.entity.set_direction(static_cast<std::uint8_t>(spawn->direction));
+	session.entity.start_action(hb::shared::game::entity_action::stand_peace);
+
+	// The interest sets all reference OLD-map subjects/objects/tiles - clear them so the new map streams
+	// fresh, and reset the blocked-teleport log so it is once-per-tile per visit.
+	session.known_ids.clear();
+	session.known_object_ids.clear();
+	session.known_teleport_tiles.clear();
+	session.logged_blocked_teleports.clear();
+
+	// Tell the client to load the new map and reset its world state BEFORE the new AOI streams arrive.
+	hb::shared::net::world_warp warp;
+	warp.map_name = session.map_name;
+	warp.x = static_cast<std::int16_t>(spawn->x);
+	warp.y = static_cast<std::int16_t>(spawn->y);
+	warp.direction = static_cast<std::uint8_t>(spawn->direction);
+	session.conn.queue_message(warp.serialize());
+
+	// Re-establish the new map's AOI (entities + npcs + objects + teleport tiles) and persist the new
+	// authoritative position immediately.
+	announce_enter(session);
+	stream_teleports(session);
+	save_player(session);
+
+	log::info("teleport: '{}' warped {} -> {} ({},{})", session.name, from_map, session.map_name, spawn->x,
+	          spawn->y);
 }
 
 void world_runtime::announce_leave(const client_session& leaver)

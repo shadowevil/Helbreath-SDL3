@@ -1,5 +1,5 @@
-﻿{
-    "output_pak":  "assets/sprites/items/chainmail.pak",
+{
+    "output_pak":  "assets/client/sprites/items/chainmail.pak",
     "notes":  "item art \u0027chainmail\u0027 (armor rule; sources MCMail/WCMail, appearance M=2 W=4). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: ChainMail(M) (id 456, color 0); DarkMageChainMail (id 712, color 6); ChainMail(W) (id 476, color 0); DarkMageChainMailW (id 730, color 6)",
     "sprites":  [
                     {

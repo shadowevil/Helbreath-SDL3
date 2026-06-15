@@ -40,16 +40,22 @@ foreach ($d in @($serverDir, $clientDir)) {
 	if (Test-Path $d) { Remove-Item $d -Recurse -Force }
 	New-Item -ItemType Directory -Force $d | Out-Null
 }
+# stage the server's OWN assets (db migrations + its own .map copy) into the throwaway run dir,
+# exactly as the real run/server deploy does - the server reads db + maps from here (assets_dir).
+& (Join-Path $PSScriptRoot 'deploy_assets.ps1') -Side server -Dest $serverDir | Out-Null
+# stage the client's OWN merged asset root (sprites/fonts/sounds + its own .map copy) so it resolves
+# assets from its own working dir via --asset-root and keeps its log out of the server's dir.
+& (Join-Path $PSScriptRoot 'deploy_assets.ps1') -Side client -Dest $clientDir | Out-Null
 $loginConfig = [ordered]@{
 	bind_address = '127.0.0.1'; port = 18100; max_connections = 10
 	password_pepper = '00112233445566778899aabbccddeeff'
 	databases = [ordered]@{ player = 'data/player.db' }
-	assets_dir = $assets; world_address = '127.0.0.1'; world_interserver_port = 18301; world_game_port = 18201
+	assets_dir = $serverDir; world_address = '127.0.0.1'; world_interserver_port = 18301; world_game_port = 18201
 }
 $worldConfig = [ordered]@{
 	bind_address = '127.0.0.1'; port = 18201; interserver_port = 18301; max_players = 50
 	databases = [ordered]@{ player = 'data/player.db'; gamedata = 'data/gamedata.db'; world = 'data/world.db' }
-	assets_dir = $assets
+	assets_dir = $serverDir
 }
 Set-Content (Join-Path $serverDir 'loginserver.json') ($loginConfig | ConvertTo-Json) -Encoding utf8
 Set-Content (Join-Path $serverDir 'worldserver.json') ($worldConfig | ConvertTo-Json) -Encoding utf8
@@ -73,7 +79,7 @@ try {
 
 	Write-Output "[5/6] launching one client (real time, ${RunSeconds}s) - enters and stands still"
 	$spec = 'charselect-test:enter,probe,probe123,probehero'
-	$clientProc = Start-Process -FilePath $client -ArgumentList '--asset-root', $assets, '--start-screen', $spec `
+	$clientProc = Start-Process -FilePath $client -ArgumentList '--asset-root', $clientDir, '--start-screen', $spec `
 		-WorkingDirectory $clientDir -PassThru -WindowStyle Hidden
 	Start-Sleep -Seconds $RunSeconds
 }

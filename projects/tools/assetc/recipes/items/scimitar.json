@@ -1,5 +1,5 @@
-﻿{
-    "output_pak":  "assets/sprites/items/scimitar.pak",
+{
+    "output_pak":  "assets/client/sprites/items/scimitar.pak",
     "notes":  "item art \u0027scimitar\u0027 (melee rule; sources Msw/Wsw, appearance M=6 W=6). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: Scimitar (id 25, color 0); Scimitar+1 (id 26, color 0); Scimitar+2 (id 27, color 0); Falchion (id 28, color 0); Falchion+1 (id 29, color 0); Falchion+2 (id 30, color 0)",
     "sprites":  [
                     {

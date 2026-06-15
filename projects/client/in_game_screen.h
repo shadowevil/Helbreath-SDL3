@@ -18,9 +18,20 @@
 #include <cstdint>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace hb::client
 {
+
+// A static map object placement: a stable display_id (into objects.pak / the object registry) at a
+// tile. Server-owned - the client only ever receives these through the object_appeared stream; it
+// never loads placements from files.
+struct map_object
+{
+	std::uint16_t display_id = 0;
+	int tile_x = 0;
+	int tile_y = 0;
+};
 
 // The minimal in-world screen. It opens a persistent connection to the world server,
 // claims the single-use enter-game ticket (world_enter), and renders the spawned character
@@ -63,12 +74,24 @@ private:
 	};
 
 	void apply_spawn(const hb::shared::net::world_enter_response& spawn);
+	// The server teleported the player to another map: snap the player to the destination, drop all
+	// old-map world state (remote entities, objects, teleport tiles, predicted movement), and load the
+	// new map. Mirrors the entry reset in apply_spawn; the player's object id is unchanged.
+	void apply_warp(const hb::shared::net::world_warp& warp);
 	void load_world_map();
 	// Draws the ground tiles in a radial step outward from the player. The radius is the RENDER
 	// margin, not a visible edge: it reaches past the viewport so multi-tile objects and smooth
 	// scrolling are covered and the player never sees where the drawn area ends. Returns the
 	// number of tiles actually drawn (for the debug perf overlay).
 	std::size_t draw_map(renderer& target);
+	// Loads objects.pak (the object ART) once. Object PLACEMENTS are server-owned: m_map_objects is
+	// filled purely from the object_appeared stream, never from any client-side file.
+	void load_map_objects();
+	// Draws the world content in ONE depth-sorted pass: every object within the render radius plus the
+	// player and the other streamed entities, all ordered by anchor tile (y first, then x) so the
+	// nearest-the-camera draws on top (the original's row-major object order). Entities are interleaved
+	// with objects by tile position - a character below a tree overdraws it, above it is overdrawn.
+	void draw_world_sorted(renderer& target, double extra_seconds);
 	void leave_to_menu();
 
 	// --- click-to-move (Phase 4) ---
@@ -98,9 +121,13 @@ private:
 	// Debug path overlay: the planned path tiles (light green) and the tile the player is sliding into
 	// (darker green). Toggled with the 'p' key. (Requested/confirmed colors arrive with networking.)
 	void draw_path_debug(renderer& target);
+	// Debug tile tints: teleport tiles light blue, gameobject tiles light green, non-walkable tiles
+	// light red (low alpha, drawn on the ground beneath objects). Toggled with the 'h' key.
+	void draw_tile_tints(renderer& target);
 
 	bool m_show_grid = true;
 	bool m_show_path = true;
+	bool m_show_tints = true;
 	bool m_overview = false;
 	bool m_local_test = false; // server-less perf-test entry: no real character, skip the entity draw
 	bool m_local_player_visible = false; // server-less modes that DO have a real character to draw
@@ -128,6 +155,17 @@ private:
 	hb::shared::game::map_data m_map;
 	tile_atlas m_tiles;
 	bool m_map_ready = false;
+
+	// static map objects: the runtime art (objects.pak, loaded once). Placements arrive only from the
+	// server stream. Drawn through the camera with each object's pivot + alpha, depth-split by the player.
+	sprite_collection m_objects{"objects"};
+	// this map's objects, keyed by the server's object instance id (filled by object_appeared, dropped by
+	// object_vanished). Empty until the server streams objects into the player's interest area.
+	std::unordered_map<std::uint32_t, map_object> m_map_objects;
+	// this map's teleport tiles as packed (x<<16|y) keys, streamed server-authoritatively
+	// (teleport_tile_appeared/vanished). Server-owned: the client only renders them (the debug tint).
+	// Cleared on warp; the teleport DECISION is entirely server-side.
+	std::unordered_set<std::uint32_t> m_teleport_tiles;
 
 	// click-to-move: the remaining planned steps (excludes the tile the player is on), the index of the
 	// next one to step into, and the standing destination (kept so a held mouse can re-path toward the

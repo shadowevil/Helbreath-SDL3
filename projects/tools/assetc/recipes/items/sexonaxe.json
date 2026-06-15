@@ -1,5 +1,5 @@
-﻿{
-    "output_pak":  "assets/sprites/items/sexonaxe.pak",
+{
+    "output_pak":  "assets/client/sprites/items/sexonaxe.pak",
     "notes":  "item art \u0027sexonaxe\u0027 (melee rule; sources MAxe4/WAxe4, appearance M=23 W=23). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: SexonAxe (id 65, color 0); SexonAxe+1 (id 66, color 0); SexonAxe+2 (id 67, color 0)",
     "sprites":  [
                     {

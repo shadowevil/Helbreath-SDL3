@@ -4,7 +4,7 @@
 #   B. COVERAGE - every item's ground/pack/equip views resolve or fail for a stated
 #      reason (sheet absent from this pak generation / frame beyond the sheet /
 #      slot beyond the pak) - catches silent truncation.
-#   C. MAP CONSISTENCY - recomputed view frames match assets/items.json exactly.
+#   C. MAP CONSISTENCY - recomputed view frames match assets/client/items.json exactly.
 # Output: console summary + build/itemreview/atlas_audit.txt
 
 $ErrorActionPreference = "Stop"
@@ -18,7 +18,7 @@ $report = @()
 # ------------------------------------------------------------- extract sources ---
 $atlasDir = Join-Path $work "atlas"
 if (-not (Test-Path (Join-Path $atlasDir "item_atlases\manifest.json"))) {
-	& $paktool extract (Join-Path $repo "assets\sprites\item_atlases.pak") -o $atlasDir | Out-Null
+	& $paktool extract (Join-Path $repo "assets\client\sprites\item_atlases.pak") -o $atlasDir | Out-Null
 }
 $atlasManifest = Get-Content (Join-Path $atlasDir "item_atlases\manifest.json") -Raw | ConvertFrom-Json
 $sourceCache = @{}
@@ -123,7 +123,7 @@ foreach ($cfg in @("Item.cfg", "Item2.cfg", "Item3.cfg")) {
 	}
 }
 $map = @{}
-foreach ($row in ((Get-Content (Join-Path $repo "assets\items.json") -Raw | ConvertFrom-Json).items)) { $map[[int]$row.id] = $row }
+foreach ($row in ((Get-Content (Join-Path $repo "assets\client\items.json") -Raw | ConvertFrom-Json).items)) { $map[[int]$row.id] = $row }
 $overridesFile = Join-Path $repo "projects\tools\assetc\items_overrides.json"
 $handOverrides = if (Test-Path $overridesFile) { (Get-Content $overridesFile -Raw | ConvertFrom-Json).overrides } else { $null }
 

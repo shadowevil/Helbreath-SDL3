@@ -1,5 +1,5 @@
-﻿{
-    "output_pak":  "assets/sprites/items/chainhose.pak",
+{
+    "output_pak":  "assets/client/sprites/items/chainhose.pak",
     "notes":  "item art \u0027chainhose\u0027 (armor rule; sources MCHoses/WCHoses, appearance M=3 W=4). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: ChainHose(M) (id 461, color 0); ChainHose(W) (id 482, color 0)",
     "sprites":  [
                     {

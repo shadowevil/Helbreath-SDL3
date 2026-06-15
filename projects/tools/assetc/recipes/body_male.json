@@ -1,5 +1,5 @@
-﻿{
-    "output_pak":  "assets/sprites/body_male.pak",
+{
+    "output_pak":  "assets/client/sprites/body_male.pak",
     "notes":  "player body (Wm), restructured: one sprite per action, frames hold all 8 directions in direction-major order, one direction per sheet row. Skin tones are applied at draw time (white base x measured tint), never baked - Ym/Bm/Yw/Bw are intentionally not repacked. Action order confirmed by the user: stand/walk/attack have peace+combat variants (peace attack bows at the target), run is shared, spell charge is the 16-frame wind-up, pickup and being-hit are 4 frames, dying throws the arms up and falls.",
     "sprites":  [
                     {

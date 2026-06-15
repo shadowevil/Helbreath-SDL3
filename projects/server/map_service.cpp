@@ -5,6 +5,7 @@
 #include "shared/util/log.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <utility>
 
 namespace hb::server
@@ -82,8 +83,12 @@ bool map_service::load(const std::filesystem::path& maps_dir, hb::shared::db::da
 			entry.initial_points.push_back(ordered.point);
 		}
 
-		log::info("map service: active map '{}' loaded ({}x{}, {} spawn point(s))", name, entry.data.width,
-		          entry.data.height, entry.initial_points.size());
+		load_map_objects(entry, name, world);
+		load_map_teleports(entry, name, world);
+
+		log::info("map service: active map '{}' loaded ({}x{}, {} spawn point(s), {} object(s), {} teleport(s))",
+		          name, entry.data.width, entry.data.height, entry.initial_points.size(), entry.objects.size(),
+		          entry.teleports.size());
 		m_active.emplace(name, std::move(entry));
 	}
 
@@ -138,6 +143,98 @@ std::optional<spawn_point> map_service::resolve_spawn(std::string_view map_name,
 		return std::nullopt;
 	}
 	return result;
+}
+
+void map_service::load_map_objects(loaded_map& entry, const std::string& name,
+                                   hb::shared::db::database& world)
+{
+	// Each gameobjects row is one placed object: object_id is the single stable store id (streamed
+	// verbatim as the display_id into objects.pak), x_pos/y_pos the tile. The original sprite band id +
+	// frame were resolved away when the seed was built - they never reach the server. A map with no
+	// rows simply has no objects.
+	const auto rows = world.select("gameobjects", {"object_id", "x_pos", "y_pos"}, {{"map", name}});
+	entry.objects.reserve(rows.size());
+	for (const auto& row : rows)
+	{
+		map_object_instance object;
+		object.object_id = m_next_object_id++;
+		object.display_id = static_cast<std::uint16_t>(as_int(row.at("object_id")));
+		object.x = as_int(row.at("x_pos"));
+		object.y = as_int(row.at("y_pos"));
+		entry.objects.push_back(object);
+	}
+}
+
+void map_service::objects_in_interest(std::string_view map_name, int cx, int cy, int radius,
+                                      std::vector<map_object_instance>& out) const
+{
+	const auto found = m_active.find(map_name);
+	if (found == m_active.end())
+	{
+		return;
+	}
+	for (const map_object_instance& object : found->second.objects)
+	{
+		if (std::abs(object.x - cx) <= radius && std::abs(object.y - cy) <= radius)
+		{
+			out.push_back(object);
+		}
+	}
+}
+
+void map_service::load_map_teleports(loaded_map& entry, const std::string& name,
+                                     hb::shared::db::database& world)
+{
+	// Each map_teleports row links a source tile on this map to a destination map + tile. dest_x/dest_y
+	// of -1 means "use the destination map's initial spawn point" (resolved at warp time). A map with no
+	// rows simply has no teleports.
+	const auto rows = world.select("map_teleports", {"source_x", "source_y", "dest_map", "dest_x", "dest_y"},
+	                               {{"source_map", name}});
+	entry.teleports.reserve(rows.size());
+	for (const auto& row : rows)
+	{
+		map_teleport teleport;
+		teleport.x = as_int(row.at("source_x"));
+		teleport.y = as_int(row.at("source_y"));
+		teleport.dest_map = std::get<std::string>(row.at("dest_map"));
+		teleport.dest_x = as_int(row.at("dest_x"));
+		teleport.dest_y = as_int(row.at("dest_y"));
+		entry.teleports.push_back(std::move(teleport));
+	}
+}
+
+std::optional<map_teleport> map_service::teleport_at(std::string_view map_name, int x, int y) const
+{
+	const auto found = m_active.find(map_name);
+	if (found == m_active.end())
+	{
+		return std::nullopt;
+	}
+	for (const map_teleport& teleport : found->second.teleports)
+	{
+		if (teleport.x == x && teleport.y == y)
+		{
+			return teleport;
+		}
+	}
+	return std::nullopt;
+}
+
+void map_service::teleports_in_interest(std::string_view map_name, int cx, int cy, int radius,
+                                        std::vector<map_teleport>& out) const
+{
+	const auto found = m_active.find(map_name);
+	if (found == m_active.end())
+	{
+		return;
+	}
+	for (const map_teleport& teleport : found->second.teleports)
+	{
+		if (std::abs(teleport.x - cx) <= radius && std::abs(teleport.y - cy) <= radius)
+		{
+			out.push_back(teleport);
+		}
+	}
 }
 
 } // namespace hb::server

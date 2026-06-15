@@ -7,6 +7,7 @@
 #include "screen_manager.h"
 #include "tile_sheet_set.h"
 
+#include "shared/game/object_registry.h"
 #include "shared/game/tile_registry.h"
 #include "shared/net/protocol.h"
 #include "shared/util/log.h"
@@ -17,6 +18,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <format>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -58,6 +60,26 @@ constexpr int tile_pixels = 32;
 // objects and smooth scrolling later. (User directive: circular radial step outward, 14 tiles.)
 constexpr int render_radius_tiles = 14;
 
+// Objects are culled to 1.5x the tile render radius, NOT the tile radius. A large object (a tall tree
+// or building) whose anchor tile is past the ground edge can still overhang far into view, so it must
+// be drawn while its anchor is well outside the tile radius - otherwise it blips in as the player
+// nears it. 1.5x gives a generous overhang margin past the drawn ground.
+constexpr int object_render_radius_tiles = render_radius_tiles * 3 / 2; // 1.5x = 21 tiles
+
+// A map object anchors to its tile exactly as the original did. The original drew objects at
+// (ix-16, iy-16) where ix,iy is the tile reference = the tile CENTER (the same point the player foot
+// anchors to, entity_render_center -> tile*32 + 16). So in our coords the anchor is
+// tile_center - 16 = origin + tile*32 (the tile's top-left); the sprite's own per-frame pivot then
+// positions it. (My first cut wrongly subtracted another 16 and landed objects on the 4-tile corner.)
+constexpr int object_anchor_offset = 0;
+
+// Pack a non-negative tile (x, y) into one key (tiles fit in 16 bits) - the streamed-teleport-tile set
+// and the debug tint lookups key off it.
+[[nodiscard]] std::uint32_t pack_tile(int x, int y)
+{
+	return (static_cast<std::uint32_t>(x) << 16) | (static_cast<std::uint32_t>(y) & 0xffffu);
+}
+
 // click-to-move pacing
 constexpr double repath_interval_seconds = 1.0; // while the mouse is held, re-path toward the cursor this often
 constexpr double facing_throttle_seconds = 0.1; // right-click facing turns at most ~10/s (the original cadence)
@@ -71,6 +93,11 @@ constexpr double free_cam_pan_pixels = tile_pixels * 2.0;
 // debug path overlay: planned path light green, the tile being stepped into darker green
 constexpr color path_planned_color{120, 230, 120, 110};
 constexpr color path_entering_color{40, 150, 40, 160};
+// debug tile tints (key 'h'), low alpha so the ground reads through. Per-tile precedence (one fill):
+// teleport > gameobject > non-walkable.
+constexpr color tint_teleport_color{120, 200, 255, 90};
+constexpr color tint_object_color{120, 255, 140, 90};
+constexpr color tint_blocked_color{255, 110, 110, 90};
 #endif
 
 // Walkability oracle over the loaded map for the pathfinder: in-bounds AND not blocked AND not water
@@ -201,6 +228,31 @@ void in_game_screen::apply_spawn(const hb::shared::net::world_enter_response& sp
 #endif
 }
 
+void in_game_screen::apply_warp(const hb::shared::net::world_warp& warp)
+{
+	// Snap the player to the destination (no slide) facing the warp direction, standing. The server is
+	// authoritative; this is the same place/reset apply_spawn does, minus identity/appearance (unchanged).
+	m_player.set_tile(warp.x, warp.y);
+	m_player.set_direction(warp.direction);
+	m_player.start_action(game::entity_action::stand_peace);
+	m_map_name = warp.map_name;
+
+	// stop any predicted movement / planned path - we are somewhere entirely new now
+	m_path.clear();
+	m_path_index = 0;
+	m_has_move_goal = false;
+	m_mouse_held = false;
+	m_unconfirmed_moves = 0;
+
+	// drop everything tied to the OLD map; the new map's AOI streams (entity/object/teleport-tile
+	// appeared) repopulate these. m_map_objects is cleared inside load_world_map -> load_map_objects.
+	m_remote_entities.clear();
+	m_teleport_tiles.clear();
+
+	load_world_map(); // loads m_map + tile atlas + minimap + objects.pak art for the new map
+	hb::log::info("warped to '{}' at ({},{})", m_map_name, warp.x, warp.y);
+}
+
 void in_game_screen::load_world_map()
 {
 	// The static tile layout is a local asset (the original client carried its maps too); the
@@ -240,6 +292,8 @@ void in_game_screen::load_world_map()
 		hb::log::warning("could not load map '{}': {}", m_map_name, error.what());
 		m_map_ready = false;
 	}
+
+	load_map_objects();
 }
 
 std::size_t in_game_screen::draw_map(renderer& target)
@@ -278,6 +332,94 @@ std::size_t in_game_screen::draw_map(renderer& target)
 		}
 	}
 	return drawn;
+}
+
+void in_game_screen::load_map_objects()
+{
+	m_map_objects.clear();
+	// objects.pak holds the runtime object ART - loaded once so any streamed display_id can be drawn.
+	// Object PLACEMENTS are SERVER-OWNED: they arrive only as object_appeared streams (which fill
+	// m_map_objects), never loaded from client-side files. The .mapobj.json sidecars + object registry
+	// are server / asset-pipeline data, not client assets.
+	static_cast<void>(
+		m_objects.load_pak(m_context.target, m_context.asset_root / "sprites" / "objects.pak"));
+}
+
+void in_game_screen::draw_world_sorted(renderer& target, double extra_seconds)
+{
+	const int player_x = m_player.tile_x();
+	const int player_y = m_player.tile_y();
+	const int origin_x = m_camera.origin_x();
+	const int origin_y = m_camera.origin_y();
+	constexpr int radius_squared = object_render_radius_tiles * object_render_radius_tiles;
+
+	// One renderable: an object OR an entity, keyed by its anchor TILE for depth. Greater tile_y
+	// (then greater tile_x) draws LAST = on top - the original's row-major (y then x) object order.
+	// On a tie an entity (tie = 1) draws after a same-tile object (tie = 0), so a character stands in
+	// front of a ground decal on its tile. Tall objects sort by their BASE tile, so a character one
+	// row below a tree correctly overdraws it.
+	struct draw_item
+	{
+		int tile_y = 0;
+		int tile_x = 0;
+		int tie = 0;
+		const map_object* object = nullptr;
+		const game::entity* entity = nullptr;
+	};
+	std::vector<draw_item> items;
+	items.reserve(m_map_objects.size() + m_remote_entities.size() + 1);
+
+	for (const auto& entry : m_map_objects)
+	{
+		const map_object& object = entry.second;
+		const int offset_x = object.tile_x - player_x;
+		const int offset_y = object.tile_y - player_y;
+		if (offset_x * offset_x + offset_y * offset_y > radius_squared)
+		{
+			continue; // outside the object render radius
+		}
+		items.push_back({object.tile_y, object.tile_x, 0, &object, nullptr});
+	}
+	for (const auto& remote : m_remote_entities)
+	{
+		const game::entity& other = remote.second;
+		items.push_back({other.tile_y(), other.tile_x(), 1, nullptr, &other});
+	}
+	bool draw_player = true;
+#ifdef DEF_CLAUDE_TESTING
+	// the server-less perf modes (observer/full/...) have no real character to place in the order
+	draw_player = !m_local_test || m_local_player_visible;
+#endif
+	if (draw_player)
+	{
+		items.push_back({m_player.tile_y(), m_player.tile_x(), 1, nullptr, &m_player});
+	}
+
+	std::ranges::sort(items, [](const draw_item& a, const draw_item& b)
+	{
+		if (a.tile_y != b.tile_y) return a.tile_y < b.tile_y;
+		if (a.tile_x != b.tile_x) return a.tile_x < b.tile_x;
+		return a.tie < b.tie;
+	});
+
+	for (const draw_item& item : items)
+	{
+		if (item.object != nullptr)
+		{
+			const game::object_sheet_cell cell = game::object_sheet_cell_of(item.object->display_id);
+			// anchor like the original (tile screen pixel); the sprite's own per-frame pivot is added in draw
+			m_objects[cell.sprite].draw(target, cell.frame,
+			                            origin_x + item.object->tile_x * tile_pixels - object_anchor_offset,
+			                            origin_y + item.object->tile_y * tile_pixels - object_anchor_offset);
+		}
+		else
+		{
+			// entity at its own interpolated position so it slides smoothly through the eased camera
+			const world_point center = entity_render_center(*item.entity, extra_seconds, tile_pixels);
+			m_context.entities.draw(*item.entity, m_camera.to_screen_x(center.x),
+			                        m_camera.to_screen_y(center.y));
+		}
+	}
 }
 
 bool in_game_screen::tile_walkable(int tile_x, int tile_y) const
@@ -446,6 +588,48 @@ void in_game_screen::draw_tile_grid(renderer& target)
 	target.fill_rect(rect{tile_left + tile_pixels - 1, tile_top, 1, tile_pixels}, player_tile_color);
 }
 
+void in_game_screen::draw_tile_tints(renderer& target)
+{
+	const int player_x = m_player.tile_x();
+	const int player_y = m_player.tile_y();
+	const int origin_x = m_camera.origin_x();
+	const int origin_y = m_camera.origin_y();
+	constexpr int radius_squared = render_radius_tiles * render_radius_tiles;
+
+	// gameobject tiles this frame (a tile is "object" if any streamed object stands on it)
+	std::unordered_set<std::uint32_t> object_tiles;
+	object_tiles.reserve(m_map_objects.size());
+	for (const auto& entry : m_map_objects)
+	{
+		object_tiles.insert(pack_tile(entry.second.tile_x, entry.second.tile_y));
+	}
+
+	// one fill per tile over the same radial bounds + circular clip the ground uses; precedence per tile:
+	// teleport (blue) > gameobject (green) > non-walkable (red). Out-of-bounds tiles are skipped (else the
+	// non-walkable rule would paint the black void past the map edge).
+	for (int tile_y = player_y - render_radius_tiles; tile_y <= player_y + render_radius_tiles; ++tile_y)
+	{
+		for (int tile_x = player_x - render_radius_tiles; tile_x <= player_x + render_radius_tiles; ++tile_x)
+		{
+			const int offset_x = tile_x - player_x;
+			const int offset_y = tile_y - player_y;
+			if (offset_x * offset_x + offset_y * offset_y > radius_squared) continue;
+			if (!m_map.in_bounds(tile_x, tile_y)) continue;
+
+			const std::uint32_t key = pack_tile(tile_x, tile_y);
+			std::optional<color> tint;
+			if (m_teleport_tiles.contains(key)) tint = tint_teleport_color;
+			else if (object_tiles.contains(key)) tint = tint_object_color;
+			else if (!m_map.is_passable(tile_x, tile_y)) tint = tint_blocked_color;
+			if (!tint.has_value()) continue;
+
+			target.fill_rect(rect{origin_x + tile_x * tile_pixels, origin_y + tile_y * tile_pixels,
+			                      tile_pixels, tile_pixels},
+			                 *tint);
+		}
+	}
+}
+
 std::size_t in_game_screen::draw_map_overview(renderer& target)
 {
 	const int map_pixels_w = m_map.width * tile_pixels;
@@ -544,6 +728,10 @@ void in_game_screen::handle_event(const event& incoming)
 	if (incoming.type == event_type::key_down && incoming.key == key_code::p)
 	{
 		m_show_path = !m_show_path;
+	}
+	if (incoming.type == event_type::key_down && incoming.key == key_code::h)
+	{
+		m_show_tints = !m_show_tints; // teleport/object/non-walkable tile tints
 	}
 	if (incoming.type == event_type::key_down && incoming.key == key_code::c)
 	{
@@ -784,6 +972,45 @@ void in_game_screen::update(double step_seconds)
 					hb::log::info("remote entity vanished: object {}", vanished->object_id);
 				}
 			}
+			else if (id == hb::shared::net::message_id::object_appeared)
+			{
+				// a static map object entered our interest area (server-streamed); store it for drawing
+				if (const auto appeared = hb::shared::net::object_appeared::deserialize(incoming))
+				{
+					m_map_objects[appeared->object_id] =
+						map_object{appeared->display_id, appeared->x, appeared->y};
+				}
+			}
+			else if (id == hb::shared::net::message_id::object_vanished)
+			{
+				if (const auto vanished = hb::shared::net::object_vanished::deserialize(incoming))
+				{
+					m_map_objects.erase(vanished->object_id);
+				}
+			}
+			else if (id == hb::shared::net::message_id::world_warp)
+			{
+				// the server teleported us to another map: load it and reset all world state
+				if (const auto warp = hb::shared::net::world_warp::deserialize(incoming))
+				{
+					apply_warp(*warp);
+				}
+			}
+			else if (id == hb::shared::net::message_id::teleport_tile_appeared)
+			{
+				// a teleport tile entered our interest area (server-authoritative; we only mark it)
+				if (const auto appeared = hb::shared::net::teleport_tile_appeared::deserialize(incoming))
+				{
+					m_teleport_tiles.insert(pack_tile(appeared->x, appeared->y));
+				}
+			}
+			else if (id == hb::shared::net::message_id::teleport_tile_vanished)
+			{
+				if (const auto vanished = hb::shared::net::teleport_tile_vanished::deserialize(incoming))
+				{
+					m_teleport_tiles.erase(pack_tile(vanished->x, vanished->y));
+				}
+			}
 		}
 	}
 	if (!alive && m_phase == phase::connecting)
@@ -830,7 +1057,14 @@ void in_game_screen::render(renderer& target)
 			const double extra_seconds = m_context.interpolation_alpha * simulation_step_seconds;
 			m_camera.update(extra_seconds, frame_seconds);
 
-			// ground first, then the planned path under the player, then the player on top
+			// Draw the scrolling world into an off-screen layer on the crisp integer grid, then
+			// composite it shifted by the camera's sub-pixel remainder: smooth scrolling at ANY refresh
+			// rate, crisp at a standstill (the remainder is 0 when the followed player is still). The UI
+			// below draws straight to the window - never through this layer, or it would soften.
+			target.begin_world_layer(m_camera.view_width(), m_camera.view_height());
+			target.clear(world_void_color);
+
+			// layer order: ground tiles -> [object shadows] -> objects + characters.
 			if (m_map_ready)
 			{
 				tiles_drawn = draw_map(target);
@@ -838,33 +1072,27 @@ void in_game_screen::render(renderer& target)
 #ifdef DEF_CLAUDE_TESTING
 			if (m_map_ready && m_show_path)
 			{
-				draw_path_debug(target);
+				draw_path_debug(target); // planned-path overlay sits on the ground, beneath objects
+			}
+			if (m_map_ready && m_show_tints)
+			{
+				draw_tile_tints(target); // teleport/object/non-walkable tints, on the ground beneath objects
 			}
 #endif
-			// other streamed entities, drawn through the camera at their own interpolated positions
-			for (const auto& remote : m_remote_entities)
-			{
-				const world_point center = entity_render_center(remote.second, extra_seconds, tile_pixels);
-				m_context.entities.draw(remote.second, m_camera.to_screen_x(center.x),
-				                        m_camera.to_screen_y(center.y));
-			}
-			// the real spawned entity, drawn at its own interpolated position through the camera so it
-			// slides smoothly with the world (the eased camera may trail it by a pixel or two)
-#ifdef DEF_CLAUDE_TESTING
-			// the server-less perf modes (observer/full/...) have no character; autowalk / pathto do
-			if (!m_local_test || m_local_player_visible)
-#endif
-			{
-				const world_point player_center = entity_render_center(m_player, extra_seconds, tile_pixels);
-				m_context.entities.draw(m_player, m_camera.to_screen_x(player_center.x),
-				                        m_camera.to_screen_y(player_center.y));
-			}
+			// object SHADOWS would draw here, between the ground and the objects (a future layer -
+			// shadow sprites are intentionally not rendered yet). Then objects, the player, and other
+			// entities all draw in ONE depth-sorted pass (by tile y, then x) so nearer-the-camera
+			// (greater y, then greater x) draws on top - the original's row-major object order.
+			draw_world_sorted(target, extra_seconds);
 #ifdef DEF_CLAUDE_TESTING
 			if (m_map_ready && m_show_grid)
 			{
 				draw_tile_grid(target);
 			}
 #endif
+
+			target.end_world_layer(static_cast<float>(m_camera.subpixel_x()),
+			                       static_cast<float>(m_camera.subpixel_y()));
 		}
 
 #ifdef DEF_CLAUDE_TESTING
@@ -895,6 +1123,19 @@ void in_game_screen::render(renderer& target)
 		const std::string location = std::vformat(std::string(lang::get("world.location")),
 		                                          std::make_format_args(m_map_name, tile_x, tile_y));
 		body.draw_text_centered(target, location, 0, view_width, location_y, label_color);
+#ifdef DEF_CLAUDE_TESTING
+		// debug hotkey list, stacked just above the exit hint so the available toggles are visible
+		// (hardcoded ASCII like the perf overlay - a dev aid, gated out of release builds)
+		constexpr std::string_view hotkey_lines[] = {"ctrl+r  run", "g  tile grid", "p  path",
+		                                              "v  map overview", "c  free cam", "h  tile tints"};
+		constexpr int hotkey_count = 6;
+		const int hotkey_step = body.get_line_height();
+		for (int i = 0; i < hotkey_count; ++i)
+		{
+			body.draw_text_shadowed(target, hotkey_lines[i], 12, hint_y - (hotkey_count - i) * hotkey_step,
+			                        label_color, label_shadow);
+		}
+#endif
 		body.draw_text_shadowed(target, lang::get("world.exit_hint"), 12, hint_y, label_color,
 		                        label_shadow);
 

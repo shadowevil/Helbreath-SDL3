@@ -1,5 +1,5 @@
-﻿{
-    "output_pak":  "assets/sprites/items/hauberk.pak",
+{
+    "output_pak":  "assets/client/sprites/items/hauberk.pak",
     "notes":  "item art \u0027hauberk\u0027 (armor rule; sources MHauberk/WHauberk, appearance M=2 W=3). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: Hauberk(M) (id 454, color 0); WizardHauberk(M) (id 681, color 11); KnightHauberk(M) (id 687, color 11); SangAhHauberk (id 700, color 6); DarkKnightHauberk (id 706, color 6); DarkMageHauberk (id 711, color 6); Hauberk(W) (id 472, color 0); WizardHauberk(W) (id 682, color 11); KnightHauberk(W) (id 688, color 11); DarkKnightHauberkW (id 724, color 6); DarkMageHauberkW (id 729, color 6)",
     "sprites":  [
                     {

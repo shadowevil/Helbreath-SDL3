@@ -1,5 +1,5 @@
-﻿{
-    "output_pak":  "assets/sprites/item_atlases.pak",
+{
+    "output_pak":  "assets/client/sprites/item_atlases.pak",
     "notes":  "the three item atlases in one pak: sprite 0 = ground images, sprite 1 = pack/inventory images, sprite 2 = equipment-panel overlays (GENDER ORDER: male item-equipM sprites 1-8 and 11, then female item-equipW same; misc would trail). Doll parts (equip sprites 0/9/10) live in equip_doll_male/female.pak. Item definitions reference frames by index (gamedata cache). Rows follow frame order so the sheets read in source/gender order.",
     "sprites":  [
                     {

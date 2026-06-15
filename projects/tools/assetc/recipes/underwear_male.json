@@ -1,5 +1,5 @@
-﻿{
-    "output_pak":  "assets/sprites/underwear_male.pak",
+{
+    "output_pak":  "assets/client/sprites/underwear_male.pak",
     "notes":  "underwear (Mpt style 0 only): a brightness mask recolored by draw-time tint - the original\u0027s 8 baked color styles are exact single-hue ramps of one design (measured, stddev 0), reproduced as tints in appearance_colors.h. grayscale_base = measured max base gray so all action sheets normalize identically.",
     "sprites":  [
                     {

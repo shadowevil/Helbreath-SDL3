@@ -623,6 +623,97 @@ std::optional<entity_vanished> entity_vanished::deserialize(const message& recei
 	});
 }
 
+message object_appeared::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(object_id);
+	writer.write_u16(display_id);
+	writer.write_u16(static_cast<std::uint16_t>(x));
+	writer.write_u16(static_cast<std::uint16_t>(y));
+	return writer.take();
+}
+
+std::optional<object_appeared> object_appeared::deserialize(const message& received)
+{
+	return read_message<object_appeared>(received, [](payload_reader& reader, auto& value)
+	{
+		value.object_id = reader.read_u32();
+		value.display_id = reader.read_u16();
+		value.x = static_cast<std::int16_t>(reader.read_u16());
+		value.y = static_cast<std::int16_t>(reader.read_u16());
+	});
+}
+
+message object_vanished::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(object_id);
+	return writer.take();
+}
+
+std::optional<object_vanished> object_vanished::deserialize(const message& received)
+{
+	return read_message<object_vanished>(received, [](payload_reader& reader, auto& value)
+	{
+		value.object_id = reader.read_u32();
+	});
+}
+
+message world_warp::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_fixed_string(map_name, map_name_size);
+	writer.write_u16(static_cast<std::uint16_t>(x));
+	writer.write_u16(static_cast<std::uint16_t>(y));
+	writer.write_u8(direction);
+	return writer.take();
+}
+
+std::optional<world_warp> world_warp::deserialize(const message& received)
+{
+	return read_message<world_warp>(received, [](payload_reader& reader, auto& value)
+	{
+		value.map_name = reader.read_fixed_string(map_name_size);
+		value.x = static_cast<std::int16_t>(reader.read_u16());
+		value.y = static_cast<std::int16_t>(reader.read_u16());
+		value.direction = reader.read_u8();
+	});
+}
+
+message teleport_tile_appeared::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u16(static_cast<std::uint16_t>(x));
+	writer.write_u16(static_cast<std::uint16_t>(y));
+	return writer.take();
+}
+
+std::optional<teleport_tile_appeared> teleport_tile_appeared::deserialize(const message& received)
+{
+	return read_message<teleport_tile_appeared>(received, [](payload_reader& reader, auto& value)
+	{
+		value.x = static_cast<std::int16_t>(reader.read_u16());
+		value.y = static_cast<std::int16_t>(reader.read_u16());
+	});
+}
+
+message teleport_tile_vanished::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u16(static_cast<std::uint16_t>(x));
+	writer.write_u16(static_cast<std::uint16_t>(y));
+	return writer.take();
+}
+
+std::optional<teleport_tile_vanished> teleport_tile_vanished::deserialize(const message& received)
+{
+	return read_message<teleport_tile_vanished>(received, [](payload_reader& reader, auto& value)
+	{
+		value.x = static_cast<std::int16_t>(reader.read_u16());
+		value.y = static_cast<std::int16_t>(reader.read_u16());
+	});
+}
+
 //============================================================================
 // login <-> world server channel
 //============================================================================

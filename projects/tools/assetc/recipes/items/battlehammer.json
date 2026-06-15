@@ -1,5 +1,5 @@
-﻿{
-    "output_pak":  "assets/sprites/items/battlehammer.pak",
+{
+    "output_pak":  "assets/client/sprites/items/battlehammer.pak",
     "notes":  "item art \u0027battlehammer\u0027 (melee rule; sources MBHammer/WBHammer, appearance M=31 W=31). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: BattleHammer (id 761, color 0); GiantBattleHammer (id 762, color 9)",
     "sprites":  [
                     {

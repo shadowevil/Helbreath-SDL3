@@ -1,6 +1,6 @@
 # map_convert_verify.ps1 - Phase A auto-test for the .amd -> .map pipeline.
 #
-# Builds assetc, converts original/Files/MAPDATA/default.amd into assets/maps/default.map
+# Builds assetc, converts original/Files/MAPDATA/default.amd into assets/shared/maps/default.map
 # plus its sidecars, and asserts the converter's built-in round-trip verification passes
 # (the .map + sidecars reproduce the source under the intended transforms). Exits non-zero
 # on any failure so it can gate CI / unattended runs.
@@ -8,7 +8,7 @@
 #   map_convert_verify.ps1 [-Map <name>] [-Configuration Debug|Release]
 #
 # -Map defaults to "default"; the source is <repo>\original\Files\MAPDATA\<Map>.amd and the
-# output is <repo>\assets\maps\<Map>.map.
+# output is <repo>\assets\shared\maps\<Map>.map.
 
 param(
 	[string]$Map = 'default',
@@ -21,8 +21,8 @@ $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
 $platform = 'x64'
 $assetc = Join-Path $repoRoot ("build\bin\{0}\{1}\assetc.exe" -f $platform, $Configuration.ToLower())
 $inputAmd = Join-Path $repoRoot ("original\Files\MAPDATA\{0}.amd" -f $Map)
-$outputMap = Join-Path $repoRoot ("assets\maps\{0}.map" -f $Map)
-$registry = Join-Path $repoRoot 'assets\maps\tile_registry.json'
+$outputMap = Join-Path $repoRoot ("assets\shared\maps\{0}.map" -f $Map)
+$registry = Join-Path $repoRoot 'docs\analysis\map_data\tile_registry.json'
 $tilesDir = Join-Path $repoRoot 'build\png_sprites'
 
 function Fail([string]$message) {
@@ -47,8 +47,8 @@ Write-Output "[3/3] checking outputs"
 $expected = @(
 	$outputMap,
 	$registry,
-	(Join-Path $repoRoot ("assets\maps\{0}.mapobj.json" -f $Map)),
-	(Join-Path $repoRoot ("assets\maps\{0}.maptele.json" -f $Map))
+	(Join-Path $repoRoot ("docs\analysis\map_data\{0}.mapobj.json" -f $Map)),
+	(Join-Path $repoRoot ("docs\analysis\map_data\{0}.maptele.json" -f $Map))
 )
 foreach ($file in $expected) {
 	if (-not (Test-Path $file)) { Fail "expected output missing: $file" }

@@ -59,9 +59,18 @@ public:
 	[[nodiscard]] double center_y() const { return m_center_y; }
 
 	// Screen pixel of world-pixel (0,0): the single integer shift every tile blit adds its whole-tile
-	// offset to, so the ground draws seamlessly however the center is sub-tile placed.
+	// offset to, so the ground draws seamlessly however the center is sub-tile placed. FLOORED (not
+	// rounded) so the discarded remainder is one-signed in [0,1) - see subpixel_x/y().
 	[[nodiscard]] int origin_x() const;
 	[[nodiscard]] int origin_y() const;
+
+	// The sub-pixel remainder origin_x/y() floored away, in [0,1). The world layer is drawn on the
+	// integer origin (crisp) and then composited shifted by this fraction, so scrolling is smooth
+	// between whole pixels at ANY refresh rate (not paced to one). Exactly 0 at a standstill, because a
+	// followed, non-moving entity's center sits on an integer tile center - so the still frame stays
+	// pixel-perfect with no special-casing.
+	[[nodiscard]] double subpixel_x() const;
+	[[nodiscard]] double subpixel_y() const;
 
 	// Continuous world pixel -> rounded screen pixel (for entities and other sub-pixel sprites).
 	[[nodiscard]] int to_screen_x(double world_x) const;

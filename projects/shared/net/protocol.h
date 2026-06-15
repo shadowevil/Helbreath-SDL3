@@ -43,6 +43,14 @@ enum class message_id : std::uint16_t
 	entity_appeared = 0x0083, // a nearby entity entered view (or you just arrived near it)
 	entity_moved = 0x0084,    // a known nearby entity stepped to an adjacent tile
 	entity_vanished = 0x0085, // a known entity left your interest area (or disconnected)
+	// static map-object streaming: the server tells a client about objects inside its interest area
+	object_appeared = 0x0086, // a static map object entered the client's interest area
+	object_vanished = 0x0087, // a known map object left the interest area (objects never move)
+	// teleportation: the server warps a player to another map/tile, and streams teleport-tile
+	// LOCATIONS into the interest area (server-authoritative; the client only renders/marks them)
+	world_warp = 0x0088,            // server: you have been moved to this map + tile (load it, reset)
+	teleport_tile_appeared = 0x0089, // a teleport tile entered the client's interest area
+	teleport_tile_vanished = 0x008A, // a known teleport tile left the interest area (they never move)
 	// internal login <-> world server channel (never sent by clients)
 	preload_request = 0x0100,
 	preload_response = 0x0101,
@@ -488,6 +496,76 @@ struct entity_vanished
 
 	[[nodiscard]] message serialize() const;
 	[[nodiscard]] static std::optional<entity_vanished> deserialize(const message& received);
+};
+
+// A static map object inside the client's interest area, enough to draw it. Sent when the object
+// enters the interest area as the player moves near it. Objects never move, so there is no
+// object_moved; object_vanished drops it when it leaves. display_id indexes the runtime objects.pak
+// (object_sheet_cell_of); object_id is the server instance id the client keys its object map by.
+struct object_appeared
+{
+	static constexpr message_id id = message_id::object_appeared;
+
+	std::uint32_t object_id = 0;
+	std::uint16_t display_id = 0;
+	std::int16_t x = 0;
+	std::int16_t y = 0;
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<object_appeared> deserialize(const message& received);
+};
+
+// A known map object left the client's interest area. The client drops it.
+struct object_vanished
+{
+	static constexpr message_id id = message_id::object_vanished;
+
+	std::uint32_t object_id = 0;
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<object_vanished> deserialize(const message& received);
+};
+
+// The server warped the player to another map (a teleport tile). The client loads the new map, resets
+// its world state, and snaps the player to (x, y) facing direction. Coords are ALREADY RESOLVED by the
+// server (never the -1 "use initial point" sentinel). The player's own object id is unchanged.
+struct world_warp
+{
+	static constexpr message_id id = message_id::world_warp;
+
+	std::string map_name; // <= map_name_size
+	std::int16_t x = 0;
+	std::int16_t y = 0;
+	std::uint8_t direction = 0;
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<world_warp> deserialize(const message& received);
+};
+
+// A teleport tile entered the client's interest area (server-authoritative; the client only marks it,
+// e.g. a debug tint). Keyed by tile (x, y) - teleport tiles never move, so there is no moved message;
+// teleport_tile_vanished drops it when it leaves the interest area.
+struct teleport_tile_appeared
+{
+	static constexpr message_id id = message_id::teleport_tile_appeared;
+
+	std::int16_t x = 0;
+	std::int16_t y = 0;
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<teleport_tile_appeared> deserialize(const message& received);
+};
+
+// A known teleport tile left the client's interest area. The client drops it.
+struct teleport_tile_vanished
+{
+	static constexpr message_id id = message_id::teleport_tile_vanished;
+
+	std::int16_t x = 0;
+	std::int16_t y = 0;
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<teleport_tile_vanished> deserialize(const message& received);
 };
 
 //============================================================================

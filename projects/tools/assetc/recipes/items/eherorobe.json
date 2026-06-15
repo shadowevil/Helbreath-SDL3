@@ -1,5 +1,5 @@
-﻿{
-    "output_pak":  "assets/sprites/items/eherorobe.pak",
+{
+    "output_pak":  "assets/client/sprites/items/eherorobe.pak",
     "notes":  "item art \u0027eherorobe\u0027 (armor rule; sources MHRobe1/WHRobe1, appearance M=10 W=11). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: eHeroRobe(M) (id 417, color 0); eHeroRobe(W) (id 418, color 0)",
     "sprites":  [
                     {

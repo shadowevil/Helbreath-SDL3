@@ -1,5 +1,5 @@
-﻿{
-    "output_pak":  "assets/sprites/items/directionbow.pak",
+{
+    "output_pak":  "assets/client/sprites/items/directionbow.pak",
     "notes":  "item art \u0027directionbow\u0027 (bow rule; sources MDirectBow/WDirectBow, appearance M=42 W=42). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: Direction-Bow (id 874, color 0)",
     "sprites":  [
                     {

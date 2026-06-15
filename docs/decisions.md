@@ -1,7 +1,7 @@
 # helbreath remake — decisions & design directions
 
 Living ledger of every decision made for the ground-up remake. Updated as decisions land.
-Last updated: 2026-06-13.
+Last updated: 2026-06-14.
 
 ## mission
 
@@ -17,9 +17,9 @@ Repo root = `$(SolutionDir)`, contains `helbreath.slnx`.
 
 | path | purpose |
 |---|---|
-| `projects/` | **all our MSBuild projects**: `shared/` (static lib: net, game, util), `client/`, `server/`, `loginserver/` (deliberately separate), `tools/` (paktool, asset compiler to come), `props/common.props` (shared MSBuild settings) |
+| `projects/` | **all our MSBuild projects**: `shared/` (static lib: net, game, util, db), `client/`, `server/`, `loginserver/` (deliberately separate), `tools/` (`paktool`, `assetc` asset compiler, `mapedit`, `handoff_probe`, `scripts`), `props/common.props` (shared MSBuild settings) |
 | `external/` | third-party libs; opt-in only via per-lib `external/<lib>/<lib>.props` import |
-| `assets/` | restructured assets — the new source of truth, **compiled** from originals by tools |
+| `assets/` | source assets, split for 100% client/server separation: `client/` (fonts, sprites, music, sounds, items.json, lang.json), `server/db/` (migrations), `shared/maps/` (`.map` tiles - each side deploys its own copy). Compiled from originals by tools; pipeline/analysis intermediates live under `docs/analysis/`, never here |
 | `docs/` | `decisions.md` (this file), `coding_standards.md`, `analysis/` (original-game docs) |
 | `original/` | byte-frozen 1999 reference (its internal file names keep original casing) |
 | `reference/` | prior-work material, read-only by convention (see its `readme.md`): `png_sprites.7z`, `sprites_final/`, `item_sprite_metadata.json`, `pak_editor_settings/` |
@@ -37,6 +37,10 @@ Repo root = `$(SolutionDir)`, contains `helbreath.slnx`.
 - **SDL3** — window/render/input (chosen over SFML; past SFML vsync-blocking pain).
 - **miniaudio** — all original audio is plain WAV, even music.
 - **nlohmann/json** — settings, game data tables, asset manifests. **Never** network packets.
+- **sqlite** — vendored amalgamation (`external/sqlite/sqlite3.c`); the persistence layer behind
+  `shared/db`, linked into the shared static lib.
+- **stb_image** — PNG decode (header-only; client + tools). **Dear ImGui** — dev-tooling UI
+  (e.g. `mapedit`). Both vendored under `external/`.
 - Networking: own thin wrapper in `shared/net` over non-blocking TCP. No external net lib.
 - Windows-only **for now**, but minimize Windows-proprietary APIs (winsock isolated behind
   `shared/net`; everything else through SDL3/std).
@@ -60,23 +64,27 @@ Repo root = `$(SolutionDir)`, contains `helbreath.slnx`.
    `log::initialize("<app>")` opens every `main()`. Full spec: `coding_standards.md` §13.
 8. **Coding standards: `docs/coding_standards.md`** (summary in `CLAUDE.md`) — snake_case for all identifiers (no Hungarian/PascalCase/`k` prefixes), tabs + Allman braces, `m_` members, `hb::shared|client|server|tools::` namespaces, `unique_ptr`-only ownership, exceptions-for-fatal / bool-for-recoverable, `//` comments only. Sole exception: packed wire-protocol structs keep Hungarian field names to mirror the 1999 byte layout. JSON keys we author are snake_case.
 
-## server data architecture (settled 2026-06-11)
+## server data architecture (settled 2026-06-11; db roles corrected 2026-06-13)
 
-**Three SQLite databases** (vendored amalgamation in `external/sqlite`, public domain):
+**Three SQLite databases** (vendored amalgamation in `external/sqlite`, public domain). The roles
+below reflect the 2026-06-13 correction that swapped the earlier `world.db`/`gamedata.db`
+responsibilities:
 
 | database | owner / writer | contents |
 |---|---|---|
-| `player.db` | loginserver (accounts), game server (characters) | accounts, characters, items on characters, stats — ACID transactions make character saves atomic (kills dupe/corruption classes by construction) |
-| `gamedata.db` | edited offline via DB editors; servers read at boot | static game content: item/NPC/magic/skill tables, drop tables, + per-map static config (spawns, mob gen, limits, BGM/location, day-night) keyed by internal name — user ruling: DB over JSON files (Excel-like editing, queryable) |
-| `world.db` | game server | persistent world state: ground items, spawned NPCs — survives reboots/shutdowns; also the map-derived **objects and teleport tiles** imported from the conversion sidecars (see *map data & .map format*) |
+| `player.db` | loginserver (accounts), world server (characters + sub-tables) | durable player data: accounts, characters, and per-character/per-account sub-tables (position now; items/skills/stats later). Child tables carry `<parent>_id ... ON DELETE CASCADE`; ACID transactions make character saves atomic (kills dupe/corruption classes by construction) |
+| `world.db` | edited rarely (admin/dev); servers read at boot | durable developer-authored static definitions: item store, NPC store, the **map registry** + spawn points, and the map-derived **game objects** (`gameobjects` table, seeded from a pipeline-generated migration derived from the analysis sidecars - see *game objects in world.db + client/server asset split*). Teleport tiles are not yet in `world.db` (the `.maptele.json` layer is unported) |
+| `gamedata.db` | world server | live runtime world state: currently spawned NPCs, ground items, current server time — a cache/override layer over `world.db` definitions, **regenerated from `world.db` when absent** (safe to delete) |
 
 - WAL mode; one writer per table domain; same-host multi-process access is safe.
-- **Schema versioning from day one**: every db carries `schema_version`; idempotent
-  migrations run in code at boot.
+- **Schema versioning from day one**: every db carries a stored schema version
+  (`PRAGMA user_version`); idempotent migrations run at boot from versioned `.sql` files under
+  `assets/server/db/<database>/` (see *enter-game handoff, db roles, and map pipeline* — inline C++ DDL
+  retired).
 - **Access layer (user spec)**: no raw SQL at call sites — a structured wrapper
   (`shared/db`) with explicit insert/update/remove/select methods taking field maps and
-  condition structures; SQL is constructed internally with bound parameters (predefined
-  DDL lives only inside the migration module).
+  condition structures; SQL is constructed internally with bound parameters (DDL lives in
+  versioned `.sql` migration files under `assets/server/db/`, not in code).
 - **Passwords**: industry-standard one-way hashing — PBKDF2-HMAC-SHA256 (high iteration
   count) with per-user salt + server-side pepper (pepper lives in config, separate from
   the db); Argon2id is the sanctioned upgrade path if we ever vendor it. Wire format
@@ -92,8 +100,9 @@ Repo root = `$(SolutionDir)`, contains `helbreath.slnx`.
   server process pays the full cost.
 - **No artificial connection delays (user directive, 2026-06-12)**: connection stages
   advance the moment the real event lands (socket established, response received); the
-  only shared timing constant is the request timeout (`shared/net/timing.h`). Players
-  feel genuine network and server time, nothing staged.
+  shared timing constants (`shared/net/timing.h`) are real timeouts only — the request and
+  interserver-request timeouts and the world preload-claim window — never staged delays.
+  Players feel genuine network and server time, nothing staged.
 - **Configuration = JSON** (`<app>.json` in each server's working directory): bind
   address, port(s), database paths, limits; `//` comments allowed (nlohmann
   ignore_comments); servers self-provision a default config on first boot.
@@ -148,8 +157,9 @@ Three layers, composed in a minimal entry point:
 - **application** (`projects/client/application.*`) — composition root and sole owner of the
   main loop: window, renderer, event routing, the fixed-timestep accumulator (sim steps at a
   fixed rate, render once per frame with interpolation alpha, catch-up capped to avoid the
-  spiral of death). The network pump and the DebugAgent harness command pump live here,
-  pumped once per frame.
+  spiral of death). The per-frame network pump and the agent-harness command pump are intended
+  to live here; today the network connection is pumped from the in-world screen (to be lifted
+  into the loop).
 - **window** (`window.*`, `events.h`) — deliberately thin RAII wrapper over SDL3 (SDL *is*
   the platform abstraction; we do not abstract it twice). Translates SDL events into
   `hb::client::event` — nothing above this layer ever includes an SDL header. This
@@ -179,8 +189,9 @@ runtime extras may live there when genuinely required; all logic belongs in the 
   (offsets stripped). Analysis must catalog view-space vs map-space vs dialog-space coords.
 - Later: SDL3 `SDL_SetRenderLogicalPresentation` for upscale-to-any-window (equivalent of the
   old SFML render-texture approach). Aspect-ratio policy deferred.
-- **Main loop**: fixed-timestep accumulator; non-blocking network pump every frame; present is
-  the only blocking point. Rendering must never starve simulation/networking.
+- **Main loop**: fixed-timestep accumulator; non-blocking network reads (currently pumped by the
+  in-world screen, to be lifted into the loop); present is the only blocking point. Rendering
+  must never starve simulation/networking.
 - **Movement interpolation**: logic stays tile-true; rendering interpolates between sim states.
   Animation frame quantization vs smoothing = A/B once visible.
 - **Map drawing**: GPU tile atlas, batched draws, visible-region culling (~25×19 tiles).
@@ -196,13 +207,14 @@ runtime extras may live there when genuinely required; all logic belongs in the 
   `dst = clamp(dst + src*strength)` (DXC_ddraw.cpp `_CalcMaxValue` method 1, strength
   0.25/0.5/0.7/1.0). Black self-keys under additive math → soft edges for free.
 - Also present: true 50/50 mix (`method 2` / `Trans2` tables) and **subtractive** fade
-  (`_CalcMinValue`: `dst - src` floored at 0). All map to SDL3 blend modes
-  (ADD + alpha-mod 64/128/179 reproduces 25/50/70 exactly; custom compose for subtract).
+  (`_CalcMinValue`: `dst - src` floored at 0). These will map to SDL3 blend modes
+  (ADD + alpha-mod 64/128/179 reproduces 25/50/70 exactly; custom compose for subtract) — the
+  renderer currently exposes only alpha blend; additive draws are not yet implemented.
 
 ## asset pipeline
 
 - **Runtime image format: PNG** (lossless, alpha baked in). PNG decode dependency: stb_image
-  suggested (fits header-only external pattern); not finalized.
+  (header-only external; finalized and in use across the client and tool loaders).
 - Pixel source of truth: `PNG_SPRITES.7z` (1:1 paks with PNG payloads; extracted working copy
   at `build/png_sprites/`). Structure source of truth: original pak frame rects/pivots —
   **sprite order, rects, pivots are scaffolding and stay 1:1**; never trimmed or reordered.
@@ -244,15 +256,23 @@ and a preloaded metadata file binding via display id. The remake improves on it:
 
 ## agent test harness
 
-Claude must be able to drive the running game for testing: click UI, move character, equip
-items, screenshot the window, query state. Constraints and design:
-- **Invisible to user builds**: separate build configuration (e.g. `DebugAgent`); harness shim
-  compiled only under that config's define. Debug/Release contain zero harness code.
-- Thin in-game command server on local IPC (named pipe / loopback TCP), pumped once per frame
-  next to the network pump. All logic lives in a separate `tools/gamedriver` CLI.
-- Capabilities: framebuffer screenshots → PNG; semantic state queries (JSON); input injection
-  at the game's input-event layer (not OS-level); frame-step/seed control for determinism.
-- Server gets the same pattern later (spawn/teleport/give-item test commands).
+Claude must be able to drive the running game for testing: render specific screens, script
+input, step frames deterministically, and screenshot the window. As built:
+- **Invisible to release builds**: every testing hook is wrapped in `DEF_CLAUDE_TESTING`
+  (`shared/util/claude_testing.h`), which auto-derives from `_DEBUG`. Debug builds carry the
+  harness; Release builds compile none of it. No separate build configuration is used — this is
+  the binding rule in `coding_standards.md` / `CLAUDE.md`.
+- **Driven in-process**, not over IPC: command-line flags parsed at startup (`--frames N`,
+  `--screenshot <path>`, `--start-screen <name>`, `--run-seconds N`, server `--self-test`), plus
+  declarative per-screen autotest specs (`autotest.h`) that script a target screen
+  (login / account / character-create / character-select / in-world), and the server-less
+  `ingame-test:<map>[,mode]` render path. There is no external CLI or IPC command server.
+- **Capabilities**: framebuffer screenshots to PNG; deterministic frame stepping; per-screen
+  input scripting; whole-flow orchestration via PowerShell verify scripts
+  (`projects/tools/scripts/*.ps1`) that stand up isolated DBs and multiple processes.
+- The **server** follows the same in-process pattern (`--run-seconds`, `--self-test` in
+  `server/app.cpp`); richer test commands (spawn / teleport / give-item) extend the same
+  flag/self-test mechanism.
 
 ## prior work (reference only — never used directly)
 
@@ -270,9 +290,10 @@ desired-output examples. Improvements expected, not copies.
 
 ## verification state (2026-06-10)
 
-- All 326 original paks swept with paktool: 322 parse with empty-sprite tolerance
-  (all 8bpp BMP); 4 invalid-signature anomalies flagged in place (`MHelm3`, `NWHelm2`,
-  `NWHelm4`, `WFireBow`). All 323 PNG paks parse (all PNG).
+- All 326 original paks swept with paktool. Strict parsing flags 5 (`Gate` has no frames;
+  `MHelm3`, `NWHelm2`, `NWHelm4`, `WFireBow` have invalid sprite signatures); with empty-sprite
+  tolerance `Gate` passes, leaving the 4 invalid-signature anomalies flagged in place. Parsing
+  paks are 8bpp or 24bpp BMP (one 1bpp). All 323 PNG paks parse (all PNG).
 - Structure 1:1 verified for 316/317 comparable pairs (sole mismatch: Wyvern frame count).
 - Sweep tooling + CSVs: `build/pakverify/` (incl. `pakerrors.log` from the resolved quarantine).
 
@@ -284,7 +305,8 @@ desired-output examples. Improvements expected, not copies.
   client and server compile the SAME code, so action timing and frame math can never
   drift between them (user requirement: the math must line up).
 - **One action enum** (`entity_action`, 12 values = the 12 sprite action sheets)
-  replaces the original's ~5,000-line per-action `DrawObject_On*` region; the enum ties
+  replaces the original's ~7,600-line per-action `DrawObject_On*` region (Game.cpp 8384-15984);
+  the enum ties
   directly into the animation calculation. Timing tables carry the original client's
   measured frame periods converted to effective player values (the original advanced
   player frames at 2x its table period); frames-per-direction is shared DATA so the
@@ -318,16 +340,17 @@ uninitialised editor byte neither side reads, the attribute byte encodes one of 
 states, and the object layer is 98.3% empty. Across all 79 maps (3.12M tiles, 31.2MB) a
 planar split + deflate is ~96% smaller (~1.1MB).
 
-- **Compiled `.map` format** (`assets/maps/<name>.map`, produced by assetc; one shared
+- **Compiled `.map` format** (`assets/shared/maps/<name>.map`, produced by assetc; one shared
   reader in `shared/`). Fixed little-endian header: magic `HBM1`, format version, internal
   name, width/height `u16`, content hash, section table `{id, flags, offset, stored size,
   raw size}`; then per-section deflate (compress via stb_image_write zlib, decompress via
   stb_image zlib — zero new dependencies).
-- **Tiles and tile attributes only (user directive 2026-06-13).** Planar sections:
-  `floor_id` (`u16`), `floor_frame` (`u16`), `attributes` (`u8`, named flag bits), and
-  `provenance` (JSON: source file, MD5, assetc version). **No object plane, no region plane,
-  and no teleport flag** — the `.amd` object id/frame data is read only for provenance during
-  conversion, never emitted into the `.map`.
+- **Tiles and tile attributes only (user directive 2026-06-13).** Planar sections: a single
+  `tile_id` (`u16`) per tile (a stable tile-registry id replacing the original floor_id/frame
+  pair — see *map tile registry + single tile_id encoding*), `attributes` (`u8`, named flag
+  bits), and `provenance` (JSON: source file, FNV-1a-64 source hash, generator). **No object
+  plane, no region plane, and no teleport flag** — the `.amd` object id/frame data is read only
+  for provenance during conversion, never emitted into the `.map`.
 - **Attributes:** blocked / farm bits, plus **water baked at compile time** from
   `floor_id == 19` into an explicit flag (kills the 1999 magic number). The **teleport flag
   is removed from the `.map`** (extracted to a sidecar, below). Non-square maps are
@@ -343,8 +366,9 @@ planar split + deflate is ~96% smaller (~1.1MB).
 - **Identity = internal name, in-file** (lowercase snake_case, ≤31 chars, charset
   `[a-z0-9_]`): a map repository scans fixed headers at boot and indexes name → file; file
   names never matter; duplicate names = fatal. The sidecars key off the same internal name.
-  Display names live in `lang.json` (`map.<name>`); numeric wire ids live in the map registry
-  cache blob (id ↔ name ↔ content hash), never in map files — mirrors the item-system pattern.
+  Display names live in `lang.json` (`map.<name>`); numeric map ids are authored in the
+  `world.db` map registry (id ↔ name ↔ content hash; see below) and reach the client via the
+  cache-data system, never in map files — mirrors the item-system pattern.
 - **Other gameplay config is not in the `.map`.** The remaining per-map `.txt` content
   (spawns, mob gen, limits, BGM zone / location name, day-night) is static game content →
   `gamedata.db` (see *server data architecture*), keyed by internal name. (The teleport-loc
@@ -363,22 +387,15 @@ planar split + deflate is ~96% smaller (~1.1MB).
 The character enter-game feature (login -> world handoff) drives these decisions and the
 first implementation slice. Where they revise earlier sections, they supersede them.
 
-**DB role correction (SUPERSEDES the table in *server data architecture*, user direction).**
-The roles of `world.db` and `gamedata.db` are swapped from the earlier description:
-- `player.db` - durable player data: accounts and characters, plus per-character /
-  per-account **sub-tables** (position now, items/skills later) so no single table bloats.
-  Every child table carries `<parent>_id ... ON DELETE CASCADE`. Owned by loginserver
-  (accounts) and the world server (characters + sub-tables).
-- `world.db` - durable **developer-authored static definitions**: item store, NPC store,
-  game-object store, general data logic, and the **map registry**. Written rarely (admin/dev
-  "subtle changes", e.g. toggling a map active). The imported static map object/teleport
-  definitions from the conversion sidecars belong here too.
-- `gamedata.db` - the **live runtime game state**: currently spawned NPCs, ground items,
-  current server time. Written constantly; it is a cache/override layer over world.db's
-  definitions and is **regenerated from world.db when absent** (it can be deleted safely).
+**DB roles (settled here, 2026-06-13).** This enter-game work finalized the three-database
+roles - `player.db` (durable player data: accounts, characters, sub-tables), `world.db`
+(developer-authored static definitions + the map registry), `gamedata.db` (live runtime state,
+regenerable). The canonical table is in *server data architecture* above (it already
+incorporates this correction). Key rule retained here: every `player.db` child table carries
+`<parent>_id ... ON DELETE CASCADE`.
 
 **Schema as versioned `.sql` files (user directive).** All schema (and required seed data)
-lives in versioned `.sql` files under `assets/db/<database>/` (e.g. `0001_accounts.sql`).
+lives in versioned `.sql` files under `assets/server/db/<database>/` (e.g. `0001_accounts.sql`).
 The migration runner applies every file whose version exceeds the database's stored version,
 each in a transaction, stamping the version after. Inline C++ DDL is retired. Publishing
 condenses the chain into a minimal seed set (that tooling is deferred).
@@ -420,8 +437,9 @@ raw planes (for join-time cache verification). Identity is the in-file internal 
 repository indexes name -> file and treats a duplicate name as fatal; out-of-bounds tiles read
 as blocked. The converter self-verifies a full round-trip against the source, gated by
 `projects/tools/scripts/map_convert_verify.ps1`. `default.amd` (170x170) is the first map
-converted -> `assets/maps/default.map` (283 KB -> 17 KB, ~94% smaller); the remaining 78 maps
-are added one at a time later (the code is general, only default is exercised now). The
+converted -> `assets/shared/maps/default.map` (283 KB -> 14.2 KB, ~95% smaller, now HBM1 v2 - see
+*map tile registry + single tile_id encoding*); the remaining 78 maps are added one at a time
+later (the code is general, only default is exercised now). The
 earlier "mapinfo.json sidecar" idea was dropped (identity is in the header; spawn points are
 authored as world.db seed data).
 
@@ -439,12 +457,12 @@ entity_renderer, NOT the UI doll) centered in the view. The login server's link 
 is synchronous for now (enter-game is rare and the world is co-located); the async path is
 the seam if worlds move off-box.
 
-Known follow-ups, separate from the enter-game logic: (1) full map-tile rendering (needs the
-floor-id -> sprite registry + tile renderer); (2) a player-sprite layer-offset in the shared
-entity compositor at certain stand frames (a rendering/asset detail surfaced on the in-world
-screen - the test screen is the place that validates general player rendering); (3)
-duplicate-login enforcement and save-on-logout position writeback; (4) login<->world channel
-auth hardening (shared secret).
+Known follow-ups, separate from the enter-game logic: (1) full map-tile rendering - DONE (now
+BUILT; see *map tile registry + single tile_id encoding*, H1-H3); (2) a player-sprite
+layer-offset in the shared entity compositor at certain stand frames (a rendering/asset detail
+surfaced on the in-world screen - the test screen validates general player rendering); (3)
+save-on-logout position writeback - DONE (see *player position persistence*); duplicate-login
+enforcement - still open; (4) login<->world channel auth hardening (shared secret) - still open.
 
 ## map tile registry + single tile_id encoding (2026-06-13)
 
@@ -454,7 +472,7 @@ directive: 1:1 faithful `.amd -> .map`, a registry that is the single source of 
 a conversion table so converted maps stay true to the source.
 
 - **Tile registry (source of truth), built MAP BY MAP (user directive).** The registry
-  (`assets/maps/tile_registry.json`) is the persisted, **append-only** source of truth,
+  (`docs/analysis/map_data/tile_registry.json`) is the persisted, **append-only** source of truth,
   grown one map at a time rather than in a single global sweep. Processing a map enumerates
   its distinct ground tiles - a distinct tile = a unique `(original floor_id, frame)` pair -
   and appends any newly-seen pairs as the next free **`tile_id`** (reusing ids for pairs
@@ -463,18 +481,18 @@ a conversion table so converted maps stay true to the source.
   resolved from the original load order (a clean-tile band table mirroring `MakeTileSpr`).
   Stability comes from the file being persisted - existing `tile_id`s never move; new maps
   only append. This replaces the 1999 client's hardcoded load-order array with explicit,
-  ownable data. (Totals across all 79 maps, for scale: 258 distinct floor sprites, ~43,581
-  distinct `(floor_id, frame)` pairs; `default` alone uses 20 floor ids / 2,131 pairs.)
+  ownable data. (Totals across all 79 maps, now converted: 256 distinct floor sprites, 43,245
+  distinct `(floor_id, frame)` pairs registered; `default` alone uses 20 floor ids / 2,131 pairs.)
 - **32x32 only; non-32x32 ignored (user directive).** Only frames that are exactly 32x32
   are tiles. A floor cell whose source sprite is not a 32x32 tile - a building/object part
   the original chopped into the floor layer (e.g. the `Tile370-381 / 382-387 / 422-429`
   building paks) - is **ignored**, stored as `tile_id` 0 ("no tile"), and revisited when
   objects are tackled. The clean-tile band table excludes the object/tree/shadow ranges and
-  those building paks; overlapping superseded paks (`Tile462-475 / 474-488 / 523-532`) were
-  never in the original load order, so they are discarded. `default` has zero ignored cells.
+  those building paks. (The `Tile462-473 / 474-478 / 479-488 / 523-530 / 531-540` bands are kept
+  as active clean tiles, per the band table in `map_convert.cpp`.) `default` has zero ignored cells.
 - **Single `tile_id` per tile in the `.map`.** The compiled `.map` stores ONE `tile_id`
   (u16) per tile instead of the original two values (`floor_id` u16 + `floor_frame` u16) -
-  lossless via the registry, and **2 bytes smaller per tile**. `u16` suffices (~43,581 used
+  lossless via the registry, and **2 bytes smaller per tile**. `u16` suffices (43,245 used
   pairs < 65,536). The attributes plane (blocked/farm/water) is unchanged; water is still
   baked from `floor_id == 19` at conversion time (the converter still sees the source
   floor_id before mapping to `tile_id`).
@@ -491,7 +509,7 @@ a conversion table so converted maps stay true to the source.
   map change the atlas is freed and rebuilt. No pre-baked global atlas asset; re-skinning is
   picked up at the next map load. The dense `tile_id` is the atlas cell handle. (`default`'s
   2,131 tiles -> ~8.7 MB atlas vs ~179 MB for a global one.)
-- **Re-working tile art is then a pure registry/art job.** The ~258 underlying tile sprites
+- **Re-working tile art is then a pure registry/art job.** The 256 underlying tile sprites
   can be re-skinned or reorganized without touching any map: maps key on stable `tile_id`s,
   the registry binds `tile_id -> (sprite, frame)`, and only the art binding (and the atlas)
   changes. Maps never break; `tile_id`s never move.
@@ -500,22 +518,58 @@ a conversion table so converted maps stay true to the source.
 `(floor_id,frame)<->tile_id` lookup, `category` field) and the registry-driven `.amd -> .map`
 converter are done; the `.map` format is now HBM1 v2 (single `tile_id` plane). `default` is
 converted map-by-map: 28,900 tiles, 2,131 registered, 0 ignored, round-trips tile-for-tile,
-283 KB -> 14.5 KB (95% smaller). Gated by `projects/tools/scripts/map_convert_verify.ps1`.
+283 KB -> 14.2 KB (95% smaller). Gated by `projects/tools/scripts/map_convert_verify.ps1`.
 
-**H2 BUILT (2026-06-13).** Runtime tile art is one compact pak (`assets/sprites/tiles.pak`)
+**Full map set converted - BUILT (2026-06-14).** All **79** original maps
+(`original/Files/MAPDATA/*.amd`) are now converted to `.map` + sidecars in one batch via
+`projects/tools/scripts/map_convert_all.ps1`, which follows the exact same per-map path as the first
+`default` conversion - `assetc map <amd> <internal_name> <out.map> <registry> <tiles_dir>` with the
+built-in round-trip verification - over the whole set in deterministic order, growing the single
+append-only registry (`default`'s `tile_id`s did not move). **Internal name = the `.amd` stem
+lower-cased** (the original capitalisation is stylistic; the lowercase name is the in-file identity and
+the `.map` filename, e.g. `Abaddon.amd -> abaddon.map`, `CmdHall_1.amd -> cmdhall_1.map`). Result:
+**79/79 round-trip-verified, 0 failures**; the registry grew from `default`'s 2,131 tiles to **43,245**
+(256 distinct floor sprites); all `.map` files total **~1.3 MB** (vs ~31 MB of source `.amd`).
+**14,556** floor cells across 8 maps are non-32x32 building/object parts stored as `tile_id` 0 (ignored
+by design, revisited with objects) - the town maps have a few (`aresden` 54, `elvine` 48), the
+battle/arena maps many (`btfield` 4934, `fightzone8` 3092, `huntzone1` 1868); most maps have zero. The
+**52,240** object tiles and **838** teleport tiles went to the per-map `*.mapobj.json` /
+`*.maptele.json` sidecars. Largest map: `middleland` 524x524.
+
+The pipeline is complete and the maps are usable:
+- **`tiles.pak` is rebuilt as part of the conversion pipeline** - `map_convert_all.ps1` always runs
+  `assetc tiles` after converting, so the runtime tile art covers every registered tile, not just the
+  first map's. It now holds all **43,245** tiles in **44** sheets, **~121 MB** (each re-verified 32x32 +
+  opaque). This is a large binary that intersects the open assets-tracking (LFS vs untracked) decision.
+  Verified a non-`default` map renders from it: `aresden` builds a 6,925-tile per-map atlas and draws the
+  town (`ingame-test:aresden`).
+- **Every map is registered ACTIVE in `world.db` with its initial spawn points** - migration
+  `assets/server/db/world/0003_seed_all_maps.sql`, generated by `projects/tools/scripts/gen_map_seed.ps1`. The
+  spawn points are **parsed from the original 1999 per-map configs** (`original/Files/MAPDATA/<map>.txt`,
+  `initial-point = <index> <x> <y>`): **98** points across the 78 non-`default` maps (some carry several
+  indexed points, like the original) plus `default`'s from v2, so every map has at least one initial
+  spawn. The originals carry no facing, so direction defaults to south (4), the entity default. Verified:
+  the world boots with **79 active map(s)** loaded and the starting spawn valid (`world_boot_verify.ps1`).
+
+Remaining per-map content (not blocking): map **entry requirements** (level gates), day/night, BGM zone,
+and mob generators from the per-map `.txt` are still unported. The object layer IS imported and rendered -
+objects now live in the `world.db` `gameobjects` table and stream to the client (see *game objects in
+world.db + client/server asset split*); the teleport layer (`.maptele.json`) is still unported.
+
+**H2 BUILT (2026-06-13).** Runtime tile art is one compact pak (`assets/client/sprites/tiles.pak`)
 built from the registry by `assetc tiles <registry> <out.pak> [tiles_dir]`: exactly the
 registered tiles, in `tile_id` order, each a 32x32 **opaque** cell (no colorkey - tiles are
 solid ground), split across sprites of at most `tiles_per_sheet` (= 1000, the pak frame cap)
 and grid-packed. A `tile_id` resolves to its `(sprite, frame)` cell arithmetically via
 `hb::shared::game::tile_sheet_cell_of` (shared by the tool and the client, in `tile_registry.h`)
 - no extra table. Chosen over an opaque 1:1 copy of whole source paks because that shipped the
-non-tile cells we explicitly ignore (~32 MB vs ~6.6 MB; e.g. `maptiles4` carried 5.9 MB to
-deliver 36 tiles). `default`: 2,131 tiles across 3 sheets, 6.6 MB (smaller than the 8.7 MB of
+non-tile cells we explicitly ignore (~32 MB vs ~6.6 MB; e.g. `maptiles4` carried ~3 MB to
+deliver just 36 tiles). `default`: 2,131 tiles across 3 sheets, 6.6 MB (smaller than the 8.7 MB of
 raw tile pixels, thanks to PNG), every `tile_id` verified to round-trip to a 32x32, fully
 opaque, pixel-identical cell. Gated by `projects/tools/scripts/tile_art_verify.ps1`.
 
 **H3 BUILT (2026-06-13).** The client draws the ground. `tile_atlas` (client) builds the per-map
-GPU atlas: from `assets/sprites/tiles.pak` and the distinct `tile_id`s a map uses, it decodes
+GPU atlas: from `assets/client/sprites/tiles.pak` and the distinct `tile_id`s a map uses, it decodes
 just those 32x32 cells (via `tile_sheet_cell_of`) and packs them into ONE texture uploaded once
 (`default`: 2,131 tiles -> a single 1504x1472 / ~8.4 MB texture). `in_game_screen` loads the
 `.map` locally on spawn (the static tile layout is a client asset; the server stays authoritative
@@ -540,69 +594,170 @@ in ~15.6 ms (~0.54 us/tile, ~47x tiles -> ~49x time, i.e. linear in unbatched dr
 radial viewport has ~50x headroom, and the whole-map worst case nearly fills a 60 Hz frame - a flag
 that batching would matter only if a single frame ever needs to draw on that scale (it does not).
 
-**Minimap (REAL_MINIMAP feature flag).** A WoW-style, player-centered, zoomable minimap in the
-top-right corner, entirely behind a C-style `#define REAL_MINIMAP` (`projects/client/real_minimap.h`)
-so it can be compiled out / scrapped cleanly (the renderer's `draw_scaled`, the `mouse_wheel` event +
-window translation, the in-world wiring, and the whole `minimap` module are all `#ifdef`-guarded;
-verified the client builds with the flag defined AND undefined). v1 is the **baked-overview tier**:
-`minimap::build` bakes the whole map once into a single overview texture, box-downsampled from the
-runtime tile cells at an auto-resolution `pixels_per_tile = clamp(2048 / longest_map_side, 1, 32)` -
-so the overview is bounded to <=2048x2048 (~16 MB); a map larger than 2048 tiles/side is declined
-(logged) rather than baked unbounded. `default` -> 2040x2040 @ 12 px/tile. Each frame `draw()` blits
-the part of the overview around the player into the widget, clamped to the overview bounds and clipped
-to the widget (only the relevant area, never the whole image); the player sits at the widget center.
-Mouse-wheel zoom (on-screen px/tile, clamped to [1, bake px/tile] so the bake never upscales into
-blur) fires only when the cursor is over the widget. **Why not full-res / single 8k bake:** full 32px
-detail for the 500x500 worst case is ~1 GB and at the GPU texture-size ceiling; a single 8k bake is
-~64-256 MB and mostly wasted. The bounded bake + a future **live-from-atlas detail tier** (render the
-visible tiles straight from the per-map atlas when zoomed in - the finest "chunk", already GPU-resident,
-seamless, pixel-perfect) gives accurate-at-max-zoom with ~16 MB; explicit chunked pyramids are only
-needed beyond this scale. The live-tile tier is the planned v2. Built with an adversarial multi-agent
-review pass (4 confirmed findings fixed: an OOB-read guard on malformed cells, the unbounded-large-map
-budget guard above, cursor-gated wheel zoom, and named marker constants).
+**Minimap (BUILT 2026-06-14).** A WoW-style, player-centered, zoomable minimap in the top-right
+corner - **unconditional client code** (an earlier `REAL_MINIMAP` feature flag and a
+`real_minimap.h` were removed once the approach was confirmed; the `draw_scaled` renderer
+primitive and the `mouse_wheel` event are now permanent). The current design (it superseded a v1
+single-baked-overview / continuous-zoom tier):
 
-*Bake perf + downsample decision (measured 2026-06-14 on a temporary `middleland` 524x524 test bed,
-then reverted).* The minimap **draw** is ~free (~0.02 ms, one scaled blit), but the **bake** is the
-cost: ~2.3 s on a 524x524 map (the box-average reads every source pixel of all ~274k cells). A
-side-by-side of **box-average vs point-sample** downsampling settled the method: at high bake
-resolution (small maps, 12 px/tile) they are indistinguishable, but at low resolution (big maps,
-3 px/tile - exactly where the bake hurts) point-sample is visibly grainy with distortion/tile-line
-artifacts. So **box-average is kept** (fidelity wins; point-sample rejected). Speed is therefore a
-*future*, quality-preserving job, in preference order: **(1) disk-cache the baked overview, invalidate
-on map/tile change** (makes the ~2.3 s a one-time-ever cost per map - the chosen future direction);
-(2) lazy per-chunk baking near the player + a background-baked coarse whole-map base; (3) share the
-tile-sheet decode between the atlas and the minimap. None implemented yet - v1 bakes box-average,
-synchronously, on map entry.
+- **Three discrete zoom modes** cycled by the wheel (zoom fires only while the cursor is over the
+  widget): **one chunk** (closest), **2x2 chunks** (default), **full map** (a "chunk" =
+  `minimap_chunk_tiles` = 32 tiles).
+- **Zoomed-in modes are player-centered and drawn live from the per-map atlas** - the chunk-sized
+  window slides with the player, straddling up to four chunks seamlessly; no per-chunk textures,
+  nothing pre-baked. **Full-map mode** fits the whole map to the widget (no black bars on square
+  maps) with the cursor moving freely to the player's real position, drawn from a coarse base.
+- **Coarse base** = the whole map at <=8 px/tile, box-averaged, baked **incrementally** (a band of
+  rows per frame, `coarse_fill_frames` = 150, with progressive re-upload) so **map entry never
+  freezes** - the ~2.3 s worst-case bake (measured on a 524x524 `middleland` test bed) becomes
+  ~12 ms/frame over ~2.2 s in the background while the live near-view is instant. A **shared
+  `tile_sheet_set`** decoded once and handed from the atlas to the minimap cut the total bake to
+  ~1.45 s (no double decode). Memory: coarse base capped ~4 MB (freed once baked) + the
+  already-resident atlas; no per-tile textures.
+- **Downsampling: box-average kept; point-sample rejected** - at low resolution (big maps, exactly
+  where the bake hurts) point-sample is visibly grainy with tile-line artifacts; at high resolution
+  the two are indistinguishable. **Why not a single full-res / 8k bake:** full 32px detail for a
+  500x500 worst case is ~1 GB (at the GPU texture-size ceiling) and a single 8k bake is ~64-256 MB
+  and mostly wasted; the live-from-atlas detail tier gives accurate-at-max-zoom for ~free.
+- Verified on `default` and `middleland` via the DEF_CLAUDE_TESTING server-less
+  `ingame-test:<map>[,<mode>[,<x>,<y>]]` entry; hardened by two adversarial review passes.
+  **Future options:** a true worker-thread bake and an on-disk cache (invalidate on map/tile change).
 
-**Minimap REWORKED to 3 modes + incremental coarse base + live-atlas (2026-06-14).** Supersedes
-the v1 single-overview/continuous-zoom design above. Now: **three discrete zoom modes** cycled by the
-wheel - **one chunk** (closest), **2x2 chunks** (default), **full map** (a "chunk" = `minimap_chunk_tiles`
-= 32 tiles). Zoomed-in modes are **player-centered** and drawn **live from the per-map atlas** (the
-chunk-sized window slides with the player, straddling up to four chunks seamlessly - no per-chunk
-textures, nothing pre-baked). Full-map mode shows the whole map **fit to the widget** (no black bars
-on square maps) with the **cursor moving freely** to the player's real position, drawn from the coarse
-base. The **coarse base** (whole map at <=8 px/tile, box-averaged) is baked **incrementally** - a band
-of rows per frame (`coarse_fill_frames` = 150) with progressive re-upload - so **map entry never
-freezes**: the ~2.3 s middleland bake became ~12 ms/frame filling in ~2.2 s in the background while the
-live near-view is instant. **Shared decode** (a `tile_sheet_set` decoded once, used by the atlas then
-moved into the minimap for the coarse bake) cut the total bake to ~1.45 s and removed the double
-decode. Memory: coarse base capped ~4 MB (freed once baked) + the atlas (already resident); no per-tile
-textures. Box-average kept (point-sample rejected). Verified on `default` and `middleland` (524x524)
-via the DEF_CLAUDE_TESTING server-less `ingame-test:<map>[,<mode>[,<x>,<y>]]` entry. Adversarial review
-pass: 8 low findings fixed (free coarse buffer, guard `<chrono>`, named literals, no zoom sentinels).
-Future: a true worker-thread bake and on-disk cache (invalidate on map/tile change) remain options.
-**The REAL_MINIMAP feature flag was removed (2026-06-14)** once the approach was confirmed: the minimap
-is now unconditional client code (the `draw_scaled` renderer primitive and the `mouse_wheel` event are
-likewise permanent). Verified the client builds and renders without it.
+**Objects - world objects (IN PROGRESS, 2026-06-14).** The map object layer (the `.amd` object
+ids/frames, split to the `<name>.mapobj.json` sidecars at conversion) gets the SAME treatment as
+tiles: an append-only **object registry** (stable source of truth), objects referenced by a stable
+**display id** decoupled from the original `object_id` load order (mirroring the item system); a
+compact **objects.pak** (the tile-pak analog); the server **streams** objects to clients in their
+AOI; the client renders them. Phased O1-O5.
 
-**Objects - future plan (designed, not built).** The map object layer (the `.amd` object
-ids/frames, currently split to the `<name>.mapobj.json` sidecar at conversion) gets the
-SAME treatment when objects are tackled: an **object registry** that is the stable source of
-truth, with objects referenced by a stable **display id** that maps directly to the desired
-object - mirroring the item system's display ids. The object sidecars / world.db object rows
-will key on the display id, decoupled from the original `object_id` load order, and an
-object atlas can be built the same way. Not built now - tiles first; this note exists so the
-intent is clear when objects come up.
+**Crucial finding:** objects are NOT a separate sprite space - in the original, `object_id` indexes
+the SAME `m_pTileSpr[1000]` array `floor_id` does (one `MakeTileSpr` load order, Game.cpp 3482-3532).
+So the object->(pak,sprite) table IS the tile band table, just without the 32x32 floor filter and
+with the tree/object/building bands the floor path drops; `sprite = object_id - band.base`.
+
+**Decisions (user, 2026-06-14):** (1) **Shadows excluded** - the maps never place shadow ids (the
+original derived tree shadows at draw time at id+50, plus a tiny per-id projected-shadow case); the
+object band table omits TreeShadows (base 150) and the structures1 shadow slots (51/55), so nothing
+shadow is registered, packed or streamed. (2) **Ground decals included** - the dominant low ids
+6/7/9 (grass/flowers/decals, ~80% of placements) stream as normal objects. (3) **Animated objects
+deferred** - v1 is static keyed (colorkey->alpha) sprites; the additive/animated class (fires, lit
+windows) is a later slice.
+
+**O1 BUILT - object registry + translation table.** Shared `object_registry`
+(`shared/game/object_registry.{h,cpp}`): append-only, keyed on (object_id, frame) -> a dense stable
+`display_id`, each entry recording source pak/sprite + per-frame width/height/pivot + category
+(objects are variable-size and pivoted, unlike uniform 32x32 tiles, so size/pivot are persisted;
+`object_sheet_cell_of` gives the runtime (sheet, frame) by the same arithmetic tiles use,
+`objects_per_sheet`=256). The `assetc objreg` command (`object_build.cpp`) scans every
+`<name>.mapobj.json`, resolves each (object_id, frame) via the object band table (full load order
+minus shadows; last band wins on overlap), reads the cell size/pivot from the source pak, and grows
+the registry - the translation table from raw 1999 object ids to display ids (raw sidecars left
+untouched as provenance). On all 79 maps: 53,110 placements -> **1,462 distinct objects** registered
+(object 573, decal 424, building 423, tree 42). 69 placements are unresolved and drawn as nothing,
+faithful to the original's null guard (out-of-range tree frames + a few building ids). Degenerate
+frames are skipped: some building pak frames store a **negative** width/height (e.g. Tile382-387
+sprite 0 frame 0 = height -382) that rolls over to ~65000 read unsigned - read signed and skipped
+(these 5 ids = 21 placements total). `docs/analysis/map_data/object_registry.json` is the persisted table.
+
+**O2 BUILT - objects.pak + screenshot test.** `assetc objects` (`main.cpp`, the analog of `assetc
+tiles`) bakes every registered object into one compact pak in display_id order: each a variable-size
+cell cropped at the source frame rect, the per-sheet **colorkey (first pixel) baked to alpha 0** (the
+'keyed' class - the original's PutSpriteFast rule; RGB kept under), carrying the source pivot, shelf-
+packed (`pack_sheet`) into sprites of `objects_per_sheet`=256 so `object_sheet_cell_of` resolves each.
+It self-verifies every display_id round-trips to a cell of the right size + pivot + pixel-identical
+bake. Result: 1,462 objects in 6 sheets -> `assets/client/sprites/objects.pak` (~17 MB). **Automated
+screenshot test** (`object_gallery_verify.ps1` + a DEF_CLAUDE_TESTING `objects-test:<category>`
+gallery screen): renders each object class on a magenta backdrop so the keyed transparency is obvious.
+Verified visually - trees, buildings, props and decals all render with correct transparency + pivots
+(a few low-id ground decals are solid opaque patches; per-pak colorkey tuning from
+`reference/pak_editor_settings` is a later refinement).
+
+**O5 in-world render - BUILT (server-streamed).** `in_game_screen` loads objects.pak once (the object
+ART) and fills `m_map_objects` purely from the server's `object_appeared` / `object_vanished` stream -
+the client NEVER loads object placements from files. (The earlier client-local feed that read
+`.mapobj.json` was removed once O3/O4 landed; the client deployment carries NO `.mapobj.json`,
+`.maptele.json`, `object_registry.json`, or db migrations - those are server / asset-pipeline data.
+The per-side `deploy_assets` split now keeps `run/client` clean BY CONSTRUCTION - see *game objects in
+world.db + client/server asset split* - so the client tree holds just `.map` tiles + the art paks +
+fonts/lang.) Objects draw through the camera in a circular radius of
+**1.5x the tile render radius (21 tiles vs the ground's 14)** - a large object (tall tree, building)
+whose anchor tile is past the ground edge can still overhang far into view, so it is drawn before its
+anchor enters the tile radius, otherwise it blips in as the player nears (user directive). Each draws
+at the **same tile anchor the original used** plus the sprite's own per-frame pivot, with alpha, in a
+painter's depth split by the player's row (objects on/behind the
+player drawn before it, the rest after). The whole objects.pak (6 sheets, ~44 MB GPU) is resident -
+no per-map atlas needed (objects.pak is small, unlike the 121 MB tiles). **Anchor (from the original
+source):** the floor and the object share the anchor - `DrawBackground` draws the 32x32 floor at
+`ix-16` (then blits with a `+sModX/+sModY` source offset) and `DrawObjects` draws the object at
+`ix-16`, so both resolve to the floor tile's top-left; the object's pak pivot then positions it. In
+our coords that is `origin + tile*32` (the floor tile's top-left, the same point draw_map uses) - no
+extra offset. (A first cut wrongly subtracted another half-tile and floated objects onto the 4-tile
+corner; corrected.) Verified in-world: `ingame-test:aresden` (1,938 objects) and
+`ingame-test:middleland` (14,808 objects) render the world's trees/buildings/props correctly seated
+on the ground (screenshots in `build/screenshots`).
+
+**O3 + O4 BUILT - server-streamed objects (world.db-backed since 2026-06-14).** The world server
+OWNS and STREAMS map objects. **O3 (server load):** `map_service` loads each active map's objects at
+boot with a single `SELECT object_id, x_pos, y_pos FROM gameobjects WHERE map = <name>` against
+`world.db` - the stored `object_id` IS the single store id (streamed verbatim as the display_id);
+each gets a server instance id from a high `map_object_id_base` = 0x40000000 (so object ids never
+collide with the low entity ids; the client keys both streams by one uint32). NO sidecar and NO
+object registry is read anywhere in the running server. Verified counts: default 868, 2ndmiddle
+1,957, middleland 14,808. (See *game objects in world.db + asset split* below for the full pipeline.)
+**O4 (streaming):** new protocol `object_appeared` (0x0086: object_id, display_id, x, y) and
+`object_vanished` (0x0087) - objects never move so there is NO object_moved. `world_runtime` keeps a
+per-session `known_object_ids` set parallel to the entity `known_ids`; `stream_objects` reconciles it
+against the objects in the player's AOI (`object_aoi_radius_tiles` = 24, past the client's 21-tile
+object render), called on enter (`announce_enter`) and after each accepted step (`broadcast_move`).
+The interest CENTER is the player's own authoritative tile (anti-maphack, same as entities).
+**Client:** the networked path no longer loads objects locally (that is gated to the server-less
+`ingame-test` harness only); `m_map_objects` is filled by `object_appeared` and drained by
+`object_vanished`, keyed by server object id, then drawn by the existing render. **Verified end to
+end** by `client_enter_verify`: a real client entered the world and rendered the spawn's objects -
+and because the networked client never loads objects locally, every object on screen was streamed by
+the server.
+
+**Remaining (refinements, not blocking):** a server-side spatial bucket index (the AOI query is a
+linear scan for now); full Y-sort of objects against all entities (currently a player-row split);
+per-pak colorkey tuning for a few solid decals; animated/additive objects (deferred from v1).
+
+## game objects in world.db + client/server asset split (2026-06-14)
+
+Two linked user directives landed together.
+
+**(1) Game objects are world.db rows, modeled exactly like map tiles.** Static world objects moved
+from the per-map `<name>.mapobj.json` sidecars (read at server boot) into a `world.db` table
+`gameobjects(id, object_id, map, x_pos, y_pos)` (migration `0004_gameobjects.sql`, index on `map`).
+The `object_id` column holds the SINGLE stable store id - the same id the object registry calls
+`display_id` - which addresses `objects.pak` by pure arithmetic (`object_sheet_cell_of`), exactly as
+a tile's single `tile_id` addresses the tile atlas. The original sprite band id + frame are
+ERADICATED at runtime: they exist only in the build pipeline (the sidecars + `object_registry`) to
+MINT the store id, and die before the database, just as the original `(floor_id, floor_frame)` pair
+dies in the tile converter. The server `SELECT`s rows per active map and streams the id; the client
+renders by the id alone - no registry, no pak traversal, no object file on disk on either side. Seed
+`0005_seed_gameobjects.sql` (53,041 rows across 39 maps) is generated by
+`projects/tools/scripts/gen_gameobjects_seed.ps1` from the sidecars + registry (dropping the same
+shadows/degenerate frames the object build drops). This is the `map_objects`-table follow-up the
+DB-roles decision flagged - now built and verified end to end (counts match the old sidecar load
+exactly; a client with zero object data on disk renders the streamed objects).
+
+**(2) `assets/` is split for 100% client/server separation; the two share only compiled code.**
+- `assets/client/` - fonts, sprites (paks), music, sounds, items.json, lang.json (deploys to run/client)
+- `assets/server/db/` - the versioned `.sql` migrations, player + world (deploys to run/server)
+- `assets/shared/maps/` - the compiled `.map` tiles ONLY; the one thing both sides need, each
+  deploying its OWN copy
+- pipeline/analysis intermediates (`*.mapobj.json`, `*.maptele.json`, `object_registry.json`,
+  `tile_registry.json`) moved OUT of `assets/` to `docs/analysis/map_data/` - build inputs that
+  regenerate the paks + seeds, NEVER deployed.
+
+Deploy is automatic + idempotent via `projects/tools/scripts/deploy_assets.ps1 -Side <client|server>
+-Dest <dir>`, run by the client/server MSBuild targets after every build (and by the verify scripts to
+stage throwaway run dirs). A run dir receives exactly one side's assets plus its own `.map` copy; the
+maps copy is filtered to `*.map`, a hard invariant that no pipeline file can ever ride into a run dir.
+The servers' `assets_dir` default is now `.` (they read `./db/<key>` migrations and `./maps` from their
+own run folder, never the client's tree); the client resolves its root to `run/client` (the deployed
+merged client tree). This eradicates BY CONSTRUCTION the long-standing leak of server/pipeline data
+into the client install (the old client build mirrored all of `assets/` into run/client).
 
 **Player movement design (DECIDED 2026-06-14; analysis in docs/analysis/movement.md).** Faithful to the
 1999 model but smooth. Settled choices:
@@ -687,144 +842,83 @@ re-path only on block or interval), capped A\*, per-tick time-slice of A\* queri
 (only NPCs near a player tick their AI). This is the Phase 7 NPC-AI track, built on the movement
 foundation (Phases 0-6).
 
-**Movement build plan (phased).** Part A (no net): P0 interpolation-alpha plumbing; P1 entity move-state
-+ direction enum + `direction_to` (cardinal-biased); P2 camera class + continuous slide; P3 smooth
-camera follow + attach/detach (+ debug free-cam). Part B (no net): P4 input (click-to-move + right-click
-facing ~100ms) + shared A\* pathfinder + debug path viz (path=light green, sliding-into=dark green,
-requested=light red, confirmed=yellow). Part C: P5 move protocol + server per-step validation + tile
-ownership + optimistic prediction/reconcile (+ scaffold AOI + tile-claim hooks). Part D: P6 remote
-entities + interpolation + AOI/interest-center + tile-claim race layer; P7 NPC AI track. Verify gates at
-end of P2 (slide), P3 (camera), P4 (controls+pathing), P5 (networked). Phases 1-4 verify solo via the
-DEF_CLAUDE_TESTING `ingame-test:` harness; 5-7 via the server harness.
+**Movement - BUILT (P0-P7).** The phased plan (Part A P0-P3, Part B P4, Part C P5, Part D P6-P7)
+is complete and verified - solo phases via the DEF_CLAUDE_TESTING `ingame-test:` harness
+(`autowalk` / `autorun` / `pathto`), networked phases via the server harness
+(`move_protocol_verify.ps1`, `move_two_clients_verify.ps1`, `move_npc_verify.ps1`). Current state,
+by layer:
 
-**Movement build status (2026-06-14).** P0 BUILT: `interpolation_alpha` is computed by the main loop
-and plumbed to screens via `screen_context`. P1 BUILT: `shared/game/direction.h` (8-way enum 0-7
-clockwise, south=4 default facing; `direction_delta`; cardinal-biased `direction_to`); `entity` gained
-`start_move`/`is_moving`/`move_progress` and a slide origin (`from_tile_x/y`) - the destination tile is
-authoritative immediately (tile-true) and the slide is render-only; the old `direction()` getter was
-renamed `facing()` to free the type name. P2 BUILT: a single client-side `camera` (`projects/client/
-camera.h/.cpp`) owns the world<->screen transform (`origin_x/y` for seam-free tile blits,
-`to_screen`/`to_world`); `in_game_screen` centers it on the player's interpolated position each frame
-and draws ground + entity through it, so the character slides smoothly tile to tile at 0.544 s/tile
-walk with the view scrolling to follow. Sim-tick constants now live in `screen.h` (one source of
-truth). Verified via the `ingame-test:default,autowalk` harness (12 even-paced tile steps; world
-scroll + centered walk confirmed in screenshots). The walk sprite faces east during an eastward walk
-(direction enum -> sheet facing looks correct). NOTE (not a movement bug): a prone/booted "fallen
-figure" appears on the ground near spawn - isolating it by disabling the entity draw shows it is
-GROUND-TILE DECORATION baked into the converted map art (several are scattered across `default`), not
-the player sprite and not the camera. It is visible in the baseline `enter_world.png` too. Tracked as a
-tile-art/asset-pipeline question for later (some original ground tiles depict objects/debris); does not
-block movement. P3 BUILT: the `camera` gained a follow target - `follow(entity&)` / `set_free_position`
-/ `pan_free` - and a framerate-independent eased follow (exp smoothing, responsiveness ~25/s ->
-~2-4px trail while walking, settles to dead-center on stop) with a snap guard for teleport-sized jumps
-(>1.5 tiles). The entity render-center math moved into a shared `entity_render_center` free function so
-the camera (follow) and the screen (entity draw) agree; each entity draws at its own interpolated
-position, so the eased camera may trail it by a pixel or two (player leads slightly in the travel
-direction). Debug free-cam (DEF_CLAUDE_TESTING): `c` detaches/re-attaches, arrow keys pan. Verified via
-the autowalk harness (player tracks centered, world scrolls seamlessly). FEEL DECIDED (2026-06-14, user):
-follow uses AUTHENTIC HARD-LOCK - the player stays dead-center while the world slides (no off-center
-lead); the eased follow + snap guard is retained ONLY for the detached free-cam / observer. P4 BUILT: shared
-`shared/game/pathfinding.h/.cpp` - a `passability` oracle (injected) + `find_path` (8-connected A*,
-octile heuristic, integer 10/14 costs, FAITHFUL corner-cutting, node-budget cap, path-to-nearest when
-the goal is unreachable) + greedy `next_step_toward`; `direction_from_delta` added for exact path
-steps. Client: `map_passability` (in-bounds AND not blocked AND NOT water - the deviation), left-click
--> `tile_at_screen` -> `issue_move_to` (A* path) -> `advance_along_path` walks it one tile per slide;
-left-hold re-paths toward the cursor each ~1s (skips when the goal tile is unchanged; full prefix-splice
-optimization still deferred); right-click/hold faces the cursor (cardinal-biased, ~100ms throttle);
-proactive re-validate re-paths when the next tile turns unwalkable. Debug path overlay ('p'): planned
-tiles light green, the tile being entered darker green (requested/confirmed colors arrive with the
-network in P5). Verified via `ingame-test:default,pathto[,gx,gy]`: clear paths == straight-line,
-REACHED-with-detour around obstacles (e.g. 25-tile goal -> 28-step route), and partial-to-nearest for
-walled-off far goals. P5 BUILT: networked server-authoritative movement. Protocol adds `move_request`
-(client: stepping from one tile to an adjacent one - sequence, from, to, direction, running),
-`move_confirm` (server: step accepted), `move_reject` (server: snap-back to the authoritative
-tile/facing). A shared `map_data::is_passable` (in-bounds AND not blocked AND not water) is used
-identically by the client pathfinder/prediction and the server validation so reachability can never
-disagree. Server (`world_runtime::handle_move`): validates origin-matches-authoritative, single-tile
-adjacency, facing matches the step delta, destination passable, and an anti-speedhack floor (0.18 s,
-below the run cadence), then advances its authoritative entity and confirms - else rejects with its
-tile. Client: predicts each step immediately (optimistic), reports it, caps unconfirmed steps at 6 (the
-in-flight window), retires them on confirm, and on reject SNAPS (not lerps) to the authoritative tile
-and stops. Tile-ownership / broadcast hooks are marked TODO in handle_move (need remote entities - P6).
-Verified end-to-end via `move_protocol_verify.ps1` (login+world+real client through enter+auto-walk):
-8 steps accepted, 0 rejects, 0 snap-backs. NOTE: networked tests must run the client in REAL TIME (not
---frames) - a frame-limited capture advances the sim faster than wall-clock and trips the server's
-real-time anti-speedhack floor. P6 BUILT: remote entities + AOI streaming + tile-claim. Protocol adds
-`entity_appeared` (object id, tile, facing, appearance, name), `entity_moved` (object id, destination
-tile, facing, running), `entity_vanished` (object id). Server keeps a per-connection interest set
-(`known_ids`); the interest CENTER is locked to the player's own authoritative position (anti-maphack;
-role-gated open center for admin/observer is the documented future hook), with a 20-tile Chebyshev
-interest radius (past the client's 14-tile render margin). `broadcast_move` reconciles every other
-session on each accepted step (appeared when newly in range, moved while known, vanished when it leaves);
-`announce_enter`/`announce_leave` handle spawn/disconnect. Tile-claim: `handle_move` rejects a step whose
-destination is occupied by another entity (two movers racing one tile -> first serviced wins, second
-snaps back). Client: `entity::slide_to` (absolute-destination slide) drives a map of remote entities
-advanced by the same move-state machine, so remotes slide between tiles exactly as smoothly as the local
-player, drawn through the camera at their interpolated positions. Verified via
-`move_two_clients_verify.ps1` (two real clients): mutual appearance + the stationary client received all
-8 of the mover's streamed steps. The tile-claim/occupancy branch is implemented and code-verified (a
-deterministic two-mover collision is impractical to orchestrate with diverging auto-walkers headlessly,
-so it is not independently integration-tested). P7 BUILT: server-driven NPC AI (server-only - NPCs
-broadcast through the same entity_appeared/moved/vanished messages clients already render). New
-`projects/server/npc.h` (data struct: shared `entity` + spawn anchor, wander/aggro/leash radii, pacing,
-ai_state {wander, chase, returning}, target id, current path). `world_runtime` owns `m_npcs` + a seeded
-PRNG and a behaviour tick: dormancy culling (an NPC only thinks while a player is within
-activation range), a re-decision interval (~0.5 s), and a walk-cadence step gate. State machine:
-WANDER (random reachable tile within wander_radius of spawn via shared A*) -> acquire nearest player in
-aggro_radius -> CHASE (re-path toward the target each decision) -> RETURNING (target lost / leashed
-beyond leash_radius / NPC strayed too far -> A* back to spawn -> wander). NPCs pathfind with the SAME
-shared A* and respect terrain + tile occupancy (generalized `tile_occupied` now covers players AND
-npcs; player moves are blocked by npc tiles and vice-versa). AOI generalized: `stream_to` reconciles
-any subject (player or npc) into a client's interest set, so npcs appear/move/vanish for nearby players
-exactly like remote players. Spawn data is a first-cut hardcoded handful near the start map's spawn
-(per-type world.db authoring + the dev waypoint route are the documented follow-ups; the behaviour is
-the substance and scales via dormancy + throttled re-path + the node-capped A*). Verified via
-`move_npc_verify.ps1` (one standing client): 2 NPCs spawned, chased the player (4 acquisitions across
-two distinct targets), client streamed both and saw 8 NPC moves - and the chase->target-lost->return->
-re-acquire path was exercised for real when the seeding probe's transient session disconnected mid-test.
-All 7 movement phases (P0-P7) are now BUILT and verified. Remaining movement follow-ups (not blocking):
-data-driven NPC authoring in world.db + dev waypoint routes; the full tile-claim contention integration
-test; the re-path prefix-splice optimization; NPC crowd spacing (combat-era); running/stamina.
+- **Interpolation + tile-true logic.** The main loop computes `interpolation_alpha` and plumbs it to
+  screens via `screen_context`; sim-tick constants live in `screen.h` (one source of truth). A move
+  sets the destination tile immediately (tile-true); the slide is render-only.
+- **Direction + entity slide** (`shared/game/direction.h`, `entity`): 8-way enum (0-7 clockwise,
+  south=4 default facing), `direction_delta` / `direction_from_delta` / cardinal-biased
+  `direction_to`; `entity` has `start_move` / `slide_to` / `is_moving` / `move_progress` + a slide
+  origin (`from_tile_x/y`). (The old `direction()` getter was renamed `facing()`.)
+- **Camera** (`projects/client/camera.{h,cpp}`) owns the world<->screen transform (`origin_x/y` for
+  seam-free tile blits, `to_screen` / `to_world`) and the follow target (`follow(entity&)` /
+  `set_free_position` / `pan_free`). FEEL (user, authentic): follow is **hard-lock** - the player
+  stays dead-center while the world slides; the eased follow + a >1.5-tile snap guard are retained
+  ONLY for the detached debug free-cam (`c` toggles, arrows pan, DEF_CLAUDE_TESTING). The shared
+  `entity_render_center` keeps camera and entity draw in agreement and returns the tile position
+  directly when not moving (the stop-backtrack fix - previously a stop re-slid a tile over the stand
+  clock, a visible bounce).
+- **Shared A\* pathfinding** (`shared/game/pathfinding.{h,cpp}`): an injected `passability` oracle +
+  `find_path` (8-connected, octile heuristic, integer 10/14 costs, FAITHFUL corner-cutting,
+  node-budget cap, path-to-nearest when the goal is unreachable) + greedy `next_step_toward`.
+  **Walkability = in-bounds AND not blocked AND NOT water** - a deliberate deviation from the original
+  (which did not block water). A shared `map_data::is_passable` is used identically by the client
+  pathfinder/prediction and the server validation, so reachability can never disagree.
+- **Controls.** Left-click -> A\* path -> walk one tile per slide; left-hold re-paths toward the
+  cursor each ~1s (skips when the goal tile is unchanged; the prefix-splice optimization is still
+  deferred); proactive re-validate re-paths when the next tile turns unwalkable. **Authentic
+  right-click:** the right button does NOT turn the character mid-move - while moving, a held right
+  button STOPS the walk at the next tile boundary (a held left button cannot override the stop);
+  facing changes only at rest (then right-click/hold turns to face the cursor, cardinal-biased,
+  ~100ms throttle). **Running** (original hotkeys): HOLD SHIFT runs, CTRL+R toggles; the effective run
+  state is sampled only when a step starts (no sub-tile toggle); SHIFT is polled each frame
+  (`window::current_modifiers` -> `game::set_input_modifiers` -> `screen_context`). Run uses
+  `entity_action::run` (0.304 s/tile) vs walk_peace (0.544). Debug path overlay (`p`): planned tiles
+  light green, the tile being entered darker green.
+- **Networked, server-authoritative (P5).** Protocol: `move_request` (sequence, from, to, direction,
+  running), `move_confirm`, `move_reject` (snap-back to the authoritative tile/facing).
+  `world_runtime::handle_move` validates origin-matches-authoritative, single-tile adjacency,
+  facing-matches-delta, destination passable, an anti-speedhack floor (0.18 s, below the run cadence),
+  and tile occupancy, then confirms or rejects with its tile. The client predicts optimistically, caps
+  unconfirmed steps at 6 (the in-flight window), retires on confirm, and on reject SNAPS (not lerps) to
+  the authoritative tile. (Networked tests must run in REAL TIME, not `--frames`, or the
+  faster-than-wall-clock sim trips the anti-speedhack floor.)
+- **Remote entities + AOI + tile-claim (P6).** Protocol: `entity_appeared` / `entity_moved` /
+  `entity_vanished`. The server keeps a per-connection interest set; the interest CENTER is locked to
+  the player's own authoritative position (anti-maphack; a role-gated open center for admin/observer is
+  the documented future hook) with a 20-tile Chebyshev radius (past the 14-tile client render margin).
+  `broadcast_move` reconciles other sessions per accepted step; tile-claim rejects a step onto a tile
+  another entity occupies (first mover wins). The client drives remote entities through the same
+  move-state machine (`slide_to`), so they slide as smoothly as the local player. (P6 implemented the
+  tile-claim + broadcast hooks; the two-mover collision branch is code-verified but not independently
+  integration-tested - a deterministic headless race is impractical.)
+- **Server NPC AI (P7, server-only)** (`projects/server/npc.h` + `world_runtime`): NPCs broadcast
+  through the same entity messages clients already render. State machine: WANDER (random reachable tile
+  within `wander_radius` via shared A\*) -> acquire nearest player in `aggro_radius` -> CHASE (re-path
+  each ~0.5 s decision) -> RETURNING (target lost / leashed beyond `leash_radius` / strayed too far ->
+  A\* back to spawn). Scales via dormancy culling (only NPCs near a player think), throttled re-path,
+  and the node-capped A\*. Generalized `tile_occupied` covers players AND npcs; `stream_to` reconciles
+  any subject into a client's interest set.
+- **Animation clock.** `entity` carries two clocks: `m_action_elapsed` (per-step slide) and a
+  CONTINUOUS `m_anim_elapsed` that advances every tick and resets only on a genuine action change
+  (guard `next != m_action || !timing_of(next).loops`). `animation_step()` reads the continuous clock;
+  `move_progress()` reads the per-step one. This removed a per-tile-seam frame-0 re-hold (a run hitch).
+  Purely cosmetic and shared (the server never calls `animation_step`).
 
-**Post-P7 refinements (2026-06-14, user).** (1) Authentic right-click: the right button no longer turns
-the character mid-move. While MOVING, every tile boundary checks whether the right button is held - if
-so the walk STOPS at that tile (path cancelled); facing is only changed once the character is at rest
-(then a held right button turns it to face the cursor, throttled). Standing still + right-click turns in
-place immediately. (A held LEFT button no longer re-issues movement while the right button is held, so a
-stop command always wins.) Implemented in `advance_along_path` (the per-tile stop) + `update`/
-`handle_event` (facing gated on not-moving). (2) NPC spawning is currently DISABLED (the `spawn_npcs()`
-call in `world_runtime::run` is commented out) to focus on single-player movement feel - the AI is
-intact and re-enables in one line. Also flagged for re-enable: a remote entity that stops keeps looping
-its walk animation (the entity stream has no "stopped" signal yet) - fix before NPCs/other players
-return. (3) Stop backtrack fixed: `entity_render_center` now returns the entity's tile position
-directly when it is NOT moving, instead of lerping from_tile->to_tile. The old code lerped using the
-freshly-started stand action's clock (elapsed 0 -> progress ~0), so on any stop the view snapped back a
-tile and re-slid forward over the stand duration (a visible camera/player bounce, reported by the user
-on right-click hold; it affected every stop, including normal arrival). Verified: ground is static
-across the just-stopped and settled frames (18/4900 px differ = noise). Also made the local test player
-stay drawn after it stops (`m_local_player_visible`) so stops are observable headlessly. (4) Running
-with the original's hotkeys: HOLD SHIFT runs, CTRL+R toggles running without shift. Both obey
-"activates on full tile arrival" - the effective run state (`shift_down || run_toggle`) is read ONLY
-when a step starts (in advance_along_path / the autowalk driver), so a mid-slide change never flips the
-tile in progress (no sub-tile toggle). Shift is HELD state with no usable key event (mouse events carry
-no modifiers, there is no key-up event), so it is POLLED each frame: `window::current_modifiers()`
-(SDL_GetModState) -> `game::set_input_modifiers` (new virtual, called by the application loop) ->
-`screen_context::shift_down/ctrl_down`. Ctrl+R is a discrete key-down combo (added key_code `r`; uses
-the event's ctrl flag). The run step picks `entity_action::run` (0.304 s/tile) vs walk_peace (0.544);
-the networked move carries the running flag and the server's anti-speedhack floor (0.18 s) already
-admits the run cadence. Verified via local `autowalk` vs `autorun` step cadence (~330 vs ~190 ms/step,
-ratio 1.74 ~ the 1.79 action-duration ratio). (5) Run/walk animation now uses a CONTINUOUS animation
-clock. Previously `entity` drove BOTH the per-tile slide and the animation frame from one clock
-(`m_action_elapsed`) that resets every tile-step; combined with the 60Hz boundary overshoot, frame 0
-was re-held ~2x at each tile seam (~11% of the short 304ms run cycle), reading as a per-tile
-hitch/"flip to a stop pose" - much more visible on run than walk. Fix (diagnosed by a workflow,
-confirmed against the 1999 client's continuous `m_cOwnerFrame`): added `entity::m_anim_elapsed`, a
-second clock that advances every tick but resets ONLY on a genuine action change (or any one-shot
-entry), guarded by `next != m_action || !timing_of(next).loops` in `start_action`; `animation_step()`
-now reads it while `move_progress()` keeps the per-step `m_action_elapsed` (slide unchanged). Purely
-cosmetic + shared (client/server byte-identical; server never calls animation_step, so the
-authoritative sim is unaffected). Verified: the run step sequence flows continuously across tile seams
-with no frame-0 re-hold (only the uniform 60Hz quantization remains).
+**Movement - current caveats / follow-ups (not blocking).** NPC spawning is **currently DISABLED**
+(the `spawn_npcs()` call in `world_runtime::run` is commented out) to focus on single-player feel -
+the AI is intact and re-enables in one line. Before NPCs / other players return, fix the **stopped
+remote entity** that keeps looping its walk animation (the entity stream has no "stopped" signal yet).
+Other follow-ups: data-driven NPC authoring in `world.db` + dev waypoint routes; the full tile-claim
+contention integration test; the re-path prefix-splice optimization; NPC crowd spacing (combat-era);
+running/stamina. Asset note (not a movement bug): a prone "fallen figure" near `default`'s spawn is
+GROUND-TILE DECORATION baked into the converted map art (several are scattered across `default`),
+tracked as a tile-art question for later.
 
 **Player position persistence (2026-06-14, user).** Previously a character's position was only ever READ
 (at preload) and never written, so logging out discarded all movement. The world server now writes a
@@ -841,10 +935,15 @@ character's (-1,-1) "use initial spawn" sentinel into the real resolved tile on 
 
 ## open questions
 
-- git init timing; assets tracking strategy (LFS vs untracked) — heavy `reference/` items
-  currently gitignored pending the same decision.
-- `assets/` starting state (copy originals vs converted-only).
+- Assets tracking strategy: LFS vs untracked, still not formally decided. (git init is done;
+  `assets/` is currently committed as plain git blobs, LFS installed but unused; heavy `reference/`
+  items - `png_sprites.7z`, `sprites_final/` - remain gitignored pending this decision.)
+- `assets/` starting state: in practice converted-only (no raw `.bmp`/`.amd` present; only compiled
+  paks, maps, and authored data) - confirm and record this as the decision.
 - Tests project (yes/no/when).
-- PNG decoder final pick (stb_image vs SDL3_image).
 - Wyvern's 64 missing frames: recover from original or accept.
-- Diagnose the 4 invalid-signature paks (in `original/Helbreath/SPRITES/`, flagged above).
+- Diagnose the 4 invalid-signature paks (`MHelm3`, `NWHelm2`, `NWHelm4`, `WFireBow`, in
+  `original/Helbreath/SPRITES/`, flagged above).
+
+Resolved (was an open question): PNG decoder = stb_image (vendored at `external/stb`; used by client,
+assetc, mapedit; SDL3_image not used).

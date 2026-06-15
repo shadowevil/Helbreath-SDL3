@@ -1,5 +1,5 @@
-﻿{
-    "output_pak":  "assets/sprites/hair_female.pak",
+{
+    "output_pak":  "assets/client/sprites/hair_female.pak",
     "notes":  "hair (Whr): 8 geometric styles x 12 actions (sprite = style*12 + action), grayscale brightness masks (reference = p90 strand brightness) recolored by draw-time tint like skin and underwear. Hair colors live in appearance_colors.h as editable data.",
     "sprites":  [
                     {

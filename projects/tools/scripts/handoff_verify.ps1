@@ -28,8 +28,8 @@ function Fail([string]$message) {
 	exit 1
 }
 
-if (-not (Test-Path (Join-Path $assets 'maps\default.map'))) {
-	Fail 'assets/maps/default.map missing - run map_convert_verify.ps1 first'
+if (-not (Test-Path (Join-Path $assets 'shared\maps\default.map'))) {
+	Fail 'assets/shared/maps/default.map missing - run map_convert_verify.ps1 first'
 }
 
 Write-Output "[1/5] building servers + probe ($Configuration)"
@@ -42,6 +42,9 @@ foreach ($proj in @('server\server.vcxproj', 'loginserver\loginserver.vcxproj', 
 Write-Output '[2/5] preparing isolated run directory'
 if (Test-Path $testDir) { Remove-Item $testDir -Recurse -Force }
 New-Item -ItemType Directory -Force $testDir | Out-Null
+# stage the server's OWN assets (db migrations + its own .map copy) into the throwaway run dir,
+# exactly as the real run/server deploy does - the server reads db + maps from here (assets_dir).
+& (Join-Path $PSScriptRoot 'deploy_assets.ps1') -Side server -Dest $testDir | Out-Null
 
 $loginConfig = [ordered]@{
 	bind_address           = '127.0.0.1'
@@ -49,7 +52,7 @@ $loginConfig = [ordered]@{
 	max_connections        = 10
 	password_pepper        = '00112233445566778899aabbccddeeff'
 	databases              = [ordered]@{ player = 'data/player.db' }
-	assets_dir             = $assets
+	assets_dir             = $testDir
 	world_address          = '127.0.0.1'
 	world_interserver_port = 18301
 	world_game_port        = 18201
@@ -60,7 +63,7 @@ $worldConfig = [ordered]@{
 	interserver_port = 18301
 	max_players      = 50
 	databases        = [ordered]@{ player = 'data/player.db'; gamedata = 'data/gamedata.db'; world = 'data/world.db' }
-	assets_dir       = $assets
+	assets_dir       = $testDir
 }
 Set-Content (Join-Path $testDir 'loginserver.json') ($loginConfig | ConvertTo-Json) -Encoding utf8
 Set-Content (Join-Path $testDir 'worldserver.json') ($worldConfig | ConvertTo-Json) -Encoding utf8

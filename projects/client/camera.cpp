@@ -124,14 +124,25 @@ void camera::set_center(double world_x, double world_y)
 
 int camera::origin_x() const
 {
-	// the center world pixel lands on the anchor; world pixel 0 is that many pixels to its left.
-	// one rounded shift for the whole frame keeps every tile blit on the same integer grid.
-	return m_anchor_x - static_cast<int>(std::lround(m_center_x));
+	// the center world pixel lands on the anchor; world pixel 0 is that many pixels to its left. FLOOR
+	// (not round) so the remainder subpixel_x() is one-signed in [0,1): the world draws on this integer
+	// grid (crisp) and the whole layer is composited shifted by that remainder for smooth scrolling.
+	return m_anchor_x - static_cast<int>(std::floor(m_center_x));
 }
 
 int camera::origin_y() const
 {
-	return m_anchor_y - static_cast<int>(std::lround(m_center_y));
+	return m_anchor_y - static_cast<int>(std::floor(m_center_y));
+}
+
+double camera::subpixel_x() const
+{
+	return m_center_x - std::floor(m_center_x); // [0,1): the fraction origin_x() floored away
+}
+
+double camera::subpixel_y() const
+{
+	return m_center_y - std::floor(m_center_y);
 }
 
 int camera::to_screen_x(double world_x) const

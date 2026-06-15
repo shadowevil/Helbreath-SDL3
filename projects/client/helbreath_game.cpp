@@ -6,6 +6,7 @@
 #include "character_create_screen.h"
 #include "character_select_screen.h"
 #include "character_test_screen.h" // self-guarded: empty outside DEF_CLAUDE_TESTING
+#include "object_gallery_screen.h" // self-guarded: empty outside DEF_CLAUDE_TESTING
 #include "exit_screen.h"
 #include "in_game_screen.h"
 #include "lang.h"
@@ -167,6 +168,15 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 	{
 		m_screen_manager.set_screen<character_test_screen>(
 			std::string(debug_start_screen.substr(std::string_view("test:").size())));
+	}
+	else if (debug_start_screen == "objects-test")
+	{
+		m_screen_manager.set_screen<object_gallery_screen>();
+	}
+	else if (debug_start_screen.starts_with("objects-test:"))
+	{
+		m_screen_manager.set_screen<object_gallery_screen>(
+			std::string(debug_start_screen.substr(std::string_view("objects-test:").size())));
 	}
 	else
 	{

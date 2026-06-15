@@ -1,5 +1,5 @@
-﻿{
-    "output_pak":  "assets/sprites/items/darkexecutor.pak",
+{
+    "output_pak":  "assets/client/sprites/items/darkexecutor.pak",
     "notes":  "item art \u0027darkexecutor\u0027 (melee rule; sources MDarkExec/WDarkExec, appearance M=16 W=16). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: DarkExecutor (id 847, color 0)",
     "sprites":  [
                     {

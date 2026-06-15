@@ -1,5 +1,5 @@
-﻿{
-    "output_pak":  "assets/sprites/items/aheroleggings.pak",
+{
+    "output_pak":  "assets/client/sprites/items/aheroleggings.pak",
     "notes":  "item art \u0027aheroleggings\u0027 (armor rule; sources MHLeggings2/WHLeggings2, appearance M=6 W=7). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: aHeroLeggings(M) (id 423, color 0); aHeroLeggings(W) (id 424, color 0)",
     "sprites":  [
                     {

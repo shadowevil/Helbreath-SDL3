@@ -1,6 +1,6 @@
 # tile_art_verify.ps1 - Phase H2 auto-test for the runtime tile art pak.
 #
-# Builds assetc, then builds the runtime tile art (assets/sprites/tiles.pak) from the tile
+# Builds assetc, then builds the runtime tile art (assets/client/sprites/tiles.pak) from the tile
 # registry and asserts the converter's built-in verification passes (every tile_id round-trips
 # to a 32x32, fully opaque, pixel-identical cell). Also checks the output exists and holds no
 # more pixel data than the registered tiles need (i.e. it ships exactly the tiles, not whole
@@ -8,7 +8,7 @@
 #
 #   tile_art_verify.ps1 [-Configuration Debug|Release]
 #
-# The tile registry (assets/maps/tile_registry.json) must already exist; run
+# The tile registry (docs/analysis/map_data/tile_registry.json) must already exist; run
 # map_convert_verify.ps1 first if it does not.
 
 param(
@@ -20,9 +20,9 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
 $platform = 'x64'
 $assetc = Join-Path $repoRoot ("build\bin\{0}\{1}\assetc.exe" -f $platform, $Configuration.ToLower())
-$registry = Join-Path $repoRoot 'assets\maps\tile_registry.json'
+$registry = Join-Path $repoRoot 'docs\analysis\map_data\tile_registry.json'
 $tilesDir = Join-Path $repoRoot 'build\png_sprites'
-$outPak = Join-Path $repoRoot 'assets\sprites\tiles.pak'
+$outPak = Join-Path $repoRoot 'assets\client\sprites\tiles.pak'
 
 # One ground tile is 32x32 RGBA; the output must not carry materially more pixel data than the
 # registered tiles need (allowing packing padding + per-sheet PNG overhead).

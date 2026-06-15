@@ -1,5 +1,5 @@
-﻿{
-    "output_pak":  "assets/sprites/items/waraxe.pak",
+{
+    "output_pak":  "assets/client/sprites/items/waraxe.pak",
     "notes":  "item art \u0027waraxe\u0027 (melee rule; sources MAxe2/WAxe2, appearance M=21 W=21). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: WarAxe (id 71, color 0); WarAxe+1 (id 72, color 0); WarAxe+2 (id 73, color 0); BloodAxe (id 491, color 9); KnightWarAxe (id 674, color 11)",
     "sprites":  [
                     {

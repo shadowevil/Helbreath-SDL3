@@ -1,5 +1,5 @@
-﻿{
-    "output_pak":  "assets/sprites/items/eherocap.pak",
+{
+    "output_pak":  "assets/client/sprites/items/eherocap.pak",
     "notes":  "item art \u0027eherocap\u0027 (armor rule; sources MHCap1/WHCap1, appearance M=11 W=11). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: eHeroCap(M) (id 409, color 0); eHeroCap(W) (id 410, color 0)",
     "sprites":  [
                     {

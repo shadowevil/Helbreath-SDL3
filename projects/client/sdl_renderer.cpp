@@ -46,6 +46,10 @@ const sdl_texture& to_sdl(const texture& source_texture)
 	return static_cast<const sdl_texture&>(source_texture);
 }
 
+// The world layer target is oversized by this margin so the sub-pixel composite shift (always < 1px)
+// never exposes an unfilled edge - 2px covers the [0,1) shift plus the linear sampler's 1px reach.
+constexpr int world_layer_margin = 2;
+
 } // namespace
 
 sdl_renderer::sdl_renderer(window& target)
@@ -64,6 +68,10 @@ sdl_renderer::sdl_renderer(window& target)
 
 sdl_renderer::~sdl_renderer()
 {
+	if (m_world_target != nullptr)
+	{
+		SDL_DestroyTexture(m_world_target);
+	}
 	SDL_DestroyRenderer(m_renderer);
 }
 
@@ -76,6 +84,55 @@ void sdl_renderer::clear(const color& clear_color)
 void sdl_renderer::present()
 {
 	SDL_RenderPresent(m_renderer);
+}
+
+void sdl_renderer::begin_world_layer(int view_width, int view_height)
+{
+	const int want_w = view_width + world_layer_margin;
+	const int want_h = view_height + world_layer_margin;
+	if (m_world_target == nullptr || m_world_target_w != want_w || m_world_target_h != want_h)
+	{
+		if (m_world_target != nullptr)
+		{
+			SDL_DestroyTexture(m_world_target);
+			m_world_target = nullptr;
+		}
+		m_world_target = SDL_CreateTexture(m_renderer, SDL_PIXELFORMAT_RGBA32,
+		                                   SDL_TEXTUREACCESS_TARGET, want_w, want_h);
+		if (m_world_target == nullptr)
+		{
+			log::error("world layer target {}x{} failed: {}", want_w, want_h, SDL_GetError());
+			return; // non-fatal: subsequent world draws fall through to the window
+		}
+		m_world_target_w = want_w;
+		m_world_target_h = want_h;
+		// LINEAR so the fractional composite offset is honored; opaque since the layer covers the window.
+		SDL_SetTextureScaleMode(m_world_target, SDL_SCALEMODE_LINEAR);
+		SDL_SetTextureBlendMode(m_world_target, SDL_BLENDMODE_NONE);
+	}
+	if (!SDL_SetRenderTarget(m_renderer, m_world_target))
+	{
+		log::warning("set world target failed: {}", SDL_GetError());
+	}
+}
+
+void sdl_renderer::end_world_layer(float offset_x, float offset_y)
+{
+	if (!SDL_SetRenderTarget(m_renderer, nullptr))
+	{
+		log::warning("reset render target failed: {}", SDL_GetError());
+	}
+	if (m_world_target == nullptr)
+	{
+		return; // target creation failed earlier; the world drew straight to the window
+	}
+	// Composite the whole target to the window shifted up-left by the sub-pixel remainder. The target
+	// was drawn on the floored integer grid (target pixel == window pixel at offset 0); a [0,1) shift
+	// with LINEAR is what scrolls the world smoothly between whole pixels. At a standstill the offset is
+	// 0, so this is an exact 1:1 blit and the frame stays pixel-perfect crisp.
+	const SDL_FRect dest{-offset_x, -offset_y,
+	                     static_cast<float>(m_world_target_w), static_cast<float>(m_world_target_h)};
+	SDL_RenderTexture(m_renderer, m_world_target, nullptr, &dest);
 }
 
 std::unique_ptr<texture> sdl_renderer::create_texture(const std::uint8_t* rgba_pixels, int width, int height)

@@ -1,10 +1,11 @@
 # db_migrate_verify.ps1 - Phase B auto-test for the versioned .sql migration system.
 #
 # Boots the login server briefly (--run-seconds, debug/testing only) against a fresh,
-# isolated database under build/, with an explicit config whose assets_dir points at the
-# repo's assets/. Confirms the server applies the versioned .sql migrations from
-# assets/db/player/ and reaches the expected schema version. Reads the server's log file
-# (not stdout) so it never depends on console stream capture. Exits non-zero on failure.
+# isolated database under build/, with an explicit config whose assets_dir points at a
+# staged server run dir. Confirms the server applies the versioned .sql player migrations
+# (staged into the run dir as db/player) and reaches the expected schema version. Reads the
+# server's log file (not stdout) so it never depends on console stream capture. Exits
+# non-zero on failure.
 #
 #   db_migrate_verify.ps1 [-Configuration Debug|Release]
 #
@@ -37,6 +38,9 @@ if (-not (Test-Path $exe)) { Fail "loginserver.exe not found at $exe" }
 Write-Output '[2/3] booting against a fresh database'
 if (Test-Path $testDir) { Remove-Item $testDir -Recurse -Force }
 New-Item -ItemType Directory -Force $testDir | Out-Null
+# stage the server's OWN assets (db migrations + its own .map copy) into the throwaway run dir,
+# exactly as the real run/server deploy does - the server reads its db migrations from here.
+& (Join-Path $PSScriptRoot 'deploy_assets.ps1') -Side server -Dest $testDir | Out-Null
 
 # Explicit config: assets_dir is absolute so the migrations resolve regardless of CWD,
 # and the database is created inside the isolated test dir.
@@ -46,7 +50,7 @@ $config = [ordered]@{
 	max_connections = 10
 	password_pepper = '00112233445566778899aabbccddeeff'
 	databases       = [ordered]@{ player = 'data/player.db' }
-	assets_dir      = $assets
+	assets_dir      = $testDir
 }
 Set-Content -Path (Join-Path $testDir 'loginserver.json') `
 	-Value ($config | ConvertTo-Json) -Encoding utf8
