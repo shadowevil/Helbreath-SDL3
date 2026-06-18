@@ -1,0 +1,334 @@
+{
+    "version": 1,
+    "entity_count": 82,
+    "entities": [
+        {
+            "display_id": 0,
+            "internal_name": "slime"
+        },
+        {
+            "display_id": 1,
+            "internal_name": "skeleton"
+        },
+        {
+            "display_id": 2,
+            "internal_name": "stone_golem"
+        },
+        {
+            "display_id": 3,
+            "internal_name": "cyclops"
+        },
+        {
+            "display_id": 4,
+            "internal_name": "orc"
+        },
+        {
+            "display_id": 5,
+            "internal_name": "shopkeeper_woman"
+        },
+        {
+            "display_id": 6,
+            "internal_name": "giant_ant"
+        },
+        {
+            "display_id": 7,
+            "internal_name": "scorpion"
+        },
+        {
+            "display_id": 8,
+            "internal_name": "zombie"
+        },
+        {
+            "display_id": 9,
+            "internal_name": "gandalf"
+        },
+        {
+            "display_id": 10,
+            "internal_name": "howard"
+        },
+        {
+            "display_id": 11,
+            "internal_name": "guard"
+        },
+        {
+            "display_id": 12,
+            "internal_name": "amphis"
+        },
+        {
+            "display_id": 13,
+            "internal_name": "clay_golem"
+        },
+        {
+            "display_id": 14,
+            "internal_name": "tom"
+        },
+        {
+            "display_id": 15,
+            "internal_name": "william"
+        },
+        {
+            "display_id": 16,
+            "internal_name": "kennedy"
+        },
+        {
+            "display_id": 17,
+            "internal_name": "hellbound"
+        },
+        {
+            "display_id": 18,
+            "internal_name": "troll"
+        },
+        {
+            "display_id": 19,
+            "internal_name": "orge"
+        },
+        {
+            "display_id": 20,
+            "internal_name": "liche"
+        },
+        {
+            "display_id": 21,
+            "internal_name": "demon"
+        },
+        {
+            "display_id": 22,
+            "internal_name": "unicorn"
+        },
+        {
+            "display_id": 23,
+            "internal_name": "werewolf"
+        },
+        {
+            "display_id": 24,
+            "internal_name": "dummy"
+        },
+        {
+            "display_id": 25,
+            "internal_name": "energy_ball"
+        },
+        {
+            "display_id": 26,
+            "internal_name": "arrow_guardtower"
+        },
+        {
+            "display_id": 27,
+            "internal_name": "cannon_guardtower"
+        },
+        {
+            "display_id": 28,
+            "internal_name": "mana_collector"
+        },
+        {
+            "display_id": 29,
+            "internal_name": "detector"
+        },
+        {
+            "display_id": 30,
+            "internal_name": "esg"
+        },
+        {
+            "display_id": 31,
+            "internal_name": "gmg"
+        },
+        {
+            "display_id": 32,
+            "internal_name": "manastone"
+        },
+        {
+            "display_id": 33,
+            "internal_name": "light_war_beetle"
+        },
+        {
+            "display_id": 34,
+            "internal_name": "gods_hand_knight"
+        },
+        {
+            "display_id": 35,
+            "internal_name": "gods_hand_knight_with_armored_battle_steed"
+        },
+        {
+            "display_id": 36,
+            "internal_name": "temple_knight"
+        },
+        {
+            "display_id": 37,
+            "internal_name": "battle_golem"
+        },
+        {
+            "display_id": 38,
+            "internal_name": "stalker"
+        },
+        {
+            "display_id": 39,
+            "internal_name": "hellclaw"
+        },
+        {
+            "display_id": 40,
+            "internal_name": "tigerworm"
+        },
+        {
+            "display_id": 41,
+            "internal_name": "catapult"
+        },
+        {
+            "display_id": 42,
+            "internal_name": "gargoyle"
+        },
+        {
+            "display_id": 43,
+            "internal_name": "beholder"
+        },
+        {
+            "display_id": 44,
+            "internal_name": "dark_elf"
+        },
+        {
+            "display_id": 45,
+            "internal_name": "bunny"
+        },
+        {
+            "display_id": 46,
+            "internal_name": "cat"
+        },
+        {
+            "display_id": 47,
+            "internal_name": "giantfrog"
+        },
+        {
+            "display_id": 48,
+            "internal_name": "mountain_giant"
+        },
+        {
+            "display_id": 49,
+            "internal_name": "ettin"
+        },
+        {
+            "display_id": 50,
+            "internal_name": "cannibal_plant"
+        },
+        {
+            "display_id": 51,
+            "internal_name": "rudolph"
+        },
+        {
+            "display_id": 52,
+            "internal_name": "boar"
+        },
+        {
+            "display_id": 53,
+            "internal_name": "frost"
+        },
+        {
+            "display_id": 54,
+            "internal_name": "crop"
+        },
+        {
+            "display_id": 55,
+            "internal_name": "icegolem"
+        },
+        {
+            "display_id": 56,
+            "internal_name": "wyvern"
+        },
+        {
+            "display_id": 57,
+            "internal_name": "mcgaffin"
+        },
+        {
+            "display_id": 58,
+            "internal_name": "perry"
+        },
+        {
+            "display_id": 59,
+            "internal_name": "devlin"
+        },
+        {
+            "display_id": 60,
+            "internal_name": "barlog"
+        },
+        {
+            "display_id": 61,
+            "internal_name": "centaurus"
+        },
+        {
+            "display_id": 62,
+            "internal_name": "claw_turtle"
+        },
+        {
+            "display_id": 63,
+            "internal_name": "fire_wyvern"
+        },
+        {
+            "display_id": 64,
+            "internal_name": "giant_crayfish"
+        },
+        {
+            "display_id": 65,
+            "internal_name": "giant_lizard"
+        },
+        {
+            "display_id": 66,
+            "internal_name": "giant_plant"
+        },
+        {
+            "display_id": 67,
+            "internal_name": "mastermage_orc"
+        },
+        {
+            "display_id": 68,
+            "internal_name": "minotaurs"
+        },
+        {
+            "display_id": 69,
+            "internal_name": "nizie"
+        },
+        {
+            "display_id": 70,
+            "internal_name": "tentocle"
+        },
+        {
+            "display_id": 71,
+            "internal_name": "abaddon"
+        },
+        {
+            "display_id": 72,
+            "internal_name": "sorceress"
+        },
+        {
+            "display_id": 73,
+            "internal_name": "tpknight"
+        },
+        {
+            "display_id": 74,
+            "internal_name": "elfmaster"
+        },
+        {
+            "display_id": 75,
+            "internal_name": "darkknight"
+        },
+        {
+            "display_id": 76,
+            "internal_name": "heavybattletank"
+        },
+        {
+            "display_id": 77,
+            "internal_name": "cbturret"
+        },
+        {
+            "display_id": 78,
+            "internal_name": "babarian"
+        },
+        {
+            "display_id": 79,
+            "internal_name": "acannon"
+        },
+        {
+            "display_id": 80,
+            "internal_name": "gail"
+        },
+        {
+            "display_id": 81,
+            "internal_name": "heldenian_gate"
+        }
+    ]
+}

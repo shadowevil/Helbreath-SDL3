@@ -54,6 +54,12 @@ public:
 		return m_current != nullptr && m_current->shows_cursor();
 	}
 
+	// The cursor sprite frame the active screen wants drawn (relationship-aware in-world; 0 elsewhere).
+	[[nodiscard]] int cursor_frame() const
+	{
+		return m_current != nullptr ? m_current->cursor_frame() : 0;
+	}
+
 private:
 	enum class fade_phase : std::uint8_t
 	{

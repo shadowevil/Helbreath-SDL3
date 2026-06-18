@@ -1,0 +1,55 @@
+#pragma once
+
+#include "entity_renderer.h"
+#include "shadow.h"
+#include "sprite_collection.h"
+
+#include "shared/game/entity.h"
+#include "shared/game/entity_registry.h"
+
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <unordered_map>
+
+namespace hb::client
+{
+
+class renderer;
+
+// Draws a creature / monster / npc entity from its single restructured action-sheet pak
+// (assets/client/sprites/entities/<internal_name>.pak). The entity carries a display_id (its
+// entity_registry handle); this renderer resolves it to the pak, lazily loads + caches the
+// sprite_collection + shadow_caster per display_id, and draws sheet[action()] at the foot anchor.
+// The action sheet index IS the canonical action id, and the frame is the entity's direction-major
+// animation_frame(), so the same shared clock that drives the player drives creatures too.
+class creature_renderer final : public entity_renderer
+{
+public:
+	creature_renderer(renderer& target, const std::filesystem::path& asset_root,
+	                  const hb::shared::game::entity_registry& registry);
+
+	void draw(const hb::shared::game::entity& subject, int x, int y) override;
+	void draw_with_alpha(const hb::shared::game::entity& subject, int x, int y, std::uint8_t alpha) override;
+	void draw_shadow(const hb::shared::game::entity& subject, int x, int y, shadow_mode mode) override;
+	void configure_entity(hb::shared::game::entity& subject) override;
+
+private:
+	// one entity kind's resident art: its action sheets + their projected-shadow caster
+	struct entity_art
+	{
+		std::unique_ptr<sprite_collection> sheets;
+		shadow_caster shadow;
+		bool usable = false; // false when the pak is missing (draw becomes a safe no-op)
+	};
+
+	// Resolves + lazily loads the art for a display_id (returns nullptr for an unknown id).
+	entity_art* ensure_loaded(std::uint16_t display_id);
+
+	renderer& m_target;
+	std::filesystem::path m_entities_dir;
+	const hb::shared::game::entity_registry& m_registry;
+	std::unordered_map<std::uint16_t, entity_art> m_art;
+};
+
+} // namespace hb::client

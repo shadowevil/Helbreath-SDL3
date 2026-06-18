@@ -6,7 +6,9 @@
 #include "character_create_screen.h"
 #include "character_select_screen.h"
 #include "character_test_screen.h" // self-guarded: empty outside DEF_CLAUDE_TESTING
+#include "entity_test_screen.h"     // self-guarded: empty outside DEF_CLAUDE_TESTING
 #include "object_gallery_screen.h" // self-guarded: empty outside DEF_CLAUDE_TESTING
+#include "shadow_test_screen.h"     // self-guarded: empty outside DEF_CLAUDE_TESTING
 #include "exit_screen.h"
 #include "in_game_screen.h"
 #include "lang.h"
@@ -26,7 +28,7 @@ namespace
 {
 
 // The original renders its text in Tahoma 16px (DXC_ddraw.cpp CreateFont).
-constexpr float body_text_height = 16.0f;
+constexpr float body_text_height = 14.0f;
 
 // bank order inside sprite_fonts.pak (recipes/sprite_fonts.json)
 constexpr std::size_t sprite_font_bank_medieval = 0;
@@ -88,10 +90,15 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 	}
 
 	m_entities.emplace(target, asset_root);
+	// the creature/npc art is registry-driven: load the display_id -> pak registry, then the compositor
+	// that resolves it. A missing registry is not fatal (creatures simply will not resolve their art).
+	static_cast<void>(m_entity_registry.load(asset_root / "entity_registry.json"));
+	m_creatures.emplace(target, asset_root, m_entity_registry);
 	m_screen_context.emplace(screen_context{m_ui_screens, m_ui_widgets, *m_font_regular,
 	                                        *m_font_bold, *m_font_medieval, m_screen_manager,
 	                                        target, asset_root, m_session,
 	                                        [this]() { m_quit_requested = true; }, *m_entities,
+	                                        *m_creatures, m_entity_registry,
 	                                        settings, std::move(persist_settings)});
 	m_screen_manager.set_context(*m_screen_context);
 
@@ -185,6 +192,24 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 		m_screen_manager.set_screen<object_gallery_screen>(
 			std::string(debug_start_screen.substr(std::string_view("objects-test:").size())));
 	}
+	else if (debug_start_screen == "shadow-test")
+	{
+		m_screen_manager.set_screen<shadow_test_screen>();
+	}
+	else if (debug_start_screen.starts_with("shadow-test:"))
+	{
+		m_screen_manager.set_screen<shadow_test_screen>(
+			std::string(debug_start_screen.substr(std::string_view("shadow-test:").size())));
+	}
+	else if (debug_start_screen == "entity-test")
+	{
+		m_screen_manager.set_screen<entity_test_screen>();
+	}
+	else if (debug_start_screen.starts_with("entity-test:"))
+	{
+		m_screen_manager.set_screen<entity_test_screen>(
+			std::string(debug_start_screen.substr(std::string_view("entity-test:").size())));
+	}
 	else
 	{
 		if (!debug_start_screen.empty())
@@ -219,6 +244,7 @@ void helbreath_game::set_input_modifiers(input_modifiers mods)
 	{
 		m_screen_context->shift_down = mods.shift;
 		m_screen_context->ctrl_down = mods.ctrl;
+		m_screen_context->alt_down = mods.alt;
 	}
 }
 
@@ -263,10 +289,16 @@ void helbreath_game::render(renderer& target, double interpolation_alpha)
 
 	// the game cursor draws above interactive screens (the OS cursor is hidden;
 	// passive screens like splash/loading opt out via shows_cursor)
-	if (m_screen_manager.cursor_visible() && m_screen_context.has_value())
+	bool draw_cursor = m_screen_manager.cursor_visible() && m_screen_context.has_value();
+#ifdef DEF_CLAUDE_TESTING
+	draw_cursor = draw_cursor && !m_capture_mode; // capture runs hide the cursor (see set_capture_mode)
+#endif
+	if (draw_cursor)
 	{
-		m_ui_widgets[ui_widgets::cursor].draw(target, 0, m_screen_context->mouse_x,
-		                                      m_screen_context->mouse_y);
+		// the active screen picks the frame (default pointer elsewhere; sword/friendly/actionable/hourglass
+		// in-world per the hovered target's relationship + input-lock state)
+		m_ui_widgets[ui_widgets::cursor].draw(target, m_screen_manager.cursor_frame(),
+		                                      m_screen_context->mouse_x, m_screen_context->mouse_y);
 	}
 }
 

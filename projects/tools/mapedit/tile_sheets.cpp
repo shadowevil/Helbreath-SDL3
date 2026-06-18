@@ -10,14 +10,18 @@ namespace hb::tools::mapedit
 {
 
 tile_sheets::tile_sheets(SDL_Renderer* renderer, const std::filesystem::path& tiles_pak_path)
-	: m_renderer(renderer), m_pak(hb::shared::pak::load(tiles_pak_path))
+	: m_renderer(renderer), m_pak(hb::shared::pak::load_split(tiles_pak_path))
 {
+	// load_split spans the size-capped parts (tiles1.pak, tiles2.pak, ...) the asset compiler now
+	// writes, concatenating them in order so the global sprite index tile_sheet_cell_of yields is
+	// preserved across the split - exactly as the client's tile_sheet_set loads them. A single
+	// un-split tiles.pak still loads (load_split falls back to it).
 	m_sheets.resize(m_pak.sprites.size());
 	for (const hb::shared::pak::sprite& sheet : m_pak.sprites)
 	{
 		m_total_tiles += sheet.frames.size();
 	}
-	log::info("tiles.pak loaded: {} sheets, {} tiles", m_sheets.size(), m_total_tiles);
+	log::info("tile pak loaded: {} sheets, {} tiles", m_sheets.size(), m_total_tiles);
 }
 
 tile_sheets::~tile_sheets()

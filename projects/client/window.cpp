@@ -49,6 +49,8 @@ key_code translate_key(SDL_Keycode native)
 		return key_code::g;
 	case SDLK_H:
 		return key_code::h;
+	case SDLK_O:
+		return key_code::o;
 	case SDLK_P:
 		return key_code::p;
 	case SDLK_R:
@@ -139,6 +141,7 @@ input_modifiers window::current_modifiers() const
 	input_modifiers modifiers;
 	modifiers.shift = (mod & SDL_KMOD_SHIFT) != 0;
 	modifiers.ctrl = (mod & SDL_KMOD_CTRL) != 0;
+	modifiers.alt = (mod & SDL_KMOD_ALT) != 0;
 	return modifiers;
 }
 

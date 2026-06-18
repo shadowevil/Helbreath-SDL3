@@ -35,6 +35,9 @@ public:
 	// Always-valid access; missing index -> one-time report + empty fallback sprite.
 	[[nodiscard]] sprite& operator[](std::size_t index);
 
+	// Number of loaded slots (= sprite/action-sheet count of the pak). 0 before load_pak.
+	[[nodiscard]] std::size_t slot_count() const { return m_slots.size(); }
+
 	// Loads every sprite of the pak into consecutive slots starting at first_slot.
 	// Returns false (after logging) when the pak cannot be loaded - recoverable.
 	[[nodiscard]] bool load_pak(renderer& target, const std::filesystem::path& pak_path,

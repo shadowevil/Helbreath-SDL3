@@ -43,6 +43,8 @@ enum class message_id : std::uint16_t
 	entity_appeared = 0x0083, // a nearby entity entered view (or you just arrived near it)
 	entity_moved = 0x0084,    // a known nearby entity stepped to an adjacent tile
 	entity_vanished = 0x0085, // a known entity left your interest area (or disconnected)
+	entity_stopped = 0x008B,  // a known entity's authoritative movement ended (leave the walk animation)
+	creature_spawn_region = 0x008C, // DEBUG: a creature spawn's home tile + spawn rectangle (tint overlay)
 	// static map-object streaming: the server tells a client about objects inside its interest area
 	object_appeared = 0x0086, // a static map object entered the client's interest area
 	object_vanished = 0x0087, // a known map object left the interest area (objects never move)
@@ -51,6 +53,16 @@ enum class message_id : std::uint16_t
 	world_warp = 0x0088,            // server: you have been moved to this map + tile (load it, reset)
 	teleport_tile_appeared = 0x0089, // a teleport tile entered the client's interest area
 	teleport_tile_vanished = 0x008A, // a known teleport tile left the interest area (they never move)
+	// combat (client <-> world server)
+	attack_request = 0x0090, // client: I am attacking this target (server validates range/cooldown/damage)
+	attack_event = 0x0091,   // server: <attacker> swung at <target> for <damage> (drives anim + numbers)
+	entity_hp = 0x0092,      // server: this entity's current/max HP changed (the player's bar; creatures later)
+	// ground items: the server streams items lying on the map into the client's interest area, and the
+	// client requests a pickup. SCAFFOLDING for now - the server does not yet drop or hold items, so these
+	// are defined and plumbed but never sent/handled until the item system lands.
+	ground_item_appeared = 0x00A0, // a ground item entered the client's interest area
+	ground_item_vanished = 0x00A1, // a known ground item was picked up or left the interest area
+	pickup_request = 0x00A2,       // client: I am picking up this ground item (server validates range/cooldown)
 	// internal login <-> world server channel (never sent by clients)
 	preload_request = 0x0100,
 	preload_response = 0x0101,
@@ -396,6 +408,30 @@ struct world_enter_response
 	hb::shared::game::appearance look{};
 	std::string name; // <= character_name_size
 	std::uint16_t level = 1;
+	// the spawned character's vital pools (current + max) and hunger. current == max on entry (no combat
+	// yet); the client draws these as the bottom-left bars and updates them as combat/regen messages arrive.
+	std::int32_t hp = 0;
+	std::int32_t max_hp = 0;
+	std::int32_t mp = 0;
+	std::int32_t max_mp = 0;
+	std::int32_t sp = 0;
+	std::int32_t max_sp = 0;
+	std::int32_t hunger = 0;
+	std::int32_t max_hunger = 0;
+	// the player's authoritative melee swing duration in ms (one full swing). The client times its swing
+	// ANIMATION to this and paces its attacks by it, so it can never visually swing faster than a hit can
+	// land. A single value today (full bare-hand swing); later it varies with the equipped weapon/strength.
+	std::int32_t attack_swing_ms = 600;
+	// the CRITICAL strike's reach in tiles (Chebyshev). Bare-hand basic attacks are always 1 tile; the
+	// critical is the only attack that reaches farther (overrides the melee range). The client mirrors this.
+	std::int32_t crit_attack_range = 2;
+	// the player's own identity (team + PvP state). The client uses these to compute the relationship to
+	// other entities (cursor/nameplate). Default traveler/civilian/innocent until factions are assignable.
+	std::uint8_t faction = 0;       // hb::shared::game::faction (0 = traveler)
+	std::uint8_t engagement = 0;    // hb::shared::game::engagement (0 = civilian)
+	std::int32_t criminal_count = 0; // > 0 = flagged (red)
+	std::uint8_t damage_allowed = 1; // 0 = this whole map is a no-combat safe zone (client suppresses the
+	                                 // attack cursor; the server is the authority that no-ops the damage)
 
 	[[nodiscard]] message serialize() const;
 	[[nodiscard]] static std::optional<world_enter_response> deserialize(const message& received);
@@ -453,19 +489,42 @@ struct move_reject
 	[[nodiscard]] static std::optional<move_reject> deserialize(const message& received);
 };
 
+// What KIND of entity an entity_appeared describes - the leading discriminator the client reads to pick
+// the renderer and how to interpret the rest of the message. player => use `look` (the appearance) +
+// the player_renderer; creature => use `display_id` (the entity_registry art handle) + the
+// creature_renderer. Sent as a u8 in front of the streamed entity so the two never get confused.
+enum class entity_kind : std::uint8_t
+{
+	player = 0,
+	creature = 1,
+};
+
 // A nearby OTHER entity, enough for the client to render and label it. Sent when the entity enters the
 // client's interest area (or the client just spawned near it). The client creates a remote entity from
-// this and slides it on subsequent entity_moved messages.
+// this (a player from `look`, a creature from `display_id`) and slides it on subsequent entity_moved
+// messages. `look` is meaningful only for players, `display_id` only for creatures; the unused one is a
+// harmless default (this is our own internal channel, not the 1999 wire, so clarity beats packing).
 struct entity_appeared
 {
 	static constexpr message_id id = message_id::entity_appeared;
 
+	entity_kind kind = entity_kind::player;
 	std::uint32_t object_id = 0;
 	std::int16_t x = 0;
 	std::int16_t y = 0;
 	std::uint8_t direction = 0;
-	hb::shared::game::appearance look{};
+	hb::shared::game::appearance look{};  // players: the layered appearance
+	std::uint16_t display_id = 0;         // creatures: the entity_registry art handle
+	std::uint16_t attack_delay_ms = 0;    // creatures: the swing speed (its attack ATime); the client times
+	                                      // its attack ANIMATION to this so a slow creature swings slowly. 0
+	                                      // for players (their swing speed rides world_enter_response).
 	std::string name; // <= character_name_size
+	// identity for the client's relationship() (cursor frame + nameplate color). faction applies to every
+	// entity; engagement/criminal are meaningful only for player entities; invulnerable marks a keeper.
+	std::uint8_t faction = 0;       // hb::shared::game::faction
+	std::uint8_t engagement = 0;    // hb::shared::game::engagement (players)
+	std::uint8_t invulnerable = 0;  // 1 = keeper (never damaged; friendly cursor)
+	std::int32_t criminal_count = 0; // players: > 0 = flagged (red)
 
 	[[nodiscard]] message serialize() const;
 	[[nodiscard]] static std::optional<entity_appeared> deserialize(const message& received);
@@ -496,6 +555,130 @@ struct entity_vanished
 
 	[[nodiscard]] message serialize() const;
 	[[nodiscard]] static std::optional<entity_vanished> deserialize(const message& received);
+};
+
+// A known entity's authoritative movement ENDED (it reached its destination and is not stepping again):
+// the client returns it to its rest pose so it leaves the looping walk animation. Needed because the
+// move stream only carries steps, not stops - a remote in a looping walk would otherwise animate in
+// place forever. Sent once on the transition to idle (not every step of a continuous walk).
+struct entity_stopped
+{
+	static constexpr message_id id = message_id::entity_stopped;
+
+	std::uint32_t object_id = 0;
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<entity_stopped> deserialize(const message& received);
+};
+
+// Client: I am attacking <target_id> (a creature or, later, a player). The server is authoritative - it
+// validates the target is in reach, not invulnerable, alive, and that the attack cooldown elapsed, then
+// rolls the hit/damage and broadcasts the outcome. attack_type selects basic/dash/critical (only basic
+// is resolved for now; dash/critical carry flat bonuses in a later slice).
+struct attack_request
+{
+	static constexpr message_id id = message_id::attack_request;
+
+	std::uint32_t target_id = 0;
+	std::uint8_t attack_type = 0; // 0 = basic, 1 = dash, 2 = critical
+	std::uint8_t stance = 1;      // the attacker's stance at request time: 0 = peace, 1 = combat. A basic
+	                              // (type 0) swing in peace stance deals zero damage (animation only).
+	std::uint8_t ctrl_attack = 0; // 1 = Ctrl held: force-friendly swing (attack a same-faction/neutral player).
+	                              // The server still blocks travelers + invulnerable keepers. Inert until PvP.
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<attack_request> deserialize(const message& received);
+};
+
+// Server -> observers: <attacker> swung at <target>. Drives the attacker's attack animation on every
+// client that can see it, the floating damage number over the target on a hit, and the target's dying
+// animation when killed. A miss carries hit = 0 / damage = 0.
+struct attack_event
+{
+	static constexpr message_id id = message_id::attack_event;
+
+	std::uint32_t attacker_id = 0;
+	std::uint32_t target_id = 0;
+	std::uint8_t attack_type = 0;
+	std::uint8_t hit = 0;    // 1 = landed, 0 = missed
+	std::uint8_t killed = 0; // 1 = this blow dropped the target to 0 HP
+	std::int32_t damage = 0;
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<attack_event> deserialize(const message& received);
+};
+
+// Server -> client: an entity's current/max HP changed (took damage, healed, respawned). Sent for the
+// player's own character to drive the HP bar; creature HP bars over heads can reuse it later.
+struct entity_hp
+{
+	static constexpr message_id id = message_id::entity_hp;
+
+	std::uint32_t object_id = 0;
+	std::int32_t hp = 0;
+	std::int32_t max_hp = 0;
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<entity_hp> deserialize(const message& received);
+};
+
+// Server -> client: a ground item entered the interest area. SCAFFOLDING for the item system: the wire
+// shape + client tracking are in place so dropping/picking up only needs the item logic later. The
+// item_display_id is an art handle placeholder (0 = none); owner_id is who dropped it (0 = free for all).
+struct ground_item_appeared
+{
+	static constexpr message_id id = message_id::ground_item_appeared;
+
+	std::uint32_t ground_instance_id = 0; // server instance id (keys the client's ground-item map)
+	std::int16_t x = 0;                   // tile position
+	std::int16_t y = 0;
+	std::uint16_t item_display_id = 0;    // art handle placeholder (inert until items exist)
+	std::uint32_t owner_id = 0;           // who dropped it (0 = nobody / first-come)
+	std::uint16_t quantity = 1;           // stack size placeholder
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<ground_item_appeared> deserialize(const message& received);
+};
+
+// Server -> client: a known ground item was picked up or left the interest area. The client drops it.
+struct ground_item_vanished
+{
+	static constexpr message_id id = message_id::ground_item_vanished;
+
+	std::uint32_t ground_instance_id = 0;
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<ground_item_vanished> deserialize(const message& received);
+};
+
+// Client -> server: I am picking up this ground item. SCAFFOLDING: the server logs + ignores it until the
+// item system exists (no inventory to receive the item yet).
+struct pickup_request
+{
+	static constexpr message_id id = message_id::pickup_request;
+
+	std::uint32_t ground_instance_id = 0;
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<pickup_request> deserialize(const message& received);
+};
+
+// DEBUG aid: a creature spawn's home anchor tile plus its spawn/roam rectangle, so a debug client can
+// tint the home tile and outline the spawn area in the tile-tint overlay. Sent once per map on
+// enter/warp by debug servers only (release servers never stream it; release clients never draw it).
+struct creature_spawn_region
+{
+	static constexpr message_id id = message_id::creature_spawn_region;
+
+	std::int16_t anchor_x = 0;
+	std::int16_t anchor_y = 0;
+	std::int16_t rect_x = 0; // spawn rectangle top-left tile
+	std::int16_t rect_y = 0;
+	std::int16_t rect_w = 0; // extent in tiles
+	std::int16_t rect_h = 0;
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<creature_spawn_region> deserialize(const message& received);
 };
 
 // A static map object inside the client's interest area, enough to draw it. Sent when the object
@@ -537,6 +720,7 @@ struct world_warp
 	std::int16_t x = 0;
 	std::int16_t y = 0;
 	std::uint8_t direction = 0;
+	std::uint8_t damage_allowed = 1; // 0 = the destination map is a no-combat safe zone (cursor suppression)
 
 	[[nodiscard]] message serialize() const;
 	[[nodiscard]] static std::optional<world_warp> deserialize(const message& received);

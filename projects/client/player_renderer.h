@@ -1,0 +1,55 @@
+#pragma once
+
+#include "entity_renderer.h"
+#include "shadow.h"
+#include "sprite_collection.h"
+
+#include "shared/game/entity.h"
+
+#include <cstdint>
+#include <filesystem>
+
+namespace hb::client
+{
+
+class renderer;
+
+// Composites a PLAYER character from its shared simulation state: body (x skin tint), underwear
+// (x color), hair (x color), per sex. Layer order follows the verified original draw code; the
+// remaining equipment layers (weapon, pants, arms, boots, armor, helm, shield, cape) slot in here
+// when items join the appearance data. (This is the former concrete entity_renderer, now one
+// implementation of the abstract entity_renderer interface.)
+class player_renderer final : public entity_renderer
+{
+public:
+	player_renderer(renderer& target, const std::filesystem::path& asset_root);
+
+	void draw(const hb::shared::game::entity& subject, int x, int y) override;
+
+	// Faithful to the original, the shadow is cast from the BODY sprite alone (the dominant
+	// silhouette); hair and equipment do not cast their own. A no-op when the mode is off.
+	void draw_shadow(const hb::shared::game::entity& subject, int x, int y, shadow_mode mode) override;
+
+	// Additive afterimage of the player at a captured pose (the dash trail): the layered body/underwear/
+	// hair drawn additively in their appearance colors at `alpha` intensity.
+	void draw_ghost(const hb::shared::game::appearance& look, std::uint8_t action, std::size_t frame, int x,
+	                int y, std::uint8_t alpha) override;
+
+private:
+	struct sex_set
+	{
+		sprite_collection body{"body"};
+		sprite_collection underwear{"underwear"};
+		sprite_collection hair{"hair"};
+		shadow_caster body_shadow; // projected shadows of the body sprites (same action/frame indexing)
+		bool loaded = false;
+	};
+
+	void ensure_loaded(std::uint8_t sex);
+
+	renderer& m_target;
+	std::filesystem::path m_sprites;
+	sex_set m_sets[2];
+};
+
+} // namespace hb::client

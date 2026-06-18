@@ -564,6 +564,44 @@ void build_recipe(const fs::path& recipe_path,
 			}
 		}
 
+		// optional luminance->alpha bake for ADDITIVE-class art (e.g. Abaddon): the original drew
+		// these with a saturating-additive blend (PutTransSprite) where the black background self-keys
+		// to nothing. We approximate that as a normal-alpha sprite by setting each pixel's alpha to its
+		// brightness (max channel), so the black background and its dark fringe fade out radially -
+		// removing the black aura that a binary colorkey leaves - while the glowing silhouette stays.
+		// RGB is preserved. (A true runtime additive blend would be more faithful still; this bake is
+		// the user-requested brightest-pixels treatment.)
+		if (sprite_recipe.value("alpha_from_luminance", false))
+		{
+			// Background matte for ADDITIVE-class art (e.g. Abaddon) drawn on black. A plain luminance
+			// alpha leaves the creature translucent, and boosting it brings the black background/fringe
+			// back. Instead ramp alpha from a luminance FLOOR to a CEIL: at/below the floor (the near-
+			// black background) -> fully transparent; at/above the ceil -> fully OPAQUE (the creature
+			// stays solid, no black showing through); a soft ramp between feathers the contact edge.
+			// floor=0, ceil=255 degrades to a pure luminance alpha. RGB preserved.
+			const int floor_lum = sprite_recipe.value("alpha_floor", 0);
+			const int ceil_lum = sprite_recipe.value("alpha_ceil", 255);
+			const int span = std::max(1, ceil_lum - floor_lum);
+			for (cropped_frame& cropped : crops)
+			{
+				std::vector<std::uint8_t>& pixels = cropped.image.pixels;
+				for (std::size_t p = 0; p + 3 < pixels.size(); p += 4)
+				{
+					const int lum = std::max({pixels[p], pixels[p + 1], pixels[p + 2]});
+					int alpha = 255;
+					if (lum <= floor_lum)
+					{
+						alpha = 0;
+					}
+					else if (lum < ceil_lum)
+					{
+						alpha = (lum - floor_lum) * 255 / span;
+					}
+					pixels[p + 3] = static_cast<std::uint8_t>(alpha);
+				}
+			}
+		}
+
 		hb::shared::pak::sprite output_sprite;
 		const rgba_image sheet = pack_sheet(crops, sprite_recipe.value("row_group", 0),
 		                                    output_sprite.frames);

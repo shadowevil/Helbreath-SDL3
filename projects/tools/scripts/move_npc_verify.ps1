@@ -96,20 +96,25 @@ if ([string]::IsNullOrEmpty($logC)) { Fail 'no client log' }
 if ([string]::IsNullOrEmpty($logW)) { Fail 'no world server log' }
 if ($logC -notmatch 'entered world') { Fail 'client did not enter' }
 
-$spawned = ([regex]::Match($logW, 'spawned (\d+) npc')).Groups[1].Value
+# the live creature population is now data-driven from world.db creature_spawns; the server logs it as
+# "creature population = N (...)". Creatures stream as "remote creature appeared" and idle via the
+# entity_stopped signal ("remote entity stopped").
+$spawned = ([regex]::Match($logW, 'creature population = (\d+)')).Groups[1].Value
 $acquired = ([regex]::Matches($logW, 'acquired target')).Count
-$appeared = ([regex]::Matches($logC, 'remote entity appeared')).Count
+$appeared = ([regex]::Matches($logC, 'remote creature appeared')).Count
 $moved = ([regex]::Matches($logC, 'remote entity moved')).Count
+$stopped = ([regex]::Matches($logC, 'remote entity stopped')).Count
 
-Write-Output "  npcs spawned (server)  : $spawned"
-Write-Output "  aggro acquisitions     : $acquired"
-Write-Output "  npcs seen by client    : $appeared"
-Write-Output "  npc movements seen     : $moved"
+Write-Output "  creatures spawned (server) : $spawned"
+Write-Output "  aggro acquisitions         : $acquired"
+Write-Output "  creatures seen by client   : $appeared"
+Write-Output "  creature movements seen    : $moved"
+Write-Output "  creature stops seen        : $stopped"
 
-if ([string]::IsNullOrEmpty($spawned) -or [int]$spawned -lt 2) { Fail "expected NPCs to spawn, saw '$spawned'" }
-if ($acquired -lt 1) { Fail 'no NPC acquired the player (aggro/chase did not fire)' }
-if ($appeared -lt 2) { Fail "client was streamed too few NPCs ($appeared)" }
-if ($moved -lt 1) { Fail 'client never saw an NPC move (AI/broadcast broken)' }
+if ([string]::IsNullOrEmpty($spawned) -or [int]$spawned -lt 2) { Fail "expected creatures to spawn, saw '$spawned'" }
+if ($acquired -lt 1) { Fail 'no creature acquired the player (aggro/chase did not fire)' }
+if ($appeared -lt 2) { Fail "client was streamed too few creatures ($appeared)" }
+if ($moved -lt 1) { Fail 'client never saw a creature move (AI/broadcast broken)' }
 
-Write-Output "PASS: $spawned NPCs spawned; $acquired chased the player; client saw $appeared NPCs make $moved moves"
+Write-Output "PASS: $spawned creatures spawned; $acquired chased the player; client saw $appeared creatures make $moved moves and $stopped stops"
 exit 0

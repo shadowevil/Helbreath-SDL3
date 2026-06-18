@@ -3,6 +3,8 @@
 #include "events.h"
 #include "renderer.h"
 
+#include "shared/util/claude_testing.h"
+
 #include <filesystem>
 #include <functional>
 #include <string_view>
@@ -39,6 +41,13 @@ public:
 	// Called by the application when the display output size changes (fullscreen toggle, resolution
 	// change). The game re-bakes its vector (TrueType) fonts crisp at the new scale. Default no-op.
 	virtual void on_display_changed(float logical_scale) { static_cast<void>(logical_scale); }
+
+#ifdef DEF_CLAUDE_TESTING
+	// Test/capture hook: set by the application for an automated --screenshot run. When capturing, the
+	// game suppresses the drawn cursor so captured frames are not cluttered by it (and so an inspector
+	// never mistakes the cursor for an entity). Default no-op.
+	virtual void set_capture_mode(bool capturing) { static_cast<void>(capturing); }
+#endif
 
 	// Polled by the application each frame; true ends the run loop cleanly.
 	[[nodiscard]] virtual bool wants_quit() const

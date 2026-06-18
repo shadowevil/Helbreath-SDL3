@@ -28,6 +28,19 @@ enum class aspect_mode : std::uint8_t
 	stretch,   // stretch to fill the whole output ("widescreen"); distorts pixels
 };
 
+// Object/entity shadow style. Every mode projects the 1999 silhouette at the original's angle (a
+// left-lean shear + 3:1 vertical squash, base anchored at the caster's feet); the modes differ in
+// how the shadow's edges are treated. They form a "contact-hardening" series: the BASE (the contact
+// point at the feet) is always sharp, and only the far TIP softens by increasing amounts - crisp keeps
+// hard edges throughout (the authentic look), soft fully feathers the tip, crisp_soft sits between.
+enum class shadow_mode : std::uint8_t
+{
+	off,        // no shadows
+	crisp,      // hard-edged projected silhouette throughout - the authentic 1999 look (the default)
+	crisp_soft, // sharp base, the tip softens a little
+	soft,       // sharp base, the tip fully feathers out
+};
+
 // Default output resolution = 2x the 640x480 native logical view (exactly 4:3, a clean
 // integer scale). Kept as named constants rather than bare literals (no-magic-numbers rule).
 constexpr int default_output_scale = 2;
@@ -61,6 +74,10 @@ struct graphics_settings
 	scaling_filter filter = scaling_filter::sharp_bilinear;
 	aspect_mode aspect = aspect_mode::letterbox;
 	float camera_zoom = default_camera_zoom; // linear zoom-out factor in [min,max], quarter-step snapped
+	shadow_mode shadow = shadow_mode::crisp; // object/entity shadow style (default = the authentic crisp look)
+	// floating combat damage numbers: true = the original-style sprite font (sprite_fonts.pak), false =
+	// the default TrueType UI font. Toggleable in-world (default = the sprite font, closest to 1999).
+	bool damage_numbers_sprite_font = true;
 };
 
 // Loads graphics settings from config_path (client.json), self-provisioning the file with

@@ -11,6 +11,11 @@
 #include <filesystem>
 #include <functional>
 
+namespace hb::shared::game
+{
+class entity_registry;
+}
+
 namespace hb::client
 {
 
@@ -48,6 +53,13 @@ struct screen_context
 	// the shared character compositor: owned by the game so body/hair/underwear
 	// paks load once per process, not once per screen transition
 	entity_renderer& entities;
+	// the shared CREATURE/NPC compositor (creature_renderer): resolves an entity's display_id to its
+	// sprites/entities/<name>.pak and lazily caches the art. Like `entities`, owned by the game so the
+	// paks load once. A screen draws remote creatures through this and players through `entities`.
+	entity_renderer& creatures;
+	// the entity registry (display_id -> art handle): a screen builds a remote creature with
+	// make_entity(registry, display_id) so it gets the right shared subclass. Owned by the game.
+	const hb::shared::game::entity_registry& entity_registry;
 	// the live, mutable graphics settings (a screen may flip e.g. the camera zoom) and a callback that
 	// persists them to client.json - the application owns the file path, so screens never touch file IO.
 	graphics_settings& graphics;
@@ -60,6 +72,7 @@ struct screen_context
 	// Screens read these for "held" inputs (e.g. hold-shift-to-run) that have no discrete key event.
 	bool shift_down = false;
 	bool ctrl_down = false;
+	bool alt_down = false; // held Alt: the critical-attack modifier (Alt + click a target)
 	// render-frame interpolation factor in [0,1): the fraction of a fixed sim step elapsed since the
 	// last update, set each frame by helbreath_game::render. Screens use it to interpolate sub-tile
 	// motion smoothly between sim steps (entity movement / camera). 0 until the world screen uses it.
@@ -112,6 +125,14 @@ public:
 	[[nodiscard]] virtual bool shows_cursor() const
 	{
 		return true;
+	}
+
+	// Which cursor sprite frame to draw (ui_widgets::cursor). The default pointer is frame 0; the in-world
+	// screen overrides this to switch to the sword/friendly/actionable/hourglass frames per the hovered
+	// target's relationship and the input-lock state (see docs/combat_design.md section 7).
+	[[nodiscard]] virtual int cursor_frame() const
+	{
+		return 0;
 	}
 
 protected:

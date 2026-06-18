@@ -180,13 +180,19 @@ font::font(renderer& target, const std::filesystem::path& pak_path, std::size_t 
 	           pak_path.filename().string(), sprite_index, bank.frames.size(), m_line_height);
 }
 
-void font::draw_text(renderer& target, std::string_view text, int x, int y, const color& text_color)
+void font::draw_glyph_run(renderer& target, std::string_view text, float x, float y, float scale,
+                          const color& text_color, bool additive)
 {
-	float cursor = static_cast<float>(x);
-	const float baseline = static_cast<float>(y) + m_ascent;
-	// the glyph occupies its LOGICAL box (atlas pixels / atlas_scale); the renderer's display scale
-	// then maps that back to the atlas's native size, so the atlas samples 1:1 and text stays crisp.
-	const float inverse_atlas_scale = 1.0f / m_atlas_scale;
+	// Position in DEVICE pixels and round there, not in logical space. The atlas is baked at a (possibly
+	// fractional) device_scale, so a glyph's logical y_offset is fractional; rounding (baseline + y_offset)
+	// PER GLYPH in logical space rounds each glyph's baseline a different fraction of a pixel -> the letters
+	// jitter up and down and never share a baseline. Instead we round the baseline + pen ONCE in device px
+	// and add each glyph's INTEGER baked offset (y_offset * scale recovers the integer stbtt yoff), so every
+	// glyph shares the exact same baseline and lands on a real device pixel (crisp).
+	const float dscale = m_atlas_scale; // device px per logical px (1.0 for sprite fonts)
+	const float inverse_atlas_scale = 1.0f / dscale;
+	const float baseline_device = std::round((y + m_ascent * scale) * dscale);
+	float pen_device = x * dscale;
 	for (const char character : text)
 	{
 		const glyph* current = find_glyph(character);
@@ -196,15 +202,42 @@ void font::draw_text(renderer& target, std::string_view text, int x, int y, cons
 		}
 		if (current->source.width > 0)
 		{
-			target.draw_tinted_scaled(*m_atlas, current->source,
-			                          std::round(cursor + current->x_offset),
-			                          std::round(baseline + current->y_offset),
-			                          static_cast<float>(current->source.width) * inverse_atlas_scale,
-			                          static_cast<float>(current->source.height) * inverse_atlas_scale,
-			                          text_color);
+			const float glyph_x = std::round(pen_device + current->x_offset * scale * dscale);
+			const float glyph_y = baseline_device + std::round(current->y_offset * scale * dscale);
+			const float dest_x = glyph_x * inverse_atlas_scale;
+			const float dest_y = glyph_y * inverse_atlas_scale;
+			const float dest_w = static_cast<float>(current->source.width) * inverse_atlas_scale * scale;
+			const float dest_h = static_cast<float>(current->source.height) * inverse_atlas_scale * scale;
+			if (additive)
+			{
+				target.draw_tinted_scaled_additive(*m_atlas, current->source, dest_x, dest_y, dest_w, dest_h,
+				                                   text_color);
+			}
+			else
+			{
+				target.draw_tinted_scaled(*m_atlas, current->source, dest_x, dest_y, dest_w, dest_h,
+				                          text_color);
+			}
 		}
-		cursor += current->advance;
+		pen_device += current->advance * scale * dscale;
 	}
+}
+
+void font::draw_text(renderer& target, std::string_view text, int x, int y, const color& text_color)
+{
+	draw_glyph_run(target, text, static_cast<float>(x), static_cast<float>(y), 1.0f, text_color, false);
+}
+
+void font::draw_text_scaled(renderer& target, std::string_view text, float x, float y, float scale,
+                            const color& text_color)
+{
+	draw_glyph_run(target, text, x, y, scale, text_color, false);
+}
+
+void font::draw_text_scaled_additive(renderer& target, std::string_view text, float x, float y, float scale,
+                                     const color& text_color)
+{
+	draw_glyph_run(target, text, x, y, scale, text_color, true);
 }
 
 void font::draw_text_shadowed(renderer& target, std::string_view text, int x, int y,

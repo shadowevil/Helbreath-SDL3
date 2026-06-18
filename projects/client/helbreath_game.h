@@ -1,12 +1,15 @@
 ﻿#pragma once
 
-#include "entity_renderer.h"
+#include "creature_renderer.h"
+#include "player_renderer.h"
 #include "font.h"
 #include "game.h"
 #include "screen.h"
 #include "client_session.h"
 #include "screen_manager.h"
 #include "sprite_collection.h"
+
+#include "shared/game/entity_registry.h"
 
 #include <memory>
 #include <optional>
@@ -30,6 +33,9 @@ public:
 	void render(renderer& target, double interpolation_alpha) override;
 	void set_input_modifiers(input_modifiers mods) override;
 	void on_display_changed(float logical_scale) override;
+#ifdef DEF_CLAUDE_TESTING
+	void set_capture_mode(bool capturing) override { m_capture_mode = capturing; }
+#endif
 
 	[[nodiscard]] bool wants_quit() const override
 	{
@@ -42,13 +48,20 @@ private:
 	std::unique_ptr<font> m_font_medieval;
 	sprite_collection m_ui_screens;
 	sprite_collection m_ui_widgets;
-	// shared character compositor: its body/hair/underwear paks load once per
-	// process and survive screen transitions (exposed via screen_context)
-	std::optional<entity_renderer> m_entities;
+	// shared PLAYER compositor: its body/hair/underwear paks load once per process and survive
+	// screen transitions (exposed via screen_context as the abstract entity_renderer&)
+	std::optional<player_renderer> m_entities;
+	// the entity registry (display_id -> art handle) + the shared CREATURE/NPC compositor that uses it.
+	// Both owned here so they load once and outlive screen transitions, mirroring m_entities.
+	hb::shared::game::entity_registry m_entity_registry;
+	std::optional<creature_renderer> m_creatures;
 	screen_manager m_screen_manager;
 	client_session m_session;
 	std::optional<screen_context> m_screen_context;
 	bool m_quit_requested = false;
+#ifdef DEF_CLAUDE_TESTING
+	bool m_capture_mode = false; // automated --screenshot run: suppress the drawn cursor
+#endif
 };
 
 } // namespace hb::client

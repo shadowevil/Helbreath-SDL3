@@ -66,9 +66,12 @@ namespace map_flags
 	enum bits : std::uint8_t
 	{
 		none = 0x00,
-		blocked = 0x01, // collision: nothing may stand here
-		farm = 0x02,    // farmable ground
-		water = 0x04,   // water tile (baked from the original floor-id water rule)
+		blocked = 0x01,  // collision: nothing may stand here
+		farm = 0x02,     // farmable ground
+		water = 0x04,    // water tile (baked from the original floor-id water rule)
+		nodamage = 0x08, // no combat damage on this tile (teleport/waypoint pads, shrine interiors). The
+		                 // per-MAP damage_allowed flag (world.db) covers whole buildings; this is per-tile.
+		                 // Authored by the map compiler later; the runtime gate is in place now.
 	};
 }
 
@@ -105,6 +108,15 @@ struct map_data
 	{
 		if (!in_bounds(x, y)) return false;
 		return (attributes[index(x, y)] & map_flags::water) != 0;
+	}
+
+	// A per-tile no-combat-damage pad (teleport/waypoint pads, shrine interiors). Out-of-bounds is not a
+	// no-damage tile (it is simply blocked). Combat resolution treats a swing whose attacker OR target tile
+	// is no-damage as a zero-damage swing (the animation still plays).
+	[[nodiscard]] bool is_nodamage(int x, int y) const
+	{
+		if (!in_bounds(x, y)) return false;
+		return (attributes[index(x, y)] & map_flags::nodamage) != 0;
 	}
 
 	// In-bounds and not blocked. Water is reported separately; spawn rules decide.

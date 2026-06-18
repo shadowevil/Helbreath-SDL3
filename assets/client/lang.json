@@ -128,5 +128,19 @@
   "world.entering": { "enUS": "Entering the world..." },
   "world.location": { "enUS": "{}  ({}, {})" },
   "world.enter_failed": { "enUS": "Lost connection while entering the world. Returning to character selection." },
-  "world.exit_hint": { "enUS": "Esc - leave the world" }
+  "world.exit_hint": { "enUS": "Esc - leave the world" },
+  "world.shadow.off": { "enUS": "Shadows: off" },
+  "world.shadow.crisp": { "enUS": "Shadows: crisp" },
+  "world.shadow.crisp_soft": { "enUS": "Shadows: crisp-soft" },
+  "world.shadow.soft": { "enUS": "Shadows: soft" },
+  "world.faction.traveler": { "enUS": "Traveler" },
+  "world.faction.neutral": { "enUS": "Neutral" },
+  "world.faction.enemy": { "enUS": "Enemy" },
+  "world.faction.aresden_civilian": { "enUS": "Aresden Civilian" },
+  "world.faction.aresden_combatant": { "enUS": "Aresden Combatant" },
+  "world.faction.elvine_civilian": { "enUS": "Elvine Civilian" },
+  "world.faction.elvine_combatant": { "enUS": "Elvine Combatant" },
+  "world.faction.criminal": { "enUS": "Criminal" },
+  "world.faction.aresden_criminal": { "enUS": "Aresden Criminal" },
+  "world.faction.elvine_criminal": { "enUS": "Elvine Criminal" }
 }

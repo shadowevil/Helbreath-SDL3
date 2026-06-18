@@ -1,0 +1,15 @@
+[2026-06-16 22:15:26.102] [INFO] display: output 1280x960, logical 640x480, scale 2.000, filter pixelart, backend direct3d11
+[2026-06-16 22:15:26.115] [INFO] Helbreath Client 0.1.0-dev - 640x480, renderer: direct3d11
+[2026-06-16 22:15:26.115] [INFO] asset root: C:\Users\ShadowEvil\source\repos4\Helbreath\run\client
+[2026-06-16 22:15:26.121] [DEBUG] font baked: tahoma.ttf at 16px logical (x2 scale, line height 16)
+[2026-06-16 22:15:26.127] [DEBUG] font baked: tahoma_bold.ttf at 16px logical (x2 scale, line height 16)
+[2026-06-16 22:15:26.326] [INFO] sprite collection 'ui_screens': loaded 8 sprite(s) from ui_screens
+[2026-06-16 22:15:26.357] [INFO] sprite collection 'ui_widgets': loaded 6 sprite(s) from ui_widgets
+[2026-06-16 22:15:26.359] [DEBUG] sprite font loaded: sprite_fonts.pak[0] (94 glyph(s), line height 20)
+[2026-06-16 22:15:26.362] [INFO] language loaded: 134 string(s) from lang.json
+[2026-06-16 22:15:27.816] [INFO] tile atlas: 6961 tiles packed into 2688x2656 (27888 KB on the GPU)
+[2026-06-16 22:15:27.842] [INFO] sprite collection 'bunny': loaded 5 sprite(s) from bunny
+[2026-06-16 22:15:27.847] [INFO] shadow caster: loaded 5 sheet(s) from bunny
+[2026-06-16 22:15:27.847] [INFO] entity test: 80 entity pak(s) available
+[2026-06-16 22:15:28.413] [INFO] screenshot saved: C:\Users\ShadowEvil\source\repos4\Helbreath\build\screenshots\dir_bunny_5.png
+[2026-06-16 22:15:28.413] [INFO] clean exit after 24 frames

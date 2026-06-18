@@ -54,10 +54,15 @@ client_assets::client_assets(const std::filesystem::path& client_folder)
 	{
 		throw std::runtime_error(std::format("client folder does not exist: {}", m_folder.string()));
 	}
-	if (!std::filesystem::exists(m_tiles_pak))
+	// The tile art is now split into size-capped parts (tiles1.pak, tiles2.pak, ...) which load_split
+	// concatenates back into one logical pak; m_tiles_pak stays the logical base path it resolves from.
+	// Accept either the split first part or a single un-split tiles.pak (the load_split fallback).
+	const std::filesystem::path tiles_first_part =
+		m_tiles_pak.parent_path() / (m_tiles_pak.stem().string() + "1" + m_tiles_pak.extension().string());
+	if (!std::filesystem::exists(m_tiles_pak) && !std::filesystem::exists(tiles_first_part))
 	{
 		throw std::runtime_error(
-			std::format("not a client folder - missing {}", m_tiles_pak.string()));
+			std::format("not a client folder - missing {} (or its split parts)", m_tiles_pak.string()));
 	}
 	if (!std::filesystem::exists(m_maps_dir) || !std::filesystem::is_directory(m_maps_dir))
 	{

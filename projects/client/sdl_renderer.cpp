@@ -325,6 +325,21 @@ void sdl_renderer::draw_tinted(const texture& source_texture, const rect& source
 	SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
 }
 
+void sdl_renderer::draw_tinted_additive(const texture& source_texture, const rect& source, int dest_x,
+                                        int dest_y, const color& tint)
+{
+	SDL_Texture* native = to_sdl(source_texture).get_native();
+	SDL_SetTextureBlendMode(native, SDL_BLENDMODE_ADD);
+	SDL_SetTextureColorMod(native, tint.r, tint.g, tint.b);
+	SDL_SetTextureAlphaMod(native, tint.a);
+	const SDL_FRect source_rect{static_cast<float>(source.x), static_cast<float>(source.y),
+	                            static_cast<float>(source.width), static_cast<float>(source.height)};
+	const SDL_FRect dest_rect{static_cast<float>(dest_x), static_cast<float>(dest_y),
+	                          static_cast<float>(source.width), static_cast<float>(source.height)};
+	SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
+	SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
+}
+
 void sdl_renderer::draw_tinted_scaled(const texture& source_texture, const rect& source, float dest_x,
                                       float dest_y, float dest_width, float dest_height, const color& tint)
 {
@@ -335,6 +350,21 @@ void sdl_renderer::draw_tinted_scaled(const texture& source_texture, const rect&
 	                            static_cast<float>(source.width), static_cast<float>(source.height)};
 	const SDL_FRect dest_rect{dest_x, dest_y, dest_width, dest_height};
 	SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
+}
+
+void sdl_renderer::draw_tinted_scaled_additive(const texture& source_texture, const rect& source,
+                                               float dest_x, float dest_y, float dest_width,
+                                               float dest_height, const color& tint)
+{
+	SDL_Texture* native = to_sdl(source_texture).get_native();
+	SDL_SetTextureBlendMode(native, SDL_BLENDMODE_ADD);
+	SDL_SetTextureColorMod(native, tint.r, tint.g, tint.b);
+	SDL_SetTextureAlphaMod(native, tint.a);
+	const SDL_FRect source_rect{static_cast<float>(source.x), static_cast<float>(source.y),
+	                            static_cast<float>(source.width), static_cast<float>(source.height)};
+	const SDL_FRect dest_rect{dest_x, dest_y, dest_width, dest_height};
+	SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
+	SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
 }
 
 void sdl_renderer::fill_rect(const rect& area, const color& fill)

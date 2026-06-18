@@ -46,6 +46,8 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="app.cpp" />
+    <ClCompile Include="combat_config.cpp" />
+    <ClCompile Include="creature_service.cpp" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="map_service.cpp" />
     <ClCompile Include="pending_entries.cpp" />
@@ -53,6 +55,8 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="app.h" />
+    <ClInclude Include="combat_config.h" />
+    <ClInclude Include="creature_service.h" />
     <ClInclude Include="map_service.h" />
     <ClInclude Include="npc.h" />
     <ClInclude Include="pending_entries.h" />

@@ -1,28 +1,56 @@
 #pragma once
 
+#include "shared/game/animation.h"
 #include "shared/game/appearance.h"
 #include "shared/game/direction.h"
-#include "shared/game/entity_action.h"
 
+#include <cstddef>
 #include <cstdint>
+#include <vector>
 
 namespace hb::shared::game
 {
 
-// Base class for everything that lives in the world. All general entity logic
-// belongs here; derived entities (player, future npc/monster) override only what
-// genuinely differs. The class is pure simulation - no rendering, no sockets -
-// so the client and the server compile the exact same state machine and their
-// math can never disagree.
+// Which team an entity belongs to. Carried by EVERY entity (the base field below); players are
+// traveler/aresden/elvine, creatures are neutral/enemy or a town guard's aresden/elvine. The runtime
+// relationship between two entities (friendly/neutral/enemy) is computed from this plus the player-only
+// engagement/criminal state - see shared/game/relationship.h. Values are wire-stable (streamed as a
+// byte), so never renumber them; they mirror docs/combat_design.md section 1.
+enum class faction : std::uint8_t
+{
+	traveler = 0, // players only (unaffiliated newcomer; beginner PvP immunity)
+	neutral = 1,  // creatures only (passive wildlife: attackable, retaliates only once hit)
+	enemy = 2,    // creatures only (hostile monsters: aggress players on sight)
+	aresden = 3,  // players + Aresden NPCs/guards
+	elvine = 4,   // players + Elvine NPCs/guards
+};
+
+constexpr std::uint8_t faction_count = 5;
+
+// A player's PvP opt-in (player-only state; creatures never carry it). Civilian cannot INITIATE attacks
+// on enemy-faction players (it may still fight monsters and be attacked); combatant has opted in. Defined
+// here (not in player.h) so relationship.h can read it without depending on the player class.
+enum class engagement : std::uint8_t
+{
+	civilian = 0,  // default: cannot initiate PvP on enemy-faction players
+	combatant = 1, // opted into PvP
+};
+
+// Generic base for everything that lives in the world - players, monsters, npcs. It carries only
+// the logic common to ALL entities: identity, tile position, facing, the action state machine and
+// the animation clock. It is deliberately KIND-AGNOSTIC: it stores the current action as an opaque
+// index and asks the derived kind for the action model (how many actions, each action's timing,
+// which action is rest/walk/run). No kind's action vocabulary or timing table is baked in here -
+// the player's lives in player, a creature's in creature, etc. Pure simulation: no rendering, no
+// sockets, so client and server compile the same state machine and their math can never disagree.
 //
-// Timing model: advance() accumulates real seconds; the current animation step
-// derives from elapsed time over the action's frame period (entity_action.h).
-// The server ticks at 20 tps (50 ms steps); the client at frame rate - both walk
-// the same milliseconds, so an action finishes at the same moment on each side.
+// Timing model: advance() accumulates real seconds; the current animation step derives from elapsed
+// time over the action's frame period (from the kind's timing table). The server ticks at 20 tps
+// (50 ms steps); the client at frame rate - both walk the same milliseconds, so an action finishes
+// at the same moment on each side.
 //
-// Action model: the client starts actions optimistically and reports them; the
-// server validates with can_start() and the same timing, and rejects with its
-// authoritative state when the claim is invalid.
+// Action model: the client starts actions optimistically and reports them; the server validates
+// with can_start() and the same timing, and rejects with its authoritative state when invalid.
 class entity
 {
 public:
@@ -31,6 +59,23 @@ public:
 
 	std::uint32_t id() const { return m_id; }
 	void set_id(std::uint32_t value) { m_id = value; }
+
+	// Registry handle (entity_registry): WHICH registered entity kind this is - the server's wire id
+	// for "show entity N". 0 means "not a registry entity" (e.g. a player character). The renderer
+	// resolves this to the entity's art; the server references it on the wire.
+	std::uint16_t display_id() const { return m_display_id; }
+	void set_display_id(std::uint16_t value) { m_display_id = value; }
+
+	// Team membership (see the faction enum above). Default traveler; creatures set theirs from their
+	// template, players from their character row. Read by relationship.h on both client and server.
+	faction get_faction() const { return m_faction; }
+	void set_faction(faction value) { m_faction = value; }
+
+	// Whether this entity can never be damaged (shop/quest keepers). Still targetable (a click can open a
+	// shop) and still solid - this only blocks damage. Server authoritative; streamed so the client can
+	// pick the friendly cursor/nameplate over a keeper. Most entities leave this false.
+	bool is_invulnerable() const { return m_invulnerable; }
+	void set_invulnerable(bool value) { m_invulnerable = value; }
 
 	appearance& look() { return m_appearance; }
 	const appearance& look() const { return m_appearance; }
@@ -59,28 +104,47 @@ public:
 	// the authoritative tile rather than a local delta.
 	void slide_to(std::int16_t to_x, std::int16_t to_y, direction dir, bool running);
 
-	[[nodiscard]] bool is_moving() const
+	// Starts a one-tile LUNGE in dir while playing `action` (the dash: the character travels one tile WHILE
+	// swinging, the original's blended attack-move). Like start_move it jumps the logical tile to the
+	// destination and records from_tile for the slide, but it plays the given (attack) action instead of a
+	// walk gait, and flags m_lunging so the renderer slides it across the action's duration even though an
+	// attack is not a "moving" action. The flag clears on the next start_action (e.g. the post-swing rest).
+	void start_lunge(direction dir, std::uint8_t action);
+
+	// Whether a dash lunge is sliding the entity across a tile (renderer interpolates from_tile -> tile).
+	[[nodiscard]] bool is_lunging() const { return m_lunging; }
+
+	[[nodiscard]] bool is_moving() const { return is_moving_action(m_action); }
+
+	// whether the entity is in its RUNNING gait (the wire "running" flag). Kinds with no separate
+	// run gait (run_action defaults to walk_action) are never running, so this stays correct when a
+	// generic entity reuses an action index the player happens to use for run.
+	[[nodiscard]] bool is_running() const
 	{
-		return m_action == entity_action::walk_peace || m_action == entity_action::walk_combat ||
-		       m_action == entity_action::run;
+		return run_action() != walk_action() && m_action == run_action();
 	}
 
 	// Fraction [0,1] of the current step's slide completed; extra_seconds lets the renderer sample a
 	// little past the last sim step (interpolation_alpha * step) for smooth sub-frame motion.
 	[[nodiscard]] double move_progress(double extra_seconds = 0.0) const;
 
-	entity_action action() const { return m_action; }
+	// the current action, an opaque index into THIS entity kind's action set
+	std::uint8_t action() const { return m_action; }
 
-	// switches to the action and restarts its clock; refused (false) when
+	// switches to the action and restarts its clock; refused (false) when out of range or
 	// can_start() denies it - e.g. nothing interrupts dying
-	bool start_action(entity_action next);
+	bool start_action(std::uint8_t next);
 
-	// advances the action clock; fires on_action_finished() exactly once when a
-	// one-shot action's last frame has fully elapsed
+	// returns to the at-rest (stand) pose - this kind's rest action. Used when authoritative movement
+	// ends: a remote entity receiving the server's stop signal leaves its looping walk animation.
+	bool start_rest() { return start_action(rest_action()); }
+
+	// advances the action clock; fires on_action_finished() exactly once when a one-shot action's
+	// last frame has fully elapsed
 	void advance(double step_seconds);
 
-	// animation step within the current direction (frame counts come from the
-	// shared timing table, so server and client compute the identical step)
+	// animation step within the current direction (frame counts come from the kind's timing table,
+	// so server and client compute the identical step)
 	std::size_t animation_step() const;
 
 	// complete frame index for direction-major sheets
@@ -88,19 +152,86 @@ public:
 
 	bool action_finished() const { return m_action_finished; }
 
+	// Make the CURRENT action dwell on one frame for `extra_periods` extra frame-periods (the dash holds
+	// its down-strike frame so the hit reads with impact). Cleared by the next start_action; extra_periods
+	// 0 = no hold. Lengthens the action by that many periods (action_duration accounts for it).
+	void hold_action_frame(std::uint8_t frame, std::uint8_t extra_periods)
+	{
+		m_hold_frame = frame;
+		m_hold_extra = extra_periods;
+	}
+
+	// The continuous (fractional) frame position of the current action: elapsed / frame_period, IGNORING
+	// any frame hold. Drives the dash slide so the player arrives exactly as a chosen frame appears.
+	[[nodiscard]] double animation_phase() const;
+
+	// duration in seconds of one full cycle of the given action, per this kind's timing table (plus any
+	// frame hold on the current action)
+	[[nodiscard]] double action_duration(std::uint8_t action) const;
+
+	// Number of action slots this entity KIND defines - its CLASS is the source of truth (shared by
+	// client and server, so they cannot drift). Usually the 5 canonical creature actions
+	// (stand/walk/attack/hit/dying), but an entity class may define fewer actually-used actions or
+	// MORE than 5; the standardized pak carries one action sheet per slot. Action indices are
+	// 0 .. action_count()-1.
+	[[nodiscard]] virtual std::uint8_t action_count() const = 0;
+
+	// Injects the REAL per-action frames-per-direction read from the loaded art sheets (client-side,
+	// where the pak is available). Indexed by action id; a 0 entry or an absent action keeps that
+	// action's default. The base no-ops (kinds whose timing is baked - e.g. the player, matched to its
+	// own body pak - need nothing); a data-driven kind like creature applies the counts so frame_index
+	// strides by the real sheet width while holding each action's authored DURATION (so the server,
+	// which keeps the nominal table, still computes the identical step pacing).
+	virtual void set_sheet_frame_counts(const std::vector<std::uint8_t>& frames_per_direction)
+	{
+		static_cast<void>(frames_per_direction);
+	}
+
 protected:
-	virtual bool can_start(entity_action next) const;
+	// --- per-kind action model: the derived entity kind supplies its action set ---
+	// timing for one of this kind's actions (caller guarantees action < action_count())
+	[[nodiscard]] virtual const action_timing& action_timing_at(std::uint8_t action) const = 0;
+	// the idle / standing action index (the default at-rest pose)
+	[[nodiscard]] virtual std::uint8_t rest_action() const = 0;
+	// the walking action index (start_move uses it when not running)
+	[[nodiscard]] virtual std::uint8_t walk_action() const = 0;
+	// the running action index; defaults to walk for kinds with no separate run
+	[[nodiscard]] virtual std::uint8_t run_action() const { return walk_action(); }
+	// whether an action slides the entity between tiles; default = the walk or run action
+	[[nodiscard]] virtual bool is_moving_action(std::uint8_t action) const
+	{
+		return action == walk_action() || action == run_action();
+	}
+
+	// gate on an action change; base allows everything, kinds tighten (e.g. lock dying). The
+	// server's verdict ultimately wins.
+	[[nodiscard]] virtual bool can_start(std::uint8_t next) const;
 	virtual void on_action_finished() {}
+
+	// Swaps the current action index WITHOUT resetting the slide or animation clocks - for swapping
+	// between actions that share identical timing (the peace/combat stance variants), so a mid-slide
+	// stance toggle neither restarts the current tile's slide nor snaps the gait. The caller guarantees
+	// `next` has the same frame timing as the current action.
+	void swap_action(std::uint8_t next)
+	{
+		if (next < action_count())
+		{
+			m_action = next;
+		}
+	}
 
 private:
 	std::uint32_t m_id = 0;
+	std::uint16_t m_display_id = 0; // entity_registry handle (0 = not a registry entity, e.g. a player)
+	faction m_faction = faction::traveler; // team; creatures set theirs from the template, players from the row
+	bool m_invulnerable = false;           // keepers: never damaged (still targetable/solid)
 	appearance m_appearance{};
 	std::uint8_t m_direction = static_cast<std::uint8_t>(direction::south); // face the camera by default
 	std::int16_t m_tile_x = 0;
 	std::int16_t m_tile_y = 0;
 	std::int16_t m_from_tile_x = 0; // origin of the current slide (== m_tile when at rest)
 	std::int16_t m_from_tile_y = 0;
-	entity_action m_action = entity_action::stand_peace;
+	std::uint8_t m_action = 0; // action index 0 is the rest/stand action for every kind
 	// Two clocks. m_action_elapsed is the per-STEP slide clock: it resets every tile-step so
 	// move_progress is a correct [0,1] ramp across each tile. m_anim_elapsed is the animation phase: it
 	// runs CONTINUOUSLY within an action and resets only on a real action CHANGE (mirroring the 1999
@@ -109,6 +240,13 @@ private:
 	double m_action_elapsed = 0.0;
 	double m_anim_elapsed = 0.0;
 	bool m_action_finished = false;
+	// true only while a dash lunge slides the entity across a tile during a (non-moving) attack action; set
+	// by start_lunge, cleared by the next start_action. Lets the renderer interpolate from_tile -> tile.
+	bool m_lunging = false;
+	// optional frame hold (the dash): the current action dwells on m_hold_frame for m_hold_extra EXTRA
+	// periods. m_hold_extra 0 = no hold. Cleared by start_action.
+	std::uint8_t m_hold_frame = 0;
+	std::uint8_t m_hold_extra = 0;
 };
 
 } // namespace hb::shared::game

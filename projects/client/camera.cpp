@@ -1,11 +1,18 @@
 #include "camera.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace hb::client
 {
 namespace
 {
+
+// A dash lunge slides between two animation FRAMES of the attack swing, then holds at the destination for
+// the strike. It begins at frame 2 (index 1) and completes exactly as the down-strike frame (5, index 4)
+// appears, so the player lands on the tile the instant the weapon comes down (the original's attack-move).
+constexpr double lunge_slide_start_frame = 1.0;
+constexpr double lunge_slide_arrive_frame = 4.0;
 
 // How fast the eased follow closes the gap to the target, per second (exponential smoothing rate).
 // Tuned tight so the player stays within a couple of pixels of the anchor while walking, yet target
@@ -22,16 +29,28 @@ world_point entity_render_center(const hb::shared::game::entity& subject, double
                                  int tile_pixels)
 {
 	const double tile_center = tile_pixels / 2.0;
-	// Only a MOVING entity slides between tiles. A standing (or attacking, etc.) entity sits exactly on
-	// its tile. Lerping a non-moving entity would replay its last from->to slide using the new action's
-	// clock - which restarts at 0 - making the view snap back a tile and re-slide forward when a walk
-	// stops. Guarding on is_moving() keeps a stop crisp.
-	if (!subject.is_moving())
+	// Only a MOVING entity (or one mid dash-LUNGE) slides between tiles. A standing (or plain attacking,
+	// etc.) entity sits exactly on its tile. Lerping a non-moving entity would replay its last from->to
+	// slide using the new action's clock - which restarts at 0 - making the view snap back a tile and
+	// re-slide forward when a walk stops. Guarding on is_moving()/is_lunging() keeps a stop crisp while
+	// letting the dash travel its tile during the swing (the original's blended attack-move).
+	if (!subject.is_moving() && !subject.is_lunging())
 	{
 		return world_point{static_cast<double>(subject.tile_x()) * tile_pixels + tile_center,
 		                   static_cast<double>(subject.tile_y()) * tile_pixels + tile_center};
 	}
-	const double progress = subject.move_progress(extra_seconds);
+	double progress = subject.move_progress(extra_seconds);
+	if (subject.is_lunging())
+	{
+		// drive the slide off the swing's frame phase: slide from frame 2 to the down-strike frame, arriving
+		// as the strike appears, then hold at the destination (easing out so it settles into the tile, like
+		// the original's 26 -> 16 -> 0 px decelerating approach)
+		const double phase = subject.animation_phase();
+		const double t = std::clamp((phase - lunge_slide_start_frame) /
+		                                (lunge_slide_arrive_frame - lunge_slide_start_frame),
+		                            0.0, 1.0);
+		progress = 1.0 - (1.0 - t) * (1.0 - t);
+	}
 	const double from_x = static_cast<double>(subject.from_tile_x());
 	const double from_y = static_cast<double>(subject.from_tile_y());
 	const double to_x = static_cast<double>(subject.tile_x());

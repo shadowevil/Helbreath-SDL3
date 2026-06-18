@@ -76,6 +76,28 @@ std::string aspect_name(aspect_mode aspect)
 	}
 }
 
+shadow_mode parse_shadow(const std::string& text, shadow_mode fallback)
+{
+	if (text == "off") return shadow_mode::off;
+	if (text == "crisp") return shadow_mode::crisp;
+	if (text == "crisp_soft") return shadow_mode::crisp_soft;
+	if (text == "soft") return shadow_mode::soft;
+	log::warning("client.json: unknown shadow_mode '{}', using default", text);
+	return fallback;
+}
+
+std::string shadow_name(shadow_mode shadow)
+{
+	switch (shadow)
+	{
+	case shadow_mode::off: return "off";
+	case shadow_mode::crisp: return "crisp";
+	case shadow_mode::crisp_soft: return "crisp_soft";
+	case shadow_mode::soft: return "soft";
+	default: return "crisp";
+	}
+}
+
 } // namespace
 
 void clamp_output_resolution(int& width, int& height)
@@ -114,6 +136,10 @@ graphics_settings load_graphics_settings(const std::filesystem::path& config_pat
 		settings.aspect = parse_aspect(graphics.value("aspect_mode", aspect_name(settings.aspect)),
 		                               settings.aspect);
 		settings.camera_zoom = graphics.value("camera_zoom", settings.camera_zoom);
+		settings.shadow = parse_shadow(graphics.value("shadow_mode", shadow_name(settings.shadow)),
+		                               settings.shadow);
+		settings.damage_numbers_sprite_font =
+			graphics.value("damage_numbers_sprite_font", settings.damage_numbers_sprite_font);
 	}
 	catch (const std::exception& error)
 	{
@@ -144,6 +170,8 @@ bool save_graphics_settings(const graphics_settings& settings, const std::filesy
 	graphics["scaling_filter"] = filter_name(settings.filter);
 	graphics["aspect_mode"] = aspect_name(settings.aspect);
 	graphics["camera_zoom"] = settings.camera_zoom;
+	graphics["shadow_mode"] = shadow_name(settings.shadow);
+	graphics["damage_numbers_sprite_font"] = settings.damage_numbers_sprite_font;
 
 	nlohmann::json document;
 	document["graphics"] = std::move(graphics);

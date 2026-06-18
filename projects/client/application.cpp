@@ -199,6 +199,11 @@ int application::run()
 		log::error("game initialization failed");
 		return 1;
 	}
+#ifdef DEF_CLAUDE_TESTING
+	// an automated --screenshot run captures frames for inspection: hide the cursor so it never
+	// clutters a capture or gets mistaken for an entity
+	m_game.set_capture_mode(!m_config.screenshot_path.empty());
+#endif
 
 	std::vector<event> events;
 	auto previous_time = std::chrono::steady_clock::now();

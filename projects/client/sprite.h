@@ -27,6 +27,8 @@ public:
 
 	void draw(renderer& target, std::size_t frame_index, int x, int y);
 	void draw_tinted(renderer& target, std::size_t frame_index, int x, int y, const color& tint);
+	// additively blended (glow / motion trail, e.g. the dash afterimage); tint.a scales intensity
+	void draw_tinted_additive(renderer& target, std::size_t frame_index, int x, int y, const color& tint);
 
 	// Draws the frame scaled into a destination rectangle (the minimap's live-atlas tier). The pivot
 	// is ignored - tiles have none.

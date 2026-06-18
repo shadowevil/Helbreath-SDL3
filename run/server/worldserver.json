@@ -1,5 +1,21 @@
 {
   "bind_address": "0.0.0.0",
+  "combat": {
+    "hand": {
+      "base_damage": { "min": 1, "max": 5 },
+      "crit_attack_range": 2
+    },
+    "attack_swing_ms": 600,
+    "dash_flat_bonus": 5,
+    "critical_flat_bonus": 10,
+    "corpse_linger_seconds": 1.5,
+    "max_hp": { "vit": 3.0, "level": 2.0, "str": 0.5 },
+    "max_mp": { "mag": 2.0, "level": 2.0, "int": 0.5 },
+    "max_sp": { "str": 2.0, "level": 2.0 },
+    "hunger_max": 100,
+    "regen": { "hp_interval_ms": 15000, "mp_interval_ms": 20000, "sp_interval_ms": 10000 },
+    "stat_caps": { "per_stat": 200, "total": 610 }
+  },
   "databases": {
     "gamedata": "data/gamedata.db",
     "player": "data/player.db",

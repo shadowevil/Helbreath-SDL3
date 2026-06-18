@@ -1,9 +1,11 @@
 #pragma once
 
 #include "camera.h"
+#include "creature_hitmask.h"
 #include "graphics_settings.h"
 #include "minimap.h"
 #include "screen.h"
+#include "shadow.h"
 #include "tile_atlas.h"
 #include "world_connection.h"
 
@@ -18,6 +20,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -33,6 +36,34 @@ struct map_object
 	std::uint16_t display_id = 0;
 	int tile_x = 0;
 	int tile_y = 0;
+};
+
+// A ground item the server streams into our interest area: an item lying on a tile, waiting to be picked
+// up. SCAFFOLDING for the item system - the fields + tracking are here so dropping/picking up only needs
+// the item logic later. display_id is an art handle placeholder (no item art exists yet, so these are not
+// rendered); owner_id is who dropped it (0 = free for all).
+struct ground_item
+{
+	std::uint16_t display_id = 0;
+	int tile_x = 0;
+	int tile_y = 0;
+	std::uint32_t owner_id = 0;
+	std::uint16_t quantity = 1;
+};
+
+// A remote entity the server streams into our interest area - a player OR a creature/npc - stored
+// polymorphically so the correct shared subclass drives its animation clock. is_creature selects the
+// renderer (creature_renderer vs player_renderer): display_id alone cannot, since display_id 0 is both
+// a real creature (slime) and the default for a player.
+struct remote_entity
+{
+	std::unique_ptr<hb::shared::game::entity> sim; // the shared simulation entity (player or creature)
+	std::string display_name;     // the streamed name (a player's name, used on its nameplate; creatures use
+	                              // the entity registry for theirs, but it is stored for both)
+	bool is_creature = false;
+	bool dead = false;            // a creature that took its killing blow (playing the dying animation)
+	double fade_elapsed = -1.0;   // corpse fade-out clock: < 0 = not fading; >= 0 counts up once the server
+	                              // retires the corpse (entity_vanished), driving alpha 1 -> 0 then removal
 };
 
 // The minimal in-world screen. It opens a persistent connection to the world server,
@@ -66,6 +97,9 @@ public:
 	void handle_event(const event& incoming) override;
 	void update(double step_seconds) override;
 	void render(renderer& target) override;
+	// Relationship-aware cursor frame: hourglass while warping, sword over an attackable creature, friendly/
+	// actionable over an ally or keeper, else the default pointer (driven from the hovered target's identity).
+	[[nodiscard]] int cursor_frame() const override;
 
 private:
 	enum class phase : std::uint8_t
@@ -98,12 +132,30 @@ private:
 	// nearest-the-camera draws on top (the original's row-major object order). Entities are interleaved
 	// with objects by tile position - a character below a tree overdraws it, above it is overdrawn.
 	void draw_world_sorted(renderer& target, double extra_seconds);
+	// Draws the combat-feedback overlay (above the world): each creature's name label and the floating
+	// damage numbers. Drawn crisp in the UI layer, positioned from each creature's silhouette top.
+	void draw_entity_overlays(renderer& target, double extra_seconds);
+	// Ages the floating damage numbers (rise + fade) and drops expired ones.
+	void update_damage_numbers(double step_seconds);
+	// Spawns a floating damage number rising from a foot world position (combat outcome / debug trigger).
+	void spawn_damage_number(int amount, double foot_world_x, double foot_world_y);
+	// The topmost remote CREATURE whose pixel-perfect silhouette the cursor (logical 640x480) lands on,
+	// within the hit margin, or nullptr. Used for hover + targeting.
+	[[nodiscard]] const hb::shared::game::entity* creature_at_cursor(int logical_x, int logical_y);
+	// Whether the player may swing at this entity right now: a hostile (relationship enemy) is always
+	// attackable; a neutral or same-faction target requires Ctrl held (the force-attack); an invulnerable
+	// keeper is never attackable. Drives the cursor, the click-to-attack gate, and the hold-repeat together.
+	[[nodiscard]] bool attackable_target(const hb::shared::game::entity& target) const;
 	void leave_to_menu();
 
 	// --- click-to-move (Phase 4) ---
 	// In-bounds AND not blocked AND not water - the walkability rule the client pathfinder uses (our
 	// deviation: the 1999 model let water pass). Out-of-bounds reports not walkable.
 	[[nodiscard]] bool tile_walkable(int tile_x, int tile_y) const;
+	// Whether another streamed entity (remote player or creature) stands on (tile_x, tile_y) - the client's
+	// view of the server's tile occupancy, so the pathfinder routes around entities and never plans a step
+	// onto an occupied tile. The local player is excluded (it is not in m_remote_entities).
+	[[nodiscard]] bool tile_entity_occupied(int tile_x, int tile_y) const;
 	// Tile under a screen point, via the camera transform (for click-to-move and hover).
 	[[nodiscard]] hb::shared::game::tile_coord tile_at_screen(int screen_x, int screen_y) const;
 	// Turn the player to face the tile under a screen point (shared by the right-click and right-hold
@@ -141,9 +193,10 @@ private:
 	// light red (low alpha, drawn on the ground beneath objects). Toggled with the 'h' key.
 	void draw_tile_tints(renderer& target);
 
-	bool m_show_grid = true;
-	bool m_show_path = true;
-	bool m_show_tints = true;
+	// debug overlays default OFF for a clean view; toggled on with g (grid), p (path), h (tile tints)
+	bool m_show_grid = false;
+	bool m_show_path = false;
+	bool m_show_tints = false;
 	bool m_overview = false;
 	bool m_local_test = false; // server-less perf-test entry: no real character, skip the entity draw
 	bool m_local_player_visible = false; // server-less modes that DO have a real character to draw
@@ -156,6 +209,10 @@ private:
 	// test hook (HB_AUTOMOVE env var): after a networked spawn, auto-path a short walk so the move
 	// protocol can be exercised end-to-end against the real server without a human at the mouse
 	bool m_auto_move_on_enter = false;
+	// capture hook (HB_DAMAGE_DEMO env var): periodically spawn a damage number on every visible creature
+	// so the floating-number feedback can be screenshotted without a human clicking
+	bool m_damage_demo = false;
+	double m_damage_demo_timer = 0.0;
 	double m_smoothed_render_seconds = 0.0; // exponential average of per-frame draw cost ("draw X ms")
 	std::size_t m_last_tiles_drawn = 0;
 	// frame-rate stats for the perf overlay: a rolling window of recent frame times yields the average
@@ -166,6 +223,20 @@ private:
 	double m_display_fps = 0.0;        // frames over the last refresh second
 	double m_display_avg_fps = 0.0;    // mean fps across the rolling window
 	double m_display_low_fps = 0.0;    // 1% low fps (mean framerate of the slowest 1% of frames)
+
+	// creature spawn regions on this map, streamed from the server (creature_spawn_region) for the tile-
+	// tint overlay: the home anchor tile is tinted and the spawn rectangle outlined. Server-owned, like
+	// the other debug overlays; cleared on warp and refilled on the new map.
+	struct spawn_region
+	{
+		int anchor_x = 0;
+		int anchor_y = 0;
+		int rect_x = 0;
+		int rect_y = 0;
+		int rect_w = 0;
+		int rect_h = 0;
+	};
+	std::vector<spawn_region> m_creature_spawns;
 #endif
 
 	world_connection m_connection;
@@ -191,10 +262,40 @@ private:
 	hb::shared::game::map_data m_map;
 	tile_atlas m_tiles;
 	bool m_map_ready = false;
+	// whether combat damage is permitted on the current map (false = a safe zone / building). Streamed from
+	// the server (world_enter_response / world_warp); the cursor suppresses the attack sword where it (or a
+	// per-tile no-damage pad, m_map.is_nodamage) forbids combat. The server is the authority that no-ops it.
+	bool m_map_damage_allowed = true;
 
 	// static map objects: the runtime art (objects.pak, loaded once). Placements arrive only from the
 	// server stream. Drawn through the camera with each object's pivot + alpha, depth-split by the player.
 	sprite_collection m_objects{"objects"};
+	// projected shadows for the object art (built lazily from the same objects.pak, indexed by the same
+	// (sheet, frame)). The shadow style is read from the live graphics settings each draw; flat ground
+	// decals are skipped (they cast no shadow).
+	shadow_caster m_object_shadows;
+	// how long the on-screen "Shadows: <mode>" label stays up after the 'o' toggle (counts down to 0).
+	double m_shadow_label_seconds = 0.0;
+#ifdef DEF_CLAUDE_TESTING
+	double m_hotkey_reveal = 0.0; // hover-reveal slide [0,1] for the debug hotkey drawer under the minimap
+#endif
+	// the player's vital pools + hunger, from the world-enter response (current updates as combat/regen
+	// messages arrive). Drawn as the bottom-left bars; max_hp == 0 means "not entered yet" (skip the draw).
+	struct vitals
+	{
+		int hp = 0;
+		int max_hp = 0;
+		int mp = 0;
+		int max_mp = 0;
+		int sp = 0;
+		int max_sp = 0;
+		int hunger = 0;
+		int max_hunger = 0;
+	};
+	vitals m_vitals;
+	// smoothed bar fill fractions (0=hp,1=mp,2=sp,3=hunger), eased toward the true value each update so a
+	// hit/heal slides the bar instead of snapping. < 0 = not yet seeded (snaps to the real value on frame 1).
+	double m_vital_fill[4] = {-1.0, -1.0, -1.0, -1.0};
 	// this map's objects, keyed by the server's object instance id (filled by object_appeared, dropped by
 	// object_vanished). Empty until the server streams objects into the player's interest area.
 	std::unordered_map<std::uint32_t, map_object> m_map_objects;
@@ -202,6 +303,22 @@ private:
 	// (teleport_tile_appeared/vanished). Server-owned: the client only renders them (the debug tint).
 	// Cleared on warp; the teleport DECISION is entirely server-side.
 	std::unordered_set<std::uint32_t> m_teleport_tiles;
+
+	// ground items in the interest area, keyed by the server's ground instance id (ground_item_appeared /
+	// ground_item_vanished). SCAFFOLDING: empty until the item system drops items; not rendered yet (no item
+	// art). Cleared on warp like the other streamed sets.
+	std::unordered_map<std::uint32_t, ground_item> m_ground_items;
+	// anti-spam: a pickup may only be attempted every pickup_cooldown_seconds (the original's 200ms tail).
+	double m_pickup_cooldown_seconds = 0.0;
+	// Sends a pickup attempt for the ground item on the player's tile (inert until the item system lands).
+	void send_pickup_request(std::uint32_t ground_instance_id);
+	// Whether the cursor (logical 640x480 coords) is over the player's OWN character - its sprite box or its
+	// foot tile. A self-click initiates a pickup (it must NEVER fall through to a move/attack).
+	[[nodiscard]] bool pointer_on_self(int logical_x, int logical_y);
+	// Plays the pickup animation + a short tail (gated by the cooldown / not mid-action) and, if a ground
+	// item sits on the player's tile, requests it. Called by a left/right/held click on the player. The
+	// animation plays even with no item present (SCAFFOLDING - the grab goes live with the item system).
+	void begin_pickup();
 
 	// click-to-move: the remaining planned steps (excludes the tile the player is on), the index of the
 	// next one to step into, and the standing destination (kept so a held mouse can re-path toward the
@@ -226,13 +343,27 @@ private:
 	std::uint16_t m_move_sequence = 0;
 	int m_unconfirmed_moves = 0;
 
-	// other entities the server streams into our interest area, keyed by server object id. Each is a
-	// plain shared entity advanced by the same move-state machine as the player, so remote characters
-	// slide between tiles exactly as smoothly. The server decides membership (interest-locked).
-	std::unordered_map<std::uint32_t, hb::shared::game::entity> m_remote_entities;
+	// other entities the server streams into our interest area, keyed by server object id. Players and
+	// creatures/npcs alike, advanced by the same move-state machine as the local player so they slide
+	// between tiles exactly as smoothly. The server decides membership (interest-locked). Built via
+	// make_entity (creatures) or directly (players); see remote_entity for why the kind is stored.
+	std::unordered_map<std::uint32_t, remote_entity> m_remote_entities;
 	// Reports a predicted one-tile step to the server and counts it as in-flight.
 	void send_move_request(int from_x, int from_y, int to_x, int to_y,
 	                       hb::shared::game::direction step_dir, bool running);
+	// Sends a melee attack at target_id (the server validates reach/cooldown and resolves damage). The
+	// player's swing is predicted locally; the damage number + kill come back via attack_event. attack_type
+	// is 0 basic / 1 dash / 2 critical; stance is 0 peace / 1 combat (a peace basic deals zero damage).
+	void send_attack_request(std::uint32_t target_id, std::uint8_t attack_type, std::uint8_t stance);
+	// Starts a swing at a target NOW: faces it, predicts the stance/type-appropriate animation (peace basic
+	// -> attack_peace; otherwise the combat swing), and sends the request when networked. The caller has
+	// already checked reach + that the player is settled and not mid-swing.
+	void begin_attack(std::uint32_t target_id, std::uint8_t attack_type);
+	// Targets a creature: picks the attack type from held modifiers (Alt = critical, Shift = dash when
+	// allow_move and the target is exactly the dash distance, else basic), strikes now if in that type's
+	// reach, predicts a dash lunge, or (when allow_move) walks/runs in and queues the swing. allow_move is
+	// true for a left click (may path / dash) and false for a right click (a stationary attack attempt).
+	void engage_target(const hb::shared::game::entity& target, bool allow_move);
 	// Snaps to the server's authoritative tile/facing after a rejected step and stops the predicted move.
 	void reconcile_reject(int x, int y, std::uint8_t direction);
 
@@ -247,6 +378,80 @@ private:
 	// The minimap's on-screen rectangle (shared by the renderer and the wheel-zoom hit test).
 	[[nodiscard]] rect minimap_widget_rect() const;
 	minimap m_minimap;
+
+	// pixel-perfect creature hit-testing (cursor -> actual silhouette, with a margin) for hover +
+	// targeting; lazily caches each creature kind's alpha masks. Also yields the silhouette top so name
+	// labels and damage numbers anchor just above the sprite.
+	creature_hitmask m_hitmask;
+	// the remote creature currently under the cursor (object id; 0 = none) - a hover affordance and the
+	// future click-to-attack target.
+	std::uint32_t m_hovered_creature_id = 0;
+	// floating combat damage numbers: each rises from a foot world position and fades over its lifetime.
+	// The font (original sprite font vs default TrueType) is the live graphics setting, read each draw.
+	struct damage_number
+	{
+		int amount = 0;
+		double world_x = 0.0; // foot anchor in world pixels, fixed at spawn (the number rises from here)
+		double world_y = 0.0;
+		double age_seconds = 0.0;
+	};
+	std::vector<damage_number> m_damage_numbers;
+
+	// (combat stance lives on the player entity: m_player.is_combat_stance() / set_combat_stance(), so the
+	// stance-aware walk/rest/swing pose comes straight from the shared player model. Toggled with Tab.)
+
+	// click-to-attack queue: a click that cannot swing immediately (out of reach, mid-slide, or mid-swing)
+	// records the intended target + type here; update() fires it once the player is settled, in reach, and
+	// not mid-swing - so rapid clicks chain into clean swings instead of restarting the animation. 0 = none.
+	std::uint32_t m_pending_attack_id = 0;
+	std::uint8_t m_pending_attack_type = 0;
+
+	// hold-to-attack: while the left button stays down on an engaged creature, swings repeat at the swing
+	// cadence (a single click = one swing; holding = a sequence). Non-zero only while the button is held on
+	// a target; cleared on release, on a ground click, or when the target dies. The repeat re-launches a
+	// swing each time the player is settled, in reach, and not mid-swing.
+	std::uint32_t m_attack_target_id = 0;
+	std::uint8_t m_attack_target_type = 0;
+
+	// the player is "busy" for this long after launching a swing - the swing animation duration PLUS a short
+	// end-of-swing recovery hold (the final frame lingers before settling to stand or the next swing), so
+	// attacks read with a slight follow-through instead of snapping back instantly. Counts down in update();
+	// a new swing cannot start while > 0. 0 = free to act.
+	double m_swing_busy_seconds = 0.0;
+	// hit-flinch: while > 0 the player is staggered by a hit - the hit animation plays and movement is
+	// blocked (the server also rejects moves). Attacks are blocked via m_swing_busy_seconds (set alongside).
+	double m_player_flinch_seconds = 0.0;
+
+	// dash afterimage trail: while the player is lunging, captured poses (world position + action + frame)
+	// are recorded here (oldest first) and drawn as additive copies behind the character, faint at the tail
+	// and bright at the player (a rank gradient). Once the lunge ends, the trail COLLAPSES - the oldest
+	// sample is dropped on a short timer, so the streak retracts into the player rather than dimming as one.
+	struct ghost_sample
+	{
+		double world_x = 0.0;
+		double world_y = 0.0;
+		std::uint8_t action = 0;
+		std::size_t frame = 0;
+	};
+	std::vector<ghost_sample> m_ghost_trail;
+	double m_ghost_capture_timer = 0.0;
+	double m_ghost_collapse_timer = 0.0;
+
+	// the CRITICAL strike's reach in tiles (Chebyshev), from the world-enter response (server-authoritative).
+	// Bare-hand basic attacks are always 1 tile (a constant); the critical is the only attack that reaches
+	// farther, up to this. The dash is a fixed two-tile lunge (its own constant).
+	int m_crit_attack_range = 2;
+
+	// impact-synced damage numbers: an attack_event's number is not shown at the swing's START but scheduled
+	// to appear when the swing's strike lands (a fraction of the attacker's attack-animation duration), so
+	// the number reads as connected to the blow rather than popping at the wind-up.
+	struct pending_impact
+	{
+		std::uint32_t target_id = 0; // whose head the number floats over (looked up at spawn time)
+		int amount = 0;
+		double remaining_seconds = 0.0;
+	};
+	std::vector<pending_impact> m_pending_impacts;
 };
 
 } // namespace hb::client

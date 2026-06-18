@@ -1,6 +1,6 @@
 #pragma once
 
-#include "shared/game/entity.h"
+#include "shared/game/creature.h"
 #include "shared/game/pathfinding.h"
 
 #include <cstdint>
@@ -9,6 +9,11 @@
 
 namespace hb::server
 {
+
+// Creature instance ids (guids) start here so they never collide with player object ids (which count
+// up from 1) or static map-object ids (map_object_id_base, 0x40000000). A creature's guid is durable
+// across reboots (stored in gamedata.spawned_creatures) AND doubles as its wire/streaming id.
+inline constexpr std::uint32_t creature_guid_base = 0x20000000;
 
 // A server-driven non-player character. It runs the SAME shared move-state machine as a player
 // (so clients render its slide identically) plus a small behaviour state machine the world tick
@@ -25,23 +30,60 @@ struct npc
 		returning, // target lost / leashed: path back to spawn, then wander again
 	};
 
-	hb::shared::game::entity entity; // id, tile, facing, action, appearance (the shared simulation state)
+	hb::shared::game::creature entity; // id (== guid), tile, facing, action, display_id (the shared sim state)
 	std::string map_name;
+	std::string display_name; // the creature template's name, streamed to clients (entity_appeared.name)
+
+	// template / spawner identity (for persistence and respawn accounting)
+	int creature_id = 0; // -> world.db creatures template
+	int spawn_id = 0;    // -> world.db creature_spawns that owns this instance
+
+	// rolled-once instance stats: fixed for the instance's life, persisted in gamedata.spawned_creatures
+	// so a reboot restores the exact creature (per-attack damage/crit and experience are rolled at use).
+	int max_hp = 0;
+	int current_hp = 0;
+	int max_mp = 0;
+	int current_mp = 0;
+	int defense = 0;
 
 	// spawn anchor and behaviour ranges, in tiles
 	int spawn_x = 0;
 	int spawn_y = 0;
 	int wander_radius = 6;
 	int aggro_radius = 6;
+	int attack_radius = 1; // tiles within which it can hit its target; the chase closes only to here
 	int leash_radius = 12;
+	bool is_aggressive = true; // passive creatures (rabbit, cat) never acquire a target on their own
+	// team (faction) and the keeper flag live on `entity` (entity.get_faction()/is_invulnerable()) - the
+	// single source the shared relationship() reads - so they are NOT duplicated here.
+	int damage_min = 1;        // per-strike damage roll (from the template), applied to a player target
+	int damage_max = 1;
+	int attack_delay_ms = 1000; // minimum time between this creature's strikes (its ATime, from the template)
 
-	// pacing, in seconds
-	double step_interval = 0.544;    // one tile at the walk cadence
-	double next_step_time = 0.0;     // earliest time the next step may be taken
+	// pacing, in seconds. A step is: glide one tile over step_interval (the short walk-slide), then REST
+	// on the tile for step_pause before the next step begins. The TOTAL per tile (step_interval +
+	// step_pause) equals the creature's original ATime cadence (world.db move_delay_ms): step_pause is
+	// move_delay_ms minus the slide, so a slow creature rests long and a fast one barely rests. The rest
+	// is what makes movement read as deliberate tile hops. next_step_time = last step start + total.
+	double step_interval = 0.0;      // the walk-slide duration; always set from action_duration(walk) at
+	                                 // spawn/resume (0 here is a deliberate "must be set" sentinel)
+	double step_pause = 0.0;         // rest on the tile after arriving, before the next step (>= one tick)
+	double next_step_time = 0.0;     // earliest time the next step may begin
 	double next_decision_time = 0.0; // when to re-evaluate state / re-plan the path
+
+	double next_attack_time = 0.0; // earliest time this creature may strike its target again (attack cadence)
+	double flinch_until = 0.0; // staggered by a hit until this time: cannot move or strike while it plays
+
+	// death: when current_hp hits 0 the creature enters a brief dying state (plays the dying animation on
+	// observers) before it is removed and its spawn slot frees for a respawn.
+	bool dead = false;
+	double dead_since = 0.0;
 
 	ai_state state = ai_state::wander;
 	std::uint32_t target_id = 0; // acquired player object id (0 = none)
+	// whether observers currently see this npc as MOVING (a step was streamed and not yet stopped). Drives
+	// the one-shot entity_stopped sent when it goes idle, so a stopped remote leaves its walk animation.
+	bool moving_streamed = false;
 
 	std::vector<hb::shared::game::tile_coord> path; // remaining steps to walk
 	std::size_t path_index = 0;

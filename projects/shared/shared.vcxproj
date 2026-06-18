@@ -39,11 +39,13 @@
     <ClCompile Include="db\database.cpp" />
     <ClCompile Include="db\schemas.cpp" />
     <ClCompile Include="game\entity.cpp" />
+    <ClCompile Include="game\entity_registry.cpp" />
     <ClCompile Include="game\map_file.cpp" />
     <ClCompile Include="game\map_repository.cpp" />
     <ClCompile Include="game\object_registry.cpp" />
     <ClCompile Include="game\pak.cpp" />
     <ClCompile Include="game\pathfinding.cpp" />
+    <ClCompile Include="game\relationship.cpp" />
     <ClCompile Include="game\tile_registry.cpp" />
     <ClCompile Include="game\version.cpp" />
     <ClCompile Include="util\compression.cpp">
@@ -80,16 +82,21 @@
   <ItemGroup>
     <ClInclude Include="db\database.h" />
     <ClInclude Include="db\schemas.h" />
+    <ClInclude Include="game\amphis.h" />
+    <ClInclude Include="game\animation.h" />
     <ClInclude Include="game\appearance.h" />
+    <ClInclude Include="game\creature.h" />
     <ClInclude Include="game\direction.h" />
     <ClInclude Include="game\entity.h" />
     <ClInclude Include="game\entity_action.h" />
+    <ClInclude Include="game\entity_registry.h" />
     <ClInclude Include="game\map_file.h" />
     <ClInclude Include="game\map_repository.h" />
     <ClInclude Include="game\object_registry.h" />
     <ClInclude Include="game\pak.h" />
     <ClInclude Include="game\pathfinding.h" />
     <ClInclude Include="game\player.h" />
+    <ClInclude Include="game\relationship.h" />
     <ClInclude Include="game\tile_registry.h" />
     <ClInclude Include="game\spawn.h" />
     <ClInclude Include="game\version.h" />
@@ -104,6 +111,7 @@
     <ClInclude Include="util\config.h" />
     <ClInclude Include="util\log.h" />
     <ClInclude Include="util\password.h" />
+    <ClInclude Include="util\rng.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

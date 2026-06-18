@@ -42,9 +42,14 @@ public:
 	void draw_scaled(const texture& source_texture, const rect& source, const rect& dest) override;
 	void draw_tinted(const texture& source_texture, const rect& source, int dest_x, int dest_y,
 	                 const color& tint) override;
+	void draw_tinted_additive(const texture& source_texture, const rect& source, int dest_x, int dest_y,
+	                          const color& tint) override;
 	void draw_tinted_scaled(const texture& source_texture, const rect& source, float dest_x,
 	                        float dest_y, float dest_width, float dest_height,
 	                        const color& tint) override;
+	void draw_tinted_scaled_additive(const texture& source_texture, const rect& source, float dest_x,
+	                                 float dest_y, float dest_width, float dest_height,
+	                                 const color& tint) override;
 	void fill_rect(const rect& area, const color& fill) override;
 	void push_clip(const rect& area) override;
 	void pop_clip() override;

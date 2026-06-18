@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "map": "default",
+  "active": 0,
+  "layers": [
+    {
+      "name": "Layer 1",
+      "visible": true,
+      "locked": false,
+      "cells": []
+    }
+  ]
+}

@@ -7,10 +7,15 @@
 #include "screen_manager.h"
 #include "tile_sheet_set.h"
 
+#include "shared/game/creature.h"
+#include "shared/game/entity_registry.h"
 #include "shared/game/object_registry.h"
+#include "shared/game/relationship.h"
 #include "shared/game/tile_registry.h"
 #include "shared/net/protocol.h"
 #include "shared/util/log.h"
+
+#include <memory>
 
 #include <algorithm>
 #include <chrono>
@@ -18,8 +23,10 @@
 #include <cstddef>
 #include <cstdlib>
 #include <format>
+#include <limits>
 #include <optional>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -38,6 +45,159 @@ constexpr color title_color{236, 232, 220, 255};
 constexpr color label_color{214, 214, 222, 255};
 constexpr color label_shadow{10, 10, 14, 255};
 
+// creature name labels + floating damage numbers (combat feedback overlay)
+constexpr color creature_name_color{226, 226, 210, 255};
+constexpr color creature_name_shadow{0, 0, 0, 240}; // near-opaque black so the label reads over any background
+constexpr int creature_name_gap_pixels = 12; // gap from the feet down to the nameplate (drawn below the entity)
+// nameplate faction-line colour by relationship, 1:1 with the original's DrawObjectName (_iGetFOE -> sRGB):
+// foe = red (255,0,0), neutral = blue (50,50,255), friend = green (30,200,30). The colour goes on the
+// FACTION line; the name line above it is plain white.
+constexpr color name_color_enemy{255, 0, 0, 255};
+constexpr color name_color_friendly{30, 200, 30, 255};
+// the original's neutral FOE colour was (50,50,255) - a low-luminance blue that is hard to read on dark or
+// blue ground. Brightened toward azure (more green channel = higher luminance) so it stays clearly "blue"
+// but reads against any background; paired with the near-opaque shadow above.
+constexpr color name_color_neutral{96, 156, 255, 255};
+// the NAME line (line 1): white, or red when the entity is a flagged criminal player (the original keeps the
+// name white and shows the "Criminal" status on the faction line; we additionally redden the name itself).
+constexpr color name_line_color{255, 255, 255, 255};
+constexpr color name_line_criminal{255, 0, 0, 255};
+constexpr int nameplate_line_gap_pixels = 1;             // vertical gap between the name and faction lines
+
+// cursor sprite frames (ui_widgets::cursor) by intent, per docs/combat_design.md section 7. The art is
+// the original interface cursor sheet (frames 0-12); these are the meaningful ones for combat.
+constexpr int cursor_frame_default = 0;     // plain pointer
+constexpr int cursor_frame_sword = 3;       // attack an attackable target
+constexpr int cursor_frame_friendly = 4;    // a friendly ally (no attack)
+constexpr int cursor_frame_actionable = 6;  // an interactable keeper (shop/quest)
+constexpr int cursor_frame_hourglass = 8;   // input blocked (warps/transitions)
+
+// anti-spam: a ground-item pickup may only be attempted this often (the original's ~200ms pickup tail)
+constexpr double pickup_cooldown_seconds = 0.2;
+// the player's self-click box (view-space px, around the foot): clicking here is "click your own character"
+// (a pickup), not a move. Generous (you are clicking yourself); a precise player hitmask is a later refinement.
+constexpr int self_pick_half_width = 18;  // half the box width (~one tile)
+constexpr int self_pick_height_up = 52;   // up from the foot, covering the body + head
+constexpr int self_pick_height_down = 10; // a little below the foot
+
+// how fast a vital bar's fill eases toward its true value (exponential approach per second): higher = snappier
+constexpr double vital_fill_ease_rate = 9.0;
+// vital-bar number text: an exact 12px, drawn additively over the bar, right-aligned with this right margin
+constexpr float vital_number_height_pixels = 12.0f;
+constexpr int vital_number_right_margin = 5;
+constexpr color vital_number_color{205, 205, 205, 255}; // additive: a soft highlight over the coloured bar
+constexpr color vital_number_shadow{0, 0, 0, 170};      // a normal-blend shadow under it for legibility
+
+// Flatten a sim entity into the relationship identity (faction + invulnerable from the base; the
+// player-only engagement/criminal when is_player). The caller knows whether the entity is a player
+// (the local m_player, or a streamed remote with is_creature == false).
+[[nodiscard]] game::combatant_identity identity_of(const game::entity& subject, bool is_player)
+{
+	// one place to flatten an entity for relationship() - delegate to the shared builders so the client and
+	// server always agree on what a player/creature identity contains.
+	return is_player ? game::identity_of_player(static_cast<const game::player&>(subject))
+	                 : game::identity_of_creature(subject);
+}
+
+// The faction-line text under a nameplate, mirroring the original DrawObjectName labels: a flagged criminal
+// reads "Criminal" / "Aresden Criminal" / "Elvine Criminal"; otherwise the side - "Traveler", "Aresden
+// Combatant"/"Aresden Civilian" (combatant = soldier, civilian = the original's "Hunter"), the Elvine pair,
+// or "Neutral"/"Enemy" for creatures. All strings are localized (assets/lang.json), never literals.
+[[nodiscard]] std::string faction_label(game::faction team, bool is_player, game::engagement eng,
+                                        bool is_criminal)
+{
+	if (is_player && is_criminal)
+	{
+		switch (team)
+		{
+		case game::faction::aresden: return std::string(lang::get("world.faction.aresden_criminal"));
+		case game::faction::elvine: return std::string(lang::get("world.faction.elvine_criminal"));
+		default: return std::string(lang::get("world.faction.criminal"));
+		}
+	}
+	// a faction-aligned CREATURE is a town guard - always a combatant; a faction PLAYER reads their own
+	// engagement (civilian / combatant).
+	const bool combatant = is_player ? (eng == game::engagement::combatant) : true;
+	switch (team)
+	{
+	case game::faction::traveler: return std::string(lang::get("world.faction.traveler"));
+	case game::faction::neutral: return std::string(lang::get("world.faction.neutral"));
+	case game::faction::enemy: return std::string(lang::get("world.faction.enemy"));
+	case game::faction::aresden:
+		return std::string(lang::get(combatant ? "world.faction.aresden_combatant"
+		                                       : "world.faction.aresden_civilian"));
+	case game::faction::elvine:
+		return std::string(lang::get(combatant ? "world.faction.elvine_combatant"
+		                                       : "world.faction.elvine_civilian"));
+	default: return std::string(lang::get("world.faction.neutral"));
+	}
+}
+// damage numbers: the original's distinct YELLOW, converted 1:1 from its source. The original authored
+// colour-table entry [13] as RGB(85,85,8) "Yellow", packed to RGB565 (components R5=10, G6=21, B5=1),
+// then drew the damage text at x2 brightness in 565-space (its colour "hack") -> components (20,42,2) ->
+// bit-replicated back to RGBA8888 = (165,170,16). It was also slightly alpha-blended (peak alpha < full).
+constexpr color damage_number_color{165, 170, 16, 255};
+constexpr int damage_number_base_alpha = 224;          // peak alpha (slightly translucent, like the original)
+constexpr int damage_number_head_gap_pixels = 6;       // gap between the silhouette top (head) and the number
+constexpr int name_font_reduction_pixels = 3;          // shrink the name label by this many px (2-4 range)
+constexpr double damage_number_lifetime_seconds = 1.1;
+constexpr double damage_number_pop_seconds = 0.16;     // pop-in (scale overshoot) duration
+constexpr double damage_number_pop_start_scale = 0.35; // initial size at the start of the pop
+constexpr int damage_number_rise_pixels = 26;          // graceful slide distance over its life (logical px)
+constexpr double damage_number_fade_start = 0.55;      // fraction of life before it begins fading out
+constexpr int damage_number_prominent_threshold = 12;  // >= this uses the full/chosen font; below is small
+constexpr double damage_number_low_scale = 0.7;        // size multiplier for low (< threshold) damage numbers
+constexpr int creature_hit_margin_pixels = 5;          // pixel-perfect hit margin (>= 5px, user spec)
+constexpr int depth_tile_stride = 4096;                // tile_y*stride + tile_x: a monotone draw-depth key
+
+// --- melee combat (client) ---
+// attack_request.attack_type wire values
+constexpr std::uint8_t attack_type_basic = 0;
+constexpr std::uint8_t attack_type_dash = 1;
+constexpr std::uint8_t attack_type_critical = 2;
+// attack_request.stance wire values
+constexpr std::uint8_t stance_peace = 0;
+constexpr std::uint8_t stance_combat = 1;
+constexpr int hand_reach_tiles = 1;     // a bare-hand basic swing reaches one tile (Chebyshev); always 1
+constexpr int dash_distance_tiles = 2;  // a dash is a lunge from EXACTLY two tiles (the critical's reach is
+                                        // server-authoritative: m_crit_attack_range from the world-enter)
+// dash impact hold: the dash swing dwells on its down-strike frame (frame 5 = 0-based index 4) for this
+// many EXTRA frame-periods (1 = double its time), so the lunge lands with a beat of impact before recovering.
+// Dash path only - a normal swing has no extra hold.
+constexpr std::uint8_t dash_strike_frame = 4;
+constexpr std::uint8_t dash_strike_hold_extra = 1;
+// dash afterimage trail: how often a pose is captured while lunging, the most ghosts kept (the streak
+// length), the peak additive intensity, and how fast the trail COLLAPSES (drops its oldest sample). The
+// trail is BRIGHTEST at the launch end (the oldest/first ghost) and lightest toward the player (the rank
+// gradient, down to ghost_min_alpha_fraction); on reaching the down-strike it collapses fast into the
+// player (before the recovery frames) so the dash reads definitively.
+constexpr double ghost_capture_interval_seconds = 0.022;
+constexpr double ghost_capture_min_move_pixels = 2.0; // skip a capture if the player has not moved (the hold)
+constexpr std::size_t ghost_max_samples = 10;
+constexpr int ghost_base_alpha = 150;
+constexpr double ghost_min_alpha_fraction = 0.15; // the player-end ghost's share of the (launch-end) peak
+constexpr double ghost_collapse_interval_seconds = 0.01;
+// the damage number lands at this fraction of the attacker's swing, so it reads as the blow connecting
+// (the strike is partway through the wind-up/recover arc) rather than popping at the swing's first frame
+constexpr double attack_impact_fraction = 0.45;
+// corpse fade-out: once the server retires a slain creature (entity_vanished), its body fades over this
+// long instead of popping. The server holds the corpse for combat.corpse_linger_seconds before that.
+constexpr double corpse_fade_seconds = 0.5;
+
+// easing for the damage-number pop (slight overshoot) and the graceful slide (decelerating)
+[[nodiscard]] double ease_out_back(double t)
+{
+	constexpr double c1 = 1.70158;
+	constexpr double c3 = c1 + 1.0;
+	const double u = t - 1.0;
+	return 1.0 + c3 * u * u * u + c1 * u * u;
+}
+[[nodiscard]] double ease_out_cubic(double t)
+{
+	const double u = 1.0 - t;
+	return 1.0 - u * u * u;
+}
+
 constexpr int view_width = 640;
 constexpr int view_height = 480;
 // teleport fade transition: fade to black, switch maps at full black, fade back in (<= 0.5s total)
@@ -50,7 +210,16 @@ constexpr int character_anchor_y = 248;
 constexpr int title_y = 24;
 constexpr int location_y = 46;
 constexpr int status_y = 220;
-constexpr int hint_y = 452;
+
+#ifdef DEF_CLAUDE_TESTING
+// the dev-hotkey legend, shown in a hover-reveal drawer under the minimap. It lists dev toggles, so it
+// is debug-gated like the rest of the testing HUD; relocating it here frees the bottom-left for vitals.
+constexpr std::string_view hotkey_lines[] = {"ctrl+r  run", "z  camera zoom", "o  shadows",
+                                             "g  tile grid", "p  path", "v  map overview",
+                                             "c  free cam", "h  tile tints", "+/-  minimap zoom"};
+constexpr int hotkey_count = 9;
+constexpr int hotkey_drawer_stub_height = 16; // always-visible tab height under the minimap
+#endif
 
 // A square minimap widget flush in the top-right corner of the view.
 constexpr int minimap_size = 170; // matches the minimap pak's whole-map (full zoom-out) level
@@ -85,8 +254,37 @@ constexpr int object_anchor_offset = 0;
 	return (static_cast<std::uint32_t>(x) << 16) | (static_cast<std::uint32_t>(y) & 0xffffu);
 }
 
+// The on-screen label shown briefly after the 'o' shadow-mode toggle, so the change is visible.
+constexpr double shadow_label_seconds = 2.0;      // total time the label stays up
+constexpr double shadow_label_fade_seconds = 0.5; // it fades out over the last part of that time
+
+[[nodiscard]] std::string_view shadow_mode_label(shadow_mode mode)
+{
+	switch (mode)
+	{
+	case shadow_mode::off: return lang::get("world.shadow.off");
+	case shadow_mode::crisp: return lang::get("world.shadow.crisp");
+	case shadow_mode::crisp_soft: return lang::get("world.shadow.crisp_soft");
+	case shadow_mode::soft: return lang::get("world.shadow.soft");
+	default: return lang::get("world.shadow.crisp");
+	}
+}
+
+// Cycles off -> crisp -> crisp_soft -> soft -> off, so the 'o' key visits every mode in turn.
+[[nodiscard]] shadow_mode next_shadow_mode(shadow_mode mode)
+{
+	switch (mode)
+	{
+	case shadow_mode::off: return shadow_mode::crisp;
+	case shadow_mode::crisp: return shadow_mode::crisp_soft;
+	case shadow_mode::crisp_soft: return shadow_mode::soft;
+	case shadow_mode::soft: return shadow_mode::off;
+	default: return shadow_mode::crisp;
+	}
+}
+
 // click-to-move pacing
-constexpr double repath_interval_seconds = 1.0; // while the mouse is held, re-path toward the cursor this often
+constexpr double repath_interval_seconds = 0.5; // while the mouse is held, re-path toward the cursor this often
 constexpr double facing_throttle_seconds = 0.1; // right-click facing turns at most ~10/s (the original cadence)
 // Most predicted steps that may be unconfirmed at once (the original's in-flight window). Prediction
 // pauses at this cap so a stalled/slow server cannot let the client run arbitrarily far ahead.
@@ -103,22 +301,32 @@ constexpr color path_entering_color{40, 150, 40, 160};
 constexpr color tint_teleport_color{120, 200, 255, 90};
 constexpr color tint_object_color{120, 255, 140, 90};
 constexpr color tint_blocked_color{255, 110, 110, 90};
+// creature spawn overlay (key 'h'): the home anchor tile tinted, the spawn rectangle outlined (opaque
+// edges, not a fill, so the area inside reads through).
+constexpr color tint_spawn_anchor_color{210, 120, 255, 120};
+constexpr color spawn_outline_color{255, 220, 90, 200};
 #endif
 
 // Walkability oracle over the loaded map for the pathfinder: in-bounds AND not blocked AND not water
-// (our deviation - the 1999 model let water pass). Dynamic blocks (other entities) join in a later phase.
+// (our deviation - the 1999 model let water pass) AND not standing on a tile another entity occupies, so
+// the client never plans a step the server will reject as occupied. `occupied` is the set of packed tiles
+// the other streamed entities own this instant (the start tile is always standable - find_path forces it).
 class map_passability final : public game::passability
 {
 public:
-	explicit map_passability(const game::map_data& map) : m_map(map) {}
+	map_passability(const game::map_data& map, const std::unordered_set<std::uint32_t>& occupied)
+		: m_map(map), m_occupied(occupied)
+	{
+	}
 
 	[[nodiscard]] bool is_walkable(int x, int y) const override
 	{
-		return m_map.is_passable(x, y); // in-bounds AND not blocked AND not water (shared with the server)
+		return m_map.is_passable(x, y) && !m_occupied.contains(pack_tile(x, y));
 	}
 
 private:
 	const game::map_data& m_map;
+	const std::unordered_set<std::uint32_t>& m_occupied;
 };
 
 } // namespace
@@ -126,13 +334,17 @@ private:
 in_game_screen::in_game_screen(screen_context& context, std::string world_host,
                                std::uint16_t world_port, std::string ticket, std::string character)
 	: screen(context), m_character(std::move(character)),
-	  m_camera(view_width, view_height, character_anchor_x, character_anchor_y, tile_pixels)
+	  m_camera(view_width, view_height, character_anchor_x, character_anchor_y, tile_pixels),
+	  m_hitmask(context.asset_root, context.entity_registry)
 {
 	m_camera.follow(m_player); // the view tracks the local player by default
 	apply_camera_zoom(m_context.graphics.camera_zoom); // seat the persisted zoom (view size + radii)
 	m_networked = true;        // connected play: predicted steps are validated by the world server
 #ifdef DEF_CLAUDE_TESTING
 	m_auto_move_on_enter = m_context.auto_move_after_enter; // end-to-end move-protocol test hook
+	// floating-number capture hook (std::getenv is portable; MSVC's C4996 is a false alarm here)
+#pragma warning(suppress : 4996)
+	m_damage_demo = std::getenv("HB_DAMAGE_DEMO") != nullptr;
 #endif
 	if (!m_connection.begin(world_host, world_port))
 	{
@@ -149,7 +361,8 @@ in_game_screen::in_game_screen(screen_context& context, std::string world_host,
 #ifdef DEF_CLAUDE_TESTING
 in_game_screen::in_game_screen(screen_context& context, local_test test)
 	: screen(context), m_local_test(true), m_character("observer"),
-	  m_camera(view_width, view_height, character_anchor_x, character_anchor_y, tile_pixels)
+	  m_camera(view_width, view_height, character_anchor_x, character_anchor_y, tile_pixels),
+	  m_hitmask(context.asset_root, context.entity_registry)
 {
 	m_camera.follow(m_player); // the view tracks the spawned player by default
 	apply_camera_zoom(m_context.graphics.camera_zoom); // seat the persisted zoom (view size + radii)
@@ -168,6 +381,8 @@ in_game_screen::in_game_screen(screen_context& context, local_test test)
 		m_player.set_tile(static_cast<std::int16_t>(spawn_x), static_cast<std::int16_t>(spawn_y));
 	}
 	m_player.start_action(game::entity_action::stand_peace);
+	// placeholder pools so the vital bars are visible in the server-less map/HUD test
+	m_vitals = {51, 72, 27, 27, 30, 30, 100, 100};
 	m_phase = phase::entered;
 
 	if (test.mode == "observer")
@@ -236,6 +451,18 @@ void in_game_screen::apply_spawn(const hb::shared::net::world_enter_response& sp
 	m_player.set_direction(spawn.direction);
 	m_player.set_tile(static_cast<std::int16_t>(spawn.x), static_cast<std::int16_t>(spawn.y));
 	m_player.start_action(game::entity_action::stand_peace);
+	m_vitals = {spawn.hp,     spawn.max_hp, spawn.mp,     spawn.max_mp,
+	            spawn.sp,     spawn.max_sp, spawn.hunger, spawn.max_hunger};
+	// time the player's swing animation + pacing to the server's authoritative swing speed, so the
+	// animation lasts exactly one swing and the client never swings faster than a hit can land
+	m_player.set_attack_swing_seconds(static_cast<double>(spawn.attack_swing_ms) / 1000.0);
+	// mirror the server's critical reach (basic hand reach + dash distance are fixed constants)
+	m_crit_attack_range = spawn.crit_attack_range;
+	// our own identity, so relationship() against other entities (cursor + nameplate) reads correctly
+	m_player.set_faction(static_cast<game::faction>(spawn.faction));
+	m_player.set_engagement(static_cast<game::engagement>(spawn.engagement));
+	m_player.set_criminal_count(spawn.criminal_count);
+	m_map_damage_allowed = spawn.damage_allowed != 0;
 	m_map_name = spawn.map_name;
 	m_phase = phase::entered;
 	hb::log::info("entered world '{}' as '{}' (object {}) at ({},{})", spawn.map_name, spawn.name,
@@ -246,6 +473,10 @@ void in_game_screen::apply_spawn(const hb::shared::net::world_enter_response& sp
 	m_map_objects.clear();
 	m_teleport_tiles.clear();
 	m_remote_entities.clear();
+	m_ground_items.clear();
+#ifdef DEF_CLAUDE_TESTING
+	m_creature_spawns.clear();
+#endif
 	load_world_map();
 
 #ifdef DEF_CLAUDE_TESTING
@@ -272,6 +503,7 @@ void in_game_screen::apply_warp(const hb::shared::net::world_warp& warp)
 	m_player.set_direction(warp.direction);
 	m_player.start_action(game::entity_action::stand_peace);
 	m_map_name = warp.map_name;
+	m_map_damage_allowed = warp.damage_allowed != 0;
 
 	load_world_map(); // loads m_map + tile atlas + minimap + objects.pak art for the new map
 	hb::log::info("warped to '{}' at ({},{})", m_map_name, warp.x, warp.y);
@@ -298,6 +530,10 @@ void in_game_screen::begin_warp(const hb::shared::net::world_warp& warp)
 	m_map_objects.clear();
 	m_teleport_tiles.clear();
 	m_remote_entities.clear();
+	m_ground_items.clear();
+#ifdef DEF_CLAUDE_TESTING
+	m_creature_spawns.clear(); // the new map's spawn regions re-stream after the warp, like objects/teleports
+#endif
 	m_path.clear();
 	m_path_index = 0;
 	m_has_move_goal = false;
@@ -395,8 +631,15 @@ void in_game_screen::load_map_objects()
 	// server / asset-pipeline data, not client assets. The placement set is reset by the spawn/warp reset
 	// (apply_spawn / begin_warp), NOT here: this runs at the fade-out midpoint, AFTER the server has already
 	// streamed the new map's objects, so clearing here would wipe them.
-	static_cast<void>(
-		m_objects.load_pak(m_context.target, m_context.asset_root / "sprites" / "objects.pak"));
+	const std::filesystem::path objects_pak = m_context.asset_root / "sprites" / "objects.pak";
+	static_cast<void>(m_objects.load_pak(m_context.target, objects_pak));
+	// the projected shadows read the same art (their own resident alpha copy), indexed by the same cell.
+	// objects.pak is one global file whose (sheet, frame) layout is map-independent and the shadow cache
+	// stays valid across maps, so this is loaded ONCE - re-decoding it on every warp would be wasted work.
+	if (!m_object_shadows.is_loaded())
+	{
+		static_cast<void>(m_object_shadows.load(objects_pak));
+	}
 }
 
 void in_game_screen::draw_world_sorted(renderer& target, double extra_seconds)
@@ -419,6 +662,8 @@ void in_game_screen::draw_world_sorted(renderer& target, double extra_seconds)
 		int tie = 0;
 		const map_object* object = nullptr;
 		const game::entity* entity = nullptr;
+		bool is_creature = false; // entities only: pick creature_renderer vs player_renderer
+		double fade_elapsed = -1.0; // entities only: >= 0 = a fading corpse, drawn at decreasing alpha
 	};
 	std::vector<draw_item> items;
 	items.reserve(m_map_objects.size() + m_remote_entities.size() + 1);
@@ -436,8 +681,9 @@ void in_game_screen::draw_world_sorted(renderer& target, double extra_seconds)
 	}
 	for (const auto& remote : m_remote_entities)
 	{
-		const game::entity& other = remote.second;
-		items.push_back({other.tile_y(), other.tile_x(), 1, nullptr, &other});
+		const game::entity& other = *remote.second.sim;
+		items.push_back({other.tile_y(), other.tile_x(), 1, nullptr, &other, remote.second.is_creature,
+		                 remote.second.fade_elapsed});
 	}
 	bool draw_player = true;
 #ifdef DEF_CLAUDE_TESTING
@@ -456,29 +702,362 @@ void in_game_screen::draw_world_sorted(renderer& target, double extra_seconds)
 		return a.tie < b.tie;
 	});
 
+	// the shadow style, read live so the 'o' toggle takes effect immediately. Each caster's shadow is
+	// drawn right before the caster itself (the original's order), so it lands under its own sprite.
+	const shadow_mode shadow = m_context.graphics.shadow;
 	for (const draw_item& item : items)
 	{
 		if (item.object != nullptr)
 		{
 			const game::object_sheet_cell cell = game::object_sheet_cell_of(item.object->display_id);
 			// anchor like the original (tile screen pixel); the sprite's own per-frame pivot is added in draw
-			m_objects[cell.sprite].draw(target, cell.frame,
-			                            origin_x + item.object->tile_x * tile_pixels - object_anchor_offset,
-			                            origin_y + item.object->tile_y * tile_pixels - object_anchor_offset);
+			const int anchor_x = origin_x + item.object->tile_x * tile_pixels - object_anchor_offset;
+			const int anchor_y = origin_y + item.object->tile_y * tile_pixels - object_anchor_offset;
+			// the upright object's shadow (decals, building parts and flat walk-on structures cast none)
+			if (shadow != shadow_mode::off && object_casts_shadow(item.object->display_id))
+			{
+				m_object_shadows.draw(target, shadow, cell.sprite, cell.frame, anchor_x, anchor_y);
+			}
+			m_objects[cell.sprite].draw(target, cell.frame, anchor_x, anchor_y);
 		}
 		else
 		{
 			// entity at its own interpolated position so it slides smoothly through the eased camera
 			const world_point center = entity_render_center(*item.entity, extra_seconds, tile_pixels);
-			m_context.entities.draw(*item.entity, m_camera.to_screen_x(center.x),
-			                        m_camera.to_screen_y(center.y));
+			const int screen_x = m_camera.to_screen_x(center.x);
+			const int screen_y = m_camera.to_screen_y(center.y);
+			// creatures composite from their entity pak (creature_renderer), players from the layered
+			// body/hair/equipment (player_renderer); both behind the abstract entity_renderer interface
+			entity_renderer& compositor = item.is_creature ? m_context.creatures : m_context.entities;
+			compositor.draw_shadow(*item.entity, screen_x, screen_y, shadow); // under the body
+			// dash afterimage: draw the captured trail additively just UNDER the player, oldest faintest,
+			// so a fading glow follows the lunge in (then the solid player draws on top)
+			if (item.entity == &m_player && !m_ghost_trail.empty())
+			{
+				const std::size_t count = m_ghost_trail.size();
+				for (std::size_t i = 0; i < count; ++i)
+				{
+					const ghost_sample& g = m_ghost_trail[i];
+					// rank gradient: BRIGHTEST at the launch end (oldest, i = 0), lightest toward the player
+					// (newest). As the trail collapses oldest-first, the bright launch burst snaps inward.
+					const double rank = count > 1 ? static_cast<double>(i) / static_cast<double>(count - 1)
+					                              : 0.0;
+					const double intensity = 1.0 - (1.0 - ghost_min_alpha_fraction) * rank;
+					const auto alpha = static_cast<std::uint8_t>(std::lround(ghost_base_alpha * intensity));
+					if (alpha == 0)
+					{
+						continue;
+					}
+					m_context.entities.draw_ghost(m_player.look(), g.action, g.frame,
+					                              m_camera.to_screen_x(g.world_x),
+					                              m_camera.to_screen_y(g.world_y), alpha);
+				}
+			}
+			if (item.fade_elapsed >= 0.0)
+			{
+				// a slain creature's corpse, fading out: alpha 1 -> 0 over corpse_fade_seconds, no shadow
+				// past the start (a fading body should not keep a crisp shadow)
+				const double t = std::clamp(item.fade_elapsed / corpse_fade_seconds, 0.0, 1.0);
+				const auto alpha = static_cast<std::uint8_t>(std::lround((1.0 - t) * 255.0));
+				compositor.draw_with_alpha(*item.entity, screen_x, screen_y, alpha);
+			}
+			else
+			{
+				compositor.draw(*item.entity, screen_x, screen_y);
+			}
 		}
 	}
 }
 
+bool in_game_screen::attackable_target(const game::entity& target) const
+{
+	if (target.is_invulnerable())
+	{
+		return false; // a keeper is never attackable (Ctrl does not override this)
+	}
+	const game::relationship rel =
+		game::compute_relationship(identity_of(m_player, true), identity_of(target, false));
+	if (rel == game::relationship::enemy)
+	{
+		return true; // a hostile target: attack freely
+	}
+	// neutral / same-faction: only with Ctrl held (the force-attack). Ctrl is REQUIRED for any swing at a
+	// non-hostile target - Alt/Shift alone do not arm it.
+	return m_context.ctrl_down;
+}
+
+int in_game_screen::cursor_frame() const
+{
+	// input locked during a teleport transition -> the hourglass
+	if (m_warp_fade != warp_fade::none)
+	{
+		return cursor_frame_hourglass;
+	}
+	if (m_phase != phase::entered)
+	{
+		return cursor_frame_default;
+	}
+	// over a creature: the frame follows the relationship (the same computation as the nameplate color)
+	if (m_hovered_creature_id != 0)
+	{
+		const auto found = m_remote_entities.find(m_hovered_creature_id);
+		if (found != m_remote_entities.end() && found->second.is_creature && !found->second.dead)
+		{
+			// in a no-combat zone (the whole map, or a per-tile no-damage pad under the player or target) a
+			// swing does no damage, so the attack cursor is suppressed (the server is the real authority that
+			// no-ops it). The keeper/actionable + default cases below are unaffected.
+			const game::entity& sim = *found->second.sim;
+			const bool zone_no_damage = !m_map_damage_allowed ||
+			                            m_map.is_nodamage(m_player.tile_x(), m_player.tile_y()) ||
+			                            m_map.is_nodamage(sim.tile_x(), sim.tile_y());
+			// the sword shows exactly when a swing would land (attackable_target): a hostile target, or a
+			// neutral/same-faction one with Ctrl held. A keeper shows the actionable frame; everything else
+			// passive shows the plain pointer. The cursor, the click gate, and the swing all share this rule.
+			if (!zone_no_damage && attackable_target(sim))
+			{
+				return cursor_frame_sword;
+			}
+			if (sim.is_invulnerable())
+			{
+				return cursor_frame_actionable; // a keeper: interact, never attack
+			}
+			return cursor_frame_default; // passive: plain pointer
+		}
+	}
+	return cursor_frame_default;
+}
+
+void in_game_screen::draw_entity_overlays(renderer& target, double extra_seconds)
+{
+	const float zoom = m_camera_zoom;
+
+	// hover/target: the topmost creature whose silhouette the cursor is on (its name is the only one shown)
+	m_hovered_creature_id = 0;
+	if (const game::entity* hovered = creature_at_cursor(m_context.mouse_x, m_context.mouse_y))
+	{
+		m_hovered_creature_id = hovered->id();
+	}
+#ifdef DEF_CLAUDE_TESTING
+	// capture hook: with no real cursor over a creature, target the first one so the name shows in a shot
+	if (m_damage_demo && m_hovered_creature_id == 0)
+	{
+		for (const auto& entry : m_remote_entities)
+		{
+			if (entry.second.is_creature)
+			{
+				m_hovered_creature_id = entry.first;
+				break;
+			}
+		}
+	}
+#endif
+
+	// nameplate of the entity under the cursor (the original's hover-to-see behaviour), two lines drawn just
+	// BELOW it: line 1 the NAME (white, red if a criminal player), line 2 the FACTION (Traveler / Neutral /
+	// Aresden / Elvine (civilian|combatant) / Enemy) tinted by the relationship (green friend / red foe /
+	// pale neutral). Players show their player name + side; creatures their kind name + faction.
+	font& label_font = m_context.font_regular;
+	if (m_hovered_creature_id != 0)
+	{
+		const auto found = m_remote_entities.find(m_hovered_creature_id);
+		if (found != m_remote_entities.end())
+		{
+			const game::entity& subject = *found->second.sim;
+			const bool subject_is_player = !found->second.is_creature;
+			// the name: a player's own name, or a creature's registered kind name
+			std::string name;
+			if (subject_is_player)
+			{
+				name = found->second.display_name;
+			}
+			else if (const game::entity_entry* registered =
+			             m_context.entity_registry.entry_of(subject.display_id()))
+			{
+				name = registered->internal_name;
+			}
+			if (!name.empty())
+			{
+				const float line_height = static_cast<float>(label_font.get_line_height());
+				const float name_scale =
+					std::max(0.5f, (line_height - name_font_reduction_pixels) / line_height);
+				const float scaled_line = line_height * name_scale + nameplate_line_gap_pixels;
+				const world_point foot = entity_render_center(subject, extra_seconds, tile_pixels);
+				const float center_x = static_cast<float>(m_camera.to_screen_x(foot.x)) / zoom;
+				const float top_y = static_cast<float>(m_camera.to_screen_y(foot.y)) / zoom +
+				                    creature_name_gap_pixels;
+
+				// a centered, shadowed line helper
+				const auto draw_line = [&](const std::string& text, float y, color tint)
+				{
+					const float x =
+						center_x - static_cast<float>(label_font.measure_text(text)) * name_scale / 2.0f;
+					label_font.draw_text_scaled(target, text, x + 1.0f, y + 1.0f, name_scale,
+					                            creature_name_shadow);
+					label_font.draw_text_scaled(target, text, x, y, name_scale, tint);
+				};
+
+				// line 1: the name - white, or red for a flagged criminal player
+				const bool is_criminal =
+					subject_is_player && static_cast<const game::player&>(subject).is_criminal();
+				draw_line(name, top_y, is_criminal ? name_line_criminal : name_line_color);
+
+				// line 2: the faction, tinted by the relationship. The nameplate colour follows the entity's
+				// FACTION, not the keeper rule - so an invulnerable shopkeeper (a neutral NPC) reads BLUE like
+				// any other neutral, not friendly-green. (The cursor still treats a keeper as interactable.)
+				game::combatant_identity target_identity = identity_of(subject, subject_is_player);
+				target_identity.invulnerable = false;
+				const game::relationship rel =
+					game::compute_relationship(identity_of(m_player, true), target_identity);
+				const color faction_color = rel == game::relationship::enemy      ? name_color_enemy
+				                            : rel == game::relationship::friendly ? name_color_friendly
+				                                                                  : name_color_neutral;
+				const game::engagement eng =
+					subject_is_player ? static_cast<const game::player&>(subject).get_engagement()
+					                  : game::engagement::civilian;
+				draw_line(faction_label(subject.get_faction(), subject_is_player, eng, is_criminal),
+				          top_y + scaled_line, faction_color);
+			}
+		}
+	}
+
+	// floating damage numbers above the head: POP in (scale up with a slight overshoot), then SLIDE up
+	// gracefully and FADE out. Bigger hits (>= the prominent threshold) use the chosen font (original sprite
+	// font or default bold UI font); small hits use a smaller, plainer TTF (same color, less prominent) in
+	// BOTH font modes - low damage should not shout.
+	for (const damage_number& number : m_damage_numbers)
+	{
+		const double age = number.age_seconds;
+		const double life_t = std::clamp(age / damage_number_lifetime_seconds, 0.0, 1.0);
+
+		const bool prominent = number.amount >= damage_number_prominent_threshold;
+		font& number_font = prominent ? (m_context.graphics.damage_numbers_sprite_font
+		                                     ? m_context.font_medieval
+		                                     : m_context.font_bold)
+		                              : m_context.font_regular;
+		const double value_scale = prominent ? 1.0 : damage_number_low_scale;
+
+		// pop: scale up from small with a slight overshoot over the first instant, then hold at full size
+		double scale = value_scale;
+		if (age < damage_number_pop_seconds)
+		{
+			const double p = age / damage_number_pop_seconds;
+			scale = value_scale * (damage_number_pop_start_scale +
+			                       (1.0 - damage_number_pop_start_scale) * ease_out_back(p));
+		}
+		// slide: only once it has finished popping does it rise, gracefully (decelerating)
+		double rise = 0.0;
+		if (age > damage_number_pop_seconds)
+		{
+			const double r = std::clamp((age - damage_number_pop_seconds) /
+			                                (damage_number_lifetime_seconds - damage_number_pop_seconds),
+			                            0.0, 1.0);
+			rise = ease_out_cubic(r) * damage_number_rise_pixels;
+		}
+		// fade: hold near full (the original numbers were slightly alpha-blended), then fade over the tail
+		double alpha_fraction = 1.0;
+		if (life_t > damage_number_fade_start)
+		{
+			alpha_fraction = 1.0 - (life_t - damage_number_fade_start) / (1.0 - damage_number_fade_start);
+		}
+		const auto alpha = static_cast<std::uint8_t>(
+			std::lround(damage_number_base_alpha * std::clamp(alpha_fraction, 0.0, 1.0)));
+
+		const float center_x = static_cast<float>(m_camera.to_screen_x(number.world_x)) / zoom;
+		const float head_y = static_cast<float>(m_camera.to_screen_y(number.world_y)) / zoom;
+		const std::string text = "-" + std::to_string(number.amount) + "pts";
+		const float text_w = static_cast<float>(number_font.measure_text(text)) * static_cast<float>(scale);
+		const float text_h = static_cast<float>(number_font.get_line_height()) * static_cast<float>(scale);
+		// the number's BOTTOM sits a gap above the silhouette top (the head), then rises; it grows upward
+		// as it pops, so it always reads ABOVE the head rather than over the body
+		const float bottom_y =
+			head_y - static_cast<float>(damage_number_head_gap_pixels) - static_cast<float>(rise);
+		const float draw_x = center_x - text_w / 2.0f;
+		const float draw_y = bottom_y - text_h;
+		const color fill{damage_number_color.r, damage_number_color.g, damage_number_color.b, alpha};
+		const color shadow{0, 0, 0, static_cast<std::uint8_t>(alpha / 2)};
+		number_font.draw_text_scaled(target, text, draw_x + 1.0f, draw_y + 1.0f,
+		                             static_cast<float>(scale), shadow);
+		number_font.draw_text_scaled(target, text, draw_x, draw_y, static_cast<float>(scale), fill);
+	}
+}
+
+void in_game_screen::update_damage_numbers(double step_seconds)
+{
+	for (damage_number& number : m_damage_numbers)
+	{
+		number.age_seconds += step_seconds;
+	}
+	std::erase_if(m_damage_numbers, [](const damage_number& number)
+	{
+		return number.age_seconds >= damage_number_lifetime_seconds;
+	});
+}
+
+void in_game_screen::spawn_damage_number(int amount, double foot_world_x, double foot_world_y)
+{
+	m_damage_numbers.push_back(damage_number{amount, foot_world_x, foot_world_y, 0.0});
+}
+
+const game::entity* in_game_screen::creature_at_cursor(int logical_x, int logical_y)
+{
+	// map the cursor from logical 640x480 into the world view (native pixels) the entities draw in
+	const int cursor_view_x = static_cast<int>(std::lround(logical_x * m_camera_zoom));
+	const int cursor_view_y = static_cast<int>(std::lround(logical_y * m_camera_zoom));
+
+	const game::entity* best = nullptr;
+	int best_depth = std::numeric_limits<int>::min();
+	for (const auto& entry : m_remote_entities)
+	{
+		const remote_entity& remote = entry.second;
+		if (!remote.is_creature || remote.dead)
+		{
+			// not a creature, or a creature CORPSE: a dead creature is untargetable (no hover nameplate, no
+			// attack cursor, no click-to-attack). The server also rejects attacks on a dead target. (Player
+			// corpses are a separate kind and will stay targetable for resurrection when that slice lands.)
+			continue;
+		}
+		const game::entity& creature = *remote.sim;
+		// hit-test against the position the creature is drawn at (sub-frame interpolation off is close
+		// enough for slow creatures, and the >= 5px margin absorbs the rest)
+		const world_point foot = entity_render_center(creature, 0.0, tile_pixels);
+		const int rel_x = cursor_view_x - m_camera.to_screen_x(foot.x);
+		const int rel_y = cursor_view_y - m_camera.to_screen_y(foot.y);
+		if (!m_hitmask.hit_test(creature, rel_x, rel_y, creature_hit_margin_pixels))
+		{
+			continue;
+		}
+		// the topmost in draw order (greater tile y, then x, draws last / on top) wins an overlap
+		const int depth = creature.tile_y() * depth_tile_stride + creature.tile_x();
+		if (depth > best_depth)
+		{
+			best_depth = depth;
+			best = &creature;
+		}
+	}
+	return best;
+}
+
 bool in_game_screen::tile_walkable(int tile_x, int tile_y) const
 {
-	return m_map.is_passable(tile_x, tile_y); // shared movement rule (matches the server's validation)
+	// terrain rule (shared with the server) AND not occupied by another entity, so a per-step re-validate
+	// never marches the player onto a tile the server would reject as occupied
+	return m_map.is_passable(tile_x, tile_y) && !tile_entity_occupied(tile_x, tile_y);
+}
+
+bool in_game_screen::tile_entity_occupied(int tile_x, int tile_y) const
+{
+	// any OTHER streamed entity (remote player or creature) standing on this tile - the same occupancy the
+	// server's move validation uses. The local player is never in m_remote_entities, so its own tile reads
+	// as free here (and find_path treats the start tile as standable regardless).
+	for (const auto& entry : m_remote_entities)
+	{
+		const game::entity& other = *entry.second.sim;
+		if (other.tile_x() == tile_x && other.tile_y() == tile_y)
+		{
+			return true;
+		}
+	}
+	return false;
 }
 
 game::tile_coord in_game_screen::tile_at_screen(int screen_x, int screen_y) const
@@ -511,13 +1090,27 @@ void in_game_screen::issue_move_to(int tile_x, int tile_y)
 	}
 	m_move_goal = game::tile_coord{tile_x, tile_y};
 	m_has_move_goal = true;
-	const map_passability map(m_map);
+	// the tiles other entities occupy this instant, so the pathfinder routes AROUND them and never plans a
+	// step onto one (clicking an occupied tile walks the player as close as it can via the partial path)
+	std::unordered_set<std::uint32_t> occupied;
+	occupied.reserve(m_remote_entities.size());
+	for (const auto& entry : m_remote_entities)
+	{
+		occupied.insert(pack_tile(entry.second.sim->tile_x(), entry.second.sim->tile_y()));
+	}
+	const map_passability map(m_map, occupied);
 	m_path = game::find_path(map, game::tile_coord{m_player.tile_x(), m_player.tile_y()}, m_move_goal);
 	m_path_index = 0;
 }
 
 void in_game_screen::advance_along_path()
 {
+	// staggered by a hit: no stepping while the flinch plays (the queued path resumes once it ends; the
+	// server also rejects moves during this window)
+	if (m_player_flinch_seconds > 0.0)
+	{
+		return;
+	}
 	// a step is ready to start once the current slide has finished (or the player is standing)
 	const bool slide_done = !m_player.is_moving() || m_player.move_progress() >= 1.0;
 	if (m_path_index >= m_path.size())
@@ -526,7 +1119,7 @@ void in_game_screen::advance_along_path()
 		// move goal so this never interferes with other drivers of the player (e.g. the autowalk test).
 		if (m_has_move_goal && slide_done && m_player.is_moving())
 		{
-			m_player.start_action(game::entity_action::stand_peace);
+			m_player.start_rest(); // settle into the current stance's stand pose (combat keeps combat)
 			m_has_move_goal = false;
 		}
 		return;
@@ -540,7 +1133,7 @@ void in_game_screen::advance_along_path()
 	// update()); if not, keep walking and never turn mid-move.
 	if (m_right_held)
 	{
-		m_player.start_action(game::entity_action::stand_peace);
+		m_player.start_rest(); // settle into the current stance's stand pose (combat keeps combat)
 		m_path.clear();
 		m_path_index = 0;
 		m_has_move_goal = false;
@@ -607,6 +1200,191 @@ void in_game_screen::send_move_request(int from_x, int from_y, int to_x, int to_
 	request.running = running ? 1 : 0;
 	m_connection.queue(request.serialize());
 	++m_unconfirmed_moves;
+}
+
+void in_game_screen::send_attack_request(std::uint32_t target_id, std::uint8_t attack_type,
+                                         std::uint8_t stance)
+{
+	hb::shared::net::attack_request request;
+	request.target_id = target_id;
+	request.attack_type = attack_type;
+	request.stance = stance;
+	// Ctrl held forces a friendly swing (attack a same-faction/neutral player). Inert until PvP - the
+	// server still blocks travelers + invulnerable keepers - but plumbed so the flag is authoritative.
+	request.ctrl_attack = m_context.ctrl_down ? 1 : 0;
+	m_connection.queue(request.serialize());
+}
+
+void in_game_screen::send_pickup_request(std::uint32_t ground_instance_id)
+{
+	if (!m_networked)
+	{
+		return;
+	}
+	hb::shared::net::pickup_request request;
+	request.ground_instance_id = ground_instance_id;
+	m_connection.queue(request.serialize());
+}
+
+bool in_game_screen::pointer_on_self(int logical_x, int logical_y)
+{
+	// the cursor over the player's own sprite box (approximate: ~one tile wide, body+head tall above the
+	// foot), OR over the ground tile the player stands on. Either is a "click your own character" - a pickup,
+	// never a move. The generous box catches clicks on the body/head (which map to a tile NORTH of the foot,
+	// the cause of the click "passing through" to a move).
+	const world_point foot = entity_render_center(m_player, 0.0, tile_pixels);
+	const int sx = static_cast<int>(std::lround(logical_x * m_camera_zoom));
+	const int sy = static_cast<int>(std::lround(logical_y * m_camera_zoom));
+	const int fx = m_camera.to_screen_x(foot.x);
+	const int fy = m_camera.to_screen_y(foot.y);
+	if (sx >= fx - self_pick_half_width && sx <= fx + self_pick_half_width &&
+	    sy >= fy - self_pick_height_up && sy <= fy + self_pick_height_down)
+	{
+		return true;
+	}
+	const game::tile_coord tile = tile_at_screen(logical_x, logical_y);
+	return tile.x == m_player.tile_x() && tile.y == m_player.tile_y();
+}
+
+void in_game_screen::begin_pickup()
+{
+	// settle / not-busy gate (the on-tile rule: pickup starts only when fully on a tile and not mid-action)
+	if (m_pickup_cooldown_seconds > 0.0 || m_swing_busy_seconds > 0.0 || m_player_flinch_seconds > 0.0 ||
+	    m_player.is_moving())
+	{
+		return;
+	}
+	// a pickup cancels any walk command / queued attack
+	m_has_move_goal = false;
+	m_path.clear();
+	m_path_index = 0;
+	m_pending_attack_id = 0;
+	m_attack_target_id = 0;
+	// play the pickup animation; the busy timer holds it through to its end (then update() settles to stand)
+	m_player.start_action(game::entity_action::pickup);
+	m_swing_busy_seconds =
+		m_player.action_duration(static_cast<std::uint8_t>(game::entity_action::pickup));
+	m_pickup_cooldown_seconds = pickup_cooldown_seconds;
+	// grab a ground item under us if one is there (inert until the item system drops items)
+	for (const auto& [instance_id, item] : m_ground_items)
+	{
+		if (item.tile_x == m_player.tile_x() && item.tile_y == m_player.tile_y())
+		{
+			send_pickup_request(instance_id);
+			break;
+		}
+	}
+}
+
+void in_game_screen::begin_attack(std::uint32_t target_id, std::uint8_t attack_type)
+{
+	// face the target so the swing points at it (look it up in the streamed remotes)
+	const auto found = m_remote_entities.find(target_id);
+	if (found != m_remote_entities.end())
+	{
+		const game::entity& target = *found->second.sim;
+		const game::direction face = game::direction_from_delta(target.tile_x() - m_player.tile_x(),
+		                                                        target.tile_y() - m_player.tile_y());
+		m_player.set_direction(static_cast<std::uint8_t>(face));
+	}
+	// predict the swing: the STANCE picks the pose for EVERY attack type - peace stance uses the restrained
+	// peace motion (and deals no damage, enforced server-side); combat stance uses the melee swing. A
+	// critical is a plain swing either way (it differs only in reach + bonus).
+	const bool combat_swing = m_player.is_combat_stance();
+	m_player.start_action(combat_swing ? game::entity_action::attack_combat
+	                                   : game::entity_action::attack_peace);
+	// busy for the swing duration; the next swing / settle-to-stand waits it out (a plain swing has no
+	// extra hold - only the dash adds an impact hold, set in engage_target)
+	m_swing_busy_seconds = m_player.action_duration(m_player.action());
+	if (m_networked)
+	{
+		send_attack_request(target_id, attack_type,
+		                    m_player.is_combat_stance() ? stance_combat : stance_peace);
+	}
+}
+
+void in_game_screen::engage_target(const game::entity& target, bool allow_move)
+{
+	const std::uint32_t target_id = target.id();
+	const int reach = game::chebyshev_distance(m_player.tile_x(), m_player.tile_y(), target.tile_x(),
+	                                           target.tile_y());
+
+	// attack type from held modifiers. A dash is a movement, so it is only a left-click option (allow_move)
+	// and only from exactly the dash distance; Alt = critical (the long-reach strike); else basic.
+	std::uint8_t type = attack_type_basic;
+	if (m_context.alt_down)
+	{
+		type = attack_type_critical;
+	}
+	else if (allow_move && m_context.shift_down && reach == dash_distance_tiles)
+	{
+		type = attack_type_dash;
+	}
+
+	const bool busy = m_swing_busy_seconds > 0.0; // mid-swing or in the recovery hold: cannot start a new one
+
+	// DASH: the two-tile lunge (move + attack in one). Predict it locally - slide one tile toward the target
+	// WHILE swinging (start_lunge) - and send the dash request; the server moves + strikes. A one-shot (no
+	// hold-repeat). Only when settled, not busy, and the step tile is clear; otherwise fall to a basic.
+	if (type == attack_type_dash)
+	{
+		const int dx = (target.tile_x() > m_player.tile_x()) - (target.tile_x() < m_player.tile_x());
+		const int dy = (target.tile_y() > m_player.tile_y()) - (target.tile_y() < m_player.tile_y());
+		if (!m_player.is_moving() && !busy &&
+		    tile_walkable(m_player.tile_x() + dx, m_player.tile_y() + dy) &&
+		    !tile_entity_occupied(m_player.tile_x() + dx, m_player.tile_y() + dy))
+		{
+			m_has_move_goal = false;
+			m_path.clear();
+			m_path_index = 0;
+			m_pending_attack_id = 0;
+			m_attack_target_id = 0; // a dash does not auto-repeat (it would need a fresh 2-tile gap)
+			// the lunge uses the stance's pose: a peace-stance dash slides in with the restrained peace motion
+			// and deals no damage (server-enforced); combat lunges with the melee swing. Everything else (the
+			// slide, the impact hold) is identical.
+			m_player.start_lunge(game::direction_from_delta(dx, dy),
+			                     static_cast<std::uint8_t>(m_player.is_combat_stance()
+			                                                   ? game::entity_action::attack_combat
+			                                                   : game::entity_action::attack_peace));
+			// hold the down-strike frame so the lunge lands with impact (the original's attack-move beat)
+			m_player.hold_action_frame(dash_strike_frame, dash_strike_hold_extra);
+			m_swing_busy_seconds = m_player.action_duration(m_player.action()); // includes the impact hold
+			if (m_networked)
+			{
+				send_attack_request(target_id, attack_type_dash,
+				                    m_player.is_combat_stance() ? stance_combat : stance_peace);
+			}
+			return;
+		}
+		type = attack_type_basic; // could not dash right now: treat as a basic approach/strike
+	}
+
+	// BASIC / CRITICAL: strike now if within this type's reach (basic = 1 tile, critical = crit reach);
+	// else engage + (left click only) walk/run in, queuing the swing to fire on arrival.
+	const int max_reach = (type == attack_type_critical) ? m_crit_attack_range : hand_reach_tiles;
+	const bool in_range = reach >= hand_reach_tiles && reach <= max_reach;
+	m_attack_target_id = target_id; // engage for the hold-to-attack repeat (cleared on button-up)
+	m_attack_target_type = type;
+	if (in_range && !m_player.is_moving() && !busy)
+	{
+		m_has_move_goal = false; // a swing cancels any walk command
+		m_path.clear();
+		m_path_index = 0;
+		m_pending_attack_id = 0;
+		begin_attack(target_id, type);
+	}
+	else
+	{
+		m_pending_attack_id = target_id;
+		m_pending_attack_type = type;
+		if (reach > max_reach && allow_move)
+		{
+			m_mouse_held = false; // a chase-to-attack is a one-shot approach, not a held drag-repath
+			m_repath_timer_seconds = 0.0;
+			issue_move_to(target.tile_x(), target.tile_y());
+		}
+		// right click (no allow_move) out of reach: nothing moves; the pending self-cancels next update
+	}
 }
 
 void in_game_screen::reconcile_reject(int x, int y, std::uint8_t direction)
@@ -716,6 +1494,24 @@ void in_game_screen::draw_tile_tints(renderer& target)
 			                 *tint);
 		}
 	}
+
+	// creature spawn regions (server-streamed): tint each home anchor tile and outline its spawn rectangle
+	// so spawn placement + roam area can be checked against the terrain. Drawn last so they sit on top.
+	for (const spawn_region& spawn : m_creature_spawns)
+	{
+		target.fill_rect(rect{origin_x + spawn.anchor_x * tile_pixels, origin_y + spawn.anchor_y * tile_pixels,
+		                      tile_pixels, tile_pixels},
+		                 tint_spawn_anchor_color);
+
+		const int left = origin_x + spawn.rect_x * tile_pixels;
+		const int top = origin_y + spawn.rect_y * tile_pixels;
+		const int width = spawn.rect_w * tile_pixels;
+		const int height = spawn.rect_h * tile_pixels;
+		target.fill_rect(rect{left, top, width, 1}, spawn_outline_color);
+		target.fill_rect(rect{left, top + height - 1, width, 1}, spawn_outline_color);
+		target.fill_rect(rect{left, top, 1, height}, spawn_outline_color);
+		target.fill_rect(rect{left + width - 1, top, 1, height}, spawn_outline_color);
+	}
 }
 
 std::size_t in_game_screen::draw_map_overview(renderer& target)
@@ -817,6 +1613,18 @@ void in_game_screen::draw_perf_overlay(renderer& target)
 	body.draw_text_shadowed(target, std::format("draw {:.2f} ms", draw_ms), 8, 24, text_color, shadow_color);
 	body.draw_text_shadowed(target, std::format("tiles {}", m_last_tiles_drawn), 8, 40, text_color,
 	                        shadow_color);
+	// window output + the zoomed logical view + tile span, condensed onto one line below the counters
+	int out_w = 0;
+	int out_h = 0;
+	target.get_output_size(out_w, out_h);
+	const int view_w = m_camera.view_width();
+	const int view_h = m_camera.view_height();
+	const int tiles_w = (view_w + tile_pixels - 1) / tile_pixels;
+	const int tiles_h = (view_h + tile_pixels - 1) / tile_pixels;
+	body.draw_text_shadowed(target,
+	                        std::format("{}x{} @{:.2f}x  view {}x{} ({}x{}t)", out_w, out_h, m_camera_zoom,
+	                                    view_w, view_h, tiles_w, tiles_h),
+	                        8, 56, text_color, shadow_color);
 }
 #endif
 
@@ -846,6 +1654,16 @@ void in_game_screen::handle_event(const event& incoming)
 		hb::log::info("run toggle {}", m_run_toggle ? "on" : "off");
 		return;
 	}
+	// Tab toggles the combat stance (peace <-> combat). Peace stance's basic swing is the attack_peace pose
+	// and deals zero damage; combat stance lands real melee damage and walks/stands in the combat pose. The
+	// player class applies it IMMEDIATELY even mid-slide (swap_action preserves the tile slide + gait), so
+	// there is no delay on the toggle.
+	if (incoming.type == event_type::key_down && incoming.key == key_code::tab)
+	{
+		m_player.set_combat_stance(!m_player.is_combat_stance());
+		hb::log::info("stance {}", m_player.is_combat_stance() ? "combat" : "peace");
+		return;
+	}
 	// 'z' steps the camera zoom OUT by one quarter step (a persisted graphics setting), wrapping back to
 	// the close-up view past the maximum. Re-seats the camera viewport + render radii; the next
 	// begin_world_layer recreates the world target at the new size.
@@ -860,6 +1678,28 @@ void in_game_screen::handle_event(const event& incoming)
 		m_context.graphics.camera_zoom = next;
 		m_context.persist_graphics_settings();
 		hb::log::info("camera zoom {:.2f}x", next);
+		return;
+	}
+	// 'o' cycles the shadow style (off -> crisp -> crisp-soft -> soft), a persisted graphics setting. The
+	// shadow casters notice the change on their next draw and rebuild lazily, so the toggle is immediate;
+	// a brief on-screen label shows the new mode.
+	if (incoming.type == event_type::key_down && incoming.key == key_code::o)
+	{
+		const shadow_mode next = next_shadow_mode(m_context.graphics.shadow);
+		m_context.graphics.shadow = next;
+		m_context.persist_graphics_settings();
+		m_shadow_label_seconds = shadow_label_seconds;
+		hb::log::info("{}", shadow_mode_label(next));
+		return;
+	}
+	// 'u' toggles the floating damage-number font: the original-style sprite font <-> the default UI font.
+	// A persisted graphics setting; the change shows on the next damage number drawn.
+	if (incoming.type == event_type::key_down && incoming.key == key_code::u)
+	{
+		m_context.graphics.damage_numbers_sprite_font = !m_context.graphics.damage_numbers_sprite_font;
+		m_context.persist_graphics_settings();
+		hb::log::info("damage number font: {}",
+		              m_context.graphics.damage_numbers_sprite_font ? "sprite" : "default");
 		return;
 	}
 #ifdef DEF_CLAUDE_TESTING
@@ -935,23 +1775,56 @@ void in_game_screen::handle_event(const event& incoming)
 	if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left &&
 	    (m_minimap.is_empty() || !minimap_widget_rect().contains(incoming.x, incoming.y)))
 	{
+		// clicking your OWN character (sprite or foot tile) initiates a pickup, never a move - checked first
+		// so the click can never fall through to a walk command.
+		if (pointer_on_self(incoming.x, incoming.y))
+		{
+			begin_pickup();
+			return;
+		}
+		// clicking an ATTACKABLE creature targets it: a LEFT click may path to it (or dash with Shift),
+		// engaging it for the hold-to-attack repeat. Modifiers pick the type (Alt = critical, Shift = dash,
+		// else basic). A non-attackable creature (a neutral without Ctrl, or a keeper) is NOT a target - the
+		// click falls through to a walk toward it.
+		if (const game::entity* hit = creature_at_cursor(incoming.x, incoming.y); hit && attackable_target(*hit))
+		{
+			engage_target(*hit, true); // left click: movement (path + dash) allowed
+			return;                    // consume the click: do not also issue a generic move
+		}
+		m_pending_attack_id = 0;  // a plain ground click clears any queued attack
+		m_attack_target_id = 0;   // ...and disengages the hold-to-attack target
+		const game::tile_coord target = tile_at_screen(incoming.x, incoming.y);
 		m_mouse_held = true;
 		m_repath_timer_seconds = 0.0;
-		const game::tile_coord target = tile_at_screen(incoming.x, incoming.y);
 		issue_move_to(target.x, target.y);
 	}
 	if (incoming.type == event_type::mouse_button_up && incoming.button == mouse_button::left)
 	{
 		m_mouse_held = false;
+		// releasing the button ends a hold-to-attack sequence. A swing already queued (m_pending_attack_id)
+		// still fires once, so even a quick click lands exactly one swing.
+		m_attack_target_id = 0;
 	}
-	// right button: authentic behaviour. While MOVING it is a stop command (handled per tile in
-	// advance_along_path - never a mid-move turn). While STOPPED it turns to face the cursor; holding it
-	// keeps facing the cursor (throttled in update). So we only turn here when already standing still.
+	// right button: on a CREATURE it is a STATIONARY attack attempt (like a left click but it never paths
+	// or dashes - it only strikes if the target is already in reach), engaging it for the hold-to-attack
+	// repeat. On empty ground it keeps the authentic facing behaviour: while MOVING it is a stop command
+	// (advance_along_path), while STOPPED it turns to face the cursor (held = keep facing, throttled in
+	// update). The facing is suppressed while a target is engaged so the swing faces the target, not the cursor.
 	if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::right)
 	{
 		m_right_held = true;
 		m_facing_timer_seconds = 0.0;
-		if (!m_player.is_moving())
+		// a right click on your own character also initiates a pickup (consumed, never a facing/move)
+		if (pointer_on_self(incoming.x, incoming.y))
+		{
+			begin_pickup();
+			return;
+		}
+		if (const game::entity* hit = creature_at_cursor(incoming.x, incoming.y); hit && attackable_target(*hit))
+		{
+			engage_target(*hit, false); // right click: stationary - no path, no dash
+		}
+		else if (!m_player.is_moving())
 		{
 			face_cursor(incoming.x, incoming.y);
 		}
@@ -959,6 +1832,7 @@ void in_game_screen::handle_event(const event& incoming)
 	if (incoming.type == event_type::mouse_button_up && incoming.button == mouse_button::right)
 	{
 		m_right_held = false;
+		m_attack_target_id = 0; // ending a right-hold stationary attack disengages too
 	}
 }
 
@@ -967,11 +1841,270 @@ void in_game_screen::update(double step_seconds)
 	// the spawned player is a live entity: advance its animation clock so it idles like
 	// any other entity. (Movement/input and the camera arrive with the full game loop.)
 	m_player.advance(step_seconds);
+	// swing busy window = the swing animation + a short end-of-swing recovery hold. While it runs, the swing
+	// plays then holds its final frame; when it expires the player settles into the current stance's stand
+	// pose (unless movement has since taken over - advance_along_path owns the moving-action reset). A new
+	// swing cannot start until this clears (gated in engage_target / the queued + repeat fires below).
+	m_player_flinch_seconds = std::max(0.0, m_player_flinch_seconds - step_seconds); // stagger timer (move lock)
+	m_pickup_cooldown_seconds = std::max(0.0, m_pickup_cooldown_seconds - step_seconds); // pickup anti-spam
+
+	// ease the vital bars toward their true fill so HP/MP/SP/hunger slide rather than snap on a hit/heal
+	{
+		const int cur[4] = {m_vitals.hp, m_vitals.mp, m_vitals.sp, m_vitals.hunger};
+		const int max[4] = {m_vitals.max_hp, m_vitals.max_mp, m_vitals.max_sp, m_vitals.max_hunger};
+		for (int i = 0; i < 4; ++i)
+		{
+			const double target =
+				max[i] > 0 ? std::clamp(static_cast<double>(cur[i]) / max[i], 0.0, 1.0) : 0.0;
+			if (m_vital_fill[i] < 0.0)
+			{
+				m_vital_fill[i] = target; // first frame: snap (no slide-in from empty)
+			}
+			else
+			{
+				m_vital_fill[i] += (target - m_vital_fill[i]) * std::min(1.0, step_seconds * vital_fill_ease_rate);
+			}
+		}
+	}
+	if (m_swing_busy_seconds > 0.0)
+	{
+		m_swing_busy_seconds = std::max(0.0, m_swing_busy_seconds - step_seconds);
+		if (m_swing_busy_seconds <= 0.0 && !m_player.is_moving())
+		{
+			const auto act = static_cast<game::entity_action>(m_player.action());
+			// a finished swing, hit-flinch, OR pickup settles back into the stance's stand pose
+			if (act == game::entity_action::attack_peace || act == game::entity_action::attack_combat ||
+			    act == game::entity_action::hit || act == game::entity_action::pickup)
+			{
+				m_player.start_rest(); // settle into the current stance's stand pose (stance-aware)
+			}
+		}
+	}
+
+	// dash afterimage: while the player SLIDES in (before the down-strike frame), capture its moving pose
+	// into the trail (oldest first, capped). The instant it reaches the down-strike frame - and once the
+	// lunge ends - the trail COLLAPSES fast (drops its oldest sample on a quick timer) so the streak snaps
+	// into the player before the recovery frames play, reading definitively rather than dimming as one.
+	const auto collapse_oldest = [&]()
+	{
+		m_ghost_collapse_timer += step_seconds;
+		if (m_ghost_collapse_timer >= ghost_collapse_interval_seconds && !m_ghost_trail.empty())
+		{
+			m_ghost_collapse_timer = 0.0;
+			m_ghost_trail.erase(m_ghost_trail.begin());
+		}
+	};
+	if (m_player.is_lunging() && m_player.animation_step() < dash_strike_frame)
+	{
+		// still sliding in (pre-strike): capture the moving pose
+		m_ghost_capture_timer += step_seconds;
+		m_ghost_collapse_timer = 0.0; // hold the collapse until the strike
+		if (m_ghost_capture_timer >= ghost_capture_interval_seconds)
+		{
+			m_ghost_capture_timer = 0.0;
+			const world_point p = entity_render_center(m_player, 0.0, tile_pixels);
+			// only capture if the player actually moved since the last sample (so the trail spans the slide)
+			const bool moved = m_ghost_trail.empty() ||
+			                   std::abs(p.x - m_ghost_trail.back().world_x) > ghost_capture_min_move_pixels ||
+			                   std::abs(p.y - m_ghost_trail.back().world_y) > ghost_capture_min_move_pixels;
+			if (moved)
+			{
+				m_ghost_trail.push_back({p.x, p.y, m_player.action(), m_player.animation_frame()});
+				if (m_ghost_trail.size() > ghost_max_samples)
+				{
+					m_ghost_trail.erase(m_ghost_trail.begin());
+				}
+			}
+		}
+	}
+	else if (!m_ghost_trail.empty())
+	{
+		// reached the down-strike (or the lunge ended): collapse the trail fast into the player
+		m_ghost_capture_timer = ghost_capture_interval_seconds; // next lunge captures immediately on start
+		collapse_oldest();
+	}
 	// remote entities run the same clock so their slides and animations stay smooth between updates
 	for (auto& remote : m_remote_entities)
 	{
-		remote.second.advance(step_seconds);
+		remote.second.sim->advance(step_seconds);
+		// a slain creature's corpse fades out once the server retired it (entity_vanished started the fade)
+		if (remote.second.fade_elapsed >= 0.0)
+		{
+			remote.second.fade_elapsed += step_seconds;
+			continue; // a corpse neither chases the swing-recovery below nor needs anything else
+		}
+		// a creature that finished a one-shot swing/flinch returns to standing (else it freezes on the last
+		// frame until the next server update). Dying is excluded - a corpse holds its final frame until it
+		// vanishes (and creature::can_start blocks leaving dying before it finishes anyway).
+		if (remote.second.is_creature && !remote.second.sim->is_moving() &&
+		    remote.second.sim->action_finished())
+		{
+			const auto act = static_cast<game::creature_action>(remote.second.sim->action());
+			if (act == game::creature_action::attack || act == game::creature_action::hit)
+			{
+				remote.second.sim->start_action(static_cast<std::uint8_t>(game::creature_action::stand));
+			}
+		}
 	}
+	// retire corpses whose fade-out has completed (separate pass: cannot erase during the range-for above)
+	std::erase_if(m_remote_entities, [](const auto& entry)
+	{
+		return entry.second.fade_elapsed >= corpse_fade_seconds;
+	});
+
+	// fire a queued click-to-attack once the player is settled, in reach, and no longer mid-swing. This is
+	// what turns "click a far/at-a-bad-moment target" into a clean swing instead of a dropped or stuttered
+	// one, and what lets a chase-to-attack or a dash strike land on arrival.
+	if (m_pending_attack_id != 0)
+	{
+		const auto found = m_remote_entities.find(m_pending_attack_id);
+		if (found == m_remote_entities.end() || found->second.dead ||
+		    !attackable_target(*found->second.sim))
+		{
+			m_pending_attack_id = 0; // target gone, dying, or no longer attackable (Ctrl released mid-approach)
+		}
+		else
+		{
+			const int reach = game::chebyshev_distance(m_player.tile_x(), m_player.tile_y(),
+			                                           found->second.sim->tile_x(),
+			                                           found->second.sim->tile_y());
+			const int max_reach =
+				(m_pending_attack_type == attack_type_critical) ? m_crit_attack_range : hand_reach_tiles;
+			if (!m_player.is_moving() && m_swing_busy_seconds <= 0.0)
+			{
+				if (reach >= hand_reach_tiles && reach <= max_reach)
+				{
+					begin_attack(m_pending_attack_id, m_pending_attack_type);
+					m_pending_attack_id = 0;
+				}
+				else if (m_path_index >= m_path.size() && !m_has_move_goal)
+				{
+					m_pending_attack_id = 0; // arrived as close as we could but still not in reach: give up
+				}
+			}
+		}
+	}
+
+	// hold-to-attack: while the left button stays down on an engaged creature, launch the next swing as soon
+	// as the player is settled, in reach, and no longer mid-swing - so holding produces a steady sequence at
+	// the swing cadence. m_attack_target_id is cleared on release (so a quick click lands exactly one swing,
+	// via the pending fire above). Skipped while a swing is still queued so the two never double up.
+	if (m_attack_target_id != 0 && m_pending_attack_id == 0)
+	{
+		const auto found = m_remote_entities.find(m_attack_target_id);
+		if (found == m_remote_entities.end() || found->second.dead ||
+		    !attackable_target(*found->second.sim))
+		{
+			m_attack_target_id = 0; // target gone, dying, or no longer attackable (Ctrl released on a neutral)
+		}
+		else
+		{
+			const int reach = game::chebyshev_distance(m_player.tile_x(), m_player.tile_y(),
+			                                           found->second.sim->tile_x(),
+			                                           found->second.sim->tile_y());
+			const int max_reach =
+				(m_attack_target_type == attack_type_critical) ? m_crit_attack_range : hand_reach_tiles;
+			if (reach >= hand_reach_tiles && reach <= max_reach && !m_player.is_moving() &&
+			    m_swing_busy_seconds <= 0.0)
+			{
+				begin_attack(m_attack_target_id, m_attack_target_type);
+			}
+		}
+	}
+
+	// impact-synced damage numbers: count each scheduled number down and spawn it when the swing's strike
+	// lands, anchored to the target's CURRENT head (it may have shifted a tile during the wind-up)
+	for (auto it = m_pending_impacts.begin(); it != m_pending_impacts.end();)
+	{
+		it->remaining_seconds -= step_seconds;
+		if (it->remaining_seconds > 0.0)
+		{
+			++it;
+			continue;
+		}
+		game::entity* target = nullptr;
+		bool target_is_creature = false;
+		if (it->target_id == m_player.id())
+		{
+			target = &m_player;
+		}
+		else
+		{
+			const auto found = m_remote_entities.find(it->target_id);
+			if (found != m_remote_entities.end())
+			{
+				target = found->second.sim.get();
+				target_is_creature = found->second.is_creature;
+			}
+		}
+		if (target != nullptr)
+		{
+			const world_point foot = entity_render_center(*target, 0.0, tile_pixels);
+			const double head_y = foot.y + m_hitmask.silhouette_top(*target);
+			spawn_damage_number(it->amount, foot.x, head_y);
+			// flinch: the struck target plays its hit animation at the impact. can_start refuses it on a
+			// dying creature, so a killing blow keeps its death animation. For the local player it also
+			// stops any swing + locks movement until the flinch finishes (the server blocks moves too).
+			if (target_is_creature)
+			{
+				target->start_action(static_cast<std::uint8_t>(game::creature_action::hit));
+			}
+			else if (target->start_action(static_cast<std::uint8_t>(game::entity_action::hit)) &&
+			         target == &m_player)
+			{
+				m_player_flinch_seconds = m_player.action_duration(m_player.action());
+				m_swing_busy_seconds = m_player_flinch_seconds; // also blocks attacks during the flinch
+			}
+		}
+		it = m_pending_impacts.erase(it);
+	}
+	update_damage_numbers(step_seconds); // age + retire the floating combat numbers
+#ifdef DEF_CLAUDE_TESTING
+	if (m_damage_demo)
+	{
+		constexpr double damage_demo_interval = 0.7;
+		m_damage_demo_timer += step_seconds;
+		if (m_damage_demo_timer >= damage_demo_interval)
+		{
+			m_damage_demo_timer = 0.0;
+			for (const auto& entry : m_remote_entities)
+			{
+				if (!entry.second.is_creature)
+				{
+					continue;
+				}
+				const game::entity& creature = *entry.second.sim;
+				const world_point foot = entity_render_center(creature, 0.0, tile_pixels);
+				const double head_y = foot.y + m_hitmask.silhouette_top(creature);
+				const int amount =
+					1 + static_cast<int>((creature.id() * 13 + m_damage_numbers.size() * 7) % 280);
+				spawn_damage_number(amount, foot.x, head_y);
+			}
+		}
+	}
+#endif
+	// count down the brief "Shadows: <mode>" label shown after the 'o' toggle
+	if (m_shadow_label_seconds > 0.0)
+	{
+		m_shadow_label_seconds = std::max(0.0, m_shadow_label_seconds - step_seconds);
+	}
+#ifdef DEF_CLAUDE_TESTING
+	// slide the hotkey drawer open while the cursor is over it (the stub when closed, the full panel when
+	// open), and retract it otherwise. Geometry mirrors the render path under the minimap.
+	{
+		const rect mm = minimap_widget_rect();
+		const int line_h = m_context.font_regular.get_line_height();
+		const int drawn_height =
+			hotkey_drawer_stub_height + static_cast<int>(m_hotkey_reveal * (hotkey_count * line_h + 8));
+		const rect drawer{mm.x, mm.y + mm.height, mm.width, drawn_height};
+		const double target_reveal = drawer.contains(m_context.mouse_x, m_context.mouse_y) ? 1.0 : 0.0;
+		constexpr double drawer_slide_per_second = 6.0;
+		const double slide = drawer_slide_per_second * step_seconds;
+		m_hotkey_reveal = (m_hotkey_reveal < target_reveal)
+		                      ? std::min(target_reveal, m_hotkey_reveal + slide)
+		                      : std::max(target_reveal, m_hotkey_reveal - slide);
+	}
+#endif
 	if (m_phase == phase::failed)
 	{
 		return;
@@ -1051,9 +2184,10 @@ void in_game_screen::update(double step_seconds)
 			}
 		}
 
-		// right-hold turns to face the cursor, but ONLY while stopped - a held right button during a walk
-		// halts it (advance_along_path) and the turn happens after the player has come to rest.
-		if (m_right_held && !m_player.is_moving())
+		// right-hold turns to face the cursor, but ONLY while stopped and NOT engaging a target (a right-hold
+		// on a creature is a stationary attack, which faces the target itself). A held right button during a
+		// walk halts it (advance_along_path) and the turn happens after the player has come to rest.
+		if (m_right_held && !m_player.is_moving() && m_attack_target_id == 0)
 		{
 			m_facing_timer_seconds += step_seconds;
 			if (m_facing_timer_seconds >= facing_throttle_seconds)
@@ -1109,15 +2243,47 @@ void in_game_screen::update(double step_seconds)
 			{
 				if (const auto appeared = hb::shared::net::entity_appeared::deserialize(incoming))
 				{
-					game::entity& remote = m_remote_entities[appeared->object_id];
-					remote.set_id(appeared->object_id);
-					remote.look() = appeared->look;
-					remote.set_tile(static_cast<std::int16_t>(appeared->x),
-					                static_cast<std::int16_t>(appeared->y));
-					remote.set_direction(appeared->direction);
-					remote.start_action(game::entity_action::stand_peace);
-					hb::log::info("remote entity appeared: object {} at ({},{})", appeared->object_id,
-					              appeared->x, appeared->y);
+					const bool is_creature = appeared->kind == hb::shared::net::entity_kind::creature;
+					remote_entity& remote = m_remote_entities[appeared->object_id];
+					remote.is_creature = is_creature;
+					if (is_creature)
+					{
+						// build the right shared subclass for this art (amphis -> amphis, else creature)
+						remote.sim = game::make_entity(m_context.entity_registry, appeared->display_id);
+						// key its animation clock to the real per-action frame counts of its pak, so
+						// frame_index strides by the true sheet width (else the facing is wrong)
+						m_context.creatures.configure_entity(*remote.sim);
+						// NOTE: the attack ANIMATION keeps its authored speed - a slow creature must not
+						// stretch its swing to fill the gap. The DELAY BETWEEN strikes is the creature's
+						// ATime (attack_delay_ms), enforced server-side as the strike cadence, so a slow
+						// monster swings normally then waits. (attack_delay_ms is streamed but unused here.)
+						// a fresh creature already stands (action index 0); no appearance to apply
+					}
+					else
+					{
+						auto player = std::make_unique<game::player>();
+						player->look() = appeared->look;
+						player->start_action(game::entity_action::stand_peace);
+						remote.sim = std::move(player);
+					}
+					remote.display_name = appeared->name; // the player's name (creatures label via the registry)
+					remote.sim->set_id(appeared->object_id);
+					remote.sim->set_tile(static_cast<std::int16_t>(appeared->x),
+					                     static_cast<std::int16_t>(appeared->y));
+					remote.sim->set_direction(appeared->direction);
+					// identity for relationship() (nameplate color + cursor). faction + invulnerable live on
+					// every entity; engagement + criminal are player-only (set on the player subclass).
+					remote.sim->set_faction(static_cast<game::faction>(appeared->faction));
+					remote.sim->set_invulnerable(appeared->invulnerable != 0);
+					if (!is_creature)
+					{
+						auto* remote_player = static_cast<game::player*>(remote.sim.get());
+						remote_player->set_engagement(static_cast<game::engagement>(appeared->engagement));
+						remote_player->set_criminal_count(appeared->criminal_count);
+					}
+					hb::log::info("remote {} appeared: object {} (display {}) at ({},{})",
+					              is_creature ? "creature" : "player", appeared->object_id,
+					              appeared->display_id, appeared->x, appeared->y);
 				}
 			}
 			else if (id == hb::shared::net::message_id::entity_moved)
@@ -1127,10 +2293,10 @@ void in_game_screen::update(double step_seconds)
 					const auto found = m_remote_entities.find(moved->object_id);
 					if (found != m_remote_entities.end())
 					{
-						found->second.slide_to(static_cast<std::int16_t>(moved->x),
-						                        static_cast<std::int16_t>(moved->y),
-						                        static_cast<game::direction>(moved->direction),
-						                        moved->running != 0);
+						found->second.sim->slide_to(static_cast<std::int16_t>(moved->x),
+						                            static_cast<std::int16_t>(moved->y),
+						                            static_cast<game::direction>(moved->direction),
+						                            moved->running != 0);
 						hb::log::debug("remote entity moved: object {} -> ({},{})", moved->object_id,
 						               moved->x, moved->y);
 					}
@@ -1140,8 +2306,118 @@ void in_game_screen::update(double step_seconds)
 			{
 				if (const auto vanished = hb::shared::net::entity_vanished::deserialize(incoming))
 				{
-					m_remote_entities.erase(vanished->object_id);
-					hb::log::info("remote entity vanished: object {}", vanished->object_id);
+					const auto found = m_remote_entities.find(vanished->object_id);
+					if (found != m_remote_entities.end() && found->second.dead &&
+					    found->second.fade_elapsed < 0.0)
+					{
+						// a slain creature the server is retiring: fade the corpse out (update() removes it
+						// when the fade completes) rather than popping it instantly
+						found->second.fade_elapsed = 0.0;
+						hb::log::info("remote creature {} retired (corpse fading)", vanished->object_id);
+					}
+					else
+					{
+						// a live entity that simply left our interest area: drop it at once (no death fade)
+						m_remote_entities.erase(vanished->object_id);
+						hb::log::info("remote entity vanished: object {}", vanished->object_id);
+					}
+				}
+			}
+			else if (id == hb::shared::net::message_id::entity_stopped)
+			{
+				if (const auto stopped = hb::shared::net::entity_stopped::deserialize(incoming))
+				{
+					const auto found = m_remote_entities.find(stopped->object_id);
+					if (found != m_remote_entities.end())
+					{
+						found->second.sim->start_rest(); // movement ended: leave the walk animation
+						hb::log::debug("remote entity stopped: object {}", stopped->object_id);
+					}
+				}
+			}
+			else if (id == hb::shared::net::message_id::attack_event)
+			{
+				if (const auto event = hb::shared::net::attack_event::deserialize(incoming))
+				{
+					// locate the attacker + target among the local player and the streamed remotes
+					const auto find_remote = [&](std::uint32_t obj_id) -> remote_entity*
+					{
+						const auto found = m_remote_entities.find(obj_id);
+						return found != m_remote_entities.end() ? &found->second : nullptr;
+					};
+					remote_entity* attacker_remote =
+						event->attacker_id != m_player.id() ? find_remote(event->attacker_id) : nullptr;
+					game::entity* attacker =
+						event->attacker_id == m_player.id()
+							? &m_player
+							: (attacker_remote != nullptr ? attacker_remote->sim.get() : nullptr);
+					remote_entity* target_remote =
+						event->target_id != m_player.id() ? find_remote(event->target_id) : nullptr;
+					game::entity* target =
+						event->target_id == m_player.id()
+							? &m_player
+							: (target_remote != nullptr ? target_remote->sim.get() : nullptr);
+
+					// play the attacker's swing - but NOT for the local player, whose swing was already
+					// predicted on the click (re-triggering it would stutter the in-flight animation). Face the
+					// attacker at its target so the swing points the right way, then play the kind-appropriate
+					// swing: a creature plays its attack action; a remote PLAYER plays the combat swing (or the
+					// restrained peace pose when the blow did no damage). A CRITICAL renders as a plain swing -
+					// it is a basic swing with extra reach (the future visual difference is added particles). A
+					// remote DASH is inferred from this event's attack_type (its lunge slide + ghost trail) and
+					// is the PvP slice's job, when a second client can verify it; for now it shows as the
+					// streamed step plus this swing.
+					if (attacker != nullptr && event->attacker_id != m_player.id())
+					{
+						if (target != nullptr)
+						{
+							const game::direction face = game::direction_from_delta(
+								target->tile_x() - attacker->tile_x(), target->tile_y() - attacker->tile_y());
+							attacker->set_direction(static_cast<std::uint8_t>(face));
+						}
+						if (attacker_remote != nullptr && attacker_remote->is_creature)
+						{
+							attacker->start_action(static_cast<std::uint8_t>(game::creature_action::attack));
+						}
+						else
+						{
+							attacker->start_action(static_cast<std::uint8_t>(
+								event->hit != 0 ? game::entity_action::attack_combat
+								                : game::entity_action::attack_peace));
+						}
+					}
+
+					// floating damage number on a landed hit - but scheduled to appear when the swing's
+					// strike lands (a fraction of the attacker's attack-animation duration), not at the
+					// swing's first frame, so the number reads as the blow connecting. update() spawns it.
+					if (event->hit != 0 && event->damage > 0 && target != nullptr)
+					{
+						const double swing_duration =
+							attacker != nullptr ? attacker->action_duration(attacker->action()) : 0.0;
+						m_pending_impacts.push_back(
+							{event->target_id, event->damage, attack_impact_fraction * swing_duration});
+					}
+
+					// killed: a creature target plays its dying animation and is flagged dead, so its corpse
+					// fades (rather than pops) when the server retires it later via entity_vanished
+					if (event->killed != 0 && target_remote != nullptr && target_remote->is_creature)
+					{
+						target_remote->dead = true;
+						target->start_action(static_cast<std::uint8_t>(game::creature_action::dying));
+					}
+				}
+			}
+			else if (id == hb::shared::net::message_id::entity_hp)
+			{
+				// the player's own current/max HP changed (took damage, respawned). Creature HP bars over
+				// heads can reuse this later; for now only the local player's bar is driven.
+				if (const auto hp = hb::shared::net::entity_hp::deserialize(incoming))
+				{
+					if (hp->object_id == m_player.id())
+					{
+						m_vitals.hp = hp->hp;
+						m_vitals.max_hp = hp->max_hp;
+					}
 				}
 			}
 			else if (id == hb::shared::net::message_id::object_appeared)
@@ -1158,6 +2434,24 @@ void in_game_screen::update(double step_seconds)
 				if (const auto vanished = hb::shared::net::object_vanished::deserialize(incoming))
 				{
 					m_map_objects.erase(vanished->object_id);
+				}
+			}
+			else if (id == hb::shared::net::message_id::ground_item_appeared)
+			{
+				// SCAFFOLDING: track an item lying on the ground. Not drawn yet (no item art), but ready for
+				// pickup once the item system streams real items.
+				if (const auto appeared = hb::shared::net::ground_item_appeared::deserialize(incoming))
+				{
+					m_ground_items[appeared->ground_instance_id] = ground_item{
+						appeared->item_display_id, appeared->x, appeared->y, appeared->owner_id,
+						appeared->quantity};
+				}
+			}
+			else if (id == hb::shared::net::message_id::ground_item_vanished)
+			{
+				if (const auto vanished = hb::shared::net::ground_item_vanished::deserialize(incoming))
+				{
+					m_ground_items.erase(vanished->ground_instance_id);
 				}
 			}
 			else if (id == hb::shared::net::message_id::world_warp)
@@ -1184,6 +2478,17 @@ void in_game_screen::update(double step_seconds)
 					m_teleport_tiles.erase(pack_tile(vanished->x, vanished->y));
 				}
 			}
+#ifdef DEF_CLAUDE_TESTING
+			else if (id == hb::shared::net::message_id::creature_spawn_region)
+			{
+				// DEBUG: a creature spawn region for the tint overlay (home anchor + spawn rectangle)
+				if (const auto region = hb::shared::net::creature_spawn_region::deserialize(incoming))
+				{
+					m_creature_spawns.push_back({region->anchor_x, region->anchor_y, region->rect_x,
+					                             region->rect_y, region->rect_w, region->rect_h});
+				}
+			}
+#endif
 		}
 	}
 	if (!alive && m_phase == phase::connecting)
@@ -1252,10 +2557,10 @@ void in_game_screen::render(renderer& target)
 				draw_tile_tints(target); // teleport/object/non-walkable tints, on the ground beneath objects
 			}
 #endif
-			// object SHADOWS would draw here, between the ground and the objects (a future layer -
-			// shadow sprites are intentionally not rendered yet). Then objects, the player, and other
-			// entities all draw in ONE depth-sorted pass (by tile y, then x) so nearer-the-camera
-			// (greater y, then greater x) draws on top - the original's row-major object order.
+			// Objects, the player, and other entities all draw in ONE depth-sorted pass (by tile y, then
+			// x) so nearer-the-camera (greater y, then greater x) draws on top - the original's row-major
+			// object order. Each caster's projected shadow is drawn just before its own sprite (so it lands
+			// on the ground beneath it), reproducing the original's interleaved shadow-then-sprite order.
 			draw_world_sorted(target, extra_seconds);
 #ifdef DEF_CLAUDE_TESTING
 			if (m_map_ready && m_show_grid)
@@ -1266,6 +2571,10 @@ void in_game_screen::render(renderer& target)
 
 			target.end_world_layer(static_cast<float>(m_camera.subpixel_x()),
 			                       static_cast<float>(m_camera.subpixel_y()));
+
+			// combat-feedback overlay (creature names + floating damage numbers) on top of the composited
+			// world, drawn crisp in the UI layer (positioned from the world view via the camera)
+			draw_entity_overlays(target, extra_seconds);
 		}
 
 #ifdef DEF_CLAUDE_TESTING
@@ -1309,39 +2618,111 @@ void in_game_screen::render(renderer& target)
 		const std::string location = std::vformat(std::string(lang::get("world.location")),
 		                                          std::make_format_args(m_map_name, tile_x, tile_y));
 		body.draw_text_centered(target, location, 0, view_width, location_y, label_color);
-#ifdef DEF_CLAUDE_TESTING
-		// debug hotkey list, stacked just above the exit hint so the available toggles are visible
-		// (hardcoded ASCII like the perf overlay - a dev aid, gated out of release builds)
-		constexpr std::string_view hotkey_lines[] = {"ctrl+r  run", "z  camera zoom", "g  tile grid",
-		                                              "p  path", "v  map overview", "c  free cam",
-		                                              "h  tile tints", "+/-  minimap zoom"};
-		constexpr int hotkey_count = 8;
-		const int hotkey_step = body.get_line_height();
-		for (int i = 0; i < hotkey_count; ++i)
+		// brief shadow-mode label after the 'o' toggle (a shipping feature - the visual feedback for the
+		// mode switch); it holds, then fades over the last shadow_label_fade_seconds
+		if (m_shadow_label_seconds > 0.0)
 		{
-			body.draw_text_shadowed(target, hotkey_lines[i], 12, hint_y - (hotkey_count - i) * hotkey_step,
-			                        label_color, label_shadow);
+			const std::string_view shadow_text = shadow_mode_label(m_context.graphics.shadow);
+			const double fade = std::clamp(m_shadow_label_seconds / shadow_label_fade_seconds, 0.0, 1.0);
+			const auto alpha = static_cast<std::uint8_t>(std::lround(fade * 255.0));
+			const color text{title_color.r, title_color.g, title_color.b, alpha};
+			const color shade{label_shadow.r, label_shadow.g, label_shadow.b, alpha};
+			const int label_x = (view_width - body.measure_text(shadow_text)) / 2;
+			body.draw_text_shadowed(target, shadow_text, label_x, location_y + body.get_line_height(), text,
+			                        shade);
 		}
-		// dynamic readout above the hotkey list: window resolution + the world view / tile span / zoom,
-		// which all change as the 'z' camera zoom steps
-		int out_w = 0;
-		int out_h = 0;
-		target.get_output_size(out_w, out_h);
-		const int zoom_view_w = m_camera.view_width();
-		const int zoom_view_h = m_camera.view_height();
-		const int zoom_tiles_w = (zoom_view_w + tile_pixels - 1) / tile_pixels;
-		const int zoom_tiles_h = (zoom_view_h + tile_pixels - 1) / tile_pixels;
-		body.draw_text_shadowed(target, std::format("res {}x{}  zoom {:.2f}x", out_w, out_h, m_camera_zoom),
-		                        12, hint_y - (hotkey_count + 2) * hotkey_step, label_color, label_shadow);
-		body.draw_text_shadowed(target,
-		                        std::format("view {}x{}  ({}x{} tiles)", zoom_view_w, zoom_view_h,
-		                                    zoom_tiles_w, zoom_tiles_h),
-		                        12, hint_y - (hotkey_count + 1) * hotkey_step, label_color, label_shadow);
-#endif
-		body.draw_text_shadowed(target, lang::get("world.exit_hint"), 12, hint_y, label_color,
-		                        label_shadow);
+		// Esc-to-leave hint: centered at the very top, one line above the title. (The dev resolution/view
+		// readout moved up under the FPS overlay; the bottom-left is now clear for the vital bars.)
+		const std::string exit_hint(lang::get("world.exit_hint"));
+		body.draw_text_shadowed(target, exit_hint, (view_width - body.measure_text(exit_hint)) / 2,
+		                        title_y - body.get_line_height(), label_color, label_shadow);
 
 		m_minimap.draw(target, minimap_widget_rect(), m_player.tile_x(), m_player.tile_y());
+#ifdef DEF_CLAUDE_TESTING
+		// hover-reveal hotkey drawer under the minimap: an always-visible stub that slides the dev-hotkey
+		// legend down on mouse-over (m_hotkey_reveal is animated in update()). The stub shows even when the
+		// map has no minimap, so the corner always signals the drawer is there.
+		{
+			const rect mm = minimap_widget_rect();
+			const int line_h = body.get_line_height();
+			const rect stub{mm.x, mm.y + mm.height, mm.width, hotkey_drawer_stub_height};
+			target.fill_rect(stub, color{30, 34, 44, 220});
+			// "Hotkeys" label reduced 2px from the body font (draw_text_scaled), with a 1px shadow pass
+			const float label_scale = static_cast<float>(line_h - 2) / static_cast<float>(line_h);
+			const float label_x = static_cast<float>(stub.x + 6);
+			const float label_y = static_cast<float>(stub.y + 2);
+			body.draw_text_scaled(target, "Hotkeys", label_x + 1.0f, label_y + 1.0f, label_scale, label_shadow);
+			body.draw_text_scaled(target, "Hotkeys", label_x, label_y, label_scale, label_color);
+			const int panel_height = static_cast<int>(m_hotkey_reveal * (hotkey_count * line_h + 8));
+			if (panel_height > 0)
+			{
+				const rect panel{mm.x, stub.y + hotkey_drawer_stub_height, mm.width, panel_height};
+				target.fill_rect(panel, color{16, 18, 24, 205});
+				for (int i = 0; i < hotkey_count; ++i)
+				{
+					const int line_y = panel.y + 4 + i * line_h;
+					if (line_y + line_h > panel.y + panel.height) break; // only the revealed lines
+					body.draw_text_shadowed(target, hotkey_lines[i], panel.x + 6, line_y, label_color,
+					                        label_shadow);
+				}
+			}
+		}
+#endif
+
+		// vital bars (bottom-left): HP / MP / SP / hunger stacked in the iconic colors (red / blue / green /
+		// orange). No type labels (HP/MP/...) for now; each bar shows only its current/max number, drawn
+		// additively + right-aligned + vertically centered. The fill EASES toward its true value (see
+		// m_vital_fill) so a hit/heal slides rather than snaps.
+		if (m_vitals.max_hp > 0)
+		{
+			struct vital_bar
+			{
+				int current;
+				int maximum;
+				color fill;
+			};
+			const vital_bar bars[] = {
+				{m_vitals.hp, m_vitals.max_hp, color{200, 44, 44, 255}},
+				{m_vitals.mp, m_vitals.max_mp, color{60, 100, 230, 255}},
+				{m_vitals.sp, m_vitals.max_sp, color{56, 192, 80, 255}},
+				{m_vitals.hunger, m_vitals.max_hunger, color{235, 146, 30, 255}},
+			};
+			constexpr int bar_width = 132;
+			constexpr int bar_height = 14;
+			constexpr int bar_gap = 2;
+			constexpr int bar_left = 10;
+			constexpr int bar_count = 4;
+			const color bar_shadow{0, 0, 0, 150};
+			const color bar_bg{18, 18, 24, 210};
+			// scale the body font down to an exact 12px for the bar numbers
+			const float number_scale =
+				body.get_pixel_height() > 0.0f ? vital_number_height_pixels / body.get_pixel_height() : 0.85f;
+			int bar_y = view_height - 10 - (bar_count * (bar_height + bar_gap) - bar_gap);
+			for (int i = 0; i < bar_count; ++i)
+			{
+				const vital_bar& vb = bars[i];
+				const double frac = std::clamp(m_vital_fill[i], 0.0, 1.0);
+				target.fill_rect(rect{bar_left + 2, bar_y + 2, bar_width, bar_height}, bar_shadow);
+				target.fill_rect(rect{bar_left, bar_y, bar_width, bar_height}, bar_bg);
+				const int fill_width = static_cast<int>(frac * bar_width);
+				if (fill_width > 0)
+				{
+					target.fill_rect(rect{bar_left, bar_y, fill_width, bar_height}, vb.fill);
+				}
+				// the value (current/max): 12px, additive over the bar, right-aligned with a right margin and
+				// vertically centered in the bar; a dark normal-blend shadow underneath keeps it legible.
+				const std::string num = std::format("{}/{}", vb.current, vb.maximum);
+				const float text_w = static_cast<float>(body.measure_text(num)) * number_scale;
+				const float text_x =
+					static_cast<float>(bar_left + bar_width - vital_number_right_margin) - text_w;
+				const float text_y =
+					static_cast<float>(bar_y) + (bar_height - vital_number_height_pixels) / 2.0f;
+				body.draw_text_scaled(target, num, text_x + 1.0f, text_y + 1.0f, number_scale,
+				                      vital_number_shadow);
+				body.draw_text_scaled_additive(target, num, text_x, text_y, number_scale, vital_number_color);
+				bar_y += bar_height + bar_gap;
+			}
+		}
 
 		// teleport fade: a black overlay over EVERYTHING (world, UI, minimap), drawn last. Alpha ramps
 		// 0->1 fading out and 1->0 fading in, so the map switch at full black is hidden.

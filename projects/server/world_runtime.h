@@ -1,5 +1,7 @@
 #pragma once
 
+#include "combat_config.h"
+#include "creature_service.h"
 #include "map_service.h"
 #include "npc.h"
 #include "pending_entries.h"
@@ -9,10 +11,13 @@
 #include "shared/net/connection.h"
 #include "shared/net/protocol.h"
 #include "shared/net/tcp_socket.h"
+#include "shared/util/claude_testing.h"
+#include "shared/util/rng.h"
 
 #include <cstdint>
-#include <random>
+#include <optional>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -27,7 +32,8 @@ namespace hb::server
 class world_runtime
 {
 public:
-	world_runtime(hb::shared::db::database& player, map_service& maps, std::uint16_t interserver_port,
+	world_runtime(hb::shared::db::database& player, hb::shared::db::database& gamedata, map_service& maps,
+	              creature_service& creatures, const combat_config& combat, std::uint16_t interserver_port,
 	              std::uint16_t game_port, std::size_t max_players);
 
 	// Runs until run_seconds elapses (0 = run forever). Returns 0 on a clean exit, 1 if a
@@ -50,7 +56,20 @@ private:
 		std::string name;
 		std::string map_name; // the map the character is on (for move validation against its tiles)
 		hb::shared::game::player entity;
-		double last_move_seconds = 0.0; // monotonic time of the last accepted step (anti-speedhack floor)
+		double last_move_seconds = 0.0;   // monotonic time of the last accepted step (anti-speedhack floor)
+		double settled_at_seconds = 0.0;  // time the player's current step finishes sliding onto its tile;
+		                                  // creatures only strike a target that is fully settled (not gliding)
+		double flinch_until = 0.0;        // staggered by a hit until this time: moves are rejected while it plays
+		// vital pools (computed from the character's stats at enter; current changes with combat/regen).
+		// Authoritative HP lives here - the client mirrors it for the bar via entity_hp.
+		int current_hp = 1, max_hp = 1;
+		int current_mp = 0, max_mp = 0;
+		int current_sp = 0, max_sp = 0;
+		int hunger = 0, max_hunger = 0;
+		stat_block stats;                 // the character's six primary stats + level (regen dice + cap checks)
+		double last_regen_seconds = 0.0;  // monotonic time of the last HP-regen tick (0 = not yet seeded)
+		int spawn_x = 0, spawn_y = 0;     // the character's enter tile (its respawn point for now)
+		double last_attack_seconds = 0.0; // monotonic time of the last melee swing (attack-cooldown floor)
 		// object ids this connection has been told about (its current interest set). The interest
 		// CENTER is the player's own authoritative position - locked there for normal players so a
 		// client cannot ask to stream a distant region (anti-maphack). A future role gate opens it for
@@ -102,11 +121,15 @@ private:
 	// range, vanished on leaving. Returns whether the subject was ALREADY visible (and still is), so the
 	// caller can additionally send a moved message for the subject that actually stepped.
 	bool stream_to(client_session& observer, std::uint32_t subject_id, const std::string& subject_map,
-	               const hb::shared::game::entity& subject, const std::string& subject_name);
+	               const hb::shared::game::entity& subject, const std::string& subject_name,
+	               hb::shared::net::entity_kind kind, int attack_delay_ms = 0);
 	// After mover stepped: reconcile every other player AND every npc against the mover and vice-versa.
 	void broadcast_move(client_session& mover);
 	// After an npc stepped: reconcile every player's view of it.
 	void broadcast_npc_move(npc& subject);
+	// After an npc went idle (path exhausted, last slide finished): tell every observer that knows it to
+	// return it to its rest pose, so it leaves the looping walk animation it was streamed into.
+	void broadcast_npc_stopped(npc& subject);
 	// On entry: stream in everything in range to the newcomer, and the newcomer to everyone in range.
 	void announce_enter(client_session& newcomer);
 	// On exit: send vanished to everyone who currently knows the leaver.
@@ -118,6 +141,11 @@ private:
 	// Same reconcile for TELEPORT tiles (the client renders them, e.g. a debug tint). Driven purely by
 	// the observer's own movement; teleport tiles never move.
 	void stream_teleports(client_session& observer);
+#ifdef DEF_CLAUDE_TESTING
+	// DEBUG: stream the creature spawn regions on the observer's map (home anchor + spawn rectangle) so a
+	// debug client can draw the spawn-tint overlay. Sent once per map on enter/warp; debug builds only.
+	void stream_creature_spawns(client_session& observer);
+#endif
 
 	// --- teleportation ---
 	// Whether a player may take this teleport. NO requirements yet (always true) - the single future hook
@@ -139,33 +167,109 @@ private:
 	// Saves every entered session's position (the periodic world save / shutdown flush).
 	void save_all_players();
 
-	// --- npc simulation ---
+	// --- creature population (npc simulation) ---
+	// Builds the live creature population: resume the persisted instances (gamedata.spawned_creatures),
+	// then top each active world.db spawn up to its limit, rolling fresh instances. Phase 1 creatures
+	// stand where they spawn (movement is a later slice). Called once at boot.
 	void spawn_npcs();
+	// The creature id for the NEXT instance of a spawn: the spawn's creature_id for a simple spawner, or a
+	// weight-proportional roll from its members (creature_spawn_members) for a multi spawner.
+	[[nodiscard]] int pick_spawn_creature(const creature_spawn_def& spawn);
+	// Sets the TEMPLATE-derived fields on a fresh npc (the part identical to a fresh roll AND a persisted
+	// resume), INCLUDING mirroring the team + keeper flag onto the shared entity. The caller fills the
+	// path-specific state afterwards (rolled vs persisted stats, the home tile, the entity id/tile/facing).
+	// One place so the two spawn paths can never drift - a missed entity-faction mirror in resume was a bug.
+	void init_npc_from_template(npc& instance, const creature_template& tmpl, const creature_spawn_def& spawn);
+	// Rolls one creature instance from a spawn + template at (x, y): rolled-once stats via the shared rng,
+	// a fresh guid, standing and facing south. Does NOT persist or enlist it.
+	[[nodiscard]] npc roll_creature(const creature_spawn_def& spawn, const creature_template& tmpl, int x,
+	                                int y);
+	// A passable, unoccupied tile inside a spawn's rectangle (a few random attempts, then the anchor as a
+	// fallback). nullopt only if even the anchor is unusable.
+	[[nodiscard]] std::optional<hb::shared::game::tile_coord> pick_spawn_tile(
+		const creature_spawn_def& spawn, const hb::shared::game::map_data& map);
+	// Inserts a freshly rolled instance into gamedata.spawned_creatures (persistence on spawn).
+	void persist_new_creature(const npc& instance);
+	// Rolls + persists + enlists one fresh instance for a spawn at a picked tile (the shared body of the
+	// boot top-up and respawn). Returns a pointer to the new live npc, or nullptr if none could be placed.
+	[[nodiscard]] npc* spawn_one(const creature_spawn_def& spawn, const hb::shared::game::map_data& map);
+	// Periodically refills each spawn toward its limit after kills: once a spawn is under its cap, a per-
+	// spawn timer counts down its (jittered) respawn delay, then one fresh instance is rolled and streamed
+	// to nearby observers. Keeps the world populated (the dummy comes back; monsters repopulate).
+	void respawn_creatures(double now);
+	// Writes every live creature's current position + hp back to gamedata (periodic save / shutdown).
+	void save_all_creatures();
+	// Base HP regeneration: each entered player heals dice(1, VIT) every regen_hp_interval_ms (the slow,
+	// potion-leaning original cadence). A dead player (mid-respawn) is skipped; a healed player gets an
+	// entity_hp push so their bar climbs. MP/SP regen waits until something consumes them.
+	void regen_players(double now);
 	void tick_npcs(double now);
 	// Re-evaluate one npc's behaviour state and (re)plan its path. now is the loop time in seconds.
 	void decide_npc(npc& subject, const hb::shared::game::map_data& map, double now);
+	// Pick a random reachable tile within wander_radius of the spawn anchor and path the wanderer there.
+	// Driven from tick_npcs at the creature's own delay (not the decision cadence), so roaming is paced
+	// by the creature, with a stay-put chance rolled before each new path.
+	void plan_wander_path(npc& subject, const hb::shared::game::map_data& map);
 	// Nearest entered player on subject's map within `radius` tiles, or nullptr.
 	[[nodiscard]] client_session* nearest_player(const npc& subject, int radius);
+	// Nearest live OTHER creature on subject's map within `radius` tiles that subject is HOSTILE to
+	// (relationship enemy), or nullptr. Drives creature-vs-creature aggro (a guard hunting monsters).
+	[[nodiscard]] npc* nearest_hostile_npc(const npc& subject, int radius);
 	// The entered session with this object id, or nullptr.
 	[[nodiscard]] client_session* find_session(std::uint32_t object_id);
+	// The live creature with this object id (== its guid), or nullptr.
+	[[nodiscard]] npc* find_npc(std::uint32_t object_id);
+
+	// --- combat (melee core) ---
+	// Resolve a player's melee attack: validate the target (a live, vulnerable creature within reach) and
+	// the attacker's cooldown, roll hand damage minus the creature's defense (min 1), apply it, broadcast
+	// the swing to nearby clients, and kill the creature when it drops to 0. now is the loop time in seconds.
+	void handle_attack(client_session& session, const hb::shared::net::attack_request& request, double now);
+	// A creature strikes its acquired target (the adjacent player): roll its damage, apply to the player's
+	// hp, broadcast the swing, push the new hp to the player's bar, and respawn the player on death.
+	void creature_attack(npc& subject, client_session& target, double now);
+	// A creature strikes another creature (a guard hitting a monster): roll damage minus the victim's
+	// defense, apply it, broadcast the swing, let the victim retaliate, and kill it at 0 hp.
+	void creature_attack_creature(npc& subject, npc& victim, double now);
+	// Broadcast an attack_event to every entered client that can see the attacker or the target tile.
+	void broadcast_attack(const hb::shared::net::attack_event& event, const std::string& map, int ax, int ay,
+	                      int tx, int ty);
+	// Mark a creature dead at `now`: clear its AI/path and stamp dead_since so the dying linger can elapse
+	// before reap_dead_creatures retires it. The dying animation itself is driven on clients by the killed
+	// flag of the attack_event that dropped it.
+	void kill_creature(npc& subject, double now);
+	// Reset a dead player to full hp at its spawn tile, snap it there for every observer, and refresh its
+	// bar. Same-map reposition (no map reload), since the respawn point is the character's enter tile.
+	void respawn_player(client_session& session, double now);
+	// Retire creatures whose dying linger has elapsed: tell every observer that knows them they vanished and
+	// erase them from the live population. (Respawn on the spawn timer is a later slice.)
+	void reap_dead_creatures(double now);
 
 	[[nodiscard]] std::size_t population() const;
 
 	hb::shared::db::database& m_player;
+	hb::shared::db::database& m_gamedata; // live runtime state: the persisted creature population
 	map_service& m_maps;
+	creature_service& m_creatures; // static creature templates + spawn definitions
+	combat_config m_combat;        // tunable HP/MP/SP pool formulas, hand damage, regen, caps
 	pending_entries m_pending;
 	std::uint16_t m_interserver_port;
 	std::uint16_t m_game_port;
 	std::size_t m_max_players;
-	std::uint32_t m_next_object_id = 1; // 0 = no object
+	std::uint32_t m_next_object_id = 1; // 0 = no object (players count up from 1)
+	std::uint32_t m_next_creature_guid = creature_guid_base; // durable creature ids (own range)
 	double m_last_world_save_seconds = 0.0; // monotonic time of the last periodic world save
+	double m_last_respawn_seconds = 0.0;    // monotonic time of the last respawn refill pass
+	// per-spawn respawn countdown: spawn_id -> earliest time its next instance may roll (set when the spawn
+	// is first noticed under its limit; absent = at limit / not counting down).
+	std::unordered_map<int, double> m_spawn_respawn_time;
+	hb::shared::util::rng m_roll; // the one creature rng: stat rolls, spawn tiles, wander goals + stays
 
 	hb::shared::net::tcp_listener m_interserver_listener;
 	std::vector<hb::shared::net::connection> m_peers;
 	hb::shared::net::tcp_listener m_game_listener;
 	std::vector<client_session> m_clients;
 	std::vector<npc> m_npcs;
-	std::mt19937 m_rng{0x6862}; // fixed seed: NPC wander is reproducible across runs (test-friendly)
 };
 
 } // namespace hb::server

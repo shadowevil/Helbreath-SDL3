@@ -41,6 +41,17 @@ public:
 	// Draws with (x, y) as the TOP-LEFT of the text line.
 	void draw_text(renderer& target, std::string_view text, int x, int y, const color& text_color);
 
+	// Draws text scaled by `scale` from its top-left (x, y): glyph sizes, offsets and advances all
+	// multiply by scale, and (x, y) are floats so an animated scale stays smooth sub-pixel. For popping
+	// text such as a damage number. At scale 1.0 this matches draw_text (modulo the float position).
+	void draw_text_scaled(renderer& target, std::string_view text, float x, float y, float scale,
+	                      const color& text_color);
+
+	// Like draw_text_scaled but ADDITIVELY blended - the glyphs glow over whatever is beneath them (the
+	// vital-bar numbers over the coloured bar). At low intensity this reads as a soft highlight.
+	void draw_text_scaled_additive(renderer& target, std::string_view text, float x, float y, float scale,
+	                               const color& text_color);
+
 	// The original's three-pass drop shadow (PutString cBGtype 1): shadow_color at
 	// (0,+1), (+1,+1), (+1,0), then the text on top.
 	void draw_text_shadowed(renderer& target, std::string_view text, int x, int y,
@@ -71,6 +82,13 @@ public:
 		return m_line_height;
 	}
 
+	// The logical glyph height this font was baked at (the constructor's pixel_height). 0 for sprite fonts.
+	// Used to scale text to an exact pixel size (e.g. 12px bar numbers from the 14px body font).
+	[[nodiscard]] float get_pixel_height() const
+	{
+		return m_pixel_height;
+	}
+
 private:
 	static constexpr int first_glyph = 32; // space
 	static constexpr int glyph_count = 95; // ASCII 32..126
@@ -97,6 +115,12 @@ private:
 	{
 		return const_cast<glyph*>(std::as_const(*this).find_glyph(character));
 	}
+
+	// The single glyph-walk that all the public draw_text* entry points share: positions each glyph in
+	// DEVICE pixels (so a line shares one exact baseline and snaps crisp - see draw_text) at the given text
+	// scale, drawing additively when `additive` is set. (x, y) is the text top-left in logical units.
+	void draw_glyph_run(renderer& target, std::string_view text, float x, float y, float scale,
+	                    const color& text_color, bool additive);
 
 	// Bakes (or re-bakes) the TrueType atlas + metrics at pixel_height * device_scale. Glyph source
 	// rects are atlas pixels; offsets/advances/ascent/line height are stored in LOGICAL units

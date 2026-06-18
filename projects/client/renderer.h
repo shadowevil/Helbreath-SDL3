@@ -103,12 +103,23 @@ public:
 	virtual void draw_tinted(const texture& source_texture, const rect& source, int dest_x, int dest_y,
 	                         const color& tint) = 0;
 
+	// Same as draw_tinted but ADDITIVELY blended (source added to the framebuffer) - for glow / motion
+	// effects like the dash afterimage trail, where overlapping copies brighten. tint.a scales intensity.
+	virtual void draw_tinted_additive(const texture& source_texture, const rect& source, int dest_x,
+	                                  int dest_y, const color& tint) = 0;
+
 	// Blits a source rectangle into a float destination rectangle (its own size), tinted. The
 	// font uses this to draw a native-resolution glyph atlas into a logical-sized rect so text
 	// stays 1:1 crisp under the logical-presentation magnify instead of being bitmap-upscaled.
 	virtual void draw_tinted_scaled(const texture& source_texture, const rect& source, float dest_x,
 	                                float dest_y, float dest_width, float dest_height,
 	                                const color& tint) = 0;
+
+	// Same as draw_tinted_scaled but ADDITIVELY blended - for glowing scaled text (e.g. the vital-bar
+	// numbers drawn over the coloured bar). tint.a scales intensity.
+	virtual void draw_tinted_scaled_additive(const texture& source_texture, const rect& source, float dest_x,
+	                                         float dest_y, float dest_width, float dest_height,
+	                                         const color& tint) = 0;
 
 	// Alpha-blended filled rectangle - screen fades, dialog shading.
 	virtual void fill_rect(const rect& area, const color& fill) = 0;

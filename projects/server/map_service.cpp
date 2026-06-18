@@ -36,7 +36,8 @@ bool map_service::load(const std::filesystem::path& maps_dir, hb::shared::db::da
 		return false;
 	}
 
-	const auto map_rows = world.select("maps", {"id", "internal_name", "active"}, {{"active", std::int64_t{1}}});
+	const auto map_rows = world.select("maps", {"id", "internal_name", "active", "damage_allowed"},
+	                                   {{"active", std::int64_t{1}}});
 	for (const auto& map_row : map_rows)
 	{
 		const auto map_id = std::get<std::int64_t>(map_row.at("id"));
@@ -83,6 +84,8 @@ bool map_service::load(const std::filesystem::path& maps_dir, hb::shared::db::da
 			entry.initial_points.push_back(ordered.point);
 		}
 
+		entry.damage_allowed = as_int(map_row.at("damage_allowed")) != 0;
+
 		load_map_objects(entry, name, world);
 		load_map_teleports(entry, name, world);
 
@@ -106,6 +109,13 @@ const hb::shared::game::map_data* map_service::map_of(std::string_view map_name)
 	const auto found = m_active.find(map_name);
 	if (found == m_active.end()) return nullptr;
 	return &found->second.data;
+}
+
+bool map_service::damage_allowed(std::string_view map_name) const
+{
+	const auto found = m_active.find(map_name);
+	if (found == m_active.end()) return true; // unknown map: no special restriction
+	return found->second.damage_allowed;
 }
 
 std::optional<spawn_point> map_service::resolve_spawn(std::string_view map_name, int x, int y,

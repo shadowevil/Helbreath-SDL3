@@ -474,6 +474,20 @@ message world_enter_response::serialize() const
 	write_appearance(writer, look);
 	writer.write_fixed_string(name, character_name_size);
 	writer.write_u16(level);
+	writer.write_i32(hp);
+	writer.write_i32(max_hp);
+	writer.write_i32(mp);
+	writer.write_i32(max_mp);
+	writer.write_i32(sp);
+	writer.write_i32(max_sp);
+	writer.write_i32(hunger);
+	writer.write_i32(max_hunger);
+	writer.write_i32(attack_swing_ms);
+	writer.write_i32(crit_attack_range);
+	writer.write_u8(faction);
+	writer.write_u8(engagement);
+	writer.write_i32(criminal_count);
+	writer.write_u8(damage_allowed);
 	return writer.take();
 }
 
@@ -490,6 +504,20 @@ std::optional<world_enter_response> world_enter_response::deserialize(const mess
 		read_appearance(reader, response.look);
 		response.name = reader.read_fixed_string(character_name_size);
 		response.level = reader.read_u16();
+		response.hp = reader.read_i32();
+		response.max_hp = reader.read_i32();
+		response.mp = reader.read_i32();
+		response.max_mp = reader.read_i32();
+		response.sp = reader.read_i32();
+		response.max_sp = reader.read_i32();
+		response.hunger = reader.read_i32();
+		response.max_hunger = reader.read_i32();
+		response.attack_swing_ms = reader.read_i32();
+		response.crit_attack_range = reader.read_i32();
+		response.faction = reader.read_u8();
+		response.engagement = reader.read_u8();
+		response.criminal_count = reader.read_i32();
+		response.damage_allowed = reader.read_u8();
 	});
 }
 
@@ -563,12 +591,19 @@ std::optional<move_reject> move_reject::deserialize(const message& received)
 message entity_appeared::serialize() const
 {
 	payload_writer writer(id);
+	writer.write_u8(static_cast<std::uint8_t>(kind));
 	writer.write_u32(object_id);
 	writer.write_u16(static_cast<std::uint16_t>(x));
 	writer.write_u16(static_cast<std::uint16_t>(y));
 	writer.write_u8(direction);
 	write_appearance(writer, look);
+	writer.write_u16(display_id);
+	writer.write_u16(attack_delay_ms);
 	writer.write_fixed_string(name, character_name_size);
+	writer.write_u8(faction);
+	writer.write_u8(engagement);
+	writer.write_u8(invulnerable);
+	writer.write_i32(criminal_count);
 	return writer.take();
 }
 
@@ -576,12 +611,19 @@ std::optional<entity_appeared> entity_appeared::deserialize(const message& recei
 {
 	return read_message<entity_appeared>(received, [](payload_reader& reader, auto& value)
 	{
+		value.kind = static_cast<entity_kind>(reader.read_u8());
 		value.object_id = reader.read_u32();
 		value.x = static_cast<std::int16_t>(reader.read_u16());
 		value.y = static_cast<std::int16_t>(reader.read_u16());
 		value.direction = reader.read_u8();
 		read_appearance(reader, value.look);
+		value.display_id = reader.read_u16();
+		value.attack_delay_ms = reader.read_u16();
 		value.name = reader.read_fixed_string(character_name_size);
+		value.faction = reader.read_u8();
+		value.engagement = reader.read_u8();
+		value.invulnerable = reader.read_u8();
+		value.criminal_count = reader.read_i32();
 	});
 }
 
@@ -620,6 +662,166 @@ std::optional<entity_vanished> entity_vanished::deserialize(const message& recei
 	return read_message<entity_vanished>(received, [](payload_reader& reader, auto& value)
 	{
 		value.object_id = reader.read_u32();
+	});
+}
+
+message entity_stopped::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(object_id);
+	return writer.take();
+}
+
+std::optional<entity_stopped> entity_stopped::deserialize(const message& received)
+{
+	return read_message<entity_stopped>(received, [](payload_reader& reader, auto& value)
+	{
+		value.object_id = reader.read_u32();
+	});
+}
+
+message attack_request::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(target_id);
+	writer.write_u8(attack_type);
+	writer.write_u8(stance);
+	writer.write_u8(ctrl_attack);
+	return writer.take();
+}
+
+std::optional<attack_request> attack_request::deserialize(const message& received)
+{
+	return read_message<attack_request>(received, [](payload_reader& reader, auto& value)
+	{
+		value.target_id = reader.read_u32();
+		value.attack_type = reader.read_u8();
+		value.stance = reader.read_u8();
+		value.ctrl_attack = reader.read_u8();
+	});
+}
+
+message attack_event::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(attacker_id);
+	writer.write_u32(target_id);
+	writer.write_u8(attack_type);
+	writer.write_u8(hit);
+	writer.write_u8(killed);
+	writer.write_i32(damage);
+	return writer.take();
+}
+
+std::optional<attack_event> attack_event::deserialize(const message& received)
+{
+	return read_message<attack_event>(received, [](payload_reader& reader, auto& value)
+	{
+		value.attacker_id = reader.read_u32();
+		value.target_id = reader.read_u32();
+		value.attack_type = reader.read_u8();
+		value.hit = reader.read_u8();
+		value.killed = reader.read_u8();
+		value.damage = reader.read_i32();
+	});
+}
+
+message entity_hp::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(object_id);
+	writer.write_i32(hp);
+	writer.write_i32(max_hp);
+	return writer.take();
+}
+
+std::optional<entity_hp> entity_hp::deserialize(const message& received)
+{
+	return read_message<entity_hp>(received, [](payload_reader& reader, auto& value)
+	{
+		value.object_id = reader.read_u32();
+		value.hp = reader.read_i32();
+		value.max_hp = reader.read_i32();
+	});
+}
+
+message ground_item_appeared::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(ground_instance_id);
+	writer.write_u16(static_cast<std::uint16_t>(x));
+	writer.write_u16(static_cast<std::uint16_t>(y));
+	writer.write_u16(item_display_id);
+	writer.write_u32(owner_id);
+	writer.write_u16(quantity);
+	return writer.take();
+}
+
+std::optional<ground_item_appeared> ground_item_appeared::deserialize(const message& received)
+{
+	return read_message<ground_item_appeared>(received, [](payload_reader& reader, auto& value)
+	{
+		value.ground_instance_id = reader.read_u32();
+		value.x = static_cast<std::int16_t>(reader.read_u16());
+		value.y = static_cast<std::int16_t>(reader.read_u16());
+		value.item_display_id = reader.read_u16();
+		value.owner_id = reader.read_u32();
+		value.quantity = reader.read_u16();
+	});
+}
+
+message ground_item_vanished::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(ground_instance_id);
+	return writer.take();
+}
+
+std::optional<ground_item_vanished> ground_item_vanished::deserialize(const message& received)
+{
+	return read_message<ground_item_vanished>(received, [](payload_reader& reader, auto& value)
+	{
+		value.ground_instance_id = reader.read_u32();
+	});
+}
+
+message pickup_request::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(ground_instance_id);
+	return writer.take();
+}
+
+std::optional<pickup_request> pickup_request::deserialize(const message& received)
+{
+	return read_message<pickup_request>(received, [](payload_reader& reader, auto& value)
+	{
+		value.ground_instance_id = reader.read_u32();
+	});
+}
+
+message creature_spawn_region::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u16(static_cast<std::uint16_t>(anchor_x));
+	writer.write_u16(static_cast<std::uint16_t>(anchor_y));
+	writer.write_u16(static_cast<std::uint16_t>(rect_x));
+	writer.write_u16(static_cast<std::uint16_t>(rect_y));
+	writer.write_u16(static_cast<std::uint16_t>(rect_w));
+	writer.write_u16(static_cast<std::uint16_t>(rect_h));
+	return writer.take();
+}
+
+std::optional<creature_spawn_region> creature_spawn_region::deserialize(const message& received)
+{
+	return read_message<creature_spawn_region>(received, [](payload_reader& reader, auto& value)
+	{
+		value.anchor_x = static_cast<std::int16_t>(reader.read_u16());
+		value.anchor_y = static_cast<std::int16_t>(reader.read_u16());
+		value.rect_x = static_cast<std::int16_t>(reader.read_u16());
+		value.rect_y = static_cast<std::int16_t>(reader.read_u16());
+		value.rect_w = static_cast<std::int16_t>(reader.read_u16());
+		value.rect_h = static_cast<std::int16_t>(reader.read_u16());
 	});
 }
 
@@ -666,6 +868,7 @@ message world_warp::serialize() const
 	writer.write_u16(static_cast<std::uint16_t>(x));
 	writer.write_u16(static_cast<std::uint16_t>(y));
 	writer.write_u8(direction);
+	writer.write_u8(damage_allowed);
 	return writer.take();
 }
 
@@ -677,6 +880,7 @@ std::optional<world_warp> world_warp::deserialize(const message& received)
 		value.x = static_cast<std::int16_t>(reader.read_u16());
 		value.y = static_cast<std::int16_t>(reader.read_u16());
 		value.direction = reader.read_u8();
+		value.damage_allowed = reader.read_u8();
 	});
 }
 

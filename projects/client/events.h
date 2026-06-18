@@ -44,6 +44,7 @@ enum class key_code : std::uint8_t
 	c,
 	g,
 	h,
+	o,     // shadow-mode toggle (off / crisp / crisp-soft / soft)
 	p,
 	r,
 	s,
@@ -64,6 +65,7 @@ struct input_modifiers
 {
 	bool shift = false;
 	bool ctrl = false;
+	bool alt = false;
 };
 
 struct event

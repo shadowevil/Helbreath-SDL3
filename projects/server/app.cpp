@@ -1,5 +1,7 @@
 #include "app.h"
 
+#include "combat_config.h"
+#include "creature_service.h"
 #include "map_service.h"
 #include "pending_entries.h"
 #include "world_runtime.h"
@@ -39,6 +41,17 @@ nlohmann::json default_config()
 		// migrations (<assets_dir>/db/<name>/) and its own maps copy (<assets_dir>/maps/, .map
 		// only); "." resolves them from the working directory - never the client's asset tree.
 		{"assets_dir", "."},
+		// combat tunables (pool formulas, hand damage, regen cadence, stat caps) - see combat_config.h.
+		// pool formulas are float-weighted optional terms; defaults mirror the verified original.
+		{"combat",
+		 {{"hand_damage", {{"min", 1}, {"max", 5}}},
+		  {"attack_cooldown_ms", 1000},
+		  {"max_hp", {{"vit", 3.0}, {"level", 2.0}, {"str", 0.5}}},
+		  {"max_mp", {{"mag", 2.0}, {"level", 2.0}, {"int", 0.5}}},
+		  {"max_sp", {{"str", 2.0}, {"level", 2.0}}},
+		  {"hunger_max", 100},
+		  {"regen", {{"hp_interval_ms", 15000}, {"mp_interval_ms", 20000}, {"sp_interval_ms", 10000}}},
+		  {"stat_caps", {{"per_stat", 200}, {"total", 610}}}}},
 	};
 }
 
@@ -190,6 +203,13 @@ int run(int argc, char** argv)
 	{
 		return 1;
 	}
+
+	// Load the creature templates + their map spawns (the live population is built from these at boot).
+	creature_service creatures;
+	if (!creatures.load(world))
+	{
+		return 1;
+	}
 	const auto spawn = maps.resolve_spawn(hb::shared::game::starting_map_name,
 	                                      hb::shared::game::position_use_initial_point,
 	                                      hb::shared::game::position_use_initial_point,
@@ -223,7 +243,10 @@ int run(int argc, char** argv)
 	const auto max_players = config.at("max_players").get<std::size_t>();
 	log::info("game server configured: {}:{}", config.at("bind_address").get<std::string>(), game_port);
 
-	world_runtime runtime(player, maps, interserver_port, game_port, max_players);
+	const combat_config combat = parse_combat_config(config.value("combat", nlohmann::json::object()));
+
+	world_runtime runtime(player, gamedata, maps, creatures, combat, interserver_port, game_port,
+	                      max_players);
 	const int code = runtime.run(run_seconds);
 
 	hb::shared::net::tcp_socket::shutdown();

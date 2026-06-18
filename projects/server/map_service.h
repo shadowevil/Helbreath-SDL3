@@ -74,6 +74,11 @@ public:
 
 	[[nodiscard]] const hb::shared::game::map_data* map_of(std::string_view map_name) const;
 
+	// Whether combat damage is permitted anywhere on this map (world.db maps.damage_allowed). Buildings /
+	// safe towns set it false; the wilderness and dungeons leave it true. An unknown/unloaded map reports
+	// true (no special restriction). Per-tile no-damage pads are a separate check (map_data::is_nodamage).
+	[[nodiscard]] bool damage_allowed(std::string_view map_name) const;
+
 	// Appends every object on map_name within Chebyshev `radius` tiles of (cx, cy) to `out` - the world
 	// server's per-player object AOI query. A linear scan over the map's objects for now; a spatial
 	// bucket index is the documented optimization once object counts demand it.
@@ -99,6 +104,7 @@ private:
 		std::vector<spawn_point> initial_points;  // ordered by point_index
 		std::vector<map_object_instance> objects; // static objects on this map (streamed to clients in AOI)
 		std::vector<map_teleport> teleports;      // teleport tiles on this map (server-authoritative warps)
+		bool damage_allowed = true;               // world.db maps.damage_allowed (false = safe zone/building)
 	};
 
 	// Loads a map's static objects from the world.db gameobjects table: each row's object_id is the
