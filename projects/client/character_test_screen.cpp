@@ -74,7 +74,7 @@ character_test_screen::character_test_screen(screen_context& context, std::strin
 	// female views, and unisex rows (gender 0) feed both
 	try
 	{
-		std::ifstream map_file(m_context.asset_root / "items.json");
+		std::ifstream map_file(m_context.asset_root / "data" / "items.json");
 		const nlohmann::json map = nlohmann::json::parse(map_file, nullptr, true, true);
 		for (const auto& row : map.at("items"))
 		{

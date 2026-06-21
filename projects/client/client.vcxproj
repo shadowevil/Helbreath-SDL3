@@ -52,7 +52,9 @@
     <ClCompile Include="character_create_screen.cpp" />
     <ClCompile Include="character_select_screen.cpp" />
     <ClCompile Include="character_test_screen.cpp" />
+    <ClCompile Include="content_box.cpp" />
     <ClCompile Include="object_gallery_screen.cpp" />
+    <ClCompile Include="panel_test_screen.cpp" />
     <ClCompile Include="clipboard.cpp" />
     <ClCompile Include="exit_screen.cpp" />
     <ClCompile Include="creature_hitmask.cpp" />
@@ -63,6 +65,8 @@
     <ClCompile Include="graphics_settings.cpp" />
     <ClCompile Include="lang.cpp" />
     <ClCompile Include="panel.cpp" />
+    <ClCompile Include="fog_field.cpp" />
+    <ClCompile Include="particle_system.cpp" />
     <ClCompile Include="text_box.cpp" />
     <ClCompile Include="helbreath_game.cpp" />
     <ClCompile Include="in_game_screen.cpp" />
@@ -82,6 +86,7 @@
     <ClCompile Include="sprite_collection.cpp" />
     <ClCompile Include="tile_atlas.cpp" />
     <ClCompile Include="tile_sheet_set.cpp" />
+    <ClCompile Include="tile_variant.cpp" />
     <ClCompile Include="world_connection.cpp" />
     <ClCompile Include="stb_implementation.cpp">
       <!-- third-party single-header implementations; relaxed warnings here, never via
@@ -98,6 +103,8 @@
     <ClInclude Include="character_create_screen.h" />
     <ClInclude Include="character_select_screen.h" />
     <ClInclude Include="character_test_screen.h" />
+    <ClInclude Include="content_box.h" />
+    <ClInclude Include="panel_test_screen.h" />
     <ClInclude Include="object_gallery_screen.h" />
     <ClInclude Include="appearance_colors.h" />
     <ClInclude Include="asset_ids.h" />
@@ -107,6 +114,8 @@
     <ClInclude Include="exit_screen.h" />
     <ClInclude Include="lang.h" />
     <ClInclude Include="panel.h" />
+    <ClInclude Include="fog_field.h" />
+    <ClInclude Include="particle_system.h" />
     <ClInclude Include="text_box.h" />
     <ClInclude Include="ui_colors.h" />
     <ClInclude Include="client_session.h" />
@@ -140,6 +149,7 @@
     <ClInclude Include="sprite_font_tables.h" />
     <ClInclude Include="tile_atlas.h" />
     <ClInclude Include="tile_sheet_set.h" />
+    <ClInclude Include="tile_variant.h" />
     <ClInclude Include="window.h" />
     <ClInclude Include="world_connection.h" />
   </ItemGroup>

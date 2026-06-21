@@ -1,9 +1,15 @@
 #include "exit_screen.h"
 
 #include "asset_ids.h"
-#include "panel.h"
+#include "content_box.h"
+#include "lang.h"
+#include "sprite.h"
+#include "ui_colors.h"
 
-#include <cstdint>
+#include <algorithm>
+#include <cstddef>
+#include <string_view>
+#include <vector>
 
 namespace hb::client
 {
@@ -12,15 +18,58 @@ namespace
 
 constexpr color background_color{0, 0, 0, 255};
 
-// original geometry: overlay frame 1 at (255, 123) on the full page (Game.cpp:25530+)
-constexpr int overlay_x = 255;
-constexpr int overlay_y = 123;
+// a plain, semi-transparent darkened panel (no header / title / ornaments), matching
+// the create/select screens, auto-sized around the centered farewell text
+constexpr float panel_fill_opacity = 0.75f; // 25% transparent, like create/select
+constexpr float panel_fill_darken = 0.50f;  // then darkened 50%
+constexpr int panel_frame = 16;             // the thick frame thickness
+constexpr int panel_pad_x = 34;             // gap from the text to the frame, horizontally
+constexpr int panel_pad_y = 26;             // and vertically
+constexpr int line_gap = 8;                 // extra space between message lines
+constexpr color text_color = ui_colors::panel_body; // light text on the dark panel fill
+constexpr color text_shadow = ui_colors::text_shadow;
 
-// original timing: the overlay reveals over the shared 15..20 frame-count ramp
-// (panel.h), the window destroys itself at count 100
+// original timing: the window destroys itself at frame count 100 (Game.cpp:25524+)
 constexpr double auto_quit_seconds = 100.0 / 60.0;
 
+// the farewell message split into its lines (on '\n'), each centered in the panel
+std::vector<std::string_view> message_lines(std::string_view text)
+{
+	std::vector<std::string_view> lines;
+	std::size_t start = 0;
+	while (true)
+	{
+		const std::size_t newline = text.find('\n', start);
+		if (newline == std::string_view::npos)
+		{
+			lines.push_back(text.substr(start));
+			break;
+		}
+		lines.push_back(text.substr(start, newline - start));
+		start = newline + 1;
+	}
+	return lines;
+}
+
 } // namespace
+
+exit_screen::exit_screen(screen_context& context)
+	: screen(context)
+{
+	// measure the farewell text + its auto-sized, centered panel once (the message never changes)
+	m_lines = message_lines(lang::get("exit.message"));
+	font& text_font = m_context.font_regular;
+	const int line_count = static_cast<int>(m_lines.size());
+	int max_width = 0;
+	for (const std::string_view line : m_lines)
+	{
+		max_width = std::max(max_width, text_font.measure_text(line));
+	}
+	m_block_height = line_count * text_font.get_line_height() + (line_count - 1) * line_gap;
+	const int panel_width = max_width + 2 * (panel_frame + panel_pad_x);
+	const int panel_height = m_block_height + 2 * (panel_frame + panel_pad_y);
+	m_panel = rect{(640 - panel_width) / 2, (480 - panel_height) / 2, panel_width, panel_height};
+}
 
 void exit_screen::quit_now()
 {
@@ -53,15 +102,24 @@ void exit_screen::update(double step_seconds)
 void exit_screen::render(renderer& target)
 {
 	target.clear(background_color);
-	sprite& page = m_context.ui_screens[ui_screens::quit];
-	page.draw(target, ui_screens::quit_page, 0, 0);
+	m_context.ui_screens[ui_screens::quit].draw(target, ui_screens::quit_page, 0, 0);
 
-	const std::uint8_t alpha = ramp_alpha(m_elapsed, original_overlay_fade_start_seconds,
-	                                      original_overlay_fade_end_seconds);
-	if (alpha > 0)
+	sprite& box = m_context.ui_widgets[ui_widgets::content_box];
+	draw_content_box(target, box, m_panel,
+	                 content_box_style{.thick_frame = true,
+	                                   .header = 0,
+	                                   .bottom_ornament = false,
+	                                   .fill_opacity = panel_fill_opacity,
+	                                   .fill_darken = panel_fill_darken});
+
+	font& text_font = m_context.font_regular;
+	const int line_height = text_font.get_line_height();
+	int y = m_panel.y + (m_panel.height - m_block_height) / 2;
+	for (const std::string_view line : m_lines)
 	{
-		page.draw_tinted(target, ui_screens::quit_overlay, overlay_x, overlay_y,
-		                 color{255, 255, 255, alpha});
+		const int x = m_panel.x + (m_panel.width - text_font.measure_text(line)) / 2;
+		text_font.draw_text_shadowed(target, line, x, y, text_color, text_shadow);
+		y += line_height + line_gap;
 	}
 }
 

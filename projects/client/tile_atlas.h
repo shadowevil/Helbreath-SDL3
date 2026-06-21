@@ -4,6 +4,8 @@
 #include "sprite.h"
 #include "tile_sheet_set.h"
 
+#include "shared/game/tile_registry.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <unordered_map>
@@ -26,8 +28,14 @@ public:
 	// ignored), decoding cells through the shared sheet set (decoded at most once for atlas+minimap).
 	// Returns false (after logging) on decode failure; the atlas is then left empty. The renderer owns
 	// the resulting texture for the atlas's lifetime.
-	[[nodiscard]] bool build(renderer& target, tile_sheet_set& sheets,
-	                         const std::vector<std::uint16_t>& used_tile_ids);
+	//
+	// When override_sheets and override_cells are given, any used tile_id present in override_cells is
+	// decoded from override_sheets at that cell instead of the main pak - the seasonal re-skin overlay
+	// (e.g. the holiday warehouse ground). Both null = the normal ground everywhere.
+	[[nodiscard]] bool build(
+		renderer& target, tile_sheet_set& sheets, const std::vector<std::uint16_t>& used_tile_ids,
+		tile_sheet_set* override_sheets = nullptr,
+		const std::unordered_map<std::uint16_t, hb::shared::game::tile_sheet_cell>* override_cells = nullptr);
 
 	// Draws tile_id's cell with its top-left at (dest_x, dest_y). Unknown / 0 id: no-op.
 	void draw(renderer& target, std::uint16_t tile_id, int dest_x, int dest_y);

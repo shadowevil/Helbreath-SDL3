@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include "doll.h"
 #include "overlay.h"
@@ -9,6 +9,7 @@
 
 #include "shared/game/player.h"
 
+#include <memory>
 #include <string>
 
 namespace hb::client
@@ -58,6 +59,8 @@ private:
 	int m_hair_color = 0;
 	int m_underwear_color = 0;
 	int m_stats[6] = {10, 10, 10, 10, 10, 10}; // str, vit, dex, int, mag, chr
+
+	bool m_mouse_down = false; // left button held, so steppers/buttons can show a pressed state
 
 	std::string m_autotest_spec;
 	bool m_autotest_fired = false;

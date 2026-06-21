@@ -13,6 +13,8 @@
 namespace hb::client
 {
 
+class sprite;
+
 // Minimap zoom modes, zoomed-out -> zoomed-in. The +/- keys (and the mouse wheel over the widget)
 // cycle between them. Each maps to one LOD level of the per-map minimap pak: full_out shows the whole
 // map (the widget-size level); mid and zoomed_in are progressively finer levels showing a widget-size
@@ -39,8 +41,11 @@ public:
 	bool load(renderer& target, const std::filesystem::path& pak_path,
 	          const hb::shared::game::map_data& map);
 
-	// Draws the minimap into widget_rect for the player's tile. No-op while empty.
-	void draw(renderer& target, const rect& widget_rect, int player_tile_x, int player_tile_y);
+	// Draws the minimap into widget_rect for the player's tile. No-op while empty. When `marker` is
+	// given, its `marker_frame` is drawn at the player's position rotated `marker_angle_degrees` clockwise
+	// (the facing arrow); otherwise a small fallback dot is drawn.
+	void draw(renderer& target, const rect& widget_rect, int player_tile_x, int player_tile_y,
+	          sprite* marker = nullptr, double marker_angle_degrees = 0.0, std::size_t marker_frame = 0);
 
 	// Steps the zoom mode: positive = zoom in (toward zoomed_in), negative = out (toward full_out).
 	void cycle_zoom(int steps);

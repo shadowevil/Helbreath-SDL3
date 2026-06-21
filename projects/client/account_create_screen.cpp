@@ -2,9 +2,9 @@
 
 #include "asset_ids.h"
 #include "autotest.h"
+#include "content_box.h"
 #include "lang.h"
 #include "main_menu_screen.h"
-#include "panel.h"
 #include "screen_manager.h"
 #include "ui_colors.h"
 
@@ -12,6 +12,7 @@
 #include "shared/util/claude_testing.h"
 #include "shared/util/log.h"
 
+#include <exception>
 #include <utility>
 #include <vector>
 
@@ -23,12 +24,9 @@ namespace
 constexpr color background_color{0, 0, 0, 255};
 constexpr color label_color = ui_colors::gold_label;
 constexpr color label_shadow_color = ui_colors::text_shadow;
-constexpr color title_color = ui_colors::gold_title;
-constexpr color title_shadow_color = ui_colors::text_shadow;
 
 // layout: the panel sits right of center so the background art stays visible
 constexpr rect panel_area{310, 84, 300, 330};
-constexpr int title_y = 100;
 
 constexpr int field_x = 340;
 constexpr int field_width = 240;
@@ -36,11 +34,11 @@ constexpr int field_height = 20;
 constexpr int label_to_box = 16;
 constexpr int field_ys[4] = {146, 194, 242, 290}; // box tops; labels sit above
 
-// the three original dialog buttons (74x20), centered row inside the panel
+// Create / Clear / Cancel as kit L buttons (74x17), centered row near the bottom of the panel
 constexpr int button_width = 74;
-constexpr int button_height = 20;
-constexpr int button_y = 368;
-constexpr int button_xs[3] = {340, 423, 506}; // create, clear, cancel
+constexpr int button_height = 17;
+constexpr int button_y = 374;
+constexpr int button_xs[3] = {337, 423, 509};
 
 // field caps come from the wire format - the textboxes physically cannot overfill it
 constexpr std::size_t username_max = hb::shared::net::account_name_size;
@@ -71,7 +69,7 @@ account_create_screen::account_create_screen(screen_context& context, std::strin
 	  m_password(rect{field_x, field_ys[1], field_width, field_height}, context.font_regular, true, password_max),
 	  m_confirm(rect{field_x, field_ys[2], field_width, field_height}, context.font_regular, true, password_max),
 	  m_email(rect{field_x, field_ys[3], field_width, field_height}, context.font_regular, false, email_max),
-	  m_overlay(context.font_regular, context.font_medieval, context.ui_widgets[ui_widgets::overlay_panel]),
+	  m_overlay(context.font_regular, context.ui_widgets[ui_widgets::content_box]),
 	  m_autotest_spec(std::move(autotest_spec))
 {
 	m_boxes.add(m_username);
@@ -249,14 +247,14 @@ void account_create_screen::render(renderer& target)
 	target.clear(background_color);
 	m_context.ui_screens[ui_screens::account].draw(target, 0, 0, 0);
 
-	draw_panel(target, panel_area);
+	// the content-box panel (thick frame + header 2 + label) holds the form
+	sprite& box = m_context.ui_widgets[ui_widgets::content_box];
+	draw_content_box(target, box, panel_area,
+	                 content_box_style{.thick_frame = true, .header = 2, .show_label = true,
+	                                   .bottom_ornament = true});
 
-	// the original's calligraphic sprite font carries screen titles
-	font& title_font = m_context.font_medieval;
-	const std::string_view title = lang::get("account.title");
-	title_font.draw_text_shadowed(target, title,
-	                              panel_area.x + (panel_area.width - title_font.measure_text(title)) / 2,
-	                              title_y, title_color, title_shadow_color);
+	// the screen title, centered on the header's label plate
+	draw_content_box_title(target, box, panel_area, m_context.font_regular, lang::get("account.title"));
 
 	font& regular = m_context.font_regular;
 	const std::string_view labels[4] = {lang::get("account.username"), lang::get("account.password"),
@@ -269,15 +267,17 @@ void account_create_screen::render(renderer& target)
 
 	m_boxes.render(target);
 
-	// create / clear / cancel from the button atlas, (idle, hover) pairs
+	// Create / Clear / Cancel as kit L buttons (in the buttons atlas), hover-lit with a centered label
 	const int hovered = button_at(m_context.mouse_x, m_context.mouse_y);
 	sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
-	const std::size_t frame_pairs[3] = {ui_widgets::create_idle, ui_widgets::clear_idle,
-	                                    ui_widgets::cancel_idle};
+	const std::string_view button_labels[3] = {lang::get("account.button_create"),
+	                                            lang::get("account.button_clear"),
+	                                            lang::get("account.button_cancel")};
 	for (int i = 0; i < 3; ++i)
 	{
-		const std::size_t frame = frame_pairs[i] + ((hovered == i) ? 1 : 0);
-		buttons.draw(target, frame, button_xs[i], button_y);
+		draw_kit_button(target, buttons, m_context.font_label,
+		                rect{button_xs[i], button_y, button_width, button_height}, button_labels[i],
+		                ui_widgets::kit_btn_l_normal, hovered == i, false);
 	}
 
 	m_overlay.render(target);

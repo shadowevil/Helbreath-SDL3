@@ -43,6 +43,7 @@ Usage:
   assetc <recipe.json> [<recipe.json> ...]
   assetc map <input.amd> <internal_name> <output.map> [<registry.json>] [<tiles_dir>]
   assetc tiles <registry.json> <output.pak> [<tiles_dir>]
+  assetc tiles-variant <registry.json> <orig_pak> <sub_pak> <out.pak> <out.json> [<tiles_dir>]
   assetc objreg <object_registry.json> <maps_dir> [<tiles_dir>]
   assetc objects <object_registry.json> <output.pak> [<tiles_dir>]
   assetc minimap <maps_dir> <sprites_dir> <data_dir> <out_dir> [<map_name>]
@@ -64,6 +65,12 @@ ground). Tiles are split across sprites of at most 1000 frames, so a tile_id res
 (sprite, frame) cell arithmetically; the client decodes only the cells a map uses into its
 per-map atlas. It then verifies every tile_id round-trips to a 32x32, fully opaque, pixel-
 identical cell. tiles_dir defaults to build/png_sprites.
+
+The tiles-variant command bakes a sparse re-skin overlay: for every registered tile whose source pak
+is orig_pak it reads the same 32x32 cell from sub_pak and writes a small standalone <out.pak> plus a
+<out.json> listing those tile_ids, so the client can override just that range (e.g. the warehouse
+ground Tile406-421 -> htile406-421 holiday set) without a second full tile set. tiles_dir defaults to
+build/png_sprites.
 
 The objreg command grows the append-only object registry - the translation table from raw .amd
 object ids to stable display ids. It scans every <name>.mapobj.json in maps_dir, resolves each
@@ -827,6 +834,131 @@ void build_tiles(const fs::path& registry_path, const fs::path& out_pak_path, co
 		registry.size(), output.sprites.size(), tile_parts, total_bytes);
 }
 
+// Builds a sparse tile VARIANT overlay: for every registered tile whose source pak is orig_pak, it
+// bakes the matching 32x32 cell from sub_pak (the SAME sprite/frame) into one small standalone pak,
+// in tile_id order, plus a sidecar JSON listing exactly those tile_ids. At runtime the client
+// overrides just these tile_ids when the variant is active - e.g. the warehouse's Tile406-421 ground
+// re-skinned to htile406-421 (the holiday set) - so a seasonal swap costs one tiny pak, not a second
+// full ~120 MB tile set. The overlay's k-th cell (0-based) sits at tile_sheet_cell_of(k+1), so the
+// client resolves a covered tile_id's cell arithmetically from its position in the sidecar list, with
+// no per-cell table. Verifies every cell round-trips to a 32x32 opaque, pixel-identical crop.
+void build_tile_variant(const fs::path& registry_path, const std::string& orig_pak, const std::string& sub_pak,
+                        const fs::path& out_pak_path, const fs::path& out_json_path, const fs::path& tiles_dir)
+{
+	hb::shared::game::tile_registry registry;
+	if (!registry.load(registry_path))
+	{
+		throw std::runtime_error(std::format("cannot load tile registry: {}", registry_path.string()));
+	}
+	if (registry.size() == 0)
+	{
+		throw std::runtime_error("tile registry is empty - run 'assetc map' first to register tiles");
+	}
+
+	// Collect the cell of every tile sourced from orig_pak, read instead from sub_pak at the same
+	// (sprite, frame), in tile_id order. Substituting the pak name reuses read_tile_cell's 32x32 +
+	// opaque guarantees, so the variant pak only ever holds ground-tile cells.
+	std::map<std::string, hb::shared::pak::pak_file> source_cache;
+	std::map<std::string, rgba_image> sheet_cache;
+	std::vector<cropped_frame> cells;
+	std::vector<std::uint16_t> covered_ids;
+	for (std::uint16_t id = 1; id <= registry.size(); ++id)
+	{
+		const hb::shared::game::tile_entry* entry = registry.entry_of(id);
+		if (entry == nullptr)
+		{
+			throw std::runtime_error(std::format("registry gap at tile_id {}", id));
+		}
+		if (entry->pak != orig_pak)
+		{
+			continue;
+		}
+		hb::shared::game::tile_entry substituted = *entry;
+		substituted.pak = sub_pak; // read the same slot from the variant pak
+		cells.push_back(read_tile_cell(substituted, tiles_dir, source_cache, sheet_cache));
+		covered_ids.push_back(id);
+	}
+	if (cells.empty())
+	{
+		throw std::runtime_error(std::format("no registered tiles use source pak '{}'", orig_pak));
+	}
+
+	// Pack into sprites of at most tiles_per_sheet, in covered order (frame order == covered order), the
+	// same layout build_tiles uses so tile_sheet_cell_of resolves the k-th covered tile.
+	hb::shared::pak::pak_file output;
+	output.source_path = out_pak_path;
+	for (std::size_t base = 0; base < cells.size(); base += hb::shared::game::tiles_per_sheet)
+	{
+		const std::size_t end = std::min(base + hb::shared::game::tiles_per_sheet, cells.size());
+		std::vector<cropped_frame> chunk(cells.begin() + static_cast<std::ptrdiff_t>(base),
+		                                 cells.begin() + static_cast<std::ptrdiff_t>(end));
+		hb::shared::pak::sprite out_sprite;
+		const rgba_image sheet = pack_sheet(chunk, 0, out_sprite.frames);
+		out_sprite.image_data = encode_png(sheet, std::format("variant[{}]", output.sprites.size()));
+		output.sprites.push_back(std::move(out_sprite));
+	}
+
+	fs::create_directories(out_pak_path.parent_path());
+	hb::shared::pak::save(output, out_pak_path); // small overlay - one pak, no split needed
+
+	// Sidecar: the covered tile_ids in pack order. The client maps the k-th covered tile_id to cell
+	// tile_sheet_cell_of(k+1) in this pak and substitutes it for that tile_id when the variant is on.
+	nlohmann::ordered_json doc;
+	doc["orig_pak"] = orig_pak;
+	doc["sub_pak"] = sub_pak;
+	doc["tiles_per_sheet"] = hb::shared::game::tiles_per_sheet;
+	doc["tile_ids"] = covered_ids;
+	fs::create_directories(out_json_path.parent_path());
+	std::ofstream json_file(out_json_path, std::ios::trunc);
+	json_file << doc.dump(2) << '\n';
+	if (json_file.fail())
+	{
+		throw std::runtime_error(std::format("failed to write variant sidecar: {}", out_json_path.string()));
+	}
+
+	// Verify: every covered cell round-trips to a 32x32 opaque cell, pixel-identical to its sub_pak
+	// source. The pak is reloaded so the on-disk bytes are checked.
+	const hb::shared::pak::pak_file reloaded = hb::shared::pak::load(out_pak_path);
+	std::vector<rgba_image> reloaded_sheets;
+	reloaded_sheets.reserve(reloaded.sprites.size());
+	for (std::size_t s = 0; s < reloaded.sprites.size(); ++s)
+	{
+		reloaded_sheets.push_back(decode_sheet(reloaded.sprites[s], std::format("verify variant sheet {}", s)));
+	}
+	for (std::size_t k = 0; k < covered_ids.size(); ++k)
+	{
+		const hb::shared::game::tile_sheet_cell cell =
+			hb::shared::game::tile_sheet_cell_of(static_cast<std::uint16_t>(k + 1));
+		if (cell.sprite >= reloaded.sprites.size() || cell.frame >= reloaded.sprites[cell.sprite].frames.size())
+		{
+			throw std::runtime_error(std::format("verify: variant index {} has no cell in the output", k));
+		}
+		const hb::shared::pak::sprite_frame& frame = reloaded.sprites[cell.sprite].frames[cell.frame];
+		if (frame.width != tile_pixels || frame.height != tile_pixels)
+		{
+			throw std::runtime_error(std::format("verify: variant index {} cell is {}x{}, not {}x{}", k,
+			                                     frame.width, frame.height, tile_pixels, tile_pixels));
+		}
+		const rgba_image& sheet = reloaded_sheets[cell.sprite];
+		const std::vector<std::uint8_t>& want = cells[k].image.pixels;
+		for (int row = 0; row < tile_pixels; ++row)
+		{
+			const std::size_t to = (static_cast<std::size_t>(frame.y + row) * sheet.width + frame.x) * 4;
+			const std::size_t from = static_cast<std::size_t>(row) * tile_pixels * 4;
+			if (std::memcmp(sheet.pixels.data() + to, want.data() + from,
+			                static_cast<std::size_t>(tile_pixels) * 4) != 0)
+			{
+				throw std::runtime_error(
+					std::format("verify: variant index {} does not match its source cell", k));
+			}
+		}
+	}
+
+	std::cout << std::format("tile variant {} -> {}: {} tiles in {} sheet(s) -> {} ({} B) + {}, all verified\n",
+	                         orig_pak, sub_pak, covered_ids.size(), output.sprites.size(), out_pak_path.string(),
+	                         fs::file_size(out_pak_path), out_json_path.filename().string());
+}
+
 // Reads the variable-size source cell a registered object points at and bakes its per-sheet
 // colorkey (the sheet's first pixel - the original engine's rule, Sprite.cpp:80) to alpha 0 with
 // RGB preserved underneath: the 'keyed' processing class (map objects are transparent, unlike the
@@ -1381,6 +1513,23 @@ int main(int argc, char* argv[])
 			const fs::path out_pak = argv[3];
 			const fs::path tiles_dir = argc >= 5 ? fs::path(argv[4]) : fs::path("build/png_sprites");
 			build_tiles(registry_path, out_pak, tiles_dir);
+			return 0;
+		}
+
+		if (std::string_view(argv[1]) == "tiles-variant")
+		{
+			if (argc < 7 || argc > 8)
+			{
+				std::cout << usage;
+				return 1;
+			}
+			const fs::path registry_path = argv[2];
+			const std::string orig_pak = argv[3];
+			const std::string sub_pak = argv[4];
+			const fs::path out_pak = argv[5];
+			const fs::path out_json = argv[6];
+			const fs::path tiles_dir = argc >= 8 ? fs::path(argv[7]) : fs::path("build/png_sprites");
+			build_tile_variant(registry_path, orig_pak, sub_pak, out_pak, out_json, tiles_dir);
 			return 0;
 		}
 

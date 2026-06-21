@@ -27,8 +27,8 @@ from pathlib import Path
 
 repo = Path(__file__).resolve().parents[3]
 paktool = repo / "build" / "bin" / "x64" / "debug" / "paktool.exe"
-items_path = repo / "assets" / "client" / "items.json"
-lang_path = repo / "assets" / "client" / "lang.json"
+items_path = repo / "assets" / "client" / "data" / "items.json"
+lang_path = repo / "assets" / "client" / "data" / "lang.json"
 colors_header = repo / "projects" / "client" / "appearance_colors.h"
 overrides_path = repo / "projects" / "tools" / "assetc" / "items_overrides.json"
 state_path = repo / "build" / "itemreview" / "review_state.json"

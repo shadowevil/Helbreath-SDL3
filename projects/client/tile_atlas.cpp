@@ -20,7 +20,8 @@ constexpr int rgba_bytes = 4; // bytes per RGBA pixel
 } // namespace
 
 bool tile_atlas::build(renderer& target, tile_sheet_set& sheets,
-                       const std::vector<std::uint16_t>& used_tile_ids)
+                       const std::vector<std::uint16_t>& used_tile_ids, tile_sheet_set* override_sheets,
+                       const std::unordered_map<std::uint16_t, hb::shared::game::tile_sheet_cell>* override_cells)
 {
 	m_tile_to_frame.clear();
 	m_atlas = sprite{};
@@ -56,18 +57,32 @@ bool tile_atlas::build(renderer& target, tile_sheet_set& sheets,
 		for (int slot = 0; slot < count; ++slot)
 		{
 			const std::uint16_t id = ids[slot];
-			const hb::shared::game::tile_sheet_cell cell = hb::shared::game::tile_sheet_cell_of(id);
-			if (cell.sprite >= sheets.sprite_count())
+
+			// A tile_id's cell normally comes from the main tile pak; an active variant overlay (the
+			// holiday warehouse ground) supplies its own cell for the tile_ids it covers.
+			tile_sheet_set* source_sheets = &sheets;
+			hb::shared::game::tile_sheet_cell cell = hb::shared::game::tile_sheet_cell_of(id);
+			if (override_sheets != nullptr && override_cells != nullptr)
+			{
+				const auto overridden = override_cells->find(id);
+				if (overridden != override_cells->end())
+				{
+					source_sheets = override_sheets;
+					cell = overridden->second;
+				}
+			}
+
+			if (cell.sprite >= source_sheets->sprite_count())
 			{
 				hb::log::warning("tile atlas: tile_id {} maps to missing sheet {}", id, cell.sprite);
 				continue;
 			}
-			const decoded_tile_sheet* sheet = sheets.decoded(cell.sprite);
+			const decoded_tile_sheet* sheet = source_sheets->decoded(cell.sprite);
 			if (sheet == nullptr)
 			{
 				return false; // decode failure already logged
 			}
-			const hb::shared::pak::sprite& source = sheets.sprite_at(cell.sprite);
+			const hb::shared::pak::sprite& source = source_sheets->sprite_at(cell.sprite);
 			if (cell.frame >= source.frames.size())
 			{
 				hb::log::warning("tile atlas: tile_id {} maps to missing frame {} in sheet {}", id,

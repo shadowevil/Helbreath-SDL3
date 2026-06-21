@@ -34,6 +34,21 @@ public:
 	// is ignored - tiles have none.
 	void draw_scaled(renderer& target, std::size_t frame_index, const rect& dest);
 
+	// Draws the frame REPEATED (tiled) to fill a destination rectangle, clipping any partial tile at
+	// the right/bottom edge to the rect. The pivot is ignored. Use for a stretchable strip whose
+	// texture must keep its native scale (e.g. a panel header's parchment middle) rather than be
+	// smeared by scaling.
+	void draw_tiled(renderer& target, std::size_t frame_index, const rect& dest);
+
+	// Draws the frame rotated `angle_degrees` clockwise about its center, placed so its center sits at
+	// (center_x, center_y). The pivot is ignored. For small rotating markers (the minimap facing arrow).
+	void draw_rotated(renderer& target, std::size_t frame_index, int center_x, int center_y,
+	                  double angle_degrees);
+
+	// Draws the frame scaled into `dest`, modulated by `tint` (rgb + alpha). The pivot is ignored. For
+	// semi-transparent panel fills and tinted, stretchable glow slices.
+	void draw_tinted_scaled(renderer& target, std::size_t frame_index, const rect& dest, const color& tint);
+
 	// Draws only the leftmost clip_width pixels of the frame (the original's
 	// PutSpriteFastWidth - e.g. the loading progress bar).
 	void draw_partial_width(renderer& target, std::size_t frame_index, int x, int y, int clip_width);

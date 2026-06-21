@@ -40,6 +40,8 @@ public:
 	                                                      int width, int height) override;
 	void draw(const texture& source_texture, const rect& source, int dest_x, int dest_y) override;
 	void draw_scaled(const texture& source_texture, const rect& source, const rect& dest) override;
+	void draw_rotated(const texture& source_texture, const rect& source, const rect& dest,
+	                  double angle_degrees) override;
 	void draw_tinted(const texture& source_texture, const rect& source, int dest_x, int dest_y,
 	                 const color& tint) override;
 	void draw_tinted_additive(const texture& source_texture, const rect& source, int dest_x, int dest_y,

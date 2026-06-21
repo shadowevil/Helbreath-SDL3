@@ -70,6 +70,51 @@ void sprite::draw_scaled(renderer& target, std::size_t frame_index, const rect& 
 	target.draw_scaled(*m_sheet, source, dest);
 }
 
+void sprite::draw_tiled(renderer& target, std::size_t frame_index, const rect& dest)
+{
+	const hb::shared::pak::sprite_frame* frame = resolve_frame(frame_index);
+	if (frame == nullptr || dest.width <= 0 || dest.height <= 0 || frame->width <= 0 || frame->height <= 0)
+	{
+		return;
+	}
+	const rect source{frame->x, frame->y, frame->width, frame->height};
+	// repeat the source across the destination; the scissor clips the partial tiles at the far edges
+	target.push_clip(dest);
+	for (int ty = dest.y; ty < dest.y + dest.height; ty += frame->height)
+	{
+		for (int tx = dest.x; tx < dest.x + dest.width; tx += frame->width)
+		{
+			target.draw(*m_sheet, source, tx, ty);
+		}
+	}
+	target.pop_clip();
+}
+
+void sprite::draw_rotated(renderer& target, std::size_t frame_index, int center_x, int center_y,
+                          double angle_degrees)
+{
+	const hb::shared::pak::sprite_frame* frame = resolve_frame(frame_index);
+	if (frame == nullptr)
+	{
+		return;
+	}
+	const rect source{frame->x, frame->y, frame->width, frame->height};
+	const rect dest{center_x - frame->width / 2, center_y - frame->height / 2, frame->width, frame->height};
+	target.draw_rotated(*m_sheet, source, dest, angle_degrees);
+}
+
+void sprite::draw_tinted_scaled(renderer& target, std::size_t frame_index, const rect& dest, const color& tint)
+{
+	const hb::shared::pak::sprite_frame* frame = resolve_frame(frame_index);
+	if (frame == nullptr || dest.width <= 0 || dest.height <= 0)
+	{
+		return;
+	}
+	const rect source{frame->x, frame->y, frame->width, frame->height};
+	target.draw_tinted_scaled(*m_sheet, source, static_cast<float>(dest.x), static_cast<float>(dest.y),
+	                          static_cast<float>(dest.width), static_cast<float>(dest.height), tint);
+}
+
 void sprite::draw_partial_width(renderer& target, std::size_t frame_index, int x, int y, int clip_width)
 {
 	const hb::shared::pak::sprite_frame* frame = resolve_frame(frame_index);

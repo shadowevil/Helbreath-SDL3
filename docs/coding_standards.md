@@ -585,6 +585,47 @@ log::error("connection lost: {}", reason);
 
 ---
 
+## 14. Reuse & the UI Kit
+
+Do not re-implement what the codebase already provides. Before writing UI draw code, reach
+for the shared helpers; a copy-pasted draw loop is a defect to be collapsed, not a style
+choice. This section codifies the `/simplify` consolidation pass, which removed roughly eight
+duplicated button-draw loops, six per-screen font loads, five copies of the title-plate math,
+and several screen-local color sets. Reusing the kit is now the standard, not an option.
+
+### Shared draw helpers (`content_box.h`)
+
+- **Kit buttons** -> `draw_kit_button(target, buttons_sprite, label_font, area, label, base_frame, hovered, pressed)`.
+  It owns the normal/hover/pressed frame selection (`base_frame` + 0/1/2) and the centered,
+  shadowed label. Never re-write the "pick the frame by state, draw it, then center the label"
+  loop in a screen.
+- **Title on a content-box plate** -> `draw_content_box_title(...)` centers a title on a
+  dialog header's label plate; `draw_standalone_title_plate(...)` draws a floating plate above
+  a headerless panel. Do not hand-roll the label-rect + `measure_text` + centering math.
+
+### Shared resources
+
+- **Colors live in `ui_colors.h`** - `button_label`, `button_label_shadow`, `title_on_label`,
+  `dialog_good`, `dialog_bad`, the panel inks, and so on. Reference them; never redeclare a
+  color literal inside a screen `.cpp`. A new shared shade goes in `ui_colors.h`, once.
+- **Fonts come from `screen_context`** - `font_regular`, `font_bold`, `font_medieval`,
+  `font_label`. They are loaded once per process and rebaked on rescale centrally. Never load
+  a per-screen font (no screen-local `m_label_font` and its rescale plumbing).
+
+### Measure once, draw many
+
+Static layout - text metrics, auto-sized panels, button rectangles that never change for a
+screen's lifetime - is computed in the constructor and cached. `render()` only draws; it does
+not re-measure every frame. (`exit_screen` is the reference: it measures its farewell block
+and panel once in the constructor.)
+
+### When a helper is missing
+
+The signal is the fourth screen that needs the same draw. At that point add a shared helper
+next to the content-box / UI-kit helpers rather than copying the third one again.
+
+---
+
 ## Quick Reference
 
 | Element | Convention | Example |
@@ -613,3 +654,5 @@ log::error("connection lost: {}", reason);
 | Output | `hb::log` only | `log::info("x {}", y)` - never raw `std::cout` (CLI data output excepted) |
 | Crashes | `runtime_error.log` | `log::initialize` first in `main`, `report_crash` in catch |
 | JSON keys | `snake_case` | `"pivot_x": 3` |
+| UI draw | shared kit helpers | `draw_kit_button`, colors from `ui_colors.h`, fonts from `screen_context` |
+| Reuse | no copy-paste boilerplate | 4th copy of a draw -> extract a shared helper (§14) |

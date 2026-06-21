@@ -5,18 +5,26 @@
 
 #include "asset_ids.h"
 #include "autotest.h"
+#include "content_box.h"
 #include "entity_renderer.h"
 #include "lang.h"
 #include "login_screen.h"
 #include "main_menu_screen.h"
 #include "screen_manager.h"
+#include "sprite.h"
 #include "ui_colors.h"
 
 #include "shared/net/protocol.h"
 #include "shared/util/claude_testing.h"
 #include "shared/util/log.h"
 
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <exception>
 #include <format>
+#include <memory>
+#include <string_view>
 #include <vector>
 
 namespace hb::client
@@ -26,84 +34,184 @@ namespace
 
 constexpr color background_color{0, 0, 0, 255};
 
-// slot geometry from the original (Game.cpp:19963+): four columns, boxes drawn at
-// (110 + i*109 - 7, 63 - 9)
-constexpr int slot_count = 4;
-constexpr int slot_x_first = 103;
-constexpr int slot_x_step = 109;
-constexpr int slot_y = 54;
+// Diablo-2-LoD-style character grid: 3 columns x 2 rows (max 6) in a plain, semi-transparent content-box
+// panel with a standalone title label plate above it. Each entry shows a standing paper doll facing south, a
+// bold white name and its level beside it. The whole entry-set is inset from the panel border by a content
+// padding so it is not flush; entries sit 1px apart and hug their doll with only a few px of inner padding.
+// The selected entry gets a pulsing 8-slice glow and a hovered one a faint hint of the same glow.
+constexpr int slot_count = 6;
+constexpr int grid_cols = 3;
+constexpr int grid_rows = 2;
 
-// the five side buttons share x 360..545; y bands from the original hover tests
+constexpr int side_margin = 14;                // panels use more of the screen width
+constexpr int panel_w = 640 - 2 * side_margin; // 612
+constexpr float grid_fill_opacity = 0.75f;     // 25% transparent so the background shows through
+constexpr float panel_fill_darken = 0.50f;     // then darken the panel interior (50%)
+
+// the character grid panel (plain: no header / no bottom ornament), kept compact so the status panel can grow
+constexpr rect grid_panel{side_margin, 72, panel_w, 221};
+constexpr int grid_frame_clear = 16; // px to clear the thick frame
+constexpr int content_pad = 15;      // px the whole entry-set is inset from the frame's inner edge (not flush)
+constexpr int grid_inset = grid_frame_clear + content_pad;
+constexpr rect grid_interior{grid_panel.x + grid_inset, grid_panel.y + grid_inset,
+                             grid_panel.width - 2 * grid_inset, grid_panel.height - 2 * grid_inset};
+
+// entries: each cell sits 1px from its neighbours and hugs the doll with a few px of inner padding
+constexpr int entry_gap = 1;
+constexpr int entry_inner_pad = 9; // a few px of breathing room so equipped dolls do not bleed past the cell
+constexpr int entry_w = (grid_interior.width - (grid_cols - 1) * entry_gap) / grid_cols;
+constexpr int entry_h = (grid_interior.height - (grid_rows - 1) * entry_gap) / grid_rows;
+// the standing doll's measured extent relative to its foot anchor (from the character art)
+constexpr int doll_visible_h = 61;        // standing height in px
+constexpr int doll_top_above_anchor = 55; // visible top is this far above the foot anchor
+constexpr int doll_left_of_anchor = 11;   // visible left is this far left of the foot anchor
+constexpr int doll_right_of_anchor = 12;  // visible right is this far right of the foot anchor
+// within an entry: doll on the left (hugged by the inner padding), name + level stacked to its right
+constexpr int entry_doll_dx = entry_inner_pad + doll_left_of_anchor;                   // doll foot x from entry left
+constexpr int entry_doll_dy = (entry_h - doll_visible_h) / 2 + doll_top_above_anchor;  // foot y (doll centred)
+constexpr int entry_text_dx = entry_doll_dx + doll_right_of_anchor + 8;                // name/level x from entry left
+constexpr int entry_name_dy = entry_h / 2 - 14;                                        // name y from the entry top
+constexpr int entry_level_dy = entry_h / 2 + 4;                                        // level y from the entry top
+
+// the account status panel (plain), below the grid - enlarged to fill the screen height (account notices)
+constexpr rect status_panel{side_margin, 305, panel_w, 119};
+
+// the five action buttons, horizontal along the bottom (kit XL width fits the long labels)
 constexpr int button_count = 5;
-constexpr int button_left = 360;
-constexpr int button_right = 545;
-constexpr int button_tops[button_count] = {283, 316, 346, 376, 406};
-constexpr int button_bottoms[button_count] = {315, 345, 375, 405, 435};
+constexpr int nav_button_w = 118;
+constexpr int nav_button_h = 18;
+constexpr int nav_button_gap = 6;
+constexpr int nav_button_y = 438;
+constexpr int nav_buttons_total = button_count * nav_button_w + (button_count - 1) * nav_button_gap;
+constexpr int nav_button_first_x = (640 - nav_buttons_total) / 2;
 
 constexpr int button_start = 0;
 constexpr int button_new_character = 1;
 constexpr int button_delete_character = 2;
 constexpr int button_change_password = 3;
 constexpr int button_back = 4;
+constexpr const char* nav_button_ids[button_count] = {"charselect.btn_start", "charselect.btn_new",
+                                                      "charselect.btn_delete", "charselect.btn_password",
+                                                      "charselect.btn_logout"};
 
-// the character walks inside the slot's oval window, rotating to show every
-// direction. Anchors tuned against our slot art (user-calibrated).
-constexpr int slot_character_x_first = 157;
-constexpr int slot_character_y = 152;
-constexpr int slot_name_x_first = 112;
-constexpr int slot_name_y = 178;
-constexpr int slot_level_x_first = 138;
-constexpr int slot_level_y = 195;
-constexpr double slot_turn_seconds = 1.1;
+// the selected entry's glow pulses; a hovered entry shows a faint hint of the same glow; two clicks on an
+// entry within this window are a double-click (enter)
+constexpr double glow_pulse_speed = 3.2;        // rad/s
+constexpr std::uint8_t hover_glow_alpha = 60;   // just a hint of the selection glow on hover
+constexpr double double_click_seconds = 0.35;
+constexpr color name_color{255, 255, 255, 255};  // bold white character name
+constexpr color level_color{214, 198, 168, 255}; // softer level line
+constexpr int title_gap = 2; // px the title plate sits above the grid panel's top edge (no overlap)
 
-// delete query layout (original UpdateScreen_OnQueryDeleteCharacter): the stone
-// message panel at (162,125), sprite-font title, name line, question, Yes / No
-constexpr int delete_panel_x = 162, delete_panel_y = 125;
-constexpr int delete_title_x = 258, delete_title_y = 160;
-constexpr int delete_label_x = 215, delete_label_y = 195;
-constexpr int delete_name_x = 335, delete_name_y = 195;
-constexpr int delete_question_left = 178, delete_question_right = 453, delete_question_y = 220;
-constexpr int delete_yes_x = 200, delete_no_x = 370, delete_buttons_y = 244;
+// the on-screen rect of a grid entry (0..5, left-to-right top-to-bottom), 1px gaps between
+[[nodiscard]] rect entry_rect(int slot)
+{
+	const int col = slot % grid_cols;
+	const int row = slot / grid_cols;
+	return rect{grid_interior.x + col * (entry_w + entry_gap), grid_interior.y + row * (entry_h + entry_gap),
+	            entry_w, entry_h};
+}
 
-// password change layout (original UpdateScreen_OnChangePassword): the large
-// dialog at (153,112) with its baked form-text layer and corner accent; the
-// account row plus three password inputs; Change / Cancel at y 320
-constexpr int password_panel_x = 153, password_panel_y = 112;
-constexpr int password_accent_dx = 157, password_accent_dy = 109;
-// rows from the original (labels x 206, values x 314, y 155/179/203/227)
-constexpr int password_label_x = 206;
-constexpr int password_value_x = 314;
-constexpr int password_row_ys[4] = {155, 179, 203, 227};
-constexpr const char* password_label_ids[4] = {"charselect.password_account",
-                                               "charselect.password_old",
-                                               "charselect.password_new",
-                                               "charselect.password_confirm"};
-constexpr rect password_field_rects[3] = {
-	{310, 175, 115, 20}, {310, 199, 115, 20}, {310, 223, 115, 20}};
-// guidance fills the space between the form and the buttons: a live match line,
-// directions, and the warning
-constexpr int password_text_center_x = 320;
-constexpr int password_match_y = 254;
-constexpr int password_hint1_y = 272;
-constexpr int password_hint2_y = 287;
-constexpr int password_warning_y = 302;
-constexpr int password_change_x = 197, password_cancel_x = 370, password_buttons_y = 320;
+// the on-screen rect of action button `index` (0..4)
+[[nodiscard]] rect nav_button_rect(int index)
+{
+	return rect{nav_button_first_x + index * (nav_button_w + nav_button_gap), nav_button_y, nav_button_w,
+	            nav_button_h};
+}
+
+// the grid entry under (x, y) in screen coords, or -1
+[[nodiscard]] int slot_at(int x, int y)
+{
+	for (int i = 0; i < slot_count; ++i)
+	{
+		if (entry_rect(i).contains(x, y))
+		{
+			return i;
+		}
+	}
+	return -1;
+}
+
+// the 8-slice pulsing glow around a slot: corners 1:1, edges stretched, all modulated by `alpha`
+void draw_select_glow(renderer& target, sprite& glow, const rect& area, std::uint8_t alpha)
+{
+	const color tint{255, 255, 255, alpha};
+	const int cw = glow.get_frame(ui_widgets::glow_tl).width;
+	const int ch = glow.get_frame(ui_widgets::glow_tl).height;
+	const int rx = area.x + area.width - cw;
+	const int by = area.y + area.height - ch;
+	glow.draw_tinted(target, ui_widgets::glow_tl, area.x, area.y, tint);
+	glow.draw_tinted(target, ui_widgets::glow_tr, rx, area.y, tint);
+	glow.draw_tinted(target, ui_widgets::glow_bl, area.x, by, tint);
+	glow.draw_tinted(target, ui_widgets::glow_br, rx, by, tint);
+	glow.draw_tinted_scaled(target, ui_widgets::glow_t, rect{area.x + cw, area.y, area.width - 2 * cw, ch}, tint);
+	glow.draw_tinted_scaled(target, ui_widgets::glow_b, rect{area.x + cw, by, area.width - 2 * cw, ch}, tint);
+	glow.draw_tinted_scaled(target, ui_widgets::glow_l, rect{area.x, area.y + ch, cw, area.height - 2 * ch}, tint);
+	glow.draw_tinted_scaled(target, ui_widgets::glow_r, rect{rx, area.y + ch, cw, area.height - 2 * ch}, tint);
+}
+
+// both dialogs are content-box panels (thick frame + header 2 label, no bottom ornament), CENTERED on
+// screen, with the same button bottom margin. The kit L button is 74x17.
+constexpr int query_button_width = 74, query_button_height = 17;
+// dialog text reads on the dark content-box interior (the parchment inks are for the page art)
+constexpr color dialog_label = ui_colors::panel_hint;
+constexpr color dialog_value = ui_colors::panel_body;
+constexpr color dialog_good = ui_colors::dialog_good;
+constexpr color dialog_bad = ui_colors::dialog_bad;
+constexpr color dialog_veil{0, 0, 0, 140}; // dims the page behind a modal dialog (matches the overlay)
+constexpr int dialog_content_top = 44;          // first content row below the panel top edge
+constexpr int dialog_button_gap = 24;           // gap inside a pair of dialog buttons
+constexpr int dialog_button_bottom_margin = 22; // button bottom edge to the panel bottom (same for every dialog)
+
+[[nodiscard]] constexpr rect centered_dialog(int w, int h)
+{
+	return rect{(640 - w) / 2, (480 - h) / 2, w, h};
+}
+[[nodiscard]] constexpr int dialog_buttons_y(const rect& area)
+{
+	return area.y + area.height - dialog_button_bottom_margin - query_button_height;
+}
+[[nodiscard]] constexpr int dialog_pair_left(const rect& area)
+{
+	return area.x + (area.width - (2 * query_button_width + dialog_button_gap)) / 2;
+}
+
+// the delete-character confirm dialog (name line + question, vertically centred; Yes / No)
+constexpr int delete_panel_w = 315, delete_panel_h = 171;
+constexpr rect delete_area = centered_dialog(delete_panel_w, delete_panel_h);
+constexpr int delete_buttons_y = dialog_buttons_y(delete_area);
+constexpr int delete_yes_x = dialog_pair_left(delete_area);
+constexpr int delete_no_x = delete_yes_x + query_button_width + dialog_button_gap;
+
+// the change-password dialog: account row plus three password inputs, guidance lines, Change / Cancel
+constexpr int password_panel_w = 322, password_panel_h = 255;
+constexpr rect password_area = centered_dialog(password_panel_w, password_panel_h);
+constexpr int password_label_x = password_area.x + 53;
+constexpr int password_value_x = password_area.x + 161;
+constexpr int password_field_x = password_area.x + 157;
+constexpr int password_text_center_x = password_area.x + 161; // ~ panel centre
+constexpr int password_row_ys[4] = {password_area.y + 43, password_area.y + 67, password_area.y + 91,
+                                    password_area.y + 115};
+constexpr rect password_field_rects[3] = {{password_field_x, password_area.y + 63, 115, 20},
+                                          {password_field_x, password_area.y + 87, 115, 20},
+                                          {password_field_x, password_area.y + 111, 115, 20}};
+constexpr int password_match_y = password_area.y + 142;
+constexpr int password_hint1_y = password_area.y + 160;
+constexpr int password_hint2_y = password_area.y + 175;
+constexpr int password_warning_y = password_area.y + 192;
+constexpr int password_buttons_y = dialog_buttons_y(password_area);
+constexpr int password_change_x = dialog_pair_left(password_area);
+constexpr int password_cancel_x = password_change_x + query_button_width + dialog_button_gap;
+constexpr const char* password_label_ids[4] = {"charselect.password_account", "charselect.password_old",
+                                               "charselect.password_new", "charselect.password_confirm"};
 constexpr std::size_t password_max = hb::shared::net::account_password_size;
 
-constexpr int query_button_width = 74, query_button_height = 20;
-
-constexpr color ink = ui_colors::parchment_ink;
-constexpr color value_ink = ui_colors::parchment_value_ink;
 
 int button_at(int x, int y)
 {
-	if (x <= button_left || x >= button_right)
-	{
-		return -1;
-	}
 	for (int i = 0; i < button_count; ++i)
 	{
-		if (y >= button_tops[i] && y <= button_bottoms[i])
+		if (nav_button_rect(i).contains(x, y))
 		{
 			return i;
 		}
@@ -123,8 +231,7 @@ character_select_screen::character_select_screen(screen_context& context, std::s
 	  m_old_password(password_field_rects[0], context.font_regular, true, password_max),
 	  m_new_password(password_field_rects[1], context.font_regular, true, password_max),
 	  m_confirm_password(password_field_rects[2], context.font_regular, true, password_max),
-	  m_overlay(context.font_regular, context.font_medieval,
-	            context.ui_widgets[ui_widgets::overlay_panel]),
+	  m_overlay(context.font_regular, context.ui_widgets[ui_widgets::content_box]),
 	  m_autotest_spec(std::move(autotest_spec))
 {
 	m_password_boxes.add(m_old_password);
@@ -147,13 +254,13 @@ void character_select_screen::rebuild_slot_dolls()
 	{
 		game::player& character = m_characters[i];
 		character.look() = summaries[i].look;
-		// the original slots show the character walking in place, rotating
-		character.start_action(game::entity_action::walk_peace);
-		character.set_direction(4);
-		m_slot_dolls.emplace_back(character,
-		                          slot_character_x_first + static_cast<int>(i) * slot_x_step,
-		                          slot_character_y);
-		m_slot_levels.push_back(std::format("{}", summaries[i].level));
+		// stand still, facing south (toward the camera); no walking, no rotation
+		character.start_action(game::entity_action::stand_peace);
+		character.set_direction(4); // 4 = south
+		const rect entry = entry_rect(static_cast<int>(i));
+		m_slot_dolls.emplace_back(character, entry.x + entry_doll_dx, entry.y + entry_doll_dy);
+		const int level = summaries[i].level;
+		m_slot_levels.push_back(std::vformat(lang::get("charselect.level"), std::make_format_args(level)));
 	}
 }
 
@@ -215,28 +322,72 @@ void character_select_screen::handle_event(const event& incoming)
 		return;
 	}
 
+	// ESC returns to the menu
 	if (incoming.type == event_type::key_down && incoming.key == key_code::escape)
 	{
-		m_context.manager.set_screen<main_menu_screen>(); // original ESC behavior
+		m_context.manager.set_screen<main_menu_screen>();
 		return;
 	}
 
+	// keyboard navigation of the 3x2 grid; Enter enters the game with the selected character
+	if (incoming.type == event_type::key_down)
+	{
+		const int filled = static_cast<int>(m_slot_dolls.size());
+		int col = m_selected_slot % grid_cols;
+		int row = m_selected_slot / grid_cols;
+		bool moved = false;
+		switch (incoming.key)
+		{
+		case key_code::left:
+			col = std::max(0, col - 1);
+			moved = true;
+			break;
+		case key_code::right:
+			col = std::min(grid_cols - 1, col + 1);
+			moved = true;
+			break;
+		case key_code::up:
+			row = std::max(0, row - 1);
+			moved = true;
+			break;
+		case key_code::down:
+			row = std::min(grid_rows - 1, row + 1);
+			moved = true;
+			break;
+		case key_code::enter:
+			send_enter_game();
+			return;
+		default:
+			break;
+		}
+		if (moved)
+		{
+			const int target = row * grid_cols + col;
+			if (target < filled) // only land on a filled slot
+			{
+				m_selected_slot = target;
+			}
+			return;
+		}
+	}
+
+	// click a slot to select; double-click a slot to enter; otherwise a button click acts
 	if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left)
 	{
-		// slot click: sticky selection like the original's focus
-		const hb::shared::pak::sprite_frame slot_frame =
-			m_context.ui_widgets[ui_widgets::buttons].get_frame(ui_widgets::slot_box_normal);
-		for (int i = 0; i < slot_count; ++i)
+		const int slot = slot_at(incoming.x, incoming.y);
+		if (slot >= 0 && static_cast<std::size_t>(slot) < m_slot_dolls.size())
 		{
-			const int left = slot_x_first + i * slot_x_step;
-			if (incoming.x >= left && incoming.x < left + slot_frame.width &&
-			    incoming.y >= slot_y && incoming.y < slot_y + slot_frame.height)
+			const bool double_click =
+				slot == m_last_click_slot && (m_anim_elapsed - m_last_click_at) <= double_click_seconds;
+			m_selected_slot = slot;
+			m_last_click_slot = slot;
+			m_last_click_at = m_anim_elapsed;
+			if (double_click)
 			{
-				m_selected_slot = i;
-				return;
+				send_enter_game();
 			}
+			return;
 		}
-
 		const int button = button_at(incoming.x, incoming.y);
 		if (button >= 0)
 		{
@@ -417,19 +568,10 @@ void character_select_screen::update(double step_seconds)
 {
 	m_overlay.update(step_seconds);
 	m_password_boxes.update(step_seconds);
-	m_turn_elapsed += step_seconds;
-	const bool turn_now = m_turn_elapsed >= slot_turn_seconds;
-	if (turn_now)
-	{
-		m_turn_elapsed -= slot_turn_seconds;
-	}
+	m_anim_elapsed += step_seconds;
 	for (doll& slot_doll : m_slot_dolls)
 	{
-		slot_doll.update(step_seconds);
-		if (turn_now)
-		{
-			slot_doll.subject().turn(1);
-		}
+		slot_doll.update(step_seconds); // advance the standing idle animation (no turning)
 	}
 
 #ifdef DEF_CLAUDE_TESTING
@@ -470,6 +612,25 @@ void character_select_screen::update(double step_seconds)
 			rebuild_slot_dolls();
 			m_selected_slot = 0;
 			send_enter_game();
+		}
+		else if (op == "demo")
+		{
+			// seed up to 6 demo characters with varied looks to exercise the grid (visual capture only)
+			const int n = parts.size() >= 2 ? std::clamp(std::stoi(parts[1]), 0, slot_count) : 4;
+			std::vector<hb::shared::net::character_summary> demo;
+			for (int i = 0; i < n; ++i)
+			{
+				hb::shared::net::character_summary entry;
+				entry.name = std::format("Hero{}", i + 1);
+				entry.level = static_cast<std::uint16_t>(1 + i * 9);
+				entry.look.sex = static_cast<std::uint8_t>(i % 2);
+				entry.look.hair_style = static_cast<std::uint8_t>(i % 8);
+				entry.look.hair_color = static_cast<std::uint8_t>((i * 3) % 16);
+				demo.push_back(entry);
+			}
+			m_context.session.characters = std::move(demo);
+			rebuild_slot_dolls();
+			m_selected_slot = 0;
 		}
 	}
 #endif
@@ -601,50 +762,65 @@ void character_select_screen::update(double step_seconds)
 
 void character_select_screen::render_delete_confirm(renderer& target)
 {
-	sprite& widgets = m_context.ui_widgets[ui_widgets::overlay_panel];
-	widgets.draw(target, 0, delete_panel_x, delete_panel_y);
+	sprite& box = m_context.ui_widgets[ui_widgets::content_box];
+	const rect area = delete_area;
+	draw_content_box(target, box, area,
+	                 content_box_style{.thick_frame = true, .header = 2, .show_label = true,
+	                                   .bottom_ornament = false});
 
-	m_context.font_medieval.draw_text_embossed(target, lang::get("charselect.delete_title"),
-	                                           delete_title_x, delete_title_y,
-	                                           ui_colors::sprfont_headline,
-	                                           ui_colors::sprfont_headline_emboss);
+	// title on the header label plate
 	font& body = m_context.font_regular;
-	body.draw_text(target, lang::get("charselect.delete_name_label"), delete_label_x,
-	               delete_label_y, ink);
-	body.draw_text(target, m_delete_name, delete_name_x, delete_name_y, value_ink);
-	const std::string_view question = lang::get("charselect.delete_question");
-	const int question_x = delete_question_left +
-	                       (delete_question_right - delete_question_left -
-	                        body.measure_text(question)) / 2;
-	body.draw_text(target, question, question_x, delete_question_y, ink);
+	draw_content_box_title(target, box, area, body, lang::get("charselect.delete_title"));
 
+	// name line + question, vertically centred between the header plate and the buttons
+	const std::string_view name_label = lang::get("charselect.delete_name_label");
+	const std::string_view question = lang::get("charselect.delete_question");
+	const int line_h = body.get_line_height() + 6;
+	const int content_top = area.y + dialog_content_top;
+	const int row1_y = content_top + (delete_buttons_y - 12 - content_top - (2 * line_h - 6)) / 2;
+	const int row2_y = row1_y + line_h;
+	const int name_gap = 8;
+	const int name_total = body.measure_text(name_label) + name_gap + body.measure_text(m_delete_name);
+	const int name_x = area.x + (area.width - name_total) / 2;
+	body.draw_text(target, name_label, name_x, row1_y, dialog_label);
+	body.draw_text(target, m_delete_name, name_x + body.measure_text(name_label) + name_gap, row1_y,
+	               dialog_value);
+	body.draw_text(target, question, area.x + (area.width - body.measure_text(question)) / 2, row2_y,
+	               dialog_label);
+
+	// Yes / No as kit L buttons, hover-lit with a centered label
 	sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
-	const bool over_yes =
-		inside_button(m_context.mouse_x, m_context.mouse_y, delete_yes_x, delete_buttons_y);
-	const bool over_no =
-		inside_button(m_context.mouse_x, m_context.mouse_y, delete_no_x, delete_buttons_y);
-	buttons.draw(target, over_yes ? ui_widgets::yes_hover : ui_widgets::yes_idle, delete_yes_x,
-	             delete_buttons_y);
-	buttons.draw(target, over_no ? ui_widgets::no_hover : ui_widgets::no_idle, delete_no_x,
-	             delete_buttons_y);
+	const int btn_xs[2] = {delete_yes_x, delete_no_x};
+	const std::string_view btn_labels[2] = {lang::get("charselect.button_yes"),
+	                                        lang::get("charselect.button_no")};
+	for (int i = 0; i < 2; ++i)
+	{
+		const bool hovered = inside_button(m_context.mouse_x, m_context.mouse_y, btn_xs[i], delete_buttons_y);
+		draw_kit_button(target, buttons, m_context.font_label,
+		                rect{btn_xs[i], delete_buttons_y, query_button_width, query_button_height},
+		                btn_labels[i], ui_widgets::kit_btn_l_normal, hovered, false);
+	}
 }
 
 void character_select_screen::render_password_change(renderer& target)
 {
-	sprite& panel = m_context.ui_widgets[ui_widgets::password_panel];
-	panel.draw(target, ui_widgets::password_plate, password_panel_x, password_panel_y);
-	panel.draw(target, ui_widgets::password_form_text, password_panel_x, password_panel_y);
-	panel.draw(target, ui_widgets::password_accent, password_panel_x + password_accent_dx,
-	           password_panel_y + password_accent_dy);
+	sprite& box = m_context.ui_widgets[ui_widgets::content_box];
+	const rect area = password_area;
+	draw_content_box(target, box, area,
+	                 content_box_style{.thick_frame = true, .header = 2, .show_label = true,
+	                                   .bottom_ornament = false});
 
 	font& body = m_context.font_regular;
+	// title on the header label plate
+	draw_content_box_title(target, box, area, body, lang::get("charselect.password_title"));
+
 	for (int row = 0; row < 4; ++row)
 	{
 		body.draw_text(target, lang::get(password_label_ids[row]), password_label_x,
-		               password_row_ys[row], value_ink);
+		               password_row_ys[row], dialog_label);
 	}
 	body.draw_text(target, m_context.session.account, password_value_x, password_row_ys[0],
-	               value_ink);
+	               dialog_value);
 	m_password_boxes.render(target);
 
 	// live feedback and directions between the form and the buttons
@@ -657,21 +833,25 @@ void character_select_screen::render_password_change(renderer& target)
 	{
 		const bool match = m_new_password.get_value() == m_confirm_password.get_value();
 		draw_centered(lang::get(match ? "charselect.password_match" : "charselect.password_nomatch"),
-		              password_match_y, match ? ui_colors::form_good : ui_colors::form_bad);
+		              password_match_y, match ? dialog_good : dialog_bad);
 	}
-	draw_centered(lang::get("charselect.password_hint1"), password_hint1_y, ink);
-	draw_centered(lang::get("charselect.password_hint2"), password_hint2_y, ink);
-	draw_centered(lang::get("charselect.password_warning"), password_warning_y, ui_colors::form_bad);
+	draw_centered(lang::get("charselect.password_hint1"), password_hint1_y, dialog_label);
+	draw_centered(lang::get("charselect.password_hint2"), password_hint2_y, dialog_label);
+	draw_centered(lang::get("charselect.password_warning"), password_warning_y, dialog_bad);
 
+	// Change / Cancel as kit L buttons, hover-lit with a centered label
 	sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
-	const bool over_change =
-		inside_button(m_context.mouse_x, m_context.mouse_y, password_change_x, password_buttons_y);
-	const bool over_cancel =
-		inside_button(m_context.mouse_x, m_context.mouse_y, password_cancel_x, password_buttons_y);
-	buttons.draw(target, over_change ? ui_widgets::change_hover : ui_widgets::change_idle,
-	             password_change_x, password_buttons_y);
-	buttons.draw(target, over_cancel ? ui_widgets::cancel_hover : ui_widgets::cancel_idle,
-	             password_cancel_x, password_buttons_y);
+	const int btn_xs[2] = {password_change_x, password_cancel_x};
+	const std::string_view btn_labels[2] = {lang::get("charselect.button_change"),
+	                                        lang::get("account.button_cancel")};
+	for (int i = 0; i < 2; ++i)
+	{
+		const bool hovered =
+			inside_button(m_context.mouse_x, m_context.mouse_y, btn_xs[i], password_buttons_y);
+		draw_kit_button(target, buttons, m_context.font_label,
+		                rect{btn_xs[i], password_buttons_y, query_button_width, query_button_height},
+		                btn_labels[i], ui_widgets::kit_btn_l_normal, hovered, false);
+	}
 }
 
 void character_select_screen::render(renderer& target)
@@ -679,53 +859,75 @@ void character_select_screen::render(renderer& target)
 	target.clear(background_color);
 	m_context.ui_screens[ui_screens::character_select].draw(target, 0, 0, 0);
 
-	sprite& pieces = m_context.ui_widgets[ui_widgets::buttons];
+	sprite& box = m_context.ui_widgets[ui_widgets::content_box];
 
-	// the five button idles are pivot-positioned: draw at the origin
-	for (int i = 0; i < button_count; ++i)
+	// the character grid panel: a plain thick panel (no header / no bottom ornament), its interior fill
+	// semi-transparent so the ornate background shows through
+	draw_content_box(target, box, grid_panel,
+	                 content_box_style{.thick_frame = true, .header = 0, .bottom_ornament = false,
+	                                   .fill_opacity = grid_fill_opacity, .fill_darken = panel_fill_darken});
+
+	// the title on a standalone label plate riding fully above the panel's top edge
+	font& body = m_context.font_regular;
+	draw_standalone_title_plate(target, box, body, lang::get("charselect.title"),
+	                            grid_panel.x + grid_panel.width / 2, grid_panel.y, title_gap);
+
+	sprite& glow = m_context.ui_widgets[ui_widgets::select_glow];
+
+	// a faint hint of the selection glow on a hovered (non-selected, filled) entry, drawn under the doll/text
+	const int hover_slot = slot_at(m_context.mouse_x, m_context.mouse_y);
+	if (m_mode == panel_mode::none && hover_slot >= 0 && hover_slot != m_selected_slot &&
+	    static_cast<std::size_t>(hover_slot) < m_slot_dolls.size())
 	{
-		pieces.draw(target, ui_widgets::select_idle_first + static_cast<std::size_t>(i), 0, 0);
+		draw_select_glow(target, glow, entry_rect(hover_slot), hover_glow_alpha);
 	}
 
-	// slot boxes: selected slot gets the lit frame (original frames 61/62)
-	const hb::shared::pak::sprite_frame slot_frame = pieces.get_frame(ui_widgets::slot_box_normal);
-	font& body = m_context.font_regular;
+	// the selected-entry glow (pulsing intensity), drawn under the doll/text
+	if (static_cast<std::size_t>(m_selected_slot) < m_slot_dolls.size())
+	{
+		const double pulse = 0.65 + 0.35 * std::sin(m_anim_elapsed * glow_pulse_speed);
+		const auto alpha = static_cast<std::uint8_t>(std::clamp(pulse, 0.0, 1.0) * 255.0 + 0.5);
+		draw_select_glow(target, glow, entry_rect(m_selected_slot), alpha);
+	}
+
+	// the character cells: standing paper doll (south), bold white name, level below (empty slots blank)
+	font& name_font = m_context.font_bold;
+	const auto& characters = m_context.session.characters;
 	for (int i = 0; i < slot_count; ++i)
 	{
-		const std::size_t frame = (i == m_selected_slot) ? ui_widgets::slot_box_selected
-		                                                 : ui_widgets::slot_box_normal;
-		const int left = slot_x_first + i * slot_x_step;
-		pieces.draw(target, frame, left, slot_y);
-
-		if (static_cast<std::size_t>(i) < m_slot_dolls.size())
+		if (static_cast<std::size_t>(i) >= m_slot_dolls.size())
 		{
-			// the character walking in the slot's oval, name and level at the
-			// engraved label lines (user-calibrated positions)
-			const auto& summary = m_context.session.characters[static_cast<std::size_t>(i)];
-			m_slot_dolls[static_cast<std::size_t>(i)].render(m_context.entities);
-			body.draw_text(target, summary.name, slot_name_x_first + i * slot_x_step, slot_name_y,
-			               ui_colors::charselect_text);
-			body.draw_text(target, m_slot_levels[static_cast<std::size_t>(i)],
-			               slot_level_x_first + i * slot_x_step, slot_level_y,
-			               ui_colors::charselect_text);
+			continue;
 		}
-		else
-		{
-			const std::string_view empty_label = lang::get("charselect.empty");
-			const int label_x = left + (slot_frame.width - body.measure_text(empty_label)) / 2;
-			const int label_y = slot_y + (slot_frame.height - body.get_line_height()) / 2;
-			body.draw_text_shadowed(target, empty_label, label_x, label_y,
-			                        ui_colors::charselect_text, ui_colors::text_shadow);
-		}
+		const rect entry = entry_rect(i);
+		m_slot_dolls[static_cast<std::size_t>(i)].render(m_context.entities);
+		name_font.draw_text_shadowed(target, characters[static_cast<std::size_t>(i)].name,
+		                             entry.x + entry_text_dx, entry.y + entry_name_dy, name_color,
+		                             ui_colors::text_shadow);
+		body.draw_text_shadowed(target, m_slot_levels[static_cast<std::size_t>(i)], entry.x + entry_text_dx,
+		                        entry.y + entry_level_dy, level_color, ui_colors::text_shadow);
 	}
 
-	// hover variant over the idle when the mouse is in a button band
-	const int hovered = button_at(m_context.mouse_x, m_context.mouse_y);
-	if (hovered >= 0 && m_mode == panel_mode::none)
+	// the account status panel (plain), below the grid - empty until the server sends notices
+	draw_content_box(target, box, status_panel,
+	                 content_box_style{.thick_frame = true, .header = 0, .bottom_ornament = false,
+	                                   .fill_opacity = grid_fill_opacity, .fill_darken = panel_fill_darken});
+
+	// the five action buttons, horizontal along the bottom
+	sprite& nav = m_context.ui_widgets[ui_widgets::buttons];
+	for (int i = 0; i < button_count; ++i)
 	{
-		pieces.draw(target, ui_widgets::select_hover_first + static_cast<std::size_t>(hovered), 0, 0);
+		const rect r = nav_button_rect(i);
+		const bool over = m_mode == panel_mode::none && r.contains(m_context.mouse_x, m_context.mouse_y);
+		draw_kit_button(target, nav, m_context.font_label, r, lang::get(nav_button_ids[i]),
+		                ui_widgets::kit_btn_xl_normal, over, false);
 	}
 
+	if (m_mode != panel_mode::none)
+	{
+		// dim the page to give focus to the modal dialog
+		target.fill_rect(rect{0, 0, 640, 480}, dialog_veil);
+	}
 	if (m_mode == panel_mode::confirm_delete)
 	{
 		render_delete_confirm(target);

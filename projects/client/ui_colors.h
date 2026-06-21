@@ -51,4 +51,14 @@ inline constexpr color parchment_value_ink{25, 35, 25, 255};
 inline constexpr color form_good{20, 90, 20, 255};
 inline constexpr color form_bad{120, 20, 20, 255};
 
+// REMAKE: the shared "kit" UI palette used by every redesigned screen's buttons and titles. The button
+// label rides on the kit button art with a near-black shadow; the title ink is dark for the light header
+// label plate. The dialog feedback greens/reds are tuned to read on the dark, semi-transparent panels
+// (the lighter siblings of form_good/form_bad, which were tuned for light parchment).
+inline constexpr color button_label{245, 238, 222, 255};
+inline constexpr color button_label_shadow{18, 12, 8, 255};
+inline constexpr color title_on_label{46, 38, 28, 255};
+inline constexpr color dialog_good{120, 205, 120, 255};
+inline constexpr color dialog_bad{226, 130, 130, 255};
+
 } // namespace hb::client::ui_colors

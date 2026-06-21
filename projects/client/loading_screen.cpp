@@ -1,14 +1,19 @@
 #include "loading_screen.h"
 
 #include "asset_ids.h"
+#include "lang.h"
 #include "main_menu_screen.h"
 #include "screen_manager.h"
 
+#include "shared/game/pak.h"
 #include "shared/game/version.h"
 
 #include <algorithm>
+#include <array>
+#include <cstddef>
 #include <format>
 #include <string>
+#include <string_view>
 
 namespace hb::client
 {
@@ -16,15 +21,32 @@ namespace
 {
 
 constexpr color background_color{0, 0, 0, 255};
+constexpr int view_width = 640;
+constexpr int view_height = 480;
 
-// Original loading-bar geometry: frame 1 drawn width-clipped at (472, 442) in 640x480
-// space (Game.cpp:4115-4122; SCREENX/SCREENY normalized away per decisions.md).
-constexpr int bar_x = 472;
-constexpr int bar_y = 442;
-constexpr int bar_full_width = 118;
+// the bar is drawn at its ACTUAL pixel size (never scaled - it is the moving progress bar), centered
+// horizontally, sitting a fixed margin above the screen bottom
+constexpr int bar_bottom_margin = 25;
+constexpr int text_gap = 6; // gap between the "Loading..." line and the bar above it
 
-// demo sweep speed until real loading progress drives the reveal
-constexpr double sweep_pixels_per_second = 40.0;
+// the red fill frame is cropped to its colored pixels in the recipe (loading_bar fill crop origin
+// 35,10), so the client draws it at this offset inside the empty frame to seat it in the inner well
+constexpr int bar_fill_offset_x = 35;
+constexpr int bar_fill_offset_y = 10;
+
+// demo: one full reveal stands in for real loading until the streamed-asset state machine arrives
+constexpr double demo_fill_seconds = 3.0;
+
+constexpr color loading_text_color{236, 226, 206, 255};
+constexpr color loading_text_shadow{12, 10, 8, 255};
+constexpr color version_color{140, 150, 165, 255};
+constexpr int version_x = 8;
+constexpr int version_y = 460;
+
+// the stepped status labels (lang ids), shown after "Loading... " as the bar fills; all user-facing
+// text lives in lang.json
+constexpr std::array<std::string_view, 4> loading_steps{
+	"loading.step_data", "loading.step_maps", "loading.step_sprites", "loading.step_ready"};
 
 } // namespace
 
@@ -32,9 +54,9 @@ void loading_screen::update(double step_seconds)
 {
 	m_elapsed += step_seconds;
 
-	// demo: one full reveal stands in for real loading; the streamed-asset state
-	// machine replaces this when bulk assets arrive
-	if (!m_finished && m_elapsed * sweep_pixels_per_second >= bar_full_width)
+	// demo: one full reveal stands in for real loading; the streamed-asset state machine replaces this
+	// when bulk assets arrive
+	if (!m_finished && m_elapsed >= demo_fill_seconds)
 	{
 		m_finished = true;
 		m_context.manager.set_screen<main_menu_screen>();
@@ -44,14 +66,46 @@ void loading_screen::update(double step_seconds)
 void loading_screen::render(renderer& target)
 {
 	target.clear(background_color);
-	m_context.ui_screens[ui_screens::loading].draw(target, 0, 0, 0);
 
-	const int sweep = std::min(static_cast<int>(m_elapsed * sweep_pixels_per_second), bar_full_width);
-	m_context.ui_widgets[ui_widgets::loading_bar].draw_partial_width(target, 0, bar_x, bar_y, sweep);
+	const float fraction = static_cast<float>(std::clamp(m_elapsed / demo_fill_seconds, 0.0, 1.0));
+
+	// backdrop: the gate-menu background, then the bottom darkening flush to the screen bottom (behind
+	// the bar and the status text)
+	sprite& backdrop = m_context.ui_screens[ui_screens::menu_backdrop];
+	backdrop.draw(target, ui_screens::menu_backdrop_background, 0, 0);
+	const hb::shared::pak::sprite_frame darkening = backdrop.get_frame(ui_screens::menu_backdrop_darkening);
+	backdrop.draw(target, ui_screens::menu_backdrop_darkening, 0, view_height - darkening.height);
+
+	// the loading bar at its true pixel size (never scaled), centered, a fixed margin off the bottom:
+	// the empty frame, then the width-clipped red fill, then the gloss on top
+	sprite& bar = m_context.ui_widgets[ui_widgets::loading_bar];
+	const hb::shared::pak::sprite_frame empty = bar.get_frame(ui_widgets::loading_bar_empty);
+	const int bar_x = (view_width - empty.width) / 2;
+	const int bar_y = view_height - bar_bottom_margin - empty.height;
+	bar.draw(target, ui_widgets::loading_bar_empty, bar_x, bar_y);
+
+	// the fill is cropped to its colored pixels (transparent padding trimmed in the recipe), so it is
+	// seated at the red well's offset inside the empty frame and width-clipped to progress - revealing
+	// red from its first pixel with no dead zone
+	const hb::shared::pak::sprite_frame fill = bar.get_frame(ui_widgets::loading_bar_fill);
+	const int fill_width = static_cast<int>(static_cast<float>(fill.width) * fraction + 0.5f);
+	bar.draw_partial_width(target, ui_widgets::loading_bar_fill, bar_x + bar_fill_offset_x,
+	                       bar_y + bar_fill_offset_y, fill_width);
+
+	bar.draw(target, ui_widgets::loading_bar_gloss, bar_x, bar_y);
+
+	// "Loading... <step>" centered just above the bar; the prefix and every step label come from lang.json
+	const std::size_t step = std::min(static_cast<std::size_t>(fraction * static_cast<float>(loading_steps.size())),
+	                                  loading_steps.size() - 1);
+	const std::string status = std::format("{} {}", lang::get("loading.title"), lang::get(loading_steps[step]));
+	const int text_x = (view_width - m_context.font_regular.measure_text(status)) / 2;
+	const int text_y = bar_y - text_gap - m_context.font_regular.get_line_height();
+	m_context.font_regular.draw_text_shadowed(target, status, text_x, text_y, loading_text_color,
+	                                          loading_text_shadow);
 
 	// process-constant; formatted once instead of every frame
 	static const std::string version_line = std::format("client {}", hb::shared::build_description());
-	m_context.font_regular.draw_text(target, version_line, 8, 460, color{140, 150, 165, 255});
+	m_context.font_regular.draw_text(target, version_line, version_x, version_y, version_color);
 }
 
 } // namespace hb::client

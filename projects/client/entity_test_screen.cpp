@@ -85,7 +85,7 @@ entity_test_screen::entity_test_screen(screen_context& context, std::string spec
 	  m_renderer(context.target, context.asset_root, m_registry),
 	  m_camera(view_width, view_height, view_width / 2, view_height / 2, tile_pixels)
 {
-	static_cast<void>(m_registry.load(m_context.asset_root / "entity_registry.json"));
+	static_cast<void>(m_registry.load(m_context.asset_root / "data" / "entity_registry.json"));
 
 	// a real map's ground so the shadow and footing are judged on actual isometric terrain
 	try

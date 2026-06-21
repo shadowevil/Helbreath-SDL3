@@ -2,15 +2,26 @@
 
 #include "asset_ids.h"
 #include "character_select_screen.h"
+#include "content_box.h"
 #include "lang.h"
 #include "main_menu_screen.h"
-#include "panel.h"
 #include "screen_manager.h"
+#include "ui_colors.h"
 
+#include "shared/game/pak.h"
 #include "shared/net/protocol.h"
 #include "shared/util/claude_testing.h"
+#include "shared/util/log.h"
 
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <exception>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace hb::client
@@ -19,37 +30,178 @@ namespace
 {
 
 constexpr color background_color{0, 0, 0, 255};
+constexpr int view_width = 640;
+constexpr int view_height = 480;
 
-// original geometry (SCREENX/SCREENY normalized away): plate frame at (39,121),
-// revealed with the original's 25% additive ramp (panel.h ramp constants)
-constexpr int plate_x = 39;
-constexpr int plate_y = 121;
+// the content-box panel: reduced 25% from 300x250, dropped to the lower-centre. All the interior
+// positions below are relative to it, so moving/resizing the panel moves its contents with it.
+constexpr rect panel_area{207, 193, 225, 188};
 
-// input fields (Game.cpp:24700+): account at (180,162), password at (180,185),
-// caps from the shared wire format. Box rects tuned to the plate's recessed
-// strips (user-verified alignment)
-constexpr rect account_bounds{171, 158, 150, 20};
-constexpr rect password_bounds{171, 181, 150, 20};
+// account / password fields and their labels inside the panel
+constexpr int field_x = panel_area.x + 24;
+constexpr int field_width = panel_area.width - 48;
+constexpr int field_height = 18;
+constexpr int account_label_y = panel_area.y + 16;
+constexpr int account_field_y = panel_area.y + 32;
+constexpr int password_label_y = panel_area.y + 58;
+constexpr int password_field_y = panel_area.y + 74;
 
-// the plate's baked Connect / Cancel labels light up with hover overlay frames;
-// hit boxes from the original (Game.cpp:24740+)
-constexpr rect connect_box{80, 280, 84, 23};
-constexpr rect cancel_box{258, 280, 70, 23};
+// remember-username checkbox (box drawn at this corner; label to its right)
+constexpr int checkbox_x = panel_area.x + 24;
+constexpr int checkbox_y = panel_area.y + 100;
+
+// Login / Return as kit L buttons, a centered row near the bottom of the panel
+constexpr int button_gap = 16;
+constexpr int button_y = panel_area.y + 141;
+constexpr color label_color = ui_colors::gold_label;
+constexpr color label_shadow_color = ui_colors::text_shadow;
+
+// the two wall lanterns (user-supplied light rects (50,91,52,56) and (536,91,52,56)); the glow is
+// centered on each, and is 25% less intense than the main menu's torches
+constexpr int light_w = 52;
+constexpr int light_h = 56;
+struct lantern
+{
+	int center_x = 0;
+	int center_y = 0;
+	double phase = 0.0;
+};
+constexpr std::array<lantern, 2> lanterns{{
+	{50 + light_w / 2, 91 + light_h / 2, 0.0},
+	{536 + light_w / 2, 91 + light_h / 2, 2.5},
+}};
+
+constexpr int glow_texture_size = 128;
+constexpr color flame_color{255, 240, 180, 255}; // white-yellow
+constexpr double glow_min_intensity = 0.375;     // the menu's 0.5 x 0.75
+constexpr double glow_max_intensity = 0.75;      // the menu's 1.0 x 0.75
+constexpr double glow_base_radius = 90.0;
+constexpr double glow_radius_jitter = 0.12;
+
+[[nodiscard]] double flicker(double t, double phase)
+{
+	const double v = 0.62 + 0.22 * std::sin(t * 10.0 + phase) + 0.12 * std::sin(t * 17.3 + phase * 2.3)
+	                 + 0.08 * std::sin(t * 27.9 + phase * 0.6);
+	return std::clamp(v, 0.0, 1.0);
+}
+
+[[nodiscard]] std::unique_ptr<texture> make_glow(renderer& target, int size)
+{
+	std::vector<std::uint8_t> pixels(static_cast<std::size_t>(size) * static_cast<std::size_t>(size) * 4, 0);
+	const double center = (size - 1) / 2.0;
+	for (int y = 0; y < size; ++y)
+	{
+		for (int x = 0; x < size; ++x)
+		{
+			const double dx = x - center;
+			const double dy = y - center;
+			const double d = std::sqrt(dx * dx + dy * dy) / center;
+			double a = d < 1.0 ? 1.0 - d : 0.0;
+			a = a * a * a;
+			const std::size_t i =
+				(static_cast<std::size_t>(y) * static_cast<std::size_t>(size) + static_cast<std::size_t>(x)) * 4;
+			pixels[i + 0] = 255;
+			pixels[i + 1] = 255;
+			pixels[i + 2] = 255;
+			pixels[i + 3] = static_cast<std::uint8_t>(a * 255.0 + 0.5);
+		}
+	}
+	return target.create_texture(pixels.data(), size, size);
+}
+
+// the remembered-username store lives in the client's base directory (the asset root)
+[[nodiscard]] std::filesystem::path remembered_file(const std::filesystem::path& root)
+{
+	return root / "remembered_account.txt";
+}
+
+[[nodiscard]] std::string read_remembered(const std::filesystem::path& root)
+{
+	std::ifstream in(remembered_file(root));
+	std::string name;
+	if (in)
+	{
+		std::getline(in, name);
+	}
+	return name;
+}
+
+void write_remembered(const std::filesystem::path& root, const std::string& name)
+{
+	std::ofstream out(remembered_file(root), std::ios::trunc);
+	if (out)
+	{
+		out << name;
+	}
+}
+
+void delete_remembered(const std::filesystem::path& root)
+{
+	std::error_code ec;
+	std::filesystem::remove(remembered_file(root), ec);
+}
 
 } // namespace
 
 login_screen::login_screen(screen_context& context, std::string autotest_spec)
 	: screen(context),
-	  m_account(account_bounds, context.font_regular, false, hb::shared::net::account_name_size),
-	  m_password(password_bounds, context.font_regular, true,
+	  m_account(rect{field_x, account_field_y, field_width, field_height}, context.font_regular, false,
+	            hb::shared::net::account_name_size),
+	  m_password(rect{field_x, password_field_y, field_width, field_height}, context.font_regular, true,
 	             hb::shared::net::account_password_size),
-	  m_overlay(context.font_regular, context.font_medieval,
-	            context.ui_widgets[ui_widgets::overlay_panel]),
+	  m_overlay(context.font_regular, context.ui_widgets[ui_widgets::content_box]),
 	  m_autotest_spec(std::move(autotest_spec))
 {
 	m_boxes.add(m_account);
 	m_boxes.add(m_password);
 	m_boxes.activate(0);
+
+	m_glow = make_glow(m_context.target, glow_texture_size);
+	m_glow_size = glow_texture_size;
+
+	particle_config dust;
+	dust.bounds = rect{0, 0, view_width, view_height};
+	m_dust = std::make_unique<particle_system>(m_context.target, dust);
+
+	// prefill from the remembered username if one is stored
+	m_remembered_name = read_remembered(m_context.asset_root);
+	if (!m_remembered_name.empty())
+	{
+		m_account.set_value(m_remembered_name);
+		m_remember = true;
+	}
+}
+
+rect login_screen::button_rect(int index)
+{
+	const hb::shared::pak::sprite_frame f =
+		m_context.ui_widgets[ui_widgets::buttons].get_frame(ui_widgets::kit_btn_l_normal);
+	const int total = 2 * f.width + button_gap;
+	const int start_x = panel_area.x + (panel_area.width - total) / 2;
+	const int x = start_x + index * (f.width + button_gap);
+	return rect{x, button_y, f.width, f.height};
+}
+
+rect login_screen::checkbox_rect()
+{
+	const hb::shared::pak::sprite_frame box =
+		m_context.ui_widgets[ui_widgets::checkbox].get_frame(ui_widgets::checkbox_box);
+	return rect{checkbox_x, checkbox_y, box.width, box.height};
+}
+
+void login_screen::toggle_remember()
+{
+	m_remember = !m_remember;
+	if (m_remember)
+	{
+		m_remembered_name = m_account.get_value();
+		write_remembered(m_context.asset_root, m_remembered_name);
+	}
+	else
+	{
+		m_remembered_name.clear();
+		delete_remembered(m_context.asset_root);
+	}
 }
 
 void login_screen::handle_event(const event& incoming)
@@ -62,7 +214,7 @@ void login_screen::handle_event(const event& incoming)
 
 	if (incoming.type == event_type::key_down && incoming.key == key_code::escape)
 	{
-		on_cancel();
+		on_return();
 		return;
 	}
 	if (incoming.type == event_type::key_down && incoming.key == key_code::enter)
@@ -78,13 +230,17 @@ void login_screen::handle_event(const event& incoming)
 
 	if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left)
 	{
-		if (connect_box.contains(incoming.x, incoming.y))
+		if (checkbox_rect().contains(incoming.x, incoming.y))
+		{
+			toggle_remember();
+		}
+		else if (button_rect(0).contains(incoming.x, incoming.y))
 		{
 			on_connect();
 		}
-		else if (cancel_box.contains(incoming.x, incoming.y))
+		else if (button_rect(1).contains(incoming.x, incoming.y))
 		{
-			on_cancel();
+			on_return();
 		}
 	}
 }
@@ -101,8 +257,7 @@ void login_screen::on_connect()
 		return;
 	}
 
-	// the credential request: the server verifies and answers with the account's
-	// character list (it buffers until the background handshake settles)
+	// the credential request: the server verifies and answers with the account's character list
 	hb::shared::net::login_request request;
 	request.name = m_account.get_value();
 	request.password = m_password.get_value();
@@ -115,7 +270,7 @@ void login_screen::on_connect()
 	m_overlay.show_busy(lang::get("login.title"), lang::get("login.connecting"));
 }
 
-void login_screen::on_cancel()
+void login_screen::on_return()
 {
 	if (m_request.active())
 	{
@@ -129,9 +284,21 @@ void login_screen::update(double step_seconds)
 	m_elapsed += step_seconds;
 	m_boxes.update(step_seconds);
 	m_overlay.update(step_seconds);
+	if (m_dust)
+	{
+		m_dust->update(step_seconds);
+	}
+
+	// editing the account away from the remembered name forgets it (and clears the file)
+	if (m_remember && m_account.get_value() != m_remembered_name)
+	{
+		m_remember = false;
+		m_remembered_name.clear();
+		delete_remembered(m_context.asset_root);
+	}
 
 #ifdef DEF_CLAUDE_TESTING
-	// agent autotest: fill the fields and press Connect through the real path
+	// agent autotest: fill the fields and press Login through the real path
 	if (!m_autotest_spec.empty() && !m_autotest_fired)
 	{
 		m_autotest_fired = true;
@@ -188,26 +355,67 @@ void login_screen::render(renderer& target)
 	target.clear(background_color);
 	m_context.ui_screens[ui_screens::login].draw(target, 0, 0, 0);
 
-	const std::uint8_t alpha = ramp_alpha(m_elapsed, original_overlay_fade_start_seconds,
-	                                      original_overlay_fade_end_seconds);
-	if (alpha > 0)
+	// the two lanterns, lit with a flickering white-yellow glow (25% dimmer than the menu's torches)
+	if (m_glow)
 	{
-		sprite& login_art = m_context.ui_widgets[ui_widgets::login_dialog];
-		login_art.draw_tinted(target, ui_widgets::login_plate, plate_x, plate_y,
-		                      color{255, 255, 255, alpha});
-		if (alpha == 255)
+		for (const lantern& light : lanterns)
 		{
-			m_boxes.render(target);
-
-			if (connect_box.contains(m_context.mouse_x, m_context.mouse_y))
-			{
-				login_art.draw(target, ui_widgets::login_connect_hover, connect_box.x, connect_box.y);
-			}
-			else if (cancel_box.contains(m_context.mouse_x, m_context.mouse_y))
-			{
-				login_art.draw(target, ui_widgets::login_cancel_hover, cancel_box.x, cancel_box.y);
-			}
+			const double f = flicker(m_elapsed, light.phase);
+			const double intensity = glow_min_intensity + (glow_max_intensity - glow_min_intensity) * f;
+			const double radius = glow_base_radius * (1.0 - glow_radius_jitter + 2.0 * glow_radius_jitter * f);
+			const color tint{flame_color.r, flame_color.g, flame_color.b,
+			                 static_cast<std::uint8_t>(intensity * 255.0 + 0.5)};
+			target.draw_tinted_scaled_additive(
+				*m_glow, rect{0, 0, m_glow_size, m_glow_size}, static_cast<float>(light.center_x - radius),
+				static_cast<float>(light.center_y - radius), static_cast<float>(2.0 * radius),
+				static_cast<float>(2.0 * radius), tint);
 		}
+	}
+
+	// ambient dust drifting across the scene, behind the panel
+	if (m_dust)
+	{
+		m_dust->render(target);
+	}
+
+	// the content-box panel (thick frame + header 2 + label), centered
+	sprite& box = m_context.ui_widgets[ui_widgets::content_box];
+	draw_content_box(target, box, panel_area,
+	                 content_box_style{.thick_frame = true, .header = 2, .show_label = true,
+	                                   .bottom_ornament = true});
+
+	// the title on the header's label plate
+	draw_content_box_title(target, box, panel_area, m_context.font_regular, lang::get("login.title"));
+
+	// field labels + boxes
+	font& regular = m_context.font_regular;
+	regular.draw_text_shadowed(target, lang::get("login.account"), field_x, account_label_y, label_color,
+	                           label_shadow_color);
+	regular.draw_text_shadowed(target, lang::get("login.password"), field_x, password_label_y, label_color,
+	                           label_shadow_color);
+	m_boxes.render(target);
+
+	// remember-username checkbox: the box, the check over it when set, and the label to the right
+	sprite& checkbox = m_context.ui_widgets[ui_widgets::checkbox];
+	const rect cb = checkbox_rect();
+	checkbox.draw(target, ui_widgets::checkbox_box, cb.x, cb.y);
+	if (m_remember)
+	{
+		const hb::shared::pak::sprite_frame chk = checkbox.get_frame(ui_widgets::checkbox_check);
+		checkbox.draw(target, ui_widgets::checkbox_check, cb.x + (cb.width - chk.width) / 2,
+		              cb.y + (cb.height - chk.height) / 2);
+	}
+	regular.draw_text_shadowed(target, lang::get("login.remember_username"), cb.x + cb.width + 8,
+	                           cb.y + (cb.height - regular.get_line_height()) / 2, label_color, label_shadow_color);
+
+	// Login / Return as kit L buttons, hover-lit with a centered label
+	sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
+	const std::string_view button_labels[2] = {lang::get("login.button_login"), lang::get("login.button_return")};
+	for (int i = 0; i < 2; ++i)
+	{
+		const rect r = button_rect(i);
+		draw_kit_button(target, buttons, m_context.font_label, r, button_labels[i],
+		                ui_widgets::kit_btn_l_normal, r.contains(m_context.mouse_x, m_context.mouse_y), false);
 	}
 
 	m_overlay.render(target);

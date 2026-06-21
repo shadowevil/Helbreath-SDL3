@@ -1,10 +1,12 @@
 #include "in_game_screen.h"
 
+#include "asset_ids.h"
 #include "entity_renderer.h"
 #include "lang.h"
 #include "main_menu_screen.h"
 #include "renderer.h"
 #include "screen_manager.h"
+#include "sprite.h"
 #include "tile_sheet_set.h"
 
 #include "shared/game/creature.h"
@@ -82,11 +84,6 @@ constexpr int self_pick_height_down = 10; // a little below the foot
 
 // how fast a vital bar's fill eases toward its true value (exponential approach per second): higher = snappier
 constexpr double vital_fill_ease_rate = 9.0;
-// vital-bar number text: an exact 12px, drawn additively over the bar, right-aligned with this right margin
-constexpr float vital_number_height_pixels = 12.0f;
-constexpr int vital_number_right_margin = 5;
-constexpr color vital_number_color{205, 205, 205, 255}; // additive: a soft highlight over the coloured bar
-constexpr color vital_number_shadow{0, 0, 0, 170};      // a normal-blend shadow under it for legibility
 
 // Flatten a sim entity into the relationship identity (faction + invulnerable from the base; the
 // player-only engagement/criminal when is_player). The caller knows whether the entity is a player
@@ -102,7 +99,7 @@ constexpr color vital_number_shadow{0, 0, 0, 170};      // a normal-blend shadow
 // The faction-line text under a nameplate, mirroring the original DrawObjectName labels: a flagged criminal
 // reads "Criminal" / "Aresden Criminal" / "Elvine Criminal"; otherwise the side - "Traveler", "Aresden
 // Combatant"/"Aresden Civilian" (combatant = soldier, civilian = the original's "Hunter"), the Elvine pair,
-// or "Neutral"/"Enemy" for creatures. All strings are localized (assets/lang.json), never literals.
+// or "Neutral"/"Enemy" for creatures. All strings are localized (assets/client/data/lang.json), never literals.
 [[nodiscard]] std::string faction_label(game::faction team, bool is_player, game::engagement eng,
                                         bool is_criminal)
 {
@@ -211,6 +208,76 @@ constexpr int title_y = 24;
 constexpr int location_y = 46;
 constexpr int status_y = 220;
 
+// the in-game HUD bar (ui_widgets::hud): a 640x82 strip flush across the bottom of the view. The
+// element offsets are HUD-local and were derived from the reference composite (new_hud_bar.png).
+constexpr int hud_width = 640;
+constexpr int hud_height = 82;
+constexpr int hud_x = 0;
+constexpr int hud_y = view_height - hud_height + 1; // 399: nudged 1px down from flush (bottom edge clips)
+constexpr int hud_portrait_x = 29;
+constexpr int hud_portrait_y = 13;
+constexpr int hud_hp_x = 85;
+constexpr int hud_hp_y = 24;
+constexpr int hud_mp_y = 47;
+constexpr int hud_bar_h_w = 144; // HP/MP fill width
+constexpr int hud_bar_h_h = 15;  // HP/MP fill height
+constexpr int hud_stamina_x = 235;
+constexpr int hud_hunger_x = 244;
+constexpr int hud_bar_v_y = 20;
+constexpr int hud_bar_v_w = 6;  // stamina/hunger fill width
+constexpr int hud_bar_v_h = 45; // stamina/hunger fill height
+constexpr int hud_stance_x = 469;
+constexpr int hud_stance_y = 24;
+constexpr int hud_stance_size = 41;
+constexpr int hud_grid_x = 511;
+constexpr int hud_grid_y = 20;
+constexpr int hud_grid_cols = 3; // the action grid; cell sizes/positions come from the sliced cell frames
+constexpr int hud_grid_rows = 2;
+constexpr int hud_exp_x = 18;
+constexpr int hud_exp_y = 70; // the bottom gray strip of the HUD background (rows 70-80)
+constexpr int hud_exp_w = 604;      // the full exp-bar width; the green fill clips within this
+constexpr int hud_exp_layer_dy = 1; // the green + gloss sit this far inside the black background
+constexpr int hud_status_x = 269; // the decorative scrollwork inset over the wooden middle
+constexpr int hud_status_y = 21;
+
+[[nodiscard]] rect hud_bar_rect()
+{
+	return rect{hud_x, hud_y, hud_width, hud_height};
+}
+
+[[nodiscard]] rect hud_stance_rect()
+{
+	return rect{hud_x + hud_stance_x, hud_y + hud_stance_y, hud_stance_size, hud_stance_size};
+}
+
+// the screen rect of action-grid cell `index` (0..5, row-major), sized + placed from its sliced cell frame
+[[nodiscard]] rect hud_action_cell_rect(sprite& hud, int index)
+{
+	const int col = index % hud_grid_cols;
+	const int row = index / hud_grid_cols;
+	int x = hud_x + hud_grid_x;
+	for (int c = 0; c < col; ++c)
+	{
+		x += static_cast<int>(hud.get_frame(ui_widgets::hud_action_first + row * hud_grid_cols + c).width);
+	}
+	const auto cell = hud.get_frame(ui_widgets::hud_action_first + index);
+	return rect{x, hud_y + hud_grid_y + row * static_cast<int>(cell.height), static_cast<int>(cell.width),
+	            static_cast<int>(cell.height)};
+}
+
+// the action-grid cell under (x, y) in screen coords, or -1 when none
+[[nodiscard]] int hud_action_cell_at(sprite& hud, int x, int y)
+{
+	for (int i = 0; i < hud_grid_cols * hud_grid_rows; ++i)
+	{
+		if (hud_action_cell_rect(hud, i).contains(x, y))
+		{
+			return i;
+		}
+	}
+	return -1;
+}
+
 #ifdef DEF_CLAUDE_TESTING
 // the dev-hotkey legend, shown in a hover-reveal drawer under the minimap. It lists dev toggles, so it
 // is debug-gated like the rest of the testing HUD; relocating it here frees the bottom-left for vitals.
@@ -222,7 +289,10 @@ constexpr int hotkey_drawer_stub_height = 16; // always-visible tab height under
 #endif
 
 // A square minimap widget flush in the top-right corner of the view.
-constexpr int minimap_size = 170; // matches the minimap pak's whole-map (full zoom-out) level
+constexpr int minimap_frame_size = 168; // the framed minimap widget (ui_widgets::minimap_frame art)
+constexpr int minimap_border = 13;      // the frame's border thickness; the map shows in the inner hole
+constexpr int minimap_overlap = 2;      // grow the map under the frame's inner edge so there is no seam
+constexpr int minimap_size = minimap_frame_size - 2 * (minimap_border - minimap_overlap); // 146
 constexpr int minimap_margin = 0;
 
 constexpr int tile_pixels = 32;
@@ -369,6 +439,7 @@ in_game_screen::in_game_screen(screen_context& context, local_test test)
 	// no servers: load the named map locally, stand at its center, go straight to entered so the
 	// renderer / minimap can be measured on any map (load_world_map builds the atlas + loads the
 	// minimap's pre-baked LOD pyramid pak)
+	m_active_holiday = test.season; // select a holiday overlay for a verification capture
 	m_map_name = std::move(test.map_name);
 	load_world_map();
 	if (m_map.width > 0 && m_map.height > 0)
@@ -557,10 +628,28 @@ void in_game_screen::load_world_map()
 		const std::filesystem::path tile_pak = m_context.asset_root / "sprites" / "tiles.pak";
 		// decode the tile sheets for the atlas (the minimap loads its own pre-baked pak separately)
 		tile_sheet_set sheets(tile_pak);
+
+		// the active holiday (server-driven later; off by default) re-skins the building-interior ground.
+		// Load that holiday's small overlay once - lazily, only when one is active - and reuse it across
+		// maps; the atlas draws from it only on maps that use the covered tiles.
+		if (m_active_holiday != hb::shared::game::holiday::none && m_loaded_holiday != m_active_holiday)
+		{
+			const std::string tag(hb::shared::game::holiday_tag(m_active_holiday));
+			m_holiday_tiles.load(m_context.asset_root / "sprites" / ("tiles_" + tag + ".pak"),
+			                     m_context.asset_root / "data" / ("tiles_" + tag + ".json"));
+			m_loaded_holiday = m_active_holiday;
+		}
+		tile_sheet_set* overlay_sheets = nullptr;
+		const std::unordered_map<std::uint16_t, hb::shared::game::tile_sheet_cell>* overlay_cells = nullptr;
+		if (m_active_holiday != hb::shared::game::holiday::none && m_holiday_tiles.is_loaded())
+		{
+			overlay_sheets = &m_holiday_tiles.sheets();
+			overlay_cells = &m_holiday_tiles.cells();
+		}
 #ifdef DEF_CLAUDE_TESTING
 		const auto load_t1 = std::chrono::steady_clock::now();
 #endif
-		m_map_ready = m_tiles.build(m_context.target, sheets, m_map.tile_id);
+		m_map_ready = m_tiles.build(m_context.target, sheets, m_map.tile_id, overlay_sheets, overlay_cells);
 #ifdef DEF_CLAUDE_TESTING
 		const auto load_t2 = std::chrono::steady_clock::now();
 		const auto as_ms = [](auto from, auto to)
@@ -1630,7 +1719,17 @@ void in_game_screen::draw_perf_overlay(renderer& target)
 
 rect in_game_screen::minimap_widget_rect() const
 {
-	return rect{view_width - minimap_size - minimap_margin, minimap_margin, minimap_size, minimap_size};
+	return rect{view_width - minimap_frame_size - minimap_margin, minimap_margin, minimap_frame_size,
+	            minimap_frame_size};
+}
+
+// the area the map renders into - the frame's hole grown by minimap_overlap on each side so the map
+// tucks under the frame's inner edge (no seam); the opaque border covers the overlap
+rect in_game_screen::minimap_content_rect() const
+{
+	const rect widget = minimap_widget_rect();
+	const int inset = minimap_border - minimap_overlap;
+	return rect{widget.x + inset, widget.y + inset, minimap_size, minimap_size};
 }
 
 void in_game_screen::leave_to_menu()
@@ -1769,6 +1868,28 @@ void in_game_screen::handle_event(const event& incoming)
 		return;
 	}
 
+	// clicks anywhere on the bottom HUD bar are consumed so they never fall through to a world
+	// move/attack/face. The stance button toggles combat stance; an action-grid cell just shows pressed
+	// feedback for now (placeholder - no bound action yet).
+	if (incoming.type == event_type::mouse_button_down
+	    && (incoming.button == mouse_button::left || incoming.button == mouse_button::right)
+	    && hud_bar_rect().contains(incoming.x, incoming.y))
+	{
+		if (incoming.button == mouse_button::left)
+		{
+			if (hud_stance_rect().contains(incoming.x, incoming.y))
+			{
+				m_player.set_combat_stance(!m_player.is_combat_stance());
+			}
+			else
+			{
+				m_hud_pressed_action = hud_action_cell_at(m_context.ui_widgets[ui_widgets::hud],
+				                                          incoming.x, incoming.y);
+			}
+		}
+		return;
+	}
+
 	// left click sets a walk destination and paths to it; holding re-paths toward the cursor (handled
 	// in update). Clicks over a VISIBLE minimap are zoom-only, never a move command; on a map with no
 	// minimap that whole corner is just part of the world and clicking it walks there as normal.
@@ -1801,6 +1922,7 @@ void in_game_screen::handle_event(const event& incoming)
 	if (incoming.type == event_type::mouse_button_up && incoming.button == mouse_button::left)
 	{
 		m_mouse_held = false;
+		m_hud_pressed_action = -1; // release the action-grid press feedback
 		// releasing the button ends a hold-to-attack sequence. A swing already queued (m_pending_attack_id)
 		// still fires once, so even a quick click lands exactly one swing.
 		m_attack_target_id = 0;
@@ -2637,7 +2759,17 @@ void in_game_screen::render(renderer& target)
 		body.draw_text_shadowed(target, exit_hint, (view_width - body.measure_text(exit_hint)) / 2,
 		                        title_y - body.get_line_height(), label_color, label_shadow);
 
-		m_minimap.draw(target, minimap_widget_rect(), m_player.tile_x(), m_player.tile_y());
+		// the player marker is the facing arrow (points north at 0 degrees), rotated to the heading
+		// (directions are 0-7 clockwise from north, so 45 degrees per step)
+		m_minimap.draw(target, minimap_content_rect(), m_player.tile_x(), m_player.tile_y(),
+		               &m_context.ui_widgets[ui_widgets::player_marker],
+		               static_cast<double>(m_player.facing()) * 45.0, ui_widgets::hud_player_marker);
+		if (!m_minimap.is_empty())
+		{
+			const rect mm = minimap_widget_rect();
+			m_context.ui_widgets[ui_widgets::minimap_frame].draw(target, ui_widgets::hud_minimap_frame, mm.x,
+			                                                     mm.y);
+		}
 #ifdef DEF_CLAUDE_TESTING
 		// hover-reveal hotkey drawer under the minimap: an always-visible stub that slides the dev-hotkey
 		// legend down on mouse-over (m_hotkey_reveal is animated in update()). The stub shows even when the
@@ -2669,59 +2801,87 @@ void in_game_screen::render(renderer& target)
 		}
 #endif
 
-		// vital bars (bottom-left): HP / MP / SP / hunger stacked in the iconic colors (red / blue / green /
-		// orange). No type labels (HP/MP/...) for now; each bar shows only its current/max number, drawn
-		// additively + right-aligned + vertically centered. The fill EASES toward its true value (see
-		// m_vital_fill) so a hit/heal slides rather than snaps.
+		// in-game HUD bar across the bottom: the wooden background, the portrait + stat frame, the HP / MP /
+		// stamina / hunger fills (each EASES toward its true value via m_vital_fill so a hit/heal slides
+		// rather than snaps), the stance toggle, the action-button grid (a visual placeholder for now), and
+		// the exp bar. Layout offsets are HUD-local constants derived from the reference composite.
 		if (m_vitals.max_hp > 0)
 		{
-			struct vital_bar
+			sprite& hud = m_context.ui_widgets[ui_widgets::hud];
+			hud.draw(target, ui_widgets::hud_background, hud_x, hud_y);
+			hud.draw(target, ui_widgets::hud_portrait_frame, hud_x + hud_portrait_x, hud_y + hud_portrait_y);
+			// the decorative scrollwork inset over the wooden middle (a translucent overlay)
+			hud.draw(target, ui_widgets::hud_status_area, hud_x + hud_status_x, hud_y + hud_status_y);
+
+			// HP / MP horizontal fills, clipped left-to-right to the eased fraction
+			const auto draw_hbar = [&](std::size_t frame, int local_y, double frac)
 			{
-				int current;
-				int maximum;
-				color fill;
-			};
-			const vital_bar bars[] = {
-				{m_vitals.hp, m_vitals.max_hp, color{200, 44, 44, 255}},
-				{m_vitals.mp, m_vitals.max_mp, color{60, 100, 230, 255}},
-				{m_vitals.sp, m_vitals.max_sp, color{56, 192, 80, 255}},
-				{m_vitals.hunger, m_vitals.max_hunger, color{235, 146, 30, 255}},
-			};
-			constexpr int bar_width = 132;
-			constexpr int bar_height = 14;
-			constexpr int bar_gap = 2;
-			constexpr int bar_left = 10;
-			constexpr int bar_count = 4;
-			const color bar_shadow{0, 0, 0, 150};
-			const color bar_bg{18, 18, 24, 210};
-			// scale the body font down to an exact 12px for the bar numbers
-			const float number_scale =
-				body.get_pixel_height() > 0.0f ? vital_number_height_pixels / body.get_pixel_height() : 0.85f;
-			int bar_y = view_height - 10 - (bar_count * (bar_height + bar_gap) - bar_gap);
-			for (int i = 0; i < bar_count; ++i)
-			{
-				const vital_bar& vb = bars[i];
-				const double frac = std::clamp(m_vital_fill[i], 0.0, 1.0);
-				target.fill_rect(rect{bar_left + 2, bar_y + 2, bar_width, bar_height}, bar_shadow);
-				target.fill_rect(rect{bar_left, bar_y, bar_width, bar_height}, bar_bg);
-				const int fill_width = static_cast<int>(frac * bar_width);
-				if (fill_width > 0)
+				const int fw = static_cast<int>(std::clamp(frac, 0.0, 1.0) * hud_bar_h_w);
+				if (fw <= 0)
 				{
-					target.fill_rect(rect{bar_left, bar_y, fill_width, bar_height}, vb.fill);
+					return;
 				}
-				// the value (current/max): 12px, additive over the bar, right-aligned with a right margin and
-				// vertically centered in the bar; a dark normal-blend shadow underneath keeps it legible.
-				const std::string num = std::format("{}/{}", vb.current, vb.maximum);
-				const float text_w = static_cast<float>(body.measure_text(num)) * number_scale;
-				const float text_x =
-					static_cast<float>(bar_left + bar_width - vital_number_right_margin) - text_w;
-				const float text_y =
-					static_cast<float>(bar_y) + (bar_height - vital_number_height_pixels) / 2.0f;
-				body.draw_text_scaled(target, num, text_x + 1.0f, text_y + 1.0f, number_scale,
-				                      vital_number_shadow);
-				body.draw_text_scaled_additive(target, num, text_x, text_y, number_scale, vital_number_color);
-				bar_y += bar_height + bar_gap;
+				target.push_clip(rect{hud_x + hud_hp_x, hud_y + local_y, fw, hud_bar_h_h});
+				hud.draw(target, frame, hud_x + hud_hp_x, hud_y + local_y);
+				target.pop_clip();
+			};
+			draw_hbar(ui_widgets::hud_health_fill, hud_hp_y, m_vital_fill[0]);
+			draw_hbar(ui_widgets::hud_mana_fill, hud_mp_y, m_vital_fill[1]);
+
+			// stamina / hunger vertical fills, clipped bottom-to-top
+			const auto draw_vbar = [&](std::size_t frame, int local_x, double frac)
+			{
+				const int fh = static_cast<int>(std::clamp(frac, 0.0, 1.0) * hud_bar_v_h);
+				if (fh <= 0)
+				{
+					return;
+				}
+				target.push_clip(
+					rect{hud_x + local_x, hud_y + hud_bar_v_y + (hud_bar_v_h - fh), hud_bar_v_w, fh});
+				hud.draw(target, frame, hud_x + local_x, hud_y + hud_bar_v_y);
+				target.pop_clip();
+			};
+			draw_vbar(ui_widgets::hud_stamina_fill, hud_stamina_x, m_vital_fill[2]);
+			draw_vbar(ui_widgets::hud_hunger_fill, hud_hunger_x, m_vital_fill[3]);
+
+			// stance toggle: peace or combat per the player's current stance
+			hud.draw(target,
+			         m_player.is_combat_stance() ? ui_widgets::hud_stance_combat : ui_widgets::hud_stance_peace,
+			         hud_x + hud_stance_x, hud_y + hud_stance_y);
+
+			// action-button grid: each cell drawn from its own sliced frame; the hovered or pressed cell
+			// swaps in its lit frame (no hard-coded sheet slicing)
+			const int hover_cell = hud_action_cell_at(hud, m_context.mouse_x, m_context.mouse_y);
+			const int lit_cell = m_hud_pressed_action >= 0 ? m_hud_pressed_action : hover_cell;
+			for (int i = 0; i < hud_grid_cols * hud_grid_rows; ++i)
+			{
+				std::size_t frame = ui_widgets::hud_action_first + static_cast<std::size_t>(i);
+				if (i == lit_cell)
+				{
+					const std::size_t base = m_hud_pressed_action >= 0 ? ui_widgets::hud_action_pressed_first
+					                                                    : ui_widgets::hud_action_hover_first;
+					frame = base + static_cast<std::size_t>(i);
+				}
+				const rect cell = hud_action_cell_rect(hud, i);
+				hud.draw(target, frame, cell.x, cell.y);
 			}
+
+			// exp bar: the black background and the gloss are always drawn full; only the green fill
+			// width-clips to progress (a 0 placeholder until experience data is wired up - the background
+			// and gloss still draw, so the empty bar is always visible)
+			constexpr double exp_fraction = 0.0;
+			const int exp_left = hud_x + hud_exp_x;
+			const int layer_y = hud_y + hud_exp_y + hud_exp_layer_dy;
+			hud.draw(target, ui_widgets::hud_exp_back, exp_left, hud_y + hud_exp_y);
+			const int green_w = static_cast<int>(std::clamp(exp_fraction, 0.0, 1.0) * hud_exp_w);
+			if (green_w > 0)
+			{
+				const int gh = static_cast<int>(hud.get_frame(ui_widgets::hud_exp_fill).height);
+				target.push_clip(rect{exp_left, layer_y, green_w, gh});
+				hud.draw(target, ui_widgets::hud_exp_fill, exp_left, layer_y);
+				target.pop_clip();
+			}
+			hud.draw(target, ui_widgets::hud_exp_gloss, exp_left, layer_y);
 		}
 
 		// teleport fade: a black overlay over EVERYTHING (world, UI, minimap), drawn last. Alpha ramps

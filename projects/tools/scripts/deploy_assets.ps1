@@ -7,8 +7,8 @@
 # client never receives the server's db. This is the single source of truth for "what a run
 # folder contains", used by the MSBuild deploy targets and by the test/verify scripts.
 #
-#   deploy_assets.ps1 -Side client -Dest <dir>   # fonts, sprites, music, sounds, items.json,
-#                                                 #   lang.json + a maps/ copy (.map only)
+#   deploy_assets.ps1 -Side client -Dest <dir>   # fonts, sprites, music, sounds, data/
+#                                                 #   + a maps/ copy (.map only)
 #   deploy_assets.ps1 -Side server -Dest <dir>   # db/ migrations + a maps/ copy (.map only)
 #
 # Incremental (robocopy skips unchanged) and self-healing: the maps copy is mirrored, so any

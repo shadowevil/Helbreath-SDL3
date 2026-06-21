@@ -1,6 +1,7 @@
 #include "minimap.h"
 
 #include "panel.h"
+#include "sprite.h"
 
 #include "shared/game/pak.h"
 #include "shared/util/log.h"
@@ -17,7 +18,6 @@ namespace
 {
 
 constexpr color frame_background{0, 0, 0, 255};
-constexpr color frame_border{220, 220, 200, 255};
 constexpr color player_marker{255, 80, 80, 255};
 constexpr int player_marker_half = 2;
 constexpr int player_marker_size = player_marker_half * 2 + 1;
@@ -94,7 +94,8 @@ std::size_t minimap::level_for(minimap_zoom mode) const
 	}
 }
 
-void minimap::draw(renderer& target, const rect& widget_rect, int player_tile_x, int player_tile_y)
+void minimap::draw(renderer& target, const rect& widget_rect, int player_tile_x, int player_tile_y,
+                   sprite* marker, double marker_angle_degrees, std::size_t marker_frame)
 {
 	if (m_map == nullptr || m_levels.empty())
 	{
@@ -129,13 +130,22 @@ void minimap::draw(renderer& target, const rect& widget_rect, int player_tile_x,
 		target.draw_scaled(*level.sheet, source, dest);
 		const int marker_x = dest.x + static_cast<int>(std::lround(player_px - source_x));
 		const int marker_y = dest.y + static_cast<int>(std::lround(player_py - source_y));
-		target.fill_rect(rect{marker_x - player_marker_half, marker_y - player_marker_half,
-		                      player_marker_size, player_marker_size},
-		                 player_marker);
+		if (marker != nullptr)
+		{
+			// the facing arrow, rotated to the player's heading and centered on the player position
+			marker->draw_rotated(target, marker_frame, marker_x, marker_y, marker_angle_degrees);
+		}
+		else
+		{
+			// fallback dot when no marker sprite is supplied
+			target.fill_rect(rect{marker_x - player_marker_half, marker_y - player_marker_half,
+			                      player_marker_size, player_marker_size},
+			                 player_marker);
+		}
 		target.pop_clip();
 	}
 
-	draw_outline(target, widget_rect, frame_border);
+	// no outline: the in-world screen draws a decorative frame over the widget that provides the border
 }
 
 void minimap::cycle_zoom(int steps)

@@ -10,21 +10,26 @@ namespace hb::client::ui_screens
 {
 enum index : std::size_t
 {
-	main_menu = 0,
+	menu_backdrop = 0, // the gate backdrop shared by the main menu and the loading screen
 	login = 1,
-	loading = 2,
-	splash = 3,
-	account = 4,
-	character_select = 5,
-	quit = 6,
-	character_create = 7,
+	splash = 2,
+	account = 3,
+	character_select = 4,
+	quit = 5,
+	character_create = 6,
 };
 
-// frames within ui_screens::quit
+// frames within ui_screens::quit (a single full-screen backdrop; the farewell panel is drawn over it)
 enum quit_frame : std::size_t
 {
 	quit_page = 0,
-	quit_overlay = 1,
+};
+
+// frames within ui_screens::menu_backdrop (one sprite shared by the main menu and loading screen)
+enum menu_backdrop_frame : std::size_t
+{
+	menu_backdrop_background = 0, // the gate-menu backdrop (640x480)
+	menu_backdrop_darkening = 1,  // the bottom darkening overlay (640x104), flush to the screen bottom
 };
 }
 
@@ -32,64 +37,168 @@ namespace hb::client::ui_widgets
 {
 enum index : std::size_t
 {
-	buttons = 0, // the button atlas: every button graphic lives here
-	login_dialog = 1, // everything login-only: plate + connect/cancel hovers
-	loading_bar = 2,
-	overlay_panel = 3, // the original message/query panel (GameDialog s3 f2)
-	cursor = 4,
-	password_panel = 5, // the change-password dialog: panel, form text, accent
+	ui_kit = 0,      // the merged front-end kit: content_box + kit buttons + steppers + select_glow + checkbox
+	hud_set = 1,     // the merged in-game set: the HUD bar + minimap frame + player marker
+	cursor = 2,      // the mouse cursor (its own texture: colorkey-keyed, drawn over every screen)
+	loading_bar = 3, // the loading-screen bar (its own texture, shown only during the load transition)
+
+	// After the sheet consolidation each former per-widget sprite lives inside a merged sheet; these names
+	// resolve to that sheet so existing ui_widgets[NAME] lookups keep working (the frame enums below carry
+	// the new contiguous frame indices within the merged sheet).
+	content_box = ui_kit,
+	buttons = ui_kit,
+	steppers = ui_kit,
+	select_glow = ui_kit,
+	checkbox = ui_kit,
+	hud = hud_set,
+	minimap_frame = hud_set,
+	player_marker = hud_set,
 };
 
-// frames within password_panel
-enum password_panel_frame : std::size_t
+// frames within ui_kit for the character-creation steppers (arrow + plus/minus buttons), at ui_kit indices
+// 56-67; see character_create_screen
+enum stepper_frame : std::size_t
 {
-	password_plate = 0,
-	password_form_text = 1,
-	password_accent = 2,
+	step_arrow_left_n = 56,  // appearance cycler: previous
+	step_arrow_left_h = 57,
+	step_arrow_left_p = 58,
+	step_arrow_right_n = 59, // appearance cycler: next
+	step_arrow_right_h = 60,
+	step_arrow_right_p = 61,
+	step_minus_n = 62,       // stat stepper: decrement
+	step_minus_h = 63,
+	step_minus_p = 64,
+	step_plus_n = 65,        // stat stepper: increment
+	step_plus_h = 66,
+	step_plus_p = 67,
 };
 
-// frames within login_dialog
-enum login_dialog_frame : std::size_t
+// frames within ui_kit for the 8-slice select glow (transparent centre), at ui_kit indices 68-75; see
+// character_select_screen
+enum select_glow_frame : std::size_t
 {
-	login_plate = 0,
-	login_connect_hover = 1,
-	login_cancel_hover = 2,
+	glow_tl = 68,
+	glow_t = 69,
+	glow_tr = 70,
+	glow_l = 71,
+	glow_r = 72,
+	glow_bl = 73,
+	glow_b = 74,
+	glow_br = 75,
 };
 
-// frames within the buttons atlas
+// frames within the hud sprite (the in-game bottom bar; see in_game_screen HUD rendering)
+enum hud_frame : std::size_t
+{
+	hud_background = 0,      // the wooden bar (640x82), drawn flush across the bottom
+	hud_portrait_frame = 1, // portrait + HP/MP slot frame (left)
+	hud_health_fill = 2,    // HP fill, clipped left-to-right
+	hud_health_poisoned = 3, // HP fill while poisoned (swaps in for hud_health_fill)
+	hud_mana_fill = 4,      // MP fill, clipped left-to-right
+	hud_stamina_fill = 5,   // stamina (green) vertical fill, clipped bottom-to-top
+	hud_hunger_fill = 6,    // hunger (yellow) vertical fill, clipped bottom-to-top
+	hud_stance_peace = 7,   // stance toggle: peace mode
+	hud_stance_combat = 8,  // stance toggle: combat mode
+	hud_stance_safe = 9,    // stance toggle: safe combat mode (unused until safe-combat exists)
+	hud_status_area = 10,   // the decorative scrollwork inset over the wooden middle
+	// the exp bar, sliced into three layers: the background and gloss are always drawn full, only the
+	// green fill width-clips to progress (like the loading bar)
+	hud_exp_back = 11,  // black background bar (always full)
+	hud_exp_fill = 12,  // green fill (the only layer the source width adjusts for)
+	hud_exp_gloss = 13, // gloss highlight (always full)
+	// the 3x2 action-button grid sliced into its six individual cells (row-major), one frame per cell per
+	// state; the game draws cell frames at their grid positions (no hard-coded sheet slicing)
+	hud_action_first = 14,         // normal cells 14..19
+	hud_action_hover_first = 20,   // hover cells 20..25
+	hud_action_pressed_first = 26, // pressed cells 26..31
+	// the minimap pieces now share the hud_set sheet (their own former sprites were merged in)
+	hud_minimap_frame = 32, // the decorative frame drawn over the minimap
+	hud_player_marker = 33, // the rotating player position/facing marker
+};
+
+// frames within ui_kit for the remember-username checkbox, at ui_kit indices 76-77
+enum checkbox_frame : std::size_t
+{
+	checkbox_box = 76,   // the empty box
+	checkbox_check = 77, // the check mark, drawn over the box when checked
+};
+
+// frames within content_box (Citadel panel slices; see content_box.h / draw_content_box). The pak
+// stores only the slices; the renderer derives all geometry from these frames' sizes.
+enum content_box_frame : std::size_t
+{
+	cb_base = 0, // dark fill, stretched into the interior
+
+	// thin 8-slice border: corners blit 1:1, edges stretch between them
+	cb_thin_tl = 1,
+	cb_thin_t = 2,
+	cb_thin_tr = 3,
+	cb_thin_l = 4,
+	cb_thin_r = 5,
+	cb_thin_bl = 6,
+	cb_thin_b = 7,
+	cb_thin_br = 8,
+
+	// thick 8-slice border (same order)
+	cb_thick_tl = 9,
+	cb_thick_t = 10,
+	cb_thick_tr = 11,
+	cb_thick_l = 12,
+	cb_thick_r = 13,
+	cb_thick_bl = 14,
+	cb_thick_b = 15,
+	cb_thick_br = 16,
+
+	// corner ornaments, blit 1:1 flush on the frame corners
+	cb_corner_tl = 17,
+	cb_corner_tr = 18,
+	cb_corner_bl = 19,
+	cb_corner_br = 20,
+
+	// header type 1 (ornate): the 132px ends blit 1:1, the thin parchment mid strip stretches between
+	// them - contracts down to a ~264px-wide panel
+	cb_header1_left = 21,
+	cb_header1_mid = 22,
+	cb_header1_right = 23,
+
+	// header type 2 (bar, freely stretchable)
+	cb_header2_left = 24,
+	cb_header2_mid = 25,
+	cb_header2_right = 26,
+
+	cb_bottom = 27, // bottom-center ornament, blit 1:1
+
+	// 3-slice label plate that overlays header type 2's centre
+	cb_label_left = 28,
+	cb_label_mid = 29,
+	cb_label_right = 30,
+
+	// optional close button (replaces the top-right corner ornament): a decorated bracket plus the
+	// round X button in three states
+	cb_close_ornament = 31,
+	cb_close_normal = 32,
+	cb_close_hover = 33,
+	cb_close_pressed = 34,
+	cb_close_disabled = 35,
+};
+
+// frames within loading_bar (one sprite, three layers)
+enum loading_bar_frame : std::size_t
+{
+	loading_bar_empty = 0, // the empty frame / background
+	loading_bar_fill = 1,  // the red fill, drawn width-clipped to progress
+	loading_bar_gloss = 2, // the gloss overlay drawn on top
+};
+
+// frames within ui_kit for the Citadel UI-kit buttons (reference/buttons_<state>.png), at ui_kit indices
+// 36-55: 5 widths (widest -> narrowest), each in four states (normal / hover / pressed / disabled). Baked
+// alpha. Only the L width (n/h/p) and the XL width (n/h) are drawn today; the rest are staged variants.
 enum button_frame : std::size_t
 {
-	// main menu hover overlays (164x22)
-	menu_login_hover = 0,
-	menu_account_hover = 1,
-	menu_exit_hover = 2,
-	// standard 74x20 dialog buttons as (idle, hover) pairs
-	create_idle = 3,
-	create_hover = 4,
-	clear_idle = 5,
-	clear_hover = 6,
-	cancel_idle = 7,
-	cancel_hover = 8,
-	// character-select pieces (original DialogText s1 f51-62, pivot-positioned at
-	// the origin): five button idles, five button hovers, slot boxes (the original's
-	// deco bar f50 is baked into the page art and was dropped)
-	select_idle_first = 9,   // .. 13 (start, new char, delete, password, back)
-	select_hover_first = 14, // .. 18 (same order)
-	slot_box_normal = 19,
-	slot_box_selected = 20,
-	// query/password buttons as (idle, focused) pairs (DialogText s1 f2,3,18,19,20,21)
-	no_idle = 21,
-	no_hover = 22,
-	yes_idle = 23,
-	yes_hover = 24,
-	change_idle = 25,
-	change_hover = 26,
-	// the creation screen's class presets (DialogText s1 f63-68)
-	master_idle = 27,
-	master_hover = 28,
-	magician_idle = 29,
-	magician_hover = 30,
-	warrior_idle = 31,
-	warrior_hover = 32,
+	kit_btn_xl_normal = 36, kit_btn_xl_hover = 37, kit_btn_xl_pressed = 38, kit_btn_xl_disabled = 39, // 118x18
+	kit_btn_l_normal = 40, kit_btn_l_hover = 41, kit_btn_l_pressed = 42, kit_btn_l_disabled = 43,     // 74x17
+	kit_btn_m_normal = 44, kit_btn_m_hover = 45, kit_btn_m_pressed = 46, kit_btn_m_disabled = 47,     // 53x18
+	kit_btn_s_normal = 48, kit_btn_s_hover = 49, kit_btn_s_pressed = 50, kit_btn_s_disabled = 51,     // 50x14
+	kit_btn_xs_normal = 52, kit_btn_xs_hover = 53, kit_btn_xs_pressed = 54, kit_btn_xs_disabled = 55, // 44x17
 };
 }

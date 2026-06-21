@@ -1,27 +1,42 @@
 #pragma once
 
+#include "fog_field.h"
+#include "particle_system.h"
 #include "screen.h"
+
+#include <cstddef>
+#include <memory>
 
 namespace hb::client
 {
 
-// The main menu: full-screen page with three buttons (log in / new account / exit).
-// Faithful to UpdateScreen_OnMainMenu (original Game.cpp:3200+): sticky focus follows
-// the mouse, arrow keys cycle it, Enter or a click inside a button activates.
+// The main menu: the gate backdrop (shared with the loading screen) with a bottom darkening, two
+// flickering torch glows that keep the page feeling alive, and three buttons (Login / New Account /
+// Exit) along the bottom. Focus is sticky and follows the mouse; arrow keys cycle it; Enter or a
+// click activates; the buttons show their hover and pressed states.
 class main_menu_screen final : public screen
 {
 public:
-	using screen::screen;
+	explicit main_menu_screen(screen_context& context);
 
 	void handle_event(const event& incoming) override;
 	void update(double step_seconds) override;
 	void render(renderer& target) override;
 
 private:
-	void activate(int button);
+	void activate(std::size_t button);
+	// the on-screen rect of button `index` (0..button_count-1), from the kit button size + layout
+	[[nodiscard]] rect button_rect(std::size_t index);
+	// the button under (x, y), or -1 when none
+	[[nodiscard]] int button_at(int x, int y);
 
-	// focus is sticky like the original: the last hovered/keyed button stays lit
-	int m_focus = 1;
+	std::unique_ptr<texture> m_glow;       // radial flame-glow sprite, generated once at construction
+	std::unique_ptr<particle_system> m_dust; // ambient dust drifting across the scene
+	std::unique_ptr<fog_field> m_fog;        // thick scrolling ground fog along the bottom of the scene
+	int m_glow_size = 0;
+	double m_elapsed = 0.0;   // drives the torch flicker
+	std::size_t m_focus = 0;  // sticky focus: 0 = Login, 1 = New Account, 2 = Exit
+	int m_pressed = -1;       // button index held down by the mouse, or -1
 };
 
 } // namespace hb::client

@@ -8,6 +8,7 @@
 
 #include "shared/game/player.h"
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -80,7 +81,9 @@ private:
 	pending_request m_pending = pending_request::none;
 
 	overlay m_overlay;
-	double m_turn_elapsed = 0.0;
+	double m_anim_elapsed = 0.0; // drives the selected-slot glow pulse and double-click timing
+	int m_last_click_slot = -1;  // last slot clicked, for double-click (select + enter) detection
+	double m_last_click_at = -10.0;
 	int m_selected_slot = 0; // sticky like the original's focus
 	std::string m_autotest_spec;
 	bool m_autotest_fired = false;

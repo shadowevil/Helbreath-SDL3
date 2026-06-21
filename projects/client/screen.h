@@ -42,6 +42,7 @@ struct screen_context
 	font& font_regular;
 	font& font_bold;
 	font& font_medieval; // the original's calligraphic sprite font (titles, names)
+	font& font_label;    // the small (11px) tahoma for kit button labels - loaded once, not per screen
 	screen_manager& manager;
 	// screens that own additional art (world art) load it themselves
 	renderer& target;

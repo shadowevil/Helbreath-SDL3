@@ -99,6 +99,11 @@ public:
 	// the minimap draws its baked map this way at the current zoom.
 	virtual void draw_scaled(const texture& source_texture, const rect& source, const rect& dest) = 0;
 
+	// Blits a source rectangle into a destination rectangle, rotated `angle_degrees` CLOCKWISE about the
+	// destination's center (nearest-neighbor). For small rotating UI markers (the minimap facing arrow).
+	virtual void draw_rotated(const texture& source_texture, const rect& source, const rect& dest,
+	                          double angle_degrees) = 0;
+
 	// Same, modulated by a tint color (including alpha) - used for text and fades.
 	virtual void draw_tinted(const texture& source_texture, const rect& source, int dest_x, int dest_y,
 	                         const color& tint) = 0;

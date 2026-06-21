@@ -46,6 +46,7 @@ private:
 	std::unique_ptr<font> m_font_regular;
 	std::unique_ptr<font> m_font_bold;
 	std::unique_ptr<font> m_font_medieval;
+	std::unique_ptr<font> m_font_label; // small tahoma for kit button labels, shared via screen_context
 	sprite_collection m_ui_screens;
 	sprite_collection m_ui_widgets;
 	// shared PLAYER compositor: its body/hair/underwear paks load once per process and survive

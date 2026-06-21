@@ -17,7 +17,7 @@ foreach ($line in Get-Content $reportPath) {
 	}
 }
 
-$map = (Get-Content (Join-Path $repo "assets\client\items.json") -Raw | ConvertFrom-Json).items
+$map = (Get-Content (Join-Path $repo "assets\client\data\items.json") -Raw | ConvertFrom-Json).items
 $byModel = @{}
 foreach ($row in $map) { if ($row.model) { if (-not $byModel[$row.model]) { $byModel[$row.model] = @() }; $byModel[$row.model] += $row } }
 

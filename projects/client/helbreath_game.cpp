@@ -12,8 +12,10 @@
 #include "exit_screen.h"
 #include "in_game_screen.h"
 #include "lang.h"
+#include "loading_screen.h"
 #include "login_screen.h"
 #include "main_menu_screen.h"
+#include "panel_test_screen.h"     // self-guarded: empty outside DEF_CLAUDE_TESTING
 #include "splash_screen.h"
 #include "sprite_font_tables.h"
 
@@ -29,6 +31,7 @@ namespace
 
 // The original renders its text in Tahoma 16px (DXC_ddraw.cpp CreateFont).
 constexpr float body_text_height = 14.0f;
+constexpr float label_text_height = 11.0f; // the small kit button label font, shared via screen_context
 
 // bank order inside sprite_fonts.pak (recipes/sprite_fonts.json)
 constexpr std::size_t sprite_font_bank_medieval = 0;
@@ -54,6 +57,7 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 		const std::filesystem::path fonts = asset_root / "fonts";
 		m_font_regular = std::make_unique<font>(target, fonts / "tahoma.ttf", body_text_height, device_scale);
 		m_font_bold = std::make_unique<font>(target, fonts / "tahoma_bold.ttf", body_text_height, device_scale);
+		m_font_label = std::make_unique<font>(target, fonts / "tahoma.ttf", label_text_height, device_scale);
 	}
 	catch (const std::exception& error)
 	{
@@ -84,7 +88,7 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 		log::error("sprite font load failed: {}", error.what());
 		return false;
 	}
-	if (!lang::load(asset_root / "lang.json"))
+	if (!lang::load(asset_root / "data" / "lang.json"))
 	{
 		return false;
 	}
@@ -92,10 +96,10 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 	m_entities.emplace(target, asset_root);
 	// the creature/npc art is registry-driven: load the display_id -> pak registry, then the compositor
 	// that resolves it. A missing registry is not fatal (creatures simply will not resolve their art).
-	static_cast<void>(m_entity_registry.load(asset_root / "entity_registry.json"));
+	static_cast<void>(m_entity_registry.load(asset_root / "data" / "entity_registry.json"));
 	m_creatures.emplace(target, asset_root, m_entity_registry);
 	m_screen_context.emplace(screen_context{m_ui_screens, m_ui_widgets, *m_font_regular,
-	                                        *m_font_bold, *m_font_medieval, m_screen_manager,
+	                                        *m_font_bold, *m_font_medieval, *m_font_label, m_screen_manager,
 	                                        target, asset_root, m_session,
 	                                        [this]() { m_quit_requested = true; }, *m_entities,
 	                                        *m_creatures, m_entity_registry,
@@ -114,6 +118,14 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 	if (debug_start_screen == "menu")
 	{
 		m_screen_manager.set_screen<main_menu_screen>();
+	}
+	else if (debug_start_screen == "loading")
+	{
+		m_screen_manager.set_screen<loading_screen>();
+	}
+	else if (debug_start_screen == "panel-test")
+	{
+		m_screen_manager.set_screen<panel_test_screen>();
 	}
 	else if (debug_start_screen == "account")
 	{
@@ -161,7 +173,9 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 	}
 	else if (debug_start_screen.starts_with("ingame-test:"))
 	{
-		// server-less map render / perf test: ingame-test:<map>[,<mode>[,<x>,<y>]]
+		// server-less map render / perf test: ingame-test:<map>[,<mode>[,<x>,<y>]]; a holiday tag
+		// (christmas/easter/halloween/carnival/day_of_dead, or "holiday" = christmas) anywhere selects that
+		// seasonal tile overlay (else the normal ground)
 		const std::string spec(debug_start_screen.substr(std::string_view("ingame-test:").size()));
 		const std::vector<std::string> parts = autotest::split_csv(spec);
 		in_game_screen::local_test test;
@@ -172,7 +186,16 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 			test.spawn_x = std::stoi(parts[2]);
 			test.spawn_y = std::stoi(parts[3]);
 		}
-		m_screen_manager.set_screen<in_game_screen>(std::move(test));
+		for (const std::string& part : parts)
+			{
+				// a holiday tag (christmas/easter/halloween/carnival/day_of_dead) selects that overlay; the
+				// bare "holiday" token maps to christmas for back-compat
+				const hb::shared::game::holiday picked =
+					part == "holiday" ? hb::shared::game::holiday::christmas
+					                  : hb::shared::game::holiday_from_tag(part);
+				if (picked != hb::shared::game::holiday::none) test.season = picked;
+			}
+			m_screen_manager.set_screen<in_game_screen>(std::move(test));
 	}
 	else if (debug_start_screen == "test")
 	{
@@ -264,6 +287,7 @@ void helbreath_game::on_display_changed(float logical_scale)
 	{
 		m_font_regular->rebake(m_screen_context->target, logical_scale);
 		m_font_bold->rebake(m_screen_context->target, logical_scale);
+		m_font_label->rebake(m_screen_context->target, logical_scale);
 	}
 	catch (const std::exception& error)
 	{

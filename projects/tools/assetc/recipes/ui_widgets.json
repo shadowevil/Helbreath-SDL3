@@ -2,164 +2,127 @@
     "output_pak":  "assets/client/sprites/ui_widgets.pak",
     "sprites":  [
                     {
-                        "name":  "buttons",
-                        "notes":  "the button atlas: ALL button graphics in one sprite. frames 0-2 = main menu hover overlays (164x22); frames 3-8 = standard 74x20 dialog buttons as idle/hover pairs (create 24/25, clear 26/27, cancel 16/17 from DialogText sprite 1); frames 9-20 = character-select pieces (DialogText sprite 1 frames 51-62: five button idles, five hovers, slot box normal/selected - pivot-positioned, draw at the origin; source frame 50 dropped: its deco bar is baked into the page art). colorkey clears the slot boxes\u0027 portrait windows (key-blue ovals) so the page and character previews show through. Frames 21-26 (DialogText s1 f2,3,18,19,20,21): No, Yes and Change as idle/focused pairs for the delete-character query and password-change panel. Frames 27-32 (DialogText s1 f63-68): Master, Magician, Warrior as idle/focused pairs - the creation screen\u0027s class presets.",
-                        "colorkey":  "first_pixel",
+                        "name":  "ui_kit",
+                        "notes":  "the merged front-end UI kit - ONE baked-alpha texture (no colorkey) for every menu/dialog widget, drawn together across the menu/login/account/character-select/character-create/exit/overlay screens. Frame ranges: 0-35 content-box panel slices (base; thin frame 1-8; thick frame 9-16; corner ornaments 17-20; header 1 21-23; header 2 24-26; bottom 27; label 28-30; close ornament 31; close button n/h/p/d 32-35); 36-55 kit buttons (5 widths xl/l/m/s/xs x 4 states n/h/p/d); 56-67 steppers (arrow-left n/h/p, arrow-right n/h/p, minus n/h/p, plus n/h/p); 68-75 select glow (8 slices tl,t,tr,l,r,bl,b,br); 76-77 checkbox (box, check).",
                         "frames":  [
-                                       {
-                                           "source_pak":  "build/png_sprites/New-Dialog.pak",
-                                           "sprite":  1,
-                                           "first":  1,
-                                           "last":  3
-                                       },
-                                       {
-                                           "source_pak":  "build/png_sprites/DialogText.pak",
-                                           "sprite":  1,
-                                           "frame":  24
-                                       },
-                                       {
-                                           "source_pak":  "build/png_sprites/DialogText.pak",
-                                           "sprite":  1,
-                                           "frame":  25
-                                       },
-                                       {
-                                           "source_pak":  "build/png_sprites/DialogText.pak",
-                                           "sprite":  1,
-                                           "frame":  26
-                                       },
-                                       {
-                                           "source_pak":  "build/png_sprites/DialogText.pak",
-                                           "sprite":  1,
-                                           "frame":  27
-                                       },
-                                       {
-                                           "source_pak":  "build/png_sprites/DialogText.pak",
-                                           "sprite":  1,
-                                           "frame":  16
-                                       },
-                                       {
-                                           "source_pak":  "build/png_sprites/DialogText.pak",
-                                           "sprite":  1,
-                                           "frame":  17
-                                       },
-                                       {
-                                           "source_pak":  "build/png_sprites/DialogText.pak",
-                                           "sprite":  1,
-                                           "first":  51,
-                                           "last":  62
-                                       },
-                                       {
-                                           "source_pak":  "build/png_sprites/DialogText.pak",
-                                           "sprite":  1,
-                                           "first":  2,
-                                           "last":  2
-                                       },
-                                       {
-                                           "source_pak":  "build/png_sprites/DialogText.pak",
-                                           "sprite":  1,
-                                           "first":  3,
-                                           "last":  3
-                                       },
-                                       {
-                                           "source_pak":  "build/png_sprites/DialogText.pak",
-                                           "sprite":  1,
-                                           "first":  18,
-                                           "last":  18
-                                       },
-                                       {
-                                           "source_pak":  "build/png_sprites/DialogText.pak",
-                                           "sprite":  1,
-                                           "first":  19,
-                                           "last":  19
-                                       },
-                                       {
-                                           "source_pak":  "build/png_sprites/DialogText.pak",
-                                           "sprite":  1,
-                                           "first":  20,
-                                           "last":  20
-                                       },
-                                       {
-                                           "source_pak":  "build/png_sprites/DialogText.pak",
-                                           "sprite":  1,
-                                           "first":  21,
-                                           "last":  21
-                                       },
-                                       {
-                                           "source_pak":  "build/png_sprites/DialogText.pak",
-                                           "sprite":  1,
-                                           "first":  63,
-                                           "last":  63
-                                       },
-                                       {
-                                           "source_pak":  "build/png_sprites/DialogText.pak",
-                                           "sprite":  1,
-                                           "first":  64,
-                                           "last":  64
-                                       },
-                                       {
-                                           "source_pak":  "build/png_sprites/DialogText.pak",
-                                           "sprite":  1,
-                                           "first":  65,
-                                           "last":  65
-                                       },
-                                       {
-                                           "source_pak":  "build/png_sprites/DialogText.pak",
-                                           "sprite":  1,
-                                           "first":  66,
-                                           "last":  66
-                                       },
-                                       {
-                                           "source_pak":  "build/png_sprites/DialogText.pak",
-                                           "sprite":  1,
-                                           "first":  67,
-                                           "last":  67
-                                       },
-                                       {
-                                           "source_pak":  "build/png_sprites/DialogText.pak",
-                                           "sprite":  1,
-                                           "first":  68,
-                                           "last":  68
-                                       }
+                                       { "source_image": "reference/content_box_base.png" },
+                                       { "source_image": "reference/content_box_frame_thin.png",  "crop": [ 0, 0, 16, 16 ] },
+                                       { "source_image": "reference/content_box_frame_thin.png",  "crop": [ 16, 0, 416, 16 ] },
+                                       { "source_image": "reference/content_box_frame_thin.png",  "crop": [ 432, 0, 16, 16 ] },
+                                       { "source_image": "reference/content_box_frame_thin.png",  "crop": [ 0, 16, 16, 465 ] },
+                                       { "source_image": "reference/content_box_frame_thin.png",  "crop": [ 432, 16, 16, 465 ] },
+                                       { "source_image": "reference/content_box_frame_thin.png",  "crop": [ 0, 481, 16, 16 ] },
+                                       { "source_image": "reference/content_box_frame_thin.png",  "crop": [ 16, 481, 416, 16 ] },
+                                       { "source_image": "reference/content_box_frame_thin.png",  "crop": [ 432, 481, 16, 16 ] },
+                                       { "source_image": "reference/content_box_frame_thick.png", "crop": [ 0, 0, 16, 16 ] },
+                                       { "source_image": "reference/content_box_frame_thick.png", "crop": [ 16, 0, 148, 16 ] },
+                                       { "source_image": "reference/content_box_frame_thick.png", "crop": [ 164, 0, 16, 16 ] },
+                                       { "source_image": "reference/content_box_frame_thick.png", "crop": [ 0, 16, 16, 106 ] },
+                                       { "source_image": "reference/content_box_frame_thick.png", "crop": [ 164, 16, 16, 106 ] },
+                                       { "source_image": "reference/content_box_frame_thick.png", "crop": [ 0, 122, 16, 16 ] },
+                                       { "source_image": "reference/content_box_frame_thick.png", "crop": [ 16, 122, 148, 16 ] },
+                                       { "source_image": "reference/content_box_frame_thick.png", "crop": [ 164, 122, 16, 16 ] },
+                                       { "source_image": "reference/content_box_corner_tl.png" },
+                                       { "source_image": "reference/content_box_corner_tr.png" },
+                                       { "source_image": "reference/content_box_corner_bl.png" },
+                                       { "source_image": "reference/content_box_corner_br.png" },
+                                       { "source_image": "reference/content_box_header_1.png", "crop": [ 0, 0, 132, 91 ] },
+                                       { "source_image": "reference/content_box_header_1.png", "crop": [ 208, 0, 16, 91 ] },
+                                       { "source_image": "reference/content_box_header_1.png", "crop": [ 316, 0, 132, 91 ] },
+                                       { "source_image": "reference/content_box_header_2.png", "crop": [ 0, 0, 68, 47 ] },
+                                       { "source_image": "reference/content_box_header_2.png", "crop": [ 68, 0, 261, 47 ] },
+                                       { "source_image": "reference/content_box_header_2.png", "crop": [ 329, 0, 122, 47 ] },
+                                       { "source_image": "reference/content_box_bottom.png" },
+                                       { "source_image": "reference/content_box_label.png", "crop": [ 0, 0, 27, 46 ] },
+                                       { "source_image": "reference/content_box_label.png", "crop": [ 27, 0, 141, 46 ] },
+                                       { "source_image": "reference/content_box_label.png", "crop": [ 168, 0, 25, 46 ] },
+                                       { "source_image": "reference/content_box_close_ornament.png" },
+                                       { "source_image": "reference/content_box_close_n.png" },
+                                       { "source_image": "reference/content_box_close_h.png" },
+                                       { "source_image": "reference/content_box_close_p.png" },
+                                       { "source_image": "reference/content_box_close_d.png" },
+                                       { "source_image": "reference/buttons_normal.png",   "crop": [ 0, 0, 118, 18 ] },
+                                       { "source_image": "reference/buttons_hover.png",     "crop": [ 0, 0, 118, 18 ] },
+                                       { "source_image": "reference/buttons_pressed.png",   "crop": [ 0, 0, 118, 18 ] },
+                                       { "source_image": "reference/buttons_disabled.png",  "crop": [ 0, 0, 118, 18 ] },
+                                       { "source_image": "reference/buttons_normal.png",   "crop": [ 0, 18, 74, 17 ] },
+                                       { "source_image": "reference/buttons_hover.png",     "crop": [ 0, 18, 74, 17 ] },
+                                       { "source_image": "reference/buttons_pressed.png",   "crop": [ 0, 18, 74, 17 ] },
+                                       { "source_image": "reference/buttons_disabled.png",  "crop": [ 0, 18, 74, 17 ] },
+                                       { "source_image": "reference/buttons_normal.png",   "crop": [ 0, 35, 53, 18 ] },
+                                       { "source_image": "reference/buttons_hover.png",     "crop": [ 0, 35, 53, 18 ] },
+                                       { "source_image": "reference/buttons_pressed.png",   "crop": [ 0, 35, 53, 18 ] },
+                                       { "source_image": "reference/buttons_disabled.png",  "crop": [ 0, 35, 53, 18 ] },
+                                       { "source_image": "reference/buttons_normal.png",   "crop": [ 0, 53, 50, 14 ] },
+                                       { "source_image": "reference/buttons_hover.png",     "crop": [ 0, 53, 50, 14 ] },
+                                       { "source_image": "reference/buttons_pressed.png",   "crop": [ 0, 53, 50, 14 ] },
+                                       { "source_image": "reference/buttons_disabled.png",  "crop": [ 0, 53, 50, 14 ] },
+                                       { "source_image": "reference/buttons_normal.png",   "crop": [ 0, 67, 44, 17 ] },
+                                       { "source_image": "reference/buttons_hover.png",     "crop": [ 0, 67, 44, 17 ] },
+                                       { "source_image": "reference/buttons_pressed.png",   "crop": [ 0, 67, 44, 17 ] },
+                                       { "source_image": "reference/buttons_disabled.png",  "crop": [ 0, 67, 44, 17 ] },
+                                       { "source_image": "reference/step_arrow_left_n.png" },
+                                       { "source_image": "reference/step_arrow_left_h.png" },
+                                       { "source_image": "reference/step_arrow_left_p.png" },
+                                       { "source_image": "reference/step_arrow_right_n.png" },
+                                       { "source_image": "reference/step_arrow_right_h.png" },
+                                       { "source_image": "reference/step_arrow_right_p.png" },
+                                       { "source_image": "reference/step_minus_n.png" },
+                                       { "source_image": "reference/step_minus_h.png" },
+                                       { "source_image": "reference/step_minus_p.png" },
+                                       { "source_image": "reference/step_plus_n.png" },
+                                       { "source_image": "reference/step_plus_h.png" },
+                                       { "source_image": "reference/step_plus_p.png" },
+                                       { "source_image": "reference/select_glow.png", "crop": [ 0, 0, 8, 8 ] },
+                                       { "source_image": "reference/select_glow.png", "crop": [ 8, 0, 22, 8 ] },
+                                       { "source_image": "reference/select_glow.png", "crop": [ 30, 0, 8, 8 ] },
+                                       { "source_image": "reference/select_glow.png", "crop": [ 0, 8, 8, 22 ] },
+                                       { "source_image": "reference/select_glow.png", "crop": [ 30, 8, 8, 22 ] },
+                                       { "source_image": "reference/select_glow.png", "crop": [ 0, 30, 8, 8 ] },
+                                       { "source_image": "reference/select_glow.png", "crop": [ 8, 30, 22, 8 ] },
+                                       { "source_image": "reference/select_glow.png", "crop": [ 30, 30, 8, 8 ] },
+                                       { "source_image": "reference/checkbox.png", "crop": [ 0, 0, 18, 17 ] },
+                                       { "source_image": "reference/checkbox.png", "crop": [ 18, 3, 16, 12 ] }
                                    ]
                     },
                     {
-                        "name":  "login",
-                        "notes":  "everything login-only in one sheet (user 2026-06-11): frame 0 = the dialog plate, frames 1-2 = Connect/Cancel hover overlays. source plate frame 1 dropped (unused); source frames 5-7 dropped (frame 7 malformed, all unused)",
+                        "name":  "hud_set",
+                        "notes":  "the merged in-game HUD set - ONE baked-alpha texture (no colorkey), drawn together by the in-game screen. 0-31 the action/status bar (0 wooden background; 1 portrait+stat frame; 2-4 HP/HP-poisoned/MP horizontal fills; 5-6 stamina/hunger vertical fills; 7-9 stance peace/combat/safe; 10 status area; 11-13 exp-bar layers black-background/green-fill/gloss - background+gloss draw full, only the green width-clips; 14-19 / 20-25 / 26-31 the 3x2 action grid's six cells in normal/hover/pressed, row-major); 32 the decorative minimap frame (168x168); 33 the player position/facing marker (12x19, rotated by the game).",
                         "frames":  [
-                                       {
-                                           "source_pak":  "build/png_sprites/LoginDialog.pak",
-                                           "sprite":  0,
-                                           "frame":  2
-                                       },
-                                       {
-                                           "source_pak":  "build/png_sprites/LoginDialog.pak",
-                                           "sprite":  0,
-                                           "first":  3,
-                                           "last":  4
-                                       }
-                                   ]
-                    },
-                    {
-                        "name":  "loading_bar",
-                        "notes":  "source frame 2 dropped: never drawn anywhere in the original (only frame 1, the width-clipped progress fill, is used)",
-                        "frames":  [
-                                       {
-                                           "source_pak":  "build/png_sprites/New-Dialog.pak",
-                                           "sprite":  0,
-                                           "frame":  1
-                                       }
-                                   ]
-                    },
-                    {
-                        "name":  "overlay_panel",
-                        "notes":  "the original\u0027s message/query panel (GameDialog sprite 3 frame 2, ND_GAME4 - drawn by OnConnectionLost/OnQueryForceLogin at x=162): stone parchment, castle watermark, riveted bronze frame",
-                        "colorkey":  "first_pixel",
-                        "frames":  [
-                                       {
-                                           "source_pak":  "build/png_sprites/GameDialog.pak",
-                                           "sprite":  3,
-                                           "frame":  2
-                                       }
+                                       { "source_image": "reference/hud_background.png" },
+                                       { "source_image": "reference/hud_portrait_frame.png" },
+                                       { "source_image": "reference/hud_health_fill.png" },
+                                       { "source_image": "reference/hud_health_poisoned.png" },
+                                       { "source_image": "reference/hud_mana_fill.png" },
+                                       { "source_image": "reference/hud_stamina_hunger.png", "crop": [ 0, 0, 6, 45 ] },
+                                       { "source_image": "reference/hud_stamina_hunger.png", "crop": [ 9, 0, 6, 45 ] },
+                                       { "source_image": "reference/hud_stance_peace.png" },
+                                       { "source_image": "reference/hud_stance_combat.png" },
+                                       { "source_image": "reference/hud_stance_safe.png" },
+                                       { "source_image": "reference/hud_status_area.png" },
+                                       { "source_image": "reference/hud_exp_bar.png", "crop": [ 0, 24, 604, 10 ] },
+                                       { "source_image": "reference/hud_exp_bar.png", "crop": [ 0, 12, 604, 8 ] },
+                                       { "source_image": "reference/hud_exp_bar.png", "crop": [ 0, 0, 604, 8 ] },
+                                       { "source_image": "reference/hud_buttons.png",         "crop": [ 0, 0, 25, 25 ] },
+                                       { "source_image": "reference/hud_buttons.png",         "crop": [ 25, 0, 25, 25 ] },
+                                       { "source_image": "reference/hud_buttons.png",         "crop": [ 50, 0, 26, 25 ] },
+                                       { "source_image": "reference/hud_buttons.png",         "crop": [ 0, 25, 25, 25 ] },
+                                       { "source_image": "reference/hud_buttons.png",         "crop": [ 25, 25, 25, 25 ] },
+                                       { "source_image": "reference/hud_buttons.png",         "crop": [ 50, 25, 26, 25 ] },
+                                       { "source_image": "reference/hud_buttons_hover.png",   "crop": [ 0, 0, 25, 25 ] },
+                                       { "source_image": "reference/hud_buttons_hover.png",   "crop": [ 25, 0, 25, 25 ] },
+                                       { "source_image": "reference/hud_buttons_hover.png",   "crop": [ 50, 0, 26, 25 ] },
+                                       { "source_image": "reference/hud_buttons_hover.png",   "crop": [ 0, 25, 25, 25 ] },
+                                       { "source_image": "reference/hud_buttons_hover.png",   "crop": [ 25, 25, 25, 25 ] },
+                                       { "source_image": "reference/hud_buttons_hover.png",   "crop": [ 50, 25, 26, 25 ] },
+                                       { "source_image": "reference/hud_buttons_pressed.png", "crop": [ 0, 0, 25, 25 ] },
+                                       { "source_image": "reference/hud_buttons_pressed.png", "crop": [ 25, 0, 25, 25 ] },
+                                       { "source_image": "reference/hud_buttons_pressed.png", "crop": [ 50, 0, 26, 25 ] },
+                                       { "source_image": "reference/hud_buttons_pressed.png", "crop": [ 0, 25, 25, 25 ] },
+                                       { "source_image": "reference/hud_buttons_pressed.png", "crop": [ 25, 25, 25, 25 ] },
+                                       { "source_image": "reference/hud_buttons_pressed.png", "crop": [ 50, 25, 26, 25 ] },
+                                       { "source_image": "reference/minimap_frame.png" },
+                                       { "source_image": "reference/player_marker.png" }
                                    ]
                     },
                     {
@@ -168,7 +131,7 @@
                         "colorkey_exempt_frames":  [
                                                        12
                                                    ],
-                        "notes":  "frame 12 is fully black BY DESIGN - exempt from the colorkey/transparency pass, do not key it in any future processing",
+                        "notes":  "the mouse cursor (kept its own texture: colorkey-keyed and drawn over every screen). frame 12 is fully black BY DESIGN - exempt from the colorkey/transparency pass, do not key it in any future processing",
                         "frames":  [
                                        {
                                            "source_pak":  "build/png_sprites/interface.pak",
@@ -179,27 +142,18 @@
                                    ]
                     },
                     {
-                        "name":  "password_panel",
-                        "notes":  "the change-password overlay (original OnChangePassword): the large stone dialog (GameDialog s3 f0), its baked form-text layer (DialogText s0 f13), and the corner accent (GameDialog s3 f7)",
-                        "colorkey":  "first_pixel",
+                        "name":  "loading_bar",
+                        "notes":  "the loading bar as ONE sprite, three frames (baked alpha - no colorkey; kept its own texture, shown only during the loading transition). frame 0 = the empty frame/background (523x39) and frame 2 = the gloss overlay (523x39), both drawn at the bar origin. frame 1 = the red fill CROPPED to its colored-pixel bbox (454x20 at offset 35,10 inside the frame) - so width-clipping it to progress reveals red from pixel 0 with no transparent dead zone; the client draws it at that 35,10 offset and width-clips to progress.",
                         "frames":  [
                                        {
-                                           "source_pak":  "build/png_sprites/GameDialog.pak",
-                                           "sprite":  3,
-                                           "first":  0,
-                                           "last":  0
+                                           "source_image":  "reference/loading_bar_empty_frame.png"
                                        },
                                        {
-                                           "source_pak":  "build/png_sprites/DialogText.pak",
-                                           "sprite":  0,
-                                           "first":  13,
-                                           "last":  13
+                                           "source_image":  "reference/loading_bar_fill.png",
+                                           "crop":  [ 35, 10, 454, 20 ]
                                        },
                                        {
-                                           "source_pak":  "build/png_sprites/GameDialog.pak",
-                                           "sprite":  3,
-                                           "first":  7,
-                                           "last":  7
+                                           "source_image":  "reference/loading_bar_gloss.png"
                                        }
                                    ]
                     }

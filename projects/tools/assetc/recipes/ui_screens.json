@@ -2,33 +2,23 @@
     "output_pak":  "assets/client/sprites/ui_screens.pak",
     "sprites":  [
                     {
-                        "name":  "main_menu",
+                        "name":  "menu_backdrop",
+                        "notes":  "the gate-menu backdrop shared by BOTH the main menu and the loading screen (they were identical, so one sprite serves both): frame 0 = the gate-menu background (640x480), frame 1 = the bottom darkening (640x104, drawn flush to the screen bottom). The menu buttons, torch glows, loading bar and text are drawn by the game, not baked into the page.",
                         "frames":  [
                                        {
-                                           "source_pak":  "build/png_sprites/New-Dialog.pak",
-                                           "sprite":  1,
-                                           "frame":  0
+                                           "source_image":  "reference/loading_background.png"
+                                       },
+                                       {
+                                           "source_image":  "reference/loading_bottom_darkening.png"
                                        }
                                    ]
                     },
                     {
                         "name":  "login",
+                        "notes":  "the login backdrop: a closeup of the gate door with two wall lanterns - the game lights them with a flicker glow and draws the panel + buttons over it.",
                         "frames":  [
                                        {
-                                           "source_pak":  "build/png_sprites/LoginDialog.pak",
-                                           "sprite":  0,
-                                           "frame":  0
-                                       }
-                                   ]
-                    },
-                    {
-                        "name":  "loading",
-                        "notes":  "the original page art is 637x477 (not 640x480) - drawn at the screen origin, faithful to source",
-                        "frames":  [
-                                       {
-                                           "source_pak":  "build/png_sprites/New-Dialog.pak",
-                                           "sprite":  0,
-                                           "frame":  0
+                                           "source_image":  "reference/login_background.png"
                                        }
                                    ]
                     },
@@ -58,41 +48,28 @@
                     },
                     {
                         "name":  "character_select",
-                        "notes":  "the character selection page (GameDialog sprite 8 = ND_SELECTCHAR, drawn full screen at the origin)",
+                        "notes":  "the redesigned character-selection backdrop (reference/charselect_background.png, 640x480): an ornate emblem on a dark textured field. The grid panel, status panel and buttons are drawn over it by the game.",
                         "frames":  [
                                        {
-                                           "source_pak":  "build/png_sprites/GameDialog.pak",
-                                           "sprite":  8,
-                                           "frame":  0
+                                           "source_image":  "reference/charselect_background.png"
                                        }
                                    ]
                     },
                     {
                         "name":  "quit",
-                        "notes":  "exit/credits page: frame 0 = full page, frame 1 = overlay drawn at (255,123) fading in (original: additive 25% during frames 15-20, then solid; Game.cpp:25530+)",
+                        "notes":  "the redesigned exit/farewell backdrop (reference/exit_background.png, 640x480): a remastered warrior + rune-stone scene. The farewell panel and its centered text are drawn over it by the game.",
                         "frames":  [
                                        {
-                                           "source_pak":  "build/png_sprites/New-Dialog.pak",
-                                           "sprite":  2,
-                                           "frame":  0
-                                       },
-                                       {
-                                           "source_pak":  "build/png_sprites/New-Dialog.pak",
-                                           "sprite":  2,
-                                           "frame":  1
+                                           "source_image":  "reference/exit_background.png"
                                        }
                                    ]
                     },
                     {
                         "name":  "character_create",
-                        "notes":  "the create-new-character page (GameDialog s9): form column left, preview porthole top right",
-                        "colorkey":  "first_pixel",
+                        "notes":  "the redesigned create-new-character backdrop (reference/charcreate_background.png, 640x480): an ornate emblem on a dark textured field (matches the character-select backdrop). The form, preview and hint panels, the steppers and the buttons are drawn over it by the game.",
                         "frames":  [
                                        {
-                                           "source_pak":  "build/png_sprites/GameDialog.pak",
-                                           "sprite":  9,
-                                           "first":  0,
-                                           "last":  0
+                                           "source_image":  "reference/charcreate_background.png"
                                        }
                                    ]
                     }

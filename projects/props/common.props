@@ -23,7 +23,7 @@
       <PreprocessorDefinitions>NOMINMAX;WIN32_LEAN_AND_MEAN;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <!-- Sources are ASCII-only by standard (docs/coding_standards.md); /utf-8 pins the
            source/execution charsets so any stray byte is at least well-defined, never
-           locale-dependent. User-facing text is data (assets/lang.json), not literals. -->
+           locale-dependent. User-facing text is data (assets/client/data/lang.json), not literals. -->
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
     <Link>

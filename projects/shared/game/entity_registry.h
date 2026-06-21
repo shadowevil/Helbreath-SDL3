@@ -20,7 +20,7 @@ namespace hb::shared::game
 // real entity, not a "none" sentinel); the client resolves a display_id to its art
 // (sprites/entities/<internal_name>.pak) and the action id is the canonical creature_action.
 //
-// Persisted as JSON (assets/client/entity_registry.json) and stable: display_ids never move, so the
+// Persisted as JSON (assets/client/data/entity_registry.json) and stable: display_ids never move, so the
 // server may reference them durably. The registry's ONLY job is the display_id -> pak mapping; from a
 // display_id the renderer loads that pak and follows the uniform draw path. Everything else an entity
 // needs (its action/sheet count, frame counts, pivots) is the pak's own business, read at load - not

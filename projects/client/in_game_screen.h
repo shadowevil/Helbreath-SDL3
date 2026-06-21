@@ -7,8 +7,10 @@
 #include "screen.h"
 #include "shadow.h"
 #include "tile_atlas.h"
+#include "tile_variant.h"
 #include "world_connection.h"
 
+#include "shared/game/holiday.h"
 #include "shared/game/map_file.h"
 #include "shared/game/pathfinding.h"
 #include "shared/game/player.h"
@@ -90,6 +92,7 @@ public:
 		std::string mode;
 		int spawn_x = -1;
 		int spawn_y = -1;
+			hb::shared::game::holiday season = hb::shared::game::holiday::none; // verify a holiday overlay
 	};
 	in_game_screen(screen_context& context, local_test test);
 #endif
@@ -262,6 +265,14 @@ private:
 	hb::shared::game::map_data m_map;
 	tile_atlas m_tiles;
 	bool m_map_ready = false;
+	// Seasonal tile re-skin: the active holiday (server-driven later; none by default, so the normal
+	// ground shows) selects which overlay re-skins the building-interior tiles. The overlay is loaded
+	// lazily into m_holiday_tiles when a holiday is active and reused across maps; m_loaded_holiday is
+	// the one currently in memory, so it only reloads when the active holiday changes. A debug entry can
+	// set the active holiday to verify a skin (see the local_test ctor).
+	hb::shared::game::holiday m_active_holiday = hb::shared::game::holiday::none;
+	hb::shared::game::holiday m_loaded_holiday = hb::shared::game::holiday::none;
+	tile_variant m_holiday_tiles;
 	// whether combat damage is permitted on the current map (false = a safe zone / building). Streamed from
 	// the server (world_enter_response / world_warp); the cursor suppresses the attack sword where it (or a
 	// per-tile no-damage pad, m_map.is_nodamage) forbids combat. The server is the authority that no-ops it.
@@ -329,6 +340,7 @@ private:
 	bool m_has_move_goal = false;
 	bool m_mouse_held = false;
 	bool m_right_held = false;
+	int m_hud_pressed_action = -1; // action-grid cell held down by the mouse (placeholder feedback), or -1
 	// running: effective run = holding shift (m_context.shift_down) OR this latched toggle (Ctrl+R). It
 	// is read only when a step STARTS (at a tile boundary), so it never flips a tile mid-slide.
 	bool m_run_toggle = false;
@@ -375,8 +387,10 @@ private:
 	bool m_has_render_time = false;
 	std::chrono::steady_clock::time_point m_last_render_time{};
 
-	// The minimap's on-screen rectangle (shared by the renderer and the wheel-zoom hit test).
+	// The minimap's on-screen rectangle (the framed widget; shared by the renderer and the wheel-zoom
+	// hit test) and the inner content area the map renders into (the frame's hole).
 	[[nodiscard]] rect minimap_widget_rect() const;
+	[[nodiscard]] rect minimap_content_rect() const;
 	minimap m_minimap;
 
 	// pixel-perfect creature hit-testing (cursor -> actual silhouette, with a margin) for hover +

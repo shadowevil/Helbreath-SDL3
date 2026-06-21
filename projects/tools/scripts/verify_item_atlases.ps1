@@ -123,7 +123,7 @@ foreach ($cfg in @("Item.cfg", "Item2.cfg", "Item3.cfg")) {
 	}
 }
 $map = @{}
-foreach ($row in ((Get-Content (Join-Path $repo "assets\client\items.json") -Raw | ConvertFrom-Json).items)) { $map[[int]$row.id] = $row }
+foreach ($row in ((Get-Content (Join-Path $repo "assets\client\data\items.json") -Raw | ConvertFrom-Json).items)) { $map[[int]$row.id] = $row }
 $overridesFile = Join-Path $repo "projects\tools\assetc\items_overrides.json"
 $handOverrides = if (Test-Path $overridesFile) { (Get-Content $overridesFile -Raw | ConvertFrom-Json).overrides } else { $null }
 

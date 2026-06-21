@@ -312,6 +312,21 @@ void sdl_renderer::draw_scaled(const texture& source_texture, const rect& source
 	SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
 }
 
+void sdl_renderer::draw_rotated(const texture& source_texture, const rect& source, const rect& dest,
+                                double angle_degrees)
+{
+	SDL_Texture* native = to_sdl(source_texture).get_native();
+	SDL_SetTextureColorMod(native, 255, 255, 255);
+	SDL_SetTextureAlphaMod(native, 255);
+	const SDL_FRect source_rect{static_cast<float>(source.x), static_cast<float>(source.y),
+	                            static_cast<float>(source.width), static_cast<float>(source.height)};
+	const SDL_FRect dest_rect{static_cast<float>(dest.x), static_cast<float>(dest.y),
+	                          static_cast<float>(dest.width), static_cast<float>(dest.height)};
+	// center = nullptr rotates about the destination's center
+	SDL_RenderTextureRotated(m_renderer, native, &source_rect, &dest_rect, angle_degrees, nullptr,
+	                         SDL_FLIP_NONE);
+}
+
 void sdl_renderer::draw_tinted(const texture& source_texture, const rect& source, int dest_x, int dest_y,
                                const color& tint)
 {

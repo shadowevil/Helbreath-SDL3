@@ -90,6 +90,7 @@
     <ClInclude Include="game\entity.h" />
     <ClInclude Include="game\entity_action.h" />
     <ClInclude Include="game\entity_registry.h" />
+    <ClInclude Include="game\holiday.h" />
     <ClInclude Include="game\map_file.h" />
     <ClInclude Include="game\map_repository.h" />
     <ClInclude Include="game\object_registry.h" />
