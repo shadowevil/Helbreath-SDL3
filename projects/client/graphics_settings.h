@@ -59,6 +59,24 @@ constexpr float max_camera_zoom = 2.0f;     // 4x the area (1280x960 view); the 
 constexpr float camera_zoom_step = 0.25f;   // quarter (linear) steps
 constexpr float default_camera_zoom = 1.25f; // locked default: the ~800x600 view (25x19 tiles)
 
+// Action-bar scale: a user-driven RUNTIME multiplier on the in-game action bar, scaled about its
+// bottom-centre so it always stays centred. This is the sanctioned exception to "resize art on the
+// asset" - it must be render-time because the user drives it live.
+constexpr float min_action_bar_scale = 0.5f;
+constexpr float max_action_bar_scale = 1.0f;
+constexpr float action_bar_scale_step = 0.25f;
+constexpr float default_action_bar_scale = 0.75f;
+
+// UI scale: a user-driven RUNTIME multiplier on the in-game DIALOG windows (the movable dialog_manager
+// windows - settings/notification/confirm and future ones), scaled about each window's centre so it
+// stays put. It scales the dialog windows ONLY - NOT the action bar (which keeps its own
+// action_bar_scale), the HUD/minimap, or the full-screen menu screens. Same sanctioned render-time
+// draw-scale exception as action_bar_scale (the user drives it live, so it cannot be baked on the asset).
+constexpr float min_ui_scale = 0.5f;
+constexpr float max_ui_scale = 1.0f;
+constexpr float ui_scale_step = 0.25f;
+constexpr float default_ui_scale = 0.75f;
+
 // All graphically-tunable settings: the single source of truth the window and renderer read
 // from and a future video/options menu writes to (docs/decisions.md). Persisted to client.json
 // in the working directory; a missing file is self-provisioned with these defaults. The 640x480
@@ -73,11 +91,18 @@ struct graphics_settings
 	int fps_cap = 0; // frames-per-second cap when vsync is off; 0 = uncapped
 	scaling_filter filter = scaling_filter::sharp_bilinear;
 	aspect_mode aspect = aspect_mode::letterbox;
-	float camera_zoom = default_camera_zoom; // linear zoom-out factor in [min,max], quarter-step snapped
 	shadow_mode shadow = shadow_mode::crisp; // object/entity shadow style (default = the authentic crisp look)
 	// floating combat damage numbers: true = the original-style sprite font (sprite_fonts.pak), false =
 	// the default TrueType UI font. Toggleable in-world (default = the sprite font, closest to 1999).
 	bool damage_numbers_sprite_font = true;
+	// smooths the magnified world with multisampling on its render target; off = crisp 1999 pixels. Some
+	// players prefer the softened look, so it is a real Graphics toggle (applied to the world layer only).
+	bool antialiasing = false;
+	// user scale of the in-game action bar, applied at render time (the sanctioned draw-scale exception).
+	float action_bar_scale = default_action_bar_scale;
+	// user scale of the in-game dialog windows, applied at render time (the same draw-scale exception);
+	// separate from action_bar_scale and does not touch the action bar, HUD, or menus.
+	float ui_scale = default_ui_scale;
 };
 
 // Loads graphics settings from config_path (client.json), self-provisioning the file with

@@ -124,11 +124,13 @@ struct frame_source
 	fs::path source_pak;
 	std::size_t sprite_index = 0;
 	std::size_t frame_index = 0;
-	// ... or a loose image file, optionally cropped (x, y, w, h) - never resized
+	// ... or a loose image file, optionally cropped (x, y, w, h)
 	fs::path source_image;
 	std::array<int, 4> crop_rect{};
 	bool from_image = false;
 	bool has_crop = false;
+	// post-crop resample factor from the sprite's "scale" (+ optional "scale_frames" range); 1.0 = native
+	float scale = 1.0f;
 };
 
 struct cropped_frame
@@ -200,6 +202,65 @@ rgba_image crop(const rgba_image& sheet, int x, int y, int width, int height, co
 		std::memcpy(to, from, static_cast<std::size_t>(width) * 4);
 	}
 	return result;
+}
+
+// Resamples an rgba image by `scale` (area-average; alpha-weighted so transparent pixels do not bleed
+// dark fringes into the edges - the same premultiply trick downscale_half uses). Used by a recipe
+// sprite's "scale" to bake its frames at a smaller physical size, so the runtime draws the art at its
+// new native size (NEVER render-time scaling - asset rescaling is done on the asset).
+rgba_image resize_image(const rgba_image& src, float scale)
+{
+	const int out_w = std::max(1, static_cast<int>(static_cast<float>(src.width) * scale + 0.5f));
+	const int out_h = std::max(1, static_cast<int>(static_cast<float>(src.height) * scale + 0.5f));
+	rgba_image out;
+	out.width = out_w;
+	out.height = out_h;
+	out.pixels.assign(static_cast<std::size_t>(out_w) * out_h * 4, 0);
+	const float step_x = static_cast<float>(src.width) / static_cast<float>(out_w);
+	const float step_y = static_cast<float>(src.height) / static_cast<float>(out_h);
+	for (int oy = 0; oy < out_h; ++oy)
+	{
+		const float sy0 = static_cast<float>(oy) * step_y;
+		const float sy1 = static_cast<float>(oy + 1) * step_y;
+		const int iy0 = static_cast<int>(sy0);
+		const int iy1 = std::min(src.height, static_cast<int>(std::ceil(sy1)));
+		for (int ox = 0; ox < out_w; ++ox)
+		{
+			const float sx0 = static_cast<float>(ox) * step_x;
+			const float sx1 = static_cast<float>(ox + 1) * step_x;
+			const int ix0 = static_cast<int>(sx0);
+			const int ix1 = std::min(src.width, static_cast<int>(std::ceil(sx1)));
+			float sum_r = 0.0f, sum_g = 0.0f, sum_b = 0.0f, sum_aw = 0.0f, sum_area = 0.0f;
+			for (int sy = iy0; sy < iy1; ++sy)
+			{
+				const float cov_y =
+					std::min(static_cast<float>(sy + 1), sy1) - std::max(static_cast<float>(sy), sy0);
+				for (int sx = ix0; sx < ix1; ++sx)
+				{
+					const float cov_x =
+						std::min(static_cast<float>(sx + 1), sx1) - std::max(static_cast<float>(sx), sx0);
+					const float w = cov_x * cov_y;
+					const std::uint8_t* p = src.pixels.data() + (static_cast<std::size_t>(sy) * src.width + sx) * 4;
+					const float pa = static_cast<float>(p[3]);
+					sum_r += static_cast<float>(p[0]) * pa * w;
+					sum_g += static_cast<float>(p[1]) * pa * w;
+					sum_b += static_cast<float>(p[2]) * pa * w;
+					sum_aw += pa * w;
+					sum_area += w;
+				}
+			}
+			std::uint8_t* o = out.pixels.data() + (static_cast<std::size_t>(oy) * out_w + ox) * 4;
+			if (sum_aw > 0.0f)
+			{
+				o[0] = static_cast<std::uint8_t>(std::clamp(sum_r / sum_aw, 0.0f, 255.0f) + 0.5f);
+				o[1] = static_cast<std::uint8_t>(std::clamp(sum_g / sum_aw, 0.0f, 255.0f) + 0.5f);
+				o[2] = static_cast<std::uint8_t>(std::clamp(sum_b / sum_aw, 0.0f, 255.0f) + 0.5f);
+			}
+			o[3] = sum_area > 0.0f ? static_cast<std::uint8_t>(std::clamp(sum_aw / sum_area, 0.0f, 255.0f) + 0.5f)
+			                       : std::uint8_t{0};
+		}
+	}
+	return out;
 }
 
 // Packs crops into a compact sheet: PLACEMENT runs tallest-first into shelves with
@@ -338,6 +399,105 @@ hb::shared::pak::pak_file& load_source_pak(std::map<std::string, hb::shared::pak
 	return cache.emplace(key, hb::shared::pak::load(path)).first->second;
 }
 
+// A 9-patch SLICE GUIDE is a fully-transparent column or row the source art carries to mark a slice
+// boundary (alpha 0 along its whole length). Guides are discarded; the opaque runs between them become
+// the slice frames - so the fill pieces never carry the empty guide pixels (which would tile as gaps).
+bool column_is_guide(const rgba_image& img, int x)
+{
+	for (int y = 0; y < img.height; ++y)
+	{
+		if (img.pixels[(static_cast<std::size_t>(y) * img.width + x) * 4 + 3] != 0)
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+bool row_is_guide(const rgba_image& img, int y)
+{
+	for (int x = 0; x < img.width; ++x)
+	{
+		if (img.pixels[(static_cast<std::size_t>(y) * img.width + x) * 4 + 3] != 0)
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+// The opaque spans [start, start+size) between fully-transparent guide lines along one axis (the runs of
+// non-guide columns/rows). Two guide columns yield three horizontal spans (a 3-slice); the guide lines drop out.
+std::vector<std::pair<int, int>> guide_spans(const rgba_image& img, bool horizontal)
+{
+	const int n = horizontal ? img.width : img.height;
+	std::vector<std::pair<int, int>> spans;
+	int start = -1;
+	for (int i = 0; i < n; ++i)
+	{
+		const bool guide = horizontal ? column_is_guide(img, i) : row_is_guide(img, i);
+		if (guide)
+		{
+			if (start >= 0)
+			{
+				spans.push_back({start, i - start});
+				start = -1;
+			}
+		}
+		else if (start < 0)
+		{
+			start = i;
+		}
+	}
+	if (start >= 0)
+	{
+		spans.push_back({start, n - start});
+	}
+	return spans;
+}
+
+// Expands a "slice" frame entry into one crop rect per slice from the art's 9-patch guides. "horizontal"
+// splits on guide columns (full-height slices, left..right), "vertical" on guide rows (full-width,
+// top..bottom), "grid" on both (row-major: tl,t,tr,l,c,r,bl,b,br for a 3x3). The opaque runs become the
+// slices, the guide lines are dropped - so the renderer can tile the fill pieces with no seam.
+std::vector<std::array<int, 4>> guided_slice_rects(const rgba_image& img, const std::string& mode,
+                                                   const std::string& context)
+{
+	const std::vector<std::pair<int, int>> cols = guide_spans(img, true);
+	const std::vector<std::pair<int, int>> rows = guide_spans(img, false);
+	std::vector<std::array<int, 4>> rects;
+	if (mode == "horizontal")
+	{
+		for (const auto& [cx, cw] : cols)
+		{
+			rects.push_back({cx, 0, cw, img.height});
+		}
+	}
+	else if (mode == "vertical")
+	{
+		for (const auto& [ry, rh] : rows)
+		{
+			rects.push_back({0, ry, img.width, rh});
+		}
+	}
+	else if (mode == "grid")
+	{
+		for (const auto& [ry, rh] : rows)
+		{
+			for (const auto& [cx, cw] : cols)
+			{
+				rects.push_back({cx, ry, cw, rh});
+			}
+		}
+	}
+	else
+	{
+		throw std::runtime_error(std::format("{}: unknown slice mode '{}' (want horizontal|vertical|grid)",
+		                                     context, mode));
+	}
+	return rects;
+}
+
 void build_recipe(const fs::path& recipe_path,
                   std::map<std::string, hb::shared::pak::pak_file>& source_cache)
 {
@@ -389,6 +549,27 @@ void build_recipe(const fs::path& recipe_path,
 			{
 				base.from_image = true;
 				base.source_image = entry.at("source_image").get<std::string>();
+				// "slice": "horizontal"|"vertical"|"grid" -> read the art's 9-patch guides and expand
+				// this one entry into a frame per slice (the opaque runs between the transparent guide
+				// lines), in left..right / top..bottom / row-major order.
+				if (entry.contains("slice"))
+				{
+					const std::string mode = entry.at("slice").get<std::string>();
+					const std::string context =
+						std::format("{}:{}", name, base.source_image.filename().string());
+					const rgba_image img = decode_image_file(base.source_image, context);
+					const std::vector<std::array<int, 4>> rects = guided_slice_rects(img, mode, context);
+					std::cout << std::format("    slice {} [{}] -> {} frame(s)\n",
+					                         base.source_image.filename().string(), mode, rects.size());
+					for (const std::array<int, 4>& slice_rect : rects)
+					{
+						frame_source slice = base;
+						slice.has_crop = true;
+						slice.crop_rect = slice_rect;
+						sources.push_back(slice);
+					}
+					continue;
+				}
 				if (entry.contains("crop"))
 				{
 					base.has_crop = true;
@@ -419,6 +600,25 @@ void build_recipe(const fs::path& recipe_path,
 			}
 		}
 
+		// a sprite-level "scale" resamples its frames on the ASSET (the runtime then draws them at their
+		// new native size - never render-time scaling). "scale_frames":[first,last] limits it to a frame
+		// range (default all) - e.g. the content-box slices inside ui_kit, leaving the buttons full size.
+		const float sprite_scale = sprite_recipe.value("scale", 1.0f);
+		if (sprite_scale != 1.0f)
+		{
+			std::size_t scale_first = 0;
+			std::size_t scale_last = sources.empty() ? 0 : sources.size() - 1;
+			if (sprite_recipe.contains("scale_frames"))
+			{
+				scale_first = sprite_recipe.at("scale_frames").at(0).get<std::size_t>();
+				scale_last = sprite_recipe.at("scale_frames").at(1).get<std::size_t>();
+			}
+			for (std::size_t i = scale_first; i <= scale_last && i < sources.size(); ++i)
+			{
+				sources[i].scale = sprite_scale;
+			}
+		}
+
 		std::vector<cropped_frame> crops;
 		crops.reserve(sources.size());
 		std::map<std::string, rgba_image> sheet_cache;
@@ -440,6 +640,7 @@ void build_recipe(const fs::path& recipe_path,
 
 				cropped_frame cropped;
 				cropped.image = crop(sheet, crop_x, crop_y, crop_w, crop_h, context);
+				if (source.scale != 1.0f) cropped.image = resize_image(cropped.image, source.scale);
 				cropped.source = source;
 				cropped.sheet_key = {sheet.pixels[0], sheet.pixels[1], sheet.pixels[2]};
 				crops.push_back(std::move(cropped));
@@ -472,6 +673,12 @@ void build_recipe(const fs::path& recipe_path,
 			cropped.image = crop(source_sheet, frame.x, frame.y, frame.width, frame.height, context);
 			cropped.pivot_x = frame.pivot_x;
 			cropped.pivot_y = frame.pivot_y;
+			if (source.scale != 1.0f)
+			{
+				cropped.image = resize_image(cropped.image, source.scale);
+				cropped.pivot_x = static_cast<std::int16_t>(std::lround(static_cast<float>(frame.pivot_x) * source.scale));
+				cropped.pivot_y = static_cast<std::int16_t>(std::lround(static_cast<float>(frame.pivot_y) * source.scale));
+			}
 			cropped.source = source;
 			cropped.sheet_key = {source_sheet.pixels[0], source_sheet.pixels[1], source_sheet.pixels[2]};
 			crops.push_back(std::move(cropped));

@@ -17,13 +17,15 @@ namespace
 {
 
 // Layout choices (NOT slice geometry - those come from the frame sizes). Fractions of the relevant
-// piece, kept here so the panel's proportions are tunable in one place.
+// piece, kept here so the panel's proportions are tunable in one place. The absolute-px offsets were
+// re-tuned when the chrome art was baked at 75% (the slice SIZES auto-scaled from the frames; these
+// seating offsets are positioning, not scaling, so they were adjusted by hand).
 constexpr int fill_overlap = 2;                  // px the fill extends under the border (no seam at the join)
-constexpr int header1_drop = 4;                  // px header type 1 drops onto the box to close the gap
-constexpr int header2_drop = 8;                  // px header type 2 drops onto the box to close the gap
-constexpr int bottom_ornament_lift = 4;          // px the bottom ornament rises from sitting flush below
+constexpr int header1_drop = 3;                  // px header type 1 drops onto the box to close the gap
+constexpr int header2_drop = 6;                  // px header type 2 drops onto the box to close the gap
+constexpr int bottom_ornament_lift = 3;          // px the bottom ornament rises from sitting flush below
 constexpr float label_width_fraction = 0.465f;   // label width as a fraction of the panel width (header 2; -25%)
-constexpr int label_lift = 15;                   // px the label plate sits above the header's vertical centre
+constexpr int label_lift = 11;                   // px the label plate sits above the header's vertical centre
 constexpr float label_drop_fraction = 0.25f;     // then drop it back down this fraction of its own height
 constexpr float close_recess_x_fraction = 24.0f / 45.0f; // recess centre as a fraction of the ornament
 constexpr float close_recess_y_fraction = 22.0f / 55.0f; // size, so it tracks any rescaling of the art
@@ -284,6 +286,63 @@ void draw_kit_button(renderer& target, sprite& buttons, font& label_font, const 
 	const int ty = area.y + (area.height - label_font.get_line_height()) / 2;
 	label_font.draw_text_shadowed(target, label, tx, ty, ui_colors::button_label,
 	                              ui_colors::button_label_shadow);
+}
+
+void draw_three_slice_h(renderer& target, sprite& kit, std::size_t left, std::size_t mid,
+                        std::size_t right, const rect& dest)
+{
+	if (dest.width <= 0 || dest.height <= 0)
+	{
+		return;
+	}
+	const int lw = kit.get_frame(left).width;
+	const int rw = kit.get_frame(right).width;
+	kit.draw(target, left, dest.x, dest.y);
+	kit.draw(target, right, dest.x + dest.width - rw, dest.y);
+	const int mid_w = dest.width - lw - rw;
+	if (mid_w > 0)
+	{
+		// tile the middle (repeat the texture at native scale, never stretch)
+		kit.draw_tiled(target, mid, rect{dest.x + lw, dest.y, mid_w, dest.height});
+	}
+}
+
+void draw_nine_slice(renderer& target, sprite& kit, const std::size_t (&f)[9], const rect& dest)
+{
+	if (dest.width <= 0 || dest.height <= 0)
+	{
+		return;
+	}
+	// corner sizes come from the corner frames; edges/centre tile to fill the gaps
+	const int lw = kit.get_frame(f[0]).width;  // left column (tl/l/bl)
+	const int rw = kit.get_frame(f[2]).width;  // right column (tr/r/br)
+	const int th = kit.get_frame(f[0]).height; // top row (tl/t/tr)
+	const int bh = kit.get_frame(f[6]).height; // bottom row (bl/b/br)
+	const int ax = dest.x;
+	const int ay = dest.y;
+	const int axr = dest.x + dest.width;
+	const int ayb = dest.y + dest.height;
+	const int mid_w = dest.width - lw - rw;
+	const int mid_h = dest.height - th - bh;
+
+	kit.draw(target, f[0], ax, ay);             // tl
+	kit.draw(target, f[2], axr - rw, ay);       // tr
+	kit.draw(target, f[6], ax, ayb - bh);       // bl
+	kit.draw(target, f[8], axr - rw, ayb - bh); // br
+	if (mid_w > 0)
+	{
+		kit.draw_tiled(target, f[1], rect{ax + lw, ay, mid_w, th});       // top edge
+		kit.draw_tiled(target, f[7], rect{ax + lw, ayb - bh, mid_w, bh}); // bottom edge
+	}
+	if (mid_h > 0)
+	{
+		kit.draw_tiled(target, f[3], rect{ax, ay + th, lw, mid_h});       // left edge
+		kit.draw_tiled(target, f[5], rect{axr - rw, ay + th, rw, mid_h}); // right edge
+	}
+	if (mid_w > 0 && mid_h > 0)
+	{
+		kit.draw_tiled(target, f[4], rect{ax + lw, ay + th, mid_w, mid_h}); // centre
+	}
 }
 
 } // namespace hb::client

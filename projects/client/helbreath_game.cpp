@@ -45,7 +45,8 @@ helbreath_game::helbreath_game()
 
 bool helbreath_game::initialize(renderer& target, const std::filesystem::path& asset_root,
                                 std::string_view debug_start_screen, graphics_settings& settings,
-                                std::function<void()> persist_settings)
+                                std::function<void()> persist_settings, game_settings& game_cfg,
+                                std::function<void()> persist_game, std::function<void()> apply_display)
 {
 	// Bootstrap preload: fonts, the loading/splash screens and their widgets load
 	// first, synchronously, so something is on screen from the very first frame.
@@ -58,6 +59,12 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 		m_font_regular = std::make_unique<font>(target, fonts / "tahoma.ttf", body_text_height, device_scale);
 		m_font_bold = std::make_unique<font>(target, fonts / "tahoma_bold.ttf", body_text_height, device_scale);
 		m_font_label = std::make_unique<font>(target, fonts / "tahoma.ttf", label_text_height, device_scale);
+		// dialog-scale variants: same faces + logical sizes, baked at the UI scale's density so dialog text
+		// renders crisp when the dialog windows scale (re-baked on ui_scale / display changes - see below)
+		const float dialog_scale = device_scale * settings.ui_scale;
+		m_dialog_font_regular = std::make_unique<font>(target, fonts / "tahoma.ttf", body_text_height, dialog_scale);
+		m_dialog_font_bold = std::make_unique<font>(target, fonts / "tahoma_bold.ttf", body_text_height, dialog_scale);
+		m_dialog_font_label = std::make_unique<font>(target, fonts / "tahoma.ttf", label_text_height, dialog_scale);
 	}
 	catch (const std::exception& error)
 	{
@@ -103,7 +110,10 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 	                                        target, asset_root, m_session,
 	                                        [this]() { m_quit_requested = true; }, *m_entities,
 	                                        *m_creatures, m_entity_registry,
-	                                        settings, std::move(persist_settings)});
+	                                        settings, std::move(persist_settings),
+	                                        game_cfg, std::move(persist_game), std::move(apply_display),
+		                                        *m_dialog_font_regular, *m_dialog_font_bold,
+		                                        *m_dialog_font_label, [this]() { rebake_dialog_fonts(); }});
 	m_screen_manager.set_context(*m_screen_context);
 
 #ifdef DEF_CLAUDE_TESTING
@@ -294,11 +304,38 @@ void helbreath_game::on_display_changed(float logical_scale)
 		log::warning("font re-bake at scale {} failed, keeping current fonts: {}", logical_scale,
 		             error.what());
 	}
+	rebake_dialog_fonts(); // keep the dialog-scale fonts crisp at the new display scale too
+}
+
+void helbreath_game::rebake_dialog_fonts()
+{
+	if (!m_screen_context.has_value())
+	{
+		return;
+	}
+	// the dialog fonts bake at display_scale * ui_scale, so dialog text scaled down by the UI-scale scope
+	// lands at its true on-screen pixel size (crisp) instead of a downscaled copy of the full-size atlas.
+	const float dialog_scale = m_screen_context->target.logical_scale() * m_screen_context->graphics.ui_scale;
+	try
+	{
+		m_dialog_font_regular->rebake(m_screen_context->target, dialog_scale);
+		m_dialog_font_bold->rebake(m_screen_context->target, dialog_scale);
+		m_dialog_font_label->rebake(m_screen_context->target, dialog_scale);
+	}
+	catch (const std::exception& error)
+	{
+		log::warning("dialog font re-bake at scale {} failed, keeping current: {}", dialog_scale, error.what());
+	}
 }
 
 void helbreath_game::update(double step_seconds)
 {
 	m_screen_manager.update(step_seconds);
+}
+
+void helbreath_game::poll_network()
+{
+	m_screen_manager.poll_network();
 }
 
 void helbreath_game::render(renderer& target, double interpolation_alpha)

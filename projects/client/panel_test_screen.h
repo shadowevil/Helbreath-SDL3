@@ -3,6 +3,7 @@
 #include "shared/util/claude_testing.h"
 #ifdef DEF_CLAUDE_TESTING
 
+#include "dialog.h"
 #include "screen.h"
 
 namespace hb::client
@@ -40,6 +41,8 @@ private:
 	int m_close_hover = -1;             // panel whose close button the mouse is over (-1 none)
 	int m_close_press = -1;             // panel whose close button is held down (-1 none)
 	bool m_visible[3] = {true, true, true}; // a close click hides that panel
+	dialog_manager m_dialogs;           // dev: exercises the dialog system (the settings window)
+	bool m_dialog_opened = false;
 };
 
 } // namespace hb::client

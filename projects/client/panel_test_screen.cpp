@@ -6,9 +6,11 @@
 #include "content_box.h"
 #include "main_menu_screen.h"
 #include "screen_manager.h"
+#include "settings_dialog.h"
 
 #include <array>
 #include <cstddef>
+#include <memory>
 #include <string_view>
 
 namespace hb::client
@@ -51,6 +53,10 @@ const std::array<demo_panel, 3>& panels()
 
 void panel_test_screen::handle_event(const event& incoming)
 {
+	if (m_dialogs.handle_event(incoming, m_context))
+	{
+		return; // the settings dialog took it
+	}
 	sprite& box = m_context.ui_widgets[ui_widgets::content_box];
 
 	const auto close_hit = [&](int x, int y) -> int
@@ -105,7 +111,16 @@ void panel_test_screen::handle_event(const event& incoming)
 
 void panel_test_screen::update(double step_seconds)
 {
-	static_cast<void>(step_seconds);
+	if (!m_dialog_opened)
+	{
+		m_dialogs.open(std::make_unique<settings_dialog>(m_context));
+		if (dialog* settings = m_dialogs.find("settings"); settings != nullptr)
+		{
+			settings->select_tab(1); // dev screen opens on Graphics to exercise the rich controls
+		}
+		m_dialog_opened = true;
+	}
+	m_dialogs.update(step_seconds);
 }
 
 void panel_test_screen::render(renderer& target)
@@ -134,6 +149,10 @@ void panel_test_screen::render(renderer& target)
 
 	body.draw_text_shadowed(target, "click a close button to hide a panel - R resets", 12, 462, caption_color,
 	                        caption_shadow);
+
+	// the dialog system on top: the Settings window exercises the tabs, scrollbar, dropdowns + toggles
+	m_dialogs.render_under_hud(target, m_context);
+	m_dialogs.render_over_hud(target, m_context);
 }
 
 } // namespace hb::client

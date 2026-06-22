@@ -134,6 +134,14 @@ public:
 	virtual void push_clip(const rect& area) = 0;
 	virtual void pop_clip() = 0;
 
+	// --- UI scale scope (scale a group of draws about a pivot) ---
+	// Scales every subsequent draw (position AND size) and clip rect about (pivot_x, pivot_y) by `scale`
+	// until the matching pop_scale. Used to render an in-game dialog window at the user's UI scale while it
+	// stays anchored on the pivot (its centre). Pivot is in 640x480 logical coordinates. Not nestable - one
+	// scope at a time; push/pop must balance within a frame like push_clip/pop_clip.
+	virtual void push_scale_about(float scale, int pivot_x, int pivot_y) = 0;
+	virtual void pop_scale() = 0;
+
 #ifdef DEF_CLAUDE_TESTING
 	// Saves the current frame to a PNG (agent/test tooling; see --screenshot).
 	virtual bool save_screenshot(const std::filesystem::path& output_path) = 0;

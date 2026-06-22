@@ -30,9 +30,10 @@ constexpr int bar_bottom_margin = 25;
 constexpr int text_gap = 6; // gap between the "Loading..." line and the bar above it
 
 // the red fill frame is cropped to its colored pixels in the recipe (loading_bar fill crop origin
-// 35,10), so the client draws it at this offset inside the empty frame to seat it in the inner well
-constexpr int bar_fill_offset_x = 35;
-constexpr int bar_fill_offset_y = 10;
+// 35,10), so the client draws it at this offset inside the empty frame to seat it in the inner well.
+// The bar art is baked at 75%, so the well offset is 0.75 * (35,10) ~= (26,8).
+constexpr int bar_fill_offset_x = 26;
+constexpr int bar_fill_offset_y = 8;
 
 // demo: one full reveal stands in for real loading until the streamed-asset state machine arrives
 constexpr double demo_fill_seconds = 3.0;

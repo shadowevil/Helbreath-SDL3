@@ -307,8 +307,9 @@ void sdl_renderer::draw_scaled(const texture& source_texture, const rect& source
 	SDL_SetTextureAlphaMod(native, 255);
 	const SDL_FRect source_rect{static_cast<float>(source.x), static_cast<float>(source.y),
 	                            static_cast<float>(source.width), static_cast<float>(source.height)};
-	const SDL_FRect dest_rect{static_cast<float>(dest.x), static_cast<float>(dest.y),
-	                          static_cast<float>(dest.width), static_cast<float>(dest.height)};
+	SDL_FRect dest_rect{static_cast<float>(dest.x), static_cast<float>(dest.y),
+	                    static_cast<float>(dest.width), static_cast<float>(dest.height)};
+	apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
 	SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
 }
 
@@ -320,8 +321,9 @@ void sdl_renderer::draw_rotated(const texture& source_texture, const rect& sourc
 	SDL_SetTextureAlphaMod(native, 255);
 	const SDL_FRect source_rect{static_cast<float>(source.x), static_cast<float>(source.y),
 	                            static_cast<float>(source.width), static_cast<float>(source.height)};
-	const SDL_FRect dest_rect{static_cast<float>(dest.x), static_cast<float>(dest.y),
-	                          static_cast<float>(dest.width), static_cast<float>(dest.height)};
+	SDL_FRect dest_rect{static_cast<float>(dest.x), static_cast<float>(dest.y),
+	                    static_cast<float>(dest.width), static_cast<float>(dest.height)};
+	apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
 	// center = nullptr rotates about the destination's center
 	SDL_RenderTextureRotated(m_renderer, native, &source_rect, &dest_rect, angle_degrees, nullptr,
 	                         SDL_FLIP_NONE);
@@ -335,8 +337,9 @@ void sdl_renderer::draw_tinted(const texture& source_texture, const rect& source
 	SDL_SetTextureAlphaMod(native, tint.a);
 	const SDL_FRect source_rect{static_cast<float>(source.x), static_cast<float>(source.y),
 	                            static_cast<float>(source.width), static_cast<float>(source.height)};
-	const SDL_FRect dest_rect{static_cast<float>(dest_x), static_cast<float>(dest_y),
-	                          static_cast<float>(source.width), static_cast<float>(source.height)};
+	SDL_FRect dest_rect{static_cast<float>(dest_x), static_cast<float>(dest_y),
+	                    static_cast<float>(source.width), static_cast<float>(source.height)};
+	apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
 	SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
 }
 
@@ -349,8 +352,9 @@ void sdl_renderer::draw_tinted_additive(const texture& source_texture, const rec
 	SDL_SetTextureAlphaMod(native, tint.a);
 	const SDL_FRect source_rect{static_cast<float>(source.x), static_cast<float>(source.y),
 	                            static_cast<float>(source.width), static_cast<float>(source.height)};
-	const SDL_FRect dest_rect{static_cast<float>(dest_x), static_cast<float>(dest_y),
-	                          static_cast<float>(source.width), static_cast<float>(source.height)};
+	SDL_FRect dest_rect{static_cast<float>(dest_x), static_cast<float>(dest_y),
+	                    static_cast<float>(source.width), static_cast<float>(source.height)};
+	apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
 	SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
 	SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
 }
@@ -363,7 +367,8 @@ void sdl_renderer::draw_tinted_scaled(const texture& source_texture, const rect&
 	SDL_SetTextureAlphaMod(native, tint.a);
 	const SDL_FRect source_rect{static_cast<float>(source.x), static_cast<float>(source.y),
 	                            static_cast<float>(source.width), static_cast<float>(source.height)};
-	const SDL_FRect dest_rect{dest_x, dest_y, dest_width, dest_height};
+	SDL_FRect dest_rect{dest_x, dest_y, dest_width, dest_height};
+	apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h, false); // smooth: text/fill, no per-glyph snap
 	SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
 }
 
@@ -377,7 +382,8 @@ void sdl_renderer::draw_tinted_scaled_additive(const texture& source_texture, co
 	SDL_SetTextureAlphaMod(native, tint.a);
 	const SDL_FRect source_rect{static_cast<float>(source.x), static_cast<float>(source.y),
 	                            static_cast<float>(source.width), static_cast<float>(source.height)};
-	const SDL_FRect dest_rect{dest_x, dest_y, dest_width, dest_height};
+	SDL_FRect dest_rect{dest_x, dest_y, dest_width, dest_height};
+	apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h, false); // smooth: glowing text, no per-glyph snap
 	SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
 	SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
 }
@@ -386,15 +392,23 @@ void sdl_renderer::fill_rect(const rect& area, const color& fill)
 {
 	SDL_SetRenderDrawBlendMode(m_renderer, SDL_BLENDMODE_BLEND);
 	SDL_SetRenderDrawColor(m_renderer, fill.r, fill.g, fill.b, fill.a);
-	const SDL_FRect dest{static_cast<float>(area.x), static_cast<float>(area.y),
-	                     static_cast<float>(area.width), static_cast<float>(area.height)};
+	SDL_FRect dest{static_cast<float>(area.x), static_cast<float>(area.y),
+	               static_cast<float>(area.width), static_cast<float>(area.height)};
+	apply_ui_scale(dest.x, dest.y, dest.w, dest.h);
 	SDL_RenderFillRect(m_renderer, &dest);
 }
 
 void sdl_renderer::push_clip(const rect& area)
 {
-	m_clip_stack.push_back(area);
-	const SDL_Rect clip{area.x, area.y, area.width, area.height};
+	// store the rect already transformed by the active UI-scale scope, so pop_clip restores it exactly and
+	// it lines up with the scaled draws inside a scaled dialog's scroll view.
+	float fx = static_cast<float>(area.x), fy = static_cast<float>(area.y);
+	float fw = static_cast<float>(area.width), fh = static_cast<float>(area.height);
+	apply_ui_scale(fx, fy, fw, fh);
+	const rect scaled{static_cast<int>(std::lround(fx)), static_cast<int>(std::lround(fy)),
+	                  static_cast<int>(std::lround(fw)), static_cast<int>(std::lround(fh))};
+	m_clip_stack.push_back(scaled);
+	const SDL_Rect clip{scaled.x, scaled.y, scaled.width, scaled.height};
 	SDL_SetRenderClipRect(m_renderer, &clip);
 }
 
@@ -415,6 +429,62 @@ void sdl_renderer::pop_clip()
 		const rect& top = m_clip_stack.back();
 		const SDL_Rect clip{top.x, top.y, top.width, top.height};
 		SDL_SetRenderClipRect(m_renderer, &clip);
+	}
+}
+
+void sdl_renderer::push_scale_about(float scale, int pivot_x, int pivot_y)
+{
+	if (m_ui_scale_active)
+	{
+		// the dialog manager wraps one window->render() at a time; nesting would leak the inner pivot
+		log::warning("push_scale_about is not nestable; ignoring the inner scope");
+		return;
+	}
+	m_ui_scale_active = true;
+	m_ui_scale = scale;
+	m_ui_pivot_x = static_cast<float>(pivot_x);
+	m_ui_pivot_y = static_cast<float>(pivot_y);
+}
+
+void sdl_renderer::pop_scale()
+{
+	m_ui_scale_active = false;
+	m_ui_scale = 1.0f;
+}
+
+void sdl_renderer::apply_ui_scale(float& x, float& y, float& w, float& h, bool snap) const
+{
+	if (!m_ui_scale_active)
+	{
+		return;
+	}
+	// scale the rect about the pivot (so the window stays anchored on its centre)
+	const float left = m_ui_pivot_x + (x - m_ui_pivot_x) * m_ui_scale;
+	const float top = m_ui_pivot_y + (y - m_ui_pivot_y) * m_ui_scale;
+	const float right = m_ui_pivot_x + (x + w - m_ui_pivot_x) * m_ui_scale;
+	const float bottom = m_ui_pivot_y + (y + h - m_ui_pivot_y) * m_ui_scale;
+	if (snap)
+	{
+		// sliced chrome: SNAP both edges to whole WINDOW pixels (not just logical). The logical view is
+		// presented to the window at m_logical_scale, so at non-integer scales (e.g. 2.5x for 1600x1200) a
+		// logical-integer edge lands on a fractional window pixel and seams. Rounding (logical * scale) to a
+		// whole window pixel - the same way for a piece's far edge and the next piece's near edge (the same
+		// source coordinate) - makes adjacent pieces meet on a physical pixel: no seams, no gaps, any scale.
+		const float to_win = m_logical_scale; // window pixels per logical pixel
+		x = std::round(left * to_win) / to_win;
+		y = std::round(top * to_win) / to_win;
+		w = std::round(right * to_win) / to_win - x;
+		h = std::round(bottom * to_win) / to_win - y;
+	}
+	else
+	{
+		// text + the panel fill: scale SMOOTHLY. Snapping each glyph quad independently would round each
+		// glyph's bearing/advance differently, wobbling the baseline per character; smooth keeps a single
+		// consistent baseline and even spacing (slightly soft, but stable and readable).
+		x = left;
+		y = top;
+		w = right - left;
+		h = bottom - top;
 	}
 }
 

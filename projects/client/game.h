@@ -12,6 +12,8 @@
 namespace hb::client
 {
 
+struct game_settings;
+
 // Base interface for the game layer. The application layer drives it: events are routed
 // in, update() runs at the fixed simulation step (possibly several times per frame),
 // render() runs once per frame with the accumulator's interpolation alpha (0..1, how far
@@ -28,11 +30,18 @@ public:
 	// flip e.g. the camera zoom); persist_settings saves them (the application owns the config path).
 	[[nodiscard]] virtual bool initialize(renderer& target, const std::filesystem::path& asset_root,
 	                                      std::string_view debug_start_screen, graphics_settings& settings,
-	                                      std::function<void()> persist_settings) = 0;
+	                                      std::function<void()> persist_settings, game_settings& game,
+	                                      std::function<void()> persist_game,
+	                                      std::function<void()> apply_display) = 0;
 
 	virtual void handle_event(const event& incoming) = 0;
 	virtual void update(double step_seconds) = 0;
 	virtual void render(renderer& target, double interpolation_alpha) = 0;
+
+	// Called once per rendered frame (after the fixed update step(s), before render) - decoupled from the
+	// 60Hz sim so the active screen can service its network socket at the full frame rate: requests go out
+	// and replies are read promptly rather than waiting on the next simulation tick. Default no-op.
+	virtual void poll_network() {}
 
 	// Per-frame keyboard modifier state (polled by the application). Default no-op; the real game stores
 	// it for screens that need "held" modifiers (e.g. hold-shift-to-run).

@@ -38,5 +38,6 @@ Build: `& "C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current
 - Logic used by both client and server goes in `shared/`. Asset paths resolve from a runtime variable (default: executable-relative). Minimize Windows-proprietary APIs.
 - **All testing/automation capabilities** (CLI test flags, autotest hooks, dev screens, capture tooling) **must be wrapped in `DEF_CLAUDE_TESTING`** (`shared/util/claude_testing.h`, auto-derived from `_DEBUG`) so release builds contain none of them. This applies to every future testing hook, no exceptions.
 - **Reuse the UI kit, never copy-paste it** — draw buttons/titles with the shared `content_box` helpers (`draw_kit_button`, `draw_content_box_title`, `draw_standalone_title_plate`), take colors from `ui_colors.h` and fonts from `screen_context`, and measure static layout once (not per frame). Full rules in `docs/coding_standards.md` §14.
+- **Resize art ON THE ASSET, not in code** — to make a sprite/panel/widget bigger or smaller, re-bake the affected frames at the new size via the assetc recipe (per-frame/per-sprite `scale`); never add render-time draw-scaling to resize art unless explicitly asked. (Binding user rule; `docs/coding_standards.md` §14.)
 
 (This file and `README.md`-style tooling names are the only casing exceptions to the lowercase rule.)

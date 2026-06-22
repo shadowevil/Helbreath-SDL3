@@ -2,6 +2,7 @@
 
 #include "camera.h"
 #include "creature_hitmask.h"
+#include "dialog.h"
 #include "graphics_settings.h"
 #include "minimap.h"
 #include "screen.h"
@@ -99,6 +100,7 @@ public:
 
 	void handle_event(const event& incoming) override;
 	void update(double step_seconds) override;
+	void poll_network() override; // per-frame: send the latency probe + pump/dispatch the world socket
 	void render(renderer& target) override;
 	// Relationship-aware cursor frame: hourglass while warping, sword over an attackable creature, friendly/
 	// actionable over an ally or keeper, else the default pointer (driven from the hovered target's identity).
@@ -218,14 +220,6 @@ private:
 	double m_damage_demo_timer = 0.0;
 	double m_smoothed_render_seconds = 0.0; // exponential average of per-frame draw cost ("draw X ms")
 	std::size_t m_last_tiles_drawn = 0;
-	// frame-rate stats for the perf overlay: a rolling window of recent frame times yields the average
-	// and the 1% low; the displayed values refresh once per second so the readout stays stable.
-	std::deque<double> m_frame_samples;
-	double m_fps_window_seconds = 0.0; // real time accumulated since the last display refresh
-	int m_fps_window_frames = 0;       // frames since the last display refresh
-	double m_display_fps = 0.0;        // frames over the last refresh second
-	double m_display_avg_fps = 0.0;    // mean fps across the rolling window
-	double m_display_low_fps = 0.0;    // 1% low fps (mean framerate of the slowest 1% of frames)
 
 	// creature spawn regions on this map, streamed from the server (creature_spawn_region) for the tile-
 	// tint overlay: the home anchor tile is tinted and the spawn rectangle outlined. Server-owned, like
@@ -246,9 +240,9 @@ private:
 	std::string m_character;
 	phase m_phase = phase::connecting;
 
-	// camera zoom (a persisted graphics setting): the linear zoom factor scales the world view + render
-	// radii. apply_camera_zoom (both ctors + the 'z' key) sets all three; radii start 0 until then.
-	float m_camera_zoom = min_camera_zoom;
+	// camera zoom (HARD-CODED to default_camera_zoom, not a user setting): the linear zoom factor scales
+	// the world view + render radii. apply_camera_zoom (both ctors + the dev 'z' key) sets all three.
+	float m_camera_zoom = default_camera_zoom;
 	int m_render_radius_tiles = 0;        // ground render radius in tiles (ceil(base * zoom))
 	int m_object_render_radius_tiles = 0; // object render radius in tiles (ceil(base * zoom))
 
@@ -341,6 +335,7 @@ private:
 	bool m_mouse_held = false;
 	bool m_right_held = false;
 	int m_hud_pressed_action = -1; // action-grid cell held down by the mouse (placeholder feedback), or -1
+	dialog_manager m_dialogs;      // in-game dialog windows (the Settings window, opened from the HUD button)
 	// running: effective run = holding shift (m_context.shift_down) OR this latched toggle (Ctrl+R). It
 	// is read only when a step STARTS (at a tile boundary), so it never flips a tile mid-slide.
 	bool m_run_toggle = false;
@@ -386,6 +381,31 @@ private:
 	// Real time of the previous render(), so the camera's eased follow is framerate-independent.
 	bool m_has_render_time = false;
 	std::chrono::steady_clock::time_point m_last_render_time{};
+
+	// User-facing FPS counter (driven by game_settings; separate from the DEF_CLAUDE_TESTING perf overlay).
+	// Fed every frame from the frame-to-frame wall time; the 1-second value, running average, and 1% low
+	// refresh once a second so the read-out stays stable.
+	std::deque<double> m_fps_window;  // recent frame times, for the average + 1% low
+	double m_fps_accum_seconds = 0.0; // time since the displayed values last refreshed
+	int m_fps_accum_frames = 0;
+	double m_fps_current = 0.0; // frames over the last refresh second
+	double m_fps_average = 0.0;
+	double m_fps_low = 0.0;
+	void update_fps_counter(double frame_seconds);
+	void draw_fps_counter(renderer& target);
+
+	// world-server clock + latency probe: periodically pings the server for its time, matched by token to
+	// measure the round-trip. Sent + read from poll_network (per frame) so the timing reflects the wire,
+	// not the sim tick; m_server_time_sent_at doubles as the last-probe time that gates the re-probe.
+	// The results land in client_session for the Settings System tab to read.
+	std::uint32_t m_server_time_token = 0;
+	std::chrono::steady_clock::time_point m_server_time_sent_at{};
+
+	// the action-bar scale (graphics.action_bar_scale) is applied at render time about the HUD's
+	// bottom-centre (the sanctioned draw-scale exception). hud_scale_rect maps a HUD rect to its scaled
+	// on-screen rect; hud_local_point maps a screen point back into unscaled HUD space for hit-testing.
+	[[nodiscard]] rect hud_scale_rect(const rect& r) const;
+	void hud_local_point(int screen_x, int screen_y, int& local_x, int& local_y) const;
 
 	// The minimap's on-screen rectangle (the framed widget; shared by the renderer and the wheel-zoom
 	// hit test) and the inner content area the map renders into (the frame's hole).

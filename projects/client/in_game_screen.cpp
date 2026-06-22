@@ -2,10 +2,12 @@
 
 #include "asset_ids.h"
 #include "entity_renderer.h"
+#include "game_settings.h"
 #include "lang.h"
 #include "main_menu_screen.h"
 #include "renderer.h"
 #include "screen_manager.h"
+#include "settings_dialog.h"
 #include "sprite.h"
 #include "tile_sheet_set.h"
 
@@ -232,6 +234,7 @@ constexpr int hud_stance_size = 41;
 constexpr int hud_grid_x = 511;
 constexpr int hud_grid_y = 20;
 constexpr int hud_grid_cols = 3; // the action grid; cell sizes/positions come from the sliced cell frames
+constexpr int hud_settings_cell = 5; // the bottom-right action cell opens the Settings window (user rule)
 constexpr int hud_grid_rows = 2;
 constexpr int hud_exp_x = 18;
 constexpr int hud_exp_y = 70; // the bottom gray strip of the HUD background (rows 70-80)
@@ -356,6 +359,7 @@ constexpr double shadow_label_fade_seconds = 0.5; // it fades out over the last 
 // click-to-move pacing
 constexpr double repath_interval_seconds = 0.5; // while the mouse is held, re-path toward the cursor this often
 constexpr double facing_throttle_seconds = 0.1; // right-click facing turns at most ~10/s (the original cadence)
+constexpr double server_time_probe_interval_seconds = 3.0; // re-probe the server clock + round-trip this often
 // Most predicted steps that may be unconfirmed at once (the original's in-flight window). Prediction
 // pauses at this cap so a stalled/slow server cannot let the client run arbitrarily far ahead.
 constexpr int max_in_flight_moves = 6;
@@ -408,7 +412,7 @@ in_game_screen::in_game_screen(screen_context& context, std::string world_host,
 	  m_hitmask(context.asset_root, context.entity_registry)
 {
 	m_camera.follow(m_player); // the view tracks the local player by default
-	apply_camera_zoom(m_context.graphics.camera_zoom); // seat the persisted zoom (view size + radii)
+	apply_camera_zoom(default_camera_zoom); // seat the hard-coded zoom (view size + radii); not a user setting
 	m_networked = true;        // connected play: predicted steps are validated by the world server
 #ifdef DEF_CLAUDE_TESTING
 	m_auto_move_on_enter = m_context.auto_move_after_enter; // end-to-end move-protocol test hook
@@ -435,7 +439,7 @@ in_game_screen::in_game_screen(screen_context& context, local_test test)
 	  m_hitmask(context.asset_root, context.entity_registry)
 {
 	m_camera.follow(m_player); // the view tracks the spawned player by default
-	apply_camera_zoom(m_context.graphics.camera_zoom); // seat the persisted zoom (view size + radii)
+	apply_camera_zoom(default_camera_zoom); // seat the hard-coded zoom (view size + radii); not a user setting
 	// no servers: load the named map locally, stand at its center, go straight to entered so the
 	// renderer / minimap can be measured on any map (load_world_map builds the atlas + loads the
 	// minimap's pre-baked LOD pyramid pak)
@@ -1649,56 +1653,14 @@ std::size_t in_game_screen::draw_map_overview(renderer& target)
 	return drawn;
 }
 
-namespace
-{
-
-// refresh the displayed fps stats once per second so the readout is stable instead of jittering
-constexpr double perf_refresh_seconds = 1.0;
-// rolling window of recent frame times for the average + 1% low (bounds memory; ~14s at 144 fps)
-constexpr std::size_t perf_sample_cap = 2048;
-
-// average fps over the window = frame count / total elapsed time
-double average_fps(const std::deque<double>& frame_times)
-{
-	double total = 0.0;
-	for (const double seconds : frame_times)
-	{
-		total += seconds;
-	}
-	return total > 0.0 ? static_cast<double>(frame_times.size()) / total : 0.0;
-}
-
-// 1% low fps = the framerate during the slowest 1% of frames (the mean of those frame times, as
-// fps); surfaces hitches the average hides. Sorts a copy - cheap at the once-per-second cadence.
-double one_percent_low_fps(std::deque<double> frame_times)
-{
-	if (frame_times.empty())
-	{
-		return 0.0;
-	}
-	std::sort(frame_times.begin(), frame_times.end()); // ascending frame time, slowest last
-	const std::size_t worst = std::max<std::size_t>(1, frame_times.size() / 100);
-	double total = 0.0;
-	for (std::size_t i = frame_times.size() - worst; i < frame_times.size(); ++i)
-	{
-		total += frame_times[i];
-	}
-	return total > 0.0 ? static_cast<double>(worst) / total : 0.0;
-}
-
-} // namespace
-
 void in_game_screen::draw_perf_overlay(renderer& target)
 {
 	font& body = m_context.font_regular;
 	const double draw_ms = m_smoothed_render_seconds * 1000.0;
 	constexpr color text_color{120, 255, 140, 255};
 	constexpr color shadow_color{6, 12, 6, 255};
-	// fps refreshes once per second; avg + 1% low are computed over the rolling frame-time window
-	body.draw_text_shadowed(target,
-	                        std::format("fps {:.0f}  avg {:.0f}  1% {:.0f}", m_display_fps,
-	                                    m_display_avg_fps, m_display_low_fps),
-	                        8, 8, text_color, shadow_color);
+	// FPS is now the user-facing counter (draw_fps_counter, Game settings) at (8,8); the debug overlay
+	// keeps the dev-only diagnostics below it (draw cost, tiles, output/view).
 	body.draw_text_shadowed(target, std::format("draw {:.2f} ms", draw_ms), 8, 24, text_color, shadow_color);
 	body.draw_text_shadowed(target, std::format("tiles {}", m_last_tiles_drawn), 8, 40, text_color,
 	                        shadow_color);
@@ -1716,6 +1678,100 @@ void in_game_screen::draw_perf_overlay(renderer& target)
 	                        8, 56, text_color, shadow_color);
 }
 #endif
+
+void in_game_screen::update_fps_counter(double frame_seconds)
+{
+	if (frame_seconds <= 0.0)
+	{
+		return;
+	}
+	constexpr std::size_t fps_window_cap = 2048; // ~14s at 144 fps
+	constexpr double fps_refresh_seconds = 1.0;
+	m_fps_window.push_back(frame_seconds);
+	while (m_fps_window.size() > fps_window_cap)
+	{
+		m_fps_window.pop_front();
+	}
+	m_fps_accum_seconds += frame_seconds;
+	++m_fps_accum_frames;
+	if (m_fps_accum_seconds < fps_refresh_seconds)
+	{
+		return;
+	}
+	m_fps_current = static_cast<double>(m_fps_accum_frames) / m_fps_accum_seconds;
+	double total = 0.0;
+	for (const double seconds : m_fps_window)
+	{
+		total += seconds;
+	}
+	m_fps_average = total > 0.0 ? static_cast<double>(m_fps_window.size()) / total : 0.0;
+	// 1% low = the mean framerate over the slowest 1% of recent frames
+	std::vector<double> sorted(m_fps_window.begin(), m_fps_window.end());
+	std::sort(sorted.begin(), sorted.end());
+	const std::size_t worst = std::max<std::size_t>(1, sorted.size() / 100);
+	double low_total = 0.0;
+	for (std::size_t i = sorted.size() - worst; i < sorted.size(); ++i)
+	{
+		low_total += sorted[i];
+	}
+	m_fps_low = low_total > 0.0 ? static_cast<double>(worst) / low_total : 0.0;
+	m_fps_accum_seconds = 0.0;
+	m_fps_accum_frames = 0;
+}
+
+void in_game_screen::draw_fps_counter(renderer& target)
+{
+	if (!m_context.game.show_fps)
+	{
+		return;
+	}
+	constexpr color fps_color{120, 255, 140, 255};
+	constexpr color fps_shadow{6, 12, 6, 255};
+	std::string line;
+	const auto append = [&line](const std::string& part) {
+		if (!line.empty())
+		{
+			line += "  ";
+		}
+		line += part;
+	};
+	if (m_context.game.fps_show_current)
+	{
+		append(std::format("fps {:.0f}", m_fps_current));
+	}
+	if (m_context.game.fps_show_average)
+	{
+		append(std::format("avg {:.0f}", m_fps_average));
+	}
+	if (m_context.game.fps_show_one_percent)
+	{
+		append(std::format("1% {:.0f}", m_fps_low));
+	}
+	if (!line.empty())
+	{
+		m_context.font_regular.draw_text_shadowed(target, line, 8, 8, fps_color, fps_shadow);
+	}
+}
+
+rect in_game_screen::hud_scale_rect(const rect& r) const
+{
+	const float s = std::clamp(m_context.graphics.action_bar_scale, min_action_bar_scale, max_action_bar_scale);
+	constexpr float cx = view_width / 2.0f;        // anchor: bottom-centre, so the bar stays centred
+	constexpr float cy = static_cast<float>(view_height);
+	return rect{static_cast<int>(std::lround(cx + (static_cast<float>(r.x) - cx) * s)),
+	            static_cast<int>(std::lround(cy + (static_cast<float>(r.y) - cy) * s)),
+	            std::max(1, static_cast<int>(std::lround(static_cast<float>(r.width) * s))),
+	            std::max(1, static_cast<int>(std::lround(static_cast<float>(r.height) * s)))};
+}
+
+void in_game_screen::hud_local_point(int screen_x, int screen_y, int& local_x, int& local_y) const
+{
+	const float s = std::clamp(m_context.graphics.action_bar_scale, min_action_bar_scale, max_action_bar_scale);
+	constexpr float cx = view_width / 2.0f;
+	constexpr float cy = static_cast<float>(view_height);
+	local_x = static_cast<int>(std::lround(cx + (static_cast<float>(screen_x) - cx) / s));
+	local_y = static_cast<int>(std::lround(cy + (static_cast<float>(screen_y) - cy) / s));
+}
 
 rect in_game_screen::minimap_widget_rect() const
 {
@@ -1740,6 +1796,12 @@ void in_game_screen::leave_to_menu()
 
 void in_game_screen::handle_event(const event& incoming)
 {
+	// dialog windows get first crack. A modal blocks everything (including Esc-to-leave); the non-modal
+	// Settings window does not consume Esc, so Esc still leaves the world.
+	if (m_dialogs.handle_event(incoming, m_context))
+	{
+		return;
+	}
 	if (incoming.type == event_type::key_down && incoming.key == key_code::escape)
 	{
 		leave_to_menu();
@@ -1763,9 +1825,11 @@ void in_game_screen::handle_event(const event& incoming)
 		hb::log::info("stance {}", m_player.is_combat_stance() ? "combat" : "peace");
 		return;
 	}
-	// 'z' steps the camera zoom OUT by one quarter step (a persisted graphics setting), wrapping back to
-	// the close-up view past the maximum. Re-seats the camera viewport + render radii; the next
-	// begin_world_layer recreates the world target at the new size.
+#ifdef DEF_CLAUDE_TESTING
+	// 'z' steps the camera zoom OUT by one quarter step, wrapping back to the close-up view past the
+	// maximum. Camera zoom is hard-coded (default_camera_zoom) and NOT a user setting - this is a dev-only,
+	// non-persisted runtime toggle for inspecting the world at other view sizes. Re-seats the camera
+	// viewport + render radii; the next begin_world_layer recreates the world target at the new size.
 	if (incoming.type == event_type::key_down && incoming.key == key_code::z)
 	{
 		float next = m_camera_zoom + camera_zoom_step;
@@ -1774,11 +1838,10 @@ void in_game_screen::handle_event(const event& incoming)
 			next = min_camera_zoom; // past 4x-area: wrap around to the close-up view
 		}
 		apply_camera_zoom(next);
-		m_context.graphics.camera_zoom = next;
-		m_context.persist_graphics_settings();
-		hb::log::info("camera zoom {:.2f}x", next);
+		hb::log::info("camera zoom {:.2f}x (dev, not persisted)", next);
 		return;
 	}
+#endif
 	// 'o' cycles the shadow style (off -> crisp -> crisp-soft -> soft), a persisted graphics setting. The
 	// shadow casters notice the change on their next draw and rebuild lazily, so the toggle is immediate;
 	// a brief on-screen label shows the new mode.
@@ -1872,22 +1935,40 @@ void in_game_screen::handle_event(const event& incoming)
 	// move/attack/face. The stance button toggles combat stance; an action-grid cell just shows pressed
 	// feedback for now (placeholder - no bound action yet).
 	if (incoming.type == event_type::mouse_button_down
-	    && (incoming.button == mouse_button::left || incoming.button == mouse_button::right)
-	    && hud_bar_rect().contains(incoming.x, incoming.y))
+	    && (incoming.button == mouse_button::left || incoming.button == mouse_button::right))
 	{
-		if (incoming.button == mouse_button::left)
+		// map the cursor into the HUD's UNSCALED space (the bar scales about its bottom-centre) before
+		// hit-testing, so clicks land on the bar wherever the user sized it.
+		int hud_px = 0;
+		int hud_py = 0;
+		hud_local_point(incoming.x, incoming.y, hud_px, hud_py);
+		if (hud_bar_rect().contains(hud_px, hud_py))
 		{
-			if (hud_stance_rect().contains(incoming.x, incoming.y))
+			if (incoming.button == mouse_button::left)
 			{
-				m_player.set_combat_stance(!m_player.is_combat_stance());
+				if (hud_stance_rect().contains(hud_px, hud_py))
+				{
+					m_player.set_combat_stance(!m_player.is_combat_stance());
+				}
+				else
+				{
+					const int cell = hud_action_cell_at(m_context.ui_widgets[ui_widgets::hud], hud_px, hud_py);
+					if (cell == hud_settings_cell)
+					{
+						// the bottom-right action button is the ONLY way to open Settings (user rule)
+						if (m_dialogs.find("settings") == nullptr)
+						{
+							m_dialogs.open(std::make_unique<settings_dialog>(m_context));
+						}
+					}
+					else
+					{
+						m_hud_pressed_action = cell;
+					}
+				}
 			}
-			else
-			{
-				m_hud_pressed_action = hud_action_cell_at(m_context.ui_widgets[ui_widgets::hud],
-				                                          incoming.x, incoming.y);
-			}
+			return;
 		}
-		return;
 	}
 
 	// left click sets a walk destination and paths to it; holding re-paths toward the cursor (handled
@@ -1960,6 +2041,7 @@ void in_game_screen::handle_event(const event& incoming)
 
 void in_game_screen::update(double step_seconds)
 {
+	m_dialogs.update(step_seconds);
 	// the spawned player is a live entity: advance its animation clock so it idles like
 	// any other entity. (Movement/input and the camera arrive with the full game loop.)
 	m_player.advance(step_seconds);
@@ -2319,6 +2401,25 @@ void in_game_screen::update(double step_seconds)
 			}
 		}
 	}
+}
+
+void in_game_screen::poll_network()
+{
+	// probe the world server's clock + round-trip latency while connected. Sent here (per frame, just before
+	// the flush below) so the request goes out this frame and its reply is read next frame - decoupled from
+	// the 60Hz sim that used to gate it. m_server_time_sent_at both gates the re-probe and times the
+	// round-trip (token 0 = no probe yet, so fire immediately).
+	if (m_connection.is_established()
+	    && (m_server_time_token == 0
+	        || std::chrono::duration<double>(std::chrono::steady_clock::now() - m_server_time_sent_at).count()
+	               >= server_time_probe_interval_seconds))
+	{
+		++m_server_time_token;
+		hb::shared::net::server_time_request request;
+		request.client_token = m_server_time_token;
+		m_connection.queue(request.serialize());
+		m_server_time_sent_at = std::chrono::steady_clock::now();
+	}
 
 	std::vector<hb::shared::net::message> received;
 	const bool alive = m_connection.pump(received);
@@ -2600,6 +2701,24 @@ void in_game_screen::update(double step_seconds)
 					m_teleport_tiles.erase(pack_tile(vanished->x, vanished->y));
 				}
 			}
+			else if (id == hb::shared::net::message_id::server_time_response)
+			{
+				// world-server clock + latency: store the server time + when we synced (the System tab
+				// extrapolates a live value); if the token matches our last probe, record the round-trip.
+				if (const auto reply = hb::shared::net::server_time_response::deserialize(incoming))
+				{
+					const auto reply_at = std::chrono::steady_clock::now();
+					m_context.session.has_server_time = true;
+					m_context.session.server_unix_seconds = reply->unix_seconds;
+					m_context.session.server_synced_at = reply_at;
+					if (reply->client_token == m_server_time_token)
+					{
+						m_context.session.has_server_ping = true;
+						m_context.session.server_ping_ms =
+							std::chrono::duration<double, std::milli>(reply_at - m_server_time_sent_at).count();
+					}
+				}
+			}
 #ifdef DEF_CLAUDE_TESTING
 			else if (id == hb::shared::net::message_id::creature_spawn_region)
 			{
@@ -2634,6 +2753,7 @@ void in_game_screen::render(renderer& target)
 	frame_seconds = std::min(frame_seconds, 0.1);
 	m_last_render_time = render_time;
 	m_has_render_time = true;
+	update_fps_counter(frame_seconds);
 
 	target.clear(m_phase == phase::entered ? world_void_color : background_color);
 	font& body = m_context.font_regular;
@@ -2700,8 +2820,9 @@ void in_game_screen::render(renderer& target)
 		}
 
 #ifdef DEF_CLAUDE_TESTING
-		// frame rate = wall time between render() calls (vsync-capped); draw cost = time spent in
-		// this render() (the real, uncapped cost of drawing the frame)
+		// draw cost = time spent in this render() (the real, uncapped cost of drawing the frame). The FPS
+		// stats moved to the user-facing counter (update_fps_counter); this overlay keeps the dev-only
+		// draw-cost + tile-count diagnostics.
 		const auto frame_end = std::chrono::steady_clock::now();
 		constexpr double smoothing = 0.1; // exponential moving average for the draw-cost readout
 		const double render_seconds = std::chrono::duration<double>(frame_end - render_start).count();
@@ -2709,30 +2830,13 @@ void in_game_screen::render(renderer& target)
 			m_smoothed_render_seconds == 0.0
 				? render_seconds
 				: m_smoothed_render_seconds + smoothing * (render_seconds - m_smoothed_render_seconds);
-		// frame_seconds (computed at the top of render) is the frame-to-frame wall time; 0 on the first
-		// frame. Feed the rolling window and refresh the displayed average / 1% low / current fps once
-		// per second, so the readout stays stable instead of jittering every frame.
-		if (frame_seconds > 0.0)
-		{
-			m_frame_samples.push_back(frame_seconds);
-			while (m_frame_samples.size() > perf_sample_cap)
-			{
-				m_frame_samples.pop_front();
-			}
-			m_fps_window_seconds += frame_seconds;
-			++m_fps_window_frames;
-			if (m_fps_window_seconds >= perf_refresh_seconds)
-			{
-				m_display_fps = static_cast<double>(m_fps_window_frames) / m_fps_window_seconds;
-				m_display_avg_fps = average_fps(m_frame_samples);
-				m_display_low_fps = one_percent_low_fps(m_frame_samples);
-				m_fps_window_seconds = 0.0;
-				m_fps_window_frames = 0;
-			}
-		}
 		m_last_tiles_drawn = tiles_drawn;
-		draw_perf_overlay(target);
+		if (m_context.game.debug_perf) // toggled from the Settings Debug tab (off by default)
+		{
+			draw_perf_overlay(target);
+		}
 #endif
+		draw_fps_counter(target); // user-facing FPS read-out (game_settings), independent of the debug overlay
 
 		body.draw_text_centered(target, lang::get("world.title"), 0, view_width, title_y, title_color);
 		const int tile_x = m_player.tile_x();
@@ -2808,10 +2912,18 @@ void in_game_screen::render(renderer& target)
 		if (m_vitals.max_hp > 0)
 		{
 			sprite& hud = m_context.ui_widgets[ui_widgets::hud];
-			hud.draw(target, ui_widgets::hud_background, hud_x, hud_y);
-			hud.draw(target, ui_widgets::hud_portrait_frame, hud_x + hud_portrait_x, hud_y + hud_portrait_y);
+			// the action bar scales about its bottom-centre (graphics.action_bar_scale), so it stays
+			// centred. blit() draws a HUD frame into its scaled on-screen rect; clips scale the same way so
+			// the partial vital fills still line up. (HUD frames are pivot-0, so draw_scaled is exact.)
+			const auto blit = [&](std::size_t frame, int x, int y)
+			{
+				const auto piece = hud.get_frame(frame);
+				hud.draw_scaled(target, frame, hud_scale_rect(rect{x, y, piece.width, piece.height}));
+			};
+			blit(ui_widgets::hud_background, hud_x, hud_y);
+			blit(ui_widgets::hud_portrait_frame, hud_x + hud_portrait_x, hud_y + hud_portrait_y);
 			// the decorative scrollwork inset over the wooden middle (a translucent overlay)
-			hud.draw(target, ui_widgets::hud_status_area, hud_x + hud_status_x, hud_y + hud_status_y);
+			blit(ui_widgets::hud_status_area, hud_x + hud_status_x, hud_y + hud_status_y);
 
 			// HP / MP horizontal fills, clipped left-to-right to the eased fraction
 			const auto draw_hbar = [&](std::size_t frame, int local_y, double frac)
@@ -2821,8 +2933,8 @@ void in_game_screen::render(renderer& target)
 				{
 					return;
 				}
-				target.push_clip(rect{hud_x + hud_hp_x, hud_y + local_y, fw, hud_bar_h_h});
-				hud.draw(target, frame, hud_x + hud_hp_x, hud_y + local_y);
+				target.push_clip(hud_scale_rect(rect{hud_x + hud_hp_x, hud_y + local_y, fw, hud_bar_h_h}));
+				blit(frame, hud_x + hud_hp_x, hud_y + local_y);
 				target.pop_clip();
 			};
 			draw_hbar(ui_widgets::hud_health_fill, hud_hp_y, m_vital_fill[0]);
@@ -2836,22 +2948,24 @@ void in_game_screen::render(renderer& target)
 				{
 					return;
 				}
-				target.push_clip(
-					rect{hud_x + local_x, hud_y + hud_bar_v_y + (hud_bar_v_h - fh), hud_bar_v_w, fh});
-				hud.draw(target, frame, hud_x + local_x, hud_y + hud_bar_v_y);
+				target.push_clip(hud_scale_rect(
+					rect{hud_x + local_x, hud_y + hud_bar_v_y + (hud_bar_v_h - fh), hud_bar_v_w, fh}));
+				blit(frame, hud_x + local_x, hud_y + hud_bar_v_y);
 				target.pop_clip();
 			};
 			draw_vbar(ui_widgets::hud_stamina_fill, hud_stamina_x, m_vital_fill[2]);
 			draw_vbar(ui_widgets::hud_hunger_fill, hud_hunger_x, m_vital_fill[3]);
 
 			// stance toggle: peace or combat per the player's current stance
-			hud.draw(target,
-			         m_player.is_combat_stance() ? ui_widgets::hud_stance_combat : ui_widgets::hud_stance_peace,
-			         hud_x + hud_stance_x, hud_y + hud_stance_y);
+			blit(m_player.is_combat_stance() ? ui_widgets::hud_stance_combat : ui_widgets::hud_stance_peace,
+			     hud_x + hud_stance_x, hud_y + hud_stance_y);
 
 			// action-button grid: each cell drawn from its own sliced frame; the hovered or pressed cell
-			// swaps in its lit frame (no hard-coded sheet slicing)
-			const int hover_cell = hud_action_cell_at(hud, m_context.mouse_x, m_context.mouse_y);
+			// swaps in its lit frame. Hover uses the cursor mapped back into unscaled HUD space.
+			int hover_x = 0;
+			int hover_y = 0;
+			hud_local_point(m_context.mouse_x, m_context.mouse_y, hover_x, hover_y);
+			const int hover_cell = hud_action_cell_at(hud, hover_x, hover_y);
 			const int lit_cell = m_hud_pressed_action >= 0 ? m_hud_pressed_action : hover_cell;
 			for (int i = 0; i < hud_grid_cols * hud_grid_rows; ++i)
 			{
@@ -2863,7 +2977,7 @@ void in_game_screen::render(renderer& target)
 					frame = base + static_cast<std::size_t>(i);
 				}
 				const rect cell = hud_action_cell_rect(hud, i);
-				hud.draw(target, frame, cell.x, cell.y);
+				blit(frame, cell.x, cell.y);
 			}
 
 			// exp bar: the black background and the gloss are always drawn full; only the green fill
@@ -2872,17 +2986,21 @@ void in_game_screen::render(renderer& target)
 			constexpr double exp_fraction = 0.0;
 			const int exp_left = hud_x + hud_exp_x;
 			const int layer_y = hud_y + hud_exp_y + hud_exp_layer_dy;
-			hud.draw(target, ui_widgets::hud_exp_back, exp_left, hud_y + hud_exp_y);
+			blit(ui_widgets::hud_exp_back, exp_left, hud_y + hud_exp_y);
 			const int green_w = static_cast<int>(std::clamp(exp_fraction, 0.0, 1.0) * hud_exp_w);
 			if (green_w > 0)
 			{
 				const int gh = static_cast<int>(hud.get_frame(ui_widgets::hud_exp_fill).height);
-				target.push_clip(rect{exp_left, layer_y, green_w, gh});
-				hud.draw(target, ui_widgets::hud_exp_fill, exp_left, layer_y);
+				target.push_clip(hud_scale_rect(rect{exp_left, layer_y, green_w, gh}));
+				blit(ui_widgets::hud_exp_fill, exp_left, layer_y);
 				target.pop_clip();
 			}
-			hud.draw(target, ui_widgets::hud_exp_gloss, exp_left, layer_y);
+			blit(ui_widgets::hud_exp_gloss, exp_left, layer_y);
 		}
+
+		// dialog windows (the Settings window) over the HUD; a modal dims the screen + sits on top
+		m_dialogs.render_under_hud(target, m_context);
+		m_dialogs.render_over_hud(target, m_context);
 
 		// teleport fade: a black overlay over EVERYTHING (world, UI, minimap), drawn last. Alpha ramps
 		// 0->1 fading out and 1->0 fading in, so the map switch at full black is hidden.

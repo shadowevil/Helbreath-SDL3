@@ -42,6 +42,7 @@ public:
 
 	void handle_event(const event& incoming);
 	void update(double step_seconds);
+	void poll_network(); // forwards a per-frame network pump to the active screen (decoupled from update)
 	void render(renderer& target);
 
 	[[nodiscard]] bool is_transitioning() const

@@ -123,6 +123,36 @@ enum checkbox_frame : std::size_t
 	checkbox_check = 77, // the check mark, drawn over the box when checked
 };
 
+// frames within ui_kit for the bottom tab button (reference/tab_<state>.png), at ui_kit indices 78-86: a
+// horizontal 3-slice per state n/h/s, sliced from the art's 9-patch guides (assetc "slice":"horizontal" -
+// the 1px transparent guide columns are dropped). Composited like draw_content_box: blit the caps, TILE the
+// 1px middle - never sliced in client code.
+enum tab_frame : std::size_t
+{
+	tab_n_left = 78, tab_n_mid = 79, tab_n_right = 80,
+	tab_h_left = 81, tab_h_mid = 82, tab_h_right = 83,
+	tab_s_left = 84, tab_s_mid = 85, tab_s_right = 86,
+};
+
+// frames within ui_kit for the content scrollbar (reference/scrollbar_*.png), at ui_kit indices 87-113: a
+// 9-slice thumb normal (87-95) + active/hover-down (96-104), over a 9-slice rail (105-113), tl,t,tr,l,c,r,bl,b,br
+// order, sliced from the art's 9-patch guides (assetc "slice":"grid"). Composited like draw_content_box: blit
+// corners, TILE the edges + centre - never sliced in client code.
+enum scrollbar_frame : std::size_t
+{
+	thumb_n_tl = 87, thumb_n_t = 88, thumb_n_tr = 89,
+	thumb_n_l = 90, thumb_n_c = 91, thumb_n_r = 92,
+	thumb_n_bl = 93, thumb_n_b = 94, thumb_n_br = 95,
+
+	thumb_a_tl = 96, thumb_a_t = 97, thumb_a_tr = 98, // active = hover / pressed (dragging)
+	thumb_a_l = 99, thumb_a_c = 100, thumb_a_r = 101,
+	thumb_a_bl = 102, thumb_a_b = 103, thumb_a_br = 104,
+
+	rail_tl = 105, rail_t = 106, rail_tr = 107,
+	rail_l = 108, rail_c = 109, rail_r = 110,
+	rail_bl = 111, rail_b = 112, rail_br = 113,
+};
+
 // frames within content_box (Citadel panel slices; see content_box.h / draw_content_box). The pak
 // stores only the slices; the renderer derives all geometry from these frames' sizes.
 enum content_box_frame : std::size_t

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "game.h"
+#include "game_settings.h"
 #include "graphics_settings.h"
 #include "sdl_renderer.h"
 #include "window.h"
@@ -34,6 +35,8 @@ struct application_config
 	// graphically-tunable settings (resolution, vsync, window mode, scaling). Loaded from
 	// client.json in the working directory; the single source of truth for window + renderer.
 	graphics_settings graphics;
+	// gameplay/UI settings (stat-bar display, FPS read-outs). Loaded from client.json's "game" section.
+	game_settings game;
 	// path to client.json, retained so in-game setting changes (e.g. the camera-zoom toggle) persist.
 	std::filesystem::path config_path;
 #ifdef DEF_CLAUDE_TESTING

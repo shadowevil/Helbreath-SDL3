@@ -22,8 +22,11 @@ namespace hb::server
 namespace
 {
 
-// world tick cadence - the ~20 TPS reference point (docs/decisions.md); scaffolding only.
+// world tick cadence - the ~20 TPS reference point (docs/decisions.md); scaffolding only. The SIMULATION
+// advances at this rate; network IO is polled far faster (network_poll_interval) so requests are received
+// + replied to promptly and a client's request only WAITS on the sim, never on the socket read.
 constexpr auto tick_interval = std::chrono::milliseconds(50);
+constexpr auto network_poll_interval = std::chrono::milliseconds(2);
 constexpr int max_accepts_per_tick = 8;
 
 // How often the whole world's live state is flushed to the database (every entered player's position).
@@ -475,6 +478,21 @@ void world_runtime::service_clients(double now)
 					if (const auto attack = hb::shared::net::attack_request::deserialize(incoming))
 					{
 						handle_attack(*client, *attack, now);
+					}
+				}
+				else if (id == hb::shared::net::message_id::server_time_request)
+				{
+					// clock sync + latency probe: reply with the server's unix time, echoing the token
+					// so the client can match the reply and measure the round-trip
+					if (const auto request = hb::shared::net::server_time_request::deserialize(incoming))
+					{
+						hb::shared::net::server_time_response response;
+						response.unix_seconds = static_cast<std::uint64_t>(
+							std::chrono::duration_cast<std::chrono::seconds>(
+								std::chrono::system_clock::now().time_since_epoch())
+								.count());
+						response.client_token = request->client_token;
+						client->conn.queue_message(response.serialize());
 					}
 				}
 				else if (id == hb::shared::net::message_id::pickup_request)
@@ -2276,23 +2294,31 @@ int world_runtime::run(double run_seconds)
 		const auto tick_start = std::chrono::steady_clock::now();
 		const double now = std::chrono::duration<double>(tick_start.time_since_epoch()).count();
 
+		// NETWORK every iteration (low latency): accept links + read/dispatch requests; service_clients
+		// below flushes the replies. Decoupled from the sim, so a request waits on the simulation, never
+		// on the socket read.
 		accept_peers();
 		accept_clients();
 		service_peers(now);
-		// step the NPCs first so their broadcasts (moves + stops + attacks) flush in the same service_clients
-		// pass; then retire any corpse whose dying linger has elapsed (its vanish flushes this tick too)
-		tick_npcs(now);
-		reap_dead_creatures(now);
-		if (now - m_last_respawn_seconds >= respawn_check_interval_seconds)
+
+		// SIMULATION on the fixed tick (20 Hz): NPC AI/movement, corpse reaping, respawns, teleport firing,
+		// HP regen. Only the world STATE advances at this rate; the wire stays responsive. NPC broadcasts
+		// queued here flush in the service_clients pass immediately after (same ordering as before).
+		if (now - m_last_sim_seconds >= std::chrono::duration<double>(tick_interval).count())
 		{
-			respawn_creatures(now); // refill spawns toward their cap after kills (the dummy + monsters return)
-			m_last_respawn_seconds = now;
+			tick_npcs(now);
+			reap_dead_creatures(now);
+			if (now - m_last_respawn_seconds >= respawn_check_interval_seconds)
+			{
+				respawn_creatures(now); // refill spawns toward their cap after kills (the dummy + monsters return)
+				m_last_respawn_seconds = now;
+			}
+			resolve_pending_teleports(now); // fire teleports whose mover finished sliding (warp + AOI flush below)
+			regen_players(now);             // slow base HP regen (entity_hp pushes flush in service_clients)
+			m_last_sim_seconds = now;
 		}
-		// fire any teleport whose mover has now finished sliding onto the tile, BEFORE servicing clients
-		// so the resulting warp message + new-map AOI streams flush in this same tick
-		resolve_pending_teleports(now);
-		regen_players(now); // slow base HP regen (entity_hp pushes flush in service_clients below)
-		service_clients(now);
+
+		service_clients(now); // flush queued messages + read/dispatch incoming client packets, every iteration
 		if (now - m_last_world_save_seconds >= world_save_interval_seconds)
 		{
 			save_all_players();   // periodic safety-net flush of every live player position
@@ -2311,7 +2337,7 @@ int world_runtime::run(double run_seconds)
 			running = false;
 			continue;
 		}
-		std::this_thread::sleep_until(tick_start + tick_interval);
+		std::this_thread::sleep_until(tick_start + network_poll_interval);
 	}
 
 	log::info("world: shutting down ({} player(s), {} login link(s) open)", m_clients.size(),

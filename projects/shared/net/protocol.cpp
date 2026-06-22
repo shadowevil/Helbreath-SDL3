@@ -588,6 +588,38 @@ std::optional<move_reject> move_reject::deserialize(const message& received)
 	});
 }
 
+message server_time_request::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(client_token);
+	return writer.take();
+}
+
+std::optional<server_time_request> server_time_request::deserialize(const message& received)
+{
+	return read_message<server_time_request>(received, [](payload_reader& reader, auto& request)
+	{
+		request.client_token = reader.read_u32();
+	});
+}
+
+message server_time_response::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u64(unix_seconds);
+	writer.write_u32(client_token);
+	return writer.take();
+}
+
+std::optional<server_time_response> server_time_response::deserialize(const message& received)
+{
+	return read_message<server_time_response>(received, [](payload_reader& reader, auto& response)
+	{
+		response.unix_seconds = reader.read_u64();
+		response.client_token = reader.read_u32();
+	});
+}
+
 message entity_appeared::serialize() const
 {
 	payload_writer writer(id);

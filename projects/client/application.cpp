@@ -194,7 +194,12 @@ int application::run()
 	// the persist callback saves the live settings to client.json; the application owns the path, so
 	// screens can toggle a graphics setting (e.g. camera zoom) and persist it without touching file IO
 	auto persist_settings = [this]() { save_graphics_settings(m_config.graphics, m_config.config_path); };
-	if (!m_game.initialize(m_renderer, asset_root, boot_screen, m_config.graphics, std::move(persist_settings)))
+	auto persist_game = [this]() { save_game_settings(m_config.game, m_config.config_path); };
+	// applies a live resolution / window-mode change to the real window (the app owns it); the loop below
+	// then notices the output-size change and re-applies presentation + re-bakes fonts.
+	auto apply_display = [this]() { m_window.apply_display(m_config.graphics); };
+	if (!m_game.initialize(m_renderer, asset_root, boot_screen, m_config.graphics, std::move(persist_settings),
+	                       m_config.game, std::move(persist_game), std::move(apply_display)))
 	{
 		log::error("game initialization failed");
 		return 1;
@@ -286,6 +291,11 @@ int application::run()
 		{
 			accumulator_seconds = 0.0;
 		}
+
+		// pump the network once per rendered frame, AFTER the fixed sim step(s) - so socket reads/sends
+		// run at the full (uncapped) frame rate instead of the 60Hz update cadence. This is what keeps the
+		// measured round-trip near the true wire latency rather than pegged at one ~16ms sim tick.
+		m_game.poll_network();
 
 		const double interpolation_alpha = accumulator_seconds / simulation_step_seconds;
 		m_game.render(m_renderer, interpolation_alpha);

@@ -1,4 +1,5 @@
 #include "application.h"
+#include "game_settings.h"
 #include "graphics_settings.h"
 #include "helbreath_game.h"
 
@@ -21,6 +22,7 @@ int main(int argc, char** argv)
 		// retained so in-game setting changes (e.g. the camera-zoom toggle) can be persisted back.
 		config.config_path = std::filesystem::current_path() / "client.json";
 		config.graphics = hb::client::load_graphics_settings(config.config_path);
+		config.game = hb::client::load_game_settings(config.config_path);
 #ifdef DEF_CLAUDE_TESTING
 		if (config.forced_output_width > 0 && config.forced_output_height > 0)
 		{

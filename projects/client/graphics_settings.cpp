@@ -135,11 +135,13 @@ graphics_settings load_graphics_settings(const std::filesystem::path& config_pat
 		                               settings.filter);
 		settings.aspect = parse_aspect(graphics.value("aspect_mode", aspect_name(settings.aspect)),
 		                               settings.aspect);
-		settings.camera_zoom = graphics.value("camera_zoom", settings.camera_zoom);
 		settings.shadow = parse_shadow(graphics.value("shadow_mode", shadow_name(settings.shadow)),
 		                               settings.shadow);
 		settings.damage_numbers_sprite_font =
 			graphics.value("damage_numbers_sprite_font", settings.damage_numbers_sprite_font);
+		settings.antialiasing = graphics.value("antialiasing", settings.antialiasing);
+		settings.action_bar_scale = graphics.value("action_bar_scale", settings.action_bar_scale);
+		settings.ui_scale = graphics.value("ui_scale", settings.ui_scale);
 	}
 	catch (const std::exception& error)
 	{
@@ -152,10 +154,9 @@ graphics_settings load_graphics_settings(const std::filesystem::path& config_pat
 	{
 		settings.fps_cap = 0;
 	}
-	settings.camera_zoom = std::clamp(settings.camera_zoom, min_camera_zoom, max_camera_zoom);
-	// snap a hand-edited value to the nearest quarter step
-	settings.camera_zoom = min_camera_zoom
-	    + std::round((settings.camera_zoom - min_camera_zoom) / camera_zoom_step) * camera_zoom_step;
+	settings.action_bar_scale =
+		std::clamp(settings.action_bar_scale, min_action_bar_scale, max_action_bar_scale);
+	settings.ui_scale = std::clamp(settings.ui_scale, min_ui_scale, max_ui_scale);
 	return settings;
 }
 
@@ -169,11 +170,28 @@ bool save_graphics_settings(const graphics_settings& settings, const std::filesy
 	graphics["fps_cap"] = settings.fps_cap;
 	graphics["scaling_filter"] = filter_name(settings.filter);
 	graphics["aspect_mode"] = aspect_name(settings.aspect);
-	graphics["camera_zoom"] = settings.camera_zoom;
 	graphics["shadow_mode"] = shadow_name(settings.shadow);
 	graphics["damage_numbers_sprite_font"] = settings.damage_numbers_sprite_font;
+	graphics["antialiasing"] = settings.antialiasing;
+	graphics["action_bar_scale"] = settings.action_bar_scale;
+	graphics["ui_scale"] = settings.ui_scale;
 
-	nlohmann::json document;
+	// read-modify-write so the "game" section (and any other) survives a graphics-only save
+	nlohmann::json document = nlohmann::json::object();
+	{
+		std::ifstream existing(config_path);
+		if (existing.is_open())
+		{
+			try
+			{
+				document = nlohmann::json::parse(existing, nullptr, true, true);
+			}
+			catch (const std::exception&)
+			{
+				document = nlohmann::json::object();
+			}
+		}
+	}
 	document["graphics"] = std::move(graphics);
 
 	std::ofstream file(config_path);

@@ -60,4 +60,15 @@ rect draw_standalone_title_plate(renderer& target, sprite& box, font& title_font
 void draw_kit_button(renderer& target, sprite& buttons, font& label_font, const rect& area,
                      std::string_view label, std::size_t base_frame, bool hovered, bool pressed);
 
+// Composites a horizontal 3-slice (bottom tab) from three PRE-BAKED slice frames in `kit` - left cap,
+// middle, right cap - into `dest`: the caps blit at native size at the ends, the middle TILES across the
+// gap (never stretched). Drawn at the frames' native height, so dest.height should match the cap height.
+void draw_three_slice_h(renderer& target, sprite& kit, std::size_t left, std::size_t mid,
+                        std::size_t right, const rect& dest);
+
+// Composites a 9-slice (scrollbar thumb / rail) from nine PRE-BAKED slice frames in `kit`, in
+// tl,t,tr,l,c,r,bl,b,br order, into `dest`: the four corners blit at native size, the edges TILE along
+// their axis, the centre TILES both ways. Corner sizes come from the corner frames.
+void draw_nine_slice(renderer& target, sprite& kit, const std::size_t (&frames)[9], const rect& dest);
+
 } // namespace hb::client

@@ -3,7 +3,9 @@
     "sprites":  [
                     {
                         "name":  "ui_kit",
-                        "notes":  "the merged front-end UI kit - ONE baked-alpha texture (no colorkey) for every menu/dialog widget, drawn together across the menu/login/account/character-select/character-create/exit/overlay screens. Frame ranges: 0-35 content-box panel slices (base; thin frame 1-8; thick frame 9-16; corner ornaments 17-20; header 1 21-23; header 2 24-26; bottom 27; label 28-30; close ornament 31; close button n/h/p/d 32-35); 36-55 kit buttons (5 widths xl/l/m/s/xs x 4 states n/h/p/d); 56-67 steppers (arrow-left n/h/p, arrow-right n/h/p, minus n/h/p, plus n/h/p); 68-75 select glow (8 slices tl,t,tr,l,r,bl,b,br); 76-77 checkbox (box, check).",
+                        "notes":  "the merged front-end UI kit - ONE baked-alpha texture (no colorkey) for every menu/dialog widget, drawn together across the menu/login/account/character-select/character-create/exit/overlay screens. Frame ranges: 0-35 content-box panel slices (base; thin frame 1-8; thick frame 9-16; corner ornaments 17-20; header 1 21-23; header 2 24-26; bottom 27; label 28-30; close ornament 31; close button n/h/p/d 32-35); 36-55 kit buttons (5 widths xl/l/m/s/xs x 4 states n/h/p/d); 56-67 steppers (arrow-left n/h/p, arrow-right n/h/p, minus n/h/p, plus n/h/p); 68-75 select glow (8 slices tl,t,tr,l,r,bl,b,br); 76-77 checkbox (box, check). The content-box panel slices (0-35) are baked at 75% via scale; the buttons/steppers/glow/checkbox (36+) stay native. 78-80 bottom tab (3-slice n/h/s); 81-83 scrollbar (thumb n, thumb hover/down, rail) - 78+ native.",
+                        "scale":  0.75,
+                        "scale_frames":  [ 0, 35 ],
                         "frames":  [
                                        { "source_image": "reference/content_box_base.png" },
                                        { "source_image": "reference/content_box_frame_thin.png",  "crop": [ 0, 0, 16, 16 ] },
@@ -82,7 +84,13 @@
                                        { "source_image": "reference/select_glow.png", "crop": [ 8, 30, 22, 8 ] },
                                        { "source_image": "reference/select_glow.png", "crop": [ 30, 30, 8, 8 ] },
                                        { "source_image": "reference/checkbox.png", "crop": [ 0, 0, 18, 17 ] },
-                                       { "source_image": "reference/checkbox.png", "crop": [ 18, 3, 16, 12 ] }
+                                       { "source_image": "reference/checkbox.png", "crop": [ 18, 3, 16, 12 ] },
+                                       { "source_image": "reference/tab_n.png", "slice": "horizontal" },
+                                       { "source_image": "reference/tab_h.png", "slice": "horizontal" },
+                                       { "source_image": "reference/tab_s.png", "slice": "horizontal" },
+                                       { "source_image": "reference/scrollbar_thumb_n.png", "slice": "grid" },
+                                       { "source_image": "reference/scrollbar_thumb_hd.png", "slice": "grid" },
+                                       { "source_image": "reference/scrollbar_rail.png", "slice": "grid" }
                                    ]
                     },
                     {
@@ -143,7 +151,8 @@
                     },
                     {
                         "name":  "loading_bar",
-                        "notes":  "the loading bar as ONE sprite, three frames (baked alpha - no colorkey; kept its own texture, shown only during the loading transition). frame 0 = the empty frame/background (523x39) and frame 2 = the gloss overlay (523x39), both drawn at the bar origin. frame 1 = the red fill CROPPED to its colored-pixel bbox (454x20 at offset 35,10 inside the frame) - so width-clipping it to progress reveals red from pixel 0 with no transparent dead zone; the client draws it at that 35,10 offset and width-clips to progress.",
+                        "notes":  "the loading bar as ONE sprite, three frames (baked alpha - no colorkey; kept its own texture, shown only during the loading transition). frame 0 = the empty frame/background (523x39) and frame 2 = the gloss overlay (523x39), both drawn at the bar origin. frame 1 = the red fill CROPPED to its colored-pixel bbox (454x20 at offset 35,10 inside the frame) - so width-clipping it to progress reveals red from pixel 0 with no transparent dead zone; the client draws it at that 35,10 offset and width-clips to progress. The whole bar is baked at 75% via scale.",
+                        "scale":  0.75,
                         "frames":  [
                                        {
                                            "source_image":  "reference/loading_bar_empty_frame.png"

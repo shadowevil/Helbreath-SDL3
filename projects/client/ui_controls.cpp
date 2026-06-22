@@ -1,0 +1,478 @@
+#include "ui_controls.h"
+
+#include "asset_ids.h"
+#include "content_box.h"
+#include "font.h"
+#include "sprite.h"
+#include "ui_colors.h"
+
+#include <algorithm>
+#include <cmath>
+#include <utility>
+
+namespace hb::client
+{
+namespace
+{
+
+// scrollbar geometry: a thin rail + thumb hugging the viewport's right edge.
+constexpr int scrollbar_width = 8;         // rail / thumb width
+constexpr int scrollbar_content_gap = 2;   // gap between the content and the rail
+constexpr int scrollbar_min_thumb = 18;
+constexpr int wheel_step = 36;             // pixels scrolled per wheel notch
+constexpr float scroll_ease_speed = 16.0f; // exponential ease rate for smooth wheel/page scrolling
+
+// tabs: padding around each label, gap between tabs
+constexpr int tab_label_pad = 12;
+constexpr int tab_gap = 2;
+
+// form controls (dropdown box + list): a flat dark field with a 1px border
+constexpr color field_fill{18, 16, 14, 215};
+constexpr color field_border{96, 82, 60, 255};
+constexpr color field_border_hot{150, 128, 92, 255};
+constexpr color option_hover_fill{70, 60, 44, 220};
+constexpr color caret_color{182, 160, 120, 255};
+constexpr int field_text_pad = 7;
+constexpr int option_height = 18;
+
+// the baked 9-patch frame sets (tl,t,tr,l,c,r,bl,b,br) for draw_nine_slice
+constexpr std::size_t rail_frames[9] = {
+    ui_widgets::rail_tl, ui_widgets::rail_t, ui_widgets::rail_tr,
+    ui_widgets::rail_l,  ui_widgets::rail_c, ui_widgets::rail_r,
+    ui_widgets::rail_bl, ui_widgets::rail_b, ui_widgets::rail_br};
+constexpr std::size_t thumb_normal_frames[9] = {
+    ui_widgets::thumb_n_tl, ui_widgets::thumb_n_t, ui_widgets::thumb_n_tr,
+    ui_widgets::thumb_n_l,  ui_widgets::thumb_n_c, ui_widgets::thumb_n_r,
+    ui_widgets::thumb_n_bl, ui_widgets::thumb_n_b, ui_widgets::thumb_n_br};
+constexpr std::size_t thumb_active_frames[9] = {
+    ui_widgets::thumb_a_tl, ui_widgets::thumb_a_t, ui_widgets::thumb_a_tr,
+    ui_widgets::thumb_a_l,  ui_widgets::thumb_a_c, ui_widgets::thumb_a_r,
+    ui_widgets::thumb_a_bl, ui_widgets::thumb_a_b, ui_widgets::thumb_a_br};
+
+void draw_field_box(renderer& target, const rect& box, bool hot)
+{
+	target.fill_rect(box, field_fill);
+	const color border = hot ? field_border_hot : field_border;
+	target.fill_rect(rect{box.x, box.y, box.width, 1}, border);
+	target.fill_rect(rect{box.x, box.y + box.height - 1, box.width, 1}, border);
+	target.fill_rect(rect{box.x, box.y, 1, box.height}, border);
+	target.fill_rect(rect{box.x + box.width - 1, box.y, 1, box.height}, border);
+}
+
+// a small downward caret (filled triangle), right-aligned and vertically centred in `box`
+void draw_caret(renderer& target, const rect& box)
+{
+	constexpr int caret_w = 7;
+	constexpr int caret_h = 4;
+	const int cx = box.x + box.width - field_text_pad - caret_w;
+	const int cy = box.y + (box.height - caret_h) / 2;
+	for (int row = 0; row < caret_h; ++row)
+	{
+		const int row_w = caret_w - row * 2;
+		if (row_w <= 0)
+		{
+			break;
+		}
+		target.fill_rect(rect{cx + row, cy + row, row_w, 1}, caret_color);
+	}
+}
+
+} // namespace
+
+// ---------------------------------------------------------------- scroll_view
+
+void scroll_view::set_viewport(const rect& viewport)
+{
+	m_viewport = viewport;
+	set_target(m_scroll_target);
+}
+
+void scroll_view::set_content_height(int height)
+{
+	m_content_height = std::max(0, height);
+	set_target(m_scroll_target);
+}
+
+int scroll_view::max_scroll() const
+{
+	return std::max(0, m_content_height - m_viewport.height);
+}
+
+int scroll_view::scroll_offset() const
+{
+	return static_cast<int>(m_scroll_display + 0.5f);
+}
+
+void scroll_view::set_target(int target)
+{
+	m_scroll_target = std::clamp(target, 0, max_scroll());
+}
+
+rect scroll_view::content_rect() const
+{
+	const int reserve = overflowing() ? (scrollbar_width + scrollbar_content_gap) : 0;
+	return rect{m_viewport.x, m_viewport.y, m_viewport.width - reserve, m_viewport.height};
+}
+
+rect scroll_view::rail_rect() const
+{
+	// flush against the viewport's right edge (which the owner seats near the panel border)
+	return rect{m_viewport.x + m_viewport.width - scrollbar_width, m_viewport.y, scrollbar_width,
+	            m_viewport.height};
+}
+
+rect scroll_view::thumb_rect() const
+{
+	const rect rail = rail_rect();
+	if (m_content_height <= 0)
+	{
+		return rail;
+	}
+	const double visible_fraction = static_cast<double>(m_viewport.height) / static_cast<double>(m_content_height);
+	int thumb_h = static_cast<int>(visible_fraction * rail.height + 0.5);
+	thumb_h = std::clamp(thumb_h, scrollbar_min_thumb, rail.height);
+	const int travel = rail.height - thumb_h;
+	const int limit = max_scroll();
+	const int thumb_y =
+		rail.y +
+		(limit > 0 ? static_cast<int>(static_cast<double>(m_scroll_display) / limit * travel + 0.5) : 0);
+	return rect{rail.x, thumb_y, rail.width, thumb_h};
+}
+
+void scroll_view::update(double step_seconds)
+{
+	const float target = static_cast<float>(m_scroll_target);
+	if (m_scroll_display == target)
+	{
+		return;
+	}
+	const float blend = std::min(1.0f, static_cast<float>(step_seconds) * scroll_ease_speed);
+	m_scroll_display += (target - m_scroll_display) * blend;
+	if (std::abs(target - m_scroll_display) < 0.5f)
+	{
+		m_scroll_display = target;
+	}
+}
+
+void scroll_view::begin(renderer& target) const
+{
+	target.push_clip(m_viewport);
+}
+
+void scroll_view::end(renderer& target, sprite& kit) const
+{
+	target.pop_clip();
+	if (!overflowing())
+	{
+		return;
+	}
+	draw_nine_slice(target, kit, rail_frames, rail_rect());
+	draw_nine_slice(target, kit, m_thumb_hot ? thumb_active_frames : thumb_normal_frames, thumb_rect());
+}
+
+bool scroll_view::handle_event(const event& incoming)
+{
+	if (!overflowing())
+	{
+		m_dragging = false;
+		m_thumb_hot = false;
+		return false;
+	}
+	switch (incoming.type)
+	{
+	case event_type::mouse_wheel:
+		// the owner only forwards the wheel to the hovered page; the display eases toward the new target
+		set_target(m_scroll_target - incoming.wheel * wheel_step);
+		return true;
+	case event_type::mouse_button_down:
+		if (incoming.button != mouse_button::left)
+		{
+			return false;
+		}
+		if (thumb_rect().contains(incoming.x, incoming.y))
+		{
+			m_dragging = true;
+			m_thumb_hot = true;
+			m_drag_anchor_mouse = incoming.y;
+			m_drag_anchor_scroll = m_scroll_target;
+			return true;
+		}
+		if (rail_rect().contains(incoming.x, incoming.y))
+		{
+			// page toward the click
+			set_target(m_scroll_target +
+			           ((incoming.y < thumb_rect().y) ? -m_viewport.height : m_viewport.height));
+			return true;
+		}
+		return false;
+	case event_type::mouse_move:
+	{
+		if (m_dragging)
+		{
+			const rect rail = rail_rect();
+			const int travel = rail.height - thumb_rect().height;
+			const int limit = max_scroll();
+			if (travel > 0 && limit > 0)
+			{
+				const int delta = incoming.y - m_drag_anchor_mouse;
+				set_target(m_drag_anchor_scroll +
+				           static_cast<int>(static_cast<double>(delta) / travel * limit + 0.5));
+				m_scroll_display = static_cast<float>(m_scroll_target); // thumb tracks the mouse instantly
+			}
+			return true;
+		}
+		m_thumb_hot = thumb_rect().contains(incoming.x, incoming.y);
+		return false;
+	}
+	case event_type::mouse_button_up:
+		if (m_dragging)
+		{
+			m_dragging = false;
+			return true;
+		}
+		return false;
+	default:
+		return false;
+	}
+}
+
+// ----------------------------------------------------------------- tab_strip
+
+void tab_strip::set_tabs(std::vector<std::string> labels)
+{
+	m_labels = std::move(labels);
+	m_rects.assign(m_labels.size(), rect{});
+	m_selected = 0;
+	m_hover = -1;
+}
+
+void tab_strip::set_selected(int index)
+{
+	if (index >= 0 && index < static_cast<int>(m_labels.size()))
+	{
+		m_selected = index;
+	}
+}
+
+void tab_strip::layout(int left, int top, font& label_font, sprite& kit)
+{
+	m_height = kit.get_frame(ui_widgets::tab_n_left).height;
+	const int cap_w = kit.get_frame(ui_widgets::tab_n_left).width + kit.get_frame(ui_widgets::tab_n_right).width;
+	m_rects.assign(m_labels.size(), rect{});
+	int x = left;
+	for (std::size_t i = 0; i < m_labels.size(); ++i)
+	{
+		const int tab_w = label_font.measure_text(m_labels[i]) + tab_label_pad * 2 + cap_w;
+		m_rects[i] = rect{x, top, tab_w, m_height};
+		x += tab_w + tab_gap;
+	}
+	m_total_width = (x - tab_gap) - left;
+}
+
+void tab_strip::render(renderer& target, sprite& kit, font& label_font) const
+{
+	for (std::size_t i = 0; i < m_labels.size(); ++i)
+	{
+		std::size_t left_frame = ui_widgets::tab_n_left;
+		std::size_t mid_frame = ui_widgets::tab_n_mid;
+		std::size_t right_frame = ui_widgets::tab_n_right;
+		if (static_cast<int>(i) == m_selected)
+		{
+			left_frame = ui_widgets::tab_s_left;
+			mid_frame = ui_widgets::tab_s_mid;
+			right_frame = ui_widgets::tab_s_right;
+		}
+		else if (static_cast<int>(i) == m_hover)
+		{
+			left_frame = ui_widgets::tab_h_left;
+			mid_frame = ui_widgets::tab_h_mid;
+			right_frame = ui_widgets::tab_h_right;
+		}
+		draw_three_slice_h(target, kit, left_frame, mid_frame, right_frame, m_rects[i]);
+
+		const color ink = (static_cast<int>(i) == m_selected) ? ui_colors::gold_title : ui_colors::button_label;
+		const int text_x = m_rects[i].x + (m_rects[i].width - label_font.measure_text(m_labels[i])) / 2;
+		const int text_y = m_rects[i].y + (m_rects[i].height - label_font.get_line_height()) / 2;
+		label_font.draw_text_shadowed(target, m_labels[i], text_x, text_y, ink, ui_colors::button_label_shadow);
+	}
+}
+
+bool tab_strip::handle_event(const event& incoming)
+{
+	if (incoming.type == event_type::mouse_move)
+	{
+		m_hover = -1;
+		for (std::size_t i = 0; i < m_rects.size(); ++i)
+		{
+			if (m_rects[i].contains(incoming.x, incoming.y))
+			{
+				m_hover = static_cast<int>(i);
+				break;
+			}
+		}
+		return false;
+	}
+	if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left)
+	{
+		for (std::size_t i = 0; i < m_rects.size(); ++i)
+		{
+			if (m_rects[i].contains(incoming.x, incoming.y))
+			{
+				m_selected = static_cast<int>(i); // consume any tab click, even the active one
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+// ------------------------------------------------------------------ dropdown
+
+void dropdown::set_options(std::vector<std::string> options)
+{
+	m_options = std::move(options);
+	m_selected = std::clamp(m_selected, 0, static_cast<int>(m_options.size()) - 1);
+	if (m_options.empty())
+	{
+		m_selected = 0;
+	}
+}
+
+void dropdown::set_selected(int index)
+{
+	if (index >= 0 && index < static_cast<int>(m_options.size()))
+	{
+		m_selected = index;
+	}
+}
+
+std::string_view dropdown::selected_text() const
+{
+	if (m_selected >= 0 && m_selected < static_cast<int>(m_options.size()))
+	{
+		return m_options[static_cast<std::size_t>(m_selected)];
+	}
+	return {};
+}
+
+rect dropdown::popup_rect() const
+{
+	return rect{m_box.x, m_box.y + m_box.height, m_box.width,
+	            option_height * static_cast<int>(m_options.size())};
+}
+
+rect dropdown::option_rect(std::size_t index) const
+{
+	return rect{m_box.x, m_box.y + m_box.height + static_cast<int>(index) * option_height, m_box.width,
+	            option_height};
+}
+
+void dropdown::render_closed(renderer& target, sprite& kit, font& label_font) const
+{
+	static_cast<void>(kit);
+	draw_field_box(target, m_box, m_open);
+	const int text_y = m_box.y + (m_box.height - label_font.get_line_height()) / 2;
+	label_font.draw_text(target, selected_text(), m_box.x + field_text_pad, text_y, ui_colors::panel_body);
+	draw_caret(target, m_box);
+}
+
+void dropdown::render_popup(renderer& target, sprite& kit, font& label_font) const
+{
+	static_cast<void>(kit);
+	if (!m_open)
+	{
+		return;
+	}
+	draw_field_box(target, popup_rect(), true);
+	for (std::size_t i = 0; i < m_options.size(); ++i)
+	{
+		const rect row = option_rect(i);
+		if (static_cast<int>(i) == m_hover)
+		{
+			target.fill_rect(rect{row.x + 1, row.y, row.width - 2, row.height}, option_hover_fill);
+		}
+		const int text_y = row.y + (row.height - label_font.get_line_height()) / 2;
+		const color ink =
+			(static_cast<int>(i) == m_selected) ? ui_colors::gold_title : ui_colors::panel_body;
+		label_font.draw_text(target, m_options[i], row.x + field_text_pad, text_y, ink);
+	}
+}
+
+bool dropdown::handle_event(const event& incoming, bool& changed)
+{
+	changed = false;
+	if (m_open)
+	{
+		if (incoming.type == event_type::mouse_move)
+		{
+			m_hover = -1;
+			for (std::size_t i = 0; i < m_options.size(); ++i)
+			{
+				if (option_rect(i).contains(incoming.x, incoming.y))
+				{
+					m_hover = static_cast<int>(i);
+					break;
+				}
+			}
+			return true;
+		}
+		if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left)
+		{
+			for (std::size_t i = 0; i < m_options.size(); ++i)
+			{
+				if (option_rect(i).contains(incoming.x, incoming.y))
+				{
+					if (static_cast<int>(i) != m_selected)
+					{
+						m_selected = static_cast<int>(i);
+						changed = true;
+					}
+					m_open = false;
+					return true;
+				}
+			}
+			m_open = false; // a click anywhere else closes the list
+			return true;
+		}
+		return incoming.type == event_type::mouse_button_up; // swallow the release that follows a pick
+	}
+	if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left &&
+	    m_box.contains(incoming.x, incoming.y))
+	{
+		m_open = true;
+		m_hover = m_selected;
+		return true;
+	}
+	return false;
+}
+
+// -------------------------------------------------------------------- toggle
+
+void toggle::render(renderer& target, sprite& kit, font& label_font, std::string_view label) const
+{
+	const auto box_frame = kit.get_frame(ui_widgets::checkbox_box);
+	const int box_y = m_row.y + (m_row.height - box_frame.height) / 2;
+	kit.draw(target, ui_widgets::checkbox_box, m_row.x, box_y);
+	if (m_value)
+	{
+		kit.draw(target, ui_widgets::checkbox_check, m_row.x, box_y);
+	}
+	const int text_x = m_row.x + box_frame.width + 8;
+	const int text_y = m_row.y + (m_row.height - label_font.get_line_height()) / 2;
+	label_font.draw_text_shadowed(target, label, text_x, text_y, ui_colors::panel_body, ui_colors::text_shadow);
+}
+
+bool toggle::handle_event(const event& incoming, bool& changed)
+{
+	changed = false;
+	if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left &&
+	    m_row.contains(incoming.x, incoming.y))
+	{
+		m_value = !m_value;
+		changed = true;
+		return true;
+	}
+	return false;
+}
+
+} // namespace hb::client

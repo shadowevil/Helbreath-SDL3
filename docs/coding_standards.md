@@ -624,6 +624,34 @@ and panel once in the constructor.)
 The signal is the fourth screen that needs the same draw. At that point add a shared helper
 next to the content-box / UI-kit helpers rather than copying the third one again.
 
+### Resizing art is done ON THE ASSET, not in code
+
+To make a sprite / panel / widget bigger or smaller, **re-bake the affected frames at the new size
+through the assetc recipe** (a per-frame / per-sprite `scale`), so the baked pak frames are
+physically the new size and the draw code - which derives all geometry from the frame sizes -
+follows automatically. Do **not** add render-time draw scaling (a `draw_scaled` pass, a
+`chrome_scale` factor, new `*_scaled` sprite methods) to resize art. The only thing code may adjust
+after a re-bake is an absolute-pixel layout offset that needs to re-seat the resized art - that is
+positioning, not scaling. Reach for in-code scaling ONLY when explicitly asked for it. (Binding
+user rule.)
+
+### Slicing art is baked too - no client-side slicing
+
+9-slice / 3-slice widget art (panels, tabs, scrollbars) is baked as **individual slice frames
+(rectangles) in the pak**, exactly like the content-box slices live under the ui_kit sprite. Slice
+art is authored **9-patch style**: 1px **fully-transparent guide rows/columns** mark the slice
+boundaries. The recipe declares `"slice": "horizontal" | "vertical" | "grid"` and assetc reads the
+guides - dropping the guide lines and emitting one frame per opaque span (left..right / top..bottom /
+row-major). A fill piece therefore never carries the empty guide pixels, which would otherwise tile as
+gaps. Do NOT hand-author fixed-inset crop rectangles for slice art; let the guides drive it. The
+widget then COMPOSITES the baked slices at draw time: blit the corner frames
+(position only) and **TILE the fill pieces** (the 3-slice middle, the 9-slice edges + center) with
+`draw_tiled` - tiling repeats the texture at native scale; **never stretch the fills** (it loses
+texture quality), the way `draw_content_box` already tiles its header parchment. Do **not** slice an
+image in client code (no runtime sub-rect extraction, no `draw_region`). The slices live in the pak
+under their sprite as rectangles; the code only positions, blits, and tiles whole frames. (Binding
+user rule.)
+
 ---
 
 ## Quick Reference

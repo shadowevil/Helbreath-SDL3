@@ -63,6 +63,9 @@ enum class message_id : std::uint16_t
 	ground_item_appeared = 0x00A0, // a ground item entered the client's interest area
 	ground_item_vanished = 0x00A1, // a known ground item was picked up or left the interest area
 	pickup_request = 0x00A2,       // client: I am picking up this ground item (server validates range/cooldown)
+	// clock sync: the client asks the world server for its time so the Settings System tab can show it
+	server_time_request = 0x00B0,  // client: what is your clock?
+	server_time_response = 0x00B1, // server: my current unix time (seconds)
 	// internal login <-> world server channel (never sent by clients)
 	preload_request = 0x0100,
 	preload_response = 0x0101,
@@ -487,6 +490,30 @@ struct move_reject
 
 	[[nodiscard]] message serialize() const;
 	[[nodiscard]] static std::optional<move_reject> deserialize(const message& received);
+};
+
+// Clock sync + latency probe: the client asks the world server for its time (the Settings System tab
+// shows the server clock) and the server echoes the request's token, so the client can match the reply
+// to its send and measure the round-trip time. Stateless - the server replies the moment it receives it.
+struct server_time_request
+{
+	static constexpr message_id id = message_id::server_time_request;
+
+	std::uint32_t client_token = 0; // opaque; echoed back to match the reply + measure the round-trip
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<server_time_request> deserialize(const message& received);
+};
+
+struct server_time_response
+{
+	static constexpr message_id id = message_id::server_time_response;
+
+	std::uint64_t unix_seconds = 0; // server clock, seconds since the unix epoch (UTC)
+	std::uint32_t client_token = 0; // the request's token, echoed verbatim (round-trip measurement)
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<server_time_response> deserialize(const message& received);
 };
 
 // What KIND of entity an entity_appeared describes - the leading discriminator the client reads to pick

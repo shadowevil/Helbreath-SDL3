@@ -55,6 +55,8 @@ public:
 	void fill_rect(const rect& area, const color& fill) override;
 	void push_clip(const rect& area) override;
 	void pop_clip() override;
+	void push_scale_about(float scale, int pivot_x, int pivot_y) override;
+	void pop_scale() override;
 
 #ifdef DEF_CLAUDE_TESTING
 	bool save_screenshot(const std::filesystem::path& output_path) override;
@@ -68,6 +70,12 @@ private:
 	// NEAREST at exact integer scales (perfect, backend-independent) and for integer-perfect mode,
 	// PIXELART (SDL sharp-bilinear) at fractional scales. Applied to the world target on (re)create.
 	void update_world_scale_mode();
+
+	// Transforms a destination x/y/w/h by the active UI-scale scope (scale about the pivot); a no-op when no
+	// scope is active. snap=true edge-snaps to whole pixels so adjacent sliced chrome tiles seam-free;
+	// snap=false scales smoothly (text + the panel fill - per-element snapping would wobble glyph baselines
+	// and advances). Applied by every draw primitive and the clip rect so a whole dialog renders scaled.
+	void apply_ui_scale(float& x, float& y, float& w, float& h, bool snap = true) const;
 
 	SDL_Renderer* m_renderer = nullptr;
 	std::vector<rect> m_clip_stack;
@@ -91,6 +99,12 @@ private:
 	int m_world_scale_mode = 0;
 	// the active SDL_RendererLogicalPresentation, so fill_output can disable then restore it
 	int m_presentation_mode = 0;
+	// active UI-scale scope (push_scale_about/pop_scale): scales draws + clips about the pivot while a
+	// dialog window renders. Inactive = identity, so normal drawing is untouched. Not nestable.
+	bool m_ui_scale_active = false;
+	float m_ui_scale = 1.0f;
+	float m_ui_pivot_x = 0.0f;
+	float m_ui_pivot_y = 0.0f;
 };
 
 } // namespace hb::client

@@ -135,6 +135,27 @@ void window::toggle_fullscreen()
 	}
 }
 
+void window::apply_display(const graphics_settings& settings)
+{
+	// switch borderless-fullscreen on/off first, then size the windowed case. The application loop notices
+	// the resulting output-size change and re-applies presentation + re-bakes fonts.
+	const bool want_fullscreen = settings.mode == window_mode::borderless_fullscreen;
+	if (want_fullscreen != m_fullscreen)
+	{
+		m_fullscreen = want_fullscreen;
+		if (!SDL_SetWindowFullscreen(m_window, m_fullscreen))
+		{
+			log::warning("window mode change failed: {}", SDL_GetError());
+			m_fullscreen = !m_fullscreen;
+		}
+	}
+	if (!m_fullscreen)
+	{
+		SDL_SetWindowSize(m_window, settings.output_width, settings.output_height);
+		SDL_SetWindowPosition(m_window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+	}
+}
+
 input_modifiers window::current_modifiers() const
 {
 	const SDL_Keymod mod = SDL_GetModState();

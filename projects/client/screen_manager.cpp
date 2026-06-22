@@ -96,6 +96,14 @@ void screen_manager::update(double step_seconds)
 	}
 }
 
+void screen_manager::poll_network()
+{
+	if (m_current != nullptr)
+	{
+		m_current->poll_network();
+	}
+}
+
 void screen_manager::render(renderer& target)
 {
 	if (m_current == nullptr)

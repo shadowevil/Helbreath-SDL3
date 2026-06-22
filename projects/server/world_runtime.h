@@ -260,6 +260,7 @@ private:
 	std::uint32_t m_next_creature_guid = creature_guid_base; // durable creature ids (own range)
 	double m_last_world_save_seconds = 0.0; // monotonic time of the last periodic world save
 	double m_last_respawn_seconds = 0.0;    // monotonic time of the last respawn refill pass
+	double m_last_sim_seconds = 0.0;        // monotonic time of the last simulation step (gated to tick_interval)
 	// per-spawn respawn countdown: spawn_id -> earliest time its next instance may roll (set when the spawn
 	// is first noticed under its limit; absent = at limit / not counting down).
 	std::unordered_map<int, double> m_spawn_respawn_time;

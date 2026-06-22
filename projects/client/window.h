@@ -30,6 +30,10 @@ public:
 	// (toggles fullscreen) and never reaches the game.
 	void poll_events(std::vector<event>& out_events);
 
+	// Applies the live display settings: toggles borderless fullscreen and/or resizes + recenters the
+	// windowed window to the configured resolution. The app loop then re-applies presentation + fonts.
+	void apply_display(const graphics_settings& settings);
+
 	// Current keyboard modifier state (polled, not event-driven) - for "held" inputs like run-on-shift.
 	[[nodiscard]] input_modifiers current_modifiers() const;
 

@@ -53,6 +53,7 @@
     <ClCompile Include="character_select_screen.cpp" />
     <ClCompile Include="character_test_screen.cpp" />
     <ClCompile Include="content_box.cpp" />
+    <ClCompile Include="dialog.cpp" />
     <ClCompile Include="object_gallery_screen.cpp" />
     <ClCompile Include="panel_test_screen.cpp" />
     <ClCompile Include="clipboard.cpp" />
@@ -62,6 +63,7 @@
     <ClCompile Include="entity_test_screen.cpp" />
     <ClCompile Include="player_renderer.cpp" />
     <ClCompile Include="font.cpp" />
+    <ClCompile Include="game_settings.cpp" />
     <ClCompile Include="graphics_settings.cpp" />
     <ClCompile Include="lang.cpp" />
     <ClCompile Include="panel.cpp" />
@@ -83,8 +85,10 @@
     <ClCompile Include="shadow_test_screen.cpp" />
     <ClCompile Include="splash_screen.cpp" />
     <ClCompile Include="sprite.cpp" />
+    <ClCompile Include="settings_dialog.cpp" />
     <ClCompile Include="sprite_collection.cpp" />
     <ClCompile Include="tile_atlas.cpp" />
+    <ClCompile Include="ui_controls.cpp" />
     <ClCompile Include="tile_sheet_set.cpp" />
     <ClCompile Include="tile_variant.cpp" />
     <ClCompile Include="world_connection.cpp" />
@@ -104,6 +108,7 @@
     <ClInclude Include="character_select_screen.h" />
     <ClInclude Include="character_test_screen.h" />
     <ClInclude Include="content_box.h" />
+    <ClInclude Include="dialog.h" />
     <ClInclude Include="panel_test_screen.h" />
     <ClInclude Include="object_gallery_screen.h" />
     <ClInclude Include="appearance_colors.h" />
@@ -117,7 +122,9 @@
     <ClInclude Include="fog_field.h" />
     <ClInclude Include="particle_system.h" />
     <ClInclude Include="text_box.h" />
+    <ClInclude Include="settings_dialog.h" />
     <ClInclude Include="ui_colors.h" />
+    <ClInclude Include="ui_controls.h" />
     <ClInclude Include="client_session.h" />
     <ClInclude Include="doll.h" />
     <ClInclude Include="creature_hitmask.h" />
@@ -127,6 +134,7 @@
     <ClInclude Include="player_renderer.h" />
     <ClInclude Include="font.h" />
     <ClInclude Include="game.h" />
+    <ClInclude Include="game_settings.h" />
     <ClInclude Include="graphics_settings.h" />
     <ClInclude Include="helbreath_game.h" />
     <ClInclude Include="in_game_screen.h" />

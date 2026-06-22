@@ -1,18 +1,15 @@
-[2026-06-21 13:53:28.063] [INFO] display: output 1280x960, logical 640x480, scale 2.000, filter pixelart, backend direct3d11
-[2026-06-21 13:53:28.077] [INFO] Helbreath Client 0.1.0-dev - 640x480, renderer: direct3d11
-[2026-06-21 13:53:28.077] [INFO] asset root: run\client
-[2026-06-21 13:53:28.083] [DEBUG] font baked: tahoma.ttf at 14px logical (x2 scale, line height 14)
-[2026-06-21 13:53:28.090] [DEBUG] font baked: tahoma_bold.ttf at 14px logical (x2 scale, line height 14)
-[2026-06-21 13:53:28.096] [DEBUG] font baked: tahoma.ttf at 11px logical (x2 scale, line height 11)
-[2026-06-21 13:53:28.254] [INFO] sprite collection 'ui_screens': loaded 7 sprite(s) from ui_screens
-[2026-06-21 13:53:28.283] [INFO] sprite collection 'ui_widgets': loaded 4 sprite(s) from ui_widgets
-[2026-06-21 13:53:28.285] [DEBUG] sprite font loaded: sprite_fonts.pak[0] (94 glyph(s), line height 20)
-[2026-06-21 13:53:28.289] [INFO] language loaded: 174 string(s) from lang.json
-[2026-06-21 13:53:28.474] [INFO] tile variant overlay loaded: 1670 tile_ids (tiles_christmas.pak)
-[2026-06-21 13:53:28.661] [INFO] tile atlas: 632 tiles packed into 832x800 (2600 KB on the GPU)
-[2026-06-21 13:53:28.662] [INFO] map load timing: read+pak 182.0 ms, atlas build 188.0 ms
-[2026-06-21 13:53:29.447] [INFO] sprite collection 'objects': loaded 6 sprite(s) from objects
-[2026-06-21 13:53:30.245] [INFO] shadow caster: loaded 6 sheet(s) from objects
-[2026-06-21 13:53:30.247] [INFO] in_game local test: map 'arewrhus' mode '' at (60,36)
-[2026-06-21 13:53:31.839] [INFO] screenshot saved: build\screenshots\dd_check.png
-[2026-06-21 13:53:31.840] [INFO] clean exit after 100 frames
+[2026-06-22 08:41:23.360] [INFO] display: output 1366x768, logical 640x480, scale 1.600, filter pixelart, backend direct3d11
+[2026-06-22 08:41:23.374] [INFO] Helbreath Client 0.1.0-dev - 640x480, renderer: direct3d11
+[2026-06-22 08:41:23.374] [INFO] asset root: C:\Users\ShadowEvil\source\repos4\Helbreath\run\client
+[2026-06-22 08:41:23.380] [DEBUG] font baked: tahoma.ttf at 14px logical (x1.6 scale, line height 14)
+[2026-06-22 08:41:23.386] [DEBUG] font baked: tahoma_bold.ttf at 14px logical (x1.6 scale, line height 14)
+[2026-06-22 08:41:23.392] [DEBUG] font baked: tahoma.ttf at 11px logical (x1.6 scale, line height 11)
+[2026-06-22 08:41:23.399] [DEBUG] font baked: tahoma.ttf at 14px logical (x1.2 scale, line height 14)
+[2026-06-22 08:41:23.405] [DEBUG] font baked: tahoma_bold.ttf at 14px logical (x1.2 scale, line height 14)
+[2026-06-22 08:41:23.411] [DEBUG] font baked: tahoma.ttf at 11px logical (x1.2 scale, line height 11)
+[2026-06-22 08:41:23.548] [INFO] sprite collection 'ui_screens': loaded 7 sprite(s) from ui_screens
+[2026-06-22 08:41:23.570] [INFO] sprite collection 'ui_widgets': loaded 4 sprite(s) from ui_widgets
+[2026-06-22 08:41:23.572] [DEBUG] sprite font loaded: sprite_fonts.pak[0] (94 glyph(s), line height 20)
+[2026-06-22 08:41:23.576] [INFO] language loaded: 174 string(s) from lang.json
+[2026-06-22 08:41:25.133] [INFO] screenshot saved: build\screenshots\res_1366x768_169.png
+[2026-06-22 08:41:25.134] [INFO] clean exit after 45 frames

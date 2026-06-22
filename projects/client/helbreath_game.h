@@ -26,10 +26,13 @@ public:
 
 	[[nodiscard]] bool initialize(renderer& target, const std::filesystem::path& asset_root,
 	                              std::string_view debug_start_screen, graphics_settings& settings,
-	                              std::function<void()> persist_settings) override;
+	                              std::function<void()> persist_settings, game_settings& game,
+	                              std::function<void()> persist_game,
+	                              std::function<void()> apply_display) override;
 
 	void handle_event(const event& incoming) override;
 	void update(double step_seconds) override;
+	void poll_network() override;
 	void render(renderer& target, double interpolation_alpha) override;
 	void set_input_modifiers(input_modifiers mods) override;
 	void on_display_changed(float logical_scale) override;
@@ -43,10 +46,20 @@ public:
 	}
 
 private:
+	// Re-bakes the dialog fonts (regular/bold/label) at the current display scale * UI scale, so dialog text
+	// stays crisp when the dialog windows scale. Called on UI-scale changes and on display-scale changes.
+	void rebake_dialog_fonts();
+
 	std::unique_ptr<font> m_font_regular;
 	std::unique_ptr<font> m_font_bold;
 	std::unique_ptr<font> m_font_medieval;
 	std::unique_ptr<font> m_font_label; // small tahoma for kit button labels, shared via screen_context
+	// the same TrueType faces, baked at the dialog UI scale's density so dialog text renders crisp when the
+	// dialog windows are scaled down (instead of a downscaled copy of the full-size atlas). Re-baked when
+	// the UI-scale setting or the display scale changes.
+	std::unique_ptr<font> m_dialog_font_regular;
+	std::unique_ptr<font> m_dialog_font_bold;
+	std::unique_ptr<font> m_dialog_font_label;
 	sprite_collection m_ui_screens;
 	sprite_collection m_ui_widgets;
 	// shared PLAYER compositor: its body/hair/underwear paks load once per process and survive

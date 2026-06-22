@@ -21,6 +21,7 @@ namespace hb::client
 
 class entity_renderer;
 class screen_manager;
+struct game_settings;
 
 // Standard screen-fade timing (user rule, docs/decisions.md): every screen fades
 // quickly in and out unless the screen overrides its own durations.
@@ -65,6 +66,23 @@ struct screen_context
 	// persists them to client.json - the application owns the file path, so screens never touch file IO.
 	graphics_settings& graphics;
 	std::function<void()> persist_graphics_settings;
+	// the live, mutable gameplay/UI settings (stat-bar display, FPS read-outs) + a callback that persists
+	// them to client.json's "game" section, mirroring graphics above.
+	game_settings& game;
+	std::function<void()> persist_game_settings;
+	// re-applies the live display settings (window size / mode) from `graphics` to the actual window - the
+	// application owns the window, so a screen requests a resolution change through here. May be empty.
+	std::function<void()> apply_display_settings;
+	// crisp-at-UI-scale dialog fonts: the same faces as font_regular/bold/label, but RE-BAKED at the dialog
+	// UI scale's density so dialog text renders sharp when the dialog windows scale down (rather than a
+	// downscaled copy of the full-size atlas). Used by the dialog system only - the rest of the UI uses the
+	// fonts above. Logical metrics match the originals, so dialog layout is unchanged; only sharpness differs.
+	font& dialog_font_regular;
+	font& dialog_font_bold;
+	font& dialog_font_label;
+	// re-bakes the dialog fonts above for a new UI scale; the settings dialog calls this when ui_scale
+	// changes. May be empty (tests / non-game contexts).
+	std::function<void()> apply_ui_scale;
 	// the cursor position the game already tracks for its cursor draw; screens
 	// read it here instead of each mirroring mouse_move events
 	int mouse_x = 320;
@@ -108,6 +126,10 @@ public:
 
 	virtual void update(double step_seconds) = 0;
 	virtual void render(renderer& target) = 0;
+
+	// Serviced once per rendered frame (decoupled from the fixed update step) so a networked screen can
+	// pump its socket at the full frame rate. Default no-op - only the in-world screen needs it.
+	virtual void poll_network() {}
 
 	// Standard quick fades by default; a screen that choreographs its own entrance or
 	// exit (like the splash) overrides these to 0.
