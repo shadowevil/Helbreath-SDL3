@@ -21,6 +21,13 @@ public:
 		return false;
 	}
 
+	// fill the window: the bar/text centre in ui_width and the version stamp sits in the true window
+	// corner (not the centred 4:3 view)
+	[[nodiscard]] bool fills_ui() const override
+	{
+		return true;
+	}
+
 private:
 	double m_elapsed = 0.0;
 	bool m_finished = false;

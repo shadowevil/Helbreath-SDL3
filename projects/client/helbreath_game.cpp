@@ -73,11 +73,15 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 	}
 
 	const std::filesystem::path sprites = asset_root / "sprites";
-	if (!m_ui_screens.load_pak(target, sprites / "ui_screens.pak"))
+	// ui_screens are full-screen backdrops: load them LINEAR so a higher-res source scales to fill smoothly
+	// (chrome in ui_widgets stays NEAREST/crisp).
+	if (!m_ui_screens.load_pak(target, sprites / "ui_screens.pak", 0, true))
 	{
 		return false;
 	}
-	if (!m_ui_widgets.load_pak(target, sprites / "ui_widgets.pak"))
+	// ui_widgets art is baked ui_widgets::bake_density x its on-screen size; the client draws at
+	// atlas / bake_density (the pak itself is resolution-agnostic, original byte layout)
+	if (!m_ui_widgets.load_pak(target, sprites / "ui_widgets.pak", 0, false, ui_widgets::bake_density))
 	{
 		return false;
 	}
@@ -357,9 +361,32 @@ void helbreath_game::render(renderer& target, double interpolation_alpha)
 	if (draw_cursor)
 	{
 		// the active screen picks the frame (default pointer elsewhere; sword/friendly/actionable/hourglass
-		// in-world per the hovered target's relationship + input-lock state)
-		m_ui_widgets[ui_widgets::cursor].draw(target, m_screen_manager.cursor_frame(),
-		                                      m_screen_context->mouse_x, m_screen_context->mouse_y);
+		// in-world per the hovered target's relationship + input-lock state). The cursor art is HD-baked and
+		// drawn at the user's cursor_scale (a sanctioned runtime draw-scale); its top-left tracks the mouse,
+		// matching the original anchor, and draw_scaled samples the dense atlas so it stays crisp at any scale.
+		auto& cursor_sprite = m_ui_widgets[ui_widgets::cursor];
+		const std::size_t cursor_frame = m_screen_manager.cursor_frame();
+		const auto cursor_piece = cursor_sprite.get_frame(cursor_frame);
+		const float cursor_scale = m_screen_context->graphics.cursor_scale;
+		// draw in output space so the cursor follows the mouse across the WHOLE window: in widescreen the
+		// world fills past the 4:3 view, and the UI mouse position is clamped to that view, so a 4:3 draw
+		// would pin the cursor at the edge. cursor_overlay_rect re-derives the true position from the live
+		// mouse; it falls back to the clamped logical position only if the output cannot be queried.
+		rect cursor_box{};
+		if (target.cursor_overlay_rect(cursor_piece.logical_width(), cursor_piece.logical_height(),
+		                               cursor_scale, cursor_box))
+		{
+			target.begin_overlay();
+			cursor_sprite.draw_scaled(target, cursor_frame, cursor_box);
+			target.end_overlay();
+		}
+		else
+		{
+			const int cursor_w = static_cast<int>(cursor_piece.logical_width() * cursor_scale + 0.5f);
+			const int cursor_h = static_cast<int>(cursor_piece.logical_height() * cursor_scale + 0.5f);
+			cursor_sprite.draw_scaled(target, cursor_frame,
+			                          rect{m_screen_context->mouse_x, m_screen_context->mouse_y, cursor_w, cursor_h});
+		}
 	}
 }
 

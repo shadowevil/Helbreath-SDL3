@@ -17,6 +17,8 @@ namespace
 {
 
 constexpr color background_color{0, 0, 0, 255};
+constexpr int view_width = 640;  // the 640x480 logical view (the HD backdrop scales to fill it)
+constexpr int view_height = 480;
 
 // a plain, semi-transparent darkened panel (no header / title / ornaments), matching
 // the create/select screens, auto-sized around the centered farewell text
@@ -102,7 +104,8 @@ void exit_screen::update(double step_seconds)
 void exit_screen::render(renderer& target)
 {
 	target.clear(background_color);
-	m_context.ui_screens[ui_screens::quit].draw(target, ui_screens::quit_page, 0, 0);
+	// 16:9 backdrop, cover-fit to fill the whole window (full image at 16:9, central 4:3 region at 4:3)
+	m_context.ui_screens[ui_screens::quit].draw_screen_cover(target, ui_screens::quit_page);
 
 	sprite& box = m_context.ui_widgets[ui_widgets::content_box];
 	draw_content_box(target, box, m_panel,

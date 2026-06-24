@@ -3,7 +3,7 @@
 Ground-up C++20 remake of the 1999 Helbreath MMORPG.
 
 - `docs/decisions.md` — the decisions ledger (architecture, asset pipeline, fidelity strategy). Update it when decisions land.
-- `docs/coding_standards.md` — full coding standards (incl. the UI-kit reuse rules, §14); summary below.
+- `docs/coding_standards.md` — full coding standards (incl. the UI-kit reuse rules §14 and window-resolution UI layout §15); summary below.
 - `docs/changelog_format.md` — exact `changelog.md` entry format (summarized under git/backups below).
 - `docs/analysis/` — documentation of the original game source.
 - `projects/` — all our MSBuild projects (shared, client, server, loginserver, tools) + `props/common.props`.
@@ -39,5 +39,6 @@ Build: `& "C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current
 - **All testing/automation capabilities** (CLI test flags, autotest hooks, dev screens, capture tooling) **must be wrapped in `DEF_CLAUDE_TESTING`** (`shared/util/claude_testing.h`, auto-derived from `_DEBUG`) so release builds contain none of them. This applies to every future testing hook, no exceptions.
 - **Reuse the UI kit, never copy-paste it** — draw buttons/titles with the shared `content_box` helpers (`draw_kit_button`, `draw_content_box_title`, `draw_standalone_title_plate`), take colors from `ui_colors.h` and fonts from `screen_context`, and measure static layout once (not per frame). Full rules in `docs/coding_standards.md` §14.
 - **Resize art ON THE ASSET, not in code** — to make a sprite/panel/widget bigger or smaller, re-bake the affected frames at the new size via the assetc recipe (per-frame/per-sprite `scale`); never add render-time draw-scaling to resize art unless explicitly asked. (Binding user rule; `docs/coding_standards.md` §14.)
+- **Window-resolution UI** — position screen-anchored UI against `renderer::ui_width()`, never a hardcoded 640 (the UI view is 480 tall; its width fills the window for the in-game screen, stays 640/centred for menus, per `screen::fills_ui()`). Full-window overlays (fades, dim veils, cursor, backdrops) draw in output space (`begin_overlay`/`fill_output`), never `fill_rect(640x480)`; world-anchored overlays (nameplates, damage numbers) scale x by `ui_width/640`. 4:3 is the regression baseline. Full rules in `docs/coding_standards.md` §15.
 
 (This file and `README.md`-style tooling names are the only casing exceptions to the lowercase rule.)

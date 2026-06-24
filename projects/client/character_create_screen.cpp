@@ -40,6 +40,8 @@ namespace game = hb::shared::game;
 // ---------------------------------------------------------------------------
 
 constexpr int side_margin = 8;
+constexpr int view_width = 640;  // the 640x480 logical view (the HD backdrop scales to fill it)
+constexpr int view_height = 480;
 constexpr int top_panel_y = 72;    // the panels start here; the title plate rides just above (the select spot)
 constexpr int panels_bottom = 470; // both columns end here, with the button row well inside the frame
 constexpr int title_gap = 2;
@@ -556,7 +558,8 @@ void character_create_screen::update(double step_seconds)
 void character_create_screen::render(renderer& target)
 {
 	target.clear(color{0, 0, 0, 255});
-	m_context.ui_screens[ui_screens::character_create].draw(target, 0, 0, 0);
+	// 16:9 backdrop, cover-fit to fill the whole window (full image at 16:9, central 4:3 region at 4:3)
+	m_context.ui_screens[ui_screens::character_create].draw_screen_cover(target, 0);
 
 	// the three semi-transparent, darkened panels (form, preview, hint/actions)
 	sprite& box = m_context.ui_widgets[ui_widgets::content_box];

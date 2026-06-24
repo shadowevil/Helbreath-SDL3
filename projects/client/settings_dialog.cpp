@@ -9,11 +9,15 @@
 #include "sprite.h"
 #include "ui_colors.h"
 
+#include "shared/util/log.h"
+
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdio>
 #include <ctime>
 #include <format>
+#include <numeric>
 #include <string>
 #include <vector>
 
@@ -31,15 +35,25 @@ constexpr int apply_w = 53;      // kit_btn_m width
 constexpr int apply_h = 18;
 constexpr int footer_pad = 6;    // padding around the Apply button in the fixed footer band
 
-struct res_preset
-{
-	int width;
-	int height;
-};
-constexpr std::array<res_preset, 6> resolution_presets = {{
-	{640, 480}, {800, 600}, {1024, 768}, {1280, 960}, {1600, 1200}, {1920, 1440}}};
 constexpr std::array<int, 6> fps_cap_presets = {0, 30, 60, 120, 144, 240};
-constexpr std::array<float, 3> bar_scale_presets = {0.5f, 0.75f, 1.0f};
+
+// a human label for a resolution, e.g. "1920 x 1080 (16:9)" - the aspect tag names the common ratios and
+// falls back to the reduced w:h for anything unusual.
+std::string resolution_label(int w, int h)
+{
+	const int g = std::max(1, std::gcd(w, h));
+	const int rw = w / g;
+	const int rh = h / g;
+	std::string tag;
+	if (rw == 4 && rh == 3) tag = "4:3";
+	else if (rw == 16 && rh == 9) tag = "16:9";
+	else if (rw == 16 && rh == 10) tag = "16:10";
+	else if (rw == 5 && rh == 4) tag = "5:4";
+	else if (rw == 3 && rh == 2) tag = "3:2";
+	else if (rw == 21 && rh == 9) tag = "21:9";
+	else tag = std::to_string(rw) + ":" + std::to_string(rh);
+	return std::to_string(w) + " x " + std::to_string(h) + " (" + tag + ")";
+}
 
 int nearest_index_int(const std::array<int, 6>& table, int value)
 {
@@ -53,16 +67,35 @@ int nearest_index_int(const std::array<int, 6>& table, int value)
 	return 0;
 }
 
-int nearest_index_float(const std::array<float, 3>& table, float value)
+// the UI-scale dropdown presets (the action-bar and cursor scales use sliders instead); 100% = native
+constexpr std::array<float, 7> ui_scale_presets = {0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f};
+
+template <std::size_t N>
+int nearest_index_float(const std::array<float, N>& table, float value)
 {
-	for (std::size_t i = 0; i < table.size(); ++i)
+	int best = 0;
+	float best_dist = std::abs(table[0] - value);
+	for (std::size_t i = 1; i < table.size(); ++i)
 	{
-		if (std::abs(table[i] - value) < 0.01f)
+		const float d = std::abs(table[i] - value);
+		if (d < best_dist)
 		{
-			return static_cast<int>(i);
+			best_dist = d;
+			best = static_cast<int>(i);
 		}
 	}
-	return 1; // 75% (the default)
+	return best;
+}
+
+// the window-mode dropdown folds the aspect into the fullscreen choices (aspect only affects fullscreen):
+// 0 windowed, 1 borderless letterbox, 2 borderless widescreen (stretch). Windowed is always 4:3.
+int window_mode_index(const graphics_settings& g)
+{
+	if (g.mode != window_mode::borderless_fullscreen)
+	{
+		return 0;
+	}
+	return g.aspect == aspect_mode::stretch ? 2 : 1;
 }
 
 std::string local_time_string()
@@ -82,33 +115,44 @@ settings_dialog::settings_dialog(screen_context& ctx)
 	: closable_dialog("settings", "Settings", dialog_tier::normal)
 {
 	set_size(360, 300);
-	center_in(640, 480);
+	// centre on the whole window (ui_width wide), not the 4:3 sub-view; the UI logical height is fixed at 480
+	center_in(ctx.target.ui_width(), 480);
 
-	std::vector<std::string> resolution_labels;
-	for (const res_preset& preset : resolution_presets)
+	// the resolution list is detected from the display; always include the current output so it stays
+	// selectable even if the adapter did not enumerate that exact size
+	m_resolutions = ctx.target.supported_resolutions();
+	const std::pair<int, int> current{ctx.graphics.output_width, ctx.graphics.output_height};
+	if (current.first >= 640 && current.second >= 480 &&
+	    std::find(m_resolutions.begin(), m_resolutions.end(), current) == m_resolutions.end())
 	{
-		resolution_labels.push_back(std::to_string(preset.width) + " x " + std::to_string(preset.height));
+		m_resolutions.push_back(current);
+		std::sort(m_resolutions.begin(), m_resolutions.end());
+	}
+	std::vector<std::string> resolution_labels;
+	std::string detected;
+	for (const auto& [w, h] : m_resolutions)
+	{
+		resolution_labels.push_back(resolution_label(w, h));
+		detected += (detected.empty() ? "" : ", ") + std::to_string(w) + "x" + std::to_string(h);
 	}
 	m_resolution.set_options(std::move(resolution_labels));
-	int res_index = 3;
-	for (std::size_t i = 0; i < resolution_presets.size(); ++i)
+	int res_index = 0;
+	for (std::size_t i = 0; i < m_resolutions.size(); ++i)
 	{
-		if (resolution_presets[i].width == ctx.graphics.output_width &&
-		    resolution_presets[i].height == ctx.graphics.output_height)
+		if (m_resolutions[i] == current)
 		{
 			res_index = static_cast<int>(i);
 		}
 	}
 	m_resolution.set_selected(res_index);
+	m_resolution.set_visible_count(8); // the detected list is long - show a compact window and scroll the rest
+	hb::log::info("settings: {} display resolutions detected ({})", m_resolutions.size(), detected);
 
-	m_window_mode.set_options({"Windowed", "Borderless Fullscreen"});
-	m_window_mode.set_selected(ctx.graphics.mode == window_mode::windowed ? 0 : 1);
+	m_window_mode.set_options({"Windowed", "Borderless letterbox", "Borderless widescreen"});
+	m_window_mode.set_selected(window_mode_index(ctx.graphics));
 
 	m_filter.set_options({"Sharp Bilinear", "Integer (crisp)"});
 	m_filter.set_selected(ctx.graphics.filter == scaling_filter::sharp_bilinear ? 0 : 1);
-
-	m_aspect.set_options({"Letterbox 4:3", "Stretch (wide)"});
-	m_aspect.set_selected(ctx.graphics.aspect == aspect_mode::letterbox ? 0 : 1);
 
 	m_shadow.set_options({"Off", "Crisp", "Crisp + soft tip", "Soft"});
 	m_shadow.set_selected(static_cast<int>(ctx.graphics.shadow));
@@ -116,10 +160,15 @@ settings_dialog::settings_dialog(screen_context& ctx)
 	m_fps_cap.set_options({"Uncapped", "30 FPS", "60 FPS", "120 FPS", "144 FPS", "240 FPS"});
 	m_fps_cap.set_selected(nearest_index_int(fps_cap_presets, ctx.graphics.fps_cap));
 
-	m_bar_scale.set_options({"50%", "75%", "100%"});
-	m_bar_scale.set_selected(nearest_index_float(bar_scale_presets, ctx.graphics.action_bar_scale));
-	m_ui_scale.set_options({"50%", "75%", "100%"});
-	m_ui_scale.set_selected(nearest_index_float(bar_scale_presets, ctx.graphics.ui_scale));
+	m_bar_scale.set_range(min_action_bar_scale, max_action_bar_scale, action_bar_scale_step);
+	m_bar_scale.set_value(ctx.graphics.action_bar_scale);
+	// staged behind Apply (re-bakes fonts) like the resolution
+	m_ui_scale.set_options({"50%", "75%", "100%", "125%", "150%", "175%", "200%"});
+	m_ui_scale.set_visible_count(5); // scroll if the list is taller than this
+	m_ui_scale.set_selected(nearest_index_float(ui_scale_presets, ctx.graphics.ui_scale));
+	m_committed_ui_scale = m_ui_scale.selected();
+	m_cursor_scale.set_range(min_cursor_scale, max_cursor_scale, cursor_scale_step);
+	m_cursor_scale.set_value(ctx.graphics.cursor_scale);
 
 	m_vsync.set_value(ctx.graphics.vsync);
 	m_antialiasing.set_value(ctx.graphics.antialiasing);
@@ -150,7 +199,7 @@ int settings_dialog::page_content_height(int page) const
 	switch (page)
 	{
 	case page_system: return row_pad + 6 * row_h;
-	case page_graphics: return row_pad + 10 * row_h + row_pad; // +1 row for UI Scale; Apply lives in the footer
+	case page_graphics: return row_pad + 10 * row_h + row_pad; // Apply lives in the footer (aspect folded in)
 	case page_game: return row_pad + 5 * row_h;
 	case page_debug: return row_pad + 1 * row_h;
 	default: return 0;
@@ -159,7 +208,8 @@ int settings_dialog::page_content_height(int page) const
 
 bool settings_dialog::resolution_pending() const
 {
-	return m_resolution.selected() != m_committed_res || m_window_mode.selected() != m_committed_mode;
+	return m_resolution.selected() != m_committed_res || m_window_mode.selected() != m_committed_mode ||
+	       m_ui_scale.selected() != m_committed_ui_scale;
 }
 
 rect settings_dialog::apply_button_rect(const rect& footer) const
@@ -189,36 +239,48 @@ void settings_dialog::apply_graphics_live(screen_context& ctx)
 void settings_dialog::reset_display_controls(screen_context& ctx)
 {
 	int res_index = m_resolution.selected();
-	for (std::size_t i = 0; i < resolution_presets.size(); ++i)
+	const std::pair<int, int> current{ctx.graphics.output_width, ctx.graphics.output_height};
+	for (std::size_t i = 0; i < m_resolutions.size(); ++i)
 	{
-		if (resolution_presets[i].width == ctx.graphics.output_width &&
-		    resolution_presets[i].height == ctx.graphics.output_height)
+		if (m_resolutions[i] == current)
 		{
 			res_index = static_cast<int>(i);
 		}
 	}
 	m_resolution.set_selected(res_index);
-	m_window_mode.set_selected(ctx.graphics.mode == window_mode::windowed ? 0 : 1);
+	m_window_mode.set_selected(window_mode_index(ctx.graphics));
+	m_ui_scale.set_selected(nearest_index_float(ui_scale_presets, ctx.graphics.ui_scale));
 	m_committed_res = m_resolution.selected();
 	m_committed_mode = m_window_mode.selected();
+	m_committed_ui_scale = m_ui_scale.selected();
 }
 
 void settings_dialog::commit_resolution(screen_context& ctx)
 {
 	const graphics_settings previous = ctx.graphics; // for the revert
-	const res_preset preset = resolution_presets[static_cast<std::size_t>(m_resolution.selected())];
-	ctx.graphics.output_width = preset.width;
-	ctx.graphics.output_height = preset.height;
+	const auto [res_w, res_h] = m_resolutions[static_cast<std::size_t>(m_resolution.selected())];
+	ctx.graphics.output_width = res_w;
+	ctx.graphics.output_height = res_h;
 	clamp_output_resolution(ctx.graphics.output_width, ctx.graphics.output_height);
-	ctx.graphics.mode = (m_window_mode.selected() == 0) ? window_mode::windowed
-	                                                     : window_mode::borderless_fullscreen;
+	// window mode folds in the aspect: 0 windowed, 1 borderless letterbox, 2 borderless widescreen. Windowed
+	// FILLS its window (so a widescreen windowed size actually goes widescreen); only borderless letterbox
+	// keeps the world 4:3.
+	const int wm = m_window_mode.selected();
+	ctx.graphics.mode = (wm == 0) ? window_mode::windowed : window_mode::borderless_fullscreen;
+	ctx.graphics.aspect = (wm == 1) ? aspect_mode::letterbox : aspect_mode::stretch;
+	ctx.graphics.ui_scale = ui_scale_presets[static_cast<std::size_t>(m_ui_scale.selected())];
 	if (ctx.apply_display_settings)
 	{
 		ctx.apply_display_settings(); // resize / re-mode the real window now
 	}
-	apply_graphics_live(ctx); // re-apply presentation + persist
+	if (ctx.apply_ui_scale)
+	{
+		ctx.apply_ui_scale(); // re-bake the dialog fonts at the staged UI scale
+	}
+	apply_graphics_live(ctx); // re-apply presentation + persist (now includes ui_scale)
 	m_committed_res = m_resolution.selected();
 	m_committed_mode = m_window_mode.selected();
+	m_committed_ui_scale = m_ui_scale.selected();
 
 	// gate it behind a blocking confirm that auto-reverts after 15s if the user does nothing (so a broken
 	// resolution can never lock them out). ctx is the session-lived screen_context; `this` stays alive
@@ -228,9 +290,14 @@ void settings_dialog::commit_resolution(screen_context& ctx)
 		ctx.graphics.output_width = previous.output_width;
 		ctx.graphics.output_height = previous.output_height;
 		ctx.graphics.mode = previous.mode;
+		ctx.graphics.ui_scale = previous.ui_scale;
 		if (ctx.apply_display_settings)
 		{
 			ctx.apply_display_settings();
+		}
+		if (ctx.apply_ui_scale)
+		{
+			ctx.apply_ui_scale();
 		}
 		ctx.target.apply_settings(ctx.graphics);
 		if (ctx.persist_graphics_settings)
@@ -239,9 +306,11 @@ void settings_dialog::commit_resolution(screen_context& ctx)
 		}
 		reset_display_controls(ctx);
 	};
-	spawn(std::make_unique<confirm_dialog>("settings_confirm", "Display changed",
-	                                       "Keep these display settings?", 15.0, std::move(on_keep),
-	                                       std::move(on_revert)));
+	auto confirm = std::make_unique<confirm_dialog>("settings_confirm", "Display changed",
+	                                                "Keep these display settings?", 15.0, std::move(on_keep),
+	                                                std::move(on_revert));
+	confirm->center_in(ctx.target.ui_width(), 480); // centre on the whole window (its ctor centred in 640)
+	spawn(std::move(confirm));
 }
 
 void settings_dialog::layout_graphics(const rect& area, int top_y)
@@ -256,14 +325,18 @@ void settings_dialog::layout_graphics(const rect& area, int top_y)
 		control.set_bounds(rect{area.x + label_col, y + (row_h - control_h) / 2, control_w, control_h});
 		y += row_h;
 	};
+	const auto place_slider = [&](slider& control) {
+		control.set_bounds(rect{area.x + label_col, y + (row_h - control_h) / 2, control_w, control_h});
+		y += row_h;
+	};
 	place_toggle(m_vsync);
 	place_toggle(m_antialiasing);
 	place_dropdown(m_shadow);
 	place_dropdown(m_filter);
-	place_dropdown(m_aspect);
 	place_dropdown(m_fps_cap);
-	place_dropdown(m_bar_scale);
+	place_slider(m_bar_scale);
 	place_dropdown(m_ui_scale);
+	place_slider(m_cursor_scale);
 	place_dropdown(m_resolution);
 	place_dropdown(m_window_mode);
 }
@@ -313,6 +386,12 @@ void settings_dialog::render_page(renderer& target, int page, const rect& area, 
 		body.draw_text(target, label, area.x, label_y, ui_colors::gold_label);
 		control.render_closed(target, kit, body);
 	};
+	const auto slider_label = [&](slider& control, std::string_view label) {
+		const rect box = control.bounds();
+		const int label_y = box.y + (control_h - body.get_line_height()) / 2;
+		body.draw_text(target, label, area.x, label_y, ui_colors::gold_label);
+		control.render(target, kit, body);
+	};
 
 	if (page == page_system)
 	{
@@ -356,12 +435,15 @@ void settings_dialog::render_page(renderer& target, int page, const rect& area, 
 		m_antialiasing.render(target, kit, body, "Anti-aliasing");
 		dropdown_label(m_shadow, "Shadows");
 		dropdown_label(m_filter, "Scaling filter");
-		dropdown_label(m_aspect, "Aspect");
 		dropdown_label(m_fps_cap, "FPS cap");
-		dropdown_label(m_bar_scale, "Action-bar size");
+		slider_label(m_bar_scale, "Action-bar size");
 		dropdown_label(m_ui_scale, "UI Scale");
+		slider_label(m_cursor_scale, "Cursor size");
+		// fullscreen fills the desktop at its native resolution, so the resolution choice only applies
+		// windowed - gray it out otherwise
+		m_resolution.set_enabled(m_window_mode.selected() == 0);
 		dropdown_label(m_resolution, "Resolution");
-		dropdown_label(m_window_mode, "Window mode");
+		dropdown_label(m_window_mode, "Display mode");
 	}
 	else if (page == page_game)
 	{
@@ -385,9 +467,7 @@ void settings_dialog::render_page_overlay(renderer& target, int page, screen_con
 	{
 		m_shadow.render_popup(target, kit, body);
 		m_filter.render_popup(target, kit, body);
-		m_aspect.render_popup(target, kit, body);
 		m_fps_cap.render_popup(target, kit, body);
-		m_bar_scale.render_popup(target, kit, body);
 		m_ui_scale.render_popup(target, kit, body);
 		m_resolution.render_popup(target, kit, body);
 		m_window_mode.render_popup(target, kit, body);
@@ -402,9 +482,8 @@ bool settings_dialog::page_has_open_popup(int page) const
 {
 	if (page == page_graphics)
 	{
-		return m_shadow.is_open() || m_filter.is_open() || m_aspect.is_open() || m_fps_cap.is_open() ||
-		       m_bar_scale.is_open() || m_ui_scale.is_open() || m_resolution.is_open() ||
-		       m_window_mode.is_open();
+		return m_shadow.is_open() || m_filter.is_open() || m_fps_cap.is_open() || m_ui_scale.is_open() ||
+		       m_resolution.is_open() || m_window_mode.is_open();
 	}
 	if (page == page_game)
 	{
@@ -415,6 +494,18 @@ bool settings_dialog::page_has_open_popup(int page) const
 
 bool settings_dialog::handle_page_event(const event& incoming, int page, screen_context& ctx)
 {
+	// keep ONE dropdown open at a time: a click closes any open dropdown it is not interacting with
+	if (incoming.type == event_type::mouse_button_down)
+	{
+		for (dropdown* d : {&m_shadow, &m_filter, &m_fps_cap, &m_ui_scale, &m_resolution, &m_window_mode,
+		                    &m_stat_bars})
+		{
+			if (d->is_open() && !d->captures_point(incoming.x, incoming.y))
+			{
+				d->close();
+			}
+		}
+	}
 	bool changed = false;
 	if (page == page_graphics)
 	{
@@ -455,16 +546,6 @@ bool settings_dialog::handle_page_event(const event& incoming, int page, screen_
 			}
 			return true;
 		}
-		if (m_aspect.handle_event(incoming, changed))
-		{
-			if (changed)
-			{
-				ctx.graphics.aspect =
-					(m_aspect.selected() == 0) ? aspect_mode::letterbox : aspect_mode::stretch;
-				apply_graphics_live(ctx);
-			}
-			return true;
-		}
 		if (m_fps_cap.handle_event(incoming, changed))
 		{
 			if (changed)
@@ -478,8 +559,7 @@ bool settings_dialog::handle_page_event(const event& incoming, int page, screen_
 		{
 			if (changed)
 			{
-				ctx.graphics.action_bar_scale =
-					bar_scale_presets[static_cast<std::size_t>(m_bar_scale.selected())];
+				ctx.graphics.action_bar_scale = m_bar_scale.value();
 				if (ctx.persist_graphics_settings)
 				{
 					ctx.persist_graphics_settings();
@@ -489,15 +569,16 @@ bool settings_dialog::handle_page_event(const event& incoming, int page, screen_
 		}
 		if (m_ui_scale.handle_event(incoming, changed))
 		{
+			// staged like the resolution: the Apply button commits it (re-baking the dialog fonts) behind a
+			// keep-or-revert confirm, so a too-small UI can always be backed out of
+			return true;
+		}
+		if (m_cursor_scale.handle_event(incoming, changed))
+		{
 			if (changed)
 			{
-				// the value is read live at draw time by the dialog manager (like action_bar_scale); also
-				// re-bake the dialog fonts at the new scale so the scaled text stays crisp, then persist.
-				ctx.graphics.ui_scale = bar_scale_presets[static_cast<std::size_t>(m_ui_scale.selected())];
-				if (ctx.apply_ui_scale)
-				{
-					ctx.apply_ui_scale();
-				}
+				// read live at draw time by the cursor draw (helbreath_game); just persist
+				ctx.graphics.cursor_scale = m_cursor_scale.value();
 				if (ctx.persist_graphics_settings)
 				{
 					ctx.persist_graphics_settings();

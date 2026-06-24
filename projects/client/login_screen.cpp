@@ -3,6 +3,7 @@
 #include "asset_ids.h"
 #include "character_select_screen.h"
 #include "content_box.h"
+#include "cover_fit.h"
 #include "lang.h"
 #include "main_menu_screen.h"
 #include "screen_manager.h"
@@ -56,26 +57,25 @@ constexpr int button_y = panel_area.y + 141;
 constexpr color label_color = ui_colors::gold_label;
 constexpr color label_shadow_color = ui_colors::text_shadow;
 
-// the two wall lanterns (user-supplied light rects (50,91,52,56) and (536,91,52,56)); the glow is
-// centered on each, and is 25% less intense than the main menu's torches
-constexpr int light_w = 52;
-constexpr int light_h = 56;
+// the two wall lanterns in the 16:9 login image (1920x1080), in SOURCE-IMAGE pixels; the glow is centered
+// on each and follows the image through the cover fit, 25% less intense than the menu's torches.
+// (Estimated from the art; tweak if a glow sits off the flame.)
 struct lantern
 {
-	int center_x = 0;
-	int center_y = 0;
+	int image_x = 0; // glow center, in source-image pixels (1920x1080)
+	int image_y = 0;
 	double phase = 0.0;
 };
 constexpr std::array<lantern, 2> lanterns{{
-	{50 + light_w / 2, 91 + light_h / 2, 0.0},
-	{536 + light_w / 2, 91 + light_h / 2, 2.5},
+	{580, 250, 0.0},
+	{1340, 250, 2.5},
 }};
 
 constexpr int glow_texture_size = 128;
 constexpr color flame_color{255, 240, 180, 255}; // white-yellow
 constexpr double glow_min_intensity = 0.375;     // the menu's 0.5 x 0.75
 constexpr double glow_max_intensity = 0.75;      // the menu's 1.0 x 0.75
-constexpr double glow_base_radius = 90.0;
+constexpr double glow_image_radius = 200.0; // glow radius in source-image pixels; scaled to the output by the cover fit
 constexpr double glow_radius_jitter = 0.12;
 
 [[nodiscard]] double flicker(double t, double phase)
@@ -159,9 +159,9 @@ login_screen::login_screen(screen_context& context, std::string autotest_spec)
 	m_glow = make_glow(m_context.target, glow_texture_size);
 	m_glow_size = glow_texture_size;
 
-	particle_config dust;
-	dust.bounds = rect{0, 0, view_width, view_height};
-	m_dust = std::make_unique<particle_system>(m_context.target, dust);
+	int out_w = 0, out_h = 0;
+	m_context.target.get_output_size(out_w, out_h);
+	build_effects(out_w, out_h);
 
 	// prefill from the remembered username if one is stored
 	m_remembered_name = read_remembered(m_context.asset_root);
@@ -176,17 +176,18 @@ rect login_screen::button_rect(int index)
 {
 	const hb::shared::pak::sprite_frame f =
 		m_context.ui_widgets[ui_widgets::buttons].get_frame(ui_widgets::kit_btn_l_normal);
-	const int total = 2 * f.width + button_gap;
+	const int fw = f.logical_width();
+	const int total = 2 * fw + button_gap;
 	const int start_x = panel_area.x + (panel_area.width - total) / 2;
-	const int x = start_x + index * (f.width + button_gap);
-	return rect{x, button_y, f.width, f.height};
+	const int x = start_x + index * (fw + button_gap);
+	return rect{x, button_y, fw, f.logical_height()};
 }
 
 rect login_screen::checkbox_rect()
 {
 	const hb::shared::pak::sprite_frame box =
 		m_context.ui_widgets[ui_widgets::checkbox].get_frame(ui_widgets::checkbox_box);
-	return rect{checkbox_x, checkbox_y, box.width, box.height};
+	return rect{checkbox_x, checkbox_y, box.logical_width(), box.logical_height()};
 }
 
 void login_screen::toggle_remember()
@@ -350,33 +351,81 @@ void login_screen::update(double step_seconds)
 	}
 }
 
+void login_screen::build_effects(int out_w, int out_h)
+{
+	if (out_w <= 0 || out_h <= 0)
+	{
+		return;
+	}
+	// the dust lives in the full window (output pixels); its size and count scale with the window so the
+	// density and mote size read the same at any resolution (a 4:3 window matches the original look)
+	const float scale = static_cast<float>(out_h) / static_cast<float>(view_height);
+	const float area_ratio = static_cast<float>(out_w) * static_cast<float>(out_h)
+	                         / (static_cast<float>(view_width) * static_cast<float>(view_height));
+	particle_config dust;
+	dust.bounds = rect{0, 0, out_w, out_h};
+	dust.count = static_cast<int>(46.0f * area_ratio + 0.5f);
+	dust.drift_x = -40.0f * scale;
+	dust.swirl_amplitude = 13.0f * scale;
+	dust.swirl_frequency = 0.014f / scale;
+	dust.size_min = 1.1f * scale;
+	dust.size_max = 3.0f * scale;
+	dust.edge_fade = 70.0f * scale;
+	dust.trail_spacing = 2.5f * scale;
+	m_dust = std::make_unique<particle_system>(m_context.target, dust);
+	m_fx_out_w = out_w;
+	m_fx_out_h = out_h;
+}
+
 void login_screen::render(renderer& target)
 {
 	target.clear(background_color);
-	m_context.ui_screens[ui_screens::login].draw(target, 0, 0, 0);
+	// 16:9 backdrop, cover-fit to fill the whole window (full image at 16:9, central 4:3 region at 4:3)
+	sprite& backdrop = m_context.ui_screens[ui_screens::login];
+	backdrop.draw_screen_cover(target, 0);
 
-	// the two lanterns, lit with a flickering white-yellow glow (25% dimmer than the menu's torches)
+	// the lanterns + dust fill the WHOLE window, matching the cover-fit backdrop. Rebuild the dust if the
+	// window changed, then map each lantern from its source-image position through the cover fit so its
+	// glow tracks the lantern as the visible crop changes.
+	int out_w = 0, out_h = 0;
+	target.get_output_size(out_w, out_h);
+	if (out_w != m_fx_out_w || out_h != m_fx_out_h)
+	{
+		build_effects(out_w, out_h);
+	}
+	const hb::shared::pak::sprite_frame bg = backdrop.get_frame(0);
+	const cover_fit fit = compute_cover_fit(bg.width, bg.height, out_w, out_h);
+
+	target.begin_overlay();
+
+	// the two lanterns, lit with a flickering white-yellow glow (25% dimmer than the menu's torches),
+	// each mapped from its source-image position through the cover fit
 	if (m_glow)
 	{
 		for (const lantern& light : lanterns)
 		{
 			const double f = flicker(m_elapsed, light.phase);
 			const double intensity = glow_min_intensity + (glow_max_intensity - glow_min_intensity) * f;
-			const double radius = glow_base_radius * (1.0 - glow_radius_jitter + 2.0 * glow_radius_jitter * f);
+			const double radius =
+				glow_image_radius * fit.scale() * (1.0 - glow_radius_jitter + 2.0 * glow_radius_jitter * f);
+			const float center_x = fit.to_output_x(static_cast<float>(light.image_x));
+			const float center_y = fit.to_output_y(static_cast<float>(light.image_y));
 			const color tint{flame_color.r, flame_color.g, flame_color.b,
 			                 static_cast<std::uint8_t>(intensity * 255.0 + 0.5)};
 			target.draw_tinted_scaled_additive(
-				*m_glow, rect{0, 0, m_glow_size, m_glow_size}, static_cast<float>(light.center_x - radius),
-				static_cast<float>(light.center_y - radius), static_cast<float>(2.0 * radius),
+				*m_glow, rect{0, 0, m_glow_size, m_glow_size}, static_cast<float>(center_x - radius),
+				static_cast<float>(center_y - radius), static_cast<float>(2.0 * radius),
 				static_cast<float>(2.0 * radius), tint);
 		}
 	}
 
-	// ambient dust drifting across the scene, behind the panel
+	// ambient dust drifting across the whole scene, behind the panel
 	if (m_dust)
 	{
 		m_dust->render(target);
 	}
+
+	target.end_overlay();
 
 	// the content-box panel (thick frame + header 2 + label), centered
 	sprite& box = m_context.ui_widgets[ui_widgets::content_box];
@@ -402,8 +451,8 @@ void login_screen::render(renderer& target)
 	if (m_remember)
 	{
 		const hb::shared::pak::sprite_frame chk = checkbox.get_frame(ui_widgets::checkbox_check);
-		checkbox.draw(target, ui_widgets::checkbox_check, cb.x + (cb.width - chk.width) / 2,
-		              cb.y + (cb.height - chk.height) / 2);
+		checkbox.draw(target, ui_widgets::checkbox_check, cb.x + (cb.width - chk.logical_width()) / 2,
+		              cb.y + (cb.height - chk.logical_height()) / 2);
 	}
 	regular.draw_text_shadowed(target, lang::get("login.remember_username"), cb.x + cb.width + 8,
 	                           cb.y + (cb.height - regular.get_line_height()) / 2, label_color, label_shadow_color);

@@ -108,6 +108,21 @@ public:
 	[[nodiscard]] std::string_view selected_text() const;
 	[[nodiscard]] bool is_open() const { return m_open; }
 	void close() { m_open = false; }
+	// true when (x,y) is over the closed value box or, while open, over the popup list - i.e. a click this
+	// dropdown would handle. Lets the owner keep ONE dropdown open by closing the others a click is not on.
+	[[nodiscard]] bool captures_point(int x, int y) const
+	{
+		return m_box.contains(x, y) || (m_open && popup_rect().contains(x, y));
+	}
+
+	// a disabled dropdown renders grayed (no caret) and ignores clicks - for an option that does not apply
+	// in the current state (e.g. the resolution while in fullscreen).
+	void set_enabled(bool on);
+	[[nodiscard]] bool enabled() const { return m_enabled; }
+
+	// how many options the open list shows at once before it scrolls (the rest reached by wheel / the thumb).
+	// Default shows them all (up to a sane cap); set this for a long list that should stay compact.
+	void set_visible_count(int rows);
 
 	void set_bounds(const rect& box) { m_box = box; } // the closed value box
 	[[nodiscard]] const rect& bounds() const { return m_box; }
@@ -122,12 +137,52 @@ public:
 private:
 	[[nodiscard]] rect popup_rect() const;
 	[[nodiscard]] rect option_rect(std::size_t index) const;
+	[[nodiscard]] int visible_rows() const; // how many options the open popup shows at once (the rest scroll)
+	[[nodiscard]] int max_scroll() const;    // the largest valid m_scroll for the current option count
 
 	std::vector<std::string> m_options;
 	int m_selected = 0;
 	rect m_box{};
 	bool m_open = false;
+	bool m_enabled = true;
 	int m_hover = -1;
+	int m_scroll = 0;       // first visible option index when the list is taller than visible_rows()
+	int m_max_visible = 14; // max options shown at once before scrolling (set_visible_count overrides)
+};
+
+// A horizontal value slider built from the baked 9-slice scrollbar art: a stretchable rail with a
+// draggable thumb, and the current value shown as a percentage on the right. It snaps to discrete steps
+// (min..max by step) so it carries the same preset values the old dropdown did, but reads as a track. The
+// owner sets the bounds (track + readout area) and routes events; handle_event drags/clicks the thumb.
+class slider
+{
+public:
+	void set_range(float min_value, float max_value, float step);
+	void set_value(float value); // snapped to the nearest step
+	[[nodiscard]] float value() const { return m_value; }
+
+	void set_bounds(const rect& box) { m_box = box; } // the track plus the right-hand value readout
+	[[nodiscard]] const rect& bounds() const { return m_box; }
+
+	void render(renderer& target, sprite& kit, font& label_font) const;
+	// A click on the track jumps to that step; dragging the thumb tracks the mouse and snaps. Returns
+	// consumed; sets `changed` true when the snapped value changed.
+	bool handle_event(const event& incoming, bool& changed);
+
+private:
+	[[nodiscard]] int step_count() const;
+	[[nodiscard]] rect track_rect() const; // the rail span (the box minus the value readout on the right)
+	[[nodiscard]] rect thumb_rect() const;
+	[[nodiscard]] float value_at(int mouse_x) const; // the snapped value for a track x
+	bool apply_from_mouse(int mouse_x, bool& changed);
+
+	float m_min = 0.0f;
+	float m_max = 1.0f;
+	float m_step = 0.25f;
+	float m_value = 0.5f;
+	rect m_box{};
+	bool m_dragging = false;
+	bool m_hot = false;
 };
 
 // An on/off toggle drawn as the kit checkbox (box + check) with a label to its right. A click anywhere

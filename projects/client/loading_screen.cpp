@@ -73,23 +73,33 @@ void loading_screen::render(renderer& target)
 	// backdrop: the gate-menu background, then the bottom darkening flush to the screen bottom (behind
 	// the bar and the status text)
 	sprite& backdrop = m_context.ui_screens[ui_screens::menu_backdrop];
-	backdrop.draw(target, ui_screens::menu_backdrop_background, 0, 0);
+	// 16:9 backdrop, cover-fit to fill the whole window (full image at 16:9, central 4:3 region at 4:3)
+	backdrop.draw_screen_cover(target, ui_screens::menu_backdrop_background);
+	// the bottom darkening stretched across the FULL window width, flush to the bottom (output space), so
+	// it matches the widescreen backdrop rather than only darkening the centered 4:3 region
+	int out_w = 0, out_h = 0;
+	target.get_output_size(out_w, out_h);
 	const hb::shared::pak::sprite_frame darkening = backdrop.get_frame(ui_screens::menu_backdrop_darkening);
-	backdrop.draw(target, ui_screens::menu_backdrop_darkening, 0, view_height - darkening.height);
+	const int dark_h = static_cast<int>(static_cast<float>(darkening.logical_height())
+	                                        * (static_cast<float>(out_h) / static_cast<float>(view_height))
+	                                    + 0.5f);
+	target.begin_overlay();
+	backdrop.draw_scaled(target, ui_screens::menu_backdrop_darkening, rect{0, out_h - dark_h, out_w, dark_h});
+	target.end_overlay();
 
 	// the loading bar at its true pixel size (never scaled), centered, a fixed margin off the bottom:
 	// the empty frame, then the width-clipped red fill, then the gloss on top
 	sprite& bar = m_context.ui_widgets[ui_widgets::loading_bar];
 	const hb::shared::pak::sprite_frame empty = bar.get_frame(ui_widgets::loading_bar_empty);
-	const int bar_x = (view_width - empty.width) / 2;
-	const int bar_y = view_height - bar_bottom_margin - empty.height;
+	const int bar_x = (target.ui_width() - empty.logical_width()) / 2; // centre on the window
+	const int bar_y = view_height - bar_bottom_margin - empty.logical_height();
 	bar.draw(target, ui_widgets::loading_bar_empty, bar_x, bar_y);
 
 	// the fill is cropped to its colored pixels (transparent padding trimmed in the recipe), so it is
 	// seated at the red well's offset inside the empty frame and width-clipped to progress - revealing
 	// red from its first pixel with no dead zone
 	const hb::shared::pak::sprite_frame fill = bar.get_frame(ui_widgets::loading_bar_fill);
-	const int fill_width = static_cast<int>(static_cast<float>(fill.width) * fraction + 0.5f);
+	const int fill_width = static_cast<int>(static_cast<float>(fill.logical_width()) * fraction + 0.5f);
 	bar.draw_partial_width(target, ui_widgets::loading_bar_fill, bar_x + bar_fill_offset_x,
 	                       bar_y + bar_fill_offset_y, fill_width);
 
@@ -99,7 +109,7 @@ void loading_screen::render(renderer& target)
 	const std::size_t step = std::min(static_cast<std::size_t>(fraction * static_cast<float>(loading_steps.size())),
 	                                  loading_steps.size() - 1);
 	const std::string status = std::format("{} {}", lang::get("loading.title"), lang::get(loading_steps[step]));
-	const int text_x = (view_width - m_context.font_regular.measure_text(status)) / 2;
+	const int text_x = (target.ui_width() - m_context.font_regular.measure_text(status)) / 2; // centre on the window
 	const int text_y = bar_y - text_gap - m_context.font_regular.get_line_height();
 	m_context.font_regular.draw_text_shadowed(target, status, text_x, text_y, loading_text_color,
 	                                          loading_text_shadow);

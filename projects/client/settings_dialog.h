@@ -4,6 +4,7 @@
 #include "ui_controls.h"
 
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace hb::client
@@ -54,16 +55,19 @@ private:
 	dropdown m_resolution;
 	dropdown m_window_mode;
 	dropdown m_filter;
-	dropdown m_aspect;
 	dropdown m_shadow;
 	dropdown m_fps_cap;
-	dropdown m_bar_scale;
-	dropdown m_ui_scale; // scales the in-game dialog windows (separate from the action bar)
+	slider m_bar_scale;
+	dropdown m_ui_scale;   // scales the in-game dialog windows; staged behind Apply + keep/revert
+	slider m_cursor_scale; // scales the mouse cursor sprite
 	toggle m_vsync;
 	toggle m_antialiasing;
 	bool m_apply_hover = false;
-	int m_committed_res = 0;  // the resolution/window-mode currently in force (Apply pending = differs)
+	int m_committed_res = 0;  // the resolution/window-mode/ui-scale currently in force (Apply pending = differs)
 	int m_committed_mode = 0;
+	int m_committed_ui_scale = 0;
+	// the display's detected resolutions (width,height) backing m_resolution, built once when the dialog opens
+	std::vector<std::pair<int, int>> m_resolutions;
 
 	// game controls
 	dropdown m_stat_bars;

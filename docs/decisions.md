@@ -473,6 +473,20 @@ How scenery and characters cast switchable shadows: the projected-shadow style, 
 
 Full detail in [decisions/shadows.md](decisions/shadows.md).
 
+## window-resolution UI (BUILT 2026-06-24, user)
+
+The in-game UI lays out against the WINDOW - the HUD, minimap, and dialogs anchor to its edges - rather
+than the fixed 640x480 letterboxed view, while menus and the front-end keep the classic centred 640
+(4:3). The world fills the window under the stretch aspect; Borderless-letterbox keeps both world and UI
+4:3, so letterbox vs widescreen offer identical real estate (no PVP edge). Each screen picks fill vs
+centred via `screen::fills_ui()`, and the renderer's live `ui_width()` drives every horizontal anchor.
+Rationale: use the widescreen space for the in-game HUD while keeping menus, dialogs, and the 1999
+framing centred and crisp.
+
+How-to and the recurring gotchas - anchor against `ui_width()` not a hardcoded 640; full-window overlays
+(fades, dim veils, cursor, backdrops) draw in output space, never `fill_rect(640x480)`; world-anchored
+overlays (nameplates, damage numbers) scale x by `ui_width/640` - are in coding standards section 15.
+
 ## open questions
 
 - Assets tracking strategy: LFS vs untracked, still not formally decided. (git init is done;

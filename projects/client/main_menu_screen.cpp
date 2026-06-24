@@ -3,6 +3,7 @@
 #include "account_create_screen.h"
 #include "asset_ids.h"
 #include "content_box.h"
+#include "cover_fit.h"
 #include "exit_screen.h"
 #include "lang.h"
 #include "login_screen.h"
@@ -29,7 +30,7 @@ constexpr color background_color{0, 0, 0, 255};
 constexpr int view_width = 640;
 constexpr int view_height = 480;
 constexpr std::uint8_t darkening_opacity = 255; // the bottom darkening overlay opacity
-constexpr int ground_fog_band = (view_height * 15) / 100; // the bottom 15% of the scene the fog fills
+constexpr float ground_fog_fraction = 0.18f; // the bottom ~18% of the window the fog fills (wider scene -> a bit more)
 
 // three buttons in a row along the bottom, where the loading bar sits: the kit L button in each of
 // its states, centered as a group, a fixed margin off the bottom (matching the loading bar)
@@ -42,19 +43,18 @@ constexpr std::size_t button_exit = 2;
 constexpr std::array<std::string_view, button_count> button_labels{"menu.login", "menu.new_account",
                                                                    "menu.exit"};
 
-// the two wall lights (top-left + size given by the user: 23x27 at (190,207) and (428,207)); the glow
-// is centered on each flame
-constexpr int torch_w = 23;
-constexpr int torch_h = 27;
+// the two wall lanterns, located in the 16:9 gate image (1920x1080) in SOURCE-IMAGE pixels; the glow is
+// centered on each flame and follows the image through the cover fit, so it stays on the lantern as the
+// visible crop changes with resolution. (Estimated from the art; tweak if a glow sits off the flame.)
 struct torch
 {
-	int center_x = 0;
-	int center_y = 0;
+	int image_x = 0; // glow center, in source-image pixels (1920x1080)
+	int image_y = 0;
 	double phase = 0.0; // a different phase per torch so they flicker independently
 };
 constexpr std::array<torch, 2> torches{{
-	{190 + torch_w / 2, 207 + torch_h / 2, 0.0},
-	{428 + torch_w / 2, 207 + torch_h / 2, 2.5},
+	{674, 450, 0.0},
+	{1246, 450, 2.5},
 }};
 
 // the radial glow: a warm white-yellow, additive, its brightness and size flickering like a flame
@@ -62,7 +62,7 @@ constexpr int glow_texture_size = 128;
 constexpr color flame_color{255, 240, 180, 255}; // white-yellow
 constexpr double glow_min_intensity = 0.5;
 constexpr double glow_max_intensity = 1.0;
-constexpr double glow_base_radius = 90.0;
+constexpr double glow_image_radius = 200.0; // glow radius in source-image pixels; scaled to the output by the cover fit
 constexpr double glow_radius_jitter = 0.12; // +/- fraction of the radius, driven by the flicker
 
 // a flame flicker in [0,1]: layered sines at incommensurate rates read as organic, never periodic
@@ -107,20 +107,48 @@ main_menu_screen::main_menu_screen(screen_context& context)
 	m_glow = make_glow(m_context.target, glow_texture_size);
 	m_glow_size = glow_texture_size;
 
+	int out_w = 0, out_h = 0;
+	m_context.target.get_output_size(out_w, out_h);
+	build_effects(out_w, out_h);
+}
+
+void main_menu_screen::build_effects(int out_w, int out_h)
+{
+	// the dust and fog live in the full window (output pixels) so they fill the whole widescreen scene,
+	// and their pixel sizes / counts scale with the window so the density and feature size read the same
+	// at any resolution (a 4:3 window matches the original look; wider windows simply show more of it).
+	if (out_w <= 0 || out_h <= 0)
+	{
+		return;
+	}
+	const float scale = static_cast<float>(out_h) / static_cast<float>(view_height); // the UI's vertical scale
+	const float area_ratio = static_cast<float>(out_w) * static_cast<float>(out_h)
+	                         / (static_cast<float>(view_width) * static_cast<float>(view_height));
+
 	// ambient dust: drifts right-to-left with a gentle swirl, kept faint so it is atmospheric only
 	particle_config dust;
-	dust.bounds = rect{0, 0, view_width, view_height};
+	dust.bounds = rect{0, 0, out_w, out_h};
+	dust.count = static_cast<int>(46.0f * area_ratio + 0.5f); // keep the density as the area grows
+	dust.drift_x = -40.0f * scale;
+	dust.swirl_amplitude = 13.0f * scale;
+	dust.swirl_frequency = 0.014f / scale;
+	dust.size_min = 1.1f * scale;
+	dust.size_max = 3.0f * scale;
+	dust.edge_fade = 70.0f * scale;
+	dust.trail_spacing = 2.5f * scale;
 	m_dust = std::make_unique<particle_system>(m_context.target, dust);
 
 	// thick scrolling ground fog: tileable noise layers drifting right-to-left along the bottom of the
-	// scene, coarse/large near the ground and finer/smaller toward the back (depth)
+	// scene, coarse/large near the ground and finer/smaller toward the back (depth). The band spans the
+	// full width and the bottom ~18% of the window; the feature size scales with the window.
+	const int band_h = static_cast<int>(static_cast<float>(out_h) * ground_fog_fraction + 0.5f);
 	fog_config fog;
-	fog.band = rect{0, view_height - ground_fog_band, view_width, ground_fog_band};
-	fog.tile_width = 320;
+	fog.band = rect{0, out_h - band_h, out_w, band_h};
+	fog.tile_width = static_cast<int>(320.0f * scale + 0.5f);
 	fog.layers = 3;
 	fog.base_cells = 8;
 	fog.octaves = 3;
-	fog.base_scroll = -20.0f; // right-to-left
+	fog.base_scroll = -20.0f * scale; // right-to-left
 	fog.density = 0.62f;
 	fog.contrast = 1.9f;
 	fog.layer_alpha = 0.34f;
@@ -130,18 +158,22 @@ main_menu_screen::main_menu_screen(screen_context& context)
 	fog.tint = color{162, 162, 170, 255};
 	fog.seed = 0x666f67ull; // "fog"
 	m_fog = std::make_unique<fog_field>(m_context.target, fog);
+
+	m_fx_out_w = out_w;
+	m_fx_out_h = out_h;
 }
 
 rect main_menu_screen::button_rect(std::size_t index)
 {
 	const hb::shared::pak::sprite_frame f =
 		m_context.ui_widgets[ui_widgets::buttons].get_frame(ui_widgets::kit_btn_l_normal);
-	const int total =
-		static_cast<int>(button_count) * f.width + (static_cast<int>(button_count) - 1) * button_gap;
+	const int fw = f.logical_width();
+	const int fh = f.logical_height();
+	const int total = static_cast<int>(button_count) * fw + (static_cast<int>(button_count) - 1) * button_gap;
 	const int start_x = (view_width - total) / 2;
-	const int x = start_x + static_cast<int>(index) * (f.width + button_gap);
-	const int y = view_height - button_bottom_margin - f.height;
-	return rect{x, y, f.width, f.height};
+	const int x = start_x + static_cast<int>(index) * (fw + button_gap);
+	const int y = view_height - button_bottom_margin - fh;
+	return rect{x, y, fw, fh};
 }
 
 int main_menu_screen::button_at(int x, int y)
@@ -250,44 +282,70 @@ void main_menu_screen::render(renderer& target)
 
 	// backdrop: the gate background (shared with the loading screen)
 	sprite& backdrop = m_context.ui_screens[ui_screens::menu_backdrop];
-	backdrop.draw(target, ui_screens::menu_backdrop_background, 0, 0);
+	// 16:9 backdrop, cover-fit to fill the whole window (full image at 16:9, central 4:3 region at 4:3)
+	backdrop.draw_screen_cover(target, ui_screens::menu_backdrop_background);
 
-	// flickering torch glows over the wall lights: white-yellow, additive, each on its own flicker so
-	// the page reads as lit by live flame rather than a static image
+	// the scene effects (lights, dust, darkening, fog) fill the WHOLE window, matching the cover-fit
+	// backdrop. Rebuild the dust + fog if the window changed, then derive the image->output mapping that
+	// places the lantern glows where their lanterns ended up in the visible crop.
+	int out_w = 0, out_h = 0;
+	target.get_output_size(out_w, out_h);
+	if (out_w != m_fx_out_w || out_h != m_fx_out_h)
+	{
+		build_effects(out_w, out_h);
+	}
+	const hb::shared::pak::sprite_frame bg = backdrop.get_frame(ui_screens::menu_backdrop_background);
+	const cover_fit fit = compute_cover_fit(bg.width, bg.height, out_w, out_h);
+
+	// everything below draws in output space so it follows the widescreen scene rather than being pinned
+	// to the centered 4:3 region; the buttons return to the 4:3 view after end_overlay
+	target.begin_overlay();
+
+	// flickering torch glows over the wall lanterns: white-yellow, additive, each on its own flicker so
+	// the page reads as lit by live flame. Each glow is mapped from its source-image position through the
+	// cover fit, so it tracks its lantern as the visible crop changes with resolution.
 	if (m_glow)
 	{
 		for (const torch& flame : torches)
 		{
 			const double f = flicker(m_elapsed, flame.phase);
 			const double intensity = glow_min_intensity + (glow_max_intensity - glow_min_intensity) * f;
-			const double radius = glow_base_radius * (1.0 - glow_radius_jitter + 2.0 * glow_radius_jitter * f);
+			const double radius =
+				glow_image_radius * fit.scale() * (1.0 - glow_radius_jitter + 2.0 * glow_radius_jitter * f);
+			const float center_x = fit.to_output_x(static_cast<float>(flame.image_x));
+			const float center_y = fit.to_output_y(static_cast<float>(flame.image_y));
 			const color tint{flame_color.r, flame_color.g, flame_color.b,
 			                 static_cast<std::uint8_t>(intensity * 255.0 + 0.5)};
 			target.draw_tinted_scaled_additive(
-				*m_glow, rect{0, 0, m_glow_size, m_glow_size},
-				static_cast<float>(flame.center_x - radius), static_cast<float>(flame.center_y - radius),
-				static_cast<float>(2.0 * radius), static_cast<float>(2.0 * radius), tint);
+				*m_glow, rect{0, 0, m_glow_size, m_glow_size}, static_cast<float>(center_x - radius),
+				static_cast<float>(center_y - radius), static_cast<float>(2.0 * radius),
+				static_cast<float>(2.0 * radius), tint);
 		}
 	}
 
-	// ambient dust drifting across the scene, behind the bottom UI
+	// ambient dust drifting across the whole scene, behind the bottom UI
 	if (m_dust)
 	{
 		m_dust->render(target);
 	}
 
-	// the bottom darkening, dropped down by half its height (only its lower half shows; the rest runs
-	// off the screen bottom) so it sits low behind the buttons without darkening as much of the scene
+	// the bottom darkening, stretched across the FULL window width and dropped down by half its height
+	// (only its top half shows; the rest runs off the screen bottom) so it sits low behind the buttons
 	const hb::shared::pak::sprite_frame dark = backdrop.get_frame(ui_screens::menu_backdrop_darkening);
-	backdrop.draw_tinted(target, ui_screens::menu_backdrop_darkening, 0, view_height - dark.height / 2,
-	                     color{255, 255, 255, darkening_opacity});
+	const int dark_h = static_cast<int>(static_cast<float>(dark.logical_height())
+	                                        * (static_cast<float>(out_h) / static_cast<float>(view_height))
+	                                    + 0.5f);
+	backdrop.draw_tinted_scaled(target, ui_screens::menu_backdrop_darkening,
+	                            rect{0, out_h - dark_h / 2, out_w, dark_h},
+	                            color{255, 255, 255, darkening_opacity});
 
-	// thick ground fog over the lower scene (drawn after the darkening so the dense fog reads fully;
-	// the buttons still draw on top of it)
+	// thick ground fog over the lower scene (drawn after the darkening so the dense fog reads fully)
 	if (m_fog)
 	{
 		m_fog->render(target);
 	}
+
+	target.end_overlay();
 
 	// the three buttons along the bottom, each in its state (normal / hover / pressed), label centered
 	sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];

@@ -4,6 +4,7 @@
 
 #include <stb/stb_image.h>
 
+#include <cmath>
 #include <format>
 #include <utility>
 
@@ -41,7 +42,7 @@ sprite& sprite_collection::operator[](std::size_t index)
 }
 
 bool sprite_collection::load_pak(renderer& target, const std::filesystem::path& pak_path,
-                                 std::size_t first_slot)
+                                 std::size_t first_slot, bool smooth, float render_density)
 {
 	try
 	{
@@ -61,11 +62,25 @@ bool sprite_collection::load_pak(renderer& target, const std::filesystem::path& 
 				           pak_name, i, stbi_failure_reason());
 				return false;
 			}
-			std::unique_ptr<texture> sheet = target.create_texture(pixels, width, height);
+			// an HD sheet (baked denser than its on-screen size) samples LINEAR so its art scales cleanly;
+			// native pixel-art sheets stay NEAREST. Caller's `smooth` forces LINEAR too.
+			const bool use_smooth = smooth || render_density != 1.0f;
+			std::unique_ptr<texture> sheet = target.create_texture(pixels, width, height, use_smooth);
 			stbi_image_free(pixels);
 
+			// the pak is resolution-agnostic (atlas sizes only); derive each frame's on-screen (design)
+			// size here as atlas / render_density - the single place the client maps HD art onto 640x480
+			std::vector<hb::shared::pak::sprite_frame> frames = source.frames;
+			if (render_density != 1.0f)
+			{
+				for (hb::shared::pak::sprite_frame& f : frames)
+				{
+					f.design_width = static_cast<std::uint16_t>(std::lround(f.width / render_density));
+					f.design_height = static_cast<std::uint16_t>(std::lround(f.height / render_density));
+				}
+			}
 			set(first_slot + i, std::make_unique<sprite>(std::format("{}[{}]", pak_name, i),
-			                                             std::move(sheet), source.frames));
+			                                             std::move(sheet), std::move(frames)));
 		}
 		log::info("sprite collection '{}': loaded {} sprite(s) from {}", m_name,
 		          pak.sprites.size(), pak_name);

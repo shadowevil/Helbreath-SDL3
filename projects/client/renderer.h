@@ -6,6 +6,8 @@
 #include <filesystem>
 #include <memory>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace hb::client
 {
@@ -64,17 +66,53 @@ public:
 	// fullscreen toggle or resolution change; the loop polls it to re-apply settings.
 	virtual void get_output_size(int& width, int& height) const = 0;
 
+	// The display's supported resolutions (deduped by width x height, ascending), for the resolution
+	// chooser - always includes the 640x480 logical minimum. Empty only if the platform query fails.
+	[[nodiscard]] virtual std::vector<std::pair<int, int>> supported_resolutions() const = 0;
+
 	// Output pixels per logical pixel on the vertical axis - the scale fonts bake at to stay
 	// crisp. 1.0 before any presentation is applied.
 	[[nodiscard]] virtual float logical_scale() const = 0;
 
-	// Maps a point in window/output pixels into 640x480 logical space (mouse hit-testing under
-	// scaling). Clamped to the logical view.
+	// The UI logical width for the current window. The UI logical view is 480 tall always, and this wide:
+	// the fixed 640 when the world is letterboxed (Borderless-letterbox), or the screen-aspect width (e.g.
+	// ~853 at 16:9) when the world fills - so the UI fills the window, anchored to its edges, scaled
+	// uniformly (never stretched). Screens position their chrome against this width instead of a fixed 640.
+	[[nodiscard]] virtual int ui_width() const = 0;
+
+	// Sets the per-screen UI fill mode: true = an in-game screen, the UI fills the window (ui_width spans the
+	// screen aspect); false = a menu/front-end screen, the UI keeps the classic 640 (4:3) centred view. The
+	// screen manager sets this from the active screen each frame; it is cheap when unchanged.
+	virtual void set_ui_fill(bool fill) = 0;
+
+	// Maps a point in window/output pixels into the UI logical space (mouse hit-testing under scaling).
+	// Clamped to the UI view (ui_width() x 480).
 	virtual void window_to_logical(int window_x, int window_y, int& logical_x, int& logical_y) const = 0;
+
+	// Re-projects a UI-logical point (640x480, as delivered to screens) into the WORLD-logical space,
+	// accounting for the world's own presentation. It is an identity unless the aspect is stretch - then the
+	// world fills the whole output while the UI stays letterboxed, so a world click has to be re-projected
+	// to land on the right tile. The world coordinate system itself is unchanged; only the mouse->world
+	// mapping adapts to the aspect.
+	virtual void map_ui_to_world(int ui_x, int ui_y, int& world_x, int& world_y) const = 0;
 
 	// Fills the ENTIRE output (including any letterbox bars) with a solid color, bypassing the
 	// logical view - for full-window overlays like the teleport fade. Alpha-blended.
 	virtual void fill_output(const color& fill) = 0;
+
+	// Full-window overlay scope: disables the logical presentation so draws between begin/end land in
+	// physical OUTPUT pixels and are never clipped to the 4:3 view. For the mouse cursor, which must
+	// track the mouse across the whole window - including widescreen's world-fill side strips that lie
+	// outside the 4:3 letterbox. Restore with end_overlay before any normal (logical) drawing resumes.
+	virtual void begin_overlay() = 0;
+	virtual void end_overlay() = 0;
+
+	// The output-pixel rect for the mouse cursor: the live mouse position (unclamped, so it reaches the
+	// side strips) with a logical_w x logical_h sprite scaled by user_scale and the UI's logical->output
+	// scale, so it keeps the same on-screen size as it has over the 4:3 view. Draw the cursor into this
+	// rect inside a begin_overlay/end_overlay scope. False if the mouse/output cannot be queried.
+	[[nodiscard]] virtual bool cursor_overlay_rect(int logical_w, int logical_h, float user_scale,
+	                                               rect& out) const = 0;
 
 	// --- world layer (sub-pixel smooth scrolling) ---
 	// Begins an off-screen world layer: subsequent draws are captured to an internal target sized to the
@@ -87,10 +125,12 @@ public:
 	// (each in [0,1), the camera's floored-away remainder); restores drawing to the window.
 	virtual void end_world_layer(float offset_x, float offset_y) = 0;
 
-	// Creates a static texture from tightly-packed RGBA8 pixels (alpha-blended,
-	// nearest-neighbor sampled - this is a pixel-art game).
+	// Creates a static texture from tightly-packed RGBA8 pixels (alpha-blended). Nearest-neighbor sampled
+	// by default - this is a pixel-art game - but smooth=true selects LINEAR, for full-screen UI
+	// backgrounds drawn scale-to-fill so a higher-res source up/downscales smoothly instead of aliasing.
 	[[nodiscard]] virtual std::unique_ptr<texture> create_texture(const std::uint8_t* rgba_pixels,
-	                                                              int width, int height) = 0;
+	                                                              int width, int height,
+	                                                              bool smooth = false) = 0;
 
 	// Blits a source rectangle of the texture 1:1 at the destination.
 	virtual void draw(const texture& source_texture, const rect& source, int dest_x, int dest_y) = 0;
@@ -116,15 +156,18 @@ public:
 	// Blits a source rectangle into a float destination rectangle (its own size), tinted. The
 	// font uses this to draw a native-resolution glyph atlas into a logical-sized rect so text
 	// stays 1:1 crisp under the logical-presentation magnify instead of being bitmap-upscaled.
+	// snap=true edge-snaps the destination to whole WINDOW pixels (the same seam-free rounding the 1:1
+	// blitters use) - for HD-baked sliced chrome whose dense atlas pieces sample into design-sized dests;
+	// default false keeps the smooth sub-pixel placement that text and stretched fills want.
 	virtual void draw_tinted_scaled(const texture& source_texture, const rect& source, float dest_x,
 	                                float dest_y, float dest_width, float dest_height,
-	                                const color& tint) = 0;
+	                                const color& tint, bool snap = false) = 0;
 
 	// Same as draw_tinted_scaled but ADDITIVELY blended - for glowing scaled text (e.g. the vital-bar
 	// numbers drawn over the coloured bar). tint.a scales intensity.
 	virtual void draw_tinted_scaled_additive(const texture& source_texture, const rect& source, float dest_x,
 	                                         float dest_y, float dest_width, float dest_height,
-	                                         const color& tint) = 0;
+	                                         const color& tint, bool snap = false) = 0;
 
 	// Alpha-blended filled rectangle - screen fades, dialog shading.
 	virtual void fill_rect(const rect& area, const color& fill) = 0;

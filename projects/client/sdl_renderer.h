@@ -28,16 +28,24 @@ public:
 	void present() override;
 
 	void apply_settings(const graphics_settings& settings) override;
+	void set_ui_fill(bool fill) override;
 	void get_output_size(int& width, int& height) const override;
+	[[nodiscard]] std::vector<std::pair<int, int>> supported_resolutions() const override;
 	[[nodiscard]] float logical_scale() const override;
+	[[nodiscard]] int ui_width() const override { return m_ui_width; }
 	void window_to_logical(int window_x, int window_y, int& logical_x, int& logical_y) const override;
+	void map_ui_to_world(int ui_x, int ui_y, int& world_x, int& world_y) const override;
 	void fill_output(const color& fill) override;
+	void begin_overlay() override;
+	void end_overlay() override;
+	[[nodiscard]] bool cursor_overlay_rect(int logical_w, int logical_h, float user_scale,
+	                                       rect& out) const override;
 
 	void begin_world_layer(int view_width, int view_height) override;
 	void end_world_layer(float offset_x, float offset_y) override;
 
 	[[nodiscard]] std::unique_ptr<texture> create_texture(const std::uint8_t* rgba_pixels,
-	                                                      int width, int height) override;
+	                                                      int width, int height, bool smooth = false) override;
 	void draw(const texture& source_texture, const rect& source, int dest_x, int dest_y) override;
 	void draw_scaled(const texture& source_texture, const rect& source, const rect& dest) override;
 	void draw_rotated(const texture& source_texture, const rect& source, const rect& dest,
@@ -48,10 +56,10 @@ public:
 	                          const color& tint) override;
 	void draw_tinted_scaled(const texture& source_texture, const rect& source, float dest_x,
 	                        float dest_y, float dest_width, float dest_height,
-	                        const color& tint) override;
+	                        const color& tint, bool snap = false) override;
 	void draw_tinted_scaled_additive(const texture& source_texture, const rect& source, float dest_x,
 	                                 float dest_y, float dest_width, float dest_height,
-	                                 const color& tint) override;
+	                                 const color& tint, bool snap = false) override;
 	void fill_rect(const rect& area, const color& fill) override;
 	void push_clip(const rect& area) override;
 	void pop_clip() override;
@@ -77,6 +85,9 @@ private:
 	// and advances). Applied by every draw primitive and the clip rect so a whole dialog renders scaled.
 	void apply_ui_scale(float& x, float& y, float& w, float& h, bool snap = true) const;
 
+	// (re)computes m_ui_width for the current output, aspect, and fill mode, and applies the UI presentation
+	void apply_ui_present();
+
 	SDL_Renderer* m_renderer = nullptr;
 	std::vector<rect> m_clip_stack;
 	// off-screen world layer for sub-pixel smooth scrolling: lazily created at the view size + margin,
@@ -94,11 +105,22 @@ private:
 	// (output pixels per logical pixel, vertical) - the value fonts bake at.
 	int m_logical_width = 0;
 	int m_logical_height = 0;
+	// the UI logical width for the current window: m_logical_width (640) when the world is letterboxed, else
+	// the screen-aspect width at m_logical_height tall, so the UI fills the window. Recomputed in apply_settings.
+	int m_ui_width = 640;
+	// per-screen UI fill mode: an in-game screen fills the window (UI anchored to the edges); a menu/front-end
+	// screen keeps the classic 640 (4:3) centred. Set each frame by the screen manager (set_ui_fill).
+	bool m_ui_fill = false;
 	float m_logical_scale = 1.0f;
 	// the world magnify filter chosen for the current scale/filter setting (an SDL_ScaleMode)
 	int m_world_scale_mode = 0;
-	// the active SDL_RendererLogicalPresentation, so fill_output can disable then restore it
+	// the UI/menu SDL_RendererLogicalPresentation (always aspect-correct: letterbox or integer), so
+	// fill_output can disable then restore it and end_world_layer can restore it after the world blit
 	int m_presentation_mode = 0;
+	// the world-layer presentation: STRETCH ("widescreen", fills the output) when the aspect setting is
+	// stretch, else the same aspect-correct mode as the UI. This is how the aspect setting reaches ONLY the
+	// in-game world while the UI and menus stay undistorted.
+	int m_world_presentation_mode = 0;
 	// active UI-scale scope (push_scale_about/pop_scale): scales draws + clips about the pivot while a
 	// dialog window renders. Inactive = identity, so normal drawing is untouched. Not nestable.
 	bool m_ui_scale_active = false;

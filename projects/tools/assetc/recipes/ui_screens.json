@@ -3,10 +3,10 @@
     "sprites":  [
                     {
                         "name":  "menu_backdrop",
-                        "notes":  "the gate-menu backdrop shared by BOTH the main menu and the loading screen (they were identical, so one sprite serves both): frame 0 = the gate-menu background (640x480), frame 1 = the bottom darkening (640x104, drawn flush to the screen bottom). The menu buttons, torch glows, loading bar and text are drawn by the game, not baked into the page.",
+                        "notes":  "the gate-menu backdrop shared by BOTH the main menu and the loading screen (they were identical, so one sprite serves both): frame 0 = the gate-menu background (16:9, baked at the source's full resolution - HD - and drawn as a center-cropped cover fit that fills the whole window: the full 16:9 image on a 16:9 display, the central 4:3 region on a 4:3 display; backgrounds sample LINEAR), frame 1 = the bottom darkening (640x104, drawn flush to the screen bottom in the 4:3 view). The menu buttons, torch glows, loading bar and text are drawn by the game, not baked into the page.",
                         "frames":  [
                                        {
-                                           "source_image":  "reference/loading_background.png"
+                                           "source_image":  "working/screens/wide/gate_menu_wide.png"
                                        },
                                        {
                                            "source_image":  "reference/loading_bottom_darkening.png"
@@ -15,10 +15,10 @@
                     },
                     {
                         "name":  "login",
-                        "notes":  "the login backdrop: a closeup of the gate door with two wall lanterns - the game lights them with a flicker glow and draws the panel + buttons over it.",
+                        "notes":  "the login backdrop (16:9, center-cropped cover fit): a closeup of the gate door with two wall lanterns - the game lights them with a flicker glow and draws the panel + buttons over it in the 4:3 view.",
                         "frames":  [
                                        {
-                                           "source_image":  "reference/login_background.png"
+                                           "source_image":  "working/screens/wide/login_wide.png"
                                        }
                                    ]
                     },
@@ -39,37 +39,46 @@
                     },
                     {
                         "name":  "account",
-                        "notes":  "user-supplied 640x480 background for the redesigned account creation screen (panel and fields are drawn by the game, not baked)",
+                        "notes":  "the account-creation backdrop (16:9, center-cropped cover fit); the panel and fields are drawn over it by the game in the 4:3 view.",
                         "frames":  [
                                        {
-                                           "source_image":  "reference/account_creation.png"
+                                           "source_image":  "working/screens/wide/account_creation_wide.png"
                                        }
                                    ]
                     },
                     {
                         "name":  "character_select",
-                        "notes":  "the redesigned character-selection backdrop (reference/charselect_background.png, 640x480): an ornate emblem on a dark textured field. The grid panel, status panel and buttons are drawn over it by the game.",
+                        "notes":  "the redesigned character-selection backdrop (16:9, center-cropped cover fit): an ornate emblem on a dark textured field. The grid panel, status panel and buttons are drawn over it by the game in the 4:3 view.",
                         "frames":  [
                                        {
-                                           "source_image":  "reference/charselect_background.png"
+                                           "source_image":  "working/screens/wide/background_wide.png"
                                        }
                                    ]
                     },
                     {
                         "name":  "quit",
-                        "notes":  "the redesigned exit/farewell backdrop (reference/exit_background.png, 640x480): a remastered warrior + rune-stone scene. The farewell panel and its centered text are drawn over it by the game.",
+                        "notes":  "the redesigned exit/farewell backdrop (16:9, center-cropped cover fit): a remastered warrior + rune-stone scene. The farewell panel and its centered text are drawn over it by the game in the 4:3 view.",
                         "frames":  [
                                        {
-                                           "source_image":  "reference/exit_background.png"
+                                           "source_image":  "working/screens/wide/exit_screen_4x3_remaster_wide.png"
                                        }
                                    ]
                     },
                     {
                         "name":  "character_create",
-                        "notes":  "the redesigned create-new-character backdrop (reference/charcreate_background.png, 640x480): an ornate emblem on a dark textured field (matches the character-select backdrop). The form, preview and hint panels, the steppers and the buttons are drawn over it by the game.",
+                        "notes":  "the redesigned create-new-character backdrop (16:9, center-cropped cover fit; matches the character-select backdrop). The form, preview and hint panels, the steppers and the buttons are drawn over it by the game in the 4:3 view.",
                         "frames":  [
                                        {
-                                           "source_image":  "reference/charcreate_background.png"
+                                           "source_image":  "working/screens/wide/background_zoomed_wide.png"
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "settings",
+                        "notes":  "16:9 settings backdrop (center-cropped cover fit), baked for a future settings screen - not yet wired to any screen.",
+                        "frames":  [
+                                       {
+                                           "source_image":  "working/screens/wide/settings_wide.png"
                                        }
                                    ]
                     }

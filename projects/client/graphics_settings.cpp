@@ -142,6 +142,7 @@ graphics_settings load_graphics_settings(const std::filesystem::path& config_pat
 		settings.antialiasing = graphics.value("antialiasing", settings.antialiasing);
 		settings.action_bar_scale = graphics.value("action_bar_scale", settings.action_bar_scale);
 		settings.ui_scale = graphics.value("ui_scale", settings.ui_scale);
+		settings.cursor_scale = graphics.value("cursor_scale", settings.cursor_scale);
 	}
 	catch (const std::exception& error)
 	{
@@ -157,6 +158,7 @@ graphics_settings load_graphics_settings(const std::filesystem::path& config_pat
 	settings.action_bar_scale =
 		std::clamp(settings.action_bar_scale, min_action_bar_scale, max_action_bar_scale);
 	settings.ui_scale = std::clamp(settings.ui_scale, min_ui_scale, max_ui_scale);
+	settings.cursor_scale = std::clamp(settings.cursor_scale, min_cursor_scale, max_cursor_scale);
 	return settings;
 }
 
@@ -175,6 +177,7 @@ bool save_graphics_settings(const graphics_settings& settings, const std::filesy
 	graphics["antialiasing"] = settings.antialiasing;
 	graphics["action_bar_scale"] = settings.action_bar_scale;
 	graphics["ui_scale"] = settings.ui_scale;
+	graphics["cursor_scale"] = settings.cursor_scale;
 
 	// read-modify-write so the "game" section (and any other) survives a graphics-only save
 	nlohmann::json document = nlohmann::json::object();

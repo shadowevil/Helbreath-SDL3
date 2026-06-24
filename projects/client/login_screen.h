@@ -34,6 +34,9 @@ private:
 	void toggle_remember();
 	[[nodiscard]] rect button_rect(int index); // 0 = Login, 1 = Return
 	[[nodiscard]] rect checkbox_rect();
+	// (re)builds the dust sized to the current output so it fills the whole window at a consistent
+	// density; called on first render and whenever the window size changes
+	void build_effects(int out_w, int out_h);
 
 	text_box m_account;
 	text_box m_password;
@@ -41,6 +44,8 @@ private:
 	std::unique_ptr<texture> m_glow;          // radial lantern-glow sprite
 	int m_glow_size = 0;
 	std::unique_ptr<particle_system> m_dust;  // ambient dust
+	int m_fx_out_w = 0; // the output size m_dust was built for (rebuilt when the window changes)
+	int m_fx_out_h = 0;
 	overlay m_overlay;
 	server_request m_request;
 	bool m_waiting_shown = false; // the overlay advanced from Connecting to Waiting

@@ -7,12 +7,6 @@
 
 namespace hb::client
 {
-namespace
-{
-
-constexpr rect full_screen{0, 0, 640, 480};
-
-} // namespace
 
 bool screen_manager::apply_screen(std::unique_ptr<screen> next, bool force)
 {
@@ -111,6 +105,10 @@ void screen_manager::render(renderer& target)
 		return;
 	}
 
+	// the UI presentation follows the active screen: in-game fills the window (edge-anchored HUD), menus
+	// and the front-end keep the classic 640 (4:3) centred view (cheap when unchanged)
+	target.set_ui_fill(m_current->fills_ui());
+
 	m_current->render(target);
 
 	if (m_phase == fade_phase::none || m_phase_duration <= 0.0)
@@ -122,7 +120,8 @@ void screen_manager::render(renderer& target)
 	const auto overlay = static_cast<std::uint8_t>(darkness * 255.0);
 	if (overlay > 0)
 	{
-		target.fill_rect(full_screen, color{0, 0, 0, overlay});
+		// the whole window (incl. widescreen side strips), not just the 4:3 view, so the fade is total
+		target.fill_output(color{0, 0, 0, overlay});
 	}
 }
 

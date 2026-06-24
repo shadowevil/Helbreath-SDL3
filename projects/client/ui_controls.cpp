@@ -32,8 +32,18 @@ constexpr color field_border{96, 82, 60, 255};
 constexpr color field_border_hot{150, 128, 92, 255};
 constexpr color option_hover_fill{70, 60, 44, 220};
 constexpr color caret_color{182, 160, 120, 255};
+constexpr color field_text_disabled{108, 99, 84, 255}; // muted parchment for a grayed-out (disabled) field
 constexpr int field_text_pad = 7;
 constexpr int option_height = 18;
+constexpr int dropdown_view_h = 480; // the fixed 640x480 logical UI view the popup must fit within
+
+// slider (the scale track): a thin 9-slice rail + a draggable knob, with a percentage readout reserved on
+// the right of the bounds.
+constexpr int slider_value_w = 42;  // right-hand area for the "100%" readout
+constexpr int slider_value_gap = 6; // gap between the track and the readout
+constexpr int slider_rail_h = 8;    // rail thickness (matches the scrollbar rail)
+constexpr int slider_thumb_w = 14;  // knob width
+constexpr int slider_thumb_h = 18;  // knob height
 
 // the baked 9-patch frame sets (tl,t,tr,l,c,r,bl,b,br) for draw_nine_slice
 constexpr std::size_t rail_frames[9] = {
@@ -236,6 +246,134 @@ bool scroll_view::handle_event(const event& incoming)
 	}
 }
 
+// -------------------------------------------------------------------- slider
+
+void slider::set_range(float min_value, float max_value, float step)
+{
+	m_min = min_value;
+	m_max = max_value;
+	m_step = step > 0.0f ? step : 1.0f;
+	set_value(m_value);
+}
+
+int slider::step_count() const
+{
+	if (m_max <= m_min)
+	{
+		return 1;
+	}
+	return static_cast<int>((m_max - m_min) / m_step + 0.5f) + 1;
+}
+
+void slider::set_value(float value)
+{
+	const float clamped = std::clamp(value, m_min, m_max);
+	const int index = static_cast<int>((clamped - m_min) / m_step + 0.5f);
+	m_value = m_min + static_cast<float>(index) * m_step;
+}
+
+rect slider::track_rect() const
+{
+	const int track_w = std::max(slider_thumb_w * 2, m_box.width - slider_value_w - slider_value_gap);
+	return rect{m_box.x, m_box.y, track_w, m_box.height};
+}
+
+rect slider::thumb_rect() const
+{
+	const rect track = track_rect();
+	const float span = m_max - m_min;
+	const float fraction = span > 0.0f ? (m_value - m_min) / span : 0.0f;
+	const int travel = track.width - slider_thumb_w;
+	const int x = track.x + static_cast<int>(fraction * travel + 0.5f);
+	const int y = track.y + (track.height - slider_thumb_h) / 2;
+	return rect{x, y, slider_thumb_w, slider_thumb_h};
+}
+
+void slider::render(renderer& target, sprite& kit, font& label_font) const
+{
+	const rect track = track_rect();
+	// the rail: a thin horizontal 9-slice bar, vertically centred in the track band
+	const rect rail{track.x, track.y + (track.height - slider_rail_h) / 2, track.width, slider_rail_h};
+	draw_nine_slice(target, kit, rail_frames, rail);
+	// the draggable knob (lit while hovered or dragged)
+	draw_nine_slice(target, kit, m_hot ? thumb_active_frames : thumb_normal_frames, thumb_rect());
+	// the value readout (e.g. "75%"), right-aligned in the reserved area
+	const std::string text = std::to_string(static_cast<int>(m_value * 100.0f + 0.5f)) + "%";
+	const int text_x = m_box.x + m_box.width - label_font.measure_text(text);
+	const int text_y = m_box.y + (m_box.height - label_font.get_line_height()) / 2;
+	label_font.draw_text(target, text, text_x, text_y, ui_colors::panel_body);
+}
+
+float slider::value_at(int mouse_x) const
+{
+	const rect track = track_rect();
+	const int travel = track.width - slider_thumb_w;
+	if (travel <= 0)
+	{
+		return m_min;
+	}
+	// map the knob CENTRE under the mouse, then snap to the nearest step
+	const float fraction =
+		std::clamp(static_cast<float>(mouse_x - track.x - slider_thumb_w / 2) / static_cast<float>(travel),
+	               0.0f, 1.0f);
+	const int steps = step_count();
+	const int index = steps > 1 ? static_cast<int>(fraction * static_cast<float>(steps - 1) + 0.5f) : 0;
+	return m_min + static_cast<float>(index) * m_step;
+}
+
+bool slider::apply_from_mouse(int mouse_x, bool& changed)
+{
+	const float previous = m_value;
+	set_value(value_at(mouse_x));
+	if (m_value != previous)
+	{
+		changed = true;
+	}
+	return true;
+}
+
+bool slider::handle_event(const event& incoming, bool& changed)
+{
+	switch (incoming.type)
+	{
+	case event_type::mouse_button_down:
+		if (incoming.button != mouse_button::left)
+		{
+			return false;
+		}
+		// a click on the thumb begins a drag; a click anywhere else on the track jumps to that step
+		if (thumb_rect().contains(incoming.x, incoming.y))
+		{
+			m_dragging = true;
+			m_hot = true;
+			return true;
+		}
+		if (track_rect().contains(incoming.x, incoming.y))
+		{
+			m_dragging = true;
+			m_hot = true;
+			return apply_from_mouse(incoming.x, changed);
+		}
+		return false;
+	case event_type::mouse_move:
+		if (m_dragging)
+		{
+			return apply_from_mouse(incoming.x, changed);
+		}
+		m_hot = thumb_rect().contains(incoming.x, incoming.y);
+		return false;
+	case event_type::mouse_button_up:
+		if (m_dragging)
+		{
+			m_dragging = false;
+			return true;
+		}
+		return false;
+	default:
+		return false;
+	}
+}
+
 // ----------------------------------------------------------------- tab_strip
 
 void tab_strip::set_tabs(std::vector<std::string> labels)
@@ -256,8 +394,9 @@ void tab_strip::set_selected(int index)
 
 void tab_strip::layout(int left, int top, font& label_font, sprite& kit)
 {
-	m_height = kit.get_frame(ui_widgets::tab_n_left).height;
-	const int cap_w = kit.get_frame(ui_widgets::tab_n_left).width + kit.get_frame(ui_widgets::tab_n_right).width;
+	m_height = kit.get_frame(ui_widgets::tab_n_left).logical_height();
+	const int cap_w =
+		kit.get_frame(ui_widgets::tab_n_left).logical_width() + kit.get_frame(ui_widgets::tab_n_right).logical_width();
 	m_rects.assign(m_labels.size(), rect{});
 	int x = left;
 	for (std::size_t i = 0; i < m_labels.size(); ++i)
@@ -336,6 +475,7 @@ void dropdown::set_options(std::vector<std::string> options)
 	{
 		m_selected = 0;
 	}
+	m_scroll = 0;
 }
 
 void dropdown::set_selected(int index)
@@ -355,23 +495,62 @@ std::string_view dropdown::selected_text() const
 	return {};
 }
 
+int dropdown::visible_rows() const
+{
+	const int rows = static_cast<int>(m_options.size());
+	// fit within whichever side of the box has more room (the popup opens up or down to suit), then cap
+	const int space = std::max(dropdown_view_h - (m_box.y + m_box.height), m_box.y);
+	const int by_space = std::max(1, space / option_height);
+	return std::min({rows, by_space, m_max_visible});
+}
+
+int dropdown::max_scroll() const
+{
+	return std::max(0, static_cast<int>(m_options.size()) - visible_rows());
+}
+
 rect dropdown::popup_rect() const
 {
-	return rect{m_box.x, m_box.y + m_box.height, m_box.width,
-	            option_height * static_cast<int>(m_options.size())};
+	const int h = visible_rows() * option_height;
+	const int below = m_box.y + m_box.height;
+	// open below the box when the list fits there, otherwise above it
+	const int y = (dropdown_view_h - below >= h) ? below : std::max(0, m_box.y - h);
+	return rect{m_box.x, y, m_box.width, h};
 }
 
 rect dropdown::option_rect(std::size_t index) const
 {
-	return rect{m_box.x, m_box.y + m_box.height + static_cast<int>(index) * option_height, m_box.width,
-	            option_height};
+	const rect pr = popup_rect();
+	const int row = static_cast<int>(index) - m_scroll; // shifted up by the scroll offset
+	return rect{pr.x, pr.y + row * option_height, pr.width, option_height};
+}
+
+void dropdown::set_enabled(bool on)
+{
+	m_enabled = on;
+	if (!on)
+	{
+		m_open = false; // a disabled field can't stay open
+	}
+}
+
+void dropdown::set_visible_count(int rows)
+{
+	m_max_visible = std::max(1, rows);
 }
 
 void dropdown::render_closed(renderer& target, sprite& kit, font& label_font) const
 {
 	static_cast<void>(kit);
-	draw_field_box(target, m_box, m_open);
 	const int text_y = m_box.y + (m_box.height - label_font.get_line_height()) / 2;
+	if (!m_enabled)
+	{
+		// grayed-out: muted text and no caret, so it reads as "not applicable here"
+		draw_field_box(target, m_box, false);
+		label_font.draw_text(target, selected_text(), m_box.x + field_text_pad, text_y, field_text_disabled);
+		return;
+	}
+	draw_field_box(target, m_box, m_open);
 	label_font.draw_text(target, selected_text(), m_box.x + field_text_pad, text_y, ui_colors::panel_body);
 	draw_caret(target, m_box);
 }
@@ -383,34 +562,59 @@ void dropdown::render_popup(renderer& target, sprite& kit, font& label_font) con
 	{
 		return;
 	}
-	draw_field_box(target, popup_rect(), true);
-	for (std::size_t i = 0; i < m_options.size(); ++i)
+	const rect pr = popup_rect();
+	draw_field_box(target, pr, true);
+	const int rows = static_cast<int>(m_options.size());
+	const int visible = visible_rows();
+	// only the visible window of options - each lands inside pr by construction, so no clip is needed
+	for (int i = m_scroll; i < m_scroll + visible && i < rows; ++i)
 	{
-		const rect row = option_rect(i);
-		if (static_cast<int>(i) == m_hover)
+		const rect row = option_rect(static_cast<std::size_t>(i));
+		if (i == m_hover)
 		{
 			target.fill_rect(rect{row.x + 1, row.y, row.width - 2, row.height}, option_hover_fill);
 		}
 		const int text_y = row.y + (row.height - label_font.get_line_height()) / 2;
-		const color ink =
-			(static_cast<int>(i) == m_selected) ? ui_colors::gold_title : ui_colors::panel_body;
-		label_font.draw_text(target, m_options[i], row.x + field_text_pad, text_y, ink);
+		const color ink = (i == m_selected) ? ui_colors::gold_title : ui_colors::panel_body;
+		label_font.draw_text(target, m_options[static_cast<std::size_t>(i)], row.x + field_text_pad, text_y, ink);
+	}
+	// a thin scroll thumb on the right edge when the list is taller than the visible window
+	if (rows > visible)
+	{
+		constexpr int track_w = 2;
+		const int track_x = pr.x + pr.width - track_w - 1;
+		const int thumb_h = std::max(8, pr.height * visible / rows);
+		const int thumb_y = pr.y + (max_scroll() > 0 ? (pr.height - thumb_h) * m_scroll / max_scroll() : 0);
+		target.fill_rect(rect{track_x, pr.y, track_w, pr.height}, field_border);
+		target.fill_rect(rect{track_x, thumb_y, track_w, thumb_h}, caret_color);
 	}
 }
 
 bool dropdown::handle_event(const event& incoming, bool& changed)
 {
 	changed = false;
+	if (!m_enabled)
+	{
+		m_open = false;
+		return false; // disabled: ignore all input
+	}
 	if (m_open)
 	{
+		const int rows = static_cast<int>(m_options.size());
+		const int visible = visible_rows();
+		if (incoming.type == event_type::mouse_wheel)
+		{
+			m_scroll = std::clamp(m_scroll - incoming.wheel, 0, max_scroll());
+			return true;
+		}
 		if (incoming.type == event_type::mouse_move)
 		{
 			m_hover = -1;
-			for (std::size_t i = 0; i < m_options.size(); ++i)
+			for (int i = m_scroll; i < m_scroll + visible && i < rows; ++i)
 			{
-				if (option_rect(i).contains(incoming.x, incoming.y))
+				if (option_rect(static_cast<std::size_t>(i)).contains(incoming.x, incoming.y))
 				{
-					m_hover = static_cast<int>(i);
+					m_hover = i;
 					break;
 				}
 			}
@@ -418,13 +622,13 @@ bool dropdown::handle_event(const event& incoming, bool& changed)
 		}
 		if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left)
 		{
-			for (std::size_t i = 0; i < m_options.size(); ++i)
+			for (int i = m_scroll; i < m_scroll + visible && i < rows; ++i)
 			{
-				if (option_rect(i).contains(incoming.x, incoming.y))
+				if (option_rect(static_cast<std::size_t>(i)).contains(incoming.x, incoming.y))
 				{
-					if (static_cast<int>(i) != m_selected)
+					if (i != m_selected)
 					{
-						m_selected = static_cast<int>(i);
+						m_selected = i;
 						changed = true;
 					}
 					m_open = false;
@@ -441,6 +645,7 @@ bool dropdown::handle_event(const event& incoming, bool& changed)
 	{
 		m_open = true;
 		m_hover = m_selected;
+		m_scroll = std::clamp(m_selected - visible_rows() / 2, 0, max_scroll()); // open near the selection
 		return true;
 	}
 	return false;
@@ -451,13 +656,13 @@ bool dropdown::handle_event(const event& incoming, bool& changed)
 void toggle::render(renderer& target, sprite& kit, font& label_font, std::string_view label) const
 {
 	const auto box_frame = kit.get_frame(ui_widgets::checkbox_box);
-	const int box_y = m_row.y + (m_row.height - box_frame.height) / 2;
+	const int box_y = m_row.y + (m_row.height - box_frame.logical_height()) / 2;
 	kit.draw(target, ui_widgets::checkbox_box, m_row.x, box_y);
 	if (m_value)
 	{
 		kit.draw(target, ui_widgets::checkbox_check, m_row.x, box_y);
 	}
-	const int text_x = m_row.x + box_frame.width + 8;
+	const int text_x = m_row.x + box_frame.logical_width() + 8;
 	const int text_y = m_row.y + (m_row.height - label_font.get_line_height()) / 2;
 	label_font.draw_text_shadowed(target, label, text_x, text_y, ui_colors::panel_body, ui_colors::text_shadow);
 }

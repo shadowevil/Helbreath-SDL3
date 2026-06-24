@@ -17,6 +17,7 @@ enum index : std::size_t
 	character_select = 4,
 	quit = 5,
 	character_create = 6,
+	settings = 7, // 16:9 backdrop baked for a future settings screen; not yet wired to any screen
 };
 
 // frames within ui_screens::quit (a single full-screen backdrop; the farewell panel is drawn over it)
@@ -54,6 +55,13 @@ enum index : std::size_t
 	minimap_frame = hud_set,
 	player_marker = hud_set,
 };
+
+// The HD bake density for ui_widgets: every UI sprite is baked this many times denser than its on-screen
+// (logical) footprint, and the client draws each frame at atlas / bake_density. The pak stays
+// resolution-agnostic (original byte layout) - this constant, matching the recipe's top-level
+// "bake_density", is the client's half of that contract and the one place the 640x480 mapping lives. Art
+// whose source isn't this dense bakes upscaled (soft) - a deliberate flag for what to redraw at higher res.
+inline constexpr float bake_density = 2.0f;
 
 // frames within ui_kit for the character-creation steppers (arrow + plus/minus buttons), at ui_kit indices
 // 56-67; see character_create_screen
@@ -151,6 +159,17 @@ enum scrollbar_frame : std::size_t
 	rail_tl = 105, rail_t = 106, rail_tr = 107,
 	rail_l = 108, rail_c = 109, rail_r = 110,
 	rail_bl = 111, rail_b = 112, rail_br = 113,
+};
+
+// frames within ui_kit for the HD 9-slice title-label plate (working/HD Assets/label.png "slice":"grid"),
+// at ui_kit indices 114-122 in tl,t,tr,l,c,r,bl,b,br order. The 1px centre (lbl_c) is stretched to fill the
+// whole plate, then the decorative corners/edges overlay on top so no gap shows. Supersedes the legacy
+// 3-slice cb_label_left/mid/right (28-30), which are now unused.
+enum label_frame : std::size_t
+{
+	lbl_tl = 114, lbl_t = 115, lbl_tr = 116,
+	lbl_l = 117, lbl_c = 118, lbl_r = 119,
+	lbl_bl = 120, lbl_b = 121, lbl_br = 122,
 };
 
 // frames within content_box (Citadel panel slices; see content_box.h / draw_content_box). The pak

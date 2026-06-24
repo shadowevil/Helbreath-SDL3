@@ -40,8 +40,14 @@ public:
 
 	// Loads every sprite of the pak into consecutive slots starting at first_slot.
 	// Returns false (after logging) when the pak cannot be loaded - recoverable.
+	// smooth=true makes the loaded sheets sample LINEAR (for full-screen backgrounds scaled to fill);
+	// the default NEAREST keeps pixel-art chrome crisp.
+	// render_density > 1 means the sheet was baked that many times denser than its on-screen (logical)
+	// footprint: the client fills each frame's design size as atlas / render_density and samples LINEAR.
+	// The pak stays resolution-agnostic (original byte layout) - this is the ONLY place the HD->logical
+	// mapping lives. 1.0 = the art IS its on-screen size (world paks, scale-to-fill backgrounds).
 	[[nodiscard]] bool load_pak(renderer& target, const std::filesystem::path& pak_path,
-	                            std::size_t first_slot = 0);
+	                            std::size_t first_slot = 0, bool smooth = false, float render_density = 1.0f);
 
 	void set(std::size_t index, std::unique_ptr<sprite> loaded);
 	void clear();

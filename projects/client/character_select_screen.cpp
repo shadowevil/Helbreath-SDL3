@@ -33,6 +33,8 @@ namespace
 {
 
 constexpr color background_color{0, 0, 0, 255};
+constexpr int view_width = 640;  // the 640x480 logical view (the HD backdrop scales to fill it)
+constexpr int view_height = 480;
 
 // Diablo-2-LoD-style character grid: 3 columns x 2 rows (max 6) in a plain, semi-transparent content-box
 // panel with a standalone title label plate above it. Each entry shows a standing paper doll facing south, a
@@ -136,8 +138,8 @@ constexpr int title_gap = 2; // px the title plate sits above the grid panel's t
 void draw_select_glow(renderer& target, sprite& glow, const rect& area, std::uint8_t alpha)
 {
 	const color tint{255, 255, 255, alpha};
-	const int cw = glow.get_frame(ui_widgets::glow_tl).width;
-	const int ch = glow.get_frame(ui_widgets::glow_tl).height;
+	const int cw = glow.get_frame(ui_widgets::glow_tl).logical_width();
+	const int ch = glow.get_frame(ui_widgets::glow_tl).logical_height();
 	const int rx = area.x + area.width - cw;
 	const int by = area.y + area.height - ch;
 	glow.draw_tinted(target, ui_widgets::glow_tl, area.x, area.y, tint);
@@ -857,7 +859,8 @@ void character_select_screen::render_password_change(renderer& target)
 void character_select_screen::render(renderer& target)
 {
 	target.clear(background_color);
-	m_context.ui_screens[ui_screens::character_select].draw(target, 0, 0, 0);
+	// 16:9 backdrop, cover-fit to fill the whole window (full image at 16:9, central 4:3 region at 4:3)
+	m_context.ui_screens[ui_screens::character_select].draw_screen_cover(target, 0);
 
 	sprite& box = m_context.ui_widgets[ui_widgets::content_box];
 
@@ -925,8 +928,8 @@ void character_select_screen::render(renderer& target)
 
 	if (m_mode != panel_mode::none)
 	{
-		// dim the page to give focus to the modal dialog
-		target.fill_rect(rect{0, 0, 640, 480}, dialog_veil);
+		// dim the page (the WHOLE window, not just the 4:3 view) to give focus to the modal dialog
+		target.fill_output(dialog_veil);
 	}
 	if (m_mode == panel_mode::confirm_delete)
 	{

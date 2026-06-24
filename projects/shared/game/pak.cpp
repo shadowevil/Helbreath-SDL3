@@ -237,6 +237,8 @@ pak_file load(const std::filesystem::path& path, std::string_view decryption_key
 			frame.height = reader.read<std::uint16_t>();
 			frame.pivot_x = reader.read<std::int16_t>();
 			frame.pivot_y = reader.read<std::int16_t>();
+			// design_width/height are NOT stored in the pak (it is resolution-agnostic, original byte
+			// layout); the client fills them in at load from its own atlas->logical density (see sprite_collection)
 			current_sprite.frames.push_back(frame);
 		}
 
@@ -322,6 +324,8 @@ void save(const pak_file& pak, const std::filesystem::path& path)
 		append_u32(buffer, static_cast<std::uint32_t>(current.frames.size()));
 		for (const sprite_frame& frame : current.frames)
 		{
+			// only the original 12-byte record is written (x,y,w,h + pivots); design size is a client
+			// concept derived from its atlas->logical density, never stored - the pak stays resolution-agnostic
 			append_u16(buffer, frame.x);
 			append_u16(buffer, frame.y);
 			append_u16(buffer, frame.width);

@@ -105,7 +105,9 @@ void overlay::render(renderer& target)
 		return;
 	}
 
-	target.fill_rect(rect{0, 0, 640, 480}, veil_color);
+	// dim the WHOLE window (incl. widescreen side strips), not just the 4:3 view, so the cover-fit
+	// backdrop behind is fully veiled
+	target.fill_output(veil_color);
 
 	// the content-box panel (thick frame + header 2 label, no bottom ornament), centered
 	const rect area{(640 - panel_width) / 2, (480 - panel_height) / 2, panel_width, panel_height};

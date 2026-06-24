@@ -150,6 +150,14 @@ public:
 		return true;
 	}
 
+	// Whether this screen's UI fills the window (true) or keeps the classic 640x480 (4:3) centred view
+	// (false). The in-game screen fills it (HUD/minimap anchored to the window edges); menus and the
+	// front-end keep the centred view. Drives the renderer's UI presentation (see set_ui_fill).
+	[[nodiscard]] virtual bool fills_ui() const
+	{
+		return false;
+	}
+
 	// Which cursor sprite frame to draw (ui_widgets::cursor). The default pointer is frame 0; the in-world
 	// screen overrides this to switch to the sword/friendly/actionable/hourglass frames per the hovered
 	// target's relationship and the input-lock state (see docs/combat_design.md section 7).

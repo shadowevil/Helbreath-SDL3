@@ -220,6 +220,11 @@ int application::run()
 	int last_output_w = 0, last_output_h = 0;
 	m_renderer.get_output_size(last_output_w, last_output_h);
 
+	// absolute pacing grid for the FPS cap: advancing a fixed deadline (instead of sleeping a relative
+	// remainder each frame) keeps the average frame interval exactly 1/cap. A relative sleep re-adds the OS
+	// timer's oversleep every frame, which dragged the real rate a few FPS under the requested cap.
+	auto next_frame_deadline = std::chrono::steady_clock::now();
+
 	bool running = true;
 	while (running)
 	{
@@ -325,11 +330,19 @@ int application::run()
 #endif
 			if (!capturing)
 			{
-				const std::chrono::duration<double> target(1.0 / m_config.graphics.fps_cap);
-				const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - frame_start;
-				if (elapsed < target)
+				// advance the absolute grid by one frame and sleep to it; if we fell behind (a slow frame
+				// or a just-changed cap) resync to now so we never burst to catch up.
+				const auto target = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+					std::chrono::duration<double>(1.0 / m_config.graphics.fps_cap));
+				next_frame_deadline += target;
+				const auto now = std::chrono::steady_clock::now();
+				if (next_frame_deadline < now)
 				{
-					std::this_thread::sleep_for(target - elapsed);
+					next_frame_deadline = now;
+				}
+				else
+				{
+					std::this_thread::sleep_until(next_frame_deadline);
 				}
 			}
 		}

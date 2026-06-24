@@ -22,6 +22,8 @@ struct content_box_style
 	bool close_button = false;   // replace the top-right corner ornament with an actionable close button
 	bool close_disabled = false; // draw the close button greyed out and treat it as non-actionable
 	int close_state = 0;         // 0 = normal, 1 = hover, 2 = pressed (ignored when close_disabled)
+	bool defer_close_draw = false; // skip drawing the close button in draw_content_box; the caller draws it
+	                               // later via draw_content_box_close_button (so a scrollbar passes behind it)
 	float fill_opacity = 1.0f;   // interior fill opacity (1 = opaque; < 1 lets the background show through)
 	float fill_darken = 0.0f;    // darken the interior fill by this fraction (0 = unchanged, 0.25 = 25% darker)
 };
@@ -35,6 +37,12 @@ void draw_content_box(renderer& target, sprite& box, const rect& area, const con
 // The actionable rect of the close button (the round X) for a box drawn at `area` - used to hit-test
 // the mouse. Only meaningful when the box is drawn with close_button = true.
 [[nodiscard]] rect content_box_close_rect(sprite& box, const rect& area);
+
+// Draws just the close ornament + X (the block draw_content_box would draw when close_button is set). A
+// dialog uses this with defer_close_draw to draw the close button AFTER its scroll view, so the scrollbar
+// renders behind it. Pass the same style used for the box.
+void draw_content_box_close_button(renderer& target, sprite& box, const rect& area,
+                                   const content_box_style& style);
 
 // The rect of the header's label plate for a box drawn at `area` - so a caller can center a title on
 // it. Only meaningful when the box is drawn with header = 2 and show_label = true.

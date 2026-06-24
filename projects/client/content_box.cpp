@@ -27,9 +27,11 @@ constexpr int bottom_ornament_lift = 3;          // px the bottom ornament rises
 constexpr float label_width_fraction = 0.465f;   // label width as a fraction of the panel width (header 2; -25%)
 constexpr int label_lift = 11;                   // px the label plate sits above the header's vertical centre
 constexpr float label_drop_fraction = 0.25f;     // then drop it back down this fraction of its own height
+constexpr int label_plate_height = 32;           // on-screen height of the 9-slice title plate (the 1px centre
+                                                 // stretches to fill it; the decorative border rides the edges)
 constexpr float close_recess_x_fraction = 24.0f / 45.0f; // recess centre as a fraction of the ornament
 constexpr float close_recess_y_fraction = 22.0f / 55.0f; // size, so it tracks any rescaling of the art
-constexpr int close_offset_x = 2;                // nudge the close button right
+constexpr int close_offset_x = 7;                // nudge the close button right
 constexpr int close_offset_y = -2;               // and up
 
 // draws a sliced strip stretched into `dest` (edges, label middle, base fill)
@@ -54,11 +56,11 @@ void tile(renderer& target, sprite& box, std::size_t frame, const rect& dest)
 // the rect of the 3-slice label plate that rides header type 2's centre (assumes header type 2)
 void label_geometry(sprite& box, const rect& area, rect& label)
 {
-	const int header_h = box.get_frame(ui_widgets::cb_header2_left).height;
+	const int header_h = box.get_frame(ui_widgets::cb_header2_left).logical_height();
 	const int header_y = area.y - header_h + header2_drop;
-	const int left_w = box.get_frame(ui_widgets::cb_label_left).width;
-	const int right_w = box.get_frame(ui_widgets::cb_label_right).width;
-	const int label_h = box.get_frame(ui_widgets::cb_label_left).height;
+	const int left_w = box.get_frame(ui_widgets::lbl_tl).logical_width();
+	const int right_w = box.get_frame(ui_widgets::lbl_tr).logical_width();
+	const int label_h = label_plate_height;
 	int label_w = static_cast<int>(static_cast<float>(area.width) * label_width_fraction);
 	label_w = std::max(label_w, left_w + right_w);
 	const int label_x = area.x + (area.width - label_w) / 2;
@@ -71,10 +73,10 @@ void label_geometry(sprite& box, const rect& area, rect& label)
 // the ornament's recess. Both rects are filled in.
 void close_geometry(sprite& box, const rect& area, rect& ornament, rect& button)
 {
-	const int ornament_w = box.get_frame(ui_widgets::cb_close_ornament).width;
-	const int ornament_h = box.get_frame(ui_widgets::cb_close_ornament).height;
-	const int button_w = box.get_frame(ui_widgets::cb_close_normal).width;
-	const int button_h = box.get_frame(ui_widgets::cb_close_normal).height;
+	const int ornament_w = box.get_frame(ui_widgets::cb_close_ornament).logical_width();
+	const int ornament_h = box.get_frame(ui_widgets::cb_close_ornament).logical_height();
+	const int button_w = box.get_frame(ui_widgets::cb_close_normal).logical_width();
+	const int button_h = box.get_frame(ui_widgets::cb_close_normal).logical_height();
 	ornament = rect{area.x + area.width - ornament_w + close_offset_x, area.y + close_offset_y, ornament_w,
 	                ornament_h};
 	const int recess_x = static_cast<int>(static_cast<float>(ornament_w) * close_recess_x_fraction);
@@ -103,10 +105,10 @@ void draw_content_box(renderer& target, sprite& box, const rect& area, const con
 	const std::size_t f_br = style.thick_frame ? ui_widgets::cb_thick_br : ui_widgets::cb_thin_br;
 
 	// border thicknesses are simply the corner slice sizes
-	const int left_w = box.get_frame(f_tl).width;
-	const int right_w = box.get_frame(f_tr).width;
-	const int top_h = box.get_frame(f_tl).height;
-	const int bottom_h = box.get_frame(f_bl).height;
+	const int left_w = box.get_frame(f_tl).logical_width();
+	const int right_w = box.get_frame(f_tr).logical_width();
+	const int top_h = box.get_frame(f_tl).logical_height();
+	const int bottom_h = box.get_frame(f_bl).logical_height();
 
 	const int ax = area.x;
 	const int ay = area.y;
@@ -140,10 +142,10 @@ void draw_content_box(renderer& target, sprite& box, const rect& area, const con
 	stretch(target, box, f_r, rect{axr - right_w, ay + top_h, right_w, mid_h});
 
 	// corner ornaments, flush in each corner
-	const int orn_tr_w = box.get_frame(ui_widgets::cb_corner_tr).width;
-	const int orn_bl_h = box.get_frame(ui_widgets::cb_corner_bl).height;
-	const int orn_br_w = box.get_frame(ui_widgets::cb_corner_br).width;
-	const int orn_br_h = box.get_frame(ui_widgets::cb_corner_br).height;
+	const int orn_tr_w = box.get_frame(ui_widgets::cb_corner_tr).logical_width();
+	const int orn_bl_h = box.get_frame(ui_widgets::cb_corner_bl).logical_height();
+	const int orn_br_w = box.get_frame(ui_widgets::cb_corner_br).logical_width();
+	const int orn_br_h = box.get_frame(ui_widgets::cb_corner_br).logical_height();
 	box.draw(target, ui_widgets::cb_corner_tl, ax, ay);
 	if (!style.close_button) // the close button replaces the top-right corner ornament
 	{
@@ -156,7 +158,7 @@ void draw_content_box(renderer& target, sprite& box, const rect& area, const con
 	if (style.bottom_ornament)
 	{
 		const hb::shared::pak::sprite_frame orn = box.get_frame(ui_widgets::cb_bottom);
-		const int ox = ax + (area.width - orn.width) / 2;
+		const int ox = ax + (area.width - orn.logical_width()) / 2;
 		const int oy = ayb - bottom_ornament_lift;
 		box.draw(target, ui_widgets::cb_bottom, ox, oy);
 	}
@@ -167,9 +169,9 @@ void draw_content_box(renderer& target, sprite& box, const rect& area, const con
 		const std::size_t h_l = style.header == 2 ? ui_widgets::cb_header2_left : ui_widgets::cb_header1_left;
 		const std::size_t h_m = style.header == 2 ? ui_widgets::cb_header2_mid : ui_widgets::cb_header1_mid;
 		const std::size_t h_r = style.header == 2 ? ui_widgets::cb_header2_right : ui_widgets::cb_header1_right;
-		const int hl_w = box.get_frame(h_l).width;
-		const int hr_w = box.get_frame(h_r).width;
-		const int hh = box.get_frame(h_l).height;
+		const int hl_w = box.get_frame(h_l).logical_width();
+		const int hr_w = box.get_frame(h_r).logical_width();
+		const int hh = box.get_frame(h_l).logical_height();
 		const int hmid_w = area.width - hl_w - hr_w;
 		if (hmid_w >= 0) // panel wide enough for this header's fixed ends
 		{
@@ -183,8 +185,8 @@ void draw_content_box(renderer& target, sprite& box, const rect& area, const con
 			{
 				rect label;
 				label_geometry(box, area, label);
-				const int ll_w = box.get_frame(ui_widgets::cb_label_left).width;
-				const int lr_w = box.get_frame(ui_widgets::cb_label_right).width;
+				const int ll_w = box.get_frame(ui_widgets::cb_label_left).logical_width();
+				const int lr_w = box.get_frame(ui_widgets::cb_label_right).logical_width();
 				box.draw(target, ui_widgets::cb_label_left, label.x, label.y);
 				box.draw(target, ui_widgets::cb_label_right, label.x + label.width - lr_w, label.y);
 				stretch(target, box, ui_widgets::cb_label_mid,
@@ -193,28 +195,35 @@ void draw_content_box(renderer& target, sprite& box, const rect& area, const con
 		}
 	}
 
-	// the close button sits ABOVE everything (drawn last), replacing the top-right corner ornament
-	if (style.close_button)
+	// the close button sits ABOVE everything (drawn last), replacing the top-right corner ornament - unless
+	// the caller defers it (a dialog draws it after its scroll view so the scrollbar passes BEHIND it)
+	if (style.close_button && !style.defer_close_draw)
 	{
-		rect ornament;
-		rect button;
-		close_geometry(box, area, ornament, button);
-		box.draw(target, ui_widgets::cb_close_ornament, ornament.x, ornament.y);
-		std::size_t x_frame = ui_widgets::cb_close_normal;
-		if (style.close_disabled)
-		{
-			x_frame = ui_widgets::cb_close_disabled;
-		}
-		else if (style.close_state == 2)
-		{
-			x_frame = ui_widgets::cb_close_pressed;
-		}
-		else if (style.close_state == 1)
-		{
-			x_frame = ui_widgets::cb_close_hover;
-		}
-		box.draw(target, x_frame, button.x, button.y);
+		draw_content_box_close_button(target, box, area, style);
 	}
+}
+
+void draw_content_box_close_button(renderer& target, sprite& box, const rect& area,
+                                   const content_box_style& style)
+{
+	rect ornament;
+	rect button;
+	close_geometry(box, area, ornament, button);
+	box.draw(target, ui_widgets::cb_close_ornament, ornament.x, ornament.y);
+	std::size_t x_frame = ui_widgets::cb_close_normal;
+	if (style.close_disabled)
+	{
+		x_frame = ui_widgets::cb_close_disabled;
+	}
+	else if (style.close_state == 2)
+	{
+		x_frame = ui_widgets::cb_close_pressed;
+	}
+	else if (style.close_state == 1)
+	{
+		x_frame = ui_widgets::cb_close_hover;
+	}
+	box.draw(target, x_frame, button.x, button.y);
 }
 
 rect content_box_close_rect(sprite& box, const rect& area)
@@ -234,17 +243,22 @@ rect content_box_label_rect(sprite& box, const rect& area)
 
 void draw_content_box_label(renderer& target, sprite& box, const rect& plate)
 {
-	const int ll_w = box.get_frame(ui_widgets::cb_label_left).width;
-	const int lr_w = box.get_frame(ui_widgets::cb_label_right).width;
-	box.draw(target, ui_widgets::cb_label_left, plate.x, plate.y);
-	box.draw(target, ui_widgets::cb_label_right, plate.x + plate.width - lr_w, plate.y);
-	stretch(target, box, ui_widgets::cb_label_mid,
-	        rect{plate.x + ll_w, plate.y, plate.width - ll_w - lr_w, plate.height});
+	if (plate.width <= 0 || plate.height <= 0)
+	{
+		return;
+	}
+	// stretch the 1px centre across the WHOLE plate (the parchment fill), then overlay the decorative
+	// 9-slice border on top - so the corners/edges ride the plate edges with no gap showing through
+	box.draw_scaled(target, ui_widgets::lbl_c, plate);
+	const std::size_t frames[9] = {ui_widgets::lbl_tl, ui_widgets::lbl_t,  ui_widgets::lbl_tr,
+	                               ui_widgets::lbl_l,  ui_widgets::lbl_c,  ui_widgets::lbl_r,
+	                               ui_widgets::lbl_bl, ui_widgets::lbl_b,  ui_widgets::lbl_br};
+	draw_nine_slice(target, box, frames, plate);
 }
 
-int content_box_label_height(sprite& box)
+int content_box_label_height(sprite& /*box*/)
 {
-	return box.get_frame(ui_widgets::cb_label_left).height;
+	return label_plate_height;
 }
 
 void draw_content_box_title(renderer& target, sprite& box, const rect& area, font& title_font,
@@ -295,16 +309,18 @@ void draw_three_slice_h(renderer& target, sprite& kit, std::size_t left, std::si
 	{
 		return;
 	}
-	const int lw = kit.get_frame(left).width;
-	const int rw = kit.get_frame(right).width;
-	kit.draw(target, left, dest.x, dest.y);
-	kit.draw(target, right, dest.x + dest.width - rw, dest.y);
+	const int lw = kit.get_frame(left).logical_width();
+	const int rw = kit.get_frame(right).logical_width();
+	// tile the middle FIRST, extended 1px UNDER each cap's inner edge, then draw the caps on top: a
+	// sub-pixel snap gap at the mid/cap join then can't let the backdrop show through, because the opaque
+	// cap covers the 1px underlap. (Repeat at native scale, never stretch.)
 	const int mid_w = dest.width - lw - rw;
 	if (mid_w > 0)
 	{
-		// tile the middle (repeat the texture at native scale, never stretch)
-		kit.draw_tiled(target, mid, rect{dest.x + lw, dest.y, mid_w, dest.height});
+		kit.draw_tiled(target, mid, rect{dest.x + lw - 1, dest.y, mid_w + 2, dest.height});
 	}
+	kit.draw(target, left, dest.x, dest.y);
+	kit.draw(target, right, dest.x + dest.width - rw, dest.y);
 }
 
 void draw_nine_slice(renderer& target, sprite& kit, const std::size_t (&f)[9], const rect& dest)
@@ -314,10 +330,10 @@ void draw_nine_slice(renderer& target, sprite& kit, const std::size_t (&f)[9], c
 		return;
 	}
 	// corner sizes come from the corner frames; edges/centre tile to fill the gaps
-	const int lw = kit.get_frame(f[0]).width;  // left column (tl/l/bl)
-	const int rw = kit.get_frame(f[2]).width;  // right column (tr/r/br)
-	const int th = kit.get_frame(f[0]).height; // top row (tl/t/tr)
-	const int bh = kit.get_frame(f[6]).height; // bottom row (bl/b/br)
+	const int lw = kit.get_frame(f[0]).logical_width();  // left column (tl/l/bl)
+	const int rw = kit.get_frame(f[2]).logical_width();  // right column (tr/r/br)
+	const int th = kit.get_frame(f[0]).logical_height(); // top row (tl/t/tr)
+	const int bh = kit.get_frame(f[6]).logical_height(); // bottom row (bl/b/br)
 	const int ax = dest.x;
 	const int ay = dest.y;
 	const int axr = dest.x + dest.width;

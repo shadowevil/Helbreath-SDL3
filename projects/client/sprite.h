@@ -34,6 +34,13 @@ public:
 	// is ignored - tiles have none.
 	void draw_scaled(renderer& target, std::size_t frame_index, const rect& dest);
 
+	// Draws the frame as a full-window backdrop with a "cover" fit: scaled to fill the WHOLE output
+	// while preserving the frame's aspect, center-cropped via the SOURCE rect (no off-screen overdraw).
+	// A 16:9 source shows whole on a 16:9 display, its central 4:3 region on a 4:3 display, and a central
+	// horizontal band on an ultrawide display. Bypasses the 4:3 logical view (draws in output space), so
+	// the screen's UI is drawn over it afterward in the 4:3 view. The pivot is ignored.
+	void draw_screen_cover(renderer& target, std::size_t frame_index);
+
 	// Draws the frame REPEATED (tiled) to fill a destination rectangle, clipping any partial tile at
 	// the right/bottom edge to the rect. The pivot is ignored. Use for a stretchable strip whose
 	// texture must keep its native scale (e.g. a panel header's parchment middle) rather than be

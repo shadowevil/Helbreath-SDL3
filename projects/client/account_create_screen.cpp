@@ -245,7 +245,8 @@ void account_create_screen::update(double step_seconds)
 void account_create_screen::render(renderer& target)
 {
 	target.clear(background_color);
-	m_context.ui_screens[ui_screens::account].draw(target, 0, 0, 0);
+	// 16:9 backdrop, cover-fit to fill the whole window (full image at 16:9, central 4:3 region at 4:3)
+	m_context.ui_screens[ui_screens::account].draw_screen_cover(target, 0);
 
 	// the content-box panel (thick frame + header 2 + label) holds the form
 	sprite& box = m_context.ui_widgets[ui_widgets::content_box];

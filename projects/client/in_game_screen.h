@@ -102,6 +102,7 @@ public:
 	void update(double step_seconds) override;
 	void poll_network() override; // per-frame: send the latency probe + pump/dispatch the world socket
 	void render(renderer& target) override;
+	[[nodiscard]] bool fills_ui() const override { return true; } // the in-game UI fills the window (edge-anchored)
 	// Relationship-aware cursor frame: hourglass while warping, sword over an attackable creature, friendly/
 	// actionable over an ally or keeper, else the default pointer (driven from the hovered target's identity).
 	[[nodiscard]] int cursor_frame() const override;

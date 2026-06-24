@@ -216,31 +216,40 @@ constexpr int hud_width = 640;
 constexpr int hud_height = 82;
 constexpr int hud_x = 0;
 constexpr int hud_y = view_height - hud_height + 1; // 399: nudged 1px down from flush (bottom edge clips)
+// HUD element positions, measured from the official composited bar (working/HD_action_bar copy.png, 734px
+// wide) and scaled into the 640px logical HUD by 640/734 = 0.872. The portrait_frame is now the WHOLE left
+// cluster (portrait ring + HP/MP bar grooves), so it seats at the bar's left edge, not the old x=29.
+// portrait_frame is the whole left cluster (portrait ring + the two empty HP/MP grooves). Its disc sits at
+// design-offset x30/y30 inside the frame and its grooves at x64,y10(HP)/y34(MP); it must seat at x29 so the
+// disc clears the fixed left end-cap (which lives in frame 0 at design x2-51) and lands at design center
+// ~x59, and so the grooves register horizontally under the absolute-positioned HP/MP fills at hp_x. The
+// fills are drawn at their own absolute hp_x/mp_y (NOT relative to this frame), so they do NOT move with it.
+// All values measured from the official composite (working/HD_action_bar copy.png, 734px) * 640/734 = 0.872.
 constexpr int hud_portrait_x = 29;
-constexpr int hud_portrait_y = 13;
-constexpr int hud_hp_x = 85;
+constexpr int hud_portrait_y = 12;
+constexpr int hud_hp_x = 94;
 constexpr int hud_hp_y = 24;
 constexpr int hud_mp_y = 47;
-constexpr int hud_bar_h_w = 144; // HP/MP fill width
+constexpr int hud_bar_h_w = 143; // HP/MP fill width
 constexpr int hud_bar_h_h = 15;  // HP/MP fill height
-constexpr int hud_stamina_x = 235;
-constexpr int hud_hunger_x = 244;
-constexpr int hud_bar_v_y = 20;
+constexpr int hud_stamina_x = 242;
+constexpr int hud_hunger_x = 249;
+constexpr int hud_bar_v_y = 21;
 constexpr int hud_bar_v_w = 6;  // stamina/hunger fill width
-constexpr int hud_bar_v_h = 45; // stamina/hunger fill height
-constexpr int hud_stance_x = 469;
-constexpr int hud_stance_y = 24;
-constexpr int hud_stance_size = 41;
-constexpr int hud_grid_x = 511;
-constexpr int hud_grid_y = 20;
+constexpr int hud_bar_v_h = 44; // stamina/hunger fill height
+constexpr int hud_stance_x = 472;
+constexpr int hud_stance_y = 19;
+constexpr int hud_stance_size = 45;
+constexpr int hud_grid_x = 520;
+constexpr int hud_grid_y = 22;
 constexpr int hud_grid_cols = 3; // the action grid; cell sizes/positions come from the sliced cell frames
 constexpr int hud_settings_cell = 5; // the bottom-right action cell opens the Settings window (user rule)
 constexpr int hud_grid_rows = 2;
-constexpr int hud_exp_x = 18;
-constexpr int hud_exp_y = 70; // the bottom gray strip of the HUD background (rows 70-80)
-constexpr int hud_exp_w = 604;      // the full exp-bar width; the green fill clips within this
+constexpr int hud_exp_x = 21;
+constexpr int hud_exp_y = 73; // the bottom strip of the HUD background
+constexpr int hud_exp_w = 598;      // the full exp-bar width; the green fill clips within this
 constexpr int hud_exp_layer_dy = 1; // the green + gloss sit this far inside the black background
-constexpr int hud_status_x = 269; // the decorative scrollwork inset over the wooden middle
+constexpr int hud_status_x = 257; // the decorative scrollwork inset over the wooden middle
 constexpr int hud_status_y = 21;
 
 [[nodiscard]] rect hud_bar_rect()
@@ -261,11 +270,11 @@ constexpr int hud_status_y = 21;
 	int x = hud_x + hud_grid_x;
 	for (int c = 0; c < col; ++c)
 	{
-		x += static_cast<int>(hud.get_frame(ui_widgets::hud_action_first + row * hud_grid_cols + c).width);
+		x += static_cast<int>(hud.get_frame(ui_widgets::hud_action_first + row * hud_grid_cols + c).logical_width());
 	}
 	const auto cell = hud.get_frame(ui_widgets::hud_action_first + index);
-	return rect{x, hud_y + hud_grid_y + row * static_cast<int>(cell.height), static_cast<int>(cell.width),
-	            static_cast<int>(cell.height)};
+	return rect{x, hud_y + hud_grid_y + row * static_cast<int>(cell.logical_height()),
+	            static_cast<int>(cell.logical_width()), static_cast<int>(cell.logical_height())};
 }
 
 // the action-grid cell under (x, y) in screen coords, or -1 when none
@@ -975,7 +984,11 @@ void in_game_screen::draw_entity_overlays(renderer& target, double extra_seconds
 					std::max(0.5f, (line_height - name_font_reduction_pixels) / line_height);
 				const float scaled_line = line_height * name_scale + nameplate_line_gap_pixels;
 				const world_point foot = entity_render_center(subject, extra_seconds, tile_pixels);
-				const float center_x = static_cast<float>(m_camera.to_screen_x(foot.x)) / zoom;
+				// to_screen_x/zoom is a 640-logical x; the world fills the window, so scale it to the UI width
+				// to keep the plate over the entity in widescreen (identity at 4:3 / letterbox, ui_width == 640)
+				const float overlay_scale =
+					static_cast<float>(m_context.target.ui_width()) / static_cast<float>(view_width);
+				const float center_x = static_cast<float>(m_camera.to_screen_x(foot.x)) / zoom * overlay_scale;
 				const float top_y = static_cast<float>(m_camera.to_screen_y(foot.y)) / zoom +
 				                    creature_name_gap_pixels;
 
@@ -1055,7 +1068,10 @@ void in_game_screen::draw_entity_overlays(renderer& target, double extra_seconds
 		const auto alpha = static_cast<std::uint8_t>(
 			std::lround(damage_number_base_alpha * std::clamp(alpha_fraction, 0.0, 1.0)));
 
-		const float center_x = static_cast<float>(m_camera.to_screen_x(number.world_x)) / zoom;
+		// 640-logical x scaled to the UI width so the number sits over the entity in the filled widescreen
+		// world (identity at 4:3 / letterbox); the vertical (480) is unchanged
+		const float center_x = static_cast<float>(m_camera.to_screen_x(number.world_x)) / zoom
+		                       * static_cast<float>(m_context.target.ui_width()) / static_cast<float>(view_width);
 		const float head_y = static_cast<float>(m_camera.to_screen_y(number.world_y)) / zoom;
 		const std::string text = "-" + std::to_string(number.amount) + "pts";
 		const float text_w = static_cast<float>(number_font.measure_text(text)) * static_cast<float>(scale);
@@ -1093,7 +1109,9 @@ void in_game_screen::spawn_damage_number(int amount, double foot_world_x, double
 
 const game::entity* in_game_screen::creature_at_cursor(int logical_x, int logical_y)
 {
-	// map the cursor from logical 640x480 into the world view (native pixels) the entities draw in
+	// re-fit the cursor from the UI's 4:3 letterbox into the world's aspect (a no-op unless widescreen),
+	// then scale into the world view (native pixels) the entities draw in
+	m_context.target.map_ui_to_world(logical_x, logical_y, logical_x, logical_y);
 	const int cursor_view_x = static_cast<int>(std::lround(logical_x * m_camera_zoom));
 	const int cursor_view_y = static_cast<int>(std::lround(logical_y * m_camera_zoom));
 
@@ -1155,9 +1173,10 @@ bool in_game_screen::tile_entity_occupied(int tile_x, int tile_y) const
 
 game::tile_coord in_game_screen::tile_at_screen(int screen_x, int screen_y) const
 {
-	// the mouse arrives in 640x480 logical space; the world view is 640*zoom wide and stays 4:3, so
-	// scaling the click by the zoom maps it into the world-view space the camera expects. Both share the
-	// same 4:3 letterbox, so this is exact at every zoom (a no-op at zoom 1.0).
+	// the mouse arrives in 640x480 UI-logical space; re-fit it into the world's aspect first (a no-op
+	// unless widescreen, where the world fills the output but the UI stays letterboxed), then scale by the
+	// zoom into the world-view space the camera expects.
+	m_context.target.map_ui_to_world(screen_x, screen_y, screen_x, screen_y);
 	const double world_x = m_camera.to_world_x(static_cast<int>(std::lround(screen_x * m_camera_zoom)));
 	const double world_y = m_camera.to_world_y(static_cast<int>(std::lround(screen_y * m_camera_zoom)));
 	return game::tile_coord{static_cast<int>(std::floor(world_x / tile_pixels)),
@@ -1326,8 +1345,12 @@ bool in_game_screen::pointer_on_self(int logical_x, int logical_y)
 	// never a move. The generous box catches clicks on the body/head (which map to a tile NORTH of the foot,
 	// the cause of the click "passing through" to a move).
 	const world_point foot = entity_render_center(m_player, 0.0, tile_pixels);
-	const int sx = static_cast<int>(std::lround(logical_x * m_camera_zoom));
-	const int sy = static_cast<int>(std::lround(logical_y * m_camera_zoom));
+	// re-fit into the world's aspect for the sprite-box test (no-op unless widescreen); tile_at_screen below
+	// re-fits on its own, so it keeps the original UI coords.
+	int wx = logical_x, wy = logical_y;
+	m_context.target.map_ui_to_world(wx, wy, wx, wy);
+	const int sx = static_cast<int>(std::lround(wx * m_camera_zoom));
+	const int sy = static_cast<int>(std::lround(wy * m_camera_zoom));
 	const int fx = m_camera.to_screen_x(foot.x);
 	const int fy = m_camera.to_screen_y(foot.y);
 	if (sx >= fx - self_pick_half_width && sx <= fx + self_pick_half_width &&
@@ -1616,12 +1639,13 @@ std::size_t in_game_screen::draw_map_overview(renderer& target)
 		return 0;
 	}
 
-	// scale the whole map to fit the view, centered
-	const float scale = std::min(static_cast<float>(view_width) / static_cast<float>(map_pixels_w),
+	// scale the whole map to fit the view (the whole WINDOW), centered
+	const int overview_w = target.ui_width();
+	const float scale = std::min(static_cast<float>(overview_w) / static_cast<float>(map_pixels_w),
 	                             static_cast<float>(view_height) / static_cast<float>(map_pixels_h));
 	// with the render scale applied, a logical coord L lands at device L*scale; choose a logical
 	// origin so the scaled map is centered in the view
-	const float origin_x = (static_cast<float>(view_width) - map_pixels_w * scale) / 2.0f / scale;
+	const float origin_x = (static_cast<float>(overview_w) - map_pixels_w * scale) / 2.0f / scale;
 	const float origin_y = (static_cast<float>(view_height) - map_pixels_h * scale) / 2.0f / scale;
 	const int base_x = static_cast<int>(origin_x);
 	const int base_y = static_cast<int>(origin_y);
@@ -1756,9 +1780,10 @@ void in_game_screen::draw_fps_counter(renderer& target)
 rect in_game_screen::hud_scale_rect(const rect& r) const
 {
 	const float s = std::clamp(m_context.graphics.action_bar_scale, min_action_bar_scale, max_action_bar_scale);
-	constexpr float cx = view_width / 2.0f;        // anchor: bottom-centre, so the bar stays centred
-	constexpr float cy = static_cast<float>(view_height);
-	return rect{static_cast<int>(std::lround(cx + (static_cast<float>(r.x) - cx) * s)),
+	const float cx = view_width / 2.0f; // the bar is authored around the 640 centre...
+	const float win_cx = static_cast<float>(m_context.target.ui_width()) / 2.0f; // ...and re-centred on the
+	const float cy = static_cast<float>(view_height);                            // window's bottom-centre
+	return rect{static_cast<int>(std::lround(win_cx + (static_cast<float>(r.x) - cx) * s)),
 	            static_cast<int>(std::lround(cy + (static_cast<float>(r.y) - cy) * s)),
 	            std::max(1, static_cast<int>(std::lround(static_cast<float>(r.width) * s))),
 	            std::max(1, static_cast<int>(std::lround(static_cast<float>(r.height) * s)))};
@@ -1767,16 +1792,17 @@ rect in_game_screen::hud_scale_rect(const rect& r) const
 void in_game_screen::hud_local_point(int screen_x, int screen_y, int& local_x, int& local_y) const
 {
 	const float s = std::clamp(m_context.graphics.action_bar_scale, min_action_bar_scale, max_action_bar_scale);
-	constexpr float cx = view_width / 2.0f;
-	constexpr float cy = static_cast<float>(view_height);
-	local_x = static_cast<int>(std::lround(cx + (static_cast<float>(screen_x) - cx) / s));
+	const float cx = view_width / 2.0f;
+	const float win_cx = static_cast<float>(m_context.target.ui_width()) / 2.0f;
+	const float cy = static_cast<float>(view_height);
+	local_x = static_cast<int>(std::lround(cx + (static_cast<float>(screen_x) - win_cx) / s));
 	local_y = static_cast<int>(std::lround(cy + (static_cast<float>(screen_y) - cy) / s));
 }
 
 rect in_game_screen::minimap_widget_rect() const
 {
-	return rect{view_width - minimap_frame_size - minimap_margin, minimap_margin, minimap_frame_size,
-	            minimap_frame_size};
+	return rect{m_context.target.ui_width() - minimap_frame_size - minimap_margin, minimap_margin,
+	            minimap_frame_size, minimap_frame_size};
 }
 
 // the area the map renders into - the frame's hole grown by minimap_overlap on each side so the map
@@ -2838,12 +2864,14 @@ void in_game_screen::render(renderer& target)
 #endif
 		draw_fps_counter(target); // user-facing FPS read-out (game_settings), independent of the debug overlay
 
-		body.draw_text_centered(target, lang::get("world.title"), 0, view_width, title_y, title_color);
+		// the world title / location / hint overlay centres on the WINDOW (ui_width), not the 4:3 view
+		const int ui_w = m_context.target.ui_width();
+		body.draw_text_centered(target, lang::get("world.title"), 0, ui_w, title_y, title_color);
 		const int tile_x = m_player.tile_x();
 		const int tile_y = m_player.tile_y();
 		const std::string location = std::vformat(std::string(lang::get("world.location")),
 		                                          std::make_format_args(m_map_name, tile_x, tile_y));
-		body.draw_text_centered(target, location, 0, view_width, location_y, label_color);
+		body.draw_text_centered(target, location, 0, ui_w, location_y, label_color);
 		// brief shadow-mode label after the 'o' toggle (a shipping feature - the visual feedback for the
 		// mode switch); it holds, then fades over the last shadow_label_fade_seconds
 		if (m_shadow_label_seconds > 0.0)
@@ -2853,14 +2881,14 @@ void in_game_screen::render(renderer& target)
 			const auto alpha = static_cast<std::uint8_t>(std::lround(fade * 255.0));
 			const color text{title_color.r, title_color.g, title_color.b, alpha};
 			const color shade{label_shadow.r, label_shadow.g, label_shadow.b, alpha};
-			const int label_x = (view_width - body.measure_text(shadow_text)) / 2;
+			const int label_x = (ui_w - body.measure_text(shadow_text)) / 2;
 			body.draw_text_shadowed(target, shadow_text, label_x, location_y + body.get_line_height(), text,
 			                        shade);
 		}
 		// Esc-to-leave hint: centered at the very top, one line above the title. (The dev resolution/view
 		// readout moved up under the FPS overlay; the bottom-left is now clear for the vital bars.)
 		const std::string exit_hint(lang::get("world.exit_hint"));
-		body.draw_text_shadowed(target, exit_hint, (view_width - body.measure_text(exit_hint)) / 2,
+		body.draw_text_shadowed(target, exit_hint, (ui_w - body.measure_text(exit_hint)) / 2,
 		                        title_y - body.get_line_height(), label_color, label_shadow);
 
 		// the player marker is the facing arrow (points north at 0 degrees), rotated to the heading
@@ -2918,7 +2946,8 @@ void in_game_screen::render(renderer& target)
 			const auto blit = [&](std::size_t frame, int x, int y)
 			{
 				const auto piece = hud.get_frame(frame);
-				hud.draw_scaled(target, frame, hud_scale_rect(rect{x, y, piece.width, piece.height}));
+				hud.draw_scaled(target, frame,
+				                hud_scale_rect(rect{x, y, piece.logical_width(), piece.logical_height()}));
 			};
 			blit(ui_widgets::hud_background, hud_x, hud_y);
 			blit(ui_widgets::hud_portrait_frame, hud_x + hud_portrait_x, hud_y + hud_portrait_y);
@@ -2990,7 +3019,7 @@ void in_game_screen::render(renderer& target)
 			const int green_w = static_cast<int>(std::clamp(exp_fraction, 0.0, 1.0) * hud_exp_w);
 			if (green_w > 0)
 			{
-				const int gh = static_cast<int>(hud.get_frame(ui_widgets::hud_exp_fill).height);
+				const int gh = static_cast<int>(hud.get_frame(ui_widgets::hud_exp_fill).logical_height());
 				target.push_clip(hud_scale_rect(rect{exp_left, layer_y, green_w, gh}));
 				blit(ui_widgets::hud_exp_fill, exp_left, layer_y);
 				target.pop_clip();
@@ -3018,7 +3047,7 @@ void in_game_screen::render(renderer& target)
 
 	const std::string_view status =
 		m_phase == phase::failed ? lang::get("world.enter_failed") : lang::get("world.entering");
-	body.draw_text_centered(target, status, 0, view_width, status_y, title_color);
+	body.draw_text_centered(target, status, 0, m_context.target.ui_width(), status_y, title_color);
 }
 
 } // namespace hb::client

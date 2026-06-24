@@ -159,12 +159,12 @@ void dialog::ensure_pages()
 void dialog::compute_layout(screen_context& ctx, rect& content_area, int& tabs_top)
 {
 	sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
-	const int header_h = kit.get_frame(ui_widgets::cb_header2_left).height;
-	const int top_h = kit.get_frame(ui_widgets::cb_thick_t).height;
-	const int side = kit.get_frame(ui_widgets::cb_thick_l).width;
-	const int bottom = kit.get_frame(ui_widgets::cb_thick_b).height;
+	const int header_h = kit.get_frame(ui_widgets::cb_header2_left).logical_height();
+	const int top_h = kit.get_frame(ui_widgets::cb_thick_t).logical_height();
+	const int side = kit.get_frame(ui_widgets::cb_thick_l).logical_width();
+	const int bottom = kit.get_frame(ui_widgets::cb_thick_b).logical_height();
 	const bool has_tabs = !m_tabs.empty();
-	const int tab_h = has_tabs ? kit.get_frame(ui_widgets::tab_n_left).height : 0;
+	const int tab_h = has_tabs ? kit.get_frame(ui_widgets::tab_n_left).logical_height() : 0;
 
 	// the content sits just inside the TOP BORDER. The header straddles ABOVE the panel, so it does not
 	// push the content down - seating at top_h (not header_h) removes the large gap above the content.
@@ -200,6 +200,7 @@ void dialog::render(renderer& target, screen_context& ctx)
 	style.close_button = true;
 	style.close_disabled = !can_close();
 	style.close_state = can_close() ? m_close_state : 0;
+	style.defer_close_draw = true; // drawn after the scroll view below, so the scrollbar passes behind it
 	draw_content_box(target, kit, m_panel, style);
 	if (!m_title.empty())
 	{
@@ -234,6 +235,10 @@ void dialog::render(renderer& target, screen_context& ctx)
 		m_tabs.layout(m_panel.x + (m_panel.width - m_tabs.total_width()) / 2, tabs_top, ctx.dialog_font_label, kit);
 		m_tabs.render(target, kit, ctx.dialog_font_label);
 	}
+
+	// the close button draws after the scroll view + tabs so the scrollbar (and content) pass BEHIND it,
+	// but before the dropdown overlay so an open popup still sits on top
+	draw_content_box_close_button(target, kit, m_panel, style);
 
 	// an open dropdown's popup list draws LAST so it is the topmost element of this dialog - over the footer
 	// and the bottom tabs (which it overlaps when the list drops down past the panel).
@@ -307,8 +312,12 @@ bool dialog::handle_event(const event& incoming_raw, screen_context& ctx)
 			m_close_state = content_box_close_rect(kit, m_panel).contains(incoming.x, incoming.y) ? 1 : 0;
 		}
 		m_tabs.handle_event(incoming);
-		sv.handle_event(incoming);
-		handle_page_event(incoming, page, ctx);
+		// the footer band is opaque: don't hover the scrolled controls hidden behind it
+		if (!(footer_h > 0 && footer_area.contains(incoming.x, incoming.y)))
+		{
+			sv.handle_event(incoming);
+			handle_page_event(incoming, page, ctx);
+		}
 		if (footer_h > 0)
 		{
 			handle_page_footer_event(incoming, page, footer_area, ctx);
@@ -329,9 +338,10 @@ bool dialog::handle_event(const event& incoming_raw, screen_context& ctx)
 		{
 			return true;
 		}
-		if (footer_h > 0 && handle_page_footer_event(incoming, page, footer_area, ctx))
+		if (footer_h > 0 && footer_area.contains(incoming.x, incoming.y))
 		{
-			return true;
+			handle_page_footer_event(incoming, page, footer_area, ctx);
+			return true; // the footer band is opaque: it blocks clicks from the scrolled controls behind it
 		}
 		if (m_panel.contains(incoming.x, incoming.y) &&
 		    (sv.handle_event(incoming) || handle_page_event(incoming, page, ctx)))
@@ -350,6 +360,10 @@ bool dialog::handle_event(const event& incoming_raw, screen_context& ctx)
 		return m_panel.contains(incoming.x, incoming.y); // consume clicks inside the panel body
 	}
 	case event_type::mouse_button_up:
+		if (footer_h > 0 && footer_area.contains(incoming.x, incoming.y))
+		{
+			return true; // block the release from the controls hidden behind the footer band
+		}
 		if (sv.handle_event(incoming) || handle_page_event(incoming, page, ctx))
 		{
 			return true;
@@ -611,7 +625,7 @@ void dialog_manager::render_over_hud(renderer& target, screen_context& ctx)
 	{
 		return;
 	}
-	target.fill_rect(rect{0, 0, 640, 480}, modal_veil); // the full-screen dim stays UNSCALED (outside the scope)
+	target.fill_output(modal_veil); // dims the ENTIRE window - the full output, so widescreen's world-fill sides dim too (not just the 4:3 view)
 	const float scale = dialog_ui_scale(ctx);
 	for (const std::unique_ptr<dialog>& window : m_dialogs)
 	{

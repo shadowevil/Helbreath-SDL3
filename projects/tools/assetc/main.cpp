@@ -105,11 +105,15 @@ Recipe format (paths relative to the working directory):
   }
 )";
 
-// Maximum sheet row width when packing multiple frames; single-frame sprites use the
-// frame's own size. Padding keeps neighboring frames from bleeding under filtering.
-constexpr int pack_row_width_limit = 1024;
-// exactly 1px between assets (user rule: sheets as compact as possible, 1px gaps)
-constexpr int pack_padding = 1;
+// Maximum sheet row width when packing multiple frames; single-frame sprites use the frame's own size.
+// Raised to fit HD / ~2K full-screen UI art (backgrounds baked at full resolution); a frame wider than
+// this still packs - the row grows to the widest frame (see target_width below). Padding keeps
+// neighboring frames from bleeding under filtering.
+constexpr int pack_row_width_limit = 4096;
+// 2px between assets so each frame owns a PRIVATE 1px gutter for edge-extrusion. A shared 1px gutter let
+// one frame's extrusion clobber a neighbour's edge under LINEAR sampling (the chrome seam); a 2px gap
+// gives each side its own column. Still compact (one extra transparent column per frame boundary).
+constexpr int pack_padding = 2;
 
 struct rgba_image
 {
@@ -131,6 +135,9 @@ struct frame_source
 	bool has_crop = false;
 	// post-crop resample factor from the sprite's "scale" (+ optional "scale_frames" range); 1.0 = native
 	float scale = 1.0f;
+	// atlas density multiplier (HD bake, from "bake_groups"): atlas pixels = crop * scale * hd_scale, while
+	// the on-screen design footprint stays crop * scale. 1.0 = native (design == atlas, legacy frame record).
+	float hd_scale = 1.0f;
 };
 
 struct cropped_frame
@@ -138,6 +145,8 @@ struct cropped_frame
 	rgba_image image;
 	std::int16_t pivot_x = 0;
 	std::int16_t pivot_y = 0;
+	int design_w = 0; // 0 = unset (design == atlas); set only for HD bakes (hd_scale != 1)
+	int design_h = 0;
 	frame_source source;
 	// first pixel of the SOURCE sheet - the original engine's per-sheet colorkey rule
 	std::array<std::uint8_t, 3> sheet_key{};
@@ -263,6 +272,51 @@ rgba_image resize_image(const rgba_image& src, float scale)
 	return out;
 }
 
+// Edge-extrudes a placed frame's border outward into the surrounding transparent packing gutter, so a
+// LINEAR-sampled sheet reads the frame's OWN border colour at its edges instead of the alpha-0 gutter -
+// otherwise bilinear filtering averages each frame edge toward transparent and paints a faint seam at
+// every tiled/sliced boundary (tabs, scrollbar, content-box header middle). Writes ONLY gutter pixels
+// (never the frame's own rect, never more than `extrude` <= pack_padding/2 px, so two neighbours never
+// touch the same gutter column - each owns a private 1px gutter at pack_padding == 2); frame rects/design
+// sizes are unchanged, and NEAREST sheets never sample the gutter so they render byte-identically. The 4
+// corners get the frame corner texel so the corner's 2x2 neighbourhood is opaque too.
+void extrude_frame_edges(rgba_image& sheet, int px, int py, int w, int h, int extrude)
+{
+	const auto copy_texel = [&sheet](int sx, int sy, int dx, int dy)
+	{
+		if (dx < 0 || dy < 0 || dx >= sheet.width || dy >= sheet.height)
+		{
+			return;
+		}
+		const std::size_t src = (static_cast<std::size_t>(sy) * sheet.width + sx) * 4;
+		const std::size_t dst = (static_cast<std::size_t>(dy) * sheet.width + dx) * 4;
+		std::memcpy(sheet.pixels.data() + dst, sheet.pixels.data() + src, 4);
+	};
+	for (int d = 1; d <= extrude; ++d)
+	{
+		for (int row = 0; row < h; ++row)
+		{
+			copy_texel(px, py + row, px - d, py + row);                  // left edge
+			copy_texel(px + w - 1, py + row, px + w - 1 + d, py + row);  // right edge
+		}
+		for (int col = 0; col < w; ++col)
+		{
+			copy_texel(px + col, py, px + col, py - d);                  // top edge
+			copy_texel(px + col, py + h - 1, px + col, py + h - 1 + d);  // bottom edge
+		}
+	}
+	for (int dy = 1; dy <= extrude; ++dy)
+	{
+		for (int dx = 1; dx <= extrude; ++dx)
+		{
+			copy_texel(px, py, px - dx, py - dy);                                    // top-left
+			copy_texel(px + w - 1, py, px + w - 1 + dx, py - dy);                    // top-right
+			copy_texel(px, py + h - 1, px - dx, py + h - 1 + dy);                    // bottom-left
+			copy_texel(px + w - 1, py + h - 1, px + w - 1 + dx, py + h - 1 + dy);    // bottom-right
+		}
+	}
+}
+
 // Packs crops into a compact sheet: PLACEMENT runs tallest-first into shelves with
 // 1px gaps and a near-square target width, while frame ORDER in the pak stays the
 // recipe order (frame indices are meaning - glyphs, button maps - and never move).
@@ -320,9 +374,11 @@ rgba_image pack_sheet(const std::vector<cropped_frame>& crops, int row_group,
 			               (current.image.height + pack_padding);
 			widest = std::max(widest, current.image.width);
 		}
-		const int target_width = std::clamp(static_cast<int>(std::ceil(std::sqrt(
-		                                        static_cast<double>(padded_area)))),
-		                                    widest, pack_row_width_limit);
+		// at least `widest` so the widest frame always fits, and at most the row limit - but if a single
+		// frame is wider than the limit (an oversized HD asset), the row grows to it instead of asserting
+		// (std::clamp would require lo <= hi; max(widest, min(estimate, limit)) handles widest > limit).
+		const int sqrt_estimate = static_cast<int>(std::ceil(std::sqrt(static_cast<double>(padded_area))));
+		const int target_width = std::max(widest, std::min(sqrt_estimate, pack_row_width_limit));
 
 		int cursor_x = 0, cursor_y = 0, row_height = 0;
 		for (const std::size_t index : order)
@@ -356,6 +412,10 @@ rgba_image pack_sheet(const std::vector<cropped_frame>& crops, int row_group,
 			            image.pixels.data() + static_cast<std::size_t>(row) * image.width * 4,
 			            static_cast<std::size_t>(image.width) * 4);
 		}
+		// fill the surrounding transparent gutter with the frame's own edge so LINEAR sampling does not
+		// bleed alpha-0 seams at tiled/sliced boundaries (extrude pack_padding/2 so each frame owns its
+		// private gutter columns and two neighbours never write the same pixel)
+		extrude_frame_edges(sheet, px, py, image.width, image.height, pack_padding / 2);
 		hb::shared::pak::sprite_frame frame;
 		frame.x = static_cast<std::uint16_t>(px);
 		frame.y = static_cast<std::uint16_t>(py);
@@ -363,6 +423,9 @@ rgba_image pack_sheet(const std::vector<cropped_frame>& crops, int row_group,
 		frame.height = static_cast<std::uint16_t>(image.height);
 		frame.pivot_x = crops[i].pivot_x;
 		frame.pivot_y = crops[i].pivot_y;
+		// 0 stays 0 (design == atlas, legacy record); an HD bake set these to the smaller design footprint
+		frame.design_width = static_cast<std::uint16_t>(crops[i].design_w);
+		frame.design_height = static_cast<std::uint16_t>(crops[i].design_h);
 		out_frames.push_back(frame);
 	}
 	return sheet;
@@ -514,6 +577,12 @@ void build_recipe(const fs::path& recipe_path,
 	const fs::path manifest_path =
 		recipe.contains("manifest") ? fs::path(recipe.at("manifest").get<std::string>()) : fs::path{};
 
+	// "bake_density": the uniform HD factor for the whole pak - every frame is baked this many times denser
+	// than its on-screen (logical) footprint (atlas = footprint * bake_density), and the client draws at
+	// atlas / bake_density. The pak itself stays resolution-agnostic (no density stored). 1.0 = native.
+	// (The per-piece "scale" in bake_groups still sets each footprint; this multiplies all of them equally.)
+	const float bake_density = recipe.value("bake_density", 1.0f);
+
 	hb::shared::pak::pak_file output;
 	output.source_path = output_pak_path;
 	nlohmann::ordered_json manifest;
@@ -619,6 +688,30 @@ void build_recipe(const fs::path& recipe_path,
 			}
 		}
 
+		// "bake_groups": per frame-range "scale" = each piece's on-screen (logical) footprint factor (the
+		// content-box at 0.75, buttons at 0.49, etc.). The atlas DENSITY is uniform (bake_density, applied
+		// below) so the whole sheet is equally dense and the client divides by one constant. Frames outside
+		// every group keep footprint scale 1.0 (the art IS its on-screen size).
+		if (sprite_recipe.contains("bake_groups"))
+		{
+			for (const auto& group : sprite_recipe.at("bake_groups"))
+			{
+				const std::size_t first = group.at("frames").at(0).get<std::size_t>();
+				const std::size_t last = group.at("frames").at(1).get<std::size_t>();
+				const float group_scale = group.value("scale", 1.0f);
+				for (std::size_t i = first; i <= last && i < sources.size(); ++i)
+				{
+					sources[i].scale = group_scale;
+				}
+			}
+		}
+		// every frame bakes at the SAME density: atlas = footprint * bake_density. Pieces with a denser
+		// source stay sharp; lower-res ones bake upscaled (soft) - a visible flag to redraw them at HD.
+		for (frame_source& source : sources)
+		{
+			source.hd_scale = bake_density;
+		}
+
 		std::vector<cropped_frame> crops;
 		crops.reserve(sources.size());
 		std::map<std::string, rgba_image> sheet_cache;
@@ -640,7 +733,16 @@ void build_recipe(const fs::path& recipe_path,
 
 				cropped_frame cropped;
 				cropped.image = crop(sheet, crop_x, crop_y, crop_w, crop_h, context);
-				if (source.scale != 1.0f) cropped.image = resize_image(cropped.image, source.scale);
+				// design = on-screen footprint (crop * scale); atlas = denser (crop * scale * hd_scale).
+				// Only record a design when hd_scale makes it differ from the atlas, so native frames stay
+				// on the legacy 12-byte record.
+				if (source.hd_scale != 1.0f)
+				{
+					cropped.design_w = static_cast<int>(std::lround(crop_w * source.scale));
+					cropped.design_h = static_cast<int>(std::lround(crop_h * source.scale));
+				}
+				const float atlas_scale = source.scale * source.hd_scale;
+				if (atlas_scale != 1.0f) cropped.image = resize_image(cropped.image, atlas_scale);
 				cropped.source = source;
 				cropped.sheet_key = {sheet.pixels[0], sheet.pixels[1], sheet.pixels[2]};
 				crops.push_back(std::move(cropped));
@@ -673,12 +775,20 @@ void build_recipe(const fs::path& recipe_path,
 			cropped.image = crop(source_sheet, frame.x, frame.y, frame.width, frame.height, context);
 			cropped.pivot_x = frame.pivot_x;
 			cropped.pivot_y = frame.pivot_y;
+			if (source.hd_scale != 1.0f)
+			{
+				cropped.design_w = static_cast<int>(std::lround(frame.width * source.scale));
+				cropped.design_h = static_cast<int>(std::lround(frame.height * source.scale));
+			}
+			// pivots scale by the DESIGN factor (they place the frame in design space); the image resizes by
+			// the denser atlas factor (scale * hd_scale).
 			if (source.scale != 1.0f)
 			{
-				cropped.image = resize_image(cropped.image, source.scale);
 				cropped.pivot_x = static_cast<std::int16_t>(std::lround(static_cast<float>(frame.pivot_x) * source.scale));
 				cropped.pivot_y = static_cast<std::int16_t>(std::lround(static_cast<float>(frame.pivot_y) * source.scale));
 			}
+			const float atlas_scale = source.scale * source.hd_scale;
+			if (atlas_scale != 1.0f) cropped.image = resize_image(cropped.image, atlas_scale);
 			cropped.source = source;
 			cropped.sheet_key = {source_sheet.pixels[0], source_sheet.pixels[1], source_sheet.pixels[2]};
 			crops.push_back(std::move(cropped));
