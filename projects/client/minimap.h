@@ -50,6 +50,12 @@ public:
 	// Steps the zoom mode: positive = zoom in (toward zoomed_in), negative = out (toward full_out).
 	void cycle_zoom(int steps);
 
+	// The current zoom mode, and a direct setter (the Settings Debug tab drives the zoom to an exact mode;
+	// the +/- keys and wheel still step it via cycle_zoom). The screen mirrors this into game_settings so
+	// the dropdown and the keys stay one source of truth.
+	[[nodiscard]] minimap_zoom zoom() const { return m_view_mode; }
+	void set_zoom(minimap_zoom mode) { m_view_mode = mode; }
+
 	[[nodiscard]] bool is_empty() const { return m_map == nullptr; }
 
 private:

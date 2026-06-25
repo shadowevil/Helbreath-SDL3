@@ -227,13 +227,13 @@ constexpr int hud_y = view_height - hud_height + 1; // 399: nudged 1px down from
 // All values measured from the official composite (working/HD_action_bar copy.png, 734px) * 640/734 = 0.872.
 constexpr int hud_portrait_x = 29;
 constexpr int hud_portrait_y = 12;
-constexpr int hud_hp_x = 94;
+constexpr int hud_hp_x = 93; // nudged 1px left to seat the fill exactly inside the groove (HP + MP share this x)
 constexpr int hud_hp_y = 24;
 constexpr int hud_mp_y = 47;
 constexpr int hud_bar_h_w = 143; // HP/MP fill width
 constexpr int hud_bar_h_h = 15;  // HP/MP fill height
-constexpr int hud_stamina_x = 242;
-constexpr int hud_hunger_x = 249;
+constexpr int hud_stamina_x = 241; // nudged 1px left to match the HP/MP groove seating
+constexpr int hud_hunger_x = 248;  // nudged 1px left to match the HP/MP groove seating
 constexpr int hud_bar_v_y = 21;
 constexpr int hud_bar_v_w = 6;  // stamina/hunger fill width
 constexpr int hud_bar_v_h = 44; // stamina/hunger fill height
@@ -290,15 +290,21 @@ constexpr int hud_status_y = 21;
 	return -1;
 }
 
-#ifdef DEF_CLAUDE_TESTING
-// the dev-hotkey legend, shown in a hover-reveal drawer under the minimap. It lists dev toggles, so it
-// is debug-gated like the rest of the testing HUD; relocating it here frees the bottom-left for vitals.
-constexpr std::string_view hotkey_lines[] = {"ctrl+r  run", "z  camera zoom", "o  shadows",
-                                             "g  tile grid", "p  path", "v  map overview",
-                                             "c  free cam", "h  tile tints", "+/-  minimap zoom"};
-constexpr int hotkey_count = 9;
-constexpr int hotkey_drawer_stub_height = 16; // always-visible tab height under the minimap
-#endif
+// The HP/MP bar value text: the current value formatted per the player's chosen stat_value_format. Drawn
+// additively, right-aligned at the bar's far right (stationary - it shows the true value, not the eased fill).
+std::string format_stat_value(int current, int maximum, stat_value_format mode)
+{
+	switch (mode)
+	{
+	case stat_value_format::current_max:
+		return std::format("{} / {}", current, maximum);
+	case stat_value_format::percentage:
+		return std::format("{}%", maximum > 0 ? static_cast<int>(std::lround(100.0 * current / maximum)) : 0);
+	case stat_value_format::numeric:
+	default:
+		return std::format("{}", current);
+	}
+}
 
 // A square minimap widget flush in the top-right corner of the view.
 constexpr int minimap_frame_size = 168; // the framed minimap widget (ui_widgets::minimap_frame art)
@@ -421,6 +427,7 @@ in_game_screen::in_game_screen(screen_context& context, std::string world_host,
 	  m_hitmask(context.asset_root, context.entity_registry)
 {
 	m_camera.follow(m_player); // the view tracks the local player by default
+	reset_session_view_state(); // a clean dev view-state + run latch for this enter
 	apply_camera_zoom(default_camera_zoom); // seat the hard-coded zoom (view size + radii); not a user setting
 	m_networked = true;        // connected play: predicted steps are validated by the world server
 #ifdef DEF_CLAUDE_TESTING
@@ -448,6 +455,7 @@ in_game_screen::in_game_screen(screen_context& context, local_test test)
 	  m_hitmask(context.asset_root, context.entity_registry)
 {
 	m_camera.follow(m_player); // the view tracks the spawned player by default
+	reset_session_view_state(); // a clean dev view-state + run latch for this enter (test modes set theirs below)
 	apply_camera_zoom(default_camera_zoom); // seat the hard-coded zoom (view size + radii); not a user setting
 	// no servers: load the named map locally, stand at its center, go straight to entered so the
 	// renderer / minimap can be measured on any map (load_world_map builds the atlas + loads the
@@ -471,15 +479,17 @@ in_game_screen::in_game_screen(screen_context& context, local_test test)
 
 	if (test.mode == "observer")
 	{
-		m_overview = true; // debug whole-map overview (every tile)
+		m_context.game.debug_overview = true; // debug whole-map overview (every tile)
 	}
 	else if (test.mode == "full")
 	{
 		m_minimap.cycle_zoom(-2); // full zoom-out (whole map, marker rides to the player)
+		m_context.game.debug_minimap_zoom = static_cast<int>(m_minimap.zoom()); // keep the source of truth in step
 	}
 	else if (test.mode == "1chunk")
 	{
 		m_minimap.cycle_zoom(2); // max zoom-in (player-centered window)
+		m_context.game.debug_minimap_zoom = static_cast<int>(m_minimap.zoom()); // keep the source of truth in step
 	}
 	else if (test.mode == "autowalk" || test.mode == "autorun")
 	{
@@ -487,7 +497,7 @@ in_game_screen::in_game_screen(screen_context& context, local_test test)
 		m_autowalk_remaining = 12;
 		m_autowalk_dir = game::direction::east;
 		m_local_player_visible = true;
-		m_run_toggle = (test.mode == "autorun"); // autorun exercises the run cadence
+		m_context.game.run_toggle = (test.mode == "autorun"); // autorun exercises the run cadence
 	}
 	else if (test.mode == "pathto")
 	{
@@ -526,6 +536,23 @@ void in_game_screen::apply_camera_zoom(float zoom)
 	m_camera.set_viewport(view_w, view_h, anchor_x, anchor_y);
 	m_render_radius_tiles = static_cast<int>(std::ceil(base_render_radius_tiles * zoom));
 	m_object_render_radius_tiles = static_cast<int>(std::ceil(base_object_render_radius_tiles * zoom));
+}
+
+void in_game_screen::reset_session_view_state()
+{
+	// these are session-only game_settings (never persisted): the dev diagnostic overlays, the free-cam, the
+	// camera/minimap zoom, and the run latch. The Settings Debug tab and the keyboard shortcuts drive them
+	// during play; a fresh enter starts clean, the way the old per-screen members did. The performance
+	// overlay (debug_perf) is a deliberate exception - it persists across enters within a session.
+	game_settings& g = m_context.game;
+	g.debug_grid = false;
+	g.debug_path = false;
+	g.debug_tints = false;
+	g.debug_overview = false;
+	g.debug_free_cam = false;
+	g.debug_camera_zoom = default_camera_zoom;
+	g.debug_minimap_zoom = default_minimap_zoom;
+	g.run_toggle = false;
 }
 
 void in_game_screen::apply_spawn(const hb::shared::net::world_enter_response& spawn)
@@ -1278,7 +1305,7 @@ void in_game_screen::advance_along_path()
 	const game::direction dir = game::direction_from_delta(next.x - from_x, next.y - from_y);
 	// running is decided here, at the tile boundary: hold shift OR the Ctrl+R toggle. Reading it only at
 	// step start means a mid-slide change never alters the tile currently in progress.
-	const bool running = m_context.shift_down || m_run_toggle;
+	const bool running = m_context.shift_down || m_context.game.run_toggle;
 	m_player.start_move(dir, running); // predict immediately (optimistic)
 	++m_path_index;
 	if (m_networked)
@@ -1745,7 +1772,8 @@ void in_game_screen::update_fps_counter(double frame_seconds)
 
 void in_game_screen::draw_fps_counter(renderer& target)
 {
-	if (!m_context.game.show_fps)
+	const fps_display mode = m_context.game.fps;
+	if (mode == fps_display::none)
 	{
 		return;
 	}
@@ -1759,15 +1787,15 @@ void in_game_screen::draw_fps_counter(renderer& target)
 		}
 		line += part;
 	};
-	if (m_context.game.fps_show_current)
+	if (fps_shows_current(mode))
 	{
 		append(std::format("fps {:.0f}", m_fps_current));
 	}
-	if (m_context.game.fps_show_average)
+	if (fps_shows_average(mode))
 	{
 		append(std::format("avg {:.0f}", m_fps_average));
 	}
-	if (m_context.game.fps_show_one_percent)
+	if (fps_shows_one_percent(mode))
 	{
 		append(std::format("1% {:.0f}", m_fps_low));
 	}
@@ -1837,8 +1865,8 @@ void in_game_screen::handle_event(const event& incoming)
 	// only takes effect when the next tile step begins - never mid-slide.
 	if (incoming.type == event_type::key_down && incoming.key == key_code::r && incoming.ctrl)
 	{
-		m_run_toggle = !m_run_toggle;
-		hb::log::info("run toggle {}", m_run_toggle ? "on" : "off");
+		m_context.game.run_toggle = !m_context.game.run_toggle;
+		hb::log::info("run toggle {}", m_context.game.run_toggle ? "on" : "off");
 		return;
 	}
 	// Tab toggles the combat stance (peace <-> combat). Peace stance's basic swing is the attack_peace pose
@@ -1858,12 +1886,12 @@ void in_game_screen::handle_event(const event& incoming)
 	// viewport + render radii; the next begin_world_layer recreates the world target at the new size.
 	if (incoming.type == event_type::key_down && incoming.key == key_code::z)
 	{
-		float next = m_camera_zoom + camera_zoom_step;
+		float next = m_context.game.debug_camera_zoom + camera_zoom_step;
 		if (next > max_camera_zoom + camera_zoom_step / 2.0f)
 		{
 			next = min_camera_zoom; // past 4x-area: wrap around to the close-up view
 		}
-		apply_camera_zoom(next);
+		m_context.game.debug_camera_zoom = next; // applied by update()'s dev view-state sync
 		hb::log::info("camera zoom {:.2f}x (dev, not persisted)", next);
 		return;
 	}
@@ -1891,34 +1919,27 @@ void in_game_screen::handle_event(const event& incoming)
 		return;
 	}
 #ifdef DEF_CLAUDE_TESTING
+	// the dev view toggles flip the live game_settings (the Settings Debug tab drives the same fields); the
+	// effects with side effects - free-cam attach/detach, camera/minimap zoom - are applied in update()'s sync.
 	if (incoming.type == event_type::key_down && incoming.key == key_code::g)
 	{
-		m_show_grid = !m_show_grid;
+		m_context.game.debug_grid = !m_context.game.debug_grid;
 	}
 	if (incoming.type == event_type::key_down && incoming.key == key_code::v)
 	{
-		m_overview = !m_overview;
+		m_context.game.debug_overview = !m_context.game.debug_overview;
 	}
 	if (incoming.type == event_type::key_down && incoming.key == key_code::p)
 	{
-		m_show_path = !m_show_path;
+		m_context.game.debug_path = !m_context.game.debug_path;
 	}
 	if (incoming.type == event_type::key_down && incoming.key == key_code::h)
 	{
-		m_show_tints = !m_show_tints; // teleport/object/non-walkable tile tints
+		m_context.game.debug_tints = !m_context.game.debug_tints; // teleport/object/non-walkable tile tints
 	}
 	if (incoming.type == event_type::key_down && incoming.key == key_code::c)
 	{
-		// toggle the free-cam: detach the view at its current spot, or re-attach it to the player
-		m_free_cam = !m_free_cam;
-		if (m_free_cam)
-		{
-			m_camera.set_free_position(m_camera.center_x(), m_camera.center_y());
-		}
-		else
-		{
-			m_camera.follow(m_player);
-		}
+		m_context.game.debug_free_cam = !m_context.game.debug_free_cam; // detach/attach applied in update()'s sync
 	}
 	if (m_free_cam && incoming.type == event_type::key_down)
 	{
@@ -1938,17 +1959,20 @@ void in_game_screen::handle_event(const event& incoming)
 	    minimap_widget_rect().contains(incoming.x, incoming.y))
 	{
 		m_minimap.cycle_zoom(incoming.wheel > 0 ? 1 : -1); // wheel up = zoom in (toward zoomed-in)
+		m_context.game.debug_minimap_zoom = static_cast<int>(m_minimap.zoom()); // keep the Debug tab in step
 		return;
 	}
 	// the + / - keys zoom the minimap too (no cursor position needed); ignored when this map has no minimap
 	if (incoming.type == event_type::key_down && incoming.key == key_code::plus && !m_minimap.is_empty())
 	{
 		m_minimap.cycle_zoom(1);
+		m_context.game.debug_minimap_zoom = static_cast<int>(m_minimap.zoom());
 		return;
 	}
 	if (incoming.type == event_type::key_down && incoming.key == key_code::minus && !m_minimap.is_empty())
 	{
 		m_minimap.cycle_zoom(-1);
+		m_context.game.debug_minimap_zoom = static_cast<int>(m_minimap.zoom());
 		return;
 	}
 
@@ -2319,20 +2343,29 @@ void in_game_screen::update(double step_seconds)
 		m_shadow_label_seconds = std::max(0.0, m_shadow_label_seconds - step_seconds);
 	}
 #ifdef DEF_CLAUDE_TESTING
-	// slide the hotkey drawer open while the cursor is over it (the stub when closed, the full panel when
-	// open), and retract it otherwise. Geometry mirrors the render path under the minimap.
+	// apply the dev view-state the Settings Debug tab and the keyboard shortcuts drive (one source of truth in
+	// game_settings): the camera zoom, the free-cam detach/attach, and the minimap LOD. The screen owns the
+	// actual camera + minimap, so any change to the live setting is applied here, exactly once.
+	if (std::abs(m_context.game.debug_camera_zoom - m_camera_zoom) > 0.001f)
 	{
-		const rect mm = minimap_widget_rect();
-		const int line_h = m_context.font_regular.get_line_height();
-		const int drawn_height =
-			hotkey_drawer_stub_height + static_cast<int>(m_hotkey_reveal * (hotkey_count * line_h + 8));
-		const rect drawer{mm.x, mm.y + mm.height, mm.width, drawn_height};
-		const double target_reveal = drawer.contains(m_context.mouse_x, m_context.mouse_y) ? 1.0 : 0.0;
-		constexpr double drawer_slide_per_second = 6.0;
-		const double slide = drawer_slide_per_second * step_seconds;
-		m_hotkey_reveal = (m_hotkey_reveal < target_reveal)
-		                      ? std::min(target_reveal, m_hotkey_reveal + slide)
-		                      : std::max(target_reveal, m_hotkey_reveal - slide);
+		apply_camera_zoom(m_context.game.debug_camera_zoom);
+	}
+	if (m_context.game.debug_free_cam != m_free_cam)
+	{
+		m_free_cam = m_context.game.debug_free_cam;
+		if (m_free_cam)
+		{
+			m_camera.set_free_position(m_camera.center_x(), m_camera.center_y());
+		}
+		else
+		{
+			m_camera.follow(m_player);
+		}
+	}
+	if (!m_minimap.is_empty() && m_context.game.debug_minimap_zoom != static_cast<int>(m_minimap.zoom()))
+	{
+		m_minimap.set_zoom(static_cast<minimap_zoom>(std::clamp(m_context.game.debug_minimap_zoom, 0, 2)));
+		m_context.game.debug_minimap_zoom = static_cast<int>(m_minimap.zoom()); // reconcile to the applied mode
 	}
 #endif
 	if (m_phase == phase::failed)
@@ -2375,7 +2408,7 @@ void in_game_screen::update(double step_seconds)
 			const int next_y = m_player.tile_y() + delta.dy;
 			if (m_autowalk_remaining > 0 && m_map.in_bounds(next_x, next_y))
 			{
-				m_player.start_move(m_autowalk_dir, m_context.shift_down || m_run_toggle);
+				m_player.start_move(m_autowalk_dir, m_context.shift_down || m_context.game.run_toggle);
 				--m_autowalk_remaining;
 				hb::log::info("autowalk step -> tile ({},{})", m_player.tile_x(), m_player.tile_y());
 			}
@@ -2789,7 +2822,7 @@ void in_game_screen::render(renderer& target)
 		[[maybe_unused]] std::size_t tiles_drawn = 0;
 
 #ifdef DEF_CLAUDE_TESTING
-		if (m_overview)
+		if (m_context.game.debug_overview)
 		{
 			// the whole map zoomed to fit - a perf stress view; the entity and grid are skipped
 			tiles_drawn = draw_map_overview(target);
@@ -2816,11 +2849,11 @@ void in_game_screen::render(renderer& target)
 				tiles_drawn = draw_map(target);
 			}
 #ifdef DEF_CLAUDE_TESTING
-			if (m_map_ready && m_show_path)
+			if (m_map_ready && m_context.game.debug_path)
 			{
 				draw_path_debug(target); // planned-path overlay sits on the ground, beneath objects
 			}
-			if (m_map_ready && m_show_tints)
+			if (m_map_ready && m_context.game.debug_tints)
 			{
 				draw_tile_tints(target); // teleport/object/non-walkable tints, on the ground beneath objects
 			}
@@ -2831,7 +2864,7 @@ void in_game_screen::render(renderer& target)
 			// on the ground beneath it), reproducing the original's interleaved shadow-then-sprite order.
 			draw_world_sorted(target, extra_seconds);
 #ifdef DEF_CLAUDE_TESTING
-			if (m_map_ready && m_show_grid)
+			if (m_map_ready && m_context.game.debug_grid)
 			{
 				draw_tile_grid(target);
 			}
@@ -2902,36 +2935,6 @@ void in_game_screen::render(renderer& target)
 			m_context.ui_widgets[ui_widgets::minimap_frame].draw(target, ui_widgets::hud_minimap_frame, mm.x,
 			                                                     mm.y);
 		}
-#ifdef DEF_CLAUDE_TESTING
-		// hover-reveal hotkey drawer under the minimap: an always-visible stub that slides the dev-hotkey
-		// legend down on mouse-over (m_hotkey_reveal is animated in update()). The stub shows even when the
-		// map has no minimap, so the corner always signals the drawer is there.
-		{
-			const rect mm = minimap_widget_rect();
-			const int line_h = body.get_line_height();
-			const rect stub{mm.x, mm.y + mm.height, mm.width, hotkey_drawer_stub_height};
-			target.fill_rect(stub, color{30, 34, 44, 220});
-			// "Hotkeys" label reduced 2px from the body font (draw_text_scaled), with a 1px shadow pass
-			const float label_scale = static_cast<float>(line_h - 2) / static_cast<float>(line_h);
-			const float label_x = static_cast<float>(stub.x + 6);
-			const float label_y = static_cast<float>(stub.y + 2);
-			body.draw_text_scaled(target, "Hotkeys", label_x + 1.0f, label_y + 1.0f, label_scale, label_shadow);
-			body.draw_text_scaled(target, "Hotkeys", label_x, label_y, label_scale, label_color);
-			const int panel_height = static_cast<int>(m_hotkey_reveal * (hotkey_count * line_h + 8));
-			if (panel_height > 0)
-			{
-				const rect panel{mm.x, stub.y + hotkey_drawer_stub_height, mm.width, panel_height};
-				target.fill_rect(panel, color{16, 18, 24, 205});
-				for (int i = 0; i < hotkey_count; ++i)
-				{
-					const int line_y = panel.y + 4 + i * line_h;
-					if (line_y + line_h > panel.y + panel.height) break; // only the revealed lines
-					body.draw_text_shadowed(target, hotkey_lines[i], panel.x + 6, line_y, label_color,
-					                        label_shadow);
-				}
-			}
-		}
-#endif
 
 		// in-game HUD bar across the bottom: the wooden background, the portrait + stat frame, the HP / MP /
 		// stamina / hunger fills (each EASES toward its true value via m_vital_fill so a hit/heal slides
@@ -2968,6 +2971,39 @@ void in_game_screen::render(renderer& target)
 			};
 			draw_hbar(ui_widgets::hud_health_fill, hud_hp_y, m_vital_fill[0]);
 			draw_hbar(ui_widgets::hud_mana_fill, hud_mp_y, m_vital_fill[1]);
+
+			// HP / MP value text: the TRUE value (not the eased fill), additively blended and right-aligned at
+			// the bar's far right, so it reads as a soft highlight over the bar and stays put while the fill
+			// slides. ~12px (scaled from the body font), re-seated through the same action-bar scale as the bars.
+			if (m_context.game.show_stat_values)
+			{
+				font& num_font = m_context.font_regular;
+				constexpr float bar_number_px = 12.0f;
+				constexpr int bar_number_right_margin = 4;
+				constexpr color bar_number_color{205, 220, 235, 255}; // a cool near-white glow under ADD blend
+				const float glyph_scale =
+					num_font.get_pixel_height() > 0.0f ? bar_number_px / num_font.get_pixel_height() : 1.0f;
+				const float hud_scale =
+					std::clamp(m_context.graphics.action_bar_scale, min_action_bar_scale, max_action_bar_scale);
+				const auto draw_bar_value = [&](int local_y, int current, int maximum)
+				{
+					if (maximum <= 0)
+					{
+						return;
+					}
+					const std::string text = format_stat_value(current, maximum, m_context.game.stat_format);
+					const int text_w = static_cast<int>(std::lround(num_font.measure_text(text) * glyph_scale));
+					const int text_h = static_cast<int>(std::lround(num_font.get_line_height() * glyph_scale));
+					const int local_x = hud_x + hud_hp_x + hud_bar_h_w - bar_number_right_margin - text_w;
+					const int local_text_y = hud_y + local_y + (hud_bar_h_h - text_h) / 2;
+					const rect on = hud_scale_rect(rect{local_x, local_text_y, text_w, text_h});
+					num_font.draw_text_scaled_additive(target, text, static_cast<float>(on.x),
+					                                   static_cast<float>(on.y), glyph_scale * hud_scale,
+					                                   bar_number_color);
+				};
+				draw_bar_value(hud_hp_y, m_vitals.hp, m_vitals.max_hp);
+				draw_bar_value(hud_mp_y, m_vitals.mp, m_vitals.max_mp);
+			}
 
 			// stamina / hunger vertical fills, clipped bottom-to-top
 			const auto draw_vbar = [&](std::size_t frame, int local_x, double frac)

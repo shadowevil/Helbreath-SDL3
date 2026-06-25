@@ -11,9 +11,9 @@ namespace hb::client
 {
 
 // The main menu: the gate backdrop (shared with the loading screen) with a bottom darkening, two
-// flickering torch glows that keep the page feeling alive, and three buttons (Login / New Account /
-// Exit) along the bottom. Focus is sticky and follows the mouse; arrow keys cycle it; Enter or a
-// click activates; the buttons show their hover and pressed states.
+// flickering torch glows that keep the page feeling alive, and four buttons (Login / New Account /
+// Settings / Exit) along the bottom. Focus is sticky and follows the mouse; arrow keys cycle it; Enter or
+// a click activates; the buttons show their hover and pressed states.
 class main_menu_screen final : public screen
 {
 public:
@@ -40,7 +40,7 @@ private:
 	int m_fx_out_h = 0;
 	int m_glow_size = 0;
 	double m_elapsed = 0.0;   // drives the torch flicker
-	std::size_t m_focus = 0;  // sticky focus: 0 = Login, 1 = New Account, 2 = Exit
+	std::size_t m_focus = 0;  // sticky focus: 0 = Login, 1 = New Account, 2 = Settings, 3 = Exit
 	int m_pressed = -1;       // button index held down by the mouse, or -1
 };
 

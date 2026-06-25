@@ -10,11 +10,12 @@
 namespace hb::client
 {
 
-// The first concrete dialog: a closable, movable Settings window with three bottom-tabbed pages -
-// System (read-outs: local + server time, engine info), Graphics (resolution, window mode, vsync, fps
-// cap, filter, aspect, shadows, anti-aliasing, action-bar scale), and Game (stat-bar display + the FPS
-// read-out toggles). Cheap settings live-apply (apply to the renderer + persist on change); resolution
-// and window mode stage behind an Apply button that commits + persists them.
+// The first concrete dialog: a closable, movable Settings window with bottom-tabbed pages - System
+// (read-outs: local + server time, engine info), Graphics (resolution, window mode, vsync, fps cap,
+// filter, aspect, shadows, anti-aliasing, action-bar scale), Game (the HUD stat-value toggle + format
+// and the FPS read-out), and a dev-only Debug tab (the on-screen diagnostic toggles + view controls).
+// Cheap settings live-apply (apply to the renderer + persist on change); resolution and window mode
+// stage behind an Apply button that commits + persists them.
 class settings_dialog : public closable_dialog
 {
 public:
@@ -42,8 +43,16 @@ private:
 		page_debug = 3, // dev-only (DEF_CLAUDE_TESTING); only present in the tab list in debug builds
 	};
 
+	// When a dropdown's list is open it is drawn ON TOP of the page (and may open upward over the rows above
+	// it); route the event to the open dropdown EXCLUSIVELY so a control it overlaps can never steal the click.
+	// Returns true when a dropdown was open (the popup owns the event); false when none is open.
+	bool route_open_dropdown(const event& incoming, screen_context& ctx);
+
 	void layout_graphics(const rect& area, int top_y);
 	void layout_game(const rect& area, int top_y);
+#ifdef DEF_CLAUDE_TESTING
+	void layout_debug(const rect& area, int top_y);
+#endif
 	void apply_graphics_live(screen_context& ctx); // push live values to the renderer + persist
 	void commit_resolution(screen_context& ctx);   // apply the staged resolution / mode + open confirm-revert
 	void reset_display_controls(screen_context& ctx); // re-sync the resolution/mode dropdowns to ctx.graphics
@@ -69,15 +78,27 @@ private:
 	// the display's detected resolutions (width,height) backing m_resolution, built once when the dialog opens
 	std::vector<std::pair<int, int>> m_resolutions;
 
-	// game controls
-	dropdown m_stat_bars;
-	toggle m_show_fps;
-	toggle m_fps_current;
-	toggle m_fps_average;
-	toggle m_fps_one_percent;
+	// game controls: a toggle for the HUD vital-bar value text, the format dropdown beside it, and the
+	// single FPS read-out dropdown (its eight options are the combinations of current / average / 1% low).
+	toggle m_show_values;
+	dropdown m_stat_format;
+	dropdown m_fps;
 
-	// debug page (dev-only): toggles the on-screen performance overlay
+#ifdef DEF_CLAUDE_TESTING
+	// debug page (dev-only): the on-screen diagnostic toggles plus the view controls, mirroring the
+	// keyboard shortcuts (g/p/h/v/c/ctrl+r/o/z/+-). The screen reads the same live state, so the tab and
+	// the keys stay a single source of truth.
 	toggle m_debug_perf;
+	toggle m_debug_grid;
+	toggle m_debug_path;
+	toggle m_debug_tints;
+	toggle m_debug_overview;
+	toggle m_debug_free_cam;
+	toggle m_debug_run;
+	dropdown m_debug_shadow;
+	dropdown m_debug_zoom;
+	dropdown m_debug_minimap;
+#endif
 
 	int m_top_y = 0; // the scrolled content top from the last layout (shared by render + events)
 };

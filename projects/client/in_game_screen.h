@@ -181,6 +181,11 @@ private:
 	// edge tiles are fine. Called from both ctors and the 'z' zoom-step key.
 	void apply_camera_zoom(float zoom);
 
+	// On a fresh enter, reset the session-only dev view-state + run latch in game_settings to defaults (the
+	// old per-screen members reset this way each instance). The Settings Debug tab / hotkeys drive them
+	// during play; the persisted performance-overlay preference is intentionally left untouched.
+	void reset_session_view_state();
+
 #ifdef DEF_CLAUDE_TESTING
 	// Debug verification aid: a tile-boundary lattice plus an outline of the tile the player
 	// stands on, so seamless ground can be checked for alignment. Toggled with the 'g' key.
@@ -199,18 +204,18 @@ private:
 	// light red (low alpha, drawn on the ground beneath objects). Toggled with the 'h' key.
 	void draw_tile_tints(renderer& target);
 
-	// debug overlays default OFF for a clean view; toggled on with g (grid), p (path), h (tile tints)
-	bool m_show_grid = false;
-	bool m_show_path = false;
-	bool m_show_tints = false;
-	bool m_overview = false;
+	// the debug overlays (grid/path/tints/overview), the free-cam, run latch, and the camera/minimap zoom now
+	// live in game_settings (m_context.game), the single source of truth shared by the Settings Debug tab and
+	// the keyboard shortcuts; the screen reads them each frame. m_free_cam below mirrors the APPLIED detach
+	// state so the camera attach/detach side effect runs exactly once when the setting flips.
 	bool m_local_test = false; // server-less perf-test entry: no real character, skip the entity draw
 	bool m_local_player_visible = false; // server-less modes that DO have a real character to draw
 	// scripted autowalk: steps the player in a fixed direction to verify movement state + the slide
 	bool m_autowalk = false;
 	hb::shared::game::direction m_autowalk_dir = hb::shared::game::direction::east;
 	int m_autowalk_remaining = 0;
-	// debug free-cam: detach the camera from the player ('c') and pan it with the arrow keys
+	// debug free-cam APPLIED state: mirrors m_context.game.debug_free_cam so the camera detach/attach side
+	// effect (and the arrow-key pan gate) runs once when the setting flips ('c' key or the Debug tab)
 	bool m_free_cam = false;
 	// test hook (HB_AUTOMOVE env var): after a networked spawn, auto-path a short walk so the move
 	// protocol can be exercised end-to-end against the real server without a human at the mouse
@@ -282,9 +287,6 @@ private:
 	shadow_caster m_object_shadows;
 	// how long the on-screen "Shadows: <mode>" label stays up after the 'o' toggle (counts down to 0).
 	double m_shadow_label_seconds = 0.0;
-#ifdef DEF_CLAUDE_TESTING
-	double m_hotkey_reveal = 0.0; // hover-reveal slide [0,1] for the debug hotkey drawer under the minimap
-#endif
 	// the player's vital pools + hunger, from the world-enter response (current updates as combat/regen
 	// messages arrive). Drawn as the bottom-left bars; max_hp == 0 means "not entered yet" (skip the draw).
 	struct vitals
@@ -337,9 +339,8 @@ private:
 	bool m_right_held = false;
 	int m_hud_pressed_action = -1; // action-grid cell held down by the mouse (placeholder feedback), or -1
 	dialog_manager m_dialogs;      // in-game dialog windows (the Settings window, opened from the HUD button)
-	// running: effective run = holding shift (m_context.shift_down) OR this latched toggle (Ctrl+R). It
-	// is read only when a step STARTS (at a tile boundary), so it never flips a tile mid-slide.
-	bool m_run_toggle = false;
+	// running: effective run = holding shift (m_context.shift_down) OR the latched toggle (Ctrl+R, stored in
+	// m_context.game.run_toggle). Read only when a step STARTS (at a tile boundary), so it never flips mid-slide.
 	double m_repath_timer_seconds = 0.0;
 	double m_facing_timer_seconds = 0.0;
 

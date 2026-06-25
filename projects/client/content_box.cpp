@@ -176,21 +176,26 @@ void draw_content_box(renderer& target, sprite& box, const rect& area, const con
 		if (hmid_w >= 0) // panel wide enough for this header's fixed ends
 		{
 			const int hy = ay - hh + (style.header == 2 ? header2_drop : header1_drop);
+			// tile the middle FIRST, extended 1px UNDER each cap's inner edge, then draw the opaque caps on
+			// top: a sub-pixel snap gap at the mid/cap join then cannot let the backdrop show through, because
+			// the cap covers the underlap. (Same fix as draw_three_slice_h; tile at native scale, never stretch.)
+			if (hmid_w > 0)
+			{
+				tile(target, box, h_m, rect{ax + hl_w - 1, hy, hmid_w + 2, hh});
+			}
 			box.draw(target, h_l, ax, hy);
 			box.draw(target, h_r, axr - hr_w, hy);
-			tile(target, box, h_m, rect{ax + hl_w, hy, hmid_w, hh});
 
-			// optional label plate over header type 2's centre
+			// optional label plate over header type 2's centre - drawn with the HD 9-slice plate (lbl_*) that
+			// supersedes the legacy 3-slice cb_label_* (28-30). The 9-slice stretches its 1px centre across the
+			// whole plate (the parchment fill) and tiles the decorative border on top, so the bottom edge stays
+			// seated at any UI scale; the legacy caps were drawn at a fixed native height that no longer matched
+			// the plate, which left the bottom border misaligned at fractional UI scales.
 			if (style.header == 2 && style.show_label)
 			{
 				rect label;
 				label_geometry(box, area, label);
-				const int ll_w = box.get_frame(ui_widgets::cb_label_left).logical_width();
-				const int lr_w = box.get_frame(ui_widgets::cb_label_right).logical_width();
-				box.draw(target, ui_widgets::cb_label_left, label.x, label.y);
-				box.draw(target, ui_widgets::cb_label_right, label.x + label.width - lr_w, label.y);
-				stretch(target, box, ui_widgets::cb_label_mid,
-				        rect{label.x + ll_w, label.y, label.width - ll_w - lr_w, label.height});
+				draw_content_box_label(target, box, label);
 			}
 		}
 	}
@@ -247,12 +252,21 @@ void draw_content_box_label(renderer& target, sprite& box, const rect& plate)
 	{
 		return;
 	}
-	// stretch the 1px centre across the WHOLE plate (the parchment fill), then overlay the decorative
-	// 9-slice border on top - so the corners/edges ride the plate edges with no gap showing through
-	box.draw_scaled(target, ui_widgets::lbl_c, plate);
 	const std::size_t frames[9] = {ui_widgets::lbl_tl, ui_widgets::lbl_t,  ui_widgets::lbl_tr,
 	                               ui_widgets::lbl_l,  ui_widgets::lbl_c,  ui_widgets::lbl_r,
 	                               ui_widgets::lbl_bl, ui_widgets::lbl_b,  ui_widgets::lbl_br};
+	// Back the decorative border with the parchment centre, inset 1px from the plate edge, then overlay the
+	// 9-slice border on top. The inset keeps the parchment behind the border's OPAQUE body but NOT behind its
+	// 1px anti-aliased outer rim: filling the whole plate put bright parchment behind that rim, which read as
+	// a light sliver against the darker scene at the plate's edges (worst on the right, at fractional UI
+	// scales). With the inset, the border's rim anti-aliases against the scene, as intended.
+	constexpr int label_fill_inset = 1;
+	const rect fill{plate.x + label_fill_inset, plate.y + label_fill_inset,
+	                plate.width - 2 * label_fill_inset, plate.height - 2 * label_fill_inset};
+	if (fill.width > 0 && fill.height > 0)
+	{
+		box.draw_scaled(target, ui_widgets::lbl_c, fill);
+	}
 	draw_nine_slice(target, box, frames, plate);
 }
 

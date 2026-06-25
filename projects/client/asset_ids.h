@@ -64,35 +64,35 @@ enum index : std::size_t
 inline constexpr float bake_density = 2.0f;
 
 // frames within ui_kit for the character-creation steppers (arrow + plus/minus buttons), at ui_kit indices
-// 56-67; see character_create_screen
+// 53-64; see character_create_screen
 enum stepper_frame : std::size_t
 {
-	step_arrow_left_n = 56,  // appearance cycler: previous
-	step_arrow_left_h = 57,
-	step_arrow_left_p = 58,
-	step_arrow_right_n = 59, // appearance cycler: next
-	step_arrow_right_h = 60,
-	step_arrow_right_p = 61,
-	step_minus_n = 62,       // stat stepper: decrement
-	step_minus_h = 63,
-	step_minus_p = 64,
-	step_plus_n = 65,        // stat stepper: increment
-	step_plus_h = 66,
-	step_plus_p = 67,
+	step_arrow_left_n = 53,  // appearance cycler: previous
+	step_arrow_left_h = 54,
+	step_arrow_left_p = 55,
+	step_arrow_right_n = 56, // appearance cycler: next
+	step_arrow_right_h = 57,
+	step_arrow_right_p = 58,
+	step_minus_n = 59,       // stat stepper: decrement
+	step_minus_h = 60,
+	step_minus_p = 61,
+	step_plus_n = 62,        // stat stepper: increment
+	step_plus_h = 63,
+	step_plus_p = 64,
 };
 
-// frames within ui_kit for the 8-slice select glow (transparent centre), at ui_kit indices 68-75; see
+// frames within ui_kit for the 8-slice select glow (transparent centre), at ui_kit indices 65-72; see
 // character_select_screen
 enum select_glow_frame : std::size_t
 {
-	glow_tl = 68,
-	glow_t = 69,
-	glow_tr = 70,
-	glow_l = 71,
-	glow_r = 72,
-	glow_bl = 73,
-	glow_b = 74,
-	glow_br = 75,
+	glow_tl = 65,
+	glow_t = 66,
+	glow_tr = 67,
+	glow_l = 68,
+	glow_r = 69,
+	glow_bl = 70,
+	glow_b = 71,
+	glow_br = 72,
 };
 
 // frames within the hud sprite (the in-game bottom bar; see in_game_screen HUD rendering)
@@ -124,52 +124,52 @@ enum hud_frame : std::size_t
 	hud_player_marker = 33, // the rotating player position/facing marker
 };
 
-// frames within ui_kit for the remember-username checkbox, at ui_kit indices 76-77
+// frames within ui_kit for the remember-username checkbox, at ui_kit indices 73-74
 enum checkbox_frame : std::size_t
 {
-	checkbox_box = 76,   // the empty box
-	checkbox_check = 77, // the check mark, drawn over the box when checked
+	checkbox_box = 73,   // the empty box
+	checkbox_check = 74, // the check mark, drawn over the box when checked
 };
 
-// frames within ui_kit for the bottom tab button (reference/tab_<state>.png), at ui_kit indices 78-86: a
+// frames within ui_kit for the bottom tab button (reference/tab_<state>.png), at ui_kit indices 75-83: a
 // horizontal 3-slice per state n/h/s, sliced from the art's 9-patch guides (assetc "slice":"horizontal" -
 // the 1px transparent guide columns are dropped). Composited like draw_content_box: blit the caps, TILE the
 // 1px middle - never sliced in client code.
 enum tab_frame : std::size_t
 {
-	tab_n_left = 78, tab_n_mid = 79, tab_n_right = 80,
-	tab_h_left = 81, tab_h_mid = 82, tab_h_right = 83,
-	tab_s_left = 84, tab_s_mid = 85, tab_s_right = 86,
+	tab_n_left = 75, tab_n_mid = 76, tab_n_right = 77,
+	tab_h_left = 78, tab_h_mid = 79, tab_h_right = 80,
+	tab_s_left = 81, tab_s_mid = 82, tab_s_right = 83,
 };
 
-// frames within ui_kit for the content scrollbar (reference/scrollbar_*.png), at ui_kit indices 87-113: a
-// 9-slice thumb normal (87-95) + active/hover-down (96-104), over a 9-slice rail (105-113), tl,t,tr,l,c,r,bl,b,br
+// frames within ui_kit for the content scrollbar (reference/scrollbar_*.png), at ui_kit indices 84-110: a
+// 9-slice thumb normal (84-92) + active/hover-down (93-101), over a 9-slice rail (102-110), tl,t,tr,l,c,r,bl,b,br
 // order, sliced from the art's 9-patch guides (assetc "slice":"grid"). Composited like draw_content_box: blit
 // corners, TILE the edges + centre - never sliced in client code.
 enum scrollbar_frame : std::size_t
 {
-	thumb_n_tl = 87, thumb_n_t = 88, thumb_n_tr = 89,
-	thumb_n_l = 90, thumb_n_c = 91, thumb_n_r = 92,
-	thumb_n_bl = 93, thumb_n_b = 94, thumb_n_br = 95,
+	thumb_n_tl = 84, thumb_n_t = 85, thumb_n_tr = 86,
+	thumb_n_l = 87, thumb_n_c = 88, thumb_n_r = 89,
+	thumb_n_bl = 90, thumb_n_b = 91, thumb_n_br = 92,
 
-	thumb_a_tl = 96, thumb_a_t = 97, thumb_a_tr = 98, // active = hover / pressed (dragging)
-	thumb_a_l = 99, thumb_a_c = 100, thumb_a_r = 101,
-	thumb_a_bl = 102, thumb_a_b = 103, thumb_a_br = 104,
+	thumb_a_tl = 93, thumb_a_t = 94, thumb_a_tr = 95, // active = hover / pressed (dragging)
+	thumb_a_l = 96, thumb_a_c = 97, thumb_a_r = 98,
+	thumb_a_bl = 99, thumb_a_b = 100, thumb_a_br = 101,
 
-	rail_tl = 105, rail_t = 106, rail_tr = 107,
-	rail_l = 108, rail_c = 109, rail_r = 110,
-	rail_bl = 111, rail_b = 112, rail_br = 113,
+	rail_tl = 102, rail_t = 103, rail_tr = 104,
+	rail_l = 105, rail_c = 106, rail_r = 107,
+	rail_bl = 108, rail_b = 109, rail_br = 110,
 };
 
 // frames within ui_kit for the HD 9-slice title-label plate (working/HD Assets/label.png "slice":"grid"),
-// at ui_kit indices 114-122 in tl,t,tr,l,c,r,bl,b,br order. The 1px centre (lbl_c) is stretched to fill the
-// whole plate, then the decorative corners/edges overlay on top so no gap shows. Supersedes the legacy
-// 3-slice cb_label_left/mid/right (28-30), which are now unused.
+// at ui_kit indices 111-119 in tl,t,tr,l,c,r,bl,b,br order. The 1px centre (lbl_c) backs the plate (inset
+// 1px so it stays behind the border's body, not its anti-aliased rim), then the decorative corners/edges
+// overlay on top. This 9-slice REPLACED the legacy 3-slice label (formerly cb_label_*, removed from the kit).
 enum label_frame : std::size_t
 {
-	lbl_tl = 114, lbl_t = 115, lbl_tr = 116,
-	lbl_l = 117, lbl_c = 118, lbl_r = 119,
-	lbl_bl = 120, lbl_b = 121, lbl_br = 122,
+	lbl_tl = 111, lbl_t = 112, lbl_tr = 113,
+	lbl_l = 114, lbl_c = 115, lbl_r = 116,
+	lbl_bl = 117, lbl_b = 118, lbl_br = 119,
 };
 
 // frames within content_box (Citadel panel slices; see content_box.h / draw_content_box). The pak
@@ -217,18 +217,14 @@ enum content_box_frame : std::size_t
 
 	cb_bottom = 27, // bottom-center ornament, blit 1:1
 
-	// 3-slice label plate that overlays header type 2's centre
-	cb_label_left = 28,
-	cb_label_mid = 29,
-	cb_label_right = 30,
-
-	// optional close button (replaces the top-right corner ornament): a decorated bracket plus the
-	// round X button in three states
-	cb_close_ornament = 31,
-	cb_close_normal = 32,
-	cb_close_hover = 33,
-	cb_close_pressed = 34,
-	cb_close_disabled = 35,
+	// optional close button (replaces the top-right corner ornament): a decorated bracket plus the round X
+	// button in three states. (The legacy 3-slice label plate that was at 28-30 was removed - the HD 9-slice
+	// title-label plate lbl_* supersedes it - so the close frames moved down by 3.)
+	cb_close_ornament = 28,
+	cb_close_normal = 29,
+	cb_close_hover = 30,
+	cb_close_pressed = 31,
+	cb_close_disabled = 32,
 };
 
 // frames within loading_bar (one sprite, three layers)
@@ -240,14 +236,14 @@ enum loading_bar_frame : std::size_t
 };
 
 // frames within ui_kit for the Citadel UI-kit buttons (reference/buttons_<state>.png), at ui_kit indices
-// 36-55: 5 widths (widest -> narrowest), each in four states (normal / hover / pressed / disabled). Baked
+// 33-52: 5 widths (widest -> narrowest), each in four states (normal / hover / pressed / disabled). Baked
 // alpha. Only the L width (n/h/p) and the XL width (n/h) are drawn today; the rest are staged variants.
 enum button_frame : std::size_t
 {
-	kit_btn_xl_normal = 36, kit_btn_xl_hover = 37, kit_btn_xl_pressed = 38, kit_btn_xl_disabled = 39, // 118x18
-	kit_btn_l_normal = 40, kit_btn_l_hover = 41, kit_btn_l_pressed = 42, kit_btn_l_disabled = 43,     // 74x17
-	kit_btn_m_normal = 44, kit_btn_m_hover = 45, kit_btn_m_pressed = 46, kit_btn_m_disabled = 47,     // 53x18
-	kit_btn_s_normal = 48, kit_btn_s_hover = 49, kit_btn_s_pressed = 50, kit_btn_s_disabled = 51,     // 50x14
-	kit_btn_xs_normal = 52, kit_btn_xs_hover = 53, kit_btn_xs_pressed = 54, kit_btn_xs_disabled = 55, // 44x17
+	kit_btn_xl_normal = 33, kit_btn_xl_hover = 34, kit_btn_xl_pressed = 35, kit_btn_xl_disabled = 36, // 118x18
+	kit_btn_l_normal = 37, kit_btn_l_hover = 38, kit_btn_l_pressed = 39, kit_btn_l_disabled = 40,     // 74x17
+	kit_btn_m_normal = 41, kit_btn_m_hover = 42, kit_btn_m_pressed = 43, kit_btn_m_disabled = 44,     // 53x18
+	kit_btn_s_normal = 45, kit_btn_s_hover = 46, kit_btn_s_pressed = 47, kit_btn_s_disabled = 48,     // 50x14
+	kit_btn_xs_normal = 49, kit_btn_xs_hover = 50, kit_btn_xs_pressed = 51, kit_btn_xs_disabled = 52, // 44x17
 };
 }

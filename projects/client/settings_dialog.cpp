@@ -70,6 +70,11 @@ int nearest_index_int(const std::array<int, 6>& table, int value)
 // the UI-scale dropdown presets (the action-bar and cursor scales use sliders instead); 100% = native
 constexpr std::array<float, 7> ui_scale_presets = {0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f};
 
+#ifdef DEF_CLAUDE_TESTING
+// the dev Debug-tab camera-zoom dropdown presets (the quarter steps the 'z' key cycles through)
+constexpr std::array<float, 5> camera_zoom_presets = {1.0f, 1.25f, 1.5f, 1.75f, 2.0f};
+#endif
+
 template <std::size_t N>
 int nearest_index_float(const std::array<float, N>& table, float value)
 {
@@ -114,7 +119,7 @@ std::string local_time_string()
 settings_dialog::settings_dialog(screen_context& ctx)
 	: closable_dialog("settings", "Settings", dialog_tier::normal)
 {
-	set_size(360, 300);
+	set_size(360, 340); // tall enough for the Debug tab's ten rows (and less scrolling on Graphics)
 	// centre on the whole window (ui_width wide), not the 4:3 sub-view; the UI logical height is fixed at 480
 	center_in(ctx.target.ui_width(), 480);
 
@@ -173,13 +178,30 @@ settings_dialog::settings_dialog(screen_context& ctx)
 	m_vsync.set_value(ctx.graphics.vsync);
 	m_antialiasing.set_value(ctx.graphics.antialiasing);
 
-	m_stat_bars.set_options({"Numbers", "Percentage", "Both"});
-	m_stat_bars.set_selected(static_cast<int>(ctx.game.stat_bars));
-	m_show_fps.set_value(ctx.game.show_fps);
-	m_fps_current.set_value(ctx.game.fps_show_current);
-	m_fps_average.set_value(ctx.game.fps_show_average);
-	m_fps_one_percent.set_value(ctx.game.fps_show_one_percent);
+	m_show_values.set_value(ctx.game.show_stat_values);
+	m_stat_format.set_options({"Numeric", "Current/Max", "Percentage"});
+	m_stat_format.set_selected(static_cast<int>(ctx.game.stat_format));
+	// the FPS read-out: one option per combination of the three lines, in the dropdown's listed order
+	m_fps.set_options({"None", "FPS", "FPS, Average", "FPS, Average, 1%", "FPS, 1%", "Average, 1%", "Average",
+	                   "1%"});
+	m_fps.set_selected(static_cast<int>(ctx.game.fps));
+	m_fps.set_visible_count(8); // show all eight at once
+
+#ifdef DEF_CLAUDE_TESTING
 	m_debug_perf.set_value(ctx.game.debug_perf);
+	m_debug_grid.set_value(ctx.game.debug_grid);
+	m_debug_path.set_value(ctx.game.debug_path);
+	m_debug_tints.set_value(ctx.game.debug_tints);
+	m_debug_overview.set_value(ctx.game.debug_overview);
+	m_debug_free_cam.set_value(ctx.game.debug_free_cam);
+	m_debug_run.set_value(ctx.game.run_toggle);
+	m_debug_shadow.set_options({"Off", "Crisp", "Crisp + soft tip", "Soft"});
+	m_debug_shadow.set_selected(static_cast<int>(ctx.graphics.shadow));
+	m_debug_zoom.set_options({"1.0x", "1.25x", "1.5x", "1.75x", "2.0x"});
+	m_debug_zoom.set_selected(nearest_index_float(camera_zoom_presets, ctx.game.debug_camera_zoom));
+	m_debug_minimap.set_options({"Full map", "Mid", "Zoomed in"});
+	m_debug_minimap.set_selected(std::clamp(ctx.game.debug_minimap_zoom, 0, 2));
+#endif
 
 	m_committed_res = m_resolution.selected();
 	m_committed_mode = m_window_mode.selected();
@@ -200,8 +222,8 @@ int settings_dialog::page_content_height(int page) const
 	{
 	case page_system: return row_pad + 6 * row_h;
 	case page_graphics: return row_pad + 10 * row_h + row_pad; // Apply lives in the footer (aspect folded in)
-	case page_game: return row_pad + 5 * row_h;
-	case page_debug: return row_pad + 1 * row_h;
+	case page_game: return row_pad + 2 * row_h;  // the value toggle+format row, then the FPS row
+	case page_debug: return row_pad + 10 * row_h; // 7 diagnostic toggles + shadows/zoom/minimap dropdowns
 	default: return 0;
 	}
 }
@@ -344,18 +366,41 @@ void settings_dialog::layout_graphics(const rect& area, int top_y)
 void settings_dialog::layout_game(const rect& area, int top_y)
 {
 	int y = top_y + row_pad;
-	m_stat_bars.set_bounds(rect{area.x + label_col, y + (row_h - control_h) / 2,
-	                            std::min(control_max_w, area.width - label_col), control_h});
+	const int control_w = std::min(control_max_w, area.width - label_col);
+	// row 0: the "Show values" toggle on the left, the value-format dropdown next to it on the right
+	m_show_values.set_bounds(rect{area.x, y, label_col, row_h});
+	m_stat_format.set_bounds(rect{area.x + label_col, y + (row_h - control_h) / 2, control_w, control_h});
 	y += row_h;
+	// row 1: the FPS read-out dropdown (labelled in the left column)
+	m_fps.set_bounds(rect{area.x + label_col, y + (row_h - control_h) / 2, control_w, control_h});
+	y += row_h;
+}
+
+#ifdef DEF_CLAUDE_TESTING
+void settings_dialog::layout_debug(const rect& area, int top_y)
+{
+	int y = top_y + row_pad;
+	const int control_w = std::min(control_max_w, area.width - label_col);
 	const auto place_toggle = [&](toggle& control) {
 		control.set_bounds(rect{area.x, y, area.width, row_h});
 		y += row_h;
 	};
-	place_toggle(m_show_fps);
-	place_toggle(m_fps_current);
-	place_toggle(m_fps_average);
-	place_toggle(m_fps_one_percent);
+	const auto place_dropdown = [&](dropdown& control) {
+		control.set_bounds(rect{area.x + label_col, y + (row_h - control_h) / 2, control_w, control_h});
+		y += row_h;
+	};
+	place_toggle(m_debug_perf);
+	place_toggle(m_debug_grid);
+	place_toggle(m_debug_path);
+	place_toggle(m_debug_tints);
+	place_toggle(m_debug_overview);
+	place_toggle(m_debug_free_cam);
+	place_toggle(m_debug_run);
+	place_dropdown(m_debug_shadow);
+	place_dropdown(m_debug_zoom);
+	place_dropdown(m_debug_minimap);
 }
+#endif
 
 void settings_dialog::layout_page(int page, const rect& area, int top_y, screen_context& ctx)
 {
@@ -369,10 +414,12 @@ void settings_dialog::layout_page(int page, const rect& area, int top_y, screen_
 	{
 		layout_game(area, top_y);
 	}
+#ifdef DEF_CLAUDE_TESTING
 	else if (page == page_debug)
 	{
-		m_debug_perf.set_bounds(rect{area.x, top_y + row_pad, area.width, row_h});
+		layout_debug(area, top_y);
 	}
+#endif
 }
 
 void settings_dialog::render_page(renderer& target, int page, const rect& area, screen_context& ctx)
@@ -447,16 +494,39 @@ void settings_dialog::render_page(renderer& target, int page, const rect& area, 
 	}
 	else if (page == page_game)
 	{
-		dropdown_label(m_stat_bars, "Stat bars");
-		m_show_fps.render(target, kit, body, "Show FPS");
-		m_fps_current.render(target, kit, body, "   FPS (1 second)");
-		m_fps_average.render(target, kit, body, "   FPS (average)");
-		m_fps_one_percent.render(target, kit, body, "   FPS (1% lows)");
+		// "Show values" toggle with the value-format dropdown beside it on the same row, then the FPS row
+		m_show_values.render(target, kit, body, "Show values");
+		m_stat_format.render_closed(target, kit, body);
+		dropdown_label(m_fps, "FPS");
 	}
+#ifdef DEF_CLAUDE_TESTING
 	else if (page == page_debug)
 	{
+		// mirror the live state into the controls each frame so the keyboard shortcuts (which drive the
+		// same fields) and the tab never disagree
+		m_debug_perf.set_value(ctx.game.debug_perf);
+		m_debug_grid.set_value(ctx.game.debug_grid);
+		m_debug_path.set_value(ctx.game.debug_path);
+		m_debug_tints.set_value(ctx.game.debug_tints);
+		m_debug_overview.set_value(ctx.game.debug_overview);
+		m_debug_free_cam.set_value(ctx.game.debug_free_cam);
+		m_debug_run.set_value(ctx.game.run_toggle);
+		m_debug_shadow.set_selected(static_cast<int>(ctx.graphics.shadow));
+		m_debug_zoom.set_selected(nearest_index_float(camera_zoom_presets, ctx.game.debug_camera_zoom));
+		m_debug_minimap.set_selected(std::clamp(ctx.game.debug_minimap_zoom, 0, 2));
+
 		m_debug_perf.render(target, kit, body, "Performance overlay (draw cost + tiles)");
+		m_debug_grid.render(target, kit, body, "Tile grid");
+		m_debug_path.render(target, kit, body, "Path overlay");
+		m_debug_tints.render(target, kit, body, "Tile tints");
+		m_debug_overview.render(target, kit, body, "Map overview");
+		m_debug_free_cam.render(target, kit, body, "Free camera");
+		m_debug_run.render(target, kit, body, "Run");
+		dropdown_label(m_debug_shadow, "Shadows");
+		dropdown_label(m_debug_zoom, "Camera zoom");
+		dropdown_label(m_debug_minimap, "Minimap zoom");
 	}
+#endif
 }
 
 void settings_dialog::render_page_overlay(renderer& target, int page, screen_context& ctx)
@@ -474,8 +544,17 @@ void settings_dialog::render_page_overlay(renderer& target, int page, screen_con
 	}
 	else if (page == page_game)
 	{
-		m_stat_bars.render_popup(target, kit, body);
+		m_stat_format.render_popup(target, kit, body);
+		m_fps.render_popup(target, kit, body);
 	}
+#ifdef DEF_CLAUDE_TESTING
+	else if (page == page_debug)
+	{
+		m_debug_shadow.render_popup(target, kit, body);
+		m_debug_zoom.render_popup(target, kit, body);
+		m_debug_minimap.render_popup(target, kit, body);
+	}
+#endif
 }
 
 bool settings_dialog::page_has_open_popup(int page) const
@@ -487,24 +566,127 @@ bool settings_dialog::page_has_open_popup(int page) const
 	}
 	if (page == page_game)
 	{
-		return m_stat_bars.is_open();
+		return m_stat_format.is_open() || m_fps.is_open();
 	}
+#ifdef DEF_CLAUDE_TESTING
+	if (page == page_debug)
+	{
+		return m_debug_shadow.is_open() || m_debug_zoom.is_open() || m_debug_minimap.is_open();
+	}
+#endif
+	return false;
+}
+
+bool settings_dialog::route_open_dropdown(const event& incoming, screen_context& ctx)
+{
+	const auto persist_game = [&]() {
+		if (ctx.persist_game_settings)
+		{
+			ctx.persist_game_settings();
+		}
+	};
+	bool changed = false;
+	// graphics dropdowns: the cheap three live-apply + persist on a pick; ui_scale/resolution/window_mode
+	// stage behind the Apply button, so a pick just records the selection (committed later).
+	if (m_shadow.is_open())
+	{
+		if (m_shadow.handle_event(incoming, changed) && changed)
+		{
+			ctx.graphics.shadow = static_cast<shadow_mode>(m_shadow.selected());
+			apply_graphics_live(ctx);
+		}
+		return true;
+	}
+	if (m_filter.is_open())
+	{
+		if (m_filter.handle_event(incoming, changed) && changed)
+		{
+			ctx.graphics.filter =
+				(m_filter.selected() == 0) ? scaling_filter::sharp_bilinear : scaling_filter::integer_perfect;
+			apply_graphics_live(ctx);
+		}
+		return true;
+	}
+	if (m_fps_cap.is_open())
+	{
+		if (m_fps_cap.handle_event(incoming, changed) && changed)
+		{
+			ctx.graphics.fps_cap = fps_cap_presets[static_cast<std::size_t>(m_fps_cap.selected())];
+			apply_graphics_live(ctx);
+		}
+		return true;
+	}
+	if (m_ui_scale.is_open())
+	{
+		m_ui_scale.handle_event(incoming, changed); // staged; committed by the Apply button
+		return true;
+	}
+	if (m_resolution.is_open())
+	{
+		m_resolution.handle_event(incoming, changed); // staged
+		return true;
+	}
+	if (m_window_mode.is_open())
+	{
+		m_window_mode.handle_event(incoming, changed); // staged
+		return true;
+	}
+	if (m_stat_format.is_open())
+	{
+		if (m_stat_format.handle_event(incoming, changed) && changed)
+		{
+			ctx.game.stat_format = static_cast<stat_value_format>(m_stat_format.selected());
+			persist_game();
+		}
+		return true;
+	}
+	if (m_fps.is_open())
+	{
+		if (m_fps.handle_event(incoming, changed) && changed)
+		{
+			ctx.game.fps = static_cast<fps_display>(m_fps.selected());
+			persist_game();
+		}
+		return true;
+	}
+#ifdef DEF_CLAUDE_TESTING
+	if (m_debug_shadow.is_open())
+	{
+		if (m_debug_shadow.handle_event(incoming, changed) && changed)
+		{
+			ctx.graphics.shadow = static_cast<shadow_mode>(m_debug_shadow.selected());
+			apply_graphics_live(ctx);
+		}
+		return true;
+	}
+	if (m_debug_zoom.is_open())
+	{
+		if (m_debug_zoom.handle_event(incoming, changed) && changed)
+		{
+			ctx.game.debug_camera_zoom = camera_zoom_presets[static_cast<std::size_t>(m_debug_zoom.selected())];
+		}
+		return true;
+	}
+	if (m_debug_minimap.is_open())
+	{
+		if (m_debug_minimap.handle_event(incoming, changed) && changed)
+		{
+			ctx.game.debug_minimap_zoom = m_debug_minimap.selected();
+		}
+		return true;
+	}
+#endif
 	return false;
 }
 
 bool settings_dialog::handle_page_event(const event& incoming, int page, screen_context& ctx)
 {
-	// keep ONE dropdown open at a time: a click closes any open dropdown it is not interacting with
-	if (incoming.type == event_type::mouse_button_down)
+	// An open dropdown's list is drawn on top of the page and may open UPWARD over the rows above it. Give the
+	// open dropdown the event first and exclusively (select on its list, close on a click anywhere else) so a
+	// control it overlaps can never steal the click. Only one dropdown is ever open at a time.
+	if (route_open_dropdown(incoming, ctx))
 	{
-		for (dropdown* d : {&m_shadow, &m_filter, &m_fps_cap, &m_ui_scale, &m_resolution, &m_window_mode,
-		                    &m_stat_bars})
-		{
-			if (d->is_open() && !d->captures_point(incoming.x, incoming.y))
-			{
-				d->close();
-			}
-		}
+		return true;
 	}
 	bool changed = false;
 	if (page == page_graphics)
@@ -594,63 +776,93 @@ bool settings_dialog::handle_page_event(const event& incoming, int page, screen_
 	}
 	if (page == page_game)
 	{
-		if (m_stat_bars.handle_event(incoming, changed))
+		const auto persist = [&]() {
+			if (ctx.persist_game_settings)
+			{
+				ctx.persist_game_settings();
+			}
+		};
+		if (m_show_values.handle_event(incoming, changed))
 		{
 			if (changed)
 			{
-				ctx.game.stat_bars = static_cast<stat_display>(m_stat_bars.selected());
-				if (ctx.persist_game_settings)
-				{
-					ctx.persist_game_settings();
-				}
+				ctx.game.show_stat_values = m_show_values.value();
+				persist();
 			}
 			return true;
 		}
-		const auto game_toggle = [&](toggle& control, bool& field) {
+		if (m_stat_format.handle_event(incoming, changed))
+		{
+			if (changed)
+			{
+				ctx.game.stat_format = static_cast<stat_value_format>(m_stat_format.selected());
+				persist();
+			}
+			return true;
+		}
+		if (m_fps.handle_event(incoming, changed))
+		{
+			if (changed)
+			{
+				ctx.game.fps = static_cast<fps_display>(m_fps.selected());
+				persist();
+			}
+			return true;
+		}
+		return false;
+	}
+#ifdef DEF_CLAUDE_TESTING
+	if (page == page_debug)
+	{
+		// the diagnostic toggles + view controls are session-only dev state - flip the live field, never
+		// persisted (debug view-state must not leak into client.json). Shadows is the exception: it is a
+		// real graphics setting, so it live-applies + persists like the Graphics-tab copy.
+		const auto debug_toggle = [&](toggle& control, bool& field) {
 			if (control.handle_event(incoming, changed))
 			{
 				if (changed)
 				{
 					field = control.value();
-					if (ctx.persist_game_settings)
-					{
-						ctx.persist_game_settings();
-					}
 				}
 				return true;
 			}
 			return false;
 		};
-		if (game_toggle(m_show_fps, ctx.game.show_fps))
-		{
-			return true;
-		}
-		if (game_toggle(m_fps_current, ctx.game.fps_show_current))
-		{
-			return true;
-		}
-		if (game_toggle(m_fps_average, ctx.game.fps_show_average))
-		{
-			return true;
-		}
-		if (game_toggle(m_fps_one_percent, ctx.game.fps_show_one_percent))
-		{
-			return true;
-		}
-		return false;
-	}
-	if (page == page_debug)
-	{
-		if (m_debug_perf.handle_event(incoming, changed))
+		if (debug_toggle(m_debug_perf, ctx.game.debug_perf)) return true;
+		if (debug_toggle(m_debug_grid, ctx.game.debug_grid)) return true;
+		if (debug_toggle(m_debug_path, ctx.game.debug_path)) return true;
+		if (debug_toggle(m_debug_tints, ctx.game.debug_tints)) return true;
+		if (debug_toggle(m_debug_overview, ctx.game.debug_overview)) return true;
+		if (debug_toggle(m_debug_free_cam, ctx.game.debug_free_cam)) return true;
+		if (debug_toggle(m_debug_run, ctx.game.run_toggle)) return true;
+		if (m_debug_shadow.handle_event(incoming, changed))
 		{
 			if (changed)
 			{
-				ctx.game.debug_perf = m_debug_perf.value();
+				ctx.graphics.shadow = static_cast<shadow_mode>(m_debug_shadow.selected());
+				apply_graphics_live(ctx);
+			}
+			return true;
+		}
+		if (m_debug_zoom.handle_event(incoming, changed))
+		{
+			if (changed)
+			{
+				ctx.game.debug_camera_zoom = camera_zoom_presets[static_cast<std::size_t>(m_debug_zoom.selected())];
+			}
+			return true;
+		}
+		if (m_debug_minimap.handle_event(incoming, changed))
+		{
+			if (changed)
+			{
+				ctx.game.debug_minimap_zoom = m_debug_minimap.selected();
 			}
 			return true;
 		}
 		return false;
 	}
+#endif
 	return false;
 }
 

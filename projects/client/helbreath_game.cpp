@@ -15,6 +15,7 @@
 #include "loading_screen.h"
 #include "login_screen.h"
 #include "main_menu_screen.h"
+#include "settings_screen.h"
 #include "panel_test_screen.h"     // self-guarded: empty outside DEF_CLAUDE_TESTING
 #include "splash_screen.h"
 #include "sprite_font_tables.h"
@@ -144,6 +145,10 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 	else if (debug_start_screen == "account")
 	{
 		m_screen_manager.set_screen<account_create_screen>();
+	}
+	else if (debug_start_screen == "settings")
+	{
+		m_screen_manager.set_screen<settings_screen>();
 	}
 	else if (debug_start_screen.starts_with("account-test:"))
 	{

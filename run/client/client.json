@@ -1,13 +1,11 @@
 {
   "game": {
-    "fps_show_average": false,
-    "fps_show_current": true,
-    "fps_show_one_percent": false,
-    "show_fps": true,
-    "stat_bars": "numeric"
+    "fps": "fps",
+    "show_stat_values": true,
+    "stat_format": "numeric"
   },
   "graphics": {
-    "action_bar_scale": 0.75,
+    "action_bar_scale": 0.8999999761581421,
     "antialiasing": false,
     "aspect_mode": "stretch",
     "cursor_scale": 0.5,
@@ -18,7 +16,7 @@
     "scaling_filter": "sharp_bilinear",
     "shadow_mode": "crisp_soft",
     "ui_scale": 0.75,
-    "vsync": false,
+    "vsync": true,
     "window_mode": "windowed"
   }
 }

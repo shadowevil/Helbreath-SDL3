@@ -4,11 +4,11 @@
     "sprites":  [
                     {
                         "name":  "ui_kit",
-                        "notes":  "the merged front-end UI kit - ONE baked-alpha texture (no colorkey) for every menu/dialog widget, drawn together across the menu/login/account/character-select/character-create/exit/overlay screens. Frame ranges: 0-35 content-box panel slices (base; thin frame 1-8; thick frame 9-16; corner ornaments 17-20; header 1 21-23; header 2 24-26; bottom 27; label 28-30; close ornament 31; close button n/h/p/d 32-35); 36-55 kit buttons (5 widths xl/l/m/s/xs x 4 states n/h/p/d); 56-67 steppers (arrow-left n/h/p, arrow-right n/h/p, minus n/h/p, plus n/h/p); 68-75 select glow (8 slices tl,t,tr,l,r,bl,b,br); 76-77 checkbox (box, check). The content-box panel slices (0-35) are baked at 75% via scale; the buttons/steppers/glow/checkbox (36+) stay native. 78-80 bottom tab (3-slice n/h/s); 81-83 scrollbar (thumb n, thumb hover/down, rail) - 78+ native.",
+                        "notes":  "the merged front-end UI kit - ONE baked-alpha texture (no colorkey) for every menu/dialog widget, drawn together across the menu/login/account/character-select/character-create/exit/overlay screens. Frame ranges: 0-32 content-box panel slices (base; thin frame 1-8; thick frame 9-16; corner ornaments 17-20; header 1 21-23; header 2 24-26; bottom 27; close ornament 28; close button n/h/p/d 29-32); 33-52 kit buttons (5 widths xl/l/m/s/xs x 4 states n/h/p/d); 53-64 steppers (arrow-left n/h/p, arrow-right n/h/p, minus n/h/p, plus n/h/p); 65-72 select glow (8 slices tl,t,tr,l,r,bl,b,br); 73-74 checkbox (box, check). The content-box panel slices (0-32) are baked at 75% via scale; the buttons/steppers/glow/checkbox (33+) stay native. 75-83 bottom tab (3-slice n/h/s) + scrollbar; the HD 9-slice title-label plate is 111-119. The legacy 3-slice label (was 28-30, content_box_label.png) was removed - the HD label.png 9-slice supersedes it.",
                         "bake_groups":  [
-                                            { "frames": [ 0, 35 ], "scale": 0.75 },
-                                            { "frames": [ 36, 55 ], "scale": 0.49 },
-                                            { "frames": [ 114, 122 ], "scale": 0.75 }
+                                            { "frames": [ 0, 32 ], "scale": 0.75 },
+                                            { "frames": [ 33, 52 ], "scale": 0.49 },
+                                            { "frames": [ 111, 119 ], "scale": 0.75 }
                                         ],
                         "frames":  [
                                        { "source_image": "working/HD Assets/body_base.png" },
@@ -35,9 +35,6 @@
                                        { "source_image": "working/HD Assets/heading_type_1.png", "slice": "horizontal" },
                                        { "source_image": "working/HD Assets/heading_type_2.png", "slice": "horizontal" },
                                        { "source_image": "working/HD Assets/bottom_box_ornament.png" },
-                                       { "source_image": "reference/content_box_label.png", "crop": [ 0, 0, 27, 46 ] },
-                                       { "source_image": "reference/content_box_label.png", "crop": [ 27, 0, 141, 46 ] },
-                                       { "source_image": "reference/content_box_label.png", "crop": [ 168, 0, 25, 46 ] },
                                        { "source_image": "working/HD Assets/close_ornament_texture.png" },
                                        { "source_image": "working/HD Assets/close_n.png" },
                                        { "source_image": "working/HD Assets/close_h.png" },

@@ -8,6 +8,7 @@
 #include "lang.h"
 #include "login_screen.h"
 #include "screen_manager.h"
+#include "settings_screen.h"
 
 #include "shared/game/pak.h"
 #include "shared/util/log.h"
@@ -32,16 +33,17 @@ constexpr int view_height = 480;
 constexpr std::uint8_t darkening_opacity = 255; // the bottom darkening overlay opacity
 constexpr float ground_fog_fraction = 0.18f; // the bottom ~18% of the window the fog fills (wider scene -> a bit more)
 
-// three buttons in a row along the bottom, where the loading bar sits: the kit L button in each of
-// its states, centered as a group, a fixed margin off the bottom (matching the loading bar)
-constexpr std::size_t button_count = 3;
+// the buttons in a row along the bottom, where the loading bar sits: the kit L button in each of its
+// states, centered as a group, a fixed margin off the bottom (matching the loading bar)
+constexpr std::size_t button_count = 4;
 constexpr int button_gap = 16;
 constexpr int button_bottom_margin = 25;
 constexpr std::size_t button_login = 0;
 constexpr std::size_t button_new_account = 1;
-constexpr std::size_t button_exit = 2;
+constexpr std::size_t button_settings = 2;
+constexpr std::size_t button_exit = 3;
 constexpr std::array<std::string_view, button_count> button_labels{"menu.login", "menu.new_account",
-                                                                   "menu.exit"};
+                                                                   "menu.settings", "menu.exit"};
 
 // the two wall lanterns, located in the 16:9 gate image (1920x1080) in SOURCE-IMAGE pixels; the glow is
 // centered on each flame and follows the image through the cover fit, so it stays on the lantern as the
@@ -254,6 +256,9 @@ void main_menu_screen::activate(std::size_t button)
 		break;
 	case button_new_account:
 		m_context.manager.set_screen<account_create_screen>();
+		break;
+	case button_settings:
+		m_context.manager.set_screen<settings_screen>();
 		break;
 	case button_exit:
 		m_context.manager.set_screen<exit_screen>();

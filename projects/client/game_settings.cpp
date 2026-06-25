@@ -12,23 +12,53 @@ namespace hb::client
 namespace
 {
 
-stat_display parse_stat_display(const std::string& text, stat_display fallback)
+stat_value_format parse_stat_format(const std::string& text, stat_value_format fallback)
 {
-	if (text == "numeric") return stat_display::numeric;
-	if (text == "percentage") return stat_display::percentage;
-	if (text == "both") return stat_display::both;
-	log::warning("client.json: unknown stat_display '{}', using default", text);
+	if (text == "numeric") return stat_value_format::numeric;
+	if (text == "current_max") return stat_value_format::current_max;
+	if (text == "percentage") return stat_value_format::percentage;
+	log::warning("client.json: unknown stat_format '{}', using default", text);
 	return fallback;
 }
 
-std::string stat_display_name(stat_display value)
+std::string stat_format_name(stat_value_format value)
 {
 	switch (value)
 	{
-	case stat_display::numeric: return "numeric";
-	case stat_display::percentage: return "percentage";
-	case stat_display::both: return "both";
+	case stat_value_format::numeric: return "numeric";
+	case stat_value_format::current_max: return "current_max";
+	case stat_value_format::percentage: return "percentage";
 	default: return "numeric";
+	}
+}
+
+fps_display parse_fps_display(const std::string& text, fps_display fallback)
+{
+	if (text == "none") return fps_display::none;
+	if (text == "fps") return fps_display::fps;
+	if (text == "fps_average") return fps_display::fps_average;
+	if (text == "fps_average_low") return fps_display::fps_average_low;
+	if (text == "fps_low") return fps_display::fps_low;
+	if (text == "average_low") return fps_display::average_low;
+	if (text == "average") return fps_display::average;
+	if (text == "low") return fps_display::low;
+	log::warning("client.json: unknown fps display '{}', using default", text);
+	return fallback;
+}
+
+std::string fps_display_name(fps_display value)
+{
+	switch (value)
+	{
+	case fps_display::none: return "none";
+	case fps_display::fps: return "fps";
+	case fps_display::fps_average: return "fps_average";
+	case fps_display::fps_average_low: return "fps_average_low";
+	case fps_display::fps_low: return "fps_low";
+	case fps_display::average_low: return "average_low";
+	case fps_display::average: return "average";
+	case fps_display::low: return "low";
+	default: return "none";
 	}
 }
 
@@ -52,12 +82,10 @@ game_settings load_game_settings(const std::filesystem::path& config_path)
 			return settings;
 		}
 		const nlohmann::json& game = document.at("game");
-		settings.stat_bars =
-			parse_stat_display(game.value("stat_bars", stat_display_name(settings.stat_bars)), settings.stat_bars);
-		settings.show_fps = game.value("show_fps", settings.show_fps);
-		settings.fps_show_current = game.value("fps_show_current", settings.fps_show_current);
-		settings.fps_show_average = game.value("fps_show_average", settings.fps_show_average);
-		settings.fps_show_one_percent = game.value("fps_show_one_percent", settings.fps_show_one_percent);
+		settings.show_stat_values = game.value("show_stat_values", settings.show_stat_values);
+		settings.stat_format =
+			parse_stat_format(game.value("stat_format", stat_format_name(settings.stat_format)), settings.stat_format);
+		settings.fps = parse_fps_display(game.value("fps", fps_display_name(settings.fps)), settings.fps);
 	}
 	catch (const std::exception& error)
 	{
@@ -87,11 +115,9 @@ bool save_game_settings(const game_settings& settings, const std::filesystem::pa
 	}
 
 	nlohmann::json game;
-	game["stat_bars"] = stat_display_name(settings.stat_bars);
-	game["show_fps"] = settings.show_fps;
-	game["fps_show_current"] = settings.fps_show_current;
-	game["fps_show_average"] = settings.fps_show_average;
-	game["fps_show_one_percent"] = settings.fps_show_one_percent;
+	game["show_stat_values"] = settings.show_stat_values;
+	game["stat_format"] = stat_format_name(settings.stat_format);
+	game["fps"] = fps_display_name(settings.fps);
 	document["game"] = std::move(game);
 
 	std::ofstream file(config_path);
