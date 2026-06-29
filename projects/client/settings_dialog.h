@@ -63,7 +63,6 @@ private:
 	// graphics controls
 	dropdown m_resolution;
 	dropdown m_window_mode;
-	dropdown m_filter;
 	dropdown m_shadow;
 	dropdown m_fps_cap;
 	slider m_bar_scale;
@@ -78,10 +77,12 @@ private:
 	// the display's detected resolutions (width,height) backing m_resolution, built once when the dialog opens
 	std::vector<std::pair<int, int>> m_resolutions;
 
-	// game controls: a toggle for the HUD vital-bar value text, the format dropdown beside it, and the
-	// single FPS read-out dropdown (its eight options are the combinations of current / average / 1% low).
+	// game controls: a toggle for the HUD vital-bar value text + its format dropdown, the same pair for the
+	// exp-bar value text, and the single FPS read-out dropdown (eight combinations of current / average / 1% low).
 	toggle m_show_values;
 	dropdown m_stat_format;
+	toggle m_show_exp_value;
+	dropdown m_exp_format;
 	dropdown m_fps;
 
 #ifdef DEF_CLAUDE_TESTING

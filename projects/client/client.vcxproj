@@ -51,6 +51,9 @@
     <ClCompile Include="camera.cpp" />
     <ClCompile Include="character_create_screen.cpp" />
     <ClCompile Include="character_select_screen.cpp" />
+    <ClCompile Include="character_sheet_dialog.cpp" />
+    <ClCompile Include="portrait.cpp" />
+    <ClCompile Include="character_sheet_test_screen.cpp" />
     <ClCompile Include="character_test_screen.cpp" />
     <ClCompile Include="content_box.cpp" />
     <ClCompile Include="dialog.cpp" />
@@ -65,6 +68,10 @@
     <ClCompile Include="font.cpp" />
     <ClCompile Include="game_settings.cpp" />
     <ClCompile Include="graphics_settings.cpp" />
+    <ClCompile Include="inventory_panel.cpp" />
+    <ClCompile Include="item_catalog.cpp" />
+    <ClCompile Include="item_hitmask.cpp" />
+    <ClCompile Include="item_text.cpp" />
     <ClCompile Include="lang.cpp" />
     <ClCompile Include="panel.cpp" />
     <ClCompile Include="fog_field.cpp" />
@@ -107,6 +114,9 @@
     <ClInclude Include="camera.h" />
     <ClInclude Include="character_create_screen.h" />
     <ClInclude Include="character_select_screen.h" />
+    <ClInclude Include="character_sheet_dialog.h" />
+    <ClInclude Include="portrait.h" />
+    <ClInclude Include="character_sheet_test_screen.h" />
     <ClInclude Include="character_test_screen.h" />
     <ClInclude Include="content_box.h" />
     <ClInclude Include="dialog.h" />
@@ -118,6 +128,10 @@
     <ClInclude Include="clipboard.h" />
     <ClInclude Include="events.h" />
     <ClInclude Include="exit_screen.h" />
+    <ClInclude Include="inventory_panel.h" />
+    <ClInclude Include="item_catalog.h" />
+    <ClInclude Include="item_hitmask.h" />
+    <ClInclude Include="item_text.h" />
     <ClInclude Include="lang.h" />
     <ClInclude Include="panel.h" />
     <ClInclude Include="fog_field.h" />

@@ -40,23 +40,6 @@ std::string window_mode_name(window_mode mode)
 	}
 }
 
-scaling_filter parse_filter(const std::string& text, scaling_filter fallback)
-{
-	if (text == "sharp_bilinear") return scaling_filter::sharp_bilinear;
-	if (text == "integer_perfect") return scaling_filter::integer_perfect;
-	log::warning("client.json: unknown scaling_filter '{}', using default", text);
-	return fallback;
-}
-
-std::string filter_name(scaling_filter filter)
-{
-	switch (filter)
-	{
-	case scaling_filter::sharp_bilinear: return "sharp_bilinear";
-	case scaling_filter::integer_perfect: return "integer_perfect";
-	default: return "sharp_bilinear";
-	}
-}
 
 aspect_mode parse_aspect(const std::string& text, aspect_mode fallback)
 {
@@ -131,8 +114,6 @@ graphics_settings load_graphics_settings(const std::filesystem::path& config_pat
 		settings.output_height = graphics.value("output_height", settings.output_height);
 		settings.vsync = graphics.value("vsync", settings.vsync);
 		settings.fps_cap = graphics.value("fps_cap", settings.fps_cap);
-		settings.filter = parse_filter(graphics.value("scaling_filter", filter_name(settings.filter)),
-		                               settings.filter);
 		settings.aspect = parse_aspect(graphics.value("aspect_mode", aspect_name(settings.aspect)),
 		                               settings.aspect);
 		settings.shadow = parse_shadow(graphics.value("shadow_mode", shadow_name(settings.shadow)),
@@ -170,7 +151,6 @@ bool save_graphics_settings(const graphics_settings& settings, const std::filesy
 	graphics["output_height"] = settings.output_height;
 	graphics["vsync"] = settings.vsync;
 	graphics["fps_cap"] = settings.fps_cap;
-	graphics["scaling_filter"] = filter_name(settings.filter);
 	graphics["aspect_mode"] = aspect_name(settings.aspect);
 	graphics["shadow_mode"] = shadow_name(settings.shadow);
 	graphics["damage_numbers_sprite_font"] = settings.damage_numbers_sprite_font;

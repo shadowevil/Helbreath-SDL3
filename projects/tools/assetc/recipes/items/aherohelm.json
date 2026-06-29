@@ -1,4 +1,4 @@
-{
+﻿{
     "output_pak":  "assets/client/sprites/items/aherohelm.pak",
     "notes":  "item art \u0027aherohelm\u0027 (armor rule; sources MHHelm2/WHHelm2, appearance M=10 W=10). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: aHeroHelm(M) (id 403, color 0); aHeroHelm(W) (id 404, color 0)",
     "sprites":  [

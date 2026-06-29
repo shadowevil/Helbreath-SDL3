@@ -62,6 +62,9 @@ private:
 	std::unique_ptr<font> m_dialog_font_label;
 	sprite_collection m_ui_screens;
 	sprite_collection m_ui_widgets;
+	// the item icon sheets (item_atlases.pak: ground / pack / equip), shared via screen_context so the
+	// inventory panel (and later the paper doll / ground items) draw item icons from one loaded collection.
+	sprite_collection m_item_atlases;
 	// shared PLAYER compositor: its body/hair/underwear paks load once per process and survive
 	// screen transitions (exposed via screen_context as the abstract entity_renderer&)
 	std::optional<player_renderer> m_entities;

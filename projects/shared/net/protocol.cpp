@@ -46,6 +46,13 @@ void payload_writer::write_fixed_string(std::string_view text, std::size_t field
 	m_bytes.insert(m_bytes.end(), field_size - copied, 0);
 }
 
+void payload_writer::write_string(std::string_view text)
+{
+	const std::size_t length = std::min<std::size_t>(text.size(), 0xffff);
+	write_u16(static_cast<std::uint16_t>(length));
+	m_bytes.insert(m_bytes.end(), text.begin(), text.begin() + static_cast<std::ptrdiff_t>(length));
+}
+
 message payload_writer::take(delivery_class delivery)
 {
 	message out;
@@ -108,6 +115,19 @@ std::string payload_reader::read_fixed_string(std::size_t field_size)
 	return std::string(begin, length);
 }
 
+std::string payload_reader::read_string()
+{
+	const std::size_t length = read_u16();
+	if (m_position + length > m_payload.size())
+	{
+		m_valid = false;
+		return {};
+	}
+	const auto* begin = reinterpret_cast<const char*>(m_payload.data() + m_position);
+	m_position += length;
+	return std::string(begin, length);
+}
+
 std::optional<message_id> peek_message_id(const message& received)
 {
 	if (received.payload.size() < 2)
@@ -159,6 +179,33 @@ void read_appearance(payload_reader& reader, hb::shared::game::appearance& look)
 	look.underwear_color = reader.read_u8();
 }
 
+// a player's visible worn equipment: a u8 count then {u16 display_id, u8 slot} per piece (plain values, no
+// packing). Clamped to max_worn_items on both ends. Shared by entity_appeared and entity_equipment_updated.
+void write_worn(payload_writer& writer, const std::vector<worn_item>& worn)
+{
+	const std::size_t count = std::min(worn.size(), max_worn_items);
+	writer.write_u8(static_cast<std::uint8_t>(count));
+	for (std::size_t i = 0; i < count; ++i)
+	{
+		writer.write_u16(worn[i].display_id);
+		writer.write_u8(worn[i].equip_position);
+	}
+}
+
+void read_worn(payload_reader& reader, std::vector<worn_item>& worn)
+{
+	const std::size_t count = std::min<std::size_t>(reader.read_u8(), max_worn_items);
+	worn.clear();
+	worn.reserve(count);
+	for (std::size_t i = 0; i < count; ++i)
+	{
+		worn_item piece;
+		piece.display_id = reader.read_u16();
+		piece.equip_position = reader.read_u8();
+		worn.push_back(piece);
+	}
+}
+
 void write_character_list(payload_writer& writer, const std::vector<character_summary>& characters)
 {
 	const std::size_t count = std::min(characters.size(), character_slot_count);
@@ -186,6 +233,43 @@ std::vector<character_summary> read_character_list(payload_reader& reader)
 		characters.push_back(std::move(entry));
 	}
 	return characters;
+}
+
+// one owned item, fields in declared order (i16 positions ride as u16, like the move messages)
+void write_inventory_item(payload_writer& writer, const inventory_item& item)
+{
+	writer.write_u64(item.guid);
+	writer.write_u32(item.item_id);
+	writer.write_u32(item.display_id);
+	writer.write_u16(item.quantity);
+	writer.write_u8(item.equip_position);
+	writer.write_u8(item.item_type);
+	writer.write_u8(item.item_sub_type);
+	writer.write_u8(item.material_type);
+	writer.write_u8(item.location);
+	writer.write_u16(static_cast<std::uint16_t>(item.pos_x));
+	writer.write_u16(static_cast<std::uint16_t>(item.pos_y));
+	writer.write_u8(item.pos_z);
+	writer.write_string(item.name);
+	writer.write_string(item.description);
+}
+
+void read_inventory_item(payload_reader& reader, inventory_item& item)
+{
+	item.guid = reader.read_u64();
+	item.item_id = reader.read_u32();
+	item.display_id = reader.read_u32();
+	item.quantity = reader.read_u16();
+	item.equip_position = reader.read_u8();
+	item.item_type = reader.read_u8();
+	item.item_sub_type = reader.read_u8();
+	item.material_type = reader.read_u8();
+	item.location = reader.read_u8();
+	item.pos_x = static_cast<std::int16_t>(reader.read_u16());
+	item.pos_y = static_cast<std::int16_t>(reader.read_u16());
+	item.pos_z = reader.read_u8();
+	item.name = reader.read_string();
+	item.description = reader.read_string();
 }
 
 } // namespace
@@ -474,6 +558,8 @@ message world_enter_response::serialize() const
 	write_appearance(writer, look);
 	writer.write_fixed_string(name, character_name_size);
 	writer.write_u16(level);
+	writer.write_u64(experience);
+	writer.write_u64(experience_next);
 	writer.write_i32(hp);
 	writer.write_i32(max_hp);
 	writer.write_i32(mp);
@@ -504,6 +590,8 @@ std::optional<world_enter_response> world_enter_response::deserialize(const mess
 		read_appearance(reader, response.look);
 		response.name = reader.read_fixed_string(character_name_size);
 		response.level = reader.read_u16();
+		response.experience = reader.read_u64();
+		response.experience_next = reader.read_u64();
 		response.hp = reader.read_i32();
 		response.max_hp = reader.read_i32();
 		response.mp = reader.read_i32();
@@ -636,6 +724,7 @@ message entity_appeared::serialize() const
 	writer.write_u8(engagement);
 	writer.write_u8(invulnerable);
 	writer.write_i32(criminal_count);
+	write_worn(writer, worn); // appended last: the worn overlay set (players; empty for creatures)
 	return writer.take();
 }
 
@@ -656,6 +745,24 @@ std::optional<entity_appeared> entity_appeared::deserialize(const message& recei
 		value.engagement = reader.read_u8();
 		value.invulnerable = reader.read_u8();
 		value.criminal_count = reader.read_i32();
+		read_worn(reader, value.worn);
+	});
+}
+
+message entity_equipment_updated::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(object_id);
+	write_worn(writer, worn);
+	return writer.take();
+}
+
+std::optional<entity_equipment_updated> entity_equipment_updated::deserialize(const message& received)
+{
+	return read_message<entity_equipment_updated>(received, [](payload_reader& reader, auto& value)
+	{
+		value.object_id = reader.read_u32();
+		read_worn(reader, value.worn);
 	});
 }
 
@@ -777,6 +884,39 @@ std::optional<entity_hp> entity_hp::deserialize(const message& received)
 	});
 }
 
+message entity_experience::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(object_id);
+	writer.write_u16(level);
+	writer.write_u64(experience);
+	writer.write_u64(experience_next);
+	writer.write_i32(hp);
+	writer.write_i32(max_hp);
+	writer.write_i32(mp);
+	writer.write_i32(max_mp);
+	writer.write_i32(sp);
+	writer.write_i32(max_sp);
+	return writer.take();
+}
+
+std::optional<entity_experience> entity_experience::deserialize(const message& received)
+{
+	return read_message<entity_experience>(received, [](payload_reader& reader, auto& value)
+	{
+		value.object_id = reader.read_u32();
+		value.level = reader.read_u16();
+		value.experience = reader.read_u64();
+		value.experience_next = reader.read_u64();
+		value.hp = reader.read_i32();
+		value.max_hp = reader.read_i32();
+		value.mp = reader.read_i32();
+		value.max_mp = reader.read_i32();
+		value.sp = reader.read_i32();
+		value.max_sp = reader.read_i32();
+	});
+}
+
 message ground_item_appeared::serialize() const
 {
 	payload_writer writer(id);
@@ -830,6 +970,80 @@ std::optional<pickup_request> pickup_request::deserialize(const message& receive
 	{
 		value.ground_instance_id = reader.read_u32();
 	});
+}
+
+message inventory_update::serialize() const
+{
+	payload_writer writer(id);
+	const std::size_t count = std::min(items.size(), max_inventory_items);
+	writer.write_u16(static_cast<std::uint16_t>(count));
+	for (std::size_t i = 0; i < count; ++i)
+	{
+		write_inventory_item(writer, items[i]);
+	}
+	return writer.take();
+}
+
+std::optional<inventory_update> inventory_update::deserialize(const message& received)
+{
+	return read_message<inventory_update>(received, [](payload_reader& reader, auto& value)
+	{
+		const std::size_t count = std::min<std::size_t>(reader.read_u16(), max_inventory_items);
+		value.items.reserve(count);
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			inventory_item item;
+			read_inventory_item(reader, item);
+			value.items.push_back(item);
+		}
+	});
+}
+
+message inventory_move_request::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u64(guid);
+	writer.write_u16(static_cast<std::uint16_t>(pos_x));
+	writer.write_u16(static_cast<std::uint16_t>(pos_y));
+	writer.write_u8(pos_z);
+	return writer.take();
+}
+
+std::optional<inventory_move_request> inventory_move_request::deserialize(const message& received)
+{
+	return read_message<inventory_move_request>(received, [](payload_reader& reader, auto& value)
+	{
+		value.guid = reader.read_u64();
+		value.pos_x = static_cast<std::int16_t>(reader.read_u16());
+		value.pos_y = static_cast<std::int16_t>(reader.read_u16());
+		value.pos_z = reader.read_u8();
+	});
+}
+
+message equip_request::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u64(guid);
+	return writer.take();
+}
+
+std::optional<equip_request> equip_request::deserialize(const message& received)
+{
+	return read_message<equip_request>(received, [](payload_reader& reader, auto& value)
+	{ value.guid = reader.read_u64(); });
+}
+
+message unequip_request::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u64(guid);
+	return writer.take();
+}
+
+std::optional<unequip_request> unequip_request::deserialize(const message& received)
+{
+	return read_message<unequip_request>(received, [](payload_reader& reader, auto& value)
+	{ value.guid = reader.read_u64(); });
 }
 
 message creature_spawn_region::serialize() const

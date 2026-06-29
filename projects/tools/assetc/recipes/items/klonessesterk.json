@@ -1,4 +1,4 @@
-{
+﻿{
     "output_pak":  "assets/client/sprites/items/klonessesterk.pak",
     "notes":  "item art \u0027klonessesterk\u0027 (melee rule; sources MKlonessAstock/WKlonessAstock, appearance M=18 W=18). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: KlonessEsterk (id 851, color 0)",
     "sprites":  [

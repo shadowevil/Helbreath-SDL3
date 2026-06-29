@@ -1,4 +1,4 @@
-{
+﻿{
     "output_pak":  "assets/client/sprites/items/fullhelm.pak",
     "notes":  "item art \u0027fullhelm\u0027 (armor rule; sources MHelm1/WHelm1, appearance M=1 W=1). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: FullHelm(M) (id 601, color 0); KnightFullHelm(M) (id 679, color 11); SangAhFullHel (id 701, color 6); DarkKnightFullHelm (id 707, color 6); FullHelm(W) (id 603, color 0); KnightFullHelm(W) (id 680, color 11); DarkKnightFullHelmW (id 725, color 6)",
     "sprites":  [

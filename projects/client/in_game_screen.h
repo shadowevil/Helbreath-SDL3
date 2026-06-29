@@ -4,7 +4,9 @@
 #include "creature_hitmask.h"
 #include "dialog.h"
 #include "graphics_settings.h"
+#include "inventory_panel.h"
 #include "minimap.h"
+#include "portrait.h"
 #include "screen.h"
 #include "shadow.h"
 #include "tile_atlas.h"
@@ -17,6 +19,7 @@
 #include "shared/game/player.h"
 #include "shared/util/claude_testing.h"
 
+#include <span>
 #include <vector>
 
 #include <chrono>
@@ -64,6 +67,9 @@ struct remote_entity
 	std::string display_name;     // the streamed name (a player's name, used on its nameplate; creatures use
 	                              // the entity registry for theirs, but it is stored for both)
 	bool is_creature = false;
+	// the player's worn equipment overlay (display_id + slot per piece) - the per-entity cache the user
+	// described: seeded by entity_appeared, overridden by entity_equipment_updated, dropped when it vanishes.
+	std::vector<panel_item> worn;
 	bool dead = false;            // a creature that took its killing blow (playing the dying animation)
 	double fade_elapsed = -1.0;   // corpse fade-out clock: < 0 = not fading; >= 0 counts up once the server
 	                              // retires the corpse (entity_vanished), driving alpha 1 -> 0 then removal
@@ -138,6 +144,10 @@ private:
 	// nearest-the-camera draws on top (the original's row-major object order). Entities are interleaved
 	// with objects by tile position - a character below a tree overdraws it, above it is overdrawn.
 	void draw_world_sorted(renderer& target, double extra_seconds);
+	// Overlays a player's worn equipment on the body (over the same foot anchor), resolving each piece's
+	// display_id to its world model. Fed the local player's m_equipped_items or a remote player's cached worn.
+	void draw_player_equipment(const hb::shared::game::entity& subject, std::span<const panel_item> equipped,
+	                           int x, int y);
 	// Draws the combat-feedback overlay (above the world): each creature's name label and the floating
 	// damage numbers. Drawn crisp in the UI layer, positioned from each creature's silhouette top.
 	void draw_entity_overlays(renderer& target, double extra_seconds);
@@ -224,6 +234,22 @@ private:
 	// so the floating-number feedback can be screenshotted without a human clicking
 	bool m_damage_demo = false;
 	double m_damage_demo_timer = 0.0;
+	// capture hook (HB_OPEN_INVENTORY env var): auto-open the inventory window on enter, so the bag (and the
+	// items the server streams into it) can be screenshotted on the networked path without a human clicking
+	bool m_open_inventory_on_enter = false;
+	// capture hook (HB_INVENTORY_DEMO env var): once items have streamed in, grab the first item (as a
+	// left-press would) and park the cursor on it, so the hover highlight + held tooltip render for a
+	// screenshot without a human at the mouse. Fires once.
+	bool m_inventory_demo = false;
+	bool m_inventory_demo_done = false;
+	// capture hook (HB_INVENTORY_DRAG env var): extends the demo - after grabbing the first item, drag it a
+	// fixed delta and release, exercising the move->persist round-trip (the new pos lands in player.db).
+	bool m_inventory_drag = false;
+	// capture hooks: HB_OPEN_CHARSHEET auto-opens the Character window; HB_AUTO_EQUIP equips the first bag
+	// item once the snapshot arrives (exercises the equip request -> server -> resnapshot round-trip).
+	bool m_open_charsheet_on_enter = false;
+	bool m_auto_equip_on_enter = false;
+	bool m_auto_equip_done = false;
 	double m_smoothed_render_seconds = 0.0; // exponential average of per-frame draw cost ("draw X ms")
 	std::size_t m_last_tiles_drawn = 0;
 
@@ -299,6 +325,11 @@ private:
 		int max_sp = 0;
 		int hunger = 0;
 		int max_hunger = 0;
+		// progression: experience earned INTO the current level + what the next level needs (0 at the cap,
+		// which the exp bar reads as full). The server owns the curve; the bar is a pure ratio of these two.
+		std::uint64_t experience = 0;
+		std::uint64_t experience_next = 0;
+		int level = 1;
 	};
 	vitals m_vitals;
 	// smoothed bar fill fractions (0=hp,1=mp,2=sp,3=hunger), eased toward the true value each update so a
@@ -339,6 +370,14 @@ private:
 	bool m_right_held = false;
 	int m_hud_pressed_action = -1; // action-grid cell held down by the mouse (placeholder feedback), or -1
 	dialog_manager m_dialogs;      // in-game dialog windows (the Settings window, opened from the HUD button)
+	inventory_panel m_inventory;   // the inventory window, toggled by the (row 0, col 1) action-bar button
+	portrait_compositor m_portrait; // the character head portrait drawn inside the HUD portrait ring
+	bool m_inventory_front = false; // focus vs the dialog windows: true = inventory drawn + handled over them
+	// the player's bag contents, drawn free-floating on the inventory panel. Replaced wholesale from each
+	// inventory_update snapshot split by location: bag items free-float on the inventory panel; equipped
+	// items drive the character-sheet doll + slots. Both rebuilt wholesale on each snapshot.
+	std::vector<panel_item> m_owned_items;
+	std::vector<panel_item> m_equipped_items;
 	// running: effective run = holding shift (m_context.shift_down) OR the latched toggle (Ctrl+R, stored in
 	// m_context.game.run_toggle). Read only when a step STARTS (at a tile boundary), so it never flips mid-slide.
 	double m_repath_timer_seconds = 0.0;
@@ -364,6 +403,13 @@ private:
 	// player's swing is predicted locally; the damage number + kill come back via attack_event. attack_type
 	// is 0 basic / 1 dash / 2 critical; stance is 0 peace / 1 combat (a peace basic deals zero damage).
 	void send_attack_request(std::uint32_t target_id, std::uint8_t attack_type, std::uint8_t stance);
+	// Persists a dragged inventory item's new panel position to the server (no-op when not networked - a
+	// local test keeps the move only in memory). The client already moved it; this just makes it durable.
+	void send_inventory_move(std::uint64_t guid, int pos_x, int pos_y, int pos_z);
+	// Equip an owned bag item (server resolves the slot + conflicts) / take an equipped item off. No-ops when
+	// not networked. The server re-sends the full inventory snapshot, which rebuilds the bag + equipped views.
+	void send_equip(std::uint64_t guid);
+	void send_unequip(std::uint64_t guid);
 	// Starts a swing at a target NOW: faces it, predicts the stance/type-appropriate animation (peace basic
 	// -> attack_peace; otherwise the combat swing), and sends the request when networked. The caller has
 	// already checked reach + that the player is settled and not mid-swing.

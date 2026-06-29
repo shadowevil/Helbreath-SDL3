@@ -1,4 +1,4 @@
-{
+﻿{
     "output_pak":  "assets/client/sprites/items/plateleggings.pak",
     "notes":  "item art \u0027plateleggings\u0027 (armor rule; sources MLeggings/WLeggings, appearance M=4 W=5). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: PlateLeggings(M) (id 462, color 0); KnightPlateLeg(M) (id 677, color 11); SangAhLeggings (id 702, color 6); DarkKnightLeggings (id 708, color 6); DarkMageLeggings (id 713, color 6); PlateLeggings(W) (id 483, color 0); KnightPlateLeg(W) (id 678, color 11); DarkKnightLeggingsW (id 726, color 6); DarkMageLeggingsW (id 731, color 6)",
     "sprites":  [

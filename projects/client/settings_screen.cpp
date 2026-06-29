@@ -218,8 +218,6 @@ settings_screen::settings_screen(screen_context& context)
 
 	m_window_mode.set_options({"Windowed", "Borderless letterbox", "Borderless widescreen"});
 	m_window_mode.set_selected(window_mode_index(g));
-	m_filter.set_options({"Sharp Bilinear", "Integer (crisp)"});
-	m_filter.set_selected(g.filter == scaling_filter::sharp_bilinear ? 0 : 1);
 	m_shadow.set_options({"Off", "Crisp", "Crisp + soft tip", "Soft"});
 	m_shadow.set_selected(static_cast<int>(g.shadow));
 	m_fps_cap.set_options({"Uncapped", "30 FPS", "60 FPS", "120 FPS", "144 FPS", "240 FPS"});
@@ -244,6 +242,9 @@ settings_screen::settings_screen(screen_context& context)
 	m_show_values.set_value(m_context.game.show_stat_values);
 	m_stat_format.set_options({"Numeric", "Current/Max", "Percentage"});
 	m_stat_format.set_selected(static_cast<int>(m_context.game.stat_format));
+	m_show_exp_value.set_value(m_context.game.show_exp_value);
+	m_exp_format.set_options({"Percentage", "Next level", "Current / Next"});
+	m_exp_format.set_selected(static_cast<int>(m_context.game.exp_format));
 	m_fps.set_options({"None", "FPS", "FPS, Average", "FPS, Average, 1%", "FPS, 1%", "Average, 1%", "Average",
 	                   "1%"});
 	m_fps.set_selected(static_cast<int>(m_context.game.fps));
@@ -302,7 +303,6 @@ std::vector<settings_screen::setting_row> settings_screen::category_rows(categor
 		rows.push_back({"VSync", &m_vsync, nullptr, nullptr, -1});
 		rows.push_back({"Anti-aliasing", &m_antialiasing, nullptr, nullptr, -1});
 		rows.push_back({"Shadows", nullptr, &m_shadow, nullptr, -1});
-		rows.push_back({"Scaling filter", nullptr, &m_filter, nullptr, -1});
 		rows.push_back({"FPS cap", nullptr, &m_fps_cap, nullptr, -1});
 		rows.push_back({"Action-bar size", nullptr, nullptr, &m_bar_scale, -1, true});
 		rows.push_back({"UI scale", nullptr, &m_ui_scale, nullptr, -1, true});
@@ -313,6 +313,8 @@ std::vector<settings_screen::setting_row> settings_screen::category_rows(categor
 	case category::game:
 		rows.push_back({"Show stat values", &m_show_values, nullptr, nullptr, -1});
 		rows.push_back({"Value format", nullptr, &m_stat_format, nullptr, -1});
+		rows.push_back({"Show exp value", &m_show_exp_value, nullptr, nullptr, -1});
+		rows.push_back({"Exp value format", nullptr, &m_exp_format, nullptr, -1});
 		rows.push_back({"FPS read-out", nullptr, &m_fps, nullptr, -1});
 		break;
 	case category::system:
@@ -388,11 +390,6 @@ void settings_screen::apply_change(const setting_row& row)
 	if (row.tog == &m_vsync) { g.vsync = m_vsync.value(); apply_graphics(); }
 	else if (row.tog == &m_antialiasing) { g.antialiasing = m_antialiasing.value(); apply_graphics(); }
 	else if (row.drop == &m_shadow) { g.shadow = static_cast<shadow_mode>(m_shadow.selected()); apply_graphics(); }
-	else if (row.drop == &m_filter)
-	{
-		g.filter = (m_filter.selected() == 0) ? scaling_filter::sharp_bilinear : scaling_filter::integer_perfect;
-		apply_graphics();
-	}
 	else if (row.drop == &m_fps_cap)
 	{
 		g.fps_cap = fps_cap_presets[static_cast<std::size_t>(m_fps_cap.selected())];
@@ -414,6 +411,12 @@ void settings_screen::apply_change(const setting_row& row)
 	else if (row.drop == &m_stat_format)
 	{
 		gm.stat_format = static_cast<stat_value_format>(m_stat_format.selected());
+		persist_game();
+	}
+	else if (row.tog == &m_show_exp_value) { gm.show_exp_value = m_show_exp_value.value(); persist_game(); }
+	else if (row.drop == &m_exp_format)
+	{
+		gm.exp_format = static_cast<exp_value_format>(m_exp_format.selected());
 		persist_game();
 	}
 	else if (row.drop == &m_fps) { gm.fps = static_cast<fps_display>(m_fps.selected()); persist_game(); }

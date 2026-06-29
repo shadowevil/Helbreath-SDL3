@@ -1,5 +1,6 @@
 #include "world_runtime.h"
 
+#include "shared/game/item.h"
 #include "shared/game/relationship.h"
 #include "shared/game/spawn.h"
 #include "shared/net/ports.h"
@@ -92,6 +93,13 @@ constexpr std::uint8_t attack_type_dash = 1;
 constexpr std::uint8_t attack_type_critical = 2;
 // attack_request.stance values (a basic swing in peace stance is animation-only - zero damage)
 constexpr std::uint8_t stance_peace = 0;
+// experience reward shaping: a creature's "effective hp" (how much it really takes to kill) is its raw hp
+// lifted by how much its defense blunts each hit - ehp = hp * (1 + defense/softness). A larger softness
+// makes defense matter less; this value keeps a typical low-level defense a modest (~10-30%) bump, so the
+// exp band tracks hp first and defense second. The instance's effective hp positions it within its
+// template's authored [experience_min, experience_max] band (the band's extremes ARE the hp/defense roll
+// extremes), so a tough roll pays more than a weak one of the same kind.
+constexpr double creature_defense_softness = 50.0;
 [[nodiscard]] bool known_contains(const std::vector<std::uint32_t>& ids, std::uint32_t id)
 {
 	return std::find(ids.begin(), ids.end(), id) != ids.end();
@@ -127,15 +135,39 @@ std::int64_t as_int64(const hb::shared::db::value& column)
 	return std::get<std::int64_t>(column);
 }
 
+// the locale whose item text the server serves to clients. A per-client locale negotiation can replace
+// this; until then every client gets the default locale's name/description.
+constexpr const char* default_locale = "enUS";
+
+// current wall-clock time in UTC epoch milliseconds (item timestamps; player.db stores ms).
+std::int64_t now_epoch_ms()
+{
+	return std::chrono::duration_cast<std::chrono::milliseconds>(
+	           std::chrono::system_clock::now().time_since_epoch())
+	    .count();
+}
+
 } // namespace
 
 world_runtime::world_runtime(hb::shared::db::database& player, hb::shared::db::database& gamedata,
-                             map_service& maps, creature_service& creatures, const combat_config& combat,
-                             std::uint16_t interserver_port, std::uint16_t game_port,
-                             std::size_t max_players)
-	: m_player(player), m_gamedata(gamedata), m_maps(maps), m_creatures(creatures), m_combat(combat),
-	  m_interserver_port(interserver_port), m_game_port(game_port), m_max_players(max_players)
+                             map_service& maps, creature_service& creatures, item_service& items,
+                             const combat_config& combat, const leveling_config& leveling,
+                             std::uint16_t interserver_port, std::uint16_t game_port, std::size_t max_players)
+	: m_player(player), m_gamedata(gamedata), m_maps(maps), m_creatures(creatures), m_items(items),
+	  m_combat(combat), m_leveling(leveling), m_interserver_port(interserver_port), m_game_port(game_port),
+	  m_max_players(max_players)
 {
+	// precompute the per-level requirement table once; log the curve at a few milestones for review/tuning
+	m_levels.build(m_leveling);
+	hb::log::info("leveling: cap {}, curve base {:.1f} L^{:.2f} x{:.2f}, gained x{:.2f}", m_leveling.max_level,
+	              m_leveling.base, m_leveling.exponent, m_leveling.curve_factor, m_leveling.gained_factor);
+	for (const int level : {1, 5, 10, 20, 50, 100, m_leveling.max_level - 1})
+	{
+		if (level >= 1 && level < m_leveling.max_level)
+		{
+			hb::log::info("  level {:>3} -> next requires {} exp", level, m_levels.bracket(level));
+		}
+	}
 }
 
 std::size_t world_runtime::population() const
@@ -335,7 +367,7 @@ hb::shared::net::world_enter_response world_runtime::handle_world_enter(
 		"characters",
 		{"name", "sex", "skin", "hair_style", "hair_color", "underwear_color", "strength", "vitality",
 		 "dexterity", "intelligence", "magic", "charisma", "level", "hunger", "faction", "engagement",
-		 "is_criminal", "cur_hp", "cur_mp", "cur_sp"},
+		 "is_criminal", "cur_hp", "cur_mp", "cur_sp", "experience"},
 		{{"id", claimed->character_id}}, 1);
 	if (rows.empty())
 	{
@@ -417,10 +449,51 @@ hb::shared::net::world_enter_response world_runtime::handle_world_enter(
 	session.current_hp = restore_pool(as_int64(row.at("cur_hp")), max_hp);
 	session.current_mp = restore_pool(as_int64(row.at("cur_mp")), max_mp);
 	session.current_sp = restore_pool(as_int64(row.at("cur_sp")), max_sp);
+	// experience earned into the current level (per-level storage); clamp negatives away
+	session.experience = static_cast<std::uint64_t>(std::max<std::int64_t>(0, as_int64(row.at("experience"))));
 	session.hunger = hunger;
 	session.max_hunger = m_combat.hunger_max;
 	session.spawn_x = claimed->spawn.x; // respawn point for now (faction-home town comes later)
 	session.spawn_y = claimed->spawn.y;
+
+	// load the character's owned items from player.db. Each row's gameplay item_id is resolved to a
+	// display_id (the client renders by icon) through the item definitions; an unknown item_id stays in the
+	// database but is not served to the client (logged), honouring the cross-db reference contract
+	// (0008_player_items.sql). Held in the session as the ready-to-send wire shape, sent right after entry.
+	session.inventory.clear();
+	for (const auto& item_row : m_player.select(
+	         "player_items", {"guid", "item_id", "quantity", "location", "pos_x", "pos_y", "pos_z"},
+	         {{"character_id", claimed->character_id}}))
+	{
+		const int item_id = static_cast<int>(as_int64(item_row.at("item_id")));
+		const item_definition* def = m_items.definition_of(item_id);
+		if (def == nullptr)
+		{
+			log::warning("inventory: character {} owns unknown item_id {} (kept in db, not served)",
+			             claimed->character_id, item_id);
+			continue;
+		}
+		hb::shared::net::inventory_item item;
+		item.guid = static_cast<std::uint64_t>(as_int64(item_row.at("guid")));
+		item.item_id = static_cast<std::uint32_t>(item_id);
+		item.display_id = static_cast<std::uint32_t>(def->display_id);
+		item.quantity = static_cast<std::uint16_t>(as_int64(item_row.at("quantity")));
+		item.equip_position = static_cast<std::uint8_t>(def->equip_position);
+		item.item_type = static_cast<std::uint8_t>(def->item_type);
+		item.item_sub_type = static_cast<std::uint8_t>(def->item_sub_type);
+		item.material_type = static_cast<std::uint8_t>(def->material_type);
+		item.location = static_cast<std::uint8_t>(as_int64(item_row.at("location")));
+		item.pos_x = static_cast<std::int16_t>(as_int64(item_row.at("pos_x")));
+		item.pos_y = static_cast<std::int16_t>(as_int64(item_row.at("pos_y")));
+		item.pos_z = static_cast<std::uint8_t>(as_int64(item_row.at("pos_z")));
+		// the localized tooltip text for the client (default locale for now; no per-client locale yet)
+		const auto name_found = def->names.find(default_locale);
+		const auto desc_found = def->descriptions.find(default_locale);
+		item.name = name_found != def->names.end() ? name_found->second : std::string{};
+		item.description = desc_found != def->descriptions.end() ? desc_found->second : std::string{};
+		session.inventory.push_back(item);
+	}
+	log::info("inventory: character {} loaded {} item(s)", claimed->character_id, session.inventory.size());
 
 	response.result = world_enter_result::ok;
 	response.object_id = object_id;
@@ -431,6 +504,10 @@ hb::shared::net::world_enter_response world_runtime::handle_world_enter(
 	response.look = look;
 	response.name = name;
 	response.level = level;
+	// experience into the current level + the next level's requirement (0 at the cap), so the client's bar is
+	// a pure ratio with no curve of its own. bracket() returns 0 past the cap, which the client reads as "full".
+	response.experience = session.experience;
+	response.experience_next = m_levels.bracket(static_cast<int>(level));
 	response.hp = session.current_hp;
 	response.max_hp = max_hp;
 	response.mp = session.current_mp;
@@ -506,6 +583,28 @@ void world_runtime::service_clients(double now)
 						           client->entity.id(), pickup->ground_instance_id);
 					}
 				}
+				else if (id == hb::shared::net::message_id::inventory_move_request)
+				{
+					// the player dragged an owned item to a new panel position: persist it
+					if (const auto move = hb::shared::net::inventory_move_request::deserialize(incoming))
+					{
+						handle_inventory_move(*client, *move);
+					}
+				}
+				else if (id == hb::shared::net::message_id::equip_request)
+				{
+					if (const auto req = hb::shared::net::equip_request::deserialize(incoming))
+					{
+						handle_equip(*client, *req);
+					}
+				}
+				else if (id == hb::shared::net::message_id::unequip_request)
+				{
+					if (const auto req = hb::shared::net::unequip_request::deserialize(incoming))
+					{
+						handle_unequip(*client, *req);
+					}
+				}
 				continue;
 			}
 			// pre-entry: only a valid world-enter is accepted; anything else is ignored
@@ -518,6 +617,11 @@ void world_runtime::service_clients(double now)
 			if (client->entered)
 			{
 				announce_enter(*client); // exchange appearances with everyone already in range
+				// send the character's initial inventory snapshot (a full-state message; later re-sent on
+				// any change). queued right after the enter response, on the same flush.
+				hb::shared::net::inventory_update inventory;
+				inventory.items = client->inventory;
+				client->conn.queue_message(inventory.serialize());
 			}
 			else
 			{
@@ -720,6 +824,15 @@ bool world_runtime::stream_to(client_session& observer, std::uint32_t subject_id
 		{
 			message.engagement = static_cast<std::uint8_t>(as_player->get_engagement());
 			message.criminal_count = as_player->get_criminal_count();
+		}
+		// players carry their worn equipment so the newly-seeing observer draws the on-character overlay; it
+		// seeds the observer's per-entity cache (entity_equipment_updated overrides it after an equip change)
+		if (kind == hb::shared::net::entity_kind::player)
+		{
+			if (const client_session* owner = find_session(subject_id))
+			{
+				message.worn = build_worn(*owner);
+			}
 		}
 		observer.conn.queue_message(message.serialize());
 		observer.known_ids.push_back(subject_id);
@@ -1058,7 +1171,9 @@ void world_runtime::save_player(const client_session& session)
 	m_player.update("characters",
 	                {{"cur_hp", static_cast<std::int64_t>(session.current_hp)},
 	                 {"cur_mp", static_cast<std::int64_t>(session.current_mp)},
-	                 {"cur_sp", static_cast<std::int64_t>(session.current_sp)}},
+	                 {"cur_sp", static_cast<std::int64_t>(session.current_sp)},
+	                 {"level", static_cast<std::int64_t>(session.stats.level)},
+	                 {"experience", static_cast<std::int64_t>(session.experience)}},
 	                {{"id", session.character_id}});
 	if (affected < 0)
 	{
@@ -1087,6 +1202,172 @@ void world_runtime::save_all_players()
 	{
 		log::info("world save: persisted {} player position(s)", saved);
 	}
+}
+
+void world_runtime::handle_inventory_move(client_session& session,
+                                          const hb::shared::net::inventory_move_request& request)
+{
+	// only an item this character actually owns (loaded into the session at entry) may be moved
+	const auto found = std::find_if(session.inventory.begin(), session.inventory.end(),
+	                                [&](const hb::shared::net::inventory_item& item)
+	                                { return item.guid == request.guid; });
+	if (found == session.inventory.end())
+	{
+		log::warning("inventory move from character {} for unowned item guid {} (ignored)",
+		             session.character_id, request.guid);
+		return;
+	}
+	found->pos_x = request.pos_x;
+	found->pos_y = request.pos_y;
+	found->pos_z = request.pos_z;
+	const std::int64_t now = now_epoch_ms();
+	m_player.update("player_items",
+	                {{"pos_x", static_cast<std::int64_t>(request.pos_x)},
+	                 {"pos_y", static_cast<std::int64_t>(request.pos_y)},
+	                 {"pos_z", static_cast<std::int64_t>(request.pos_z)},
+	                 {"last_updated", now}},
+	                {{"guid", static_cast<std::int64_t>(request.guid)}});
+}
+
+void world_runtime::send_inventory_snapshot(client_session& session)
+{
+	hb::shared::net::inventory_update snapshot;
+	snapshot.items = session.inventory;
+	session.conn.queue_message(snapshot.serialize());
+}
+
+std::vector<hb::shared::net::worn_item> world_runtime::build_worn(const client_session& session) const
+{
+	namespace game = hb::shared::game;
+	constexpr auto equipped = static_cast<std::uint8_t>(game::item_location::equipped);
+	std::vector<hb::shared::net::worn_item> worn;
+	for (const hb::shared::net::inventory_item& item : session.inventory)
+	{
+		if (item.location == equipped)
+		{
+			hb::shared::net::worn_item piece;
+			piece.display_id = static_cast<std::uint16_t>(item.display_id);
+			piece.equip_position = item.equip_position;
+			worn.push_back(piece);
+		}
+	}
+	return worn;
+}
+
+void world_runtime::broadcast_equipment_change(client_session& player)
+{
+	const std::uint32_t player_id = player.entity.id();
+	hb::shared::net::entity_equipment_updated message;
+	message.object_id = player_id;
+	message.worn = build_worn(player);
+	for (client_session& observer : m_clients)
+	{
+		// the changer itself gets the authoritative inventory_update; only OTHER observers that already see
+		// this player need the visual update (mirrors the broadcast_npc_stopped observer gate)
+		if (&observer != &player && observer.entered && known_contains(observer.known_ids, player_id))
+		{
+			observer.conn.queue_message(message.serialize());
+		}
+	}
+}
+
+void world_runtime::handle_equip(client_session& session, const hb::shared::net::equip_request& request)
+{
+	namespace game = hb::shared::game;
+	constexpr auto equipped = static_cast<std::uint8_t>(game::item_location::equipped);
+	constexpr auto in_bag = static_cast<std::uint8_t>(game::item_location::inventory);
+	constexpr auto pos_two_hand = static_cast<std::uint8_t>(game::equip_position::two_hand);
+	constexpr auto pos_left_hand = static_cast<std::uint8_t>(game::equip_position::left_hand);
+	constexpr auto pos_right_hand = static_cast<std::uint8_t>(game::equip_position::right_hand);
+
+	const auto found = std::find_if(session.inventory.begin(), session.inventory.end(),
+	                                [&](const hb::shared::net::inventory_item& item)
+	                                { return item.guid == request.guid; });
+	if (found == session.inventory.end())
+	{
+		log::warning("equip from character {} for unowned item guid {} (ignored)", session.character_id,
+		             request.guid);
+		return;
+	}
+	const std::uint8_t slot = found->equip_position;
+	if (slot == static_cast<std::uint8_t>(game::equip_position::none))
+	{
+		log::warning("equip: character {} item guid {} has no equip slot (ignored)", session.character_id,
+		             request.guid);
+		return;
+	}
+	if (found->location == equipped)
+	{
+		return; // already worn
+	}
+
+	const std::int64_t now = now_epoch_ms();
+	// a displaced piece returns to the bag at its PRESERVED slot: equipping only ever flips `location`, so the
+	// item's pos_x/pos_y/pos_z still hold the bag coordinates it had before it was worn. Flip location only -
+	// rewriting the coords here is what used to dump it to the top-left.
+	const auto return_to_bag = [&](hb::shared::net::inventory_item& item)
+	{
+		item.location = in_bag;
+		m_player.update("player_items",
+		                {{"location", static_cast<std::int64_t>(in_bag)}, {"last_updated", now}},
+		                {{"guid", static_cast<std::int64_t>(item.guid)}});
+	};
+
+	// free the destination slot, resolving two-hand vs one-hand / off-hand conflicts: a two-hand weapon and
+	// either hand are mutually exclusive, and a slot already occupied is vacated first.
+	for (hb::shared::net::inventory_item& item : session.inventory)
+	{
+		if (item.guid == found->guid || item.location != equipped)
+		{
+			continue;
+		}
+		const std::uint8_t occupied = item.equip_position;
+		const bool same_slot = occupied == slot;
+		const bool two_hand_clash = (slot == pos_two_hand &&
+		                             (occupied == pos_left_hand || occupied == pos_right_hand)) ||
+		                            ((slot == pos_left_hand || slot == pos_right_hand) &&
+		                             occupied == pos_two_hand);
+		if (same_slot || two_hand_clash)
+		{
+			return_to_bag(item);
+		}
+	}
+
+	found->location = equipped;
+	m_player.update("player_items",
+	                {{"location", static_cast<std::int64_t>(equipped)}, {"last_updated", now}},
+	                {{"guid", static_cast<std::int64_t>(request.guid)}});
+	log::info("inventory: character {} equipped item guid {} to slot {}", session.character_id, request.guid,
+	          static_cast<int>(slot));
+	send_inventory_snapshot(session);
+	broadcast_equipment_change(session); // observers re-skin the now-armed player
+}
+
+void world_runtime::handle_unequip(client_session& session, const hb::shared::net::unequip_request& request)
+{
+	namespace game = hb::shared::game;
+	constexpr auto equipped = static_cast<std::uint8_t>(game::item_location::equipped);
+	constexpr auto in_bag = static_cast<std::uint8_t>(game::item_location::inventory);
+
+	const auto found = std::find_if(session.inventory.begin(), session.inventory.end(),
+	                                [&](const hb::shared::net::inventory_item& item)
+	                                { return item.guid == request.guid; });
+	if (found == session.inventory.end() || found->location != equipped)
+	{
+		log::warning("unequip from character {} for item guid {} that is not equipped (ignored)",
+		             session.character_id, request.guid);
+		return;
+	}
+	// flip location back to the bag ONLY: pos_x/pos_y/pos_z were preserved through the equip (equip writes
+	// only `location`), so the item returns to the exact slot it left from. Do not touch the coords here.
+	found->location = in_bag;
+	const std::int64_t now = now_epoch_ms();
+	m_player.update("player_items",
+	                {{"location", static_cast<std::int64_t>(in_bag)}, {"last_updated", now}},
+	                {{"guid", static_cast<std::int64_t>(request.guid)}});
+	log::info("inventory: character {} unequipped item guid {}", session.character_id, request.guid);
+	send_inventory_snapshot(session);
+	broadcast_equipment_change(session); // observers drop the piece from the player's overlay
 }
 
 world_runtime::client_session* world_runtime::find_session(std::uint32_t object_id)
@@ -1277,6 +1558,14 @@ void world_runtime::handle_attack(client_session& session, const hb::shared::net
 
 	if (killed)
 	{
+		// award the killer this instance's worth (computed from its rolled difficulty), then drop it. Gold
+		// drops are authored (gold_min/max) but not granted yet - there is no inventory/currency system, so a
+		// kill pays experience only for now.
+		const creature_template* tmpl = m_creatures.template_of(target->creature_id);
+		if (tmpl != nullptr)
+		{
+			grant_experience(session, creature_experience_award(*target, *tmpl));
+		}
 		kill_creature(*target, now);
 	}
 }
@@ -1425,6 +1714,82 @@ void world_runtime::kill_creature(npc& subject, double now)
 	subject.moving_streamed = false;
 	subject.entity.start_action(hb::shared::game::creature_action::dying);
 	log::debug("creature {} killed", subject.entity.id());
+}
+
+std::uint64_t world_runtime::creature_experience_award(const npc& subject, const creature_template& tmpl) const
+{
+	// Within one template, damage and crit are fixed - only hp and defense roll per instance - so an
+	// instance's difficulty (and thus its share of the exp band) is its effective hp: raw hp lifted by how
+	// much its defense blunts each incoming hit. The band's extremes are the roll extremes, so the worst
+	// roll lands at experience_min and the best at experience_max.
+	const auto effective_hp = [](double hp, double defense)
+	{
+		return std::max(1.0, hp) * (1.0 + std::max(0.0, defense) / creature_defense_softness);
+	};
+	const double ehp = effective_hp(subject.max_hp, subject.defense);
+	const double ehp_min = effective_hp(tmpl.hp_min, tmpl.defense_min);
+	const double ehp_max = effective_hp(tmpl.hp_max, tmpl.defense_max);
+
+	// position the instance in its band [0,1] (a zero-width band -> the band's floor), map into the authored
+	// [experience_min, experience_max], then apply the per-kill reward multiplier. Always worth at least 1.
+	double position = 0.0;
+	if (ehp_max > ehp_min) position = std::clamp((ehp - ehp_min) / (ehp_max - ehp_min), 0.0, 1.0);
+	const double span = static_cast<double>(std::max(0, tmpl.experience_max - tmpl.experience_min));
+	const double base = static_cast<double>(tmpl.experience_min) + position * span;
+	const long long award = std::llround(base * m_leveling.gained_factor);
+	return static_cast<std::uint64_t>(std::max<long long>(1, award));
+}
+
+void world_runtime::grant_experience(client_session& session, std::uint64_t amount)
+{
+	int level = session.stats.level;
+	std::uint64_t into = session.experience + amount;
+	bool leveled = false;
+
+	// advance through every level the new total crosses. bracket(level) is the requirement to LEAVE `level`
+	// and returns 0 at/after the cap, which both stops the loop and marks "no further progress to bank".
+	for (std::uint64_t need = m_levels.bracket(level); need > 0 && into >= need; need = m_levels.bracket(level))
+	{
+		into -= need;
+		++level;
+		leveled = true;
+	}
+	if (level >= m_levels.max_level())
+	{
+		level = m_levels.max_level();
+		into = 0; // a capped character banks no overflow - the bar sits full with nothing more to earn
+	}
+
+	session.stats.level = level;
+	session.experience = into;
+
+	if (leveled)
+	{
+		// the pool formulas carry a level term, so a new level raises the maxes; a level-up also full-heals
+		// (the original restores the pools on advance). current = max for all three.
+		session.max_hp = m_combat.max_hp.evaluate(session.stats);
+		session.max_mp = m_combat.max_mp.evaluate(session.stats);
+		session.max_sp = m_combat.max_sp.evaluate(session.stats);
+		session.current_hp = session.max_hp;
+		session.current_mp = session.max_mp;
+		session.current_sp = session.max_sp;
+		log::info("player {} ({}) reached level {} (hp {} mp {} sp {})", session.entity.id(), session.name,
+		          level, session.max_hp, session.max_mp, session.max_sp);
+	}
+
+	// always push the result: the bar moves on every kill, and a level-up also carries the new vital pools.
+	hb::shared::net::entity_experience update;
+	update.object_id = session.entity.id();
+	update.level = static_cast<std::uint16_t>(level);
+	update.experience = session.experience;
+	update.experience_next = m_levels.bracket(level);
+	update.hp = session.current_hp;
+	update.max_hp = session.max_hp;
+	update.mp = session.current_mp;
+	update.max_mp = session.max_mp;
+	update.sp = session.current_sp;
+	update.max_sp = session.max_sp;
+	session.conn.queue_message(update.serialize());
 }
 
 void world_runtime::respawn_player(client_session& session, double now)

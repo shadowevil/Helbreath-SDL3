@@ -5,12 +5,14 @@
 #include "autotest.h"
 #include "character_create_screen.h"
 #include "character_select_screen.h"
+#include "character_sheet_test_screen.h" // self-guarded: empty outside DEF_CLAUDE_TESTING
 #include "character_test_screen.h" // self-guarded: empty outside DEF_CLAUDE_TESTING
 #include "entity_test_screen.h"     // self-guarded: empty outside DEF_CLAUDE_TESTING
 #include "object_gallery_screen.h" // self-guarded: empty outside DEF_CLAUDE_TESTING
 #include "shadow_test_screen.h"     // self-guarded: empty outside DEF_CLAUDE_TESTING
 #include "exit_screen.h"
 #include "in_game_screen.h"
+#include "item_catalog.h"
 #include "lang.h"
 #include "loading_screen.h"
 #include "login_screen.h"
@@ -40,7 +42,7 @@ constexpr std::size_t sprite_font_bank_medieval = 0;
 } // namespace
 
 helbreath_game::helbreath_game()
-	: m_ui_screens("ui_screens"), m_ui_widgets("ui_widgets")
+	: m_ui_screens("ui_screens"), m_ui_widgets("ui_widgets"), m_item_atlases("item_atlases")
 {
 }
 
@@ -104,13 +106,25 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 	{
 		return false;
 	}
+	// the item display catalog (display_id -> per-sex atlas frames + model pak), required for any item
+	// rendering; the loading screen verifies frame/model readiness against the atlas before play
+	if (!item_catalog::load(asset_root / "data" / "items.json"))
+	{
+		return false;
+	}
+	// the item icon sheets the catalog's frame indices index into (ground / pack / equip). NEAREST + density
+	// 1.0: the frames are baked at on-screen size (the catalog verifies them), drawn 1:1 like world art.
+	if (!m_item_atlases.load_pak(target, sprites / "item_atlases.pak", 0, false))
+	{
+		return false;
+	}
 
 	m_entities.emplace(target, asset_root);
 	// the creature/npc art is registry-driven: load the display_id -> pak registry, then the compositor
 	// that resolves it. A missing registry is not fatal (creatures simply will not resolve their art).
 	static_cast<void>(m_entity_registry.load(asset_root / "data" / "entity_registry.json"));
 	m_creatures.emplace(target, asset_root, m_entity_registry);
-	m_screen_context.emplace(screen_context{m_ui_screens, m_ui_widgets, *m_font_regular,
+	m_screen_context.emplace(screen_context{m_ui_screens, m_ui_widgets, m_item_atlases, *m_font_regular,
 	                                        *m_font_bold, *m_font_medieval, *m_font_label, m_screen_manager,
 	                                        target, asset_root, m_session,
 	                                        [this]() { m_quit_requested = true; }, *m_entities,
@@ -224,6 +238,16 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 	{
 		m_screen_manager.set_screen<character_test_screen>(
 			std::string(debug_start_screen.substr(std::string_view("test:").size())));
+	}
+	else if (debug_start_screen == "charsheet-test")
+	{
+		m_screen_manager.set_screen<character_sheet_test_screen>();
+	}
+	else if (debug_start_screen.starts_with("charsheet-test:"))
+	{
+		// equip-dialog mockup chooser: charsheet-test:v<0-3>g<0/1>h<n>c<n>s<n>u<n>
+		m_screen_manager.set_screen<character_sheet_test_screen>(
+			std::string(debug_start_screen.substr(std::string_view("charsheet-test:").size())));
 	}
 	else if (debug_start_screen == "objects-test")
 	{

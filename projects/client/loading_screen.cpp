@@ -1,6 +1,7 @@
 #include "loading_screen.h"
 
 #include "asset_ids.h"
+#include "item_catalog.h"
 #include "lang.h"
 #include "main_menu_screen.h"
 #include "screen_manager.h"
@@ -11,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <filesystem>
 #include <format>
 #include <string>
 #include <string_view>
@@ -53,6 +55,14 @@ constexpr std::array<std::string_view, 4> loading_steps{
 
 void loading_screen::update(double step_seconds)
 {
+	// one-shot readiness check: the catalog was parsed at boot; here we verify everything it references
+	// is actually renderable (frame indices within the item atlas, model paks present) before play.
+	if (!m_assets_verified)
+	{
+		m_assets_verified = true;
+		const std::filesystem::path sprites = m_context.asset_root / "sprites";
+		m_assets_ready = item_catalog::verify(sprites / "item_atlases.pak", sprites / "items");
+	}
 	m_elapsed += step_seconds;
 
 	// demo: one full reveal stands in for real loading; the streamed-asset state machine replaces this

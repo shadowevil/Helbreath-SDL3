@@ -40,6 +40,7 @@ struct screen_context
 {
 	sprite_collection& ui_screens;
 	sprite_collection& ui_widgets;
+	sprite_collection& item_atlases; // item_atlases.pak (ground / pack / equip icon sheets) for item rendering
 	font& font_regular;
 	font& font_bold;
 	font& font_medieval; // the original's calligraphic sprite font (titles, names)

@@ -163,12 +163,14 @@ login_screen::login_screen(screen_context& context, std::string autotest_spec)
 	m_context.target.get_output_size(out_w, out_h);
 	build_effects(out_w, out_h);
 
-	// prefill from the remembered username if one is stored
+	// prefill from the remembered username if one is stored; with the account already filled, start the
+	// focus on the password field so the player can type straight into it
 	m_remembered_name = read_remembered(m_context.asset_root);
 	if (!m_remembered_name.empty())
 	{
 		m_account.set_value(m_remembered_name);
 		m_remember = true;
+		m_boxes.activate(1);
 	}
 }
 

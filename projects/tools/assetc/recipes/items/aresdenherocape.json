@@ -1,4 +1,4 @@
-{
+﻿{
     "output_pak":  "assets/client/sprites/items/aresdenherocape.pak",
     "notes":  "item art \u0027aresdenherocape\u0027 (armor rule; sources Mmantle01/Wmantle01, appearance M=1 W=1). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: AresdenHeroCape (id 400, color 0)",
     "sprites":  [

@@ -23,6 +23,13 @@ namespace
 constexpr int fill_overlap = 2;                  // px the fill extends under the border (no seam at the join)
 constexpr int header1_drop = 3;                  // px header type 1 drops onto the box to close the gap
 constexpr int header2_drop = 6;                  // px header type 2 drops onto the box to close the gap
+// the writable parchment band within the ornate type-1 header frame (the rest is gold scrollwork), as
+// fractions of the header frame measured from the baked art (ui_widgets cb_header1_*, source 188x131): the
+// beige fill spans rows ~24..82 of the 131px-tall frame, and begins ~174/188 across each scrollwork cap end.
+// The type-1 title centres in THIS band (not the full frame) and shrinks to fit its width.
+constexpr float header1_parchment_top_frac = 24.0f / 131.0f;
+constexpr float header1_parchment_bottom_frac = 82.0f / 131.0f;
+constexpr float header1_cap_parchment_frac = 174.0f / 188.0f;
 constexpr int bottom_ornament_lift = 3;          // px the bottom ornament rises from sitting flush below
 constexpr float label_width_fraction = 0.465f;   // label width as a fraction of the panel width (header 2; -25%)
 constexpr int label_lift = 11;                   // px the label plate sits above the header's vertical centre
@@ -282,6 +289,39 @@ void draw_content_box_title(renderer& target, sprite& box, const rect& area, fon
 	title_font.draw_text(target, title, label.x + (label.width - title_font.measure_text(title)) / 2,
 	                     label.y + (label.height - title_font.get_line_height()) / 2,
 	                     ui_colors::title_on_label);
+}
+
+void draw_content_box_header1_title(renderer& target, sprite& box, const rect& area, font& title_font,
+                                    std::string_view title)
+{
+	// the ornate header straddles above the panel top edge; centre the title in its UPPER parchment band (the
+	// lower part is gold scrollwork, so the full-frame centre sat too low), and shrink it to fit the band's
+	// width if it would overflow into the scrollwork caps. The band extents come from the baked art.
+	const hb::shared::pak::sprite_frame cap = box.get_frame(ui_widgets::cb_header1_left);
+	const int header_h = cap.logical_height();
+	const int header_y = area.y - header_h + header1_drop;
+	const int band_cy = header_y + static_cast<int>(static_cast<float>(header_h) *
+	                                                (header1_parchment_top_frac + header1_parchment_bottom_frac) /
+	                                                2.0f);
+	const int cap_inset = static_cast<int>(static_cast<float>(cap.logical_width()) * header1_cap_parchment_frac);
+	constexpr int text_margin = 6; // breathing room inside the parchment band
+	const int avail = std::max(1, area.width - 2 * cap_inset - text_margin);
+
+	const int text_w = title_font.measure_text(title);
+	const float scale = text_w > avail ? static_cast<float>(avail) / static_cast<float>(text_w) : 1.0f;
+	const float draw_w = static_cast<float>(text_w) * scale;
+	const float line_h = static_cast<float>(title_font.get_line_height()) * scale;
+	const float tx = static_cast<float>(area.x) + (static_cast<float>(area.width) - draw_w) / 2.0f;
+	const float ty = static_cast<float>(band_cy) - line_h / 2.0f;
+	if (scale < 0.999f)
+	{
+		title_font.draw_text_scaled(target, title, tx, ty, scale, ui_colors::title_on_label);
+	}
+	else
+	{
+		title_font.draw_text(target, title, static_cast<int>(tx), static_cast<int>(ty),
+		                     ui_colors::title_on_label);
+	}
 }
 
 rect draw_standalone_title_plate(renderer& target, sprite& box, font& title_font, std::string_view title,

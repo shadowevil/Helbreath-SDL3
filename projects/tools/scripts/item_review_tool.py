@@ -6,15 +6,17 @@
 #
 #   python item_review_tool.py        starts http://127.0.0.1:8077 and opens it
 #
-# Reads  : the client assets, exactly like the game does: assets/client/items.json,
+# Reads  : the per-item view rows from docs/analysis/item_views_raw.json (items.json itself is now
+#          the deduped display map, not per-item), plus the client assets the game draws:
 #          assets/client/lang.json, assets/client/sprites/*.pak (body/underwear/hair/
 #          equip_doll, item_atlases, items/<model>), the appearance tint tables from
 #          projects/client/appearance_colors.h - paks extracted on demand via
 #          paktool into a build cache.
-# Writes : assets/client/items.json     (corrected frames, immediate effect)
-#          projects/tools/assetc/items_overrides.json (durable record of every hand
-#                                        correction; generate_item_recipes.ps1 re-applies
-#                                        it, so regeneration never loses your edits)
+# Writes : projects/tools/assetc/items_overrides.json (durable record of every hand correction;
+#                                        generate_item_recipes.ps1 re-applies it, so regeneration
+#                                        never loses your edits)
+#          docs/analysis/item_views_raw.json (the same correction mirrored to the per-item sidecar
+#                                        for immediate effect on reload)
 #          build/itemreview/review_state.json (per-item verified checkmarks)
 
 import json
@@ -27,7 +29,10 @@ from pathlib import Path
 
 repo = Path(__file__).resolve().parents[3]
 paktool = repo / "build" / "bin" / "x64" / "debug" / "paktool.exe"
-items_path = repo / "assets" / "client" / "data" / "items.json"
+# items.json is now the deduped DISPLAY map; the per-item rows this tool reviews and corrects live
+# in the raw sidecar. Corrections persist in items_overrides.json (durable) and mirror back to the
+# raw for immediate effect; the generator rebuilds items.json from the item table + overrides.
+raw_path = repo / "docs" / "analysis" / "item_views_raw.json"
 lang_path = repo / "assets" / "client" / "data" / "lang.json"
 colors_header = repo / "projects" / "client" / "appearance_colors.h"
 overrides_path = repo / "projects" / "tools" / "assetc" / "items_overrides.json"
@@ -512,7 +517,7 @@ class handler(http.server.BaseHTTPRequestHandler):
 			frames = [sprite["frames"] for sprite in manifest.get("sprites", [])]
 			models = sorted(p.stem for p in (repo / "assets" / "sprites" / "items").glob("*.pak"))
 			payload = {
-				"items": load_json(items_path, {}).get("items", []),
+				"items": load_json(raw_path, {}).get("items", []),
 				"manifest": frames,
 				"state": load_json(state_path, {}),
 				"overrides": load_json(overrides_path, {}).get("overrides", {}),
@@ -558,9 +563,9 @@ class handler(http.server.BaseHTTPRequestHandler):
 			return
 		if self.path == "/save":
 			incoming = json.loads(body)
-			current = load_json(items_path, {})
+			current = load_json(raw_path, {})
 			current["items"] = incoming["items"]
-			items_path.write_text(json.dumps(current, indent=2), encoding="utf-8")
+			raw_path.write_text(json.dumps(current, indent=2), encoding="utf-8")
 			overrides_doc = {
 				"notes": "hand corrections from item_review_tool.py, applied on top of "
 				         "generated values by generate_item_recipes.ps1 - do not delete",

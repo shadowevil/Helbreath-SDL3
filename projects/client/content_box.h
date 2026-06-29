@@ -58,6 +58,11 @@ void draw_content_box_label(renderer& target, sprite& box, const rect& plate);
 void draw_content_box_title(renderer& target, sprite& box, const rect& area, font& title_font,
                             std::string_view title);
 
+// Draws `title` centered on the ornate (type-1) header's parchment banner, in the dark title ink (the
+// type-1 header has no separate label plate; its parchment IS the title spot).
+void draw_content_box_header1_title(renderer& target, sprite& box, const rect& area, font& title_font,
+                                    std::string_view title);
+
 // Draws a standalone label plate centered at `center_x`, sitting `gap` px above `panel_top` (so it rides
 // just above a panel that has no header), with `title` centered on it. Returns the plate rect.
 rect draw_standalone_title_plate(renderer& target, sprite& box, font& title_font, std::string_view title,

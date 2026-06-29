@@ -25,7 +25,9 @@ constexpr int content_side_pad = 4;    // left inset inside the border, before t
 constexpr int content_right_pad = 3;   // right inset: small, so the scrollbar hugs the border
 constexpr int header_to_content_gap = 2;
 constexpr int content_bottom_gap = 4;  // content keeps clear of the bottom border
-constexpr int tab_overhang_tuck = 5;   // px the tab top tucks under the bottom edge; the rest hangs below
+constexpr int tab_overhang_tuck = 2;   // px the tab top tucks under the bottom edge; the rest hangs below
+                                       // (small, so the tab drops clear of the border instead of overlapping it)
+constexpr int tab_left_inset = 8;      // tabs hang from the LEFT (not centered), inset past the corner
 
 // The live UI scale applied to the in-game dialog windows (clamped defensively; load already clamps).
 // 1.0 = no scaling. Scales the dialog windows only, not the action bar / HUD / menus.
@@ -69,6 +71,9 @@ void render_window_scaled(renderer& target, screen_context& ctx, dialog& window,
 	target.push_scale_about(scale, pivot_x, pivot_y);
 	window.render(target, ctx);
 	target.pop_scale();
+	// cursor-anchored overlays (e.g. an item tooltip) draw at 1:1 OUTSIDE the scale so they sit at the mouse,
+	// not scaled about the panel centre - mirroring how the inventory panel draws its tooltip unscaled.
+	window.render_unscaled_overlay(target, ctx);
 }
 
 bool is_mouse_event(const event& incoming)
@@ -159,7 +164,8 @@ void dialog::ensure_pages()
 void dialog::compute_layout(screen_context& ctx, rect& content_area, int& tabs_top)
 {
 	sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
-	const int header_h = kit.get_frame(ui_widgets::cb_header2_left).logical_height();
+	const std::size_t header_cap = header_kind() == 1 ? ui_widgets::cb_header1_left : ui_widgets::cb_header2_left;
+	const int header_h = kit.get_frame(header_cap).logical_height();
 	const int top_h = kit.get_frame(ui_widgets::cb_thick_t).logical_height();
 	const int side = kit.get_frame(ui_widgets::cb_thick_l).logical_width();
 	const int bottom = kit.get_frame(ui_widgets::cb_thick_b).logical_height();
@@ -192,10 +198,11 @@ void dialog::render(renderer& target, screen_context& ctx)
 	int tabs_top = 0;
 	compute_layout(ctx, content_area, tabs_top);
 
+	const int header = header_kind();
 	content_box_style style{};
 	style.thick_frame = true;
-	style.header = 2;
-	style.show_label = true;
+	style.header = header;
+	style.show_label = header == 2; // only the bar header carries the 3-slice title plate
 	style.bottom_ornament = false;
 	style.close_button = true;
 	style.close_disabled = !can_close();
@@ -204,7 +211,16 @@ void dialog::render(renderer& target, screen_context& ctx)
 	draw_content_box(target, kit, m_panel, style);
 	if (!m_title.empty())
 	{
-		draw_content_box_title(target, kit, m_panel, ctx.font_medieval, m_title);
+		// the modern TTF (rebaked at the dialog scale), not the old calligraphic sprite font
+		font& title_font = ctx.dialog_font_bold;
+		if (header == 1)
+		{
+			draw_content_box_header1_title(target, kit, m_panel, title_font, m_title);
+		}
+		else
+		{
+			draw_content_box_title(target, kit, m_panel, title_font, m_title);
+		}
 	}
 
 	const int page = active_page();
@@ -231,8 +247,7 @@ void dialog::render(renderer& target, screen_context& ctx)
 
 	if (!m_tabs.empty())
 	{
-		m_tabs.layout(m_panel.x, tabs_top, ctx.dialog_font_label, kit);
-		m_tabs.layout(m_panel.x + (m_panel.width - m_tabs.total_width()) / 2, tabs_top, ctx.dialog_font_label, kit);
+		m_tabs.layout(m_panel.x + tab_left_inset, tabs_top, ctx.dialog_font_label, kit); // tabs hang from the left
 		m_tabs.render(target, kit, ctx.dialog_font_label);
 	}
 
@@ -291,8 +306,7 @@ bool dialog::handle_event(const event& incoming_raw, screen_context& ctx)
 	layout_page(page, sv.content_rect(), top_y, ctx);
 	if (!m_tabs.empty())
 	{
-		m_tabs.layout(m_panel.x, tabs_top, ctx.dialog_font_label, kit);
-		m_tabs.layout(m_panel.x + (m_panel.width - m_tabs.total_width()) / 2, tabs_top, ctx.dialog_font_label, kit);
+		m_tabs.layout(m_panel.x + tab_left_inset, tabs_top, ctx.dialog_font_label, kit);
 	}
 
 	// an open popup (a dropdown list escaping the scroll viewport) gets first refusal
@@ -304,8 +318,13 @@ bool dialog::handle_event(const event& incoming_raw, screen_context& ctx)
 	switch (incoming.type)
 	{
 	case event_type::mouse_wheel:
-		sv.handle_event(incoming); // the manager only forwards the wheel when the cursor is over us
-		return true;
+		// the page scroll gets first crack; if the page does not scroll (a window with its OWN nested scroll
+		// region instead), fall through to the page handler so that region can take the wheel
+		if (sv.handle_event(incoming))
+		{
+			return true;
+		}
+		return handle_page_event(incoming, page, ctx);
 	case event_type::mouse_move:
 		if (can_close())
 		{

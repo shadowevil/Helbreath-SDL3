@@ -1,4 +1,4 @@
-{
+﻿{
     "output_pak":  "assets/client/sprites/items/hammer.pak",
     "notes":  "item art \u0027hammer\u0027 (melee rule; sources MHammer/WHammer, appearance M=30 W=30). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: Hammer (id 760, color 0)",
     "sprites":  [

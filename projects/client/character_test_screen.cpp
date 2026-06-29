@@ -76,37 +76,42 @@ character_test_screen::character_test_screen(screen_context& context, std::strin
 	{
 		std::ifstream map_file(m_context.asset_root / "data" / "items.json");
 		const nlohmann::json map = nlohmann::json::parse(map_file, nullptr, true, true);
-		for (const auto& row : map.at("items"))
+		// items.json is the deduped DISPLAY catalog: one entry per look, keyed by model, each
+		// carrying a `male` and `female` view {ground_frame, pack_frame, equip_frame} (either may be
+		// null for a gender-locked piece). Pull the matching model's two views into the per-sex slots.
+		for (const auto& display : map.at("displays"))
 		{
-			if (!row.contains("model") || row.at("model").is_null() ||
-			    row.at("model").get<std::string>() != weapon_pak)
+			if (!display.contains("model") || display.at("model").is_null() ||
+			    display.at("model").get<std::string>() != weapon_pak)
 			{
 				continue;
 			}
-			const int gender = row.value("gender", 0);
-			const auto take = [&row](const char* key, int& out)
+			const auto take_view = [](const nlohmann::json& view, int& ground, int& pack, int& equip)
 			{
-				if (out < 0 && row.contains(key) && !row.at(key).is_null())
+				if (view.is_null())
 				{
-					out = row.at(key).get<int>();
+					return;
 				}
+				const auto grab = [&view](const char* key, int& out)
+				{
+					if (out < 0 && view.contains(key) && !view.at(key).is_null())
+					{
+						out = view.at(key).get<int>();
+					}
+				};
+				grab("ground_frame", ground);
+				grab("pack_frame", pack);
+				grab("equip_frame", equip);
 			};
-			if (gender != 2)
+			if (display.contains("male"))
 			{
-				take("ground_frame", m_item_ground[0]);
-				take("pack_frame", m_item_pack[0]);
-				take("equip_frame_male", m_item_equip[0]);
+				take_view(display.at("male"), m_item_ground[0], m_item_pack[0], m_item_equip[0]);
 			}
-			if (gender != 1)
+			if (display.contains("female"))
 			{
-				take("ground_frame", m_item_ground[1]);
-				take("pack_frame", m_item_pack[1]);
-				take("equip_frame_female", m_item_equip[1]);
+				take_view(display.at("female"), m_item_ground[1], m_item_pack[1], m_item_equip[1]);
 			}
-			if (m_item_equip_pos == 0 && row.contains("equip_pos"))
-			{
-				m_item_equip_pos = row.at("equip_pos").get<int>();
-			}
+			break; // one display per model
 		}
 	}
 	catch (const std::exception& error)

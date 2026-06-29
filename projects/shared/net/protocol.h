@@ -57,12 +57,18 @@ enum class message_id : std::uint16_t
 	attack_request = 0x0090, // client: I am attacking this target (server validates range/cooldown/damage)
 	attack_event = 0x0091,   // server: <attacker> swung at <target> for <damage> (drives anim + numbers)
 	entity_hp = 0x0092,      // server: this entity's current/max HP changed (the player's bar; creatures later)
+	entity_experience = 0x0093, // server: the player's level/experience changed (drives the exp bar + level-ups)
 	// ground items: the server streams items lying on the map into the client's interest area, and the
 	// client requests a pickup. SCAFFOLDING for now - the server does not yet drop or hold items, so these
 	// are defined and plumbed but never sent/handled until the item system lands.
 	ground_item_appeared = 0x00A0, // a ground item entered the client's interest area
 	ground_item_vanished = 0x00A1, // a known ground item was picked up or left the interest area
 	pickup_request = 0x00A2,       // client: I am picking up this ground item (server validates range/cooldown)
+	inventory_update = 0x00A3,     // server: the character's full owned-item snapshot (at entry + on any change)
+	inventory_move_request = 0x00A4, // client: I dragged an owned item to a new panel position (persist it)
+	equip_request = 0x00A5,          // client: equip this owned item to its slot (server resolves the slot + conflicts)
+	unequip_request = 0x00A6,        // client: take this equipped item off, back to the bag
+	entity_equipment_updated = 0x00A7, // server: a visible player's worn equipment changed (broadcast to observers)
 	// clock sync: the client asks the world server for its time so the Settings System tab can show it
 	server_time_request = 0x00B0,  // client: what is your clock?
 	server_time_response = 0x00B1, // server: my current unix time (seconds)
@@ -94,6 +100,10 @@ inline constexpr std::size_t ticket_hex_size = 32;
 inline constexpr std::size_t host_name_size = 64;
 // map internal name on the wire (lowercase [a-z0-9_], <= 31 chars; matches the .map header).
 inline constexpr std::size_t map_name_size = 32;
+// upper bound on the items carried in one inventory_update snapshot. Comfortably above the gameplay
+// inventory cap (worn items count toward it too), and far under the 16 KB payload at ~25 bytes/item. The
+// count rides the wire as a u16; both the writer and the reader clamp to this.
+inline constexpr std::size_t max_inventory_items = 256;
 
 // Sequential little-endian payload writer: the message id goes first, fields follow
 // in declaration order.
@@ -110,6 +120,11 @@ public:
 
 	// zero-padded fixed field; over-length input is truncated (caps match gameplay)
 	void write_fixed_string(std::string_view text, std::size_t field_size);
+
+	// variable-length string: a u16 byte length then the bytes (no terminator). For genuinely
+	// variable internal text (item names / descriptions) where a fixed field would waste space or
+	// truncate; the 1999-style fields stay write_fixed_string. Over-0xffff input is truncated.
+	void write_string(std::string_view text);
 
 	[[nodiscard]] message take(delivery_class delivery = delivery_class::reliable_ordered);
 
@@ -129,6 +144,8 @@ public:
 	[[nodiscard]] std::int32_t read_i32();
 	[[nodiscard]] std::uint64_t read_u64();
 	[[nodiscard]] std::string read_fixed_string(std::size_t field_size);
+	// reads a u16 length then that many bytes; a length past the payload end marks the reader invalid.
+	[[nodiscard]] std::string read_string();
 
 	[[nodiscard]] bool is_valid() const
 	{
@@ -411,6 +428,11 @@ struct world_enter_response
 	hb::shared::game::appearance look{};
 	std::string name; // <= character_name_size
 	std::uint16_t level = 1;
+	// experience into the current level + what the next level requires (0 at the cap). The client draws the
+	// exp bar as a pure experience / experience_next, so it never needs the server's curve. Updated in-world
+	// by entity_experience messages.
+	std::uint64_t experience = 0;
+	std::uint64_t experience_next = 0;
 	// the spawned character's vital pools (current + max) and hunger. current == max on entry (no combat
 	// yet); the client draws these as the bottom-left bars and updates them as combat/regen messages arrive.
 	std::int32_t hp = 0;
@@ -526,6 +548,19 @@ enum class entity_kind : std::uint8_t
 	creature = 1,
 };
 
+// One worn equipment piece of an OTHER player, enough for an observing client to draw the on-character
+// overlay: the display-catalog id (which world model pak to draw) + the slot it occupies (the layer order).
+// This is the player's VISUAL gear only - never guids, bag positions, or tooltip text (that is the owner's
+// private inventory_update). It rides on entity_appeared (first sighting) and entity_equipment_updated (live).
+struct worn_item
+{
+	std::uint16_t display_id = 0;
+	std::uint8_t equip_position = 0; // hb::shared::game::equip_position (1..12; 0 = none)
+};
+// upper bound on the worn pieces carried in one message - one per equip_position slot, with headroom. The
+// count rides the wire as a u8; both the writer and reader clamp to this.
+inline constexpr std::size_t max_worn_items = 16;
+
 // A nearby OTHER entity, enough for the client to render and label it. Sent when the entity enters the
 // client's interest area (or the client just spawned near it). The client creates a remote entity from
 // this (a player from `look`, a creature from `display_id`) and slides it on subsequent entity_moved
@@ -552,9 +587,27 @@ struct entity_appeared
 	std::uint8_t engagement = 0;    // hb::shared::game::engagement (players)
 	std::uint8_t invulnerable = 0;  // 1 = keeper (never damaged; friendly cursor)
 	std::int32_t criminal_count = 0; // players: > 0 = flagged (red)
+	std::vector<worn_item> worn;     // players: the worn equipment overlays (seeds the client's per-entity
+	                                 // cache on first sighting; entity_equipment_updated overrides it). Empty
+	                                 // for creatures.
 
 	[[nodiscard]] message serialize() const;
 	[[nodiscard]] static std::optional<entity_appeared> deserialize(const message& received);
+};
+
+// A visible player's worn equipment changed (they equipped or unequipped something). Broadcast to the
+// observers who already know that player, carrying the COMPLETE new worn set (a full replace, not a delta -
+// the sets are tiny). The client overrides its cached worn set for object_id. The owner is not sent this
+// (it already gets its own inventory_update); animations keep flowing through the normal entity_* stream.
+struct entity_equipment_updated
+{
+	static constexpr message_id id = message_id::entity_equipment_updated;
+
+	std::uint32_t object_id = 0;
+	std::vector<worn_item> worn;
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<entity_equipment_updated> deserialize(const message& received);
 };
 
 // A known nearby entity stepped to an adjacent tile. The client slides it there with the same smooth
@@ -649,6 +702,26 @@ struct entity_hp
 	[[nodiscard]] static std::optional<entity_hp> deserialize(const message& received);
 };
 
+// Server -> client: the player's level / experience changed (a kill granted exp, possibly a level-up). Sent
+// for the player's own character only. Carries the experience INTO the current level plus the requirement to
+// reach the next (so the bar is a pure experience / experience_next, no client-side curve), and the vital
+// pools - because a level-up recomputes the max pools (the level term feeds them) and full-heals.
+struct entity_experience
+{
+	static constexpr message_id id = message_id::entity_experience;
+
+	std::uint32_t object_id = 0;
+	std::uint16_t level = 1;
+	std::uint64_t experience = 0;      // experience into the current level
+	std::uint64_t experience_next = 0; // experience needed to reach the next level (0 at the cap)
+	std::int32_t hp = 0, max_hp = 0;
+	std::int32_t mp = 0, max_mp = 0;
+	std::int32_t sp = 0, max_sp = 0;
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<entity_experience> deserialize(const message& received);
+};
+
 // Server -> client: a ground item entered the interest area. SCAFFOLDING for the item system: the wire
 // shape + client tracking are in place so dropping/picking up only needs the item logic later. The
 // item_display_id is an art handle placeholder (0 = none); owner_id is who dropped it (0 = free for all).
@@ -688,6 +761,88 @@ struct pickup_request
 
 	[[nodiscard]] message serialize() const;
 	[[nodiscard]] static std::optional<pickup_request> deserialize(const message& received);
+};
+
+// One owned item instance as the client needs it to render and (later) act on it. The server resolves the
+// gameplay item_id to its display_id (the client display catalog) so the client renders by icon alone; guid
+// is the durable instance id the client will reference for drag/equip/drop. location says whether it sits in
+// the bag, is worn, or is in storage; pos_x/pos_y/pos_z are inventory-panel-relative (the free-floating
+// layout). Internal channel, so plain values over packing (matches entity_appeared's reasoning).
+struct inventory_item
+{
+	std::uint64_t guid = 0;          // player.db player_items.guid (durable instance id)
+	std::uint32_t item_id = 0;       // world.db items(id) - the gameplay definition
+	std::uint32_t display_id = 0;    // client display catalog id - the icon to draw
+	std::uint16_t quantity = 1;
+	std::uint8_t equip_position = 0; // equip_position enum (the worn slot; 0 = none)
+	std::uint8_t item_type = 0;      // item_type enum (the broad category, for the tooltip)
+	std::uint8_t item_sub_type = 0;  // item_sub_type enum (the specific kind)
+	std::uint8_t material_type = 0;  // material_type enum
+	std::uint8_t location = 0;       // item_location enum: 0 inventory, 1 equipped, 2 storage
+	std::int16_t pos_x = 0;          // inventory-panel-relative position (free-floating layout)
+	std::int16_t pos_y = 0;
+	std::uint8_t pos_z = 1;          // draw layer (stacking order on the panel)
+	// localized display text for the item's tooltip (the item DEFINITION's name + description, resolved
+	// server-side). Carried per-instance for now (small inventories); a client item-definition cache would
+	// dedup it by item_id later. Empty strings are valid (no text authored).
+	std::string name;
+	std::string description;
+};
+
+// Server -> client: the full snapshot of a character's owned items. Sent once right after world entry, and
+// (later) re-sent whenever the set changes. A full snapshot, not a delta - the client replaces its whole
+// view from it; while inventories are small and changes are rare this is the simplest correct design, and a
+// delta channel can come later if it ever matters. The count is a u16 clamped to max_inventory_items.
+struct inventory_update
+{
+	static constexpr message_id id = message_id::inventory_update;
+
+	std::vector<inventory_item> items; // the character's complete current inventory (bag + worn)
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<inventory_update> deserialize(const message& received);
+};
+
+// Client -> server: the player dragged one owned item to a new free-floating position on the inventory
+// panel. The server validates the guid belongs to the character, clamps if needed, and persists the new
+// pos to player_items. A drag changes the position AND the stacking layer (grabbing an item raises it above
+// the others), so pos_z rides along; the client moved it optimistically.
+struct inventory_move_request
+{
+	static constexpr message_id id = message_id::inventory_move_request;
+
+	std::uint64_t guid = 0;  // player.db player_items.guid of the dragged item
+	std::int16_t pos_x = 0;  // new inventory-panel-relative position
+	std::int16_t pos_y = 0;
+	std::uint8_t pos_z = 1;  // new draw layer (a grab raises the item to the front of the stack)
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<inventory_move_request> deserialize(const message& received);
+};
+
+// Client -> server: equip one owned (bag) item. The server resolves the destination from the item's own
+// equip_position, frees that slot (and resolves two-hand vs one-hand conflicts), persists, and re-sends the
+// full inventory_update so the client sees the new equipped state. Only the guid travels.
+struct equip_request
+{
+	static constexpr message_id id = message_id::equip_request;
+
+	std::uint64_t guid = 0; // player.db player_items.guid of the item to equip
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<equip_request> deserialize(const message& received);
+};
+
+// Client -> server: take one equipped item off (back to the bag). The server persists and re-sends the full
+// inventory_update. Only the guid travels.
+struct unequip_request
+{
+	static constexpr message_id id = message_id::unequip_request;
+
+	std::uint64_t guid = 0; // player.db player_items.guid of the equipped item to take off
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<unequip_request> deserialize(const message& received);
 };
 
 // DEBUG aid: a creature spawn's home anchor tile plus its spawn/roam rectangle, so a debug client can

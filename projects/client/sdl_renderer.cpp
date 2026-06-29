@@ -77,19 +77,16 @@ void sdl_renderer::apply_settings(const graphics_settings& settings)
 		log::warning("vsync set failed: {}", SDL_GetError());
 	}
 
-	// presentation for the UI + menus is ALWAYS aspect-correct (letterbox, or integer-only for the purist
-	// filter), so the interface never distorts and looks identical whatever the aspect setting. The stretch
-	// ("widescreen") aspect applies ONLY to the in-game world layer (see m_world_presentation_mode +
-	// end_world_layer): the world fills the whole output behind the 4:3 UI, while menus - which never open a
-	// world layer - stay letterboxed. The game keeps drawing in logical_width x logical_height coordinates.
-	SDL_RendererLogicalPresentation ui_mode = SDL_LOGICAL_PRESENTATION_LETTERBOX;
-	if (settings.filter == scaling_filter::integer_perfect)
-	{
-		ui_mode = SDL_LOGICAL_PRESENTATION_INTEGER_SCALE;
-	}
-	m_presentation_mode = static_cast<int>(ui_mode);
-	m_world_presentation_mode = static_cast<int>(
-	    settings.aspect == aspect_mode::stretch ? SDL_LOGICAL_PRESENTATION_STRETCH : ui_mode);
+	// The scaling FILTER changes only HOW the world is sampled (the scale mode below: sharp-bilinear vs
+	// nearest), never the presentation GEOMETRY. The presentation is always aspect-correct: the UI + menus
+	// letterbox (and fill the window in-game via apply_ui_present), and the world follows the ASPECT setting -
+	// stretch fills the whole output behind the 4:3 UI, letterbox keeps it 4:3. (Previously the integer
+	// filter forced the UI into an integer-scaled, centred, letterboxed box while the stretched world filled
+	// the window, so the action bar / minimap / FPS sat inset from the window edges they anchor to.)
+	m_presentation_mode = static_cast<int>(SDL_LOGICAL_PRESENTATION_LETTERBOX);
+	m_world_presentation_mode = static_cast<int>(settings.aspect == aspect_mode::stretch
+	                                                 ? SDL_LOGICAL_PRESENTATION_STRETCH
+	                                                 : SDL_LOGICAL_PRESENTATION_LETTERBOX);
 	// compute the UI logical width + apply the UI presentation for the current output, aspect, and the
 	// per-screen FILL mode (set_ui_fill): an in-game (fill) screen under stretch fills the window; menus
 	// and any letterboxed world keep the classic 640 (4:3), auto-centred by the letterbox present.
@@ -111,26 +108,14 @@ void sdl_renderer::apply_settings(const graphics_settings& settings)
 		m_logical_scale = 1.0f;
 	}
 
-	// magnify filter for the world target. ANTI-ALIASING on -> LINEAR (full bilinear: the softened look).
-	// Otherwise PIXELART (SDL sharp-bilinear) for the sharp-fill default - sharp at any scale and honoring
-	// the sub-pixel scroll so motion is smooth - or NEAREST for the integer-perfect filter (pure pixels;
-	// end_world_layer then snaps the scroll offset so the un-interpolated NEAREST sample cannot jitter).
-	// LINEAR also honors the sub-pixel offset, so only NEAREST needs that snap.
-	SDL_ScaleMode world_mode = SDL_SCALEMODE_PIXELART;
-	if (settings.antialiasing)
-	{
-		world_mode = SDL_SCALEMODE_LINEAR;
-	}
-	else if (settings.filter == scaling_filter::integer_perfect)
-	{
-		world_mode = SDL_SCALEMODE_NEAREST;
-	}
+	// magnify filter for the world target. ANTI-ALIASING on -> LINEAR (full bilinear: the softened look);
+	// otherwise PIXELART (SDL sharp-bilinear) - sharp at any scale and honoring the sub-pixel scroll so
+	// motion stays smooth. Both honor the sub-pixel offset, so the scroll never needs snapping.
+	const SDL_ScaleMode world_mode = settings.antialiasing ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_PIXELART;
 	m_world_scale_mode = static_cast<int>(world_mode);
 	update_world_scale_mode();
 
-	const char* world_mode_name = world_mode == SDL_SCALEMODE_LINEAR    ? "linear (AA)"
-	                              : world_mode == SDL_SCALEMODE_PIXELART ? "pixelart"
-	                                                                     : "nearest";
+	const char* world_mode_name = world_mode == SDL_SCALEMODE_LINEAR ? "linear (AA)" : "pixelart";
 	int output_w = 0, output_h = 0;
 	SDL_GetRenderOutputSize(m_renderer, &output_w, &output_h);
 	log::info("display: output {}x{}, logical {}x{}, scale {:.3f}, filter {}, backend {}", output_w,
@@ -325,6 +310,14 @@ sdl_renderer::~sdl_renderer()
 	{
 		SDL_DestroyTexture(m_world_target);
 	}
+	if (m_circle_compose != nullptr)
+	{
+		SDL_DestroyTexture(m_circle_compose);
+	}
+	if (m_circle_mask != nullptr)
+	{
+		SDL_DestroyTexture(m_circle_mask);
+	}
 	SDL_DestroyRenderer(m_renderer);
 }
 
@@ -383,14 +376,6 @@ void sdl_renderer::end_world_layer(float offset_x, float offset_y)
 	if (m_world_target == nullptr)
 	{
 		return; // target creation failed earlier; the world drew straight to the window
-	}
-	// NEAREST (integer-perfect mode) cannot represent a sub-pixel shift - it would jitter as the
-	// fraction crosses texel boundaries - so snap to whole logical pixels. PIXELART honors the
-	// fractional offset, scrolling smoothly between pixels while staying sharp.
-	if (m_world_scale_mode == static_cast<int>(SDL_SCALEMODE_NEAREST))
-	{
-		offset_x = std::round(offset_x);
-		offset_y = std::round(offset_y);
 	}
 	// Composite the whole target to the window shifted up-left by the (sub-pixel) remainder. The
 	// target was drawn on the floored integer grid; under the logical-presentation magnify this single
@@ -577,6 +562,147 @@ void sdl_renderer::pop_clip()
 		const SDL_Rect clip{top.x, top.y, top.width, top.height};
 		SDL_SetRenderClipRect(m_renderer, &clip);
 	}
+}
+
+void sdl_renderer::push_circle_clip(const rect& bounds)
+{
+	if (m_circle_active || m_circle_fallback)
+	{
+		log::warning("push_circle_clip is not nestable; ignoring the inner scope");
+		m_circle_fallback = true; // still balance the matching pop with a harmless rect clip
+		push_clip(bounds);
+		return;
+	}
+	// the bounds may arrive inside a UI-scale scope (a scaled dialog); honour it the way push_clip does so the
+	// capture/composite region matches the scaled draws.
+	float bx = static_cast<float>(bounds.x), by = static_cast<float>(bounds.y);
+	float bw = static_cast<float>(bounds.width), bh = static_cast<float>(bounds.height);
+	apply_ui_scale(bx, by, bw, bh);
+	m_circle_region = rect{static_cast<int>(std::lround(bx)), static_cast<int>(std::lround(by)),
+	                       static_cast<int>(std::lround(bw)), static_cast<int>(std::lround(bh))};
+	if (m_circle_region.width <= 0 || m_circle_region.height <= 0 || m_ui_width <= 0 || m_logical_height <= 0)
+	{
+		m_circle_fallback = true; // degenerate region; fall back so pop still balances
+		push_clip(bounds);
+		return;
+	}
+	// capture target sized to the LOGICAL view: SDL applies the logical presentation only to the WINDOW, so a
+	// texture target receives draws 1:1 (the world layer relies on the same). The avatar's logical-coord draws
+	// therefore land directly; pop trims the disc and composites it to the window through the presentation,
+	// scaling it up to the output. LINEAR so that upscale keeps the rim and figure smooth rather than blocky.
+	if (m_circle_compose == nullptr || m_circle_compose_w != m_ui_width || m_circle_compose_h != m_logical_height)
+	{
+		if (m_circle_compose != nullptr)
+		{
+			SDL_DestroyTexture(m_circle_compose);
+			m_circle_compose = nullptr;
+		}
+		m_circle_compose = SDL_CreateTexture(m_renderer, SDL_PIXELFORMAT_RGBA32,
+		                                     SDL_TEXTUREACCESS_TARGET, m_ui_width, m_logical_height);
+		if (m_circle_compose == nullptr)
+		{
+			log::warning("circle clip target {}x{} failed: {}", m_ui_width, m_logical_height, SDL_GetError());
+			m_circle_fallback = true; // no target: degrade to a rectangular clip (corners show)
+			push_clip(bounds);
+			return;
+		}
+		m_circle_compose_w = m_ui_width;
+		m_circle_compose_h = m_logical_height;
+		SDL_SetTextureScaleMode(m_circle_compose, SDL_SCALEMODE_PIXELART);
+		SDL_SetTextureBlendMode(m_circle_compose, SDL_BLENDMODE_BLEND);
+	}
+
+	m_circle_saved_target = SDL_GetRenderTarget(m_renderer);
+	if (!SDL_SetRenderTarget(m_renderer, m_circle_compose))
+	{
+		log::warning("circle clip set target failed: {}", SDL_GetError());
+		m_circle_fallback = true;
+		push_clip(bounds);
+		return;
+	}
+	SDL_SetRenderDrawColor(m_renderer, 0, 0, 0, 0);
+	SDL_RenderClear(m_renderer); // whole target -> transparent; draws then accumulate over it
+	m_circle_active = true;
+}
+
+void sdl_renderer::pop_circle_clip()
+{
+	if (m_circle_fallback)
+	{
+		pop_clip();
+		m_circle_fallback = false;
+		return;
+	}
+	if (!m_circle_active)
+	{
+		log::warning("pop_circle_clip without matching push_circle_clip");
+		return;
+	}
+	m_circle_active = false;
+
+	const int bw = m_circle_region.width;
+	const int bh = m_circle_region.height;
+	// (re)build the circle alpha mask at the bounds size: alpha 255 inside the inscribed disc, 0 outside, with
+	// a 1px feather so the rim is clean rather than stair-stepped. RGB is unused (the blend keeps dst colour).
+	if (m_circle_mask == nullptr || m_circle_mask_w != bw || m_circle_mask_h != bh)
+	{
+		if (m_circle_mask != nullptr)
+		{
+			SDL_DestroyTexture(m_circle_mask);
+			m_circle_mask = nullptr;
+		}
+		std::vector<std::uint8_t> pixels(static_cast<std::size_t>(bw) * static_cast<std::size_t>(bh) * 4, 0);
+		const float cx = static_cast<float>(bw) / 2.0f;
+		const float cy = static_cast<float>(bh) / 2.0f;
+		const float radius = std::min(cx, cy);
+		for (int y = 0; y < bh; ++y)
+		{
+			for (int x = 0; x < bw; ++x)
+			{
+				const float dx = (static_cast<float>(x) + 0.5f) - cx;
+				const float dy = (static_cast<float>(y) + 0.5f) - cy;
+				const float dist = std::sqrt(dx * dx + dy * dy);
+				const float coverage = std::clamp(radius - dist + 0.5f, 0.0f, 1.0f);
+				const auto alpha = static_cast<std::uint8_t>(std::lround(coverage * 255.0f));
+				const std::size_t i = (static_cast<std::size_t>(y) * bw + x) * 4;
+				pixels[i + 0] = 255;
+				pixels[i + 1] = 255;
+				pixels[i + 2] = 255;
+				pixels[i + 3] = alpha;
+			}
+		}
+		m_circle_mask = SDL_CreateTexture(m_renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, bw, bh);
+		if (m_circle_mask != nullptr)
+		{
+			SDL_UpdateTexture(m_circle_mask, nullptr, pixels.data(), bw * 4);
+			SDL_SetTextureScaleMode(m_circle_mask, SDL_SCALEMODE_NEAREST);
+			m_circle_mask_w = bw;
+			m_circle_mask_h = bh;
+		}
+	}
+	// compose the alpha-multiply blend once: result.a = dst.a * src.a, result.rgb = dst.rgb (the mask only
+	// trims alpha, never the captured colour).
+	if (m_alpha_mult_blend == 0)
+	{
+		m_alpha_mult_blend = static_cast<std::uint32_t>(SDL_ComposeCustomBlendMode(
+		    SDL_BLENDFACTOR_ZERO, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_ADD, SDL_BLENDFACTOR_ZERO,
+		    SDL_BLENDFACTOR_SRC_ALPHA, SDL_BLENDOPERATION_ADD));
+	}
+
+	// the capture target is still active and (being a texture target) draws 1:1 in logical pixels: trim the
+	// corners by multiplying the captured alpha by the circle mask over the bounds region.
+	const SDL_FRect region{static_cast<float>(m_circle_region.x), static_cast<float>(m_circle_region.y),
+	                       static_cast<float>(bw), static_cast<float>(bh)};
+	if (m_circle_mask != nullptr && m_alpha_mult_blend != 0)
+	{
+		SDL_SetTextureBlendMode(m_circle_mask, static_cast<SDL_BlendMode>(m_alpha_mult_blend));
+		SDL_RenderTexture(m_renderer, m_circle_mask, nullptr, &region);
+	}
+	// back to the window: composite the rounded disc from the capture (its pixels ARE logical coordinates)
+	// to the same logical rect, which the active presentation scales up to the output.
+	SDL_SetRenderTarget(m_renderer, m_circle_saved_target);
+	m_circle_saved_target = nullptr;
+	SDL_RenderTexture(m_renderer, m_circle_compose, &region, &region);
 }
 
 void sdl_renderer::push_scale_about(float scale, int pivot_x, int pivot_y)

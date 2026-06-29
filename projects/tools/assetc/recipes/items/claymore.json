@@ -1,4 +1,4 @@
-{
+﻿{
     "output_pak":  "assets/client/sprites/items/claymore.pak",
     "notes":  "item art \u0027claymore\u0027 (melee rule; sources Msw/Wsw, appearance M=10 W=10). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: Claymore (id 46, color 0); Claymore+1 (id 47, color 0); Claymore+2 (id 48, color 0); Claymore(S.C) (id 49, color 0)",
     "sprites":  [

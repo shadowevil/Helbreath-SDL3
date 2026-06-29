@@ -177,6 +177,15 @@ public:
 	virtual void push_clip(const rect& area) = 0;
 	virtual void pop_clip() = 0;
 
+	// Circular clip scope: SDL has only a rectangular scissor, so to clip a round avatar (the HUD portrait
+	// ring, future party frames) to its disc this captures the draws between push/pop to an off-screen
+	// target, trims everything outside the circle inscribed in `bounds` (multiplying the captured alpha by a
+	// circle mask), then composites the rounded result back in place. `bounds` is in UI-logical coordinates,
+	// like push_clip. Not nestable; must balance within a frame. Falls back to a plain rectangular clip if
+	// the off-screen target cannot be created (the corners then show, but nothing is lost).
+	virtual void push_circle_clip(const rect& bounds) = 0;
+	virtual void pop_circle_clip() = 0;
+
 	// --- UI scale scope (scale a group of draws about a pivot) ---
 	// Scales every subsequent draw (position AND size) and clip rect about (pivot_x, pivot_y) by `scale`
 	// until the matching pop_scale. Used to render an in-game dialog window at the user's UI scale while it

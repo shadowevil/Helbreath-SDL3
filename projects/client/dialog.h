@@ -40,6 +40,10 @@ public:
 	dialog& operator=(const dialog&) = delete;
 
 	void render(renderer& target, screen_context& ctx);
+	// Drawn by the manager AFTER the window's scaled content, in raw UI-logical space (NO scale-about-pivot) -
+	// for cursor-anchored overlays like an item tooltip following the mouse, which must not scale about the
+	// panel centre. Default no-op; the Character window draws its equip-slot tooltip here.
+	virtual void render_unscaled_overlay(renderer& /*target*/, screen_context& /*ctx*/) {}
 	// Returns true when the dialog consumed the event. The manager raises the dialog on a consumed press.
 	bool handle_event(const event& incoming, screen_context& ctx);
 	virtual void update(double step_seconds);
@@ -64,6 +68,11 @@ protected:
 	// Close policy: the close button is drawn + acts only while this returns true. Closable -> always;
 	// notification -> never (dismissed another way); conditional -> a caller-owned predicate.
 	[[nodiscard]] virtual bool can_close() const { return true; }
+
+	// Which content-box header straddles the top: 2 = the standard bar + title plate (Settings et al.);
+	// 1 = the ornate banner (no title plate - a window that titles itself in its own content overrides
+	// this). The header sits ABOVE the panel either way, so it never changes where the content seats.
+	[[nodiscard]] virtual int header_kind() const { return 2; }
 
 	// Empty -> a single untabbed page. Otherwise one bottom tab per label, each its own scroll page.
 	[[nodiscard]] virtual std::vector<std::string> tab_labels() const { return {}; }

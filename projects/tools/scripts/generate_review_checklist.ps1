@@ -17,7 +17,8 @@ foreach ($line in Get-Content $reportPath) {
 	}
 }
 
-$map = (Get-Content (Join-Path $repo "assets\client\data\items.json") -Raw | ConvertFrom-Json).items
+# per-item view data now lives in the raw sidecar (items.json became the deduped display map).
+$map = (Get-Content (Join-Path $repo "docs\analysis\item_views_raw.json") -Raw | ConvertFrom-Json).items
 $byModel = @{}
 foreach ($row in $map) { if ($row.model) { if (-not $byModel[$row.model]) { $byModel[$row.model] = @() }; $byModel[$row.model] += $row } }
 

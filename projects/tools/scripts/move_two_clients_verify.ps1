@@ -112,8 +112,8 @@ if ([string]::IsNullOrEmpty($logB)) { Fail 'no client B log' }
 if ($logA -notmatch 'entered world') { Fail 'client A did not enter' }
 if ($logB -notmatch 'entered world') { Fail 'client B did not enter' }
 
-$aSawB = ([regex]::Matches($logA, 'remote entity appeared')).Count
-$bSawA = ([regex]::Matches($logB, 'remote entity appeared')).Count
+$aSawB = ([regex]::Matches($logA, 'remote player appeared')).Count
+$bSawA = ([regex]::Matches($logB, 'remote player appeared')).Count
 $bSawMoves = ([regex]::Matches($logB, 'remote entity moved')).Count
 $serverOk = ([regex]::Matches($logW, 'move ok:')).Count
 

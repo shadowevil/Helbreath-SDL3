@@ -1,4 +1,4 @@
-{
+﻿{
     "output_pak":  "assets/client/sprites/items/falchion.pak",
     "notes":  "item art \u0027falchion\u0027 (melee rule; sources Msw/Wsw, appearance M=1005 W=1005). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: orphaned classic sword art (Msw block 4, load line dropped by the fork) (id 0, color 0)",
     "sprites":  [

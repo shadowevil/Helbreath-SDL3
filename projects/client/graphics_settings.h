@@ -14,13 +14,6 @@ enum class window_mode : std::uint8_t
 	borderless_fullscreen, // borderless window filling the desktop at the desktop resolution
 };
 
-// The pixel filter used when the 640x480 world is magnified to the output resolution.
-enum class scaling_filter : std::uint8_t
-{
-	sharp_bilinear,  // crisp pixels at any scale (SDL pixel-art sampling) - the default
-	integer_perfect, // whole-number scaling only, zero filtering (nearest), letterbox bars
-};
-
 // How the 4:3 logical view fits a non-4:3 output (toggleable - some players prefer widescreen).
 enum class aspect_mode : std::uint8_t
 {
@@ -101,7 +94,6 @@ struct graphics_settings
 	int output_height = default_output_height;
 	bool vsync = true;
 	int fps_cap = 0; // frames-per-second cap when vsync is off; 0 = uncapped
-	scaling_filter filter = scaling_filter::sharp_bilinear;
 	aspect_mode aspect = aspect_mode::letterbox;
 	shadow_mode shadow = shadow_mode::crisp; // object/entity shadow style (default = the authentic crisp look)
 	// floating combat damage numbers: true = the original-style sprite font (sprite_fonts.pak), false =

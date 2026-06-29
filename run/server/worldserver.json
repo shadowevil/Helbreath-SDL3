@@ -21,6 +21,13 @@
     "player": "data/player.db",
     "world": "data/world.db"
   },
+  "experience": {
+    "max_level": 140,
+    "base": 100.0,
+    "exponent": 0.78,
+    "curve_factor": 1.0,
+    "gained_factor": 1.0
+  },
   "max_players": 500,
   "port": 18201
 }

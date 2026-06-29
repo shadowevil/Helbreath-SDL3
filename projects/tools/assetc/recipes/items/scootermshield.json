@@ -1,4 +1,4 @@
-{
+﻿{
     "output_pak":  "assets/client/sprites/items/scootermshield.pak",
     "notes":  "item art \u0027scootermshield\u0027 (shield rule; sources Msh/Wsh, appearance M=4 W=4). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: ScootermShield (id 82, color 0)",
     "sprites":  [

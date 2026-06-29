@@ -1,4 +1,4 @@
-{
+﻿{
     "output_pak":  "assets/client/sprites/items/lightingblade.pak",
     "notes":  "item art \u0027lightingblade\u0027 (melee rule; sources MLightBlade/WLightBlade, appearance M=29 W=29). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: LightingBlade (id 848, color 0)",
     "sprites":  [

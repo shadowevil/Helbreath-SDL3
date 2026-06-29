@@ -6,6 +6,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  0
     },
@@ -16,6 +17,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  0
     },
@@ -26,6 +28,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  0
     },
@@ -36,6 +39,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  0
     },
@@ -46,6 +50,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  0
     },
@@ -56,6 +61,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  0
     },
@@ -66,6 +72,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  2,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  1
     },
@@ -76,6 +83,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  2,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  1
     },
@@ -86,6 +94,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  2,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  1
     },
@@ -96,6 +105,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  2,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  1
     },
@@ -106,6 +116,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  2,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  1
     },
@@ -116,6 +127,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  2,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  1
     },
@@ -126,6 +138,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  2,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  1
     },
@@ -136,6 +149,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  2,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  1
     },
@@ -146,6 +160,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  3,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  2
     },
@@ -156,6 +171,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  3,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  2
     },
@@ -166,6 +182,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  3,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  2
     },
@@ -176,6 +193,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  5,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  19
     },
@@ -186,6 +204,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  3,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  2
     },
@@ -196,6 +215,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  4,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  3
     },
@@ -206,6 +226,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  4,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  3
     },
@@ -216,6 +237,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  6,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  4
     },
@@ -226,6 +248,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  6,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  4
     },
@@ -236,6 +259,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  6,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  4
     },
@@ -246,6 +270,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  6,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  5
     },
@@ -256,6 +281,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  6,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  5
     },
@@ -266,6 +292,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  6,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  5
     },
@@ -276,6 +303,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  7,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  6
     },
@@ -286,6 +314,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  7,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  6
     },
@@ -296,6 +325,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  7,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  6
     },
@@ -306,6 +336,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  7,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  6
     },
@@ -316,6 +347,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  7,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  6
     },
@@ -326,6 +358,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  7,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  6
     },
@@ -336,6 +369,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  7,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  6
     },
@@ -346,6 +380,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  8,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  7
     },
@@ -356,6 +391,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  8,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  7
     },
@@ -366,6 +402,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  8,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  7
     },
@@ -376,6 +413,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  8,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  7
     },
@@ -386,6 +424,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  9,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  8
     },
@@ -396,6 +435,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  9,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  8
     },
@@ -406,6 +446,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  9,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  8
     },
@@ -416,6 +457,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  9,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  8
     },
@@ -426,6 +468,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  10,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  9
     },
@@ -436,6 +479,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  10,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  9
     },
@@ -446,6 +490,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  10,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  9
     },
@@ -456,6 +501,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  10,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  9
     },
@@ -466,6 +512,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  11,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  10
     },
@@ -476,6 +523,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  11,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  10
     },
@@ -486,6 +534,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  11,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  10
     },
@@ -496,6 +545,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  11,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  10
     },
@@ -506,6 +556,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  12,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  11
     },
@@ -516,6 +567,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  12,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  11
     },
@@ -526,6 +578,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  12,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  11
     },
@@ -536,6 +589,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  12,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  11
     },
@@ -546,6 +600,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  22,
+        "gender":  0,
         "ground_sprite":  15,
         "ground_frame":  2
     },
@@ -556,6 +611,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  22,
+        "gender":  0,
         "ground_sprite":  15,
         "ground_frame":  2
     },
@@ -566,6 +622,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  22,
+        "gender":  0,
         "ground_sprite":  15,
         "ground_frame":  2
     },
@@ -576,6 +633,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  22,
+        "gender":  0,
         "ground_sprite":  15,
         "ground_frame":  2
     },
@@ -586,6 +644,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  22,
+        "gender":  0,
         "ground_sprite":  15,
         "ground_frame":  2
     },
@@ -596,6 +655,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  22,
+        "gender":  0,
         "ground_sprite":  15,
         "ground_frame":  2
     },
@@ -606,6 +666,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  23,
+        "gender":  0,
         "ground_sprite":  15,
         "ground_frame":  3
     },
@@ -616,6 +677,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  23,
+        "gender":  0,
         "ground_sprite":  15,
         "ground_frame":  3
     },
@@ -626,6 +688,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  23,
+        "gender":  0,
         "ground_sprite":  15,
         "ground_frame":  3
     },
@@ -636,6 +699,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  20,
+        "gender":  0,
         "ground_sprite":  15,
         "ground_frame":  0
     },
@@ -646,6 +710,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  20,
+        "gender":  0,
         "ground_sprite":  15,
         "ground_frame":  0
     },
@@ -656,6 +721,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  20,
+        "gender":  0,
         "ground_sprite":  15,
         "ground_frame":  0
     },
@@ -666,6 +732,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  21,
+        "gender":  0,
         "ground_sprite":  15,
         "ground_frame":  1
     },
@@ -676,6 +743,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  21,
+        "gender":  0,
         "ground_sprite":  15,
         "ground_frame":  1
     },
@@ -686,6 +754,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  21,
+        "gender":  0,
         "ground_sprite":  15,
         "ground_frame":  1
     },
@@ -696,6 +765,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  24,
+        "gender":  0,
         "ground_sprite":  15,
         "ground_frame":  4
     },
@@ -706,6 +776,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  40,
+        "gender":  0,
         "ground_sprite":  2,
         "ground_frame":  0
     },
@@ -716,6 +787,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  41,
+        "gender":  0,
         "ground_sprite":  2,
         "ground_frame":  1
     },
@@ -726,6 +798,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  10
     },
@@ -736,6 +809,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  10
     },
@@ -746,6 +820,7 @@
         "color":  0,
         "equip_pos":  7,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  3,
         "ground_frame":  0
     },
@@ -756,6 +831,7 @@
         "color":  0,
         "equip_pos":  7,
         "appearance":  2,
+        "gender":  0,
         "ground_sprite":  3,
         "ground_frame":  1
     },
@@ -766,6 +842,7 @@
         "color":  0,
         "equip_pos":  7,
         "appearance":  3,
+        "gender":  0,
         "ground_sprite":  3,
         "ground_frame":  2
     },
@@ -776,6 +853,7 @@
         "color":  0,
         "equip_pos":  7,
         "appearance":  4,
+        "gender":  0,
         "ground_sprite":  3,
         "ground_frame":  3
     },
@@ -786,6 +864,7 @@
         "color":  0,
         "equip_pos":  7,
         "appearance":  5,
+        "gender":  0,
         "ground_sprite":  3,
         "ground_frame":  4
     },
@@ -796,6 +875,7 @@
         "color":  0,
         "equip_pos":  7,
         "appearance":  6,
+        "gender":  0,
         "ground_sprite":  3,
         "ground_frame":  5
     },
@@ -806,6 +886,7 @@
         "color":  0,
         "equip_pos":  7,
         "appearance":  7,
+        "gender":  0,
         "ground_sprite":  3,
         "ground_frame":  6
     },
@@ -816,6 +897,7 @@
         "color":  0,
         "equip_pos":  7,
         "appearance":  8,
+        "gender":  0,
         "ground_sprite":  3,
         "ground_frame":  7
     },
@@ -826,6 +908,7 @@
         "color":  0,
         "equip_pos":  7,
         "appearance":  9,
+        "gender":  0,
         "ground_sprite":  3,
         "ground_frame":  8
     },
@@ -836,6 +919,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  9
     },
@@ -846,6 +930,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  9
     },
@@ -856,6 +941,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  0
     },
@@ -866,6 +952,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  1
     },
@@ -876,6 +963,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  2
     },
@@ -886,6 +974,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  3
     },
@@ -896,6 +985,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  4
     },
@@ -906,6 +996,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  5
     },
@@ -916,6 +1007,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  6
     },
@@ -926,6 +1018,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  5
     },
@@ -936,6 +1029,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  8
     },
@@ -946,6 +1040,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  7
     },
@@ -956,6 +1051,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  11
     },
@@ -966,6 +1062,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  14
     },
@@ -976,6 +1073,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  15
     },
@@ -986,6 +1084,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  16
     },
@@ -996,6 +1095,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  9
     },
@@ -1006,6 +1106,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  14,
         "ground_frame":  0
     },
@@ -1016,6 +1117,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  92
     },
@@ -1026,6 +1128,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  92
     },
@@ -1036,6 +1139,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  92
     },
@@ -1046,6 +1150,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  92
     },
@@ -1056,6 +1161,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  92
     },
@@ -1066,6 +1172,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  92
     },
@@ -1076,6 +1183,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  92
     },
@@ -1086,6 +1194,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  92
     },
@@ -1096,6 +1205,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  9
     },
@@ -1106,6 +1216,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  9
     },
@@ -1116,6 +1227,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  9
     },
@@ -1126,6 +1238,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  9
     },
@@ -1136,6 +1249,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  17
     },
@@ -1146,6 +1260,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  18
     },
@@ -1156,6 +1271,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  19
     },
@@ -1166,6 +1282,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  20
     },
@@ -1176,6 +1293,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  21
     },
@@ -1186,6 +1304,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  22
     },
@@ -1196,6 +1315,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  23
     },
@@ -1206,6 +1326,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  24
     },
@@ -1216,6 +1337,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  25
     },
@@ -1226,6 +1348,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  26
     },
@@ -1236,6 +1359,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  27
     },
@@ -1246,6 +1370,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  28
     },
@@ -1256,6 +1381,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  29
     },
@@ -1266,6 +1392,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  30
     },
@@ -1276,6 +1403,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  31
     },
@@ -1286,6 +1414,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  32
     },
@@ -1296,6 +1425,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  33
     },
@@ -1306,6 +1436,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  34
     },
@@ -1316,6 +1447,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  35
     },
@@ -1326,6 +1458,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  36
     },
@@ -1336,6 +1469,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  37
     },
@@ -1346,6 +1480,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  38
     },
@@ -1356,6 +1491,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  39
     },
@@ -1366,6 +1502,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  40
     },
@@ -1376,6 +1513,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  41
     },
@@ -1386,6 +1524,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  42
     },
@@ -1396,6 +1535,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  43
     },
@@ -1406,6 +1546,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  44
     },
@@ -1416,6 +1557,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  45
     },
@@ -1426,6 +1568,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  46
     },
@@ -1436,6 +1579,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  47
     },
@@ -1446,6 +1590,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  48
     },
@@ -1456,6 +1601,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  49
     },
@@ -1466,6 +1612,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  50
     },
@@ -1476,6 +1623,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  51
     },
@@ -1486,6 +1634,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  52
     },
@@ -1496,6 +1645,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  53
     },
@@ -1506,6 +1656,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  54
     },
@@ -1516,6 +1667,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  92
     },
@@ -1526,6 +1678,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  55
     },
@@ -1536,6 +1689,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  92
     },
@@ -1546,6 +1700,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  25,
+        "gender":  0,
         "ground_sprite":  15,
         "ground_frame":  5
     },
@@ -1556,6 +1711,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  27,
+        "gender":  0,
         "ground_sprite":  15,
         "ground_frame":  9
     },
@@ -1566,6 +1722,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  92
     },
@@ -1576,6 +1733,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  113
     },
@@ -1586,6 +1744,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  92
     },
@@ -1596,6 +1755,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  56
     },
@@ -1606,6 +1766,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  57
     },
@@ -1616,6 +1777,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  56
     },
@@ -1626,6 +1788,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  57
     },
@@ -1636,6 +1799,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  92
     },
@@ -1646,6 +1810,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  36,
+        "gender":  0,
         "ground_sprite":  17,
         "ground_frame":  1
     },
@@ -1656,6 +1821,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  36,
+        "gender":  0,
         "ground_sprite":  17,
         "ground_frame":  1
     },
@@ -1666,6 +1832,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  36,
+        "gender":  0,
         "ground_sprite":  17,
         "ground_frame":  1
     },
@@ -1676,6 +1843,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  36,
+        "gender":  0,
         "ground_sprite":  17,
         "ground_frame":  1
     },
@@ -1686,6 +1854,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  5
     },
@@ -1696,6 +1865,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  5
     },
@@ -1706,6 +1876,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  5
     },
@@ -1716,6 +1887,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  5
     },
@@ -1726,6 +1898,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  5
     },
@@ -1736,6 +1909,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  5
     },
@@ -1746,6 +1920,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  5
     },
@@ -1756,6 +1931,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  12,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  11
     },
@@ -1766,6 +1942,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  35,
+        "gender":  0,
         "ground_sprite":  17,
         "ground_frame":  0
     },
@@ -1776,6 +1953,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  24,
+        "gender":  0,
         "ground_sprite":  15,
         "ground_frame":  4
     },
@@ -1786,6 +1964,7 @@
         "color":  0,
         "equip_pos":  6,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  4
     },
@@ -1796,6 +1975,7 @@
         "color":  0,
         "equip_pos":  6,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  5
     },
@@ -1806,6 +1986,7 @@
         "color":  0,
         "equip_pos":  6,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  7
     },
@@ -1816,6 +1997,7 @@
         "color":  0,
         "equip_pos":  6,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  6
     },
@@ -1826,6 +2008,7 @@
         "color":  0,
         "equip_pos":  6,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  8
     },
@@ -1836,6 +2019,7 @@
         "color":  0,
         "equip_pos":  6,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  9
     },
@@ -1846,6 +2030,7 @@
         "color":  0,
         "equip_pos":  10,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  14
     },
@@ -1856,6 +2041,7 @@
         "color":  0,
         "equip_pos":  10,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  15
     },
@@ -1866,6 +2052,7 @@
         "color":  0,
         "equip_pos":  10,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  15
     },
@@ -1876,6 +2063,7 @@
         "color":  0,
         "equip_pos":  10,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  13
     },
@@ -1886,6 +2074,7 @@
         "color":  0,
         "equip_pos":  10,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  10
     },
@@ -1896,6 +2085,7 @@
         "color":  0,
         "equip_pos":  10,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  11
     },
@@ -1906,6 +2096,7 @@
         "color":  0,
         "equip_pos":  10,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  12
     },
@@ -1916,6 +2107,7 @@
         "color":  0,
         "equip_pos":  10,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  12
     },
@@ -1926,6 +2118,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  42
     },
@@ -1936,6 +2129,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  43
     },
@@ -1946,6 +2140,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  44
     },
@@ -1956,6 +2151,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  45
     },
@@ -1966,6 +2162,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  21
     },
@@ -1976,6 +2173,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  22
     },
@@ -1986,6 +2184,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  23
     },
@@ -1996,6 +2195,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  24
     },
@@ -2006,6 +2206,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  46
     },
@@ -2016,6 +2217,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  58
     },
@@ -2026,6 +2228,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  58
     },
@@ -2036,6 +2239,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  58
     },
@@ -2046,6 +2250,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  58
     },
@@ -2056,6 +2261,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  62
     },
@@ -2066,6 +2272,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  63
     },
@@ -2076,6 +2283,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  58
     },
@@ -2086,6 +2294,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  58
     },
@@ -2096,6 +2305,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  66
     },
@@ -2106,6 +2316,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  67
     },
@@ -2116,6 +2327,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  68
     },
@@ -2126,6 +2338,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  69
     },
@@ -2136,6 +2349,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  70
     },
@@ -2146,6 +2360,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  71
     },
@@ -2156,6 +2371,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  58
     },
@@ -2166,6 +2382,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  58
     },
@@ -2176,6 +2393,7 @@
         "color":  1,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  91
     },
@@ -2186,6 +2404,7 @@
         "color":  2,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  91
     },
@@ -2196,6 +2415,7 @@
         "color":  2,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  91
     },
@@ -2206,6 +2426,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  92
     },
@@ -2216,6 +2437,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  92
     },
@@ -2226,6 +2448,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  5
     },
@@ -2236,6 +2459,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  5
     },
@@ -2246,6 +2470,7 @@
         "color":  0,
         "equip_pos":  12,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  20,
         "ground_frame":  0
     },
@@ -2256,6 +2481,7 @@
         "color":  0,
         "equip_pos":  12,
         "appearance":  2,
+        "gender":  0,
         "ground_sprite":  20,
         "ground_frame":  1
     },
@@ -2266,6 +2492,7 @@
         "color":  0,
         "equip_pos":  12,
         "appearance":  3,
+        "gender":  0,
         "ground_sprite":  20,
         "ground_frame":  2
     },
@@ -2276,6 +2503,7 @@
         "color":  0,
         "equip_pos":  1,
         "appearance":  10,
+        "gender":  1,
         "ground_sprite":  21,
         "ground_frame":  7
     },
@@ -2286,6 +2514,7 @@
         "color":  0,
         "equip_pos":  1,
         "appearance":  10,
+        "gender":  2,
         "ground_sprite":  21,
         "ground_frame":  7
     },
@@ -2296,6 +2525,7 @@
         "color":  0,
         "equip_pos":  1,
         "appearance":  9,
+        "gender":  1,
         "ground_sprite":  21,
         "ground_frame":  6
     },
@@ -2306,6 +2536,7 @@
         "color":  0,
         "equip_pos":  1,
         "appearance":  9,
+        "gender":  2,
         "ground_sprite":  21,
         "ground_frame":  6
     },
@@ -2316,6 +2547,7 @@
         "color":  0,
         "equip_pos":  1,
         "appearance":  12,
+        "gender":  1,
         "ground_sprite":  21,
         "ground_frame":  9
     },
@@ -2326,6 +2558,7 @@
         "color":  0,
         "equip_pos":  1,
         "appearance":  12,
+        "gender":  2,
         "ground_sprite":  21,
         "ground_frame":  9
     },
@@ -2336,6 +2569,7 @@
         "color":  0,
         "equip_pos":  1,
         "appearance":  11,
+        "gender":  1,
         "ground_sprite":  21,
         "ground_frame":  8
     },
@@ -2346,6 +2580,7 @@
         "color":  0,
         "equip_pos":  1,
         "appearance":  11,
+        "gender":  2,
         "ground_sprite":  21,
         "ground_frame":  8
     },
@@ -2356,6 +2591,7 @@
         "color":  0,
         "equip_pos":  2,
         "appearance":  9,
+        "gender":  1,
         "ground_sprite":  9,
         "ground_frame":  8
     },
@@ -2366,6 +2602,7 @@
         "color":  0,
         "equip_pos":  2,
         "appearance":  10,
+        "gender":  2,
         "ground_sprite":  13,
         "ground_frame":  9
     },
@@ -2376,6 +2613,7 @@
         "color":  0,
         "equip_pos":  2,
         "appearance":  8,
+        "gender":  1,
         "ground_sprite":  9,
         "ground_frame":  7
     },
@@ -2386,6 +2624,7 @@
         "color":  0,
         "equip_pos":  2,
         "appearance":  9,
+        "gender":  2,
         "ground_sprite":  13,
         "ground_frame":  8
     },
@@ -2396,6 +2635,7 @@
         "color":  0,
         "equip_pos":  2,
         "appearance":  11,
+        "gender":  1,
         "ground_sprite":  9,
         "ground_frame":  10
     },
@@ -2406,6 +2646,7 @@
         "color":  0,
         "equip_pos":  2,
         "appearance":  12,
+        "gender":  2,
         "ground_sprite":  13,
         "ground_frame":  11
     },
@@ -2416,6 +2657,7 @@
         "color":  0,
         "equip_pos":  2,
         "appearance":  10,
+        "gender":  1,
         "ground_sprite":  9,
         "ground_frame":  9
     },
@@ -2426,6 +2668,7 @@
         "color":  0,
         "equip_pos":  2,
         "appearance":  11,
+        "gender":  2,
         "ground_sprite":  13,
         "ground_frame":  10
     },
@@ -2436,6 +2679,7 @@
         "color":  0,
         "equip_pos":  3,
         "appearance":  4,
+        "gender":  1,
         "ground_sprite":  7,
         "ground_frame":  3
     },
@@ -2446,6 +2690,7 @@
         "color":  0,
         "equip_pos":  3,
         "appearance":  5,
+        "gender":  2,
         "ground_sprite":  11,
         "ground_frame":  4
     },
@@ -2456,6 +2701,7 @@
         "color":  0,
         "equip_pos":  3,
         "appearance":  3,
+        "gender":  1,
         "ground_sprite":  7,
         "ground_frame":  2
     },
@@ -2466,6 +2712,7 @@
         "color":  0,
         "equip_pos":  3,
         "appearance":  4,
+        "gender":  2,
         "ground_sprite":  11,
         "ground_frame":  3
     },
@@ -2476,6 +2723,7 @@
         "color":  0,
         "equip_pos":  4,
         "appearance":  6,
+        "gender":  1,
         "ground_sprite":  8,
         "ground_frame":  5
     },
@@ -2486,6 +2734,7 @@
         "color":  0,
         "equip_pos":  4,
         "appearance":  7,
+        "gender":  2,
         "ground_sprite":  12,
         "ground_frame":  6
     },
@@ -2496,6 +2745,7 @@
         "color":  0,
         "equip_pos":  4,
         "appearance":  5,
+        "gender":  1,
         "ground_sprite":  8,
         "ground_frame":  4
     },
@@ -2506,6 +2756,7 @@
         "color":  0,
         "equip_pos":  4,
         "appearance":  6,
+        "gender":  2,
         "ground_sprite":  12,
         "ground_frame":  5
     },
@@ -2516,6 +2767,7 @@
         "color":  0,
         "equip_pos":  12,
         "appearance":  4,
+        "gender":  0,
         "ground_sprite":  20,
         "ground_frame":  3
     },
@@ -2526,6 +2778,7 @@
         "color":  0,
         "equip_pos":  12,
         "appearance":  5,
+        "gender":  0,
         "ground_sprite":  20,
         "ground_frame":  4
     },
@@ -2536,6 +2789,7 @@
         "color":  0,
         "equip_pos":  12,
         "appearance":  6,
+        "gender":  0,
         "ground_sprite":  20,
         "ground_frame":  5
     },
@@ -2546,6 +2800,7 @@
         "color":  0,
         "equip_pos":  5,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  5,
         "ground_frame":  0
     },
@@ -2556,6 +2811,7 @@
         "color":  0,
         "equip_pos":  5,
         "appearance":  2,
+        "gender":  0,
         "ground_sprite":  5,
         "ground_frame":  1
     },
@@ -2566,6 +2822,7 @@
         "color":  0,
         "equip_pos":  3,
         "appearance":  1,
+        "gender":  1,
         "ground_sprite":  7,
         "ground_frame":  0
     },
@@ -2576,6 +2833,7 @@
         "color":  0,
         "equip_pos":  3,
         "appearance":  2,
+        "gender":  1,
         "ground_sprite":  7,
         "ground_frame":  1
     },
@@ -2586,6 +2844,7 @@
         "color":  0,
         "equip_pos":  2,
         "appearance":  1,
+        "gender":  1,
         "ground_sprite":  9,
         "ground_frame":  0
     },
@@ -2596,6 +2855,7 @@
         "color":  0,
         "equip_pos":  2,
         "appearance":  2,
+        "gender":  1,
         "ground_sprite":  9,
         "ground_frame":  1
     },
@@ -2606,6 +2866,7 @@
         "color":  0,
         "equip_pos":  2,
         "appearance":  3,
+        "gender":  1,
         "ground_sprite":  9,
         "ground_frame":  2
     },
@@ -2616,6 +2877,7 @@
         "color":  0,
         "equip_pos":  2,
         "appearance":  4,
+        "gender":  1,
         "ground_sprite":  9,
         "ground_frame":  3
     },
@@ -2626,6 +2888,7 @@
         "color":  0,
         "equip_pos":  4,
         "appearance":  1,
+        "gender":  1,
         "ground_sprite":  8,
         "ground_frame":  0
     },
@@ -2636,6 +2899,7 @@
         "color":  0,
         "equip_pos":  4,
         "appearance":  2,
+        "gender":  1,
         "ground_sprite":  8,
         "ground_frame":  1
     },
@@ -2646,6 +2910,7 @@
         "color":  0,
         "equip_pos":  4,
         "appearance":  3,
+        "gender":  1,
         "ground_sprite":  8,
         "ground_frame":  2
     },
@@ -2656,6 +2921,7 @@
         "color":  0,
         "equip_pos":  4,
         "appearance":  4,
+        "gender":  1,
         "ground_sprite":  8,
         "ground_frame":  3
     },
@@ -2666,6 +2932,7 @@
         "color":  0,
         "equip_pos":  3,
         "appearance":  1,
+        "gender":  2,
         "ground_sprite":  11,
         "ground_frame":  0
     },
@@ -2676,6 +2943,7 @@
         "color":  0,
         "equip_pos":  3,
         "appearance":  2,
+        "gender":  2,
         "ground_sprite":  11,
         "ground_frame":  1
     },
@@ -2686,6 +2954,7 @@
         "color":  0,
         "equip_pos":  3,
         "appearance":  3,
+        "gender":  2,
         "ground_sprite":  11,
         "ground_frame":  2
     },
@@ -2696,6 +2965,7 @@
         "color":  0,
         "equip_pos":  2,
         "appearance":  1,
+        "gender":  2,
         "ground_sprite":  13,
         "ground_frame":  0
     },
@@ -2706,6 +2976,7 @@
         "color":  0,
         "equip_pos":  2,
         "appearance":  2,
+        "gender":  2,
         "ground_sprite":  13,
         "ground_frame":  1
     },
@@ -2716,6 +2987,7 @@
         "color":  0,
         "equip_pos":  2,
         "appearance":  3,
+        "gender":  2,
         "ground_sprite":  13,
         "ground_frame":  2
     },
@@ -2726,6 +2998,7 @@
         "color":  0,
         "equip_pos":  2,
         "appearance":  4,
+        "gender":  2,
         "ground_sprite":  13,
         "ground_frame":  3
     },
@@ -2736,6 +3009,7 @@
         "color":  0,
         "equip_pos":  2,
         "appearance":  5,
+        "gender":  2,
         "ground_sprite":  13,
         "ground_frame":  4
     },
@@ -2746,6 +3020,7 @@
         "color":  0,
         "equip_pos":  2,
         "appearance":  6,
+        "gender":  2,
         "ground_sprite":  13,
         "ground_frame":  5
     },
@@ -2756,6 +3031,7 @@
         "color":  0,
         "equip_pos":  4,
         "appearance":  1,
+        "gender":  2,
         "ground_sprite":  12,
         "ground_frame":  0
     },
@@ -2766,6 +3042,7 @@
         "color":  0,
         "equip_pos":  4,
         "appearance":  2,
+        "gender":  2,
         "ground_sprite":  12,
         "ground_frame":  1
     },
@@ -2776,6 +3053,7 @@
         "color":  0,
         "equip_pos":  4,
         "appearance":  3,
+        "gender":  2,
         "ground_sprite":  12,
         "ground_frame":  2
     },
@@ -2786,6 +3064,7 @@
         "color":  0,
         "equip_pos":  4,
         "appearance":  4,
+        "gender":  2,
         "ground_sprite":  12,
         "ground_frame":  3
     },
@@ -2796,6 +3075,7 @@
         "color":  0,
         "equip_pos":  4,
         "appearance":  5,
+        "gender":  2,
         "ground_sprite":  12,
         "ground_frame":  4
     },
@@ -2806,6 +3086,7 @@
         "color":  0,
         "equip_pos":  2,
         "appearance":  5,
+        "gender":  1,
         "ground_sprite":  9,
         "ground_frame":  4
     },
@@ -2816,6 +3097,7 @@
         "color":  9,
         "equip_pos":  9,
         "appearance":  8,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  7
     },
@@ -2826,6 +3108,7 @@
         "color":  9,
         "equip_pos":  8,
         "appearance":  21,
+        "gender":  0,
         "ground_sprite":  15,
         "ground_frame":  1
     },
@@ -2836,6 +3119,7 @@
         "color":  9,
         "equip_pos":  8,
         "appearance":  7,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  6
     },
@@ -2846,6 +3130,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  76
     },
@@ -2856,6 +3141,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  88
     },
@@ -2866,6 +3152,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  88
     },
@@ -2876,6 +3163,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  74
     },
@@ -2886,6 +3174,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  75
     },
@@ -2896,6 +3185,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  77
     },
@@ -2906,6 +3196,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  78
     },
@@ -2916,6 +3207,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  79
     },
@@ -2926,6 +3218,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  80
     },
@@ -2936,6 +3229,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  89
     },
@@ -2946,6 +3240,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  89
     },
@@ -2956,6 +3251,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  89
     },
@@ -2966,6 +3262,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  89
     },
@@ -2976,6 +3273,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  81
     },
@@ -2986,6 +3284,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  82
     },
@@ -2996,6 +3295,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  83
     },
@@ -3006,6 +3306,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  89
     },
@@ -3016,6 +3317,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  89
     },
@@ -3026,6 +3328,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  89
     },
@@ -3036,6 +3339,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  89
     },
@@ -3046,6 +3350,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  89
     },
@@ -3056,6 +3361,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  93
     },
@@ -3066,6 +3372,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  94
     },
@@ -3076,6 +3383,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  95
     },
@@ -3086,6 +3394,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  96
     },
@@ -3096,6 +3405,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  97
     },
@@ -3106,6 +3416,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  98
     },
@@ -3116,6 +3427,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  99
     },
@@ -3126,6 +3438,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  100
     },
@@ -3136,6 +3449,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  101
     },
@@ -3146,6 +3460,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  102
     },
@@ -3156,6 +3471,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  103
     },
@@ -3166,6 +3482,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  104
     },
@@ -3176,6 +3493,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  105
     },
@@ -3186,6 +3504,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  106
     },
@@ -3196,6 +3515,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  107
     },
@@ -3206,6 +3526,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  26,
+        "gender":  0,
         "ground_sprite":  15,
         "ground_frame":  6
     },
@@ -3216,6 +3537,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  14
     },
@@ -3226,6 +3548,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  15
     },
@@ -3236,6 +3559,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  16
     },
@@ -3246,6 +3570,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  12
     },
@@ -3256,6 +3581,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  84
     },
@@ -3266,6 +3592,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  85
     },
@@ -3276,6 +3603,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  86
     },
@@ -3286,6 +3614,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  87
     },
@@ -3296,6 +3625,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  26,
+        "gender":  0,
         "ground_sprite":  15,
         "ground_frame":  6
     },
@@ -3306,6 +3636,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  26,
+        "gender":  0,
         "ground_sprite":  15,
         "ground_frame":  6
     },
@@ -3316,6 +3647,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  4,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  3
     },
@@ -3326,6 +3658,7 @@
         "color":  0,
         "equip_pos":  2,
         "appearance":  6,
+        "gender":  1,
         "ground_sprite":  9,
         "ground_frame":  5
     },
@@ -3336,6 +3669,7 @@
         "color":  0,
         "equip_pos":  2,
         "appearance":  7,
+        "gender":  2,
         "ground_sprite":  13,
         "ground_frame":  6
     },
@@ -3346,6 +3680,7 @@
         "color":  0,
         "equip_pos":  1,
         "appearance":  4,
+        "gender":  1,
         "ground_sprite":  21,
         "ground_frame":  0
     },
@@ -3356,6 +3691,7 @@
         "color":  0,
         "equip_pos":  1,
         "appearance":  1,
+        "gender":  1,
         "ground_sprite":  21,
         "ground_frame":  1
     },
@@ -3366,6 +3702,7 @@
         "color":  0,
         "equip_pos":  1,
         "appearance":  4,
+        "gender":  2,
         "ground_sprite":  21,
         "ground_frame":  0
     },
@@ -3376,6 +3713,7 @@
         "color":  0,
         "equip_pos":  1,
         "appearance":  1,
+        "gender":  2,
         "ground_sprite":  21,
         "ground_frame":  1
     },
@@ -3386,6 +3724,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  11,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  13
     },
@@ -3396,6 +3735,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  26,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  12
     },
@@ -3406,6 +3746,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  7,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  14
     },
@@ -3416,6 +3757,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  11,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  16
     },
@@ -3426,6 +3768,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  11,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  15
     },
@@ -3436,6 +3779,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  13,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  18
     },
@@ -3446,6 +3790,7 @@
         "color":  9,
         "equip_pos":  9,
         "appearance":  13,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  17
     },
@@ -3456,6 +3801,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  41,
+        "gender":  0,
         "ground_sprite":  2,
         "ground_frame":  2
     },
@@ -3466,6 +3812,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  40,
+        "gender":  0,
         "ground_sprite":  2,
         "ground_frame":  3
     },
@@ -3476,6 +3823,7 @@
         "color":  0,
         "equip_pos":  7,
         "appearance":  9,
+        "gender":  0,
         "ground_sprite":  3,
         "ground_frame":  9
     },
@@ -3486,6 +3834,7 @@
         "color":  5,
         "equip_pos":  2,
         "appearance":  4,
+        "gender":  1,
         "ground_sprite":  9,
         "ground_frame":  3
     },
@@ -3496,6 +3845,7 @@
         "color":  5,
         "equip_pos":  2,
         "appearance":  6,
+        "gender":  2,
         "ground_sprite":  13,
         "ground_frame":  5
     },
@@ -3506,6 +3856,7 @@
         "color":  0,
         "equip_pos":  7,
         "appearance":  8,
+        "gender":  0,
         "ground_sprite":  3,
         "ground_frame":  7
     },
@@ -3516,6 +3867,7 @@
         "color":  0,
         "equip_pos":  10,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  25
     },
@@ -3526,6 +3878,7 @@
         "color":  0,
         "equip_pos":  10,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  26
     },
@@ -3536,6 +3889,7 @@
         "color":  0,
         "equip_pos":  10,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  29
     },
@@ -3546,6 +3900,7 @@
         "color":  0,
         "equip_pos":  10,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  28
     },
@@ -3556,6 +3911,7 @@
         "color":  0,
         "equip_pos":  10,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  30
     },
@@ -3566,6 +3922,7 @@
         "color":  0,
         "equip_pos":  10,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  31
     },
@@ -3576,6 +3933,7 @@
         "color":  0,
         "equip_pos":  10,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  32
     },
@@ -3586,6 +3944,7 @@
         "color":  0,
         "equip_pos":  6,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  33
     },
@@ -3596,6 +3955,7 @@
         "color":  0,
         "equip_pos":  6,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  34
     },
@@ -3606,6 +3966,7 @@
         "color":  0,
         "equip_pos":  6,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  35
     },
@@ -3616,6 +3977,7 @@
         "color":  0,
         "equip_pos":  6,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  36
     },
@@ -3626,6 +3988,7 @@
         "color":  5,
         "equip_pos":  6,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  36
     },
@@ -3636,6 +3999,7 @@
         "color":  0,
         "equip_pos":  6,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  37
     },
@@ -3646,6 +4010,7 @@
         "color":  0,
         "equip_pos":  6,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  38
     },
@@ -3656,6 +4021,7 @@
         "color":  0,
         "equip_pos":  6,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  40
     },
@@ -3666,6 +4032,7 @@
         "color":  0,
         "equip_pos":  6,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  41
     },
@@ -3676,6 +4043,7 @@
         "color":  0,
         "equip_pos":  6,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  47
     },
@@ -3686,6 +4054,7 @@
         "color":  0,
         "equip_pos":  6,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  48
     },
@@ -3696,6 +4065,7 @@
         "color":  0,
         "equip_pos":  6,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  51
     },
@@ -3706,6 +4076,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  39
     },
@@ -3716,6 +4087,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  123
     },
@@ -3726,6 +4098,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  124
     },
@@ -3736,6 +4109,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  125
     },
@@ -3746,6 +4120,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  126
     },
@@ -3756,6 +4131,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  127
     },
@@ -3766,6 +4142,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  128
     },
@@ -3776,6 +4153,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  129
     },
@@ -3786,6 +4164,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  1
     },
@@ -3796,6 +4175,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  1
     },
@@ -3806,6 +4186,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  130
     },
@@ -3816,6 +4197,7 @@
         "color":  11,
         "equip_pos":  8,
         "appearance":  7,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  6
     },
@@ -3826,6 +4208,7 @@
         "color":  11,
         "equip_pos":  9,
         "appearance":  11,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  10
     },
@@ -3836,6 +4219,7 @@
         "color":  11,
         "equip_pos":  9,
         "appearance":  12,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  11
     },
@@ -3846,6 +4230,7 @@
         "color":  11,
         "equip_pos":  8,
         "appearance":  21,
+        "gender":  0,
         "ground_sprite":  15,
         "ground_frame":  1
     },
@@ -3856,6 +4241,7 @@
         "color":  11,
         "equip_pos":  2,
         "appearance":  4,
+        "gender":  1,
         "ground_sprite":  9,
         "ground_frame":  3
     },
@@ -3866,6 +4252,7 @@
         "color":  11,
         "equip_pos":  2,
         "appearance":  6,
+        "gender":  2,
         "ground_sprite":  13,
         "ground_frame":  5
     },
@@ -3876,6 +4263,7 @@
         "color":  11,
         "equip_pos":  4,
         "appearance":  4,
+        "gender":  1,
         "ground_sprite":  8,
         "ground_frame":  3
     },
@@ -3886,6 +4274,7 @@
         "color":  11,
         "equip_pos":  4,
         "appearance":  5,
+        "gender":  2,
         "ground_sprite":  12,
         "ground_frame":  4
     },
@@ -3896,6 +4285,7 @@
         "color":  11,
         "equip_pos":  1,
         "appearance":  1,
+        "gender":  1,
         "ground_sprite":  21,
         "ground_frame":  1
     },
@@ -3906,6 +4296,7 @@
         "color":  11,
         "equip_pos":  1,
         "appearance":  1,
+        "gender":  2,
         "ground_sprite":  21,
         "ground_frame":  1
     },
@@ -3916,6 +4307,7 @@
         "color":  11,
         "equip_pos":  3,
         "appearance":  2,
+        "gender":  1,
         "ground_sprite":  7,
         "ground_frame":  1
     },
@@ -3926,6 +4318,7 @@
         "color":  11,
         "equip_pos":  3,
         "appearance":  3,
+        "gender":  2,
         "ground_sprite":  11,
         "ground_frame":  2
     },
@@ -3936,6 +4329,7 @@
         "color":  4,
         "equip_pos":  8,
         "appearance":  36,
+        "gender":  0,
         "ground_sprite":  17,
         "ground_frame":  1
     },
@@ -3946,6 +4340,7 @@
         "color":  4,
         "equip_pos":  8,
         "appearance":  36,
+        "gender":  0,
         "ground_sprite":  17,
         "ground_frame":  1
     },
@@ -3956,6 +4351,7 @@
         "color":  11,
         "equip_pos":  2,
         "appearance":  6,
+        "gender":  1,
         "ground_sprite":  9,
         "ground_frame":  5
     },
@@ -3966,6 +4362,7 @@
         "color":  11,
         "equip_pos":  2,
         "appearance":  7,
+        "gender":  2,
         "ground_sprite":  13,
         "ground_frame":  6
     },
@@ -3976,6 +4373,7 @@
         "color":  11,
         "equip_pos":  3,
         "appearance":  2,
+        "gender":  1,
         "ground_sprite":  7,
         "ground_frame":  1
     },
@@ -3986,6 +4384,7 @@
         "color":  11,
         "equip_pos":  3,
         "appearance":  3,
+        "gender":  2,
         "ground_sprite":  11,
         "ground_frame":  2
     },
@@ -3996,6 +4395,7 @@
         "color":  6,
         "equip_pos":  3,
         "appearance":  2,
+        "gender":  1,
         "ground_sprite":  7,
         "ground_frame":  1
     },
@@ -4006,6 +4406,7 @@
         "color":  6,
         "equip_pos":  1,
         "appearance":  1,
+        "gender":  1,
         "ground_sprite":  21,
         "ground_frame":  1
     },
@@ -4016,6 +4417,7 @@
         "color":  6,
         "equip_pos":  4,
         "appearance":  4,
+        "gender":  1,
         "ground_sprite":  8,
         "ground_frame":  3
     },
@@ -4026,6 +4428,7 @@
         "color":  6,
         "equip_pos":  9,
         "appearance":  12,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  11
     },
@@ -4036,6 +4439,7 @@
         "color":  6,
         "equip_pos":  2,
         "appearance":  4,
+        "gender":  1,
         "ground_sprite":  9,
         "ground_frame":  3
     },
@@ -4046,6 +4450,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  42
     },
@@ -4056,6 +4461,7 @@
         "color":  6,
         "equip_pos":  3,
         "appearance":  2,
+        "gender":  1,
         "ground_sprite":  7,
         "ground_frame":  1
     },
@@ -4066,6 +4472,7 @@
         "color":  6,
         "equip_pos":  1,
         "appearance":  1,
+        "gender":  1,
         "ground_sprite":  21,
         "ground_frame":  1
     },
@@ -4076,6 +4483,7 @@
         "color":  6,
         "equip_pos":  4,
         "appearance":  4,
+        "gender":  1,
         "ground_sprite":  8,
         "ground_frame":  3
     },
@@ -4086,6 +4494,7 @@
         "color":  6,
         "equip_pos":  9,
         "appearance":  12,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  11
     },
@@ -4096,6 +4505,7 @@
         "color":  6,
         "equip_pos":  2,
         "appearance":  4,
+        "gender":  1,
         "ground_sprite":  9,
         "ground_frame":  3
     },
@@ -4106,6 +4516,7 @@
         "color":  6,
         "equip_pos":  3,
         "appearance":  2,
+        "gender":  1,
         "ground_sprite":  7,
         "ground_frame":  1
     },
@@ -4116,6 +4527,7 @@
         "color":  6,
         "equip_pos":  2,
         "appearance":  2,
+        "gender":  1,
         "ground_sprite":  9,
         "ground_frame":  1
     },
@@ -4126,6 +4538,7 @@
         "color":  6,
         "equip_pos":  4,
         "appearance":  4,
+        "gender":  1,
         "ground_sprite":  8,
         "ground_frame":  3
     },
@@ -4136,6 +4549,7 @@
         "color":  6,
         "equip_pos":  8,
         "appearance":  36,
+        "gender":  0,
         "ground_sprite":  17,
         "ground_frame":  1
     },
@@ -4146,6 +4560,7 @@
         "color":  6,
         "equip_pos":  2,
         "appearance":  6,
+        "gender":  1,
         "ground_sprite":  9,
         "ground_frame":  5
     },
@@ -4156,6 +4571,7 @@
         "color":  6,
         "equip_pos":  2,
         "appearance":  1,
+        "gender":  1,
         "ground_sprite":  9,
         "ground_frame":  0
     },
@@ -4166,6 +4582,7 @@
         "color":  6,
         "equip_pos":  8,
         "appearance":  7,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  6
     },
@@ -4176,6 +4593,7 @@
         "color":  6,
         "equip_pos":  9,
         "appearance":  11,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  10
     },
@@ -4186,6 +4604,7 @@
         "color":  6,
         "equip_pos":  2,
         "appearance":  3,
+        "gender":  1,
         "ground_sprite":  9,
         "ground_frame":  2
     },
@@ -4196,6 +4615,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  115
     },
@@ -4206,6 +4626,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  114
     },
@@ -4216,6 +4637,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  116
     },
@@ -4226,6 +4648,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  117
     },
@@ -4236,6 +4659,7 @@
         "color":  6,
         "equip_pos":  3,
         "appearance":  3,
+        "gender":  2,
         "ground_sprite":  11,
         "ground_frame":  2
     },
@@ -4246,6 +4670,7 @@
         "color":  6,
         "equip_pos":  1,
         "appearance":  1,
+        "gender":  2,
         "ground_sprite":  21,
         "ground_frame":  1
     },
@@ -4256,6 +4681,7 @@
         "color":  6,
         "equip_pos":  4,
         "appearance":  5,
+        "gender":  2,
         "ground_sprite":  12,
         "ground_frame":  4
     },
@@ -4266,6 +4692,7 @@
         "color":  6,
         "equip_pos":  9,
         "appearance":  12,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  11
     },
@@ -4276,6 +4703,7 @@
         "color":  6,
         "equip_pos":  2,
         "appearance":  6,
+        "gender":  2,
         "ground_sprite":  13,
         "ground_frame":  5
     },
@@ -4286,6 +4714,7 @@
         "color":  6,
         "equip_pos":  3,
         "appearance":  3,
+        "gender":  2,
         "ground_sprite":  11,
         "ground_frame":  2
     },
@@ -4296,6 +4725,7 @@
         "color":  6,
         "equip_pos":  2,
         "appearance":  4,
+        "gender":  2,
         "ground_sprite":  13,
         "ground_frame":  3
     },
@@ -4306,6 +4736,7 @@
         "color":  6,
         "equip_pos":  4,
         "appearance":  5,
+        "gender":  2,
         "ground_sprite":  12,
         "ground_frame":  4
     },
@@ -4316,6 +4747,7 @@
         "color":  6,
         "equip_pos":  8,
         "appearance":  36,
+        "gender":  0,
         "ground_sprite":  17,
         "ground_frame":  1
     },
@@ -4326,6 +4758,7 @@
         "color":  6,
         "equip_pos":  2,
         "appearance":  7,
+        "gender":  2,
         "ground_sprite":  13,
         "ground_frame":  6
     },
@@ -4336,6 +4769,7 @@
         "color":  0,
         "equip_pos":  10,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  49
     },
@@ -4346,6 +4780,7 @@
         "color":  0,
         "equip_pos":  10,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  50
     },
@@ -4356,6 +4791,7 @@
         "color":  6,
         "equip_pos":  9,
         "appearance":  13,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  18
     },
@@ -4366,6 +4802,7 @@
         "color":  6,
         "equip_pos":  9,
         "appearance":  13,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  18
     },
@@ -4376,6 +4813,7 @@
         "color":  6,
         "equip_pos":  8,
         "appearance":  35,
+        "gender":  0,
         "ground_sprite":  17,
         "ground_frame":  0
     },
@@ -4386,6 +4824,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  118
     },
@@ -4396,6 +4835,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  119
     },
@@ -4406,6 +4846,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  120
     },
@@ -4416,6 +4857,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  121
     },
@@ -4426,6 +4868,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  122
     },
@@ -4436,6 +4879,7 @@
         "color":  6,
         "equip_pos":  9,
         "appearance":  14,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  20
     },
@@ -4446,6 +4890,7 @@
         "color":  6,
         "equip_pos":  8,
         "appearance":  37,
+        "gender":  0,
         "ground_sprite":  17,
         "ground_frame":  2
     },
@@ -4456,6 +4901,7 @@
         "color":  0,
         "equip_pos":  1,
         "appearance":  5,
+        "gender":  1,
         "ground_sprite":  21,
         "ground_frame":  2
     },
@@ -4466,6 +4912,7 @@
         "color":  0,
         "equip_pos":  1,
         "appearance":  6,
+        "gender":  1,
         "ground_sprite":  21,
         "ground_frame":  3
     },
@@ -4476,6 +4923,7 @@
         "color":  0,
         "equip_pos":  1,
         "appearance":  7,
+        "gender":  1,
         "ground_sprite":  21,
         "ground_frame":  4
     },
@@ -4486,6 +4934,7 @@
         "color":  0,
         "equip_pos":  1,
         "appearance":  8,
+        "gender":  1,
         "ground_sprite":  21,
         "ground_frame":  5
     },
@@ -4496,6 +4945,7 @@
         "color":  0,
         "equip_pos":  1,
         "appearance":  5,
+        "gender":  2,
         "ground_sprite":  21,
         "ground_frame":  2
     },
@@ -4506,6 +4956,7 @@
         "color":  0,
         "equip_pos":  1,
         "appearance":  6,
+        "gender":  2,
         "ground_sprite":  21,
         "ground_frame":  3
     },
@@ -4516,6 +4967,7 @@
         "color":  0,
         "equip_pos":  1,
         "appearance":  7,
+        "gender":  2,
         "ground_sprite":  21,
         "ground_frame":  4
     },
@@ -4526,6 +4978,7 @@
         "color":  0,
         "equip_pos":  1,
         "appearance":  8,
+        "gender":  2,
         "ground_sprite":  21,
         "ground_frame":  5
     },
@@ -4536,6 +4989,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  30,
+        "gender":  0,
         "ground_sprite":  15,
         "ground_frame":  7
     },
@@ -4546,6 +5000,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  31,
+        "gender":  0,
         "ground_sprite":  15,
         "ground_frame":  8
     },
@@ -4556,6 +5011,7 @@
         "color":  9,
         "equip_pos":  9,
         "appearance":  31,
+        "gender":  0,
         "ground_sprite":  15,
         "ground_frame":  8
     },
@@ -4566,6 +5022,7 @@
         "color":  0,
         "equip_pos":  10,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  11
     },
@@ -4576,6 +5033,7 @@
         "color":  0,
         "equip_pos":  13,
         "appearance":  7,
+        "gender":  1,
         "ground_sprite":  9,
         "ground_frame":  6
     },
@@ -4586,6 +5044,7 @@
         "color":  0,
         "equip_pos":  13,
         "appearance":  8,
+        "gender":  2,
         "ground_sprite":  13,
         "ground_frame":  7
     },
@@ -4596,6 +5055,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  131
     },
@@ -4606,6 +5066,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  132
     },
@@ -4616,6 +5077,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  133
     },
@@ -4626,6 +5088,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  92
     },
@@ -4636,6 +5099,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  137
     },
@@ -4646,6 +5110,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  137
     },
@@ -4656,6 +5121,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  137
     },
@@ -4666,6 +5132,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  137
     },
@@ -4676,6 +5143,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  137
     },
@@ -4686,6 +5154,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  137
     },
@@ -4696,6 +5165,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  137
     },
@@ -4706,6 +5176,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  137
     },
@@ -4716,6 +5187,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  137
     },
@@ -4726,6 +5198,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  137
     },
@@ -4736,6 +5209,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  137
     },
@@ -4746,6 +5220,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  137
     },
@@ -4756,6 +5231,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  137
     },
@@ -4766,6 +5242,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  137
     },
@@ -4776,6 +5253,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  138
     },
@@ -4786,6 +5264,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  139
     },
@@ -4796,6 +5275,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  140
     },
@@ -4806,6 +5286,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  141
     },
@@ -4816,6 +5297,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  142
     },
@@ -4826,6 +5308,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  143
     },
@@ -4836,6 +5319,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  144
     },
@@ -4846,6 +5330,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  145
     },
@@ -4856,6 +5341,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  146
     },
@@ -4866,6 +5352,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  147
     },
@@ -4876,6 +5363,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  148
     },
@@ -4886,6 +5374,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  149
     },
@@ -4896,6 +5385,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  150
     },
@@ -4906,6 +5396,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  134
     },
@@ -4916,6 +5407,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  135
     },
@@ -4926,6 +5418,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  136
     },
@@ -4936,6 +5429,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  32,
+        "gender":  0,
         "ground_sprite":  15,
         "ground_frame":  10
     },
@@ -4946,6 +5440,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  33,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  25
     },
@@ -4956,6 +5451,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  15,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  26
     },
@@ -4966,6 +5462,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  19,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  21
     },
@@ -4976,6 +5473,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  16,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  24
     },
@@ -4986,6 +5484,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  29,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  22
     },
@@ -4996,6 +5495,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  17,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  23
     },
@@ -5006,6 +5506,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  28,
+        "gender":  0,
         "ground_sprite":  15,
         "ground_frame":  11
     },
@@ -5016,6 +5517,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  18,
+        "gender":  0,
         "ground_sprite":  1,
         "ground_frame":  27
     },
@@ -5026,6 +5528,7 @@
         "color":  1,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  91
     },
@@ -5036,6 +5539,7 @@
         "color":  1,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  91
     },
@@ -5046,6 +5550,7 @@
         "color":  1,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  91
     },
@@ -5056,6 +5561,7 @@
         "color":  0,
         "equip_pos":  6,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  54
     },
@@ -5066,6 +5572,7 @@
         "color":  0,
         "equip_pos":  6,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  52
     },
@@ -5076,6 +5583,7 @@
         "color":  5,
         "equip_pos":  6,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  53
     },
@@ -5086,6 +5594,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  34,
+        "gender":  0,
         "ground_sprite":  17,
         "ground_frame":  4
     },
@@ -5096,6 +5605,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  34,
+        "gender":  0,
         "ground_sprite":  17,
         "ground_frame":  4
     },
@@ -5106,6 +5616,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  39,
+        "gender":  0,
         "ground_sprite":  17,
         "ground_frame":  5
     },
@@ -5116,6 +5627,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  39,
+        "gender":  0,
         "ground_sprite":  17,
         "ground_frame":  5
     },
@@ -5126,6 +5638,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  38,
+        "gender":  0,
         "ground_sprite":  17,
         "ground_frame":  3
     },
@@ -5136,6 +5649,7 @@
         "color":  0,
         "equip_pos":  8,
         "appearance":  38,
+        "gender":  0,
         "ground_sprite":  17,
         "ground_frame":  3
     },
@@ -5146,6 +5660,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  155
     },
@@ -5156,6 +5671,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  151
     },
@@ -5166,6 +5682,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  152
     },
@@ -5176,6 +5693,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  153
     },
@@ -5186,6 +5704,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  154
     },
@@ -5196,6 +5715,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  43,
+        "gender":  0,
         "ground_sprite":  2,
         "ground_frame":  5
     },
@@ -5206,6 +5726,7 @@
         "color":  0,
         "equip_pos":  9,
         "appearance":  42,
+        "gender":  0,
         "ground_sprite":  2,
         "ground_frame":  4
     },
@@ -5216,6 +5737,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  9
     },
@@ -5226,6 +5748,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  9
     },
@@ -5236,6 +5759,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  9
     },
@@ -5246,6 +5770,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  9
     },
@@ -5256,6 +5781,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  9
     },
@@ -5266,6 +5792,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  9
     },
@@ -5276,6 +5803,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  58
     },
@@ -5286,6 +5814,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  61
     },
@@ -5296,6 +5825,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  60
     },
@@ -5306,6 +5836,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  54
     },
@@ -5316,6 +5847,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  65
     },
@@ -5326,6 +5858,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  66
     },
@@ -5336,6 +5869,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  67
     },
@@ -5346,6 +5880,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  69
     },
@@ -5356,6 +5891,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  70
     },
@@ -5366,6 +5902,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  71
     },
@@ -5376,6 +5913,7 @@
         "color":  9,
         "equip_pos":  11,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  22,
         "ground_frame":  6
     },
@@ -5386,6 +5924,7 @@
         "color":  9,
         "equip_pos":  11,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  22,
         "ground_frame":  8
     },
@@ -5396,6 +5935,7 @@
         "color":  9,
         "equip_pos":  11,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  22,
         "ground_frame":  7
     },
@@ -5406,6 +5946,7 @@
         "color":  9,
         "equip_pos":  11,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  22,
         "ground_frame":  9
     },
@@ -5416,6 +5957,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  6,
         "ground_frame":  9
     },
@@ -5426,6 +5968,7 @@
         "color":  0,
         "equip_pos":  6,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  6
     },
@@ -5436,6 +5979,7 @@
         "color":  0,
         "equip_pos":  6,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  6
     },
@@ -5446,6 +5990,7 @@
         "color":  0,
         "equip_pos":  6,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  6
     },
@@ -5456,6 +6001,7 @@
         "color":  0,
         "equip_pos":  6,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  6
     },
@@ -5466,6 +6012,7 @@
         "color":  0,
         "equip_pos":  6,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  5
     },
@@ -5476,6 +6023,7 @@
         "color":  0,
         "equip_pos":  6,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  5
     },
@@ -5486,6 +6034,7 @@
         "color":  0,
         "equip_pos":  6,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  5
     },
@@ -5496,6 +6045,7 @@
         "color":  0,
         "equip_pos":  6,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  5
     },
@@ -5506,6 +6056,7 @@
         "color":  0,
         "equip_pos":  6,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  7
     },
@@ -5516,6 +6067,7 @@
         "color":  0,
         "equip_pos":  6,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  7
     },
@@ -5526,6 +6078,7 @@
         "color":  0,
         "equip_pos":  6,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  7
     },
@@ -5536,6 +6089,7 @@
         "color":  0,
         "equip_pos":  6,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  7
     },
@@ -5546,6 +6100,7 @@
         "color":  0,
         "equip_pos":  6,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  4
     },
@@ -5556,6 +6111,7 @@
         "color":  0,
         "equip_pos":  6,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  4
     },
@@ -5566,6 +6122,7 @@
         "color":  0,
         "equip_pos":  6,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  4
     },
@@ -5576,6 +6133,7 @@
         "color":  0,
         "equip_pos":  6,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  16,
         "ground_frame":  4
     },
@@ -5586,6 +6144,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  30,
         "ground_sprite":  22,
         "ground_frame":  1
     },
@@ -5596,6 +6155,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  30,
         "ground_sprite":  22,
         "ground_frame":  3
     },
@@ -5606,6 +6166,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  30,
         "ground_sprite":  22,
         "ground_frame":  4
     },
@@ -5616,6 +6177,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  30,
         "ground_sprite":  22,
         "ground_frame":  2
     },
@@ -5626,6 +6188,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  1,
+        "gender":  30,
         "ground_sprite":  22,
         "ground_frame":  5
     },
@@ -5636,6 +6199,7 @@
         "color":  0,
         "equip_pos":  0,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  22,
         "ground_frame":  0
     },
@@ -5646,6 +6210,7 @@
         "color":  6,
         "equip_pos":  11,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  22,
         "ground_frame":  11
     },
@@ -5656,6 +6221,7 @@
         "color":  6,
         "equip_pos":  11,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  22,
         "ground_frame":  10
     },
@@ -5666,6 +6232,7 @@
         "color":  6,
         "equip_pos":  11,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  22,
         "ground_frame":  12
     },
@@ -5676,6 +6243,7 @@
         "color":  6,
         "equip_pos":  11,
         "appearance":  -1,
+        "gender":  0,
         "ground_sprite":  22,
         "ground_frame":  13
     }

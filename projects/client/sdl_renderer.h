@@ -63,6 +63,8 @@ public:
 	void fill_rect(const rect& area, const color& fill) override;
 	void push_clip(const rect& area) override;
 	void pop_clip() override;
+	void push_circle_clip(const rect& bounds) override;
+	void pop_circle_clip() override;
 	void push_scale_about(float scale, int pivot_x, int pivot_y) override;
 	void pop_scale() override;
 
@@ -127,6 +129,23 @@ private:
 	float m_ui_scale = 1.0f;
 	float m_ui_pivot_x = 0.0f;
 	float m_ui_pivot_y = 0.0f;
+
+	// circular-clip scope (push_circle_clip/pop_circle_clip): an off-screen compose target (LOGICAL-view
+	// sized - SDL draws 1:1 into a texture target, so the avatar's logical-coord draws land directly) and a
+	// circle alpha-mask (sized to the active bounds) that trims the corners. The trimmed disc is composited
+	// to the window through the normal presentation, scaling it to the output. Both textures are lazily
+	// created and reused; the alpha-multiply blend is composed once. Not nestable.
+	SDL_Texture* m_circle_compose = nullptr; // logical-view-sized RGBA capture target
+	int m_circle_compose_w = 0;
+	int m_circle_compose_h = 0;
+	SDL_Texture* m_circle_mask = nullptr; // alpha 255 inside the disc, 0 outside; sized to the bounds
+	int m_circle_mask_w = 0;
+	int m_circle_mask_h = 0;
+	std::uint32_t m_alpha_mult_blend = 0; // custom blend: dstA *= srcA, dstRGB kept (0 until composed)
+	bool m_circle_active = false;         // a real circular scope is open (capture target in use)
+	bool m_circle_fallback = false;       // the target failed; the scope degraded to a rectangular push_clip
+	rect m_circle_region{};               // the active bounds in logical pixels (capture + composite region)
+	SDL_Texture* m_circle_saved_target = nullptr; // render target to restore on pop (the window)
 };
 
 } // namespace hb::client

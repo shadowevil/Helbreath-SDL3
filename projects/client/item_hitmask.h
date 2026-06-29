@@ -1,0 +1,48 @@
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <vector>
+
+namespace hb::client
+{
+
+// Pixel-perfect hit-testing for inventory item ICONS (the pack sprite of item_atlases.pak) - the item
+// analog of creature_hitmask. The renderer keeps only GPU textures and discards the pixels, so this decodes
+// the pack sheet once (lazily, on first use) and keeps a CPU-side "solid?" bit per pixel per frame, so the
+// cursor can be tested against an item's ACTUAL silhouette (not a bounding box), with a margin. One instance
+// covers the whole pack atlas; masks are built for every pack frame on the single load.
+class item_hitmask
+{
+public:
+	// Lazily decodes the pack sprite of item_atlases.pak and builds a per-frame alpha mask. Idempotent and
+	// cheap after the first call (it loads exactly once). Returns false (and stays unusable, so every
+	// hit_test misses) when the pak cannot be read. atlas_pak is the full path to item_atlases.pak.
+	bool ensure_loaded(const std::filesystem::path& atlas_pak);
+
+	// The pack frame's draw pivot + atlas size (false when the frame index is unknown or nothing loaded).
+	// The caller uses these for a cheap broad-phase rect gate before the per-pixel test, and to clamp a drag.
+	[[nodiscard]] bool frame_bounds(int frame_index, int& pivot_x, int& pivot_y, int& width,
+	                                int& height) const;
+
+	// True when (rel_x, rel_y) - the cursor RELATIVE to the icon's draw origin (the x,y passed to
+	// sprite::draw, before the frame pivot) - lands within `margin` pixels (Chebyshev) of a solid pixel of
+	// the pack frame. Mirrors creature_hitmask::hit_test.
+	[[nodiscard]] bool hit_test(int frame_index, int rel_x, int rel_y, int margin) const;
+
+private:
+	struct frame_mask
+	{
+		int width = 0;
+		int height = 0;
+		int pivot_x = 0;
+		int pivot_y = 0;
+		std::vector<std::uint8_t> solid; // width*height, 1 = solid (alpha over threshold)
+	};
+
+	bool m_attempted = false; // load is one-shot: ensure_loaded has run (success or failure)
+	bool m_usable = false;
+	std::vector<frame_mask> m_frames; // by pack-sprite frame index
+};
+
+} // namespace hb::client

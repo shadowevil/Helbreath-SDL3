@@ -16,6 +16,16 @@ enum class stat_value_format : std::uint8_t
 	percentage,  // "70%"      - current as a percent of maximum
 };
 
+// How the HUD experience-bar value text reads when shown (the format dropdown beside the show-exp toggle).
+// Drawn centered over the exp bar (unlike the right-aligned HP/MP value). "next" is the experience the next
+// level requires; "current" is the experience earned into the current level.
+enum class exp_value_format : std::uint8_t
+{
+	percentage,   // "42%"           - progress into the current level as a percent
+	next_level,   // "31623"         - the experience the next level requires
+	current_next, // "12345 / 31623" - current experience into the level over that requirement
+};
+
 // Which FPS read-out lines the on-screen counter shows: the eight combinations of the three independent
 // lines (current framerate / running average / 1% low), in the settings dropdown's order (None first).
 enum class fps_display : std::uint8_t
@@ -61,6 +71,9 @@ struct game_settings
 	// HUD vital-bar value text: whether the HP/MP bars show their numeric value, and in which format.
 	bool show_stat_values = false;
 	stat_value_format stat_format = stat_value_format::numeric;
+	// HUD experience-bar value text: whether the exp bar shows its value (centered), and in which format.
+	bool show_exp_value = false;
+	exp_value_format exp_format = exp_value_format::percentage;
 	// FPS read-out: which of the three lines (current / average / 1% low) the on-screen counter shows.
 	fps_display fps = fps_display::none;
 

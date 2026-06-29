@@ -1,4 +1,4 @@
-{
+﻿{
     "output_pak":  "assets/client/sprites/items/doubleaxe.pak",
     "notes":  "item art \u0027doubleaxe\u0027 (melee rule; sources MAxe1/WAxe1, appearance M=20 W=20). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: DoubleAxe (id 68, color 0); DoubleAxe+1 (id 69, color 0); DoubleAxe+2 (id 70, color 0)",
     "sprites":  [

@@ -1,4 +1,4 @@
-{
+﻿{
     "output_pak":  "assets/client/sprites/items/giantsword.pak",
     "notes":  "item art \u0027giantsword\u0027 (melee rule; sources Msw2/Wsw2, appearance M=13 W=13). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: GiantSword (id 615, color 0); DemonSlayer (id 616, color 9); SangAhGiantSword (id 736, color 6); DarkKnightGiantSword (id 737, color 6)",
     "sprites":  [

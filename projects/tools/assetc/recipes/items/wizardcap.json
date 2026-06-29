@@ -1,4 +1,4 @@
-{
+﻿{
     "output_pak":  "assets/client/sprites/items/wizardcap.pak",
     "notes":  "item art \u0027wizardcap\u0027 (armor rule; sources NMHelm3/NWHelm3, appearance M=7 W=7). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: Wizard-Cap(M) (id 752, color 0); Wizard-Cap(W) (id 756, color 0)",
     "sprites":  [

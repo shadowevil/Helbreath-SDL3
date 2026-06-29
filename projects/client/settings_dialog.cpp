@@ -156,8 +156,6 @@ settings_dialog::settings_dialog(screen_context& ctx)
 	m_window_mode.set_options({"Windowed", "Borderless letterbox", "Borderless widescreen"});
 	m_window_mode.set_selected(window_mode_index(ctx.graphics));
 
-	m_filter.set_options({"Sharp Bilinear", "Integer (crisp)"});
-	m_filter.set_selected(ctx.graphics.filter == scaling_filter::sharp_bilinear ? 0 : 1);
 
 	m_shadow.set_options({"Off", "Crisp", "Crisp + soft tip", "Soft"});
 	m_shadow.set_selected(static_cast<int>(ctx.graphics.shadow));
@@ -181,6 +179,9 @@ settings_dialog::settings_dialog(screen_context& ctx)
 	m_show_values.set_value(ctx.game.show_stat_values);
 	m_stat_format.set_options({"Numeric", "Current/Max", "Percentage"});
 	m_stat_format.set_selected(static_cast<int>(ctx.game.stat_format));
+	m_show_exp_value.set_value(ctx.game.show_exp_value);
+	m_exp_format.set_options({"Percentage", "Next level", "Current / Next"});
+	m_exp_format.set_selected(static_cast<int>(ctx.game.exp_format));
 	// the FPS read-out: one option per combination of the three lines, in the dropdown's listed order
 	m_fps.set_options({"None", "FPS", "FPS, Average", "FPS, Average, 1%", "FPS, 1%", "Average, 1%", "Average",
 	                   "1%"});
@@ -221,8 +222,8 @@ int settings_dialog::page_content_height(int page) const
 	switch (page)
 	{
 	case page_system: return row_pad + 6 * row_h;
-	case page_graphics: return row_pad + 10 * row_h + row_pad; // Apply lives in the footer (aspect folded in)
-	case page_game: return row_pad + 2 * row_h;  // the value toggle+format row, then the FPS row
+	case page_graphics: return row_pad + 9 * row_h + row_pad; // Apply lives in the footer (aspect folded in)
+	case page_game: return row_pad + 3 * row_h;  // the stat value row, the exp value row, then the FPS row
 	case page_debug: return row_pad + 10 * row_h; // 7 diagnostic toggles + shadows/zoom/minimap dropdowns
 	default: return 0;
 	}
@@ -354,7 +355,6 @@ void settings_dialog::layout_graphics(const rect& area, int top_y)
 	place_toggle(m_vsync);
 	place_toggle(m_antialiasing);
 	place_dropdown(m_shadow);
-	place_dropdown(m_filter);
 	place_dropdown(m_fps_cap);
 	place_slider(m_bar_scale);
 	place_dropdown(m_ui_scale);
@@ -371,7 +371,11 @@ void settings_dialog::layout_game(const rect& area, int top_y)
 	m_show_values.set_bounds(rect{area.x, y, label_col, row_h});
 	m_stat_format.set_bounds(rect{area.x + label_col, y + (row_h - control_h) / 2, control_w, control_h});
 	y += row_h;
-	// row 1: the FPS read-out dropdown (labelled in the left column)
+	// row 1: the "Show exp value" toggle + its format dropdown, same two-column layout as row 0
+	m_show_exp_value.set_bounds(rect{area.x, y, label_col, row_h});
+	m_exp_format.set_bounds(rect{area.x + label_col, y + (row_h - control_h) / 2, control_w, control_h});
+	y += row_h;
+	// row 2: the FPS read-out dropdown (labelled in the left column)
 	m_fps.set_bounds(rect{area.x + label_col, y + (row_h - control_h) / 2, control_w, control_h});
 	y += row_h;
 }
@@ -481,7 +485,6 @@ void settings_dialog::render_page(renderer& target, int page, const rect& area, 
 		m_vsync.render(target, kit, body, "VSync");
 		m_antialiasing.render(target, kit, body, "Anti-aliasing");
 		dropdown_label(m_shadow, "Shadows");
-		dropdown_label(m_filter, "Scaling filter");
 		dropdown_label(m_fps_cap, "FPS cap");
 		slider_label(m_bar_scale, "Action-bar size");
 		dropdown_label(m_ui_scale, "UI Scale");
@@ -494,9 +497,12 @@ void settings_dialog::render_page(renderer& target, int page, const rect& area, 
 	}
 	else if (page == page_game)
 	{
-		// "Show values" toggle with the value-format dropdown beside it on the same row, then the FPS row
+		// "Show values" toggle with the value-format dropdown beside it on the same row, the matching exp-value
+		// row, then the FPS row
 		m_show_values.render(target, kit, body, "Show values");
 		m_stat_format.render_closed(target, kit, body);
+		m_show_exp_value.render(target, kit, body, "Show exp value");
+		m_exp_format.render_closed(target, kit, body);
 		dropdown_label(m_fps, "FPS");
 	}
 #ifdef DEF_CLAUDE_TESTING
@@ -536,7 +542,6 @@ void settings_dialog::render_page_overlay(renderer& target, int page, screen_con
 	if (page == page_graphics)
 	{
 		m_shadow.render_popup(target, kit, body);
-		m_filter.render_popup(target, kit, body);
 		m_fps_cap.render_popup(target, kit, body);
 		m_ui_scale.render_popup(target, kit, body);
 		m_resolution.render_popup(target, kit, body);
@@ -545,6 +550,7 @@ void settings_dialog::render_page_overlay(renderer& target, int page, screen_con
 	else if (page == page_game)
 	{
 		m_stat_format.render_popup(target, kit, body);
+		m_exp_format.render_popup(target, kit, body);
 		m_fps.render_popup(target, kit, body);
 	}
 #ifdef DEF_CLAUDE_TESTING
@@ -561,12 +567,12 @@ bool settings_dialog::page_has_open_popup(int page) const
 {
 	if (page == page_graphics)
 	{
-		return m_shadow.is_open() || m_filter.is_open() || m_fps_cap.is_open() || m_ui_scale.is_open() ||
+		return m_shadow.is_open() || m_fps_cap.is_open() || m_ui_scale.is_open() ||
 		       m_resolution.is_open() || m_window_mode.is_open();
 	}
 	if (page == page_game)
 	{
-		return m_stat_format.is_open() || m_fps.is_open();
+		return m_stat_format.is_open() || m_exp_format.is_open() || m_fps.is_open();
 	}
 #ifdef DEF_CLAUDE_TESTING
 	if (page == page_debug)
@@ -593,16 +599,6 @@ bool settings_dialog::route_open_dropdown(const event& incoming, screen_context&
 		if (m_shadow.handle_event(incoming, changed) && changed)
 		{
 			ctx.graphics.shadow = static_cast<shadow_mode>(m_shadow.selected());
-			apply_graphics_live(ctx);
-		}
-		return true;
-	}
-	if (m_filter.is_open())
-	{
-		if (m_filter.handle_event(incoming, changed) && changed)
-		{
-			ctx.graphics.filter =
-				(m_filter.selected() == 0) ? scaling_filter::sharp_bilinear : scaling_filter::integer_perfect;
 			apply_graphics_live(ctx);
 		}
 		return true;
@@ -636,6 +632,15 @@ bool settings_dialog::route_open_dropdown(const event& incoming, screen_context&
 		if (m_stat_format.handle_event(incoming, changed) && changed)
 		{
 			ctx.game.stat_format = static_cast<stat_value_format>(m_stat_format.selected());
+			persist_game();
+		}
+		return true;
+	}
+	if (m_exp_format.is_open())
+	{
+		if (m_exp_format.handle_event(incoming, changed) && changed)
+		{
+			ctx.game.exp_format = static_cast<exp_value_format>(m_exp_format.selected());
 			persist_game();
 		}
 		return true;
@@ -718,16 +723,6 @@ bool settings_dialog::handle_page_event(const event& incoming, int page, screen_
 			}
 			return true;
 		}
-		if (m_filter.handle_event(incoming, changed))
-		{
-			if (changed)
-			{
-				ctx.graphics.filter = (m_filter.selected() == 0) ? scaling_filter::sharp_bilinear
-				                                                  : scaling_filter::integer_perfect;
-				apply_graphics_live(ctx);
-			}
-			return true;
-		}
 		if (m_fps_cap.handle_event(incoming, changed))
 		{
 			if (changed)
@@ -796,6 +791,24 @@ bool settings_dialog::handle_page_event(const event& incoming, int page, screen_
 			if (changed)
 			{
 				ctx.game.stat_format = static_cast<stat_value_format>(m_stat_format.selected());
+				persist();
+			}
+			return true;
+		}
+		if (m_show_exp_value.handle_event(incoming, changed))
+		{
+			if (changed)
+			{
+				ctx.game.show_exp_value = m_show_exp_value.value();
+				persist();
+			}
+			return true;
+		}
+		if (m_exp_format.handle_event(incoming, changed))
+		{
+			if (changed)
+			{
+				ctx.game.exp_format = static_cast<exp_value_format>(m_exp_format.selected());
 				persist();
 			}
 			return true;

@@ -213,6 +213,34 @@ rgba_image crop(const rgba_image& sheet, int x, int y, int width, int height, co
 	return result;
 }
 
+// The tight content bounding box of `img` - the smallest rect covering every pixel above the alpha
+// threshold. Returns false (outputs untouched) for a fully transparent frame. Drives the optional per-frame
+// trim so item atlas frames carry no transparent padding (and empty frames are caught, not shipped blank).
+constexpr int content_alpha_threshold = 0; // strictly above 0 is real content (colorkey leaves padding at 0)
+bool content_bounds(const rgba_image& img, int& out_x, int& out_y, int& out_w, int& out_h)
+{
+	int min_x = img.width, min_y = img.height, max_x = -1, max_y = -1;
+	for (int y = 0; y < img.height; ++y)
+	{
+		for (int x = 0; x < img.width; ++x)
+		{
+			if (img.pixels[(static_cast<std::size_t>(y) * img.width + x) * 4 + 3] > content_alpha_threshold)
+			{
+				min_x = std::min(min_x, x);
+				min_y = std::min(min_y, y);
+				max_x = std::max(max_x, x);
+				max_y = std::max(max_y, y);
+			}
+		}
+	}
+	if (max_x < 0) return false;
+	out_x = min_x;
+	out_y = min_y;
+	out_w = max_x - min_x + 1;
+	out_h = max_y - min_y + 1;
+	return true;
+}
+
 // Resamples an rgba image by `scale` (area-average; alpha-weighted so transparent pixels do not bleed
 // dark fringes into the edges - the same premultiply trick downscale_half uses). Used by a recipe
 // sprite's "scale" to bake its frames at a smaller physical size, so the runtime draws the art at its
@@ -323,7 +351,8 @@ void extrude_frame_edges(rgba_image& sheet, int px, int py, int w, int h, int ex
 // row_group > 0 switches to a grouped grid: exactly row_group frames per row, in
 // recipe order - used by animation sheets so each direction reads as one row.
 rgba_image pack_sheet(const std::vector<cropped_frame>& crops, int row_group,
-                      std::vector<hb::shared::pak::sprite_frame>& out_frames)
+                      std::vector<hb::shared::pak::sprite_frame>& out_frames,
+                      int extrude_radius = pack_padding / 2)
 {
 	std::vector<std::pair<int, int>> positions(crops.size());
 	int sheet_width = 0;
@@ -414,8 +443,13 @@ rgba_image pack_sheet(const std::vector<cropped_frame>& crops, int row_group,
 		}
 		// fill the surrounding transparent gutter with the frame's own edge so LINEAR sampling does not
 		// bleed alpha-0 seams at tiled/sliced boundaries (extrude pack_padding/2 so each frame owns its
-		// private gutter columns and two neighbours never write the same pixel)
-		extrude_frame_edges(sheet, px, py, image.width, image.height, pack_padding / 2);
+		// private gutter columns and two neighbours never write the same pixel). extrude_radius == 0
+		// disables it: trimmed pixel-perfect sprites (item icons) render NEAREST and never sample the
+		// gutter, so an extrude would only smear their hard edge past the frame rect (visible bleed).
+		if (extrude_radius > 0)
+		{
+			extrude_frame_edges(sheet, px, py, image.width, image.height, extrude_radius);
+		}
 		hb::shared::pak::sprite_frame frame;
 		frame.x = static_cast<std::uint16_t>(px);
 		frame.y = static_cast<std::uint16_t>(py);
@@ -926,9 +960,48 @@ void build_recipe(const fs::path& recipe_path,
 			}
 		}
 
+		// optional per-frame alpha trim ("trim_to_content": true): crop each frame to its actual non-
+		// transparent content so item icons carry no internal whitespace padding, rolling the removed
+		// top-left padding into the pivot so the on-screen anchor (dest = anchor + pivot) is unchanged. A
+		// fully transparent frame collapses to a 1x1 transparent cell - the frame is KEPT (item view indices
+		// are positional; dropping one would renumber every later view). Runs AFTER the alpha transforms above
+		// (so alpha is final) and BEFORE packing. Opt-in per sprite so tiles/9-slice/chrome bakes are untouched.
+		if (sprite_recipe.value("trim_to_content", false))
+		{
+			for (cropped_frame& cropped : crops)
+			{
+				int bx = 0, by = 0, bw = 0, bh = 0;
+				if (!content_bounds(cropped.image, bx, by, bw, bh))
+				{
+					rgba_image blank;
+					blank.width = 1;
+					blank.height = 1;
+					blank.pixels.assign(4, 0);
+					cropped.image = std::move(blank);
+					if (cropped.design_w != 0) cropped.design_w = 1;
+					if (cropped.design_h != 0) cropped.design_h = 1;
+					continue;
+				}
+				if (bx == 0 && by == 0 && bw == cropped.image.width && bh == cropped.image.height)
+				{
+					continue; // already content-tight
+				}
+				cropped.image = crop(cropped.image, bx, by, bw, bh, name);
+				// pivots are DESIGN-space, the trim is in ATLAS pixels: design = atlas / hd_scale (1 for items).
+				const float hd = cropped.source.hd_scale != 0.0f ? cropped.source.hd_scale : 1.0f;
+				cropped.pivot_x = static_cast<std::int16_t>(cropped.pivot_x + std::lround(static_cast<float>(bx) / hd));
+				cropped.pivot_y = static_cast<std::int16_t>(cropped.pivot_y + std::lround(static_cast<float>(by) / hd));
+				if (cropped.design_w != 0) cropped.design_w = std::max(1, static_cast<int>(std::lround(static_cast<float>(bw) / hd)));
+				if (cropped.design_h != 0) cropped.design_h = std::max(1, static_cast<int>(std::lround(static_cast<float>(bh) / hd)));
+			}
+		}
+
 		hb::shared::pak::sprite output_sprite;
+		// trimmed sprites are hard-edged pixel art rendered NEAREST: disable the gutter extrude so their
+		// edge is never smeared past the frame rect. Non-trimmed chrome/tiles keep the LINEAR-seam guard.
+		const int extrude_radius = sprite_recipe.value("trim_to_content", false) ? 0 : pack_padding / 2;
 		const rgba_image sheet = pack_sheet(crops, sprite_recipe.value("row_group", 0),
-		                                    output_sprite.frames);
+		                                    output_sprite.frames, extrude_radius);
 		output_sprite.image_data = encode_png(sheet, name);
 
 		nlohmann::ordered_json sprite_json;

@@ -32,6 +32,26 @@ std::string stat_format_name(stat_value_format value)
 	}
 }
 
+exp_value_format parse_exp_format(const std::string& text, exp_value_format fallback)
+{
+	if (text == "percentage") return exp_value_format::percentage;
+	if (text == "next_level") return exp_value_format::next_level;
+	if (text == "current_next") return exp_value_format::current_next;
+	log::warning("client.json: unknown exp_format '{}', using default", text);
+	return fallback;
+}
+
+std::string exp_format_name(exp_value_format value)
+{
+	switch (value)
+	{
+	case exp_value_format::percentage: return "percentage";
+	case exp_value_format::next_level: return "next_level";
+	case exp_value_format::current_next: return "current_next";
+	default: return "percentage";
+	}
+}
+
 fps_display parse_fps_display(const std::string& text, fps_display fallback)
 {
 	if (text == "none") return fps_display::none;
@@ -85,6 +105,9 @@ game_settings load_game_settings(const std::filesystem::path& config_path)
 		settings.show_stat_values = game.value("show_stat_values", settings.show_stat_values);
 		settings.stat_format =
 			parse_stat_format(game.value("stat_format", stat_format_name(settings.stat_format)), settings.stat_format);
+		settings.show_exp_value = game.value("show_exp_value", settings.show_exp_value);
+		settings.exp_format =
+			parse_exp_format(game.value("exp_format", exp_format_name(settings.exp_format)), settings.exp_format);
 		settings.fps = parse_fps_display(game.value("fps", fps_display_name(settings.fps)), settings.fps);
 	}
 	catch (const std::exception& error)
@@ -117,6 +140,8 @@ bool save_game_settings(const game_settings& settings, const std::filesystem::pa
 	nlohmann::json game;
 	game["show_stat_values"] = settings.show_stat_values;
 	game["stat_format"] = stat_format_name(settings.stat_format);
+	game["show_exp_value"] = settings.show_exp_value;
+	game["exp_format"] = exp_format_name(settings.exp_format);
 	game["fps"] = fps_display_name(settings.fps);
 	document["game"] = std::move(game);
 

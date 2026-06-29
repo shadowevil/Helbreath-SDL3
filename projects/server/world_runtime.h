@@ -2,6 +2,8 @@
 
 #include "combat_config.h"
 #include "creature_service.h"
+#include "item_service.h"
+#include "leveling.h"
 #include "map_service.h"
 #include "npc.h"
 #include "pending_entries.h"
@@ -33,8 +35,9 @@ class world_runtime
 {
 public:
 	world_runtime(hb::shared::db::database& player, hb::shared::db::database& gamedata, map_service& maps,
-	              creature_service& creatures, const combat_config& combat, std::uint16_t interserver_port,
-	              std::uint16_t game_port, std::size_t max_players);
+	              creature_service& creatures, item_service& items, const combat_config& combat,
+	              const leveling_config& leveling, std::uint16_t interserver_port, std::uint16_t game_port,
+	              std::size_t max_players);
 
 	// Runs until run_seconds elapses (0 = run forever). Returns 0 on a clean exit, 1 if a
 	// listener could not be opened.
@@ -67,6 +70,8 @@ private:
 		int current_sp = 0, max_sp = 0;
 		int hunger = 0, max_hunger = 0;
 		stat_block stats;                 // the character's six primary stats + level (regen dice + cap checks)
+		std::uint64_t experience = 0;     // experience INTO the current level (per-level storage; resets on
+		                                  // level-up). The level itself is authoritative in stats.level.
 		double last_regen_seconds = 0.0;  // monotonic time of the last HP-regen tick (0 = not yet seeded)
 		int spawn_x = 0, spawn_y = 0;     // the character's enter tile (its respawn point for now)
 		double last_attack_seconds = 0.0; // monotonic time of the last melee swing (attack-cooldown floor)
@@ -92,6 +97,10 @@ private:
 		bool teleport_pending = false;
 		map_teleport pending_teleport{};
 		double teleport_resolve_seconds = 0.0;
+		// the character's owned items, loaded from player.db at world entry. Held as the ready-to-send wire
+		// shape (display_id already resolved from the item definition), so the inventory snapshot is just a
+		// copy. Read-only for now - in-world mutation (pickup/drop/equip) and its write-back come later.
+		std::vector<hb::shared::net::inventory_item> inventory;
 	};
 
 	void accept_peers();
@@ -166,6 +175,27 @@ private:
 	void save_player(const client_session& session);
 	// Saves every entered session's position (the periodic world save / shutdown flush).
 	void save_all_players();
+	// Persist a dragged item's new inventory-panel position: validate the guid is one this character owns
+	// (it must be in the session's loaded inventory), update its session copy + the player_items row. The
+	// position is free-floating layout, so the server stores it as given (the client keeps it in-bounds).
+	void handle_inventory_move(client_session& session,
+	                           const hb::shared::net::inventory_move_request& request);
+
+	// Equip an owned bag item to the slot its definition names: free that slot (and resolve two-hand vs
+	// one-hand / off-hand conflicts) by sending the displaced piece back to the bag, flip the item to
+	// equipped, persist every touched row, and re-send the full inventory snapshot. Validated against the
+	// session's loaded inventory (the guid must be owned and the item must have a real equip slot).
+	void handle_equip(client_session& session, const hb::shared::net::equip_request& request);
+	// Take an equipped item off, back to the bag (location -> inventory at a default spot), persist, re-send.
+	void handle_unequip(client_session& session, const hb::shared::net::unequip_request& request);
+	// Re-send the character's full owned-item snapshot (after an equip/unequip changes locations).
+	void send_inventory_snapshot(client_session& session);
+	// The player's VISIBLE worn set (display_id + slot for every equipped item) - what observers need to draw
+	// the on-character overlay. Rides on entity_appeared (first sighting) and the broadcast below.
+	[[nodiscard]] std::vector<hb::shared::net::worn_item> build_worn(const client_session& session) const;
+	// Tell every observer who already sees this player that its worn equipment changed (full replace). The
+	// player itself is skipped - it gets its own inventory_update. Called after an equip/unequip.
+	void broadcast_equipment_change(client_session& player);
 
 	// --- creature population (npc simulation) ---
 	// Builds the live creature population: resume the persisted instances (gamedata.spawned_creatures),
@@ -238,6 +268,16 @@ private:
 	// before reap_dead_creatures retires it. The dying animation itself is driven on clients by the killed
 	// flag of the attack_event that dropped it.
 	void kill_creature(npc& subject, double now);
+	// The experience a kill of THIS instance is worth: map the instance's rolled difficulty (effective hp,
+	// scaled by its template's average dps) into the template's authored [experience_min, experience_max]
+	// band, then apply gained_factor. A tougher-rolled instance pays more within the band. Always >= 1.
+	[[nodiscard]] std::uint64_t creature_experience_award(const npc& subject,
+	                                                      const creature_template& tmpl) const;
+	// Award experience to a player: add it into the current level, then advance through every level the new
+	// total crosses (each crossing subtracts that level's requirement, so the remainder rolls into the next).
+	// A level gained recomputes the max pools (their formula has a level term) and full-heals. Always pushes
+	// the result to the client (entity_experience) so the bar - and any level-up's new vitals - stay in sync.
+	void grant_experience(client_session& session, std::uint64_t amount);
 	// Reset a dead player to full hp at its spawn tile, snap it there for every observer, and refresh its
 	// bar. Same-map reposition (no map reload), since the respawn point is the character's enter tile.
 	void respawn_player(client_session& session, double now);
@@ -251,7 +291,10 @@ private:
 	hb::shared::db::database& m_gamedata; // live runtime state: the persisted creature population
 	map_service& m_maps;
 	creature_service& m_creatures; // static creature templates + spawn definitions
+	item_service& m_items;         // static base item definitions (resolves item_id -> display_id at entry)
 	combat_config m_combat;        // tunable HP/MP/SP pool formulas, hand damage, regen, caps
+	leveling_config m_leveling;    // the exp-curve shape + the curve/reward multipliers
+	level_table m_levels;          // the per-level requirement table, built from m_leveling at construction
 	pending_entries m_pending;
 	std::uint16_t m_interserver_port;
 	std::uint16_t m_game_port;

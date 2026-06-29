@@ -1,4 +1,4 @@
-{
+﻿{
     "output_pak":  "assets/client/sprites/items/greatsword.pak",
     "notes":  "item art \u0027greatsword\u0027 (melee rule; sources Msw/Wsw, appearance M=11 W=11). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: GreatSword (id 50, color 0); GreatSword+1 (id 51, color 0); GreatSword+2 (id 52, color 0); GreatSword(S.C) (id 53, color 0); XelimaBlade (id 610, color 0); SwordofMedusa (id 613, color 0); SwordofIceElemental (id 614, color 0); KnightGreatSword (id 672, color 11); DarkKnightGreatSword (id 718, color 6)",
     "sprites":  [

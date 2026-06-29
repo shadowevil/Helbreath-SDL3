@@ -7,12 +7,16 @@
 #include "main_menu_screen.h"
 #include "renderer.h"
 #include "screen_manager.h"
+#include "character_sheet_dialog.h"
+#include "item_catalog.h"
+#include "portrait.h"
 #include "settings_dialog.h"
 #include "sprite.h"
 #include "tile_sheet_set.h"
 
 #include "shared/game/creature.h"
 #include "shared/game/entity_registry.h"
+#include "shared/game/item.h"
 #include "shared/game/object_registry.h"
 #include "shared/game/relationship.h"
 #include "shared/game/tile_registry.h"
@@ -131,6 +135,23 @@ constexpr double vital_fill_ease_rate = 9.0;
 	default: return std::string(lang::get("world.faction.neutral"));
 	}
 }
+
+// the streamed worn list -> the panel_item cache draw_player_equipment consumes (only display_id + slot are
+// needed to pick + place each on-character model). Used for both first sighting and a live equipment update.
+[[nodiscard]] std::vector<panel_item> worn_to_panel_items(const std::vector<hb::shared::net::worn_item>& worn)
+{
+	std::vector<panel_item> items;
+	items.reserve(worn.size());
+	for (const hb::shared::net::worn_item& piece : worn)
+	{
+		panel_item entry;
+		entry.display_id = piece.display_id;
+		entry.equip_position = piece.equip_position;
+		entry.location = static_cast<int>(game::item_location::equipped);
+		items.push_back(entry);
+	}
+	return items;
+}
 // damage numbers: the original's distinct YELLOW, converted 1:1 from its source. The original authored
 // colour-table entry [13] as RGB(85,85,8) "Yellow", packed to RGB565 (components R5=10, G6=21, B5=1),
 // then drew the damage text at x2 brightness in 565-space (its colour "hack") -> components (20,42,2) ->
@@ -244,13 +265,26 @@ constexpr int hud_grid_x = 520;
 constexpr int hud_grid_y = 22;
 constexpr int hud_grid_cols = 3; // the action grid; cell sizes/positions come from the sliced cell frames
 constexpr int hud_settings_cell = 5; // the bottom-right action cell opens the Settings window (user rule)
+constexpr int hud_inventory_cell = 1; // the (row 0, col 1) action cell toggles the inventory window
+constexpr int hud_character_cell = 0; // the (row 0, col 0) action cell opens the Character window
 constexpr int hud_grid_rows = 2;
-constexpr int hud_exp_x = 21;
-constexpr int hud_exp_y = 73; // the bottom strip of the HUD background
+constexpr int hud_exp_x = 20; // nudged 1px left to sit centered in its groove
+constexpr int hud_exp_y = 71; // the bottom strip of the HUD background (raised 2px to seat in its groove)
 constexpr int hud_exp_w = 598;      // the full exp-bar width; the green fill clips within this
 constexpr int hud_exp_layer_dy = 1; // the green + gloss sit this far inside the black background
 constexpr int hud_status_x = 257; // the decorative scrollwork inset over the wooden middle
 constexpr int hud_status_y = 21;
+// the round level-badge medallion, seated over the portrait disc's bottom-right (the disc centers at hud-
+// local ~(63,42) with radius ~29; this seats the 27px badge so its centre lands on the disc's lower-right rim)
+constexpr int hud_level_x = 68;
+constexpr int hud_level_y = 49;
+// the character head portrait fills the portrait ring (disc centre ~(60,42)); a touch inside the ~29px
+// ring so the head's silhouette sits within the chrome (cx nudged 3px left of the frame's geometric 63 to
+// sit centred within the ring art; the level badge tracks the ring, not this disc, so it is unaffected)
+constexpr int hud_portrait_disc_cx = 60;
+constexpr int hud_portrait_disc_cy = 42;
+constexpr int hud_portrait_disc_r = 26;
+constexpr float hud_level_number_px = 11.0f; // the level digits centered on the medallion's dark face
 
 [[nodiscard]] rect hud_bar_rect()
 {
@@ -303,6 +337,29 @@ std::string format_stat_value(int current, int maximum, stat_value_format mode)
 	case stat_value_format::numeric:
 	default:
 		return std::format("{}", current);
+	}
+}
+
+// The exp-bar value text: the true progress formatted per the player's chosen exp_value_format, drawn
+// additively and CENTERED over the exp bar. "next" is the experience the next level requires and "current"
+// is the experience earned into the current level; at the level cap (next == 0) there is no next level, so
+// every format reads as the localized "Max".
+std::string format_exp_value(std::uint64_t current, std::uint64_t next, exp_value_format mode)
+{
+	if (next == 0)
+	{
+		return std::string(lang::get("world.exp_max"));
+	}
+	switch (mode)
+	{
+	case exp_value_format::next_level:
+		return std::format("{}", next);
+	case exp_value_format::current_next:
+		return std::format("{} / {}", current, next);
+	case exp_value_format::percentage:
+	default:
+		return std::format("{}%", static_cast<int>(std::lround(100.0 * static_cast<double>(current) /
+		                                                       static_cast<double>(next))));
 	}
 }
 
@@ -435,6 +492,16 @@ in_game_screen::in_game_screen(screen_context& context, std::string world_host,
 	// floating-number capture hook (std::getenv is portable; MSVC's C4996 is a false alarm here)
 #pragma warning(suppress : 4996)
 	m_damage_demo = std::getenv("HB_DAMAGE_DEMO") != nullptr;
+#pragma warning(suppress : 4996)
+	m_open_inventory_on_enter = std::getenv("HB_OPEN_INVENTORY") != nullptr; // auto-open the bag for capture
+#pragma warning(suppress : 4996)
+	m_inventory_demo = std::getenv("HB_INVENTORY_DEMO") != nullptr; // grab the first item for the capture
+#pragma warning(suppress : 4996)
+	m_inventory_drag = std::getenv("HB_INVENTORY_DRAG") != nullptr; // also drag + release it (persist round-trip)
+#pragma warning(suppress : 4996)
+	m_open_charsheet_on_enter = std::getenv("HB_OPEN_CHARSHEET") != nullptr; // auto-open the Character window
+#pragma warning(suppress : 4996)
+	m_auto_equip_on_enter = std::getenv("HB_AUTO_EQUIP") != nullptr; // equip the first bag item (equip-path test)
 #endif
 	if (!m_connection.begin(world_host, world_port))
 	{
@@ -473,9 +540,16 @@ in_game_screen::in_game_screen(screen_context& context, local_test test)
 		m_player.set_tile(static_cast<std::int16_t>(spawn_x), static_cast<std::int16_t>(spawn_y));
 	}
 	m_player.start_action(game::entity_action::stand_peace);
-	// placeholder pools so the vital bars are visible in the server-less map/HUD test
-	m_vitals = {51, 72, 27, 27, 30, 30, 100, 100};
+	// placeholder pools so the vital bars are visible in the server-less map/HUD test (incl. a partial exp bar)
+	m_vitals = {51, 72, 27, 27, 30, 30, 100, 100, 40, 100, 1};
 	m_phase = phase::entered;
+
+	if (test.mode == "inventory")
+	{
+		m_inventory.toggle(); // verification capture: open the inventory window
+		m_dialogs.open(std::make_unique<settings_dialog>(m_context)); // + a dialog, to confirm the HUD sits over both
+		m_inventory_front = true; // focus the inventory so it draws OVER the dialog (verifies focus order)
+	}
 
 	if (test.mode == "observer")
 	{
@@ -514,6 +588,19 @@ in_game_screen::in_game_screen(screen_context& context, local_test test)
 		              goal_y, m_path.size());
 	}
 	// "2x2" and "" use the default (two_by_two)
+	// equipment-render check: HB_TEST_EQUIP=<display_id> wears that item on the local player (and makes the
+	// player visible), so the in-world equipment overlay can be captured without a server/inventory.
+#pragma warning(suppress : 4996)
+	if (const char* equip_id = std::getenv("HB_TEST_EQUIP"))
+	{
+		panel_item worn;
+		worn.guid = 1;
+		worn.display_id = std::atoi(equip_id);
+		worn.location = static_cast<int>(game::item_location::equipped);
+		worn.equip_position = static_cast<int>(game::equip_position::left_hand);
+		m_equipped_items.push_back(worn);
+		m_local_player_visible = true;
+	}
 	hb::log::info("in_game local test: map '{}' mode '{}' at ({},{})", m_map_name, test.mode,
 	              m_player.tile_x(), m_player.tile_y());
 }
@@ -562,8 +649,10 @@ void in_game_screen::apply_spawn(const hb::shared::net::world_enter_response& sp
 	m_player.set_direction(spawn.direction);
 	m_player.set_tile(static_cast<std::int16_t>(spawn.x), static_cast<std::int16_t>(spawn.y));
 	m_player.start_action(game::entity_action::stand_peace);
-	m_vitals = {spawn.hp,     spawn.max_hp, spawn.mp,     spawn.max_mp,
-	            spawn.sp,     spawn.max_sp, spawn.hunger, spawn.max_hunger};
+	m_vitals = {spawn.hp,          spawn.max_hp,           spawn.mp,
+	            spawn.max_mp,      spawn.sp,               spawn.max_sp,
+	            spawn.hunger,      spawn.max_hunger,       spawn.experience,
+	            spawn.experience_next, static_cast<int>(spawn.level)};
 	// time the player's swing animation + pacing to the server's authoritative swing speed, so the
 	// animation lasts exactly one swing and the client never swings faster than a hit can land
 	m_player.set_attack_swing_seconds(static_cast<double>(spawn.attack_swing_ms) / 1000.0);
@@ -584,6 +673,24 @@ void in_game_screen::apply_spawn(const hb::shared::net::world_enter_response& sp
 	m_map_objects.clear();
 	m_teleport_tiles.clear();
 	m_remote_entities.clear();
+	// the inventory is character-wide (not map state): cleared on a fresh entry, then filled by the
+	// inventory_update the server sends right after this enter. It is NOT cleared on a warp (the server does
+	// not re-send it), so the bag persists across maps.
+	m_owned_items.clear();
+#ifdef DEF_CLAUDE_TESTING
+	if (m_open_inventory_on_enter && !m_inventory.is_open())
+	{
+		m_inventory.toggle();          // capture hook: open the bag so the streamed items are visible
+		m_inventory_front = true;
+	}
+	if (m_open_charsheet_on_enter && m_dialogs.find("character_sheet") == nullptr)
+	{
+		auto sheet = std::make_unique<character_sheet_dialog>();
+		sheet->set_unequip_handler([this](std::uint64_t guid) { send_unequip(guid); });
+		sheet->center_in(m_context.target.ui_width(), 480);
+		m_dialogs.open(std::move(sheet));
+	}
+#endif
 	m_ground_items.clear();
 #ifdef DEF_CLAUDE_TESTING
 	m_creature_spawns.clear();
@@ -893,9 +1000,44 @@ void in_game_screen::draw_world_sorted(renderer& target, double extra_seconds)
 			else
 			{
 				compositor.draw(*item.entity, screen_x, screen_y);
+				// worn equipment overlay (players only, drawn over the body at the same anchor): the local
+				// player's gear from its inventory snapshot, a remote player's from its streamed worn cache.
+				if (!item.is_creature)
+				{
+					if (item.entity == &m_player)
+					{
+						draw_player_equipment(*item.entity, m_equipped_items, screen_x, screen_y);
+					}
+					else if (const auto found = m_remote_entities.find(item.entity->id());
+					         found != m_remote_entities.end())
+					{
+						draw_player_equipment(*item.entity, found->second.worn, screen_x, screen_y);
+					}
+				}
 			}
 		}
 	}
+}
+
+void in_game_screen::draw_player_equipment(const game::entity& subject, std::span<const panel_item> equipped,
+                                           int x, int y)
+{
+	if (equipped.empty())
+	{
+		return;
+	}
+	std::vector<equipped_visual> worn;
+	worn.reserve(equipped.size());
+	for (const panel_item& eq : equipped)
+	{
+		const item_catalog::item_display* display = item_catalog::get(eq.display_id);
+		if (display != nullptr && !display->model.empty())
+		{
+			worn.push_back(equipped_visual{display->model, eq.equip_position});
+		}
+	}
+	m_context.entities.draw_equipment(subject.look(), worn, static_cast<std::uint8_t>(subject.action()),
+	                                  subject.animation_frame(), x, y);
 }
 
 bool in_game_screen::attackable_target(const game::entity& target) const
@@ -1351,6 +1493,42 @@ void in_game_screen::send_attack_request(std::uint32_t target_id, std::uint8_t a
 	// Ctrl held forces a friendly swing (attack a same-faction/neutral player). Inert until PvP - the
 	// server still blocks travelers + invulnerable keepers - but plumbed so the flag is authoritative.
 	request.ctrl_attack = m_context.ctrl_down ? 1 : 0;
+	m_connection.queue(request.serialize());
+}
+
+void in_game_screen::send_inventory_move(std::uint64_t guid, int pos_x, int pos_y, int pos_z)
+{
+	if (!m_networked)
+	{
+		return; // local test: the drag is kept in memory only, nothing to persist to
+	}
+	hb::shared::net::inventory_move_request request;
+	request.guid = guid;
+	request.pos_x = static_cast<std::int16_t>(pos_x);
+	request.pos_y = static_cast<std::int16_t>(pos_y);
+	request.pos_z = static_cast<std::uint8_t>(pos_z);
+	m_connection.queue(request.serialize());
+}
+
+void in_game_screen::send_equip(std::uint64_t guid)
+{
+	if (!m_networked)
+	{
+		return;
+	}
+	hb::shared::net::equip_request request;
+	request.guid = guid;
+	m_connection.queue(request.serialize());
+}
+
+void in_game_screen::send_unequip(std::uint64_t guid)
+{
+	if (!m_networked)
+	{
+		return;
+	}
+	hb::shared::net::unequip_request request;
+	request.guid = guid;
 	m_connection.queue(request.serialize());
 }
 
@@ -1852,9 +2030,47 @@ void in_game_screen::handle_event(const event& incoming)
 {
 	// dialog windows get first crack. A modal blocks everything (including Esc-to-leave); the non-modal
 	// Settings window does not consume Esc, so Esc still leaves the world.
-	if (m_dialogs.handle_event(incoming, m_context))
+	// focus order between the inventory and the dialog windows: the last one clicked sits on top and gets
+	// events first. A modal dialog always wins (the manager blocks everything while one is up).
+	// the inventory panel handles its own hover/drag of items; a finished drag asks us to persist the move.
+	const auto route_inventory = [&]()
 	{
-		return;
+		panel_item_move move;
+		const bool consumed =
+			m_inventory.handle_event(incoming, m_context, m_owned_items, m_player.look().sex, move);
+		if (move.committed)
+		{
+			send_inventory_move(move.guid, move.pos_x, move.pos_y, move.pos_z);
+		}
+		if (move.equip_guid != 0)
+		{
+			send_equip(move.equip_guid); // double-clicked a bag item: equip it (server resolves the slot)
+		}
+		return consumed;
+	};
+	if (m_inventory_front && !m_dialogs.has_modal())
+	{
+		if (route_inventory())
+		{
+			return;
+		}
+		if (m_dialogs.handle_event(incoming, m_context))
+		{
+			if (incoming.type == event_type::mouse_button_down) { m_inventory_front = false; }
+			return;
+		}
+	}
+	else
+	{
+		if (m_dialogs.handle_event(incoming, m_context))
+		{
+			return;
+		}
+		if (route_inventory())
+		{
+			if (incoming.type == event_type::mouse_button_down) { m_inventory_front = true; }
+			return;
+		}
 	}
 	if (incoming.type == event_type::key_down && incoming.key == key_code::escape)
 	{
@@ -2009,6 +2225,28 @@ void in_game_screen::handle_event(const event& incoming)
 						if (m_dialogs.find("settings") == nullptr)
 						{
 							m_dialogs.open(std::make_unique<settings_dialog>(m_context));
+							m_inventory_front = false; // a dialog just took focus
+						}
+					}
+					else if (cell == hud_inventory_cell)
+					{
+						m_inventory.toggle(); // the (0,1) action button shows/hides the inventory window
+						m_inventory_front = m_inventory.is_open(); // opening it focuses it over the dialogs
+					}
+					else if (cell == hud_character_cell)
+					{
+						// the (0,0) action button toggles the Character window (equipment + stats)
+						if (m_dialogs.find("character_sheet") != nullptr)
+						{
+							m_dialogs.close_by_id("character_sheet");
+						}
+						else
+						{
+							auto sheet = std::make_unique<character_sheet_dialog>();
+							sheet->set_unequip_handler([this](std::uint64_t guid) { send_unequip(guid); });
+							sheet->center_in(m_context.target.ui_width(), 480);
+							m_dialogs.open(std::move(sheet));
+							m_inventory_front = false; // a dialog just took focus
 						}
 					}
 					else
@@ -2092,6 +2330,78 @@ void in_game_screen::handle_event(const event& incoming)
 void in_game_screen::update(double step_seconds)
 {
 	m_dialogs.update(step_seconds);
+	// feed the open Character window the live appearance + equipped items each frame (the id uniquely
+	// identifies the type, so the cast is safe; the manager owns the dialog).
+	if (dialog* sheet_dialog = m_dialogs.find("character_sheet"))
+	{
+		auto& sheet = static_cast<character_sheet_dialog&>(*sheet_dialog);
+		sheet.set_look(m_player.look());
+		sheet.set_items(m_equipped_items);
+		// the live banner: our character name, the real faction label (e.g. "Traveler" - no faction state yet),
+		// and the current map + tile coordinates.
+		sheet.set_identity(m_character, faction_label(m_player.get_faction(), true, m_player.get_engagement(),
+		                                              m_player.is_criminal()));
+		sheet.set_location(m_map_name, m_player.tile_x(), m_player.tile_y());
+		sheet.set_stats({m_vitals.level, m_vitals.experience, m_vitals.experience_next, m_vitals.hp,
+		                 m_vitals.max_hp, m_vitals.mp, m_vitals.max_mp, m_vitals.sp, m_vitals.max_sp});
+	}
+	m_inventory.update(step_seconds); // counts down the bag's double-click-to-equip window
+#ifdef DEF_CLAUDE_TESTING
+	// equip-path test hook: once the bag snapshot has arrived, equip the first bag item (fires once)
+	if (m_auto_equip_on_enter && !m_auto_equip_done && m_networked && !m_owned_items.empty())
+	{
+		send_equip(m_owned_items.front().guid);
+		m_auto_equip_done = true;
+	}
+#endif
+#ifdef DEF_CLAUDE_TESTING
+	// capture hook: once the server has streamed the bag in, grab the first item + park the cursor on it so
+	// the highlight + held tooltip render for the screenshot (fires once).
+	if (m_inventory_demo && !m_inventory_demo_done && m_inventory.is_open() && !m_owned_items.empty())
+	{
+		int cursor_x = m_context.mouse_x;
+		int cursor_y = m_context.mouse_y;
+		m_inventory.demo_grab_first(m_context, m_owned_items, m_player.look().sex, cursor_x, cursor_y);
+		m_context.mouse_x = cursor_x;
+		m_context.mouse_y = cursor_y;
+		if (m_inventory_drag)
+		{
+			// drive a full drag through the real panel path: move a fixed delta, then release. The release
+			// commits, so we send the move exactly as the live routing would, persisting the new position.
+			const int target_x = cursor_x + 90;
+			const int target_y = cursor_y - 40;
+			panel_item_move move;
+			// a press first, so the grab's raise-to-front runs (demo_grab_first parks the cursor but skips
+			// the press handler where the raise lives); then move + release commit it, persisting pos_z too.
+			event press;
+			press.type = event_type::mouse_button_down;
+			press.button = mouse_button::left;
+			press.x = cursor_x;
+			press.y = cursor_y;
+			m_inventory.handle_event(press, m_context, m_owned_items, m_player.look().sex, move);
+			event drag_move;
+			drag_move.type = event_type::mouse_move;
+			drag_move.x = target_x;
+			drag_move.y = target_y;
+			m_inventory.handle_event(drag_move, m_context, m_owned_items, m_player.look().sex, move);
+			event drag_release;
+			drag_release.type = event_type::mouse_button_up;
+			drag_release.button = mouse_button::left;
+			drag_release.x = target_x;
+			drag_release.y = target_y;
+			m_inventory.handle_event(drag_release, m_context, m_owned_items, m_player.look().sex, move);
+			if (move.committed)
+			{
+				send_inventory_move(move.guid, move.pos_x, move.pos_y, move.pos_z);
+				hb::log::info("inventory demo: dragged item {} to ({},{},z{})", move.guid, move.pos_x, move.pos_y,
+				              move.pos_z);
+			}
+			m_context.mouse_x = target_x;
+			m_context.mouse_y = target_y;
+		}
+		m_inventory_demo_done = true;
+	}
+#endif
 	// the spawned player is a live entity: advance its animation clock so it idles like
 	// any other entity. (Movement/input and the camera arrive with the full game loop.)
 	m_player.advance(step_seconds);
@@ -2547,6 +2857,7 @@ void in_game_screen::poll_network()
 						player->look() = appeared->look;
 						player->start_action(game::entity_action::stand_peace);
 						remote.sim = std::move(player);
+						remote.worn = worn_to_panel_items(appeared->worn); // seed the worn-overlay cache
 					}
 					remote.display_name = appeared->name; // the player's name (creatures label via the registry)
 					remote.sim->set_id(appeared->object_id);
@@ -2614,6 +2925,20 @@ void in_game_screen::poll_network()
 					{
 						found->second.sim->start_rest(); // movement ended: leave the walk animation
 						hb::log::debug("remote entity stopped: object {}", stopped->object_id);
+					}
+				}
+			}
+			else if (id == hb::shared::net::message_id::entity_equipment_updated)
+			{
+				if (const auto changed = hb::shared::net::entity_equipment_updated::deserialize(incoming))
+				{
+					// a visible player equipped/unequipped: override its cached worn overlay (full replace)
+					const auto found = m_remote_entities.find(changed->object_id);
+					if (found != m_remote_entities.end())
+					{
+						found->second.worn = worn_to_panel_items(changed->worn);
+						hb::log::debug("remote entity {} equipment updated ({} worn)", changed->object_id,
+						               changed->worn.size());
 					}
 				}
 			}
@@ -2702,6 +3027,27 @@ void in_game_screen::poll_network()
 					}
 				}
 			}
+			else if (id == hb::shared::net::message_id::entity_experience)
+			{
+				// the player's level/experience changed (a kill granted exp, possibly a level-up). The exp bar
+				// reads experience/experience_next directly; a level-up also carries the recomputed vital pools
+				// (the maxes grow with level) which arrive full-healed, so refresh all of them here.
+				if (const auto xp = hb::shared::net::entity_experience::deserialize(incoming))
+				{
+					if (xp->object_id == m_player.id())
+					{
+						m_vitals.level = static_cast<int>(xp->level);
+						m_vitals.experience = xp->experience;
+						m_vitals.experience_next = xp->experience_next;
+						m_vitals.hp = xp->hp;
+						m_vitals.max_hp = xp->max_hp;
+						m_vitals.mp = xp->mp;
+						m_vitals.max_mp = xp->max_mp;
+						m_vitals.sp = xp->sp;
+						m_vitals.max_sp = xp->max_sp;
+					}
+				}
+			}
 			else if (id == hb::shared::net::message_id::object_appeared)
 			{
 				// a static map object entered our interest area (server-streamed); store it for drawing
@@ -2776,6 +3122,44 @@ void in_game_screen::poll_network()
 						m_context.session.server_ping_ms =
 							std::chrono::duration<double, std::milli>(reply_at - m_server_time_sent_at).count();
 					}
+				}
+			}
+			else if (id == hb::shared::net::message_id::inventory_update)
+			{
+				// the character's full owned-item snapshot: rebuild the bag view wholesale. Only the
+				// inventory-located items free-float on the panel (worn / storage items are tracked elsewhere
+				// later); each carries the server-resolved display_id the panel renders by.
+				if (const auto update = hb::shared::net::inventory_update::deserialize(incoming))
+				{
+					m_owned_items.clear();
+					m_equipped_items.clear();
+					for (const auto& owned : update->items)
+					{
+						panel_item entry;
+						entry.guid = owned.guid;
+						entry.display_id = static_cast<int>(owned.display_id);
+						entry.location = owned.location;
+						entry.pos_x = owned.pos_x;
+						entry.pos_y = owned.pos_y;
+						entry.pos_z = owned.pos_z;
+						entry.quantity = static_cast<int>(owned.quantity);
+						entry.item_type = owned.item_type;
+						entry.item_sub_type = owned.item_sub_type;
+						entry.material_type = owned.material_type;
+						entry.equip_position = owned.equip_position;
+						entry.name = owned.name;
+						entry.description = owned.description;
+						if (owned.location == static_cast<std::uint8_t>(game::item_location::equipped))
+						{
+							m_equipped_items.push_back(std::move(entry));
+						}
+						else if (owned.location == static_cast<std::uint8_t>(game::item_location::inventory))
+						{
+							m_owned_items.push_back(std::move(entry));
+						}
+					}
+					hb::log::info("inventory: received {} item(s) ({} in bag, {} equipped)",
+					              update->items.size(), m_owned_items.size(), m_equipped_items.size());
 				}
 			}
 #ifdef DEF_CLAUDE_TESTING
@@ -2936,6 +3320,20 @@ void in_game_screen::render(renderer& target)
 			                                                     mm.y);
 		}
 
+		// normal dialogs (the Settings window) and the inventory render UNDER the HUD so the action bar
+		// stays on top of them; modal dialogs render OVER the HUD afterwards. The focused dialog is raised
+		// within this layer by the dialog manager (click-to-raise).
+		if (m_inventory_front)
+		{
+			m_dialogs.render_under_hud(target, m_context);
+			m_inventory.render(target, m_context, m_owned_items, m_player.look().sex);
+		}
+		else
+		{
+			m_inventory.render(target, m_context, m_owned_items, m_player.look().sex);
+			m_dialogs.render_under_hud(target, m_context);
+		}
+
 		// in-game HUD bar across the bottom: the wooden background, the portrait + stat frame, the HP / MP /
 		// stamina / hunger fills (each EASES toward its true value via m_vital_fill so a hit/heal slides
 		// rather than snaps), the stance toggle, the action-button grid (a visual placeholder for now), and
@@ -2954,6 +3352,12 @@ void in_game_screen::render(renderer& target)
 			};
 			blit(ui_widgets::hud_background, hud_x, hud_y);
 			blit(ui_widgets::hud_portrait_frame, hud_x + hud_portrait_x, hud_y + hud_portrait_y);
+			// the character's head portrait inside the ring (over the frame's dark disc, under the level badge)
+			m_portrait.draw(target, m_context,
+			                hud_scale_rect(rect{hud_x + hud_portrait_disc_cx - hud_portrait_disc_r,
+			                                    hud_y + hud_portrait_disc_cy - hud_portrait_disc_r,
+			                                    2 * hud_portrait_disc_r, 2 * hud_portrait_disc_r}),
+			                m_player.look());
 			// the decorative scrollwork inset over the wooden middle (a translucent overlay)
 			blit(ui_widgets::hud_status_area, hud_x + hud_status_x, hud_y + hud_status_y);
 
@@ -3046,9 +3450,11 @@ void in_game_screen::render(renderer& target)
 			}
 
 			// exp bar: the black background and the gloss are always drawn full; only the green fill
-			// width-clips to progress (a 0 placeholder until experience data is wired up - the background
-			// and gloss still draw, so the empty bar is always visible)
-			constexpr double exp_fraction = 0.0;
+			// width-clips to progress. The fraction is experience / experience_next (both server-authoritative,
+			// so no curve lives here); experience_next == 0 means the level cap (no more to earn) - draw it full.
+			const double exp_fraction = m_vitals.experience_next > 0
+			    ? static_cast<double>(m_vitals.experience) / static_cast<double>(m_vitals.experience_next)
+			    : 1.0;
 			const int exp_left = hud_x + hud_exp_x;
 			const int layer_y = hud_y + hud_exp_y + hud_exp_layer_dy;
 			blit(ui_widgets::hud_exp_back, exp_left, hud_y + hud_exp_y);
@@ -3061,10 +3467,59 @@ void in_game_screen::render(renderer& target)
 				target.pop_clip();
 			}
 			blit(ui_widgets::hud_exp_gloss, exp_left, layer_y);
+
+			// exp value text: CENTERED over the bar (unlike the right-aligned HP/MP value), additively
+			// blended so it reads as a soft highlight that stays put while the fill slides. Shows the true
+			// experience (percentage / next-level requirement / current over next) per the chosen format.
+			if (m_context.game.show_exp_value)
+			{
+				font& num_font = m_context.font_regular;
+				constexpr float bar_number_px = 12.0f;
+				constexpr color bar_number_color{205, 220, 235, 255}; // cool near-white glow under ADD blend
+				const float glyph_scale =
+					num_font.get_pixel_height() > 0.0f ? bar_number_px / num_font.get_pixel_height() : 1.0f;
+				const float hud_scale = std::clamp(m_context.graphics.action_bar_scale, min_action_bar_scale,
+				                                   max_action_bar_scale);
+				const std::string text = format_exp_value(m_vitals.experience, m_vitals.experience_next,
+				                                          m_context.game.exp_format);
+				const int text_w = static_cast<int>(std::lround(num_font.measure_text(text) * glyph_scale));
+				const int text_h = static_cast<int>(std::lround(num_font.get_line_height() * glyph_scale));
+				const int gh = static_cast<int>(hud.get_frame(ui_widgets::hud_exp_fill).logical_height());
+				const int local_x = exp_left + (hud_exp_w - text_w) / 2;
+				const int local_text_y = layer_y + (gh - text_h) / 2; // center on the bar's midline
+				const rect on = hud_scale_rect(rect{local_x, local_text_y, text_w, text_h});
+				num_font.draw_text_scaled_additive(target, text, static_cast<float>(on.x),
+				                                   static_cast<float>(on.y), glyph_scale * hud_scale,
+				                                   bar_number_color);
+			}
+
+			// level badge: the round medallion seated over the portrait disc's bottom-right, with the
+			// player's level centered on its dark face. Drawn last so it sits above the portrait and bars;
+			// the number is additively blended so it reads as a bright glyph on the dark medallion.
+			{
+				blit(ui_widgets::hud_level_holder, hud_x + hud_level_x, hud_y + hud_level_y);
+				const auto badge = hud.get_frame(ui_widgets::hud_level_holder);
+				font& num_font = m_context.font_regular;
+				constexpr color level_number_color{235, 225, 200, 255}; // warm near-white glow under ADD blend
+				const float glyph_scale = num_font.get_pixel_height() > 0.0f
+				    ? hud_level_number_px / num_font.get_pixel_height()
+				    : 1.0f;
+				const float hud_scale = std::clamp(m_context.graphics.action_bar_scale, min_action_bar_scale,
+				                                   max_action_bar_scale);
+				const std::string text = std::format("{}", m_vitals.level);
+				const int text_w = static_cast<int>(std::lround(num_font.measure_text(text) * glyph_scale));
+				const int text_h = static_cast<int>(std::lround(num_font.get_line_height() * glyph_scale));
+				const int badge_cx = hud_x + hud_level_x + badge.logical_width() / 2;
+				const int badge_cy = hud_y + hud_level_y + badge.logical_height() / 2;
+				const rect on = hud_scale_rect(rect{badge_cx - text_w / 2, badge_cy - text_h / 2, text_w, text_h});
+				num_font.draw_text_scaled_additive(target, text, static_cast<float>(on.x),
+				                                   static_cast<float>(on.y), glyph_scale * hud_scale,
+				                                   level_number_color);
+			}
 		}
 
-		// dialog windows (the Settings window) over the HUD; a modal dims the screen + sits on top
-		m_dialogs.render_under_hud(target, m_context);
+		// modal dialogs (a confirm-revert) dim the screen and sit ON TOP of the HUD; the normal dialogs
+		// and the inventory already rendered UNDER the HUD above
 		m_dialogs.render_over_hud(target, m_context);
 
 		// teleport fade: a black overlay over EVERYTHING (world, UI, minimap), drawn last. Alpha ramps

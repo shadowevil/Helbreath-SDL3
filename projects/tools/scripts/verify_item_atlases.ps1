@@ -52,6 +52,7 @@ $structureBad = 0
 $structureChecked = 0
 for ($s = 0; $s -lt $recipe.sprites.Count; $s++) {
 	$atlasSprite = $atlasManifest.sprites[$s]
+	$trimmed = [bool]$recipe.sprites[$s].trim_to_content
 	$atlasBitmaps[$s] = [System.Drawing.Bitmap]::FromFile((Join-Path $atlasDir ("item_atlases\item_atlases_{0:d3}.png" -f $s)))
 	$atlasIndex = 0
 	foreach ($chunk in $recipe.sprites[$s].frames) {
@@ -61,18 +62,28 @@ for ($s = 0; $s -lt $recipe.sprites.Count; $s++) {
 			$sourceFrame = $src.manifest.sprites[$chunk.sprite].frames[$f]
 			$atlasFrame = $atlasSprite.frames[$atlasIndex]
 			$problems = @()
-			if ($atlasFrame.width -ne $sourceFrame.width -or $atlasFrame.height -ne $sourceFrame.height) { $problems += "size" }
-			if ($atlasFrame.pivot_x -ne $sourceFrame.pivot_x -or $atlasFrame.pivot_y -ne $sourceFrame.pivot_y) { $problems += "pivot" }
-			if ($problems.Count -eq 0 -and $sourceFrame.width -gt 2 -and $sourceFrame.height -gt 2) {
+			# trim_to_content sprites (item icons) crop each frame to its content and roll the removed
+			# top-left padding into the pivot: atlas size <= source, pivot offset by the crop. Recover the
+			# crop offset from the pivot delta; untrimmed sprites keep (0,0) and the exact size/pivot checks.
+			$ox = $atlasFrame.pivot_x - $sourceFrame.pivot_x
+			$oy = $atlasFrame.pivot_y - $sourceFrame.pivot_y
+			if ($trimmed) {
+				if ($ox -lt 0 -or $oy -lt 0 -or ($ox + $atlasFrame.width) -gt $sourceFrame.width -or ($oy + $atlasFrame.height) -gt $sourceFrame.height) { $problems += "trim-offset" }
+			}
+			else {
+				if ($atlasFrame.width -ne $sourceFrame.width -or $atlasFrame.height -ne $sourceFrame.height) { $problems += "size" }
+				if ($ox -ne 0 -or $oy -ne 0) { $problems += "pivot" }
+			}
+			if ($problems.Count -eq 0 -and $atlasFrame.width -gt 2 -and $atlasFrame.height -gt 2) {
 				# sample a 3x3 grid of pixels; colorkeyed source pixels may differ in
 				# alpha only, so compare RGB where the atlas pixel is opaque
 				$sheet = Get-SheetBitmap $src $chunk.sprite
 				$mismatch = 0
 				foreach ($fx in @(0.2, 0.5, 0.8)) {
 					foreach ($fy in @(0.2, 0.5, 0.8)) {
-						$px = [int]($sourceFrame.width * $fx); $py = [int]($sourceFrame.height * $fy)
+						$px = [int]($atlasFrame.width * $fx); $py = [int]($atlasFrame.height * $fy)
 						$ap = $atlasBitmaps[$s].GetPixel($atlasFrame.x + $px, $atlasFrame.y + $py)
-						$sp = $sheet.GetPixel($sourceFrame.x + $px, $sourceFrame.y + $py)
+						$sp = $sheet.GetPixel($sourceFrame.x + $ox + $px, $sourceFrame.y + $oy + $py)
 						if ($ap.A -gt 0 -and ($ap.R -ne $sp.R -or $ap.G -ne $sp.G -or $ap.B -ne $sp.B)) { $mismatch++ }
 					}
 				}
@@ -102,6 +113,16 @@ $equipCountsW = Get-Counts "item-equipW"
 function Get-Offsets($counts) { $o = @(); $run = 0; foreach ($c in $counts) { $o += $run; $run += $c }; return $o }
 $groundOffsets = Get-Offsets $groundCounts
 $packOffsets = Get-Offsets $packCounts
+# Mirror the generator deletion remap (generate_item_recipes.ps1): orphan frames removed from our
+# edited item-ground/item-pack source paks shift every later original frame number down. Resolve item
+# views through the same map so this independent check matches items.json. sprite index is 0-based.
+$deletedSourceFrames = @{ 15 = @(16, 17, 18, 19, 20) }
+function Remap-DeletedFrame($sprite0, $origFrame) {
+	$removed = $deletedSourceFrames[$sprite0]
+	if ($null -eq $removed) { return $origFrame }
+	if ($removed -contains $origFrame) { return $null }
+	return $origFrame - @($removed | Where-Object { $_ -lt $origFrame }).Count
+}
 $equipAtlasOrder = @(1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 13, 14)
 $slotToSpriteM = @{ 1 = 1; 2 = 2; 3 = 3; 4 = 4; 5 = 5; 7 = 6; 8 = 7; 9 = 8; 15 = 11; 17 = 12; 20 = 13; 21 = 14 }
 $slotToSpriteW = @{ 41 = 1; 42 = 2; 43 = 3; 45 = 4; 50 = 5; 51 = 6; 52 = 7; 53 = 8; 55 = 11; 57 = 12; 60 = 13; 61 = 14 }
@@ -123,7 +144,8 @@ foreach ($cfg in @("Item.cfg", "Item2.cfg", "Item3.cfg")) {
 	}
 }
 $map = @{}
-foreach ($row in ((Get-Content (Join-Path $repo "assets\client\data\items.json") -Raw | ConvertFrom-Json).items)) { $map[[int]$row.id] = $row }
+# the per-item view data moved out of items.json (now the deduped display map) into the raw sidecar.
+foreach ($row in ((Get-Content (Join-Path $repo "docs\analysis\item_views_raw.json") -Raw | ConvertFrom-Json).items)) { $map[[int]$row.id] = $row }
 $overridesFile = Join-Path $repo "projects\tools\assetc\items_overrides.json"
 $handOverrides = if (Test-Path $overridesFile) { (Get-Content $overridesFile -Raw | ConvertFrom-Json).overrides } else { $null }
 
@@ -136,13 +158,14 @@ foreach ($item in $items) {
 	if ($item.slot -lt 1) { $coverage.no_slot++; $reasons += "no view sprite assigned" }
 	else {
 		$gi = $item.slot - 1
+		$gpFrame = Remap-DeletedFrame $gi $item.frame
 		if ($gi -lt $groundCounts.Count) {
-			if ($item.frame -lt $groundCounts[$gi]) { $views.ground = $groundOffsets[$gi] + $item.frame }
+			if ($null -ne $gpFrame -and $gpFrame -lt $groundCounts[$gi]) { $views.ground = $groundOffsets[$gi] + $gpFrame }
 			else { $reasons += "ground: frame $($item.frame) beyond sheet s$gi ($($groundCounts[$gi]) frames)"; $coverage.frame_beyond++ }
 		}
 		else { $reasons += "ground: slot $($item.slot) beyond pak ($($groundCounts.Count) sprites)"; $coverage.sheet_absent++ }
 		if ($gi -lt $packCounts.Count) {
-			if ($item.frame -lt $packCounts[$gi]) { $views.pack = $packOffsets[$gi] + $item.frame }
+			if ($null -ne $gpFrame -and $gpFrame -lt $packCounts[$gi]) { $views.pack = $packOffsets[$gi] + $gpFrame }
 			else { $reasons += "pack: frame $($item.frame) beyond sheet s$gi ($($packCounts[$gi]) frames)"; $coverage.frame_beyond++ }
 		}
 		else { $reasons += "pack: slot $($item.slot) beyond pak"; $coverage.sheet_absent++ }

@@ -93,9 +93,10 @@
                     },
                     {
                         "name":  "hud_set",
-                        "notes":  "the merged in-game HUD set - cropped from the HD working/HD Assets/action_bar.png and baked at scale 0.872 (= 640/734, the on-screen HUD footprint) + hd_scale 1.147 (full-res atlas) for frames 0-31; minimap_frame (32) + player_marker (33) keep their own native art. 0 wooden background (the exp-bar black groove is baked into it now); 1 portrait + HP/MP bar frame; 2-4 HP/HP-poisoned/MP horizontal fills; 5-6 stamina/hunger vertical fills; 7-9 stance peace/combat/safe; 10 status-area overlay; 11 exp black bg (transparent placeholder - now baked into 0); 12-13 exp green-fill/gloss; 14-19 / 20-25 / 26-31 the 3x2 action grid normal/hover/pressed, row-major.",
+                        "notes":  "the merged in-game HUD set - cropped from the HD working/HD Assets/action_bar.png and baked at scale 0.872 (= 640/734, the on-screen HUD footprint) + hd_scale 1.147 (full-res atlas) for frames 0-31; minimap_frame (32) + player_marker (33) keep their own native art; level_holder (34) is the round level badge from the Citadel pack, baked at scale 0.85. 0 wooden background (the exp-bar black groove is baked into it now); 1 portrait + HP/MP bar frame; 2-4 HP/HP-poisoned/MP horizontal fills; 5-6 stamina/hunger vertical fills; 7-9 stance peace/combat/safe; 10 status-area overlay; 11 exp black bg (transparent placeholder - now baked into 0); 12 exp gloss (near-transparent white highlight, y=127) and 13 exp green-fill (opaque green, y=137) - note this order is gloss-then-fill; 14-19 / 20-25 / 26-31 the 3x2 action grid normal/hover/pressed, row-major.",
                         "bake_groups":  [
-                                            { "frames": [ 0, 31 ], "scale": 0.872 }
+                                            { "frames": [ 0, 31 ], "scale": 0.872 },
+                                            { "frames": [ 34, 34 ], "scale": 0.85 }
                                         ],
                         "frames":  [
                                        { "source_image": "working/HD Assets/action_bar.png", "crop": [ 0, 146, 734, 93 ] },
@@ -131,7 +132,8 @@
                                        { "source_image": "working/HD Assets/action_bar.png", "crop": [ 639, 36, 25, 24 ] },
                                        { "source_image": "working/HD Assets/action_bar.png", "crop": [ 666, 36, 24, 24 ] },
                                        { "source_image": "reference/minimap_frame.png" },
-                                       { "source_image": "reference/player_marker.png" }
+                                       { "source_image": "reference/player_marker.png" },
+                                       { "source_image": "working/HD Assets/level_holder.png" }
                                    ]
                     },
                     {
@@ -167,6 +169,16 @@
                                        },
                                        {
                                            "source_image":  "reference/loading_bar_gloss.png"
+                                       }
+                                   ]
+                    },
+                    {
+                        "name":  "inventory",
+                        "notes":  "the in-game inventory panel background (the wooden chest), one frame, HD-authored (629x502 source). Baked at scale 0.5 so the source maps 1:1 into the atlas at bake_density 2 (crisp HD), giving a logical footprint of ~314x251 (logical = source * scale); the client draws it at that logical size scaled by the user's UI scale. Items will later free-float on it using the pack icons.",
+                        "scale":  0.5,
+                        "frames":  [
+                                       {
+                                           "source_image":  "working/new inventory.png"
                                        }
                                    ]
                     }

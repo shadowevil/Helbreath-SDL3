@@ -8,6 +8,10 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <memory>
+#include <span>
+#include <string>
+#include <unordered_map>
 
 namespace hb::client
 {
@@ -25,6 +29,9 @@ public:
 	player_renderer(renderer& target, const std::filesystem::path& asset_root);
 
 	void draw(const hb::shared::game::entity& subject, int x, int y) override;
+
+	void draw_equipment(const hb::shared::game::appearance& look, std::span<const equipped_visual> worn,
+	                    std::uint8_t action, std::size_t frame, int x, int y) override;
 
 	// Faithful to the original, the shadow is cast from the BODY sprite alone (the dominant
 	// silhouette); hair and equipment do not cast their own. A no-op when the mode is off.
@@ -47,9 +54,14 @@ private:
 
 	void ensure_loaded(std::uint8_t sex);
 
+	// loads + caches an on-character equipment pak (items/<model>.pak) by model name; returns nullptr (cached)
+	// when the model has no pak, so a missing piece is skipped without retrying every frame.
+	sprite_collection* equipment_pak(const std::string& model);
+
 	renderer& m_target;
 	std::filesystem::path m_sprites;
 	sex_set m_sets[2];
+	std::unordered_map<std::string, std::unique_ptr<sprite_collection>> m_equipment_paks;
 };
 
 } // namespace hb::client

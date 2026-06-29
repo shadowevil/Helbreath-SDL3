@@ -48,12 +48,12 @@ private:
 	sprite_collection m_atlases; // item_atlases.pak (ground / pack / equip views)
 	int m_equip_state = 0;       // W cycles: none / weapon / weapon+armor / armor
 	// atlas frames for the verified item, resolved from assets/client/data/items.json per sex
-	// ([0] = male, [1] = female); gendered counterpart items are separate rows with
-	// their own icons (-1 = none)
+	// ([0] = male, [1] = female): the display's male and female views supply
+	// their own frames (either view may be null; -1 = none)
 	int m_item_ground[2] = {-1, -1};
 	int m_item_pack[2] = {-1, -1};
 	int m_item_equip[2] = {-1, -1};
-	int m_item_equip_pos = 0; // original equip position (selects the doll anchor)
+	int m_item_equip_pos = 8; // doll anchor slot; equip_pos left the display map, dev assumes held-weapon
 	bool m_female = false;
 	int m_skin = 0;
 	int m_underwear_color = 0;

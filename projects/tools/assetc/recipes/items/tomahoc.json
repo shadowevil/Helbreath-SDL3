@@ -1,4 +1,4 @@
-{
+﻿{
     "output_pak":  "assets/client/sprites/items/tomahoc.pak",
     "notes":  "item art \u0027tomahoc\u0027 (melee rule; sources MAxe3/WAxe3, appearance M=22 W=22). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: LightAxe (id 59, color 0); LightAxe+1 (id 60, color 0); LightAxe+2 (id 61, color 0); Tomahoc (id 62, color 0); Tomahoc+1 (id 63, color 0); Tomahoc+2 (id 64, color 0)",
     "sprites":  [

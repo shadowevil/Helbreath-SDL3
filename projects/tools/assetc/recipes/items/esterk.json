@@ -1,4 +1,4 @@
-{
+﻿{
     "output_pak":  "assets/client/sprites/items/esterk.pak",
     "notes":  "item art \u0027esterk\u0027 (melee rule; sources Msw/Wsw, appearance M=7 W=7). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: Esterk (id 31, color 0); Esterk+1 (id 32, color 0); Esterk+2 (id 33, color 0); Rapier (id 34, color 0); Rapier+1 (id 35, color 0); Rapier+2 (id 36, color 0); TemplerSword (id 37, color 0); BloodRapier (id 492, color 9); XelimaRapier (id 612, color 0); KnightRapier (id 671, color 11); DarkKnightRapier (id 717, color 6)",
     "sprites":  [

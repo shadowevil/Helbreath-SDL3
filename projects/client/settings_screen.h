@@ -108,7 +108,6 @@ private:
 	// --- controls (mirror settings_dialog) ---
 	dropdown m_resolution;
 	dropdown m_window_mode;
-	dropdown m_filter;
 	dropdown m_shadow;
 	dropdown m_fps_cap;
 	slider m_bar_scale;
@@ -120,6 +119,8 @@ private:
 
 	toggle m_show_values;
 	dropdown m_stat_format;
+	toggle m_show_exp_value;
+	dropdown m_exp_format;
 	dropdown m_fps;
 
 #ifdef DEF_CLAUDE_TESTING

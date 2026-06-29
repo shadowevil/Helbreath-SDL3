@@ -1,4 +1,4 @@
-{
+﻿{
     "output_pak":  "assets/client/sprites/items/flameberge.pak",
     "notes":  "item art \u0027flameberge\u0027 (melee rule; sources Msw/Wsw, appearance M=12 W=12). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: Flameberge (id 54, color 0); Flameberge+1 (id 55, color 0); Flameberge+2 (id 56, color 0); Flameberge(S.C) (id 57, color 0); Flameberge+3(LLF) (id 290, color 0); KnightFlameberge (id 673, color 11); SangAhFlameberge (id 703, color 6); DarkKnightFlameberge (id 709, color 6); DarkKnightFlamebergW (id 727, color 6)",
     "sprites":  [

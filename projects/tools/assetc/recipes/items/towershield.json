@@ -1,4 +1,4 @@
-{
+﻿{
     "output_pak":  "assets/client/sprites/items/towershield.pak",
     "notes":  "item art \u0027towershield\u0027 (shield rule; sources Msh/Wsh, appearance M=9 W=9). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: TowerShield (id 87, color 0); MerienShield (id 620, color 0)",
     "sprites":  [

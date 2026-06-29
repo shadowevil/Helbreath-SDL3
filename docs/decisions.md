@@ -223,7 +223,9 @@ runtime extras may live there when genuinely required; all logic belongs in the 
   (header-only external; finalized and in use across the client and tool loaders).
 - Pixel source of truth: `PNG_SPRITES.7z` (1:1 paks with PNG payloads; extracted working copy
   at `build/png_sprites/`). Structure source of truth: original pak frame rects/pivots —
-  **sprite order, rects, pivots are scaffolding and stay 1:1**; never trimmed or reordered.
+  **sprite order, rects, pivots are scaffolding and stay 1:1**; never trimmed or reordered - except
+  the item atlases (see *item system direction*), which trim each baked frame to content and may
+  drop orphan source frames.
 - Processing classes (per sprite, not per pak):
   1. **keyed** (characters/items/UI): bake binary colorkey→alpha0; RGB preserved under
      transparent pixels; frame tables byte-verified after processing.
@@ -259,6 +261,154 @@ and a preloaded metadata file binding via display id. The remake improves on it:
 - stable **symbolic ids** (`"full_helm"`), numeric ids assigned at compile time;
 - atlas **generated** by the asset compiler (tight packing, bleed padding, computed rects);
 - **provenance**: every output frame records source original pak/sprite/frame for oracle diffs.
+- **Item atlas trimming** (2026-06-26): item icons are hard-edged 1999 pixel art drawn at native
+  size (NEAREST), so `item_atlases.pak` (ground/pack/equip) breaks from the general recipe -
+  `trim_to_content` crops each baked frame to its content (the removed top-left padding rolls into
+  the pivot so `dest = anchor + pivot` is unchanged; a fully transparent frame collapses to 1x1,
+  indices never renumbered); colorkey is **fuzzy (tolerance 10)** to strip the near-black background
+  while the hard edges survive (tighter leaves a halo, wider eats real edge pixels); and the
+  edge-extrude is **disabled** (`extrude_radius = 0` when trimmed) since NEAREST never samples the
+  gutter and an extrude would only smear the edge past the frame rect. This is the one place baked
+  frames intentionally diverge from the 1:1 source rects.
+- **Source frame deletion remap** (2026-06-26): orphan source frames no item references may be
+  deleted from `item-ground`/`item-pack` (e.g. sprite 15 frames 16-20, dead ring/gem art). The 1999
+  item table uses ABSOLUTE frame numbers, so deletions slide every later frame down -
+  `generate_item_recipes.ps1` and `verify_item_atlases.ps1` remap through a shared
+  `$deletedSourceFrames` map and the pinned indices in `items_overrides.json` shift to match; every
+  item's art was verified byte-identical at its new index afterward.
+- **Gender views are wearer-driven; icons are neutral** (2026-06-26): a display_id is the same for an
+  item whoever looks at it; the per-sex views exist only because on-body art differs by body shape. The
+  CLIENT picks a view by context - worn art (world model + paper-doll) uses the WEARER's gender
+  (`appearance.sex`), so a female looks female to every observer; ground/inventory icons are
+  gender-neutral (the two views share them); a gender-locked piece (one view null) uses its single view
+  for both its icon and its worn art. The viewer's gender is never used. This selection is client logic,
+  not data - items.json just carries the two views.
+- **On-character model frames are a client convention, not data** (2026-06-26): each item's animated
+  model is a per-item pak laid out as 24 action sprites - 0-11 male, 12-23 female - with direction-major
+  frames inside each action; the client draws `sprite = action + (female ? 12 : 0)`. That per-gender
+  range is uniform across every model pak, so it stays a client constant (the `+12`); items.json holds
+  only the `model` pak name, deliberately NOT a per-gender model frame begin/end. The original `appr`
+  appearance value (which selected variant/gender ranges in shared 1999 paks) is absorbed into the
+  per-item-pak design and survives only in docs/analysis/item_art_map.json.
+- **Shared-model variants are icon-only** (2026-06-26): 7 models back more than one display (greatsword
+  -> 4 displays, esterk, shortbow, longbow, towershield, battleaxe, giantsword); they render IDENTICAL
+  on-character art (same pak + convention) and differ only by their inventory/ground icon. Distinct held
+  art is not expressed and not wanted; a variant that ever needed it would get its own pak.
+- **Item data model: definitions in world.db, instances in player.db** (2026-06-28): the gameplay item
+  system is three tables plus shared enums. `world.db items` holds the base DEFINITION (item_name,
+  display_id, equip_position, material_type, item_type, item_sub_type, is_equippable, max_stack; gameplay
+  stats deferred), with localized text split into a tall `item_localization` (one row per item/field/locale;
+  field 0 name, 1 description) so locales grow without widening the table. `player.db player_items` holds
+  each owned INSTANCE (guid PK, account_id + nullable character_id where NULL = account-wide storage,
+  item_id, quantity, location, pos_x/y/z, UTC-ms timestamps), cascading with the character. The enum CODES
+  the int columns store live in `shared/game/item.h` (equip_position numbered to match the 1999 equip slots
+  AND the client paper-doll anchors), the one source of truth for both sides. `item_id` is a CROSS-DATABASE
+  reference (player.db -> world.db) so it is NOT a SQLite FK - the server validates it at load, keeping an
+  unknown row in the db but not serving it (logged). `display_id` is the CLIENT display catalog and never
+  server-validated (visual only; the client draws a magenta 8x8 placeholder for an unresolved one). Owned
+  items are durable in player.db; `gamedata.db` tracks only transient GROUND items, never inventory.
+  Deletion is hard (non-recoverable) for now; a timed final-deletion store is a later decision. The first
+  two seeded items exercise the enum space across both axes: the Dagger (weapon / dagger / metal, right-hand)
+  and the Wooden Shield (armor / shield / wood, left-hand). The left-hand slot is labeled "Off-Hand" in
+  lang.json rather than "Shield", since the slot can hold non-shield off-hand items - the slot is the
+  equip position, the sub_type carries the "is a shield" fact.
+- **Inventory load + sync: boot cache, login load, full-snapshot push** (2026-06-28): `item_service`
+  (server) loads all item definitions + localization into memory at boot, mirroring `creature_service`
+  (the static-definition layer). At world entry the world server loads the character's `player_items`,
+  resolves each item_id to its display_id via the cache, and holds the ready-to-send shape on the session.
+  It then pushes a single `inventory_update` message (server->client, u16-count list of items) right after
+  the world-enter response - a FULL snapshot the client replaces its whole bag from, not a delta; deltas
+  can come later if churn ever warrants. The client renders inventory-located items free-floating on the
+  inventory panel by their display_id (the pack icon), at panel-relative pos_x/pos_y, scaled with the
+  panel; the bag persists across map warps (the server does not re-send it on warp).
+- **Inventory item interaction: pixel-perfect, hold-to-inspect, drag-to-arrange** (2026-06-28): items on the
+  panel are interactive. Hit-testing is PIXEL-PERFECT against the pack icon's silhouette via `item_hitmask`
+  (the item analog of `creature_hitmask`: decode the pack sheet once, keep a CPU solid-pixel mask per frame,
+  Chebyshev margin) with a 4px reach margin so small icons are easy to point at. It runs only on mouse-move,
+  behind a broad-phase sprite-rect gate, and resolves to a SINGLE item front-to-back (highest pos_z, later-
+  drawn breaking ties) so the topmost item under the cursor wins, falling through to a lower one only where
+  the top's pixels are transparent. Grabbing an item RAISES it to the front: on press
+  its pos_z is set to (max pos_z of the other items) + 1 (capped at the u8 wire max), so it stays on top after
+  release rather than only while held - the earlier bug was that the active-drag draw rule lifted it for the
+  duration of the hold, then it fell back to its stored layer. The raise persists like a move: a pure click
+  (raise, no position change) still commits, and a drop OFF the panel restores the pre-grab layer along with
+  the position. Hover brightens the item (an additive pass); holding the left button on
+  an item shows an information tooltip for as long as it is held or dragged - a deliberately minimal rounded
+  strip (90%-opaque backing + 1px border, NOT the full content-box panel), drawn unscaled with small text,
+  laid out: white name; a stats row with the type-subtype on the left and the material right-aligned; the
+  equip slot; a thin divider; then the smaller, greyed description. The gameplay stats ride the inventory
+  wire as enum CODES (item_type / item_sub_type / material_type / equip_position); the CLIENT localizes them
+  to display strings from lang.json (item.type.* / item.subtype.* / item.material.* / item.equip.*) per the
+  all-text-in-lang.json rule - the server never sends the enum display names. Drag is free: the icon tracks
+  the cursor with NO clamp (it can leave the bag); dropped on the panel the new free-floating position is
+  persisted, dropped off the panel it snaps back to its origin (a ground / other-container drop target comes
+  later). The server is told of a move ONLY on release (one inventory_move_request), never streamed mid-drag. The tooltip text
+  rides per-instance on the wire for now (a client item-definition cache would dedup it by item_id later).
+  Drag is server-authoritative-persisted: the client moves the icon optimistically and sends an
+  `inventory_move_request` (guid + new pos_x/pos_y/pos_z) on release; the server validates the guid is the
+  character's and updates player_items. pos_z rides on the move because a grab changes the stacking layer, not
+  just the position, and that raise has to outlive the drag. Position is panel-relative logical pixels; the
+  client keeps the icon in-bounds (the server stores whatever it is sent, since panel pixel bounds are a client
+  concept).
+- **Character window: a dialog-system window + the equip path** (2026-06-28): the Character window (`character_sheet_dialog`)
+  is a `closable_dialog` opened from the action bar's top-left cell - the proof that the dialog/window system
+  (not hand-rolled chrome) is the home for in-game windows. It drove three small, reusable extensions to the
+  shared dialog base: an ornate type-1 header via a `header_kind()` hook (a window with no title plate titles
+  itself in its own content; `draw_content_box_header1_title` centres the title on the parchment), the bottom
+  tabs moved from CENTRED to LEFT-anchored (`tab_left_inset`) and dropped a few px clear of the border, dialog
+  titles switched to the modern TTF (`dialog_font_bold`), and the wheel now FALLS THROUGH to `handle_page_event`
+  when the page scroll does not consume it, so a page can host its OWN nested scroll regions. The page content:
+  a banner (name / standing / map+coords), an equipment bounding box with the paper-doll centred (lifted from
+  `character_test_screen`'s panel-doll + `item_atlases[2]` overlay compositor) and the 11 equip slots at the
+  box's far edges (armour left, accessories right, the two weapon hands below), and a two-column stats area
+  where each column is a WoW-style `dropdown` (category selector) over its OWN `scroll_view` content - two stat
+  sets visible at once, each scrolling independently, the page itself fixed. Equip data flows on the
+  inventory_update snapshot's existing `location` field: the client now keeps the FULL snapshot split into a bag
+  list (free-floats on the inventory panel) and an equipped list (drives the doll + slots), instead of dropping
+  worn items. The equip PATH mirrors `inventory_move_request`: `equip_request` / `unequip_request` carry only a
+  guid; the server resolves the destination from the item's own `equip_position`, frees that slot (two-hand vs
+  one-hand/off-hand mutually exclusive; a displaced piece returns to the bag), flips `player_items.location`,
+  and RE-SENDS the full snapshot (equip/unequip change locations, so unlike a move they need the authoritative
+  re-push). Triggers: a double-click on a bag item (a timed second press, since there is no native double-click
+  event) equips it; a double-click on a worn slot unequips it. Stats beyond Level/Exp/HP/MP/SP are placeholders
+  until a stat system lands. The HUD portrait ring is now a live avatar: `portrait_compositor` (`portrait.h`)
+  takes any character's `appearance` and draws the equip paper-doll's head/hair/skin (tinted), scaled so the
+  head band fills a destination disc - reusable for the local player AND future party/remote frames (the
+  equip_doll paks are cached per sex). The figure is anchored on the HEAD's content centre, not the frame
+  midpoint: the body frame's full-height content is falsely symmetric (`content_center_x` == `width/2` == 23.5)
+  because the wide shoulders/feet balance it, but the head/neck alone sit at frame-local x ~= 28 - so
+  `head_center_x = 28` (paired with `head_center_y = 16`) keeps the head, the portrait's focal point, centred in
+  the disc. The disc itself is seated at hud-local cx 60 (3px left of the frame's geometric 63) to sit centred
+  within the ring art. It is clipped to its circle by a new RENDERER primitive,
+  `push_circle_clip` / `pop_circle_clip`: SDL has only a rectangular scissor, so the scope captures the avatar
+  draws to an off-screen logical-view target (SDL applies the logical presentation only to the WINDOW, so a
+  texture target receives draws 1:1 - the same fact `begin_world_layer` relies on), multiplies the captured
+  alpha by a generated circle mask (a one-time custom `dstA *= srcA` blend), then composites the rounded disc
+  back to the window through the normal presentation (PIXELART-filtered, so the upscale stays crisp). Decision:
+  do round-avatar clipping with this reusable capture-and-mask scope, NOT per-call hacks, so party frames reuse
+  it unchanged.
+
+- **Worn equipment renders on the in-world character (local + remote), streamed on the player visual** (2026-06-29):
+  equipped gear now draws over the world avatar, not just the Character-window paper-doll. A new
+  `entity_renderer::draw_equipment` (base no-op; `player_renderer` overrides, `creature_renderer` does not)
+  composites each worn item's on-character model pak (`assets/client/sprites/items/<model>.pak`, the SAME
+  per-action layout as the body: sprite = `action + sex*entity_action_count`, frame = the body's
+  `animation_frame`) over body+underwear+hair at the body's foot anchor, in a slot layer order
+  (`equip_layer_rank`: clothing/armour first, shield then weapon last) so a held weapon sits on top. The model
+  is resolved from the item display catalog (`item_catalog::get(display_id)->model`); per-model paks are loaded
+  once and cached in `player_renderer`. The art bakes the per-facing weapon side, so no per-direction code is
+  needed. **Equipment is part of the PLAYER VISUAL on the wire, never a separate item protocol** (user
+  decision): `entity_appeared` gained a `worn` list (`{u16 display_id, u8 equip_position}` x count, appended
+  last) that the server fills from the appearing player's equipped `session.inventory` (via `build_worn` +
+  `find_session`); the client caches it per `remote_entity` (`remote_entity.worn`). On an equip/unequip the
+  server broadcasts ONE `entity_equipment_updated {object_id, worn[]}` (full replace) to observers who already
+  know that player (the `broadcast_npc_stopped` observer-gate pattern), overriding the cache so a visible
+  player re-skins live; the changer itself still drives its own paper-doll from `inventory_update`. Animations
+  are NOT touched - they keep flowing through the existing `entity_*` stream; equipment rides only on appear +
+  the change event, so movement packets stay lean. The local player's overlay reads `m_equipped_items`; both
+  paths feed the same `draw_player_equipment(subject, span<panel_item>, x, y)`. `appearance` itself stays the 5
+  cosmetic bytes (equipment is item instances, not packed into the appr vector). NPCs/creatures are
+  `creature_renderer` single-pak sprites and get no overlay by design.
 
 ## agent test harness
 

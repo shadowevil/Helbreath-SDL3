@@ -42,6 +42,7 @@ enum index : std::size_t
 	hud_set = 1,     // the merged in-game set: the HUD bar + minimap frame + player marker
 	cursor = 2,      // the mouse cursor (its own texture: colorkey-keyed, drawn over every screen)
 	loading_bar = 3, // the loading-screen bar (its own texture, shown only during the load transition)
+	inventory = 4,   // the in-game inventory panel background (the wooden chest, its own texture)
 
 	// After the sheet consolidation each former per-widget sprite lives inside a merged sheet; these names
 	// resolve to that sheet so existing ui_widgets[NAME] lookups keep working (the frame enums below carry
@@ -62,6 +63,12 @@ enum index : std::size_t
 // "bake_density", is the client's half of that contract and the one place the 640x480 mapping lives. Art
 // whose source isn't this dense bakes upscaled (soft) - a deliberate flag for what to redraw at higher res.
 inline constexpr float bake_density = 2.0f;
+
+// the inventory panel sprite holds a single frame: the wooden chest-panel background
+enum inventory_frame : std::size_t
+{
+	inventory_background = 0,
+};
 
 // frames within ui_kit for the character-creation steppers (arrow + plus/minus buttons), at ui_kit indices
 // 53-64; see character_create_screen
@@ -110,10 +117,12 @@ enum hud_frame : std::size_t
 	hud_stance_safe = 9,    // stance toggle: safe combat mode (unused until safe-combat exists)
 	hud_status_area = 10,   // the decorative scrollwork inset over the wooden middle
 	// the exp bar, sliced into three layers: the background and gloss are always drawn full, only the
-	// green fill width-clips to progress (like the loading bar)
+	// green fill width-clips to progress (like the loading bar). NOTE: in the baked sheet frame 12 is the
+	// (near-transparent white) gloss strip and frame 13 is the opaque green fill - the reverse of the
+	// obvious reading - so the indices below are deliberately gloss=12, fill=13 to match the actual art.
 	hud_exp_back = 11,  // black background bar (always full)
-	hud_exp_fill = 12,  // green fill (the only layer the source width adjusts for)
-	hud_exp_gloss = 13, // gloss highlight (always full)
+	hud_exp_gloss = 12, // gloss highlight (always full)
+	hud_exp_fill = 13,  // green fill (the only layer the source width adjusts for)
 	// the 3x2 action-button grid sliced into its six individual cells (row-major), one frame per cell per
 	// state; the game draws cell frames at their grid positions (no hard-coded sheet slicing)
 	hud_action_first = 14,         // normal cells 14..19
@@ -122,6 +131,7 @@ enum hud_frame : std::size_t
 	// the minimap pieces now share the hud_set sheet (their own former sprites were merged in)
 	hud_minimap_frame = 32, // the decorative frame drawn over the minimap
 	hud_player_marker = 33, // the rotating player position/facing marker
+	hud_level_holder = 34,  // the round level-badge medallion seated at the portrait's bottom-right
 };
 
 // frames within ui_kit for the remember-username checkbox, at ui_kit indices 73-74

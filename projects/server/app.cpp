@@ -2,6 +2,7 @@
 
 #include "combat_config.h"
 #include "creature_service.h"
+#include "leveling.h"
 #include "map_service.h"
 #include "pending_entries.h"
 #include "world_runtime.h"
@@ -52,6 +53,14 @@ nlohmann::json default_config()
 		  {"hunger_max", 100},
 		  {"regen", {{"hp_interval_ms", 15000}, {"mp_interval_ms", 20000}, {"sp_interval_ms", 10000}}},
 		  {"stat_caps", {{"per_stat", 200}, {"total", 610}}}}},
+		// leveling: a smooth power curve bracket(L) = base * L^exponent * curve_factor (per-level requirement)
+		// + a separate reward multiplier. curve_factor scales the requirement, gained_factor the exp per kill -
+		// both 1.0 = neutral. Per-creature exp is now DERIVED FROM STATS and authored in world.db (effort-to-kill,
+		// sqrt-compressed; see migration 0019_stat_derived_experience), so the factors stay at 1.0; nudge them
+		// only for a quick global grind tweak without re-authoring. The curve: level 1->2 ~100, 19->20 ~1000
+		// (exponent log(10)/log(19) ~= 0.78). See leveling.h / docs/plans/leveling-and-experience.md.
+		{"experience",
+		 {{"max_level", 140}, {"base", 100.0}, {"exponent", 0.78}, {"curve_factor", 1.0}, {"gained_factor", 1.0}}},
 	};
 }
 
@@ -210,6 +219,14 @@ int run(int argc, char** argv)
 	{
 		return 1;
 	}
+
+	// Load the base item definitions + their localized text (the static item catalog a player's owned
+	// instances reference by item_id; resolved to a display_id when an inventory is sent to a client).
+	item_service items;
+	if (!items.load(world))
+	{
+		return 1;
+	}
 	const auto spawn = maps.resolve_spawn(hb::shared::game::starting_map_name,
 	                                      hb::shared::game::position_use_initial_point,
 	                                      hb::shared::game::position_use_initial_point,
@@ -244,9 +261,10 @@ int run(int argc, char** argv)
 	log::info("game server configured: {}:{}", config.at("bind_address").get<std::string>(), game_port);
 
 	const combat_config combat = parse_combat_config(config.value("combat", nlohmann::json::object()));
+	const leveling_config leveling = parse_leveling_config(config.value("experience", nlohmann::json::object()));
 
-	world_runtime runtime(player, gamedata, maps, creatures, combat, interserver_port, game_port,
-	                      max_players);
+	world_runtime runtime(player, gamedata, maps, creatures, items, combat, leveling, interserver_port,
+	                      game_port, max_players);
 	const int code = runtime.run(run_seconds);
 
 	hb::shared::net::tcp_socket::shutdown();

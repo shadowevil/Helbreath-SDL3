@@ -4,10 +4,22 @@
 
 #include "shared/game/entity.h"
 
+#include <cstdint>
+#include <span>
+#include <string>
+
 namespace hb::client
 {
 
 class renderer;
+
+// One worn item to overlay on the world character: the on-character model pak name (items/<model>.pak) and
+// the slot it occupies (which drives the layer order). The caller resolves these from the equipped items.
+struct equipped_visual
+{
+	std::string model;
+	int equip_position = 0;
+};
 
 // Abstract entity compositor: draws any shared-simulation entity (player, creature, ...) at its foot
 // anchor, reading the entity's current action and animation frame. The player is NOT special here -
@@ -43,6 +55,20 @@ public:
 		static_cast<void>(x);
 		static_cast<void>(y);
 		static_cast<void>(alpha);
+	}
+
+	// Overlays the character's worn equipment ON TOP of the body, each piece drawn from its model pak
+	// (items/<model>.pak) at the SAME (action, frame) as the body so it stays glued to the pose, in slot
+	// layer order. The base no-ops (creatures wear nothing); player_renderer composites the pieces.
+	virtual void draw_equipment(const hb::shared::game::appearance& look, std::span<const equipped_visual> worn,
+	                            std::uint8_t action, std::size_t frame, int x, int y)
+	{
+		static_cast<void>(look);
+		static_cast<void>(worn);
+		static_cast<void>(action);
+		static_cast<void>(frame);
+		static_cast<void>(x);
+		static_cast<void>(y);
 	}
 
 	// Draws the entity's projected shadow at the same foot anchor, BEFORE the body. A no-op when the

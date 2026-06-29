@@ -1,4 +1,4 @@
-{
+﻿{
     "output_pak":  "assets/client/sprites/items/gmshield.pak",
     "notes":  "item art \u0027gmshield\u0027 (shield rule; sources Msh/Wsh, appearance M=8 W=8). Sprites 0-11 male actions, 12-23 female; unused actions carry the placeholder. Items sharing this art: KnightShield (id 86, color 0); GM-Shield (id 623, color 0)",
     "sprites":  [
