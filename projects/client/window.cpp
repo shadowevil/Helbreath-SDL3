@@ -49,6 +49,8 @@ key_code translate_key(SDL_Keycode native)
 		return key_code::g;
 	case SDLK_H:
 		return key_code::h;
+	case SDLK_M:
+		return key_code::m;
 	case SDLK_O:
 		return key_code::o;
 	case SDLK_P:

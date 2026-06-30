@@ -76,6 +76,9 @@ struct game_settings
 	exp_value_format exp_format = exp_value_format::percentage;
 	// FPS read-out: which of the three lines (current / average / 1% low) the on-screen counter shows.
 	fps_display fps = fps_display::none;
+	// the corner minimap widget: shown when on AND the current map actually has minimap data. Toggled from the
+	// Game tab and by Ctrl+M.
+	bool show_minimap = true;
 
 	// --- dev-only (DEF_CLAUDE_TESTING) view-state, session-only (never persisted to client.json) ---
 	// The Settings Debug tab and the keyboard shortcuts both drive these; the in-game screen reads them

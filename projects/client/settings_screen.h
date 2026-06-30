@@ -28,7 +28,9 @@ class texture;
 class settings_screen final : public screen
 {
 public:
-	explicit settings_screen(screen_context& context);
+	// start_in_scale_preview opens the full-screen scale preview straight away - a DEF_CLAUDE_TESTING capture
+	// hook so the preview can be screenshotted unattended; it has no effect in release builds.
+	explicit settings_screen(screen_context& context, bool start_in_scale_preview = false);
 
 	void handle_event(const event& incoming) override;
 	void update(double step_seconds) override;
@@ -122,6 +124,7 @@ private:
 	toggle m_show_exp_value;
 	dropdown m_exp_format;
 	dropdown m_fps;
+	toggle m_show_minimap;
 
 #ifdef DEF_CLAUDE_TESTING
 	toggle m_debug_perf;

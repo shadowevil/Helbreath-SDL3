@@ -1,5 +1,7 @@
 #pragma once
 
+#include "dialog_id.h"  // the closed enum of dialog identities (registry keys)
+#include "drag_broker.h" // drag_payload + drag_broker (owned by the manager; sources forward through it)
 #include "events.h"
 #include "renderer.h"
 #include "ui_controls.h"
@@ -8,12 +10,14 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace hb::client
 {
 
 class font;
+class item_drop_target;
 class sprite;
 struct screen_context;
 
@@ -33,7 +37,7 @@ enum class dialog_tier : std::uint8_t
 class dialog
 {
 public:
-	dialog(std::string id, std::string title, dialog_tier tier);
+	dialog(dialog_id id, std::string title, dialog_tier tier);
 	virtual ~dialog() = default;
 
 	dialog(const dialog&) = delete;
@@ -47,6 +51,10 @@ public:
 	// Returns true when the dialog consumed the event. The manager raises the dialog on a consumed press.
 	bool handle_event(const event& incoming, screen_context& ctx);
 	virtual void update(double step_seconds);
+	// Called by the manager the moment the dialog is installed, BEFORE its first render - so a dialog can
+	// size + position itself up front (no top-left flash before the first layout). Default no-op; windows
+	// that need the live UI width (the minimap, inventory, the big map) place themselves here.
+	virtual void on_open(screen_context& /*ctx*/) {}
 
 	// Child dialogs queued via spawn(), handed to the manager so a dialog can open another (e.g. the
 	// Settings Apply opening a confirm-revert modal). The manager drains this each frame.
@@ -59,10 +67,28 @@ public:
 
 	[[nodiscard]] const rect& panel() const { return m_panel; }
 	[[nodiscard]] dialog_tier tier() const { return m_tier; }
-	[[nodiscard]] const std::string& id() const { return m_id; }
+	[[nodiscard]] dialog_id id() const { return m_id; }
 	[[nodiscard]] bool wants_close() const { return m_wants_close; }
 	[[nodiscard]] bool is_capturing() const; // mid-drag or with an open popup - gets mouse events first
 	[[nodiscard]] bool hit(int x, int y) const;
+	// Whether a right-click on the window's whitespace or the Escape key may close it. Default yes; a
+	// persistent HUD widget (the minimap) or a forced-choice modal (the confirm) overrides to no, so Escape
+	// skips it (and still leaves the world once only such windows remain).
+	[[nodiscard]] virtual bool dismissable() const { return true; }
+	// Whether this window covers the play field so the world behind it should be dimmed and NOT receive
+	// clicks (the action bar still works). Default no; the near-full-screen big map overrides to yes.
+	[[nodiscard]] virtual bool blocks_world_input() const { return false; }
+	// Whether this window is scaled by the user's small-dialog UI scale. Default yes; a full-screen window
+	// (the big map) overrides to no so it renders at its baked size regardless of the UI scale.
+	[[nodiscard]] virtual bool scales_with_ui_scale() const { return true; }
+
+	// Item drag/drop capability. A dialog that can RECEIVE drops overrides as_drop_target() to return itself
+	// (and inherits item_drop_target); the broker discovers targets through this (no dynamic_cast / RTTI).
+	// Default: not a drop target.
+	[[nodiscard]] virtual item_drop_target* as_drop_target() { return nullptr; }
+	// Called by the broker when a live drag THIS dialog started is hard-cancelled (a modal stole focus, or
+	// this dialog closed mid-drag). The source clears its own drag bookkeeping. Default no-op.
+	virtual void cancel_drag() {}
 
 protected:
 	// Close policy: the close button is drawn + acts only while this returns true. Closable -> always;
@@ -82,11 +108,25 @@ protected:
 	// Position the page's controls. `area` is the visible content rect, `top_y` is where the page content
 	// starts (already scrolled). Render and event passes both call this first so hit rects match the art.
 	virtual void layout_page(int page, const rect& area, int top_y, screen_context& ctx) = 0;
-	virtual void render_page(renderer& target, int page, const rect& area, screen_context& ctx) = 0;
+	// The two explicit drawing phases EVERY dialog has. render_background draws the window's panel: the base
+	// default draws the content-box chrome (border + fill + header + title) so existing windows are unchanged,
+	// and a window with its own art (the inventory chest) overrides it. render_contents draws the body inside
+	// `area` (the visible content rect) - this is the former render_page.
+	virtual void render_background(renderer& target, screen_context& ctx);
+	virtual void render_contents(renderer& target, int page, const rect& area, screen_context& ctx) = 0;
 	virtual bool handle_page_event(const event& incoming, int page, screen_context& ctx) = 0;
-	// Unclipped overlay drawn after the page (dropdown popups that escape the scroll viewport).
+	// Unclipped overlay drawn after the contents (dropdown popups that escape the scroll viewport).
 	virtual void render_page_overlay(renderer& target, int page, screen_context& ctx);
 	[[nodiscard]] virtual bool page_has_open_popup(int /*page*/) const { return false; }
+	// Whether the page is mid-interaction (e.g. an item drag) and must keep the event stream even when the
+	// cursor leaves the panel - ORed into is_capturing() so the manager routes move/release here first.
+	[[nodiscard]] virtual bool page_is_capturing() const { return false; }
+	// Whether the base draws the content-box close button (deferred, after the contents, so the scrollbar
+	// passes behind it). A window that draws its OWN background and has no X overrides this to false.
+	[[nodiscard]] virtual bool draws_content_box_chrome() const { return true; }
+	// Called after a window-drag (moving the panel) releases. Default no-op; the minimap overrides it to
+	// snap to the nearest corner. m_panel already holds the dropped position.
+	virtual void on_window_drag_end() {}
 
 	// A fixed, NON-scrolling footer band at the bottom of the content (above the tabs) for controls that
 	// must stay reachable while the settings scroll - e.g. the Settings Apply button. 0 = no footer.
@@ -100,7 +140,19 @@ protected:
 	void request_close() { m_wants_close = true; }
 	void spawn(std::unique_ptr<dialog> child); // queue a child dialog for the manager to open
 
-	std::string m_id;
+	// Begin an item drag FROM this dialog: forwards to the manager's broker, which then owns the floating icon
+	// and the drop resolution. grab offset = the cursor's native-pixel offset within the icon at the grab. The
+	// source keeps its OWN local drag bookkeeping (live icon position, snap-back origin).
+	void begin_item_drag(const drag_payload& payload, int grab_offset_x, int grab_offset_y);
+	// Resolve the drop at the current cursor (read from ctx). Returns accepted (a target/world took it) or
+	// rejected (snap back / leave put). Inert if no broker / no active drag.
+	[[nodiscard]] drag_broker::drop_result end_item_drag(screen_context& ctx);
+	// Abort a live drag WITHOUT delivering it (e.g. the source is closing): clears the broker and resets the
+	// source via cancel_drag(). Use this, not end_item_drag, when closing a window mid-drag.
+	void cancel_item_drag();
+	[[nodiscard]] bool item_drag_active() const; // the broker has a live drag (any source)
+
+	dialog_id m_id;
 	std::string m_title;
 	dialog_tier m_tier;
 	rect m_panel{};
@@ -122,6 +174,10 @@ private:
 	rect m_title_band{};    // draggable header band (the title plate hangs above the panel)
 	rect m_tab_band{};      // the bottom tabs' hit band (they hang below the panel like ornaments)
 	std::vector<std::unique_ptr<dialog>> m_pending_children;
+
+	drag_broker* m_broker = nullptr; // non-owning; the manager wires it in when this dialog is installed
+	bool m_opened = false;           // the manager has run on_open() (+ position restore) once - see prime()
+	friend class dialog_manager;     // so install()/prime() reach m_broker / m_opened without public mutators
 };
 
 // Always closable (the System menu and most windows).
@@ -139,7 +195,9 @@ protected:
 class notification_dialog : public dialog
 {
 public:
-	notification_dialog(std::string id, std::string title);
+	notification_dialog(dialog_id id, std::string title);
+
+	[[nodiscard]] bool dismissable() const override { return false; } // dismissed by its own controls / countdown
 
 protected:
 	[[nodiscard]] bool can_close() const override { return false; }
@@ -150,7 +208,7 @@ protected:
 class conditional_close_dialog : public dialog
 {
 public:
-	conditional_close_dialog(std::string id, std::string title, dialog_tier tier,
+	conditional_close_dialog(dialog_id id, std::string title, dialog_tier tier,
 	                         std::function<bool()> can_close_when);
 
 protected:
@@ -167,7 +225,7 @@ private:
 class confirm_dialog : public notification_dialog
 {
 public:
-	confirm_dialog(std::string id, std::string title, std::string message, double revert_seconds,
+	confirm_dialog(dialog_id id, std::string title, std::string message, double revert_seconds,
 	               std::function<void()> on_keep, std::function<void()> on_revert);
 
 	void update(double step_seconds) override;
@@ -175,7 +233,7 @@ public:
 protected:
 	[[nodiscard]] int page_content_height(int page) const override;
 	void layout_page(int page, const rect& area, int top_y, screen_context& ctx) override;
-	void render_page(renderer& target, int page, const rect& area, screen_context& ctx) override;
+	void render_contents(renderer& target, int page, const rect& area, screen_context& ctx) override;
 	bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
 
 private:
@@ -196,26 +254,75 @@ private:
 class dialog_manager
 {
 public:
-	void open(std::unique_ptr<dialog> window);
-	void close_by_id(const std::string& id);
-	[[nodiscard]] dialog* find(const std::string& id);
+	using dialog_factory = std::function<std::unique_ptr<dialog>()>;
+
+	dialog_manager(); // constructs the owned broker with *this
+
+	// Registry: a dialog_id -> factory map is the single explicit gate. Only a registered id can be opened, so
+	// the set of available windows is fixed by what the owner registers up front. Re-registering replaces
+	// (debug log). Re-opening an open id mints a fresh instance at the front (today's semantics).
+	void register_dialog(dialog_id id, dialog_factory factory);
+	[[nodiscard]] bool is_registered(dialog_id id) const;
+	void open(dialog_id id);   // unregistered id => log::warning + no-op (recoverable, never throws)
+	void toggle(dialog_id id); // open if closed, else close
+	void close(dialog_id id) { close_by_id(id); }
+	[[nodiscard]] bool is_open(dialog_id id) { return find(id) != nullptr; }
+
+	void close_by_id(dialog_id id);
+	[[nodiscard]] dialog* find(dialog_id id);
+	// Typed find: the registry maps an id to exactly one concrete type, so this downcast is safe by
+	// construction. The per-frame "feed the open dialog" sites use it instead of find() + static_cast.
+	template <class T>
+	[[nodiscard]] T* find_as(dialog_id id)
+	{
+		return static_cast<T*>(find(id));
+	}
 	[[nodiscard]] bool has_modal() const;
 	[[nodiscard]] bool any_open() const { return !m_dialogs.empty(); }
+	// True when an open window covers the play field (the big map): the screen suppresses world clicks while
+	// it is up, and render_under_hud dims the world behind it.
+	[[nodiscard]] bool blocks_world_input() const;
+
+	// Item drag/drop broker (owned). A source reaches it through dialog::begin_item_drag; the in-game screen
+	// reaches it here to wire the world-drop seam.
+	[[nodiscard]] drag_broker& broker() { return m_broker; }
+	// Deliver a dropped payload to the front-most opted-in drop target under the cursor (read from ctx),
+	// mapping the cursor into that window's space. Returns true if a target consumed it. Used by the broker.
+	bool deliver_drop(const drag_payload& payload, screen_context& ctx);
 
 	// Single entry point. Returns true when a dialog consumed the event. When a modal is up it consumes
 	// everything (the caller should not also act on it).
 	bool handle_event(const event& incoming, screen_context& ctx);
-	void update(double step_seconds);
+	void update(double step_seconds, screen_context& ctx);
 
 	void render_under_hud(renderer& target, screen_context& ctx); // normal-tier dialogs
+	// The floating dragged icon, drawn at the live UI scale about the cursor, AFTER the under-hud stack and
+	// BELOW the HUD (where the inventory's floating icon used to sit). The screen calls this between the passes.
+	void render_drag_overlay(renderer& target, screen_context& ctx);
 	void render_over_hud(renderer& target, screen_context& ctx);   // modal veil + modal-tier dialogs
 
 private:
+	void install(std::unique_ptr<dialog> window); // the only mint path: wires the broker + brings to front
+	void prime(dialog& window, screen_context& ctx); // run on_open + restore the saved position, once
 	void raise(std::size_t index);
 	void reap();
 	[[nodiscard]] dialog* topmost_capturing();
 
+	std::unordered_map<dialog_id, dialog_factory> m_factories;
 	std::vector<std::unique_ptr<dialog>> m_dialogs; // z-order: front of the screen = back of the vector
+	drag_broker m_broker;                           // constructed with *this in the ctor
+	// the live screen_context, refreshed at the top of every handle_event/update/render pass, so install()
+	// can call a freshly-minted dialog's on_open() (needs the UI width) without threading ctx through open().
+	screen_context* m_ctx = nullptr;
+	// last on-screen position per dialog_id, captured on close and restored on the next open, so a window
+	// reopens where the user left it (the registry mints a fresh instance each open).
+	struct saved_placement
+	{
+		int x = 0;
+		int y = 0;
+		bool valid = false;
+	};
+	std::unordered_map<dialog_id, saved_placement> m_last_placement;
 };
 
 } // namespace hb::client

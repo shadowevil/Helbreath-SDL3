@@ -55,4 +55,9 @@ struct item_display
 [[nodiscard]] const item_display* get_by_model(std::string_view model);
 [[nodiscard]] std::size_t size();
 
+// The atlas frame for an item's display, for the given wearer sex: the pack icon (equip_view = false) or the
+// on-doll equip overlay (equip_view = true), or -1 when the display / view is unknown. The one resolver the
+// inventory, the Character paper-doll, and its slots share instead of each re-walking get()->view_for().
+[[nodiscard]] int frame_for(int display_id, int sex, bool equip_view);
+
 } // namespace hb::client::item_catalog

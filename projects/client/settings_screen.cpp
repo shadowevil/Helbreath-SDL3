@@ -188,7 +188,7 @@ std::unique_ptr<texture> make_glow(renderer& target, int size)
 
 } // namespace
 
-settings_screen::settings_screen(screen_context& context)
+settings_screen::settings_screen(screen_context& context, bool start_in_scale_preview)
 	: screen(context)
 {
 	graphics_settings& g = m_context.graphics;
@@ -249,6 +249,7 @@ settings_screen::settings_screen(screen_context& context)
 	                   "1%"});
 	m_fps.set_selected(static_cast<int>(m_context.game.fps));
 	m_fps.set_visible_count(8);
+	m_show_minimap.set_value(m_context.game.show_minimap);
 
 #ifdef DEF_CLAUDE_TESTING
 	m_debug_perf.set_value(m_context.game.debug_perf);
@@ -271,6 +272,13 @@ settings_screen::settings_screen(screen_context& context)
 	int out_w = 0, out_h = 0;
 	m_context.target.get_output_size(out_w, out_h);
 	build_effects(out_w, out_h);
+
+#ifdef DEF_CLAUDE_TESTING
+	// capture hook: open straight into the scale preview (the track bars were synced to the live scales above)
+	m_preview_mode = start_in_scale_preview;
+#else
+	static_cast<void>(start_in_scale_preview);
+#endif
 }
 
 std::string_view settings_screen::category_label(category cat) const
@@ -316,6 +324,7 @@ std::vector<settings_screen::setting_row> settings_screen::category_rows(categor
 		rows.push_back({"Show exp value", &m_show_exp_value, nullptr, nullptr, -1});
 		rows.push_back({"Exp value format", nullptr, &m_exp_format, nullptr, -1});
 		rows.push_back({"FPS read-out", nullptr, &m_fps, nullptr, -1});
+		rows.push_back({"Show minimap", &m_show_minimap, nullptr, nullptr, -1});
 		break;
 	case category::system:
 		rows.push_back({"Local time", nullptr, nullptr, nullptr, info_local_time});
@@ -420,6 +429,7 @@ void settings_screen::apply_change(const setting_row& row)
 		persist_game();
 	}
 	else if (row.drop == &m_fps) { gm.fps = static_cast<fps_display>(m_fps.selected()); persist_game(); }
+	else if (row.tog == &m_show_minimap) { gm.show_minimap = m_show_minimap.value(); persist_game(); }
 #ifdef DEF_CLAUDE_TESTING
 	else if (row.tog == &m_debug_perf) { gm.debug_perf = m_debug_perf.value(); }
 	else if (row.tog == &m_debug_grid) { gm.debug_grid = m_debug_grid.value(); }
@@ -651,7 +661,7 @@ constexpr int preview_dialog_cy = 242; // the dialog's centre y, between the tra
 rect settings_screen::preview_bar_rect() const
 {
 	const int ui_w = m_context.target.ui_width();
-	const float s = std::clamp(m_context.graphics.action_bar_scale, min_action_bar_scale, max_action_bar_scale);
+	const float s = effective_action_bar_scale(m_context.graphics.action_bar_scale);
 	const hb::shared::pak::sprite_frame hud =
 		m_context.ui_widgets[ui_widgets::hud].get_frame(ui_widgets::hud_background);
 	const int hw = hud.logical_width() > 0 ? hud.logical_width() : 640;
@@ -664,7 +674,7 @@ rect settings_screen::preview_bar_rect() const
 rect settings_screen::preview_dialog_rect() const
 {
 	const int ui_w = m_context.target.ui_width();
-	const float s = std::clamp(m_context.graphics.ui_scale, min_ui_scale, max_ui_scale);
+	const float s = effective_ui_scale(m_context.graphics.ui_scale);
 	const int w = static_cast<int>(static_cast<float>(preview_dialog_w) * s);
 	const int h = static_cast<int>(static_cast<float>(preview_dialog_h) * s);
 	return rect{ui_w / 2 - w / 2, preview_dialog_cy - h / 2, w, h};
@@ -707,7 +717,7 @@ void settings_screen::render_preview(renderer& target)
 	// the sample dialog at ui_scale, drawn at its native size and scaled about its centre - exactly the way
 	// the in-game dialog windows scale, so this is their true size
 	{
-		const float s = std::clamp(m_context.graphics.ui_scale, min_ui_scale, max_ui_scale);
+		const float s = effective_ui_scale(m_context.graphics.ui_scale);
 		const rect native{ui_w / 2 - preview_dialog_w / 2, preview_dialog_cy - preview_dialog_h / 2,
 		                  preview_dialog_w, preview_dialog_h};
 		target.push_scale_about(s, ui_w / 2, preview_dialog_cy);

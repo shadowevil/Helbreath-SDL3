@@ -6,12 +6,14 @@
 #include "lang.h"
 #include "screen.h"
 #include "sprite.h"
+#include "ui_colors.h"
 
 #include "shared/game/item.h"
 
 #include <algorithm>
 #include <cstdlib>
 #include <format>
+#include <iterator>
 #include <string>
 #include <utility>
 #include <vector>
@@ -107,39 +109,10 @@ void draw_stat_line(renderer& target, font& f, int left_x, int right_x, int y, s
 	f.draw_text_shadowed(target, value, right_x - f.measure_text(value), y, stat_value_color, status_shadow);
 }
 
-int atlas_frame_of(const panel_item& item, int sex, bool equip_view)
-{
-	const item_catalog::item_display* display = item_catalog::get(item.display_id);
-	if (display == nullptr)
-	{
-		return -1;
-	}
-	const item_catalog::gendered_view* view = display->view_for(sex);
-	if (view == nullptr)
-	{
-		return -1;
-	}
-	return equip_view ? view->equip_frame : view->pack_frame;
-}
-
-bool is_mouse_event(const event& incoming)
-{
-	switch (incoming.type)
-	{
-	case event_type::mouse_move:
-	case event_type::mouse_button_down:
-	case event_type::mouse_button_up:
-	case event_type::mouse_wheel:
-		return true;
-	default:
-		return false;
-	}
-}
-
 } // namespace
 
 character_sheet_dialog::character_sheet_dialog()
-	: closable_dialog("character_sheet", std::string(lang::get("charsheet.title")), dialog_tier::normal),
+	: closable_dialog(dialog_id::character_sheet, std::string(lang::get("charsheet.title")), dialog_tier::normal),
 	  m_doll("sheet_doll")
 {
 	set_size(268, 392);
@@ -200,6 +173,132 @@ const panel_item* character_sheet_dialog::equipped_in(int equip_position) const
 	return nullptr;
 }
 
+int character_sheet_dialog::equip_overlay_pos(const panel_item& item, int sex, int anchor_x, int anchor_y,
+                                              int& draw_x, int& draw_y) const
+{
+	if (item.location != static_cast<int>(game::item_location::equipped))
+	{
+		return -1;
+	}
+	const int pos = item.equip_position;
+	if (pos < 1 || pos >= static_cast<int>(std::size(doll_anchors)))
+	{
+		return -1;
+	}
+	const int frame = item_catalog::frame_for(item.display_id, sex, true);
+	if (frame < 0)
+	{
+		return -1;
+	}
+	const slot_anchor& a = doll_anchors[pos];
+	draw_x = anchor_x + (sex == 1 ? a.female_x : a.male_x) - doll_ref_x;
+	draw_y = anchor_y + (sex == 1 ? a.female_y : a.male_y) - doll_ref_y;
+	return frame;
+}
+
+std::uint64_t character_sheet_dialog::doll_item_at(int local_x, int local_y, screen_context& ctx) const
+{
+	// the worn item whose on-doll overlay the point lands on - a bounding-box test against each equip frame,
+	// positioned exactly as draw_doll places it. The equipped pieces overlap on the body, so the FRONT-most
+	// (last-drawn) match wins; the equip slots give the pixel-precise per-item grab.
+	const int sex = m_look.sex % game::appearance_sex_count;
+	sprite& equip = ctx.item_atlases[item_catalog::equip_atlas_sprite];
+	std::uint64_t hit = 0;
+	for (const panel_item& item : m_items)
+	{
+		int draw_x = 0;
+		int draw_y = 0;
+		const int frame = equip_overlay_pos(item, sex, m_doll_anchor_x, m_doll_anchor_y, draw_x, draw_y);
+		if (frame < 0)
+		{
+			continue;
+		}
+		// sprite::draw places the content at (draw_pos + frame pivot), so the hit box must add the pivot too -
+		// equip frames carry large pivots, so without this the grab box sits tens of px off the drawn art.
+		const hb::shared::pak::sprite_frame f = equip.get_frame(static_cast<std::size_t>(frame));
+		const rect box{draw_x + f.pivot_x, draw_y + f.pivot_y, f.logical_width(), f.logical_height()};
+		if (box.contains(local_x, local_y))
+		{
+			hit = item.guid; // keep going: the last match is the front-most drawn
+		}
+	}
+	return hit;
+}
+
+std::uint64_t character_sheet_dialog::worn_item_at(int local_x, int local_y, screen_context& ctx) const
+{
+	// a press on an equipped slot grabs that slot's item (an empty slot is not a source); otherwise the doll.
+	for (const slot_rect& s : m_slot_rects)
+	{
+		if (s.area.contains(local_x, local_y))
+		{
+			const panel_item* worn = equipped_in(s.equip_position);
+			return worn != nullptr ? worn->guid : 0;
+		}
+	}
+	return doll_item_at(local_x, local_y, ctx);
+}
+
+void character_sheet_dialog::begin_equip_drag(std::uint64_t guid, screen_context& ctx)
+{
+	const panel_item* worn = nullptr;
+	for (const panel_item& item : m_items)
+	{
+		if (item.guid == guid)
+		{
+			worn = &item;
+			break;
+		}
+	}
+	const int sex = m_look.sex % game::appearance_sex_count;
+	const int pack_frame = worn != nullptr ? item_catalog::frame_for(worn->display_id, sex, false) : -1; // the PACK icon floats
+	if (worn == nullptr || pack_frame < 0)
+	{
+		m_armed_guid = 0;
+		return;
+	}
+	drag_payload payload;
+	payload.guid = worn->guid;
+	payload.display_id = worn->display_id;
+	payload.pack_frame = pack_frame;
+	payload.equip_position = worn->equip_position;
+	payload.source_kind = drag_source_kind::equip_slot;
+	payload.source_dialog_id = id();
+	// centre the floating icon on the cursor (a worn item is not grabbed at a free-float offset like a bag item).
+	// The broker draws pack.draw(frame, cursor - grab), and draw adds the frame pivot, so the grab offset must
+	// include the pivot for the icon CENTRE (not its frame origin) to sit under the cursor.
+	const hb::shared::pak::sprite_frame f =
+		ctx.item_atlases[item_catalog::pack_atlas_sprite].get_frame(static_cast<std::size_t>(pack_frame));
+	begin_item_drag(payload, f.logical_width() / 2 + f.pivot_x, f.logical_height() / 2 + f.pivot_y);
+	m_drag_guid = guid;
+	m_armed_guid = 0;
+	m_hover_slot = -1; // no stale hover wash while the item is in flight
+}
+
+void character_sheet_dialog::cancel_drag()
+{
+	m_drag_guid = 0;
+	m_armed_guid = 0;
+}
+
+bool character_sheet_dialog::can_accept_drop(const drag_payload& payload, int /*local_x*/, int /*local_y*/) const
+{
+	// a bag item dragged onto the Character window equips it (the broker has already confirmed the cursor is
+	// over this panel). Only equippable items qualify; an equip-slot drag (an unequip) is not for us.
+	return payload.source_kind == drag_source_kind::bag_slot && payload.equip_position != 0;
+}
+
+bool character_sheet_dialog::accept_drop(const drag_payload& payload, int /*local_x*/, int /*local_y*/,
+                                         screen_context& /*ctx*/)
+{
+	if (m_on_equip)
+	{
+		m_on_equip(payload.guid); // the server resolves the slot from the item definition + resnapshots
+		return true;
+	}
+	return false;
+}
+
 character_sheet_dialog::doll_metrics character_sheet_dialog::draw_doll(renderer& target, screen_context& ctx,
                                                                        int anchor_x, int anchor_y)
 {
@@ -214,25 +313,24 @@ character_sheet_dialog::doll_metrics character_sheet_dialog::draw_doll(renderer&
 
 	for (const panel_item& item : m_items)
 	{
-		if (item.location != static_cast<int>(game::item_location::equipped))
+		if (item.guid == m_drag_guid)
 		{
-			continue;
+			continue; // the item being dragged off lifts off the doll - only its floating icon shows
 		}
-		const int pos = item.equip_position;
-		if (pos < 1 || pos > 12)
-		{
-			continue;
-		}
-		const int frame = atlas_frame_of(item, sex, true);
+		int draw_x = 0;
+		int draw_y = 0;
+		const int frame = equip_overlay_pos(item, sex, anchor_x, anchor_y, draw_x, draw_y);
 		if (frame < 0)
 		{
 			continue;
 		}
-		const slot_anchor& a = doll_anchors[pos];
-		const int dx = (sex == 1 ? a.female_x : a.male_x) - doll_ref_x;
-		const int dy = (sex == 1 ? a.female_y : a.male_y) - doll_ref_y;
-		ctx.item_atlases[item_catalog::equip_atlas_sprite].draw(target, static_cast<std::size_t>(frame),
-		                                                        anchor_x + dx, anchor_y + dy);
+		sprite& equip = ctx.item_atlases[item_catalog::equip_atlas_sprite];
+		equip.draw(target, static_cast<std::size_t>(frame), draw_x, draw_y);
+		if (item.guid == m_hover_worn_guid)
+		{
+			equip.draw_tinted_additive(target, static_cast<std::size_t>(frame), draw_x, draw_y,
+			                           ui_colors::item_hover_highlight);
+		}
 	}
 
 	doll_metrics m;
@@ -313,12 +411,12 @@ void character_sheet_dialog::draw_slot(renderer& target, screen_context& ctx, co
 	target.fill_rect(cell, slot_fill);
 	stroke_rect(target, cell, weapon ? weapon_slot_border : slot_border);
 	const panel_item* worn = equipped_in(equip_position);
-	if (worn == nullptr)
+	if (worn == nullptr || worn->guid == m_drag_guid)
 	{
-		return;
+		return; // empty, or the item lifted off this slot for a drag (only its floating icon shows)
 	}
 	const int sex = m_look.sex % game::appearance_sex_count;
-	const int frame = atlas_frame_of(*worn, sex, false);
+	const int frame = item_catalog::frame_for(worn->display_id, sex, false);
 	if (frame < 0)
 	{
 		return;
@@ -327,8 +425,13 @@ void character_sheet_dialog::draw_slot(renderer& target, screen_context& ctx, co
 	const hb::shared::pak::sprite_frame f = icons.get_frame(static_cast<std::size_t>(frame));
 	const int cx = cell.x + cell.width / 2;
 	const int cy = cell.y + cell.height / 2;
-	icons.draw(target, static_cast<std::size_t>(frame), cx - f.logical_width() / 2 - f.pivot_x,
-	           cy - f.logical_height() / 2 - f.pivot_y);
+	const int icon_x = cx - f.logical_width() / 2 - f.pivot_x;
+	const int icon_y = cy - f.logical_height() / 2 - f.pivot_y;
+	icons.draw(target, static_cast<std::size_t>(frame), icon_x, icon_y);
+	if (worn->guid == m_hover_worn_guid)
+	{
+		icons.draw_tinted_additive(target, static_cast<std::size_t>(frame), icon_x, icon_y, ui_colors::item_hover_highlight);
+	}
 }
 
 void character_sheet_dialog::draw_stat_column(renderer& target, screen_context& ctx, scroll_view& scroll,
@@ -416,7 +519,7 @@ void character_sheet_dialog::layout_page(int /*page*/, const rect& area, int /*t
 		category_content_height(cats[static_cast<std::size_t>(m_cat_right.selected())]));
 }
 
-void character_sheet_dialog::render_page(renderer& target, int /*page*/, const rect& area, screen_context& ctx)
+void character_sheet_dialog::render_contents(renderer& target, int /*page*/, const rect& area, screen_context& ctx)
 {
 	int content_top = area.y;
 	draw_banner(target, ctx, area, content_top);
@@ -457,9 +560,13 @@ void character_sheet_dialog::render_page_overlay(renderer& target, int /*page*/,
 
 void character_sheet_dialog::render_unscaled_overlay(renderer& target, screen_context& ctx)
 {
-	// the item tooltip for the equip slot under the cursor, drawn unscaled at 1:1 (the manager calls this
-	// outside the dialog's scale scope) so it sits at the mouse like the inventory's. Suppressed while a
-	// category dropdown is open (the wash + hover are already cleared then).
+	// while dragging a worn item off, show ITS tooltip (the held-item tooltip, per source - same as the bag);
+	// otherwise the tooltip for the equip slot under the cursor. Drawn unscaled at 1:1 so it sits at the mouse.
+	if (m_drag_guid != 0)
+	{
+		inventory_panel::render_held_tooltip(target, ctx, m_items, m_drag_guid);
+		return;
+	}
 	if (m_hover_slot < 0 || m_hover_slot >= static_cast<int>(m_slot_rects.size()))
 	{
 		return;
@@ -476,15 +583,30 @@ bool character_sheet_dialog::page_has_open_popup(int /*page*/) const
 	return m_cat_left.is_open() || m_cat_right.is_open();
 }
 
-bool character_sheet_dialog::handle_page_event(const event& incoming, int /*page*/, screen_context& /*ctx*/)
+bool character_sheet_dialog::handle_page_event(const event& incoming, int /*page*/, screen_context& ctx)
 {
+	// a live equip-item drag captures move/release (page_is_capturing keeps the stream here). The broker draws
+	// the floating icon from the cursor; we only resolve the drop on release - the bag's accept_drop unequips,
+	// and a drop on nothing leaves the item equipped. The sheet never mutates m_items, so there is no snap-back.
+	if (m_drag_guid != 0 && is_mouse_event(incoming))
+	{
+		if (incoming.type == event_type::mouse_button_up && incoming.button == mouse_button::left)
+		{
+			static_cast<void>(end_item_drag(ctx));
+			m_drag_guid = 0;
+			m_armed_guid = 0;
+		}
+		return true; // swallow everything else mid-drag
+	}
+
 	bool changed = false;
-	// track the equip slot under the cursor for the hover highlight (drawn in render_page). Updated first so
+	// track the equip slot under the cursor for the hover highlight (drawn in render_contents). Updated first so
 	// it stays current regardless of which handler below consumes the event; cleared while a category dropdown
 	// list is open so the wash never bleeds under the popup.
 	if (is_mouse_event(incoming) && incoming.type != event_type::mouse_wheel)
 	{
 		m_hover_slot = -1;
+		m_hover_worn_guid = 0;
 		if (!page_has_open_popup(0))
 		{
 			for (std::size_t i = 0; i < m_slot_rects.size(); ++i)
@@ -495,8 +617,31 @@ bool character_sheet_dialog::handle_page_event(const event& incoming, int /*page
 					break;
 				}
 			}
+			// the worn item under the cursor (a filled slot OR the doll figure) lights up on BOTH the slot and
+			// the doll, the same way an inventory item highlights on hover.
+			m_hover_worn_guid = worn_item_at(incoming.x, incoming.y, ctx);
 		}
 	}
+	// an armed press (on a worn slot/doll) becomes a drag once the cursor passes a small threshold, so a
+	// stationary press stays a candidate double-click-to-unequip.
+	if (m_armed_guid != 0 && incoming.type == event_type::mouse_move)
+	{
+		constexpr int drag_start_threshold = 4;
+		if (std::abs(incoming.x - m_drag_press_x) > drag_start_threshold ||
+		    std::abs(incoming.y - m_drag_press_y) > drag_start_threshold)
+		{
+			begin_equip_drag(m_armed_guid, ctx);
+			return true;
+		}
+	}
+	// an armed press that releases without ever dragging is just a click - drop the arm (the double-click latch
+	// already recorded this press, so a quick second press still unequips).
+	if (m_armed_guid != 0 && incoming.type == event_type::mouse_button_up)
+	{
+		m_armed_guid = 0;
+		return true;
+	}
+
 	// an open category dropdown gets first refusal (its list + wheel)
 	if (m_cat_left.is_open())
 	{
@@ -550,20 +695,28 @@ bool character_sheet_dialog::handle_page_event(const event& incoming, int /*page
 	m_double_click_y = incoming.y;
 	if (!is_double)
 	{
+		// a single press on a worn item (a slot or the doll figure) ARMS a drag; empty space falls through so
+		// the base drags the whole window. The drag itself starts only once the cursor moves past the threshold.
+		// The hover update above already resolved the worn item under this press, so reuse it.
+		const std::uint64_t worn_guid = m_hover_worn_guid;
+		if (worn_guid != 0)
+		{
+			m_armed_guid = worn_guid; // armed = a worn item is held but the cursor has not moved past the threshold
+			m_drag_press_x = incoming.x;
+			m_drag_press_y = incoming.y;
+			return true;
+		}
 		return false;
 	}
 
-	// double-click an equipped slot to take the item off
-	for (const slot_rect& s : m_slot_rects)
+	// double-click the worn piece - on its equip slot OR on the doll figure itself - to take it off.
+	// worn_item_at resolves both (an equipped slot first, then the doll overlay), the same hit-test a press
+	// uses to arm a drag, so the two ways to grab a piece stay in lockstep.
+	if (const std::uint64_t worn_guid = worn_item_at(incoming.x, incoming.y, ctx); worn_guid != 0)
 	{
-		if (!s.area.contains(incoming.x, incoming.y))
+		if (m_on_unequip)
 		{
-			continue;
-		}
-		const panel_item* worn = equipped_in(s.equip_position);
-		if (worn != nullptr && m_on_unequip)
-		{
-			m_on_unequip(worn->guid);
+			m_on_unequip(worn_guid);
 		}
 		return true;
 	}

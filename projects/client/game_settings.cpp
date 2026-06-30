@@ -109,6 +109,7 @@ game_settings load_game_settings(const std::filesystem::path& config_path)
 		settings.exp_format =
 			parse_exp_format(game.value("exp_format", exp_format_name(settings.exp_format)), settings.exp_format);
 		settings.fps = parse_fps_display(game.value("fps", fps_display_name(settings.fps)), settings.fps);
+		settings.show_minimap = game.value("show_minimap", settings.show_minimap);
 	}
 	catch (const std::exception& error)
 	{
@@ -143,6 +144,7 @@ bool save_game_settings(const game_settings& settings, const std::filesystem::pa
 	game["show_exp_value"] = settings.show_exp_value;
 	game["exp_format"] = exp_format_name(settings.exp_format);
 	game["fps"] = fps_display_name(settings.fps);
+	game["show_minimap"] = settings.show_minimap;
 	document["game"] = std::move(game);
 
 	std::ofstream file(config_path);

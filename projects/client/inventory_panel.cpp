@@ -275,6 +275,23 @@ void inventory_panel::render_item_tooltip(renderer& target, screen_context& ctx,
 	draw_item_tooltip(target, ctx, item); // the shared tooltip look, reused by the Character window
 }
 
+void inventory_panel::render_held_tooltip(renderer& target, screen_context& ctx,
+                                          std::span<const panel_item> items, std::uint64_t held_guid)
+{
+	if (held_guid == 0)
+	{
+		return;
+	}
+	for (const panel_item& item : items)
+	{
+		if (item.guid == held_guid)
+		{
+			draw_item_tooltip(target, ctx, item);
+			return;
+		}
+	}
+}
+
 void inventory_panel::toggle()
 {
 	m_open = !m_open;

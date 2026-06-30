@@ -221,6 +221,21 @@ const item_display* get(int display_id)
 	return found != data.by_id.end() ? &data.displays[found->second] : nullptr;
 }
 
+int frame_for(int display_id, int sex, bool equip_view)
+{
+	const item_display* display = get(display_id);
+	if (display == nullptr)
+	{
+		return -1;
+	}
+	const gendered_view* view = display->view_for(sex);
+	if (view == nullptr)
+	{
+		return -1;
+	}
+	return equip_view ? view->equip_frame : view->pack_frame;
+}
+
 const item_display* get_by_model(std::string_view model)
 {
 	const catalog_store& data = store();

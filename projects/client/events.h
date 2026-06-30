@@ -44,6 +44,7 @@ enum class key_code : std::uint8_t
 	c,
 	g,
 	h,
+	m,     // minimap toggle (with Ctrl)
 	o,     // shadow-mode toggle (off / crisp / crisp-soft / soft)
 	p,
 	r,
@@ -83,5 +84,21 @@ struct event
 	// mouse_wheel: vertical notches, positive = scroll up / zoom in
 	int wheel = 0;
 };
+
+// True for the four pointer event types (move / button down / button up / wheel) - used wherever a handler
+// guards "only act on mouse events".
+[[nodiscard]] inline bool is_mouse_event(const event& incoming)
+{
+	switch (incoming.type)
+	{
+	case event_type::mouse_move:
+	case event_type::mouse_button_down:
+	case event_type::mouse_button_up:
+	case event_type::mouse_wheel:
+		return true;
+	default:
+		return false;
+	}
+}
 
 } // namespace hb::client

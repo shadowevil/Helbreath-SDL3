@@ -3,20 +3,21 @@
     "exp_format": "current_next",
     "fps": "fps",
     "show_exp_value": true,
+    "show_minimap": true,
     "show_stat_values": true,
     "stat_format": "numeric"
   },
   "graphics": {
-    "action_bar_scale": 0.75,
-    "antialiasing": false,
+    "action_bar_scale": 1.0,
+    "antialiasing": true,
     "aspect_mode": "stretch",
-    "cursor_scale": 0.4000000059604645,
+    "cursor_scale": 0.699999988079071,
     "damage_numbers_sprite_font": false,
     "fps_cap": 60,
     "output_height": 1080,
     "output_width": 1920,
     "shadow_mode": "crisp_soft",
-    "ui_scale": 0.75,
+    "ui_scale": 1.0,
     "vsync": false,
     "window_mode": "windowed"
   }

@@ -164,6 +164,12 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 	{
 		m_screen_manager.set_screen<settings_screen>();
 	}
+#ifdef DEF_CLAUDE_TESTING
+	else if (debug_start_screen == "settings:preview")
+	{
+		m_screen_manager.set_screen<settings_screen>(true); // open the scale preview for an unattended capture
+	}
+#endif
 	else if (debug_start_screen.starts_with("account-test:"))
 	{
 		// agent automation: fills the form and presses Create through the real flow
@@ -396,7 +402,7 @@ void helbreath_game::render(renderer& target, double interpolation_alpha)
 		auto& cursor_sprite = m_ui_widgets[ui_widgets::cursor];
 		const std::size_t cursor_frame = m_screen_manager.cursor_frame();
 		const auto cursor_piece = cursor_sprite.get_frame(cursor_frame);
-		const float cursor_scale = m_screen_context->graphics.cursor_scale;
+		const float cursor_scale = effective_cursor_scale(m_screen_context->graphics.cursor_scale);
 		// draw in output space so the cursor follows the mouse across the WHOLE window: in widescreen the
 		// world fills past the 4:3 view, and the UI mouse position is clamped to that view, so a 4:3 draw
 		// would pin the cursor at the edge. cursor_overlay_rect re-derives the true position from the live

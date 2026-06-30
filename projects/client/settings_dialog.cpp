@@ -117,7 +117,7 @@ std::string local_time_string()
 } // namespace
 
 settings_dialog::settings_dialog(screen_context& ctx)
-	: closable_dialog("settings", "Settings", dialog_tier::normal)
+	: closable_dialog(dialog_id::settings, "Settings", dialog_tier::normal)
 {
 	set_size(360, 340); // tall enough for the Debug tab's ten rows (and less scrolling on Graphics)
 	// centre on the whole window (ui_width wide), not the 4:3 sub-view; the UI logical height is fixed at 480
@@ -187,6 +187,7 @@ settings_dialog::settings_dialog(screen_context& ctx)
 	                   "1%"});
 	m_fps.set_selected(static_cast<int>(ctx.game.fps));
 	m_fps.set_visible_count(8); // show all eight at once
+	m_show_minimap.set_value(ctx.game.show_minimap);
 
 #ifdef DEF_CLAUDE_TESTING
 	m_debug_perf.set_value(ctx.game.debug_perf);
@@ -223,7 +224,7 @@ int settings_dialog::page_content_height(int page) const
 	{
 	case page_system: return row_pad + 6 * row_h;
 	case page_graphics: return row_pad + 9 * row_h + row_pad; // Apply lives in the footer (aspect folded in)
-	case page_game: return row_pad + 3 * row_h;  // the stat value row, the exp value row, then the FPS row
+	case page_game: return row_pad + 4 * row_h;  // stat-value, exp-value, FPS, then the Show-minimap row
 	case page_debug: return row_pad + 10 * row_h; // 7 diagnostic toggles + shadows/zoom/minimap dropdowns
 	default: return 0;
 	}
@@ -329,7 +330,7 @@ void settings_dialog::commit_resolution(screen_context& ctx)
 		}
 		reset_display_controls(ctx);
 	};
-	auto confirm = std::make_unique<confirm_dialog>("settings_confirm", "Display changed",
+	auto confirm = std::make_unique<confirm_dialog>(dialog_id::settings_confirm, "Display changed",
 	                                                "Keep these display settings?", 15.0, std::move(on_keep),
 	                                                std::move(on_revert));
 	confirm->center_in(ctx.target.ui_width(), 480); // centre on the whole window (its ctor centred in 640)
@@ -377,6 +378,9 @@ void settings_dialog::layout_game(const rect& area, int top_y)
 	y += row_h;
 	// row 2: the FPS read-out dropdown (labelled in the left column)
 	m_fps.set_bounds(rect{area.x + label_col, y + (row_h - control_h) / 2, control_w, control_h});
+	y += row_h;
+	// row 3: the "Show minimap" toggle (also flipped by Ctrl+M)
+	m_show_minimap.set_bounds(rect{area.x, y, label_col, row_h});
 	y += row_h;
 }
 
@@ -426,7 +430,7 @@ void settings_dialog::layout_page(int page, const rect& area, int top_y, screen_
 #endif
 }
 
-void settings_dialog::render_page(renderer& target, int page, const rect& area, screen_context& ctx)
+void settings_dialog::render_contents(renderer& target, int page, const rect& area, screen_context& ctx)
 {
 	sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
 	font& body = ctx.dialog_font_regular;
@@ -504,6 +508,8 @@ void settings_dialog::render_page(renderer& target, int page, const rect& area, 
 		m_show_exp_value.render(target, kit, body, "Show exp value");
 		m_exp_format.render_closed(target, kit, body);
 		dropdown_label(m_fps, "FPS");
+		m_show_minimap.set_value(ctx.game.show_minimap); // mirror live state (Ctrl+M flips it too)
+		m_show_minimap.render(target, kit, body, "Show minimap");
 	}
 #ifdef DEF_CLAUDE_TESTING
 	else if (page == page_debug)
@@ -818,6 +824,15 @@ bool settings_dialog::handle_page_event(const event& incoming, int page, screen_
 			if (changed)
 			{
 				ctx.game.fps = static_cast<fps_display>(m_fps.selected());
+				persist();
+			}
+			return true;
+		}
+		if (m_show_minimap.handle_event(incoming, changed))
+		{
+			if (changed)
+			{
+				ctx.game.show_minimap = m_show_minimap.value(); // the in-game screen reconciles the window
 				persist();
 			}
 			return true;

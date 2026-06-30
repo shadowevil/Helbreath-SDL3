@@ -4,9 +4,12 @@
 #include "content_box.h"
 #include "font.h"
 #include "graphics_settings.h"
+#include "item_drop_target.h"
 #include "screen.h"
 #include "sprite.h"
 #include "ui_colors.h"
+
+#include "shared/util/log.h"
 
 #include <algorithm>
 #include <cmath>
@@ -29,11 +32,15 @@ constexpr int tab_overhang_tuck = 2;   // px the tab top tucks under the bottom 
                                        // (small, so the tab drops clear of the border instead of overlapping it)
 constexpr int tab_left_inset = 8;      // tabs hang from the LEFT (not centered), inset past the corner
 
+constexpr int ui_view_height = 480;      // the in-game UI view height (the dialog layout space)
+constexpr int min_restored_visible = 48; // keep at least this much of a restored window on-screen
+constexpr color world_block_veil{0, 0, 0, 120}; // dims the world behind a full-screen window (the big map)
+
 // The live UI scale applied to the in-game dialog windows (clamped defensively; load already clamps).
 // 1.0 = no scaling. Scales the dialog windows only, not the action bar / HUD / menus.
 float dialog_ui_scale(const screen_context& ctx)
 {
-	return std::clamp(ctx.graphics.ui_scale, min_ui_scale, max_ui_scale);
+	return effective_ui_scale(ctx.graphics.ui_scale);
 }
 
 // The pivot a dialog window scales about: its panel centre. Shared by the render wrap and the inverse
@@ -76,26 +83,12 @@ void render_window_scaled(renderer& target, screen_context& ctx, dialog& window,
 	window.render_unscaled_overlay(target, ctx);
 }
 
-bool is_mouse_event(const event& incoming)
-{
-	switch (incoming.type)
-	{
-	case event_type::mouse_move:
-	case event_type::mouse_button_down:
-	case event_type::mouse_button_up:
-	case event_type::mouse_wheel:
-		return true;
-	default:
-		return false;
-	}
-}
-
 } // namespace
 
 // ---------------------------------------------------------------------- dialog
 
-dialog::dialog(std::string id, std::string title, dialog_tier tier)
-	: m_id(std::move(id)), m_title(std::move(title)), m_tier(tier)
+dialog::dialog(dialog_id id, std::string title, dialog_tier tier)
+	: m_id(id), m_title(std::move(title)), m_tier(tier)
 {
 }
 
@@ -137,7 +130,7 @@ void dialog::center_in(int view_width, int view_height)
 
 bool dialog::is_capturing() const
 {
-	return m_dragging || (m_pages_built && page_has_open_popup(active_page()));
+	return m_dragging || (m_pages_built && (page_has_open_popup(active_page()) || page_is_capturing()));
 }
 
 bool dialog::hit(int x, int y) const
@@ -163,6 +156,16 @@ void dialog::ensure_pages()
 
 void dialog::compute_layout(screen_context& ctx, rect& content_area, int& tabs_top)
 {
+	if (!draws_content_box_chrome())
+	{
+		// a window that draws its OWN panel (no content-box frame): the content fills the whole panel, the
+		// WHOLE panel is the draggable band (there is no header strip to grab), and there are no tabs.
+		content_area = m_panel;
+		m_title_band = m_panel;
+		m_tab_band = rect{};
+		tabs_top = m_panel.y + m_panel.height;
+		return;
+	}
 	sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
 	const std::size_t header_cap = header_kind() == 1 ? ui_widgets::cb_header1_left : ui_widgets::cb_header2_left;
 	const int header_h = kit.get_frame(header_cap).logical_height();
@@ -189,15 +192,12 @@ void dialog::compute_layout(screen_context& ctx, rect& content_area, int& tabs_t
 	m_tab_band = has_tabs ? rect{m_panel.x, tabs_top, m_panel.width, tab_h} : rect{};
 }
 
-void dialog::render(renderer& target, screen_context& ctx)
+void dialog::render_background(renderer& target, screen_context& ctx)
 {
-	ensure_pages();
+	// the default panel: the content-box chrome (border + fill + header + title). A window with its own art
+	// overrides this and draws nothing of the content box. The close button is deferred (drawn by render()
+	// after the contents) so the scrollbar passes behind it.
 	sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
-
-	rect content_area;
-	int tabs_top = 0;
-	compute_layout(ctx, content_area, tabs_top);
-
 	const int header = header_kind();
 	content_box_style style{};
 	style.thick_frame = true;
@@ -207,7 +207,7 @@ void dialog::render(renderer& target, screen_context& ctx)
 	style.close_button = true;
 	style.close_disabled = !can_close();
 	style.close_state = can_close() ? m_close_state : 0;
-	style.defer_close_draw = true; // drawn after the scroll view below, so the scrollbar passes behind it
+	style.defer_close_draw = true; // the close button is drawn later (after the contents) by render()
 	draw_content_box(target, kit, m_panel, style);
 	if (!m_title.empty())
 	{
@@ -222,6 +222,18 @@ void dialog::render(renderer& target, screen_context& ctx)
 			draw_content_box_title(target, kit, m_panel, title_font, m_title);
 		}
 	}
+}
+
+void dialog::render(renderer& target, screen_context& ctx)
+{
+	ensure_pages();
+	sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
+
+	rect content_area;
+	int tabs_top = 0;
+	compute_layout(ctx, content_area, tabs_top);
+
+	render_background(target, ctx); // phase 1: the panel (default content-box chrome, or the window's own art)
 
 	const int page = active_page();
 	const int footer_h = page_footer_height(page);
@@ -237,7 +249,7 @@ void dialog::render(renderer& target, screen_context& ctx)
 	layout_page(page, sv.content_rect(), top_y, ctx);
 
 	sv.begin(target);
-	render_page(target, page, sv.content_rect(), ctx);
+	render_contents(target, page, sv.content_rect(), ctx); // phase 2: the body
 	sv.end(target, kit);
 
 	if (footer_h > 0)
@@ -251,9 +263,20 @@ void dialog::render(renderer& target, screen_context& ctx)
 		m_tabs.render(target, kit, ctx.dialog_font_label);
 	}
 
-	// the close button draws after the scroll view + tabs so the scrollbar (and content) pass BEHIND it,
-	// but before the dropdown overlay so an open popup still sits on top
-	draw_content_box_close_button(target, kit, m_panel, style);
+	// the content-box close button draws after the scroll view + tabs so the scrollbar (and content) pass
+	// BEHIND it, but before the dropdown overlay so an open popup still sits on top. Skipped for a window that
+	// draws its own background (no content-box X).
+	if (draws_content_box_chrome())
+	{
+		content_box_style close_style{};
+		close_style.thick_frame = true;
+		close_style.header = header_kind();
+		close_style.show_label = header_kind() == 2;
+		close_style.close_button = true;
+		close_style.close_disabled = !can_close();
+		close_style.close_state = can_close() ? m_close_state : 0;
+		draw_content_box_close_button(target, kit, m_panel, close_style);
+	}
 
 	// an open dropdown's popup list draws LAST so it is the topmost element of this dialog - over the footer
 	// and the bottom tabs (which it overlaps when the list drops down past the panel).
@@ -277,6 +300,7 @@ bool dialog::handle_event(const event& incoming_raw, screen_context& ctx)
 		if (incoming_raw.type == event_type::mouse_button_up)
 		{
 			m_dragging = false;
+			on_window_drag_end(); // e.g. the minimap snaps to the nearest corner
 			return true;
 		}
 		return true; // swallow everything else mid-drag
@@ -284,8 +308,10 @@ bool dialog::handle_event(const event& incoming_raw, screen_context& ctx)
 
 	// the window may be rendered at the user's UI scale (about its panel centre); map the cursor back into
 	// the dialog's native, unscaled space so every hit-test below runs against the real (1.0) layout rects.
+	// A full-screen window opts out of the UI scale, so its events map at 1.0 (no remap).
 	event incoming = incoming_raw;
-	if (const float scale = dialog_ui_scale(ctx); scale != 1.0f && is_mouse_event(incoming_raw))
+	if (const float scale = scales_with_ui_scale() ? dialog_ui_scale(ctx) : 1.0f;
+	    scale != 1.0f && is_mouse_event(incoming_raw))
 	{
 		dialog_local_point(m_panel, scale, incoming_raw.x, incoming_raw.y, incoming.x, incoming.y);
 	}
@@ -344,6 +370,24 @@ bool dialog::handle_event(const event& incoming_raw, screen_context& ctx)
 		return false; // never block other dialogs' hover updates
 	case event_type::mouse_button_down:
 	{
+		if (incoming.button == mouse_button::right)
+		{
+			if (!m_panel.contains(incoming.x, incoming.y))
+			{
+				return false; // a right-press outside the panel is not ours
+			}
+			// the page gets first refusal (the inventory closes + cancels its drag here); otherwise a
+			// right-press on any dismissable window's whitespace closes it, the same as its close button.
+			if (handle_page_event(incoming, page, ctx))
+			{
+				return true;
+			}
+			if (dismissable())
+			{
+				request_close();
+			}
+			return true; // consume the right-press inside the panel either way
+		}
 		if (incoming.button != mouse_button::left)
 		{
 			return false;
@@ -367,16 +411,18 @@ bool dialog::handle_event(const event& incoming_raw, screen_context& ctx)
 		{
 			return true;
 		}
-		if (m_title_band.contains(incoming.x, incoming.y)) // the header band + top border = the title bar
+		if (m_title_band.contains(incoming.x, incoming.y) || m_panel.contains(incoming.x, incoming.y))
 		{
+			// the whole window is a drag handle: a left-press on the title bar OR any panel-body whitespace
+			// (controls + content already took their presses above; only whitespace reaches here) drags it.
 			m_dragging = true;
 			// capture the grab offset in RAW screen space so the drag tracks the cursor 1:1 (see the
-			// mid-drag block); the title hit-test just above is in mapped space, this offset is raw.
+			// mid-drag block); the hit-test just above is in mapped space, this offset is raw.
 			m_drag_dx = incoming_raw.x - m_panel.x;
 			m_drag_dy = incoming_raw.y - m_panel.y;
 			return true;
 		}
-		return m_panel.contains(incoming.x, incoming.y); // consume clicks inside the panel body
+		return false;
 	}
 	case event_type::mouse_button_up:
 		if (footer_h > 0 && footer_area.contains(incoming.x, incoming.y))
@@ -413,16 +459,46 @@ std::vector<std::unique_ptr<dialog>> dialog::take_pending_children()
 	return std::move(m_pending_children);
 }
 
+void dialog::begin_item_drag(const drag_payload& payload, int grab_offset_x, int grab_offset_y)
+{
+	if (m_broker != nullptr)
+	{
+		m_broker->begin_drag(payload, grab_offset_x, grab_offset_y);
+	}
+}
+
+drag_broker::drop_result dialog::end_item_drag(screen_context& ctx)
+{
+	if (m_broker == nullptr)
+	{
+		return drag_broker::drop_result::rejected;
+	}
+	return m_broker->end_drag(ctx);
+}
+
+void dialog::cancel_item_drag()
+{
+	if (m_broker != nullptr)
+	{
+		m_broker->cancel(); // clears the broker (no drop) + calls this dialog's cancel_drag()
+	}
+}
+
+bool dialog::item_drag_active() const
+{
+	return m_broker != nullptr && m_broker->active();
+}
+
 // ------------------------------------------------------------- policy classes
 
-notification_dialog::notification_dialog(std::string id, std::string title)
-	: dialog(std::move(id), std::move(title), dialog_tier::modal)
+notification_dialog::notification_dialog(dialog_id id, std::string title)
+	: dialog(id, std::move(title), dialog_tier::modal)
 {
 }
 
-conditional_close_dialog::conditional_close_dialog(std::string id, std::string title, dialog_tier tier,
+conditional_close_dialog::conditional_close_dialog(dialog_id id, std::string title, dialog_tier tier,
                                                    std::function<bool()> can_close_when)
-	: dialog(std::move(id), std::move(title), tier), m_can_close_when(std::move(can_close_when))
+	: dialog(id, std::move(title), tier), m_can_close_when(std::move(can_close_when))
 {
 }
 
@@ -433,18 +509,124 @@ bool conditional_close_dialog::can_close() const
 
 // ------------------------------------------------------------- dialog_manager
 
-void dialog_manager::open(std::unique_ptr<dialog> window)
+dialog_manager::dialog_manager() : m_broker(*this) {}
+
+void dialog_manager::register_dialog(dialog_id id, dialog_factory factory)
 {
-	close_by_id(window->id()); // re-opening brings a fresh instance to the front
+	if (m_factories.contains(id))
+	{
+		log::debug("dialog '{}' factory re-registered", dialog_id_name(id));
+	}
+	m_factories.insert_or_assign(id, std::move(factory));
+}
+
+bool dialog_manager::is_registered(dialog_id id) const
+{
+	return m_factories.contains(id);
+}
+
+void dialog_manager::open(dialog_id id)
+{
+	const auto it = m_factories.find(id);
+	if (it == m_factories.end())
+	{
+		log::warning("ignoring open of unregistered dialog '{}'", dialog_id_name(id));
+		return; // recoverable no-op: a not-yet-registered window never crashes
+	}
+	std::unique_ptr<dialog> window = it->second();
+	if (window == nullptr)
+	{
+		log::warning("factory for dialog '{}' produced null", dialog_id_name(id));
+		return;
+	}
+	install(std::move(window));
+}
+
+void dialog_manager::toggle(dialog_id id)
+{
+	if (is_open(id))
+	{
+		close_by_id(id);
+		return;
+	}
+	open(id);
+}
+
+void dialog_manager::install(std::unique_ptr<dialog> window)
+{
+	close_by_id(window->id());    // re-opening brings a fresh instance to the front (captures the old position)
+	window->m_broker = &m_broker; // wire the source-side drag helpers (begin/end_item_drag)
+	if (m_ctx != nullptr)
+	{
+		prime(*window, *m_ctx); // size + place BEFORE the first render; if m_ctx is not set yet (a dialog
+		                        // opened in a screen's ctor), the first render pass primes it instead.
+	}
 	m_dialogs.push_back(std::move(window));
 }
 
-void dialog_manager::close_by_id(const std::string& id)
+void dialog_manager::prime(dialog& window, screen_context& ctx)
 {
-	std::erase_if(m_dialogs, [&id](const std::unique_ptr<dialog>& window) { return window->id() == id; });
+	if (window.m_opened)
+	{
+		return; // on_open + the position restore run exactly once, before the dialog's first draw
+	}
+	window.m_opened = true;
+	window.on_open(ctx); // the dialog sizes + places itself (its default position)
+	// restore where the user last left this window; first-ever open keeps on_open's default. Clamp so a
+	// position saved at a wider resolution cannot park the window fully off-screen.
+	if (const auto it = m_last_placement.find(window.id()); it != m_last_placement.end() && it->second.valid)
+	{
+		const int max_x = std::max(0, ctx.target.ui_width() - min_restored_visible);
+		const int max_y = std::max(0, ui_view_height - min_restored_visible);
+		window.set_position(std::clamp(it->second.x, 0, max_x), std::clamp(it->second.y, 0, max_y));
+	}
 }
 
-dialog* dialog_manager::find(const std::string& id)
+bool dialog_manager::deliver_drop(const drag_payload& payload, screen_context& ctx)
+{
+	// front-to-back: the top-most opted-in drop target under the cursor that can take this payload wins. The
+	// cursor (raw UI space) is mapped into each candidate window's own space so the target hit-tests its
+	// native rects exactly like its handle_page_event does.
+	const bool modal = has_modal();
+	const float ui_scale = dialog_ui_scale(ctx);
+	for (std::size_t k = m_dialogs.size(); k-- > 0;)
+	{
+		dialog* window = m_dialogs[k].get();
+		if (modal && window->tier() != dialog_tier::modal)
+		{
+			continue;
+		}
+		item_drop_target* target = window->as_drop_target();
+		if (target == nullptr)
+		{
+			continue;
+		}
+		int hx = ctx.mouse_x;
+		int hy = ctx.mouse_y;
+		if (const float scale = window->scales_with_ui_scale() ? ui_scale : 1.0f; scale != 1.0f)
+		{
+			dialog_local_point(window->panel(), scale, ctx.mouse_x, ctx.mouse_y, hx, hy);
+		}
+		if (!window->hit(hx, hy) || !target->can_accept_drop(payload, hx, hy))
+		{
+			continue;
+		}
+		return target->accept_drop(payload, hx, hy, ctx);
+	}
+	return false;
+}
+
+void dialog_manager::close_by_id(dialog_id id)
+{
+	// remember the dragged position so the next open returns the window to the same spot
+	if (const dialog* window = find(id); window != nullptr)
+	{
+		m_last_placement[id] = {window->panel().x, window->panel().y, true};
+	}
+	std::erase_if(m_dialogs, [id](const std::unique_ptr<dialog>& window) { return window->id() == id; });
+}
+
+dialog* dialog_manager::find(dialog_id id)
 {
 	for (const std::unique_ptr<dialog>& window : m_dialogs)
 	{
@@ -468,6 +650,18 @@ bool dialog_manager::has_modal() const
 	return false;
 }
 
+bool dialog_manager::blocks_world_input() const
+{
+	for (const std::unique_ptr<dialog>& window : m_dialogs)
+	{
+		if (window->blocks_world_input())
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 void dialog_manager::raise(std::size_t index)
 {
 	std::unique_ptr<dialog> window = std::move(m_dialogs[index]);
@@ -477,6 +671,14 @@ void dialog_manager::raise(std::size_t index)
 
 void dialog_manager::reap()
 {
+	// capture the dragged position of anything about to close (X / Escape / right-click), so it reopens there
+	for (const std::unique_ptr<dialog>& window : m_dialogs)
+	{
+		if (window->wants_close())
+		{
+			m_last_placement[window->id()] = {window->panel().x, window->panel().y, true};
+		}
+	}
 	std::erase_if(m_dialogs, [](const std::unique_ptr<dialog>& window) { return window->wants_close(); });
 }
 
@@ -494,6 +696,7 @@ dialog* dialog_manager::topmost_capturing()
 
 bool dialog_manager::handle_event(const event& incoming, screen_context& ctx)
 {
+	m_ctx = &ctx; // keep the live context current so install() can pre-place a freshly-opened dialog
 	reap();
 	if (m_dialogs.empty())
 	{
@@ -533,7 +736,7 @@ bool dialog_manager::handle_event(const event& incoming, screen_context& ctx)
 			}
 			int hx = ctx.mouse_x;
 			int hy = ctx.mouse_y;
-			if (const float scale = dialog_ui_scale(ctx); scale != 1.0f)
+			if (const float scale = window->scales_with_ui_scale() ? dialog_ui_scale(ctx) : 1.0f; scale != 1.0f)
 			{
 				dialog_local_point(window->panel(), scale, ctx.mouse_x, ctx.mouse_y, hx, hy);
 			}
@@ -546,7 +749,7 @@ bool dialog_manager::handle_event(const event& incoming, screen_context& ctx)
 	case event_type::mouse_move:
 	{
 		bool over = false;
-		const float scale = dialog_ui_scale(ctx);
+		const float ui_scale = dialog_ui_scale(ctx);
 		for (std::size_t k = m_dialogs.size(); k-- > 0;)
 		{
 			dialog* window = m_dialogs[k].get();
@@ -557,7 +760,7 @@ bool dialog_manager::handle_event(const event& incoming, screen_context& ctx)
 			window->handle_event(incoming, ctx); // RAW; the dialog maps internally + keeps raw for drag
 			int hx = incoming.x;
 			int hy = incoming.y;
-			if (scale != 1.0f)
+			if (const float scale = window->scales_with_ui_scale() ? ui_scale : 1.0f; scale != 1.0f)
 			{
 				dialog_local_point(window->panel(), scale, incoming.x, incoming.y, hx, hy);
 			}
@@ -569,6 +772,37 @@ bool dialog_manager::handle_event(const event& incoming, screen_context& ctx)
 		return modal || over;
 	}
 	case event_type::key_down:
+		if (incoming.key == key_code::escape)
+		{
+			// Escape cancels an in-progress item drag first; otherwise it closes the top-most dialog (the same
+			// as its close button / a right-click), one window per press; if none is open it falls through
+			// (returns false) so the screen can act on Escape (leave the world).
+			if (m_broker.active())
+			{
+				m_broker.cancel();
+				return true;
+			}
+			for (std::size_t k = m_dialogs.size(); k-- > 0;)
+			{
+				dialog* window = m_dialogs[k].get();
+				if (modal && window->tier() != dialog_tier::modal)
+				{
+					continue;
+				}
+				if (window->tier() == dialog_tier::modal)
+				{
+					window->handle_event(incoming, ctx); // a modal owns Escape (it may revert); never leak it
+					return true;
+				}
+				if (!window->dismissable())
+				{
+					continue; // skip a persistent HUD widget (the minimap) so Escape can still leave the world
+				}
+				window->request_close(); // close the top-most dismissable dialog
+				return true;
+			}
+			return modal;
+		}
 		for (std::size_t k = m_dialogs.size(); k-- > 0;)
 		{
 			dialog* window = m_dialogs[k].get();
@@ -603,8 +837,9 @@ bool dialog_manager::handle_event(const event& incoming, screen_context& ctx)
 	}
 }
 
-void dialog_manager::update(double step_seconds)
+void dialog_manager::update(double step_seconds, screen_context& ctx)
 {
+	m_ctx = &ctx; // so a dialog opened during update (e.g. the minimap reconcile, a spawned child) pre-places
 	for (const std::unique_ptr<dialog>& window : m_dialogs)
 	{
 		window->update(step_seconds);
@@ -621,25 +856,44 @@ void dialog_manager::update(double step_seconds)
 	}
 	for (std::unique_ptr<dialog>& child : spawned)
 	{
-		open(std::move(child));
+		install(std::move(child)); // spawned children are pre-built, deliberate in-code dialogs (not id-opened)
 	}
 	reap();
+	// a modal that appeared this frame (e.g. the Settings confirm-revert) strands a live drag - the manager
+	// now routes only to the modal, so the source never gets its release. Cancel cleanly: the broker resets
+	// the source's drag state. (Done here, where the modal actually appears, not only on the next event.)
+	if (has_modal() && m_broker.active())
+	{
+		m_broker.cancel();
+	}
 }
 
 void dialog_manager::render_under_hud(renderer& target, screen_context& ctx)
 {
+	m_ctx = &ctx;
 	const float scale = dialog_ui_scale(ctx);
+	if (blocks_world_input())
+	{
+		target.fill_output(world_block_veil); // dim the world behind a full-screen window; the HUD draws over this
+	}
 	for (const std::unique_ptr<dialog>& window : m_dialogs)
 	{
+		prime(*window, ctx); // place a dialog opened before any pass set m_ctx, before its first draw
 		if (window->tier() == dialog_tier::normal)
 		{
-			render_window_scaled(target, ctx, *window, scale);
+			render_window_scaled(target, ctx, *window, window->scales_with_ui_scale() ? scale : 1.0f);
 		}
 	}
 }
 
+void dialog_manager::render_drag_overlay(renderer& target, screen_context& ctx)
+{
+	m_broker.render_overlay(target, ctx);
+}
+
 void dialog_manager::render_over_hud(renderer& target, screen_context& ctx)
 {
+	m_ctx = &ctx;
 	if (!has_modal())
 	{
 		return;
@@ -648,18 +902,19 @@ void dialog_manager::render_over_hud(renderer& target, screen_context& ctx)
 	const float scale = dialog_ui_scale(ctx);
 	for (const std::unique_ptr<dialog>& window : m_dialogs)
 	{
+		prime(*window, ctx); // place a modal (e.g. the entering popup) shown via this pass alone, before drawing
 		if (window->tier() == dialog_tier::modal)
 		{
-			render_window_scaled(target, ctx, *window, scale);
+			render_window_scaled(target, ctx, *window, window->scales_with_ui_scale() ? scale : 1.0f);
 		}
 	}
 }
 
 // ---------------------------------------------------------------- confirm_dialog
 
-confirm_dialog::confirm_dialog(std::string id, std::string title, std::string message, double revert_seconds,
+confirm_dialog::confirm_dialog(dialog_id id, std::string title, std::string message, double revert_seconds,
                                std::function<void()> on_keep, std::function<void()> on_revert)
-	: notification_dialog(std::move(id), std::move(title)), m_message(std::move(message)),
+	: notification_dialog(id, std::move(title)), m_message(std::move(message)),
 	  m_remaining(revert_seconds), m_on_keep(std::move(on_keep)), m_on_revert(std::move(on_revert))
 {
 	set_size(300, 150);
@@ -701,7 +956,7 @@ void confirm_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, 
 	m_revert_rect = rect{bx + btn_w + gap, by, btn_w, btn_h};
 }
 
-void confirm_dialog::render_page(renderer& target, int /*page*/, const rect& area, screen_context& ctx)
+void confirm_dialog::render_contents(renderer& target, int /*page*/, const rect& area, screen_context& ctx)
 {
 	font& body = ctx.dialog_font_regular;
 	int y = area.y + 4;

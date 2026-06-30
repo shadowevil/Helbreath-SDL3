@@ -113,14 +113,16 @@ void panel_test_screen::update(double step_seconds)
 {
 	if (!m_dialog_opened)
 	{
-		m_dialogs.open(std::make_unique<settings_dialog>(m_context));
-		if (dialog* settings = m_dialogs.find("settings"); settings != nullptr)
+		m_dialogs.register_dialog(dialog_id::settings,
+		                          [this]() { return std::make_unique<settings_dialog>(m_context); });
+		m_dialogs.open(dialog_id::settings);
+		if (dialog* settings = m_dialogs.find(dialog_id::settings); settings != nullptr)
 		{
 			settings->select_tab(1); // dev screen opens on Graphics to exercise the rich controls
 		}
 		m_dialog_opened = true;
 	}
-	m_dialogs.update(step_seconds);
+	m_dialogs.update(step_seconds, m_context);
 }
 
 void panel_test_screen::render(renderer& target)

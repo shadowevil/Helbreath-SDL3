@@ -47,6 +47,19 @@ public:
 	void draw(renderer& target, const rect& widget_rect, int player_tile_x, int player_tile_y,
 	          sprite* marker = nullptr, double marker_angle_degrees = 0.0, std::size_t marker_frame = 0);
 
+	// Draws the map into dest_rect showing the tile-space window [view_left_tile, view_top_tile] +
+	// view_tiles_w x view_tiles_h, picking the LOD whose native scale best covers the requested on-screen
+	// scale and blitting it (clipped to dest_rect, letterboxed when the view exceeds a small map). The big
+	// map owns the camera (centre tile + continuous zoom) and converts it to this tile rect; the marker, if
+	// given, is drawn rotated at the player tile. The sanctioned live transform of the LOD textures (like the
+	// corner minimap's blit) - never a per-zoom re-bake. No-op while empty.
+	void draw_view(renderer& target, const rect& dest_rect, double view_left_tile, double view_top_tile,
+	               double view_tiles_w, double view_tiles_h, sprite* marker, int player_tile_x,
+	               int player_tile_y, double marker_angle_degrees, std::size_t marker_frame);
+	// The finest on-screen scale the loaded LODs can show crisply (px per tile of the sharpest level, 0 when
+	// empty) - the big map clamps its max zoom to this so it never upsamples the LOD.
+	[[nodiscard]] double finest_px_per_tile() const;
+
 	// Steps the zoom mode: positive = zoom in (toward zoomed_in), negative = out (toward full_out).
 	void cycle_zoom(int steps);
 
@@ -57,6 +70,9 @@ public:
 	void set_zoom(minimap_zoom mode) { m_view_mode = mode; }
 
 	[[nodiscard]] bool is_empty() const { return m_map == nullptr; }
+	// the loaded map's tile dimensions (0 when empty) - the big map converts its tile-space camera with these.
+	[[nodiscard]] int map_tiles_w() const { return m_map != nullptr ? m_map->width : 0; }
+	[[nodiscard]] int map_tiles_h() const { return m_map != nullptr ? m_map->height : 0; }
 
 private:
 	struct lod_level
@@ -71,7 +87,10 @@ private:
 	[[nodiscard]] std::size_t level_for(minimap_zoom mode) const;
 
 	const hb::shared::game::map_data* m_map = nullptr; // non-owning; the in-world screen owns it
-	std::vector<lod_level> m_levels;                   // finest -> coarsest (the pak's full-view level is skipped)
+	std::vector<lod_level> m_levels;                   // finest -> coarsest (index 0 = the full-view level)
+	// the m_levels index of the finest level the CORNER widget uses; the full-view level 0 (loaded for the big
+	// map) sits below it, so the corner widget's zoom modes index from here and stay visually unchanged.
+	std::size_t m_widget_base = 0;
 	minimap_zoom m_view_mode = minimap_zoom::mid;
 };
 

@@ -61,4 +61,8 @@ inline constexpr color title_on_label{46, 38, 28, 255};
 inline constexpr color dialog_good{120, 205, 120, 255};
 inline constexpr color dialog_bad{226, 130, 130, 255};
 
+// REMAKE: the faint warm additive wash drawn over the item under the cursor (or the one being dragged) - the
+// inventory bag, the Character paper-doll, and its equip slots all use this one tint so they stay in step.
+inline constexpr color item_hover_highlight{255, 238, 190, 95};
+
 } // namespace hb::client::ui_colors

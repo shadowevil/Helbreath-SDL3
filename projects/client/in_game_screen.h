@@ -4,7 +4,8 @@
 #include "creature_hitmask.h"
 #include "dialog.h"
 #include "graphics_settings.h"
-#include "inventory_panel.h"
+#include "inventory_dialog.h"
+#include "inventory_panel.h" // panel_item (the shared item-surface unit) + the static item tooltip
 #include "minimap.h"
 #include "portrait.h"
 #include "screen.h"
@@ -122,6 +123,9 @@ private:
 	};
 
 	void apply_spawn(const hb::shared::net::world_enter_response& spawn);
+	// Entry could not complete (connect failed, denied, or the link dropped before spawn): mark the screen
+	// failed and switch the still-open "entering" popup to the failure notice (Escape then returns to menu).
+	void mark_enter_failed();
 	// The server teleported the player to another map: snap the player to the destination, drop all
 	// old-map world state (remote entities, objects, teleport tiles, predicted movement), and load the
 	// new map. Mirrors the entry reset in apply_spawn; the player's object id is unchanged.
@@ -148,6 +152,19 @@ private:
 	// display_id to its world model. Fed the local player's m_equipped_items or a remote player's cached worn.
 	void draw_player_equipment(const hb::shared::game::entity& subject, std::span<const panel_item> equipped,
 	                           int x, int y);
+	// Registers every dialog (id -> factory) with the manager. Called from both constructors before any
+	// open(), so only these explicitly-registered windows can ever be opened. Each factory builds AND wires
+	// its instance, so opening by id is the single mint+wire point.
+	void register_dialogs();
+	// Dialog factories: build + wire a fresh instance. The manager calls these when an id is opened.
+	[[nodiscard]] std::unique_ptr<dialog> make_inventory_dialog();       // bag: drag persist + equip + unequip-drop
+	[[nodiscard]] std::unique_ptr<dialog> make_character_sheet_dialog(); // equipment doll + stats; unequip wired
+	[[nodiscard]] std::unique_ptr<dialog> make_minimap_dialog();         // draggable corner minimap, pointed at m_minimap
+	[[nodiscard]] std::unique_ptr<dialog> make_big_map_dialog();         // near-full-screen map (M), same LOD pyramid
+	// World-drop seam: the broker calls this when an item is dropped on no dialog target. It drops on the
+	// player's current tile. STUB today (returns false -> snap-back); adding the ground protocol later edits
+	// ONLY this method, never the broker or any dialog.
+	bool drop_item_on_player_tile(const drag_payload& payload);
 	// Draws the combat-feedback overlay (above the world): each creature's name label and the floating
 	// damage numbers. Drawn crisp in the UI layer, positioned from each creature's silhouette top.
 	void draw_entity_overlays(renderer& target, double extra_seconds);
@@ -237,14 +254,6 @@ private:
 	// capture hook (HB_OPEN_INVENTORY env var): auto-open the inventory window on enter, so the bag (and the
 	// items the server streams into it) can be screenshotted on the networked path without a human clicking
 	bool m_open_inventory_on_enter = false;
-	// capture hook (HB_INVENTORY_DEMO env var): once items have streamed in, grab the first item (as a
-	// left-press would) and park the cursor on it, so the hover highlight + held tooltip render for a
-	// screenshot without a human at the mouse. Fires once.
-	bool m_inventory_demo = false;
-	bool m_inventory_demo_done = false;
-	// capture hook (HB_INVENTORY_DRAG env var): extends the demo - after grabbing the first item, drag it a
-	// fixed delta and release, exercising the move->persist round-trip (the new pos lands in player.db).
-	bool m_inventory_drag = false;
 	// capture hooks: HB_OPEN_CHARSHEET auto-opens the Character window; HB_AUTO_EQUIP equips the first bag
 	// item once the snapshot arrives (exercises the equip request -> server -> resnapshot round-trip).
 	bool m_open_charsheet_on_enter = false;
@@ -284,6 +293,11 @@ private:
 	warp_fade m_warp_fade = warp_fade::none;
 	double m_warp_fade_seconds = 0.0;
 	hb::shared::net::world_warp m_pending_warp{}; // the warp applied at the fade-out midpoint
+	// the new map's AOI streams arrive DURING the fade-out (right after the warp); buffered here so the OLD
+	// map's objects stay visible until full black, then replayed through poll_network's handlers right after
+	// the midpoint swap (apply_warp sets m_warp_replay_ready, which prepends this buffer to the next pump).
+	std::vector<hb::shared::net::message> m_warp_aoi_buffer;
+	bool m_warp_replay_ready = false; // apply_warp finished the swap: drain m_warp_aoi_buffer on the next pump
 
 	hb::shared::game::player m_player;
 	std::string m_map_name;
@@ -369,12 +383,10 @@ private:
 	bool m_mouse_held = false;
 	bool m_right_held = false;
 	int m_hud_pressed_action = -1; // action-grid cell held down by the mouse (placeholder feedback), or -1
-	dialog_manager m_dialogs;      // in-game dialog windows (the Settings window, opened from the HUD button)
-	inventory_panel m_inventory;   // the inventory window, toggled by the (row 0, col 1) action-bar button
+	dialog_manager m_dialogs;       // in-game dialog windows (Settings, Character, and the inventory)
 	portrait_compositor m_portrait; // the character head portrait drawn inside the HUD portrait ring
-	bool m_inventory_front = false; // focus vs the dialog windows: true = inventory drawn + handled over them
-	// the player's bag contents, drawn free-floating on the inventory panel. Replaced wholesale from each
-	// inventory_update snapshot split by location: bag items free-float on the inventory panel; equipped
+	// the player's bag contents, fed to the open inventory window each frame. Replaced wholesale from each
+	// inventory_update snapshot split by location: bag items free-float on the inventory window; equipped
 	// items drive the character-sheet doll + slots. Both rebuilt wholesale on each snapshot.
 	std::vector<panel_item> m_owned_items;
 	std::vector<panel_item> m_equipped_items;
@@ -455,10 +467,6 @@ private:
 	[[nodiscard]] rect hud_scale_rect(const rect& r) const;
 	void hud_local_point(int screen_x, int screen_y, int& local_x, int& local_y) const;
 
-	// The minimap's on-screen rectangle (the framed widget; shared by the renderer and the wheel-zoom
-	// hit test) and the inner content area the map renders into (the frame's hole).
-	[[nodiscard]] rect minimap_widget_rect() const;
-	[[nodiscard]] rect minimap_content_rect() const;
 	minimap m_minimap;
 
 	// pixel-perfect creature hit-testing (cursor -> actual silhouette, with a margin) for hover +

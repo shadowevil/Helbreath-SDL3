@@ -80,6 +80,11 @@ public:
 	// window shows it for the equip slot under the cursor. Pass the item whose tooltip to show.
 	static void render_item_tooltip(renderer& target, screen_context& ctx, const panel_item& item);
 
+	// Draws the held-item tooltip: the tooltip for the item with `held_guid` in `items`, or nothing when
+	// held_guid is 0 / not present. The shared "what is on the cursor" tooltip every drag SOURCE shows.
+	static void render_held_tooltip(renderer& target, screen_context& ctx, std::span<const panel_item> items,
+	                                std::uint64_t held_guid);
+
 	// Routes hover (mouse move), item drag (left press/move/release on an item), and window drag (press on
 	// empty panel). items is mutable so a live drag updates the dragged item's position; on a release that
 	// moved an item, out_move is filled for the owner to persist. Returns true when the event was consumed.

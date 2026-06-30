@@ -43,6 +43,7 @@ enum index : std::size_t
 	cursor = 2,      // the mouse cursor (its own texture: colorkey-keyed, drawn over every screen)
 	loading_bar = 3, // the loading-screen bar (its own texture, shown only during the load transition)
 	inventory = 4,   // the in-game inventory panel background (the wooden chest, its own texture)
+	bigmap = 5,      // the big-map dialog chrome (parchment panel + blend overlay + 3-slice banner + close button)
 
 	// After the sheet consolidation each former per-widget sprite lives inside a merged sheet; these names
 	// resolve to that sheet so existing ui_widgets[NAME] lookups keep working (the frame enums below carry
@@ -68,6 +69,19 @@ inline constexpr float bake_density = 2.0f;
 enum inventory_frame : std::size_t
 {
 	inventory_background = 0,
+};
+
+// frames within the bigmap sprite (the big-map dialog chrome); see bigmap_dialog
+enum bigmap_frame : std::size_t
+{
+	bigmap_panel = 0,        // full feathered parchment frame with a transparent open area (the map renders inside)
+	bigmap_overlay = 1,      // feather overlay drawn OVER the map content to blend it into the frame's open area
+	bigmap_header_left = 2,  // name banner: horizontal 3-slice (left cap 1:1 | mid TILED | right cap 1:1)
+	bigmap_header_mid = 3,
+	bigmap_header_right = 4,
+	bigmap_close_normal = 5, // top-right close button: one frame per state (normal/hover/pressed), like cb_close_*
+	bigmap_close_hover = 6,
+	bigmap_close_pressed = 7,
 };
 
 // frames within ui_kit for the character-creation steppers (arrow + plus/minus buttons), at ui_kit indices

@@ -55,8 +55,11 @@
     <ClCompile Include="portrait.cpp" />
     <ClCompile Include="character_sheet_test_screen.cpp" />
     <ClCompile Include="character_test_screen.cpp" />
+    <ClCompile Include="bigmap_dialog.cpp" />
+    <ClCompile Include="entering_dialog.cpp" />
     <ClCompile Include="content_box.cpp" />
     <ClCompile Include="dialog.cpp" />
+    <ClCompile Include="drag_broker.cpp" />
     <ClCompile Include="object_gallery_screen.cpp" />
     <ClCompile Include="panel_test_screen.cpp" />
     <ClCompile Include="clipboard.cpp" />
@@ -69,6 +72,7 @@
     <ClCompile Include="game_settings.cpp" />
     <ClCompile Include="graphics_settings.cpp" />
     <ClCompile Include="inventory_panel.cpp" />
+    <ClCompile Include="inventory_dialog.cpp" />
     <ClCompile Include="item_catalog.cpp" />
     <ClCompile Include="item_hitmask.cpp" />
     <ClCompile Include="item_text.cpp" />
@@ -84,6 +88,7 @@
     <ClCompile Include="main.cpp" />
     <ClCompile Include="main_menu_screen.cpp" />
     <ClCompile Include="minimap.cpp" />
+    <ClCompile Include="minimap_dialog.cpp" />
     <ClCompile Include="overlay.cpp" />
     <ClCompile Include="screen_manager.cpp" />
     <ClCompile Include="sdl_renderer.cpp" />
@@ -118,8 +123,14 @@
     <ClInclude Include="portrait.h" />
     <ClInclude Include="character_sheet_test_screen.h" />
     <ClInclude Include="character_test_screen.h" />
+    <ClInclude Include="bigmap_dialog.h" />
+    <ClInclude Include="entering_dialog.h" />
     <ClInclude Include="content_box.h" />
     <ClInclude Include="dialog.h" />
+    <ClInclude Include="dialog_id.h" />
+    <ClInclude Include="drag_broker.h" />
+    <ClInclude Include="drag_payload.h" />
+    <ClInclude Include="item_drop_target.h" />
     <ClInclude Include="panel_test_screen.h" />
     <ClInclude Include="object_gallery_screen.h" />
     <ClInclude Include="appearance_colors.h" />
@@ -129,6 +140,7 @@
     <ClInclude Include="events.h" />
     <ClInclude Include="exit_screen.h" />
     <ClInclude Include="inventory_panel.h" />
+    <ClInclude Include="inventory_dialog.h" />
     <ClInclude Include="item_catalog.h" />
     <ClInclude Include="item_hitmask.h" />
     <ClInclude Include="item_text.h" />
@@ -158,6 +170,7 @@
     <ClInclude Include="login_screen.h" />
     <ClInclude Include="main_menu_screen.h" />
     <ClInclude Include="minimap.h" />
+    <ClInclude Include="minimap_dialog.h" />
     <ClInclude Include="object_shadow_table.h" />
     <ClInclude Include="overlay.h" />
     <ClInclude Include="renderer.h" />

@@ -25,7 +25,7 @@ protected:
 	[[nodiscard]] std::vector<std::string> tab_labels() const override;
 	[[nodiscard]] int page_content_height(int page) const override;
 	void layout_page(int page, const rect& area, int top_y, screen_context& ctx) override;
-	void render_page(renderer& target, int page, const rect& area, screen_context& ctx) override;
+	void render_contents(renderer& target, int page, const rect& area, screen_context& ctx) override;
 	bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
 	void render_page_overlay(renderer& target, int page, screen_context& ctx) override;
 	[[nodiscard]] bool page_has_open_popup(int page) const override;
@@ -84,6 +84,7 @@ private:
 	toggle m_show_exp_value;
 	dropdown m_exp_format;
 	dropdown m_fps;
+	toggle m_show_minimap;
 
 #ifdef DEF_CLAUDE_TESTING
 	// debug page (dev-only): the on-screen diagnostic toggles plus the view controls, mirroring the

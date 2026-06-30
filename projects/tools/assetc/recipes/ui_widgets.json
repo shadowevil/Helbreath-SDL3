@@ -181,6 +181,32 @@
                                            "source_image":  "working/new inventory.png"
                                        }
                                    ]
+                    },
+                    {
+                        "name":  "bigmap",
+                        "notes":  "the big-map dialog chrome. frame 0 = full feathered parchment panel (transparent open area where the map renders); frame 1 = the blend overlay drawn OVER the map content to feather it into the frame; frames 2-4 = the 3-slice name banner (horizontal: left cap, tiling mid, right cap); frames 5-7 = the top-right close button n/h/p. scale 0.77 makes the square panel ~397 logical so it fills the height above the action bar (480-82); the 516px source upsamples mildly which the soft parchment tolerates.",
+                        "scale":  0.77,
+                        "frames":  [
+                                       {
+                                           "source_image":  "working/HD Assets/bigmap.png"
+                                       },
+                                       {
+                                           "source_image":  "working/HD Assets/bigmap_overlay.png"
+                                       },
+                                       {
+                                           "source_image":  "working/HD Assets/bigmap_header.png",
+                                           "slice":  "horizontal"
+                                       },
+                                       {
+                                           "source_image":  "working/HD Assets/thread_close_n.png"
+                                       },
+                                       {
+                                           "source_image":  "working/HD Assets/thread_close_h.png"
+                                       },
+                                       {
+                                           "source_image":  "working/HD Assets/thread_close_p.png"
+                                       }
+                                   ]
                     }
                 ]
 }

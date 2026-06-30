@@ -1,7 +1,8 @@
 #pragma once
 
 #include "dialog.h"
-#include "inventory_panel.h" // panel_item
+#include "inventory_panel.h"  // panel_item
+#include "item_drop_target.h" // the doll/equip box accepts a bag item dropped on it (-> equip)
 #include "sprite_collection.h"
 #include "ui_controls.h" // scroll_view, dropdown
 
@@ -23,7 +24,7 @@ namespace hb::client
 // citizenship + map/coords), the equipment paper-doll inside a bounding box with the 11 equip slots at its
 // far edges, and a stats box of TWO columns - each a WoW-style category dropdown over an independently
 // scrolling content area that fills the column. The owner feeds it the live look + items and the unequip cb.
-class character_sheet_dialog : public closable_dialog
+class character_sheet_dialog : public closable_dialog, public item_drop_target
 {
 public:
 	character_sheet_dialog();
@@ -31,6 +32,11 @@ public:
 	void set_look(const hb::shared::game::appearance& look) { m_look = look; }
 	void set_items(std::span<const panel_item> items);
 	void set_unequip_handler(std::function<void(std::uint64_t)> handler) { m_on_unequip = std::move(handler); }
+	void set_equip_handler(std::function<void(std::uint64_t)> handler) { m_on_equip = std::move(handler); }
+
+	// item_drop_target: a bag item dropped on the Character window equips it (the server resolves the slot).
+	[[nodiscard]] bool can_accept_drop(const drag_payload& payload, int local_x, int local_y) const override;
+	bool accept_drop(const drag_payload& payload, int local_x, int local_y, screen_context& ctx) override;
 	// the live banner identity + location (the owner feeds the real values each frame; empty/unset falls back
 	// to the sample strings so the dev host still shows a populated banner)
 	void set_identity(std::string name, std::string faction)
@@ -64,15 +70,29 @@ protected:
 	[[nodiscard]] std::vector<std::string> tab_labels() const override;
 	[[nodiscard]] int page_content_height(int page) const override;
 	void layout_page(int page, const rect& area, int top_y, screen_context& ctx) override;
-	void render_page(renderer& target, int page, const rect& area, screen_context& ctx) override;
+	void render_contents(renderer& target, int page, const rect& area, screen_context& ctx) override;
 	void render_page_overlay(renderer& target, int page, screen_context& ctx) override;
 	void render_unscaled_overlay(renderer& target, screen_context& ctx) override; // equip-slot tooltip
 	[[nodiscard]] bool page_has_open_popup(int page) const override;
+	[[nodiscard]] bool page_is_capturing() const override { return m_drag_guid != 0; } // keep events mid-drag
 	bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
 	void update(double step_seconds) override;
+	[[nodiscard]] item_drop_target* as_drop_target() override { return this; } // accepts a bag item -> equip
+	void cancel_drag() override; // a modal stole focus / the sheet closed mid-drag: just drop the grab
 
 private:
 	void ensure_doll(screen_context& ctx);
+	// item drag SOURCE: a worn item grabbed off an equip slot or the paper-doll figure starts a brokered drag;
+	// dropped on the bag the item unequips. The sheet never mutates m_items during the drag (the server is
+	// authoritative) - the item stays drawn in its slot/doll until the resnapshot removes it.
+	[[nodiscard]] std::uint64_t worn_item_at(int local_x, int local_y, screen_context& ctx) const; // slot OR doll
+	[[nodiscard]] std::uint64_t doll_item_at(int local_x, int local_y, screen_context& ctx) const; // doll overlays
+	// The on-doll draw origin of an equipped piece (sprite::draw adds the frame pivot on top), or -1 in the
+	// return if the item is not a drawable overlay. Shared by draw_doll + doll_item_at so the equip placement
+	// math (the filter + the anchor offset) lives in exactly one place.
+	[[nodiscard]] int equip_overlay_pos(const panel_item& item, int sex, int anchor_x, int anchor_y, int& draw_x,
+	                                    int& draw_y) const;
+	void begin_equip_drag(std::uint64_t guid, screen_context& ctx); // promote an armed press to a brokered drag
 	void ensure_stats_init(); // set the two category dropdowns' option lists once
 	struct doll_metrics
 	{
@@ -94,6 +114,7 @@ private:
 	hb::shared::game::appearance m_look{};
 	std::vector<panel_item> m_items;
 	std::function<void(std::uint64_t)> m_on_unequip;
+	std::function<void(std::uint64_t)> m_on_equip; // a bag item dropped on the window equips it
 
 	// live banner data (fed by the owner); falls back to the sample strings when unset
 	std::string m_char_name;
@@ -104,7 +125,15 @@ private:
 	bool m_has_location = false;
 	sheet_stats m_stats{};
 
-	int m_hover_slot = -1; // the equip slot under the cursor (-1 = none), for the hover highlight
+	int m_hover_slot = -1;           // the equip slot box under the cursor (-1 = none), for the slot wash
+	std::uint64_t m_hover_worn_guid = 0; // the worn item under the cursor (slot OR doll), lit on both
+
+	// drag-source state: a press on a worn item ARMS a drag; the cursor passing a small threshold promotes it
+	// (so a stationary press stays a candidate double-click-to-unequip). m_drag_guid != 0 = a live drag.
+	std::uint64_t m_drag_guid = 0;   // a worn item being dragged off (0 = none)
+	std::uint64_t m_armed_guid = 0;  // a worn item under a press, not yet past the drag threshold (0 = none)
+	int m_drag_press_x = 0;
+	int m_drag_press_y = 0;
 
 	struct slot_rect
 	{

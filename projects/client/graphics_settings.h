@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
 
@@ -60,6 +61,10 @@ constexpr float min_action_bar_scale = 0.5f;
 constexpr float max_action_bar_scale = 2.0f;
 constexpr float action_bar_scale_step = 0.05f; // 5% increments on the slider (50/55/.../200)
 constexpr float default_action_bar_scale = 1.0f;
+// The bar art is baked a touch larger than the size that plays best, so the slider's "100%" maps to 95% of
+// the native size on screen (the user keeps a 100% default that reads correctly) - applied at render only,
+// no rebake. See effective_action_bar_scale.
+constexpr float action_bar_scale_reference = 0.95f;
 
 // UI scale: a user-driven RUNTIME multiplier on the in-game DIALOG windows (the movable dialog_manager
 // windows - settings/notification/confirm and future ones), scaled about each window's centre so it
@@ -72,15 +77,49 @@ constexpr float max_ui_scale = 2.0f;
 constexpr float ui_scale_step = 0.25f;
 constexpr float default_ui_scale = 1.0f;
 
+// The dialog windows are baked larger than the size that fits the play area well (they overflow at 640x480),
+// so the slider's "100%" maps to 75% of the native size on screen - a clean uniform 25% reduction that keeps
+// a 100% default reading correctly, applied at render only (no rebake). See effective_ui_scale.
+constexpr float ui_scale_reference = 0.75f;
+
+// The stored UI scale clamped to the supported range. This is the USER-FACING value (what the Settings
+// dropdown shows / persists); the value actually applied at render time is effective_ui_scale below.
+[[nodiscard]] inline float clamp_ui_scale(float ui_scale)
+{
+	return std::clamp(ui_scale, min_ui_scale, max_ui_scale);
+}
+
+// The live UI scale ACTUALLY APPLIED to the in-game dialog windows: the clamped user value times the
+// reference factor. The dialog render, the cursor-to-window mapping, AND the floating drag icon all resolve
+// their scale through this one helper so they can never drift out of lockstep (a mismatch would offset the
+// dragged icon from the cursor, or misplace clicks).
+[[nodiscard]] inline float effective_ui_scale(float ui_scale)
+{
+	return clamp_ui_scale(ui_scale) * ui_scale_reference;
+}
+
 // Cursor scale: a user-driven RUNTIME multiplier on the mouse cursor sprite. The cursor art is baked
 // compact and HD; this scales it at draw time (the same sanctioned draw-scale exception as
-// action_bar_scale / ui_scale - the user drives it live, so it cannot be baked on the asset). 100%
-// applies NO scaling (the native baked size); the range runs 30%-200% (small for a subtle pointer, large
-// for high-DPI / 4K) and the default is 100%.
-constexpr float min_cursor_scale = 0.3f;
+// action_bar_scale / ui_scale - the user drives it live, so it cannot be baked on the asset). The slider
+// runs 70%-200% with a 100% default; "100%" maps to HALF the native baked size on screen (which is a good
+// 1080p pointer), via effective_cursor_scale - the native bake was twice as big as wanted.
+constexpr float min_cursor_scale = 0.7f;
 constexpr float max_cursor_scale = 2.0f;
-constexpr float cursor_scale_step = 0.05f; // 5% increments on the slider (30/35/.../200)
+constexpr float cursor_scale_step = 0.05f; // 5% increments on the slider (70/75/.../200)
 constexpr float default_cursor_scale = 1.0f;
+// "100%" on the cursor slider renders at half the native bake (see the comment above) - applied at render
+// only, no rebake. See effective_cursor_scale.
+constexpr float cursor_scale_reference = 0.5f;
+
+[[nodiscard]] inline float effective_action_bar_scale(float action_bar_scale)
+{
+	return std::clamp(action_bar_scale, min_action_bar_scale, max_action_bar_scale) * action_bar_scale_reference;
+}
+
+[[nodiscard]] inline float effective_cursor_scale(float cursor_scale)
+{
+	return std::clamp(cursor_scale, min_cursor_scale, max_cursor_scale) * cursor_scale_reference;
+}
 
 // All graphically-tunable settings: the single source of truth the window and renderer read
 // from and a future video/options menu writes to (docs/decisions.md). Persisted to client.json

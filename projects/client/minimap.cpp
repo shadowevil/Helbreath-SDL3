@@ -45,9 +45,9 @@ bool minimap::load(renderer& target, const std::filesystem::path& pak_path,
 		return false; // interior maps have no pak - leave empty, draw is a clean no-op
 	}
 
-	// Sprite 0 is the full-view level (the largest, e.g. 2096) used by the future full-screen map - the
-	// corner widget never needs it, so skip it and decode only the minimap levels (1048 / 524 / 170).
-	for (std::size_t i = 1; i < pak.sprites.size(); ++i)
+	// Sprite 0 is the full-view level (the largest, e.g. 2096); the big map uses it for crisp close-in zoom,
+	// the corner widget indexes above it (m_widget_base). Decode every level (full-view + 1048 / 524 / 170).
+	for (std::size_t i = 0; i < pak.sprites.size(); ++i)
 	{
 		const hb::shared::pak::sprite& source = pak.sprites[i];
 		int width = 0, height = 0, channels = 0;
@@ -73,6 +73,9 @@ bool minimap::load(renderer& target, const std::filesystem::path& pak_path,
 	{
 		return false;
 	}
+	// the corner widget keeps its original three levels (the ones above the full-view level 0). When only one
+	// level loaded, there is no full-view level to skip, so the widget uses level 0.
+	m_widget_base = m_levels.size() > 1 ? 1 : 0;
 	m_map = &map;
 	hb::log::info("minimap: {} level(s) from {}", m_levels.size(), pak_path.filename().string());
 	return true;
@@ -83,15 +86,107 @@ std::size_t minimap::level_for(minimap_zoom mode) const
 	switch (mode)
 	{
 	case minimap_zoom::zoomed_in:
-		return 0; // finest minimap level
+		return m_widget_base; // finest level the corner widget uses (the full-view level 0 sits below it)
 	case minimap_zoom::full_out:
 		return m_levels.size() - 1; // coarsest - the whole map at widget size
 	case minimap_zoom::mid:
 	default:
-		// middle level (index 1 for the standard three); (size-1)/2 keeps mid strictly between the
-		// finest (0) and coarsest (size-1) for any level count
-		return (m_levels.size() - 1) / 2;
+		// middle level, strictly between the widget's finest (m_widget_base) and coarsest (size-1)
+		return m_widget_base + (m_levels.size() - 1 - m_widget_base) / 2;
 	}
+}
+
+double minimap::finest_px_per_tile() const
+{
+	if (m_map == nullptr || m_levels.empty() || m_map->width <= 0)
+	{
+		return 0.0;
+	}
+	return static_cast<double>(m_levels[0].width) / m_map->width; // level 0 is the highest-resolution view
+}
+
+void minimap::draw_view(renderer& target, const rect& dest_rect, double view_left_tile, double view_top_tile,
+                        double view_tiles_w, double view_tiles_h, sprite* marker, int player_tile_x,
+                        int player_tile_y, double marker_angle_degrees, std::size_t marker_frame)
+{
+	if (m_map == nullptr || m_levels.empty() || view_tiles_w <= 0.0 || view_tiles_h <= 0.0)
+	{
+		return;
+	}
+	const double requested_px_per_tile =
+		std::min(dest_rect.width / view_tiles_w, dest_rect.height / view_tiles_h);
+	// pick the COARSEST LOD whose native px/tile still covers the requested scale (so we downscale, never
+	// upscale-blur, with the least bandwidth); fall back to the finest (level 0) when even it is below the
+	// request - i.e. zoomed in past the sharpest level.
+	std::size_t chosen = 0;
+	for (std::size_t i = m_levels.size(); i-- > 0;)
+	{
+		chosen = i;
+		if (static_cast<double>(m_levels[i].width) / m_map->width >= requested_px_per_tile)
+		{
+			break;
+		}
+	}
+	const lod_level& level = m_levels[chosen];
+	const double ppt_x = static_cast<double>(level.width) / m_map->width;   // level px per tile
+	const double ppt_y = static_cast<double>(level.height) / m_map->height;
+	// the requested view as source pixels in this level + the dest-per-source scale
+	double sx = view_left_tile * ppt_x;
+	double sy = view_top_tile * ppt_y;
+	double sw = view_tiles_w * ppt_x;
+	double sh = view_tiles_h * ppt_y;
+	const double dpx = dest_rect.width / sw;
+	const double dpy = dest_rect.height / sh;
+	double dx = dest_rect.x;
+	double dy = dest_rect.y;
+	double dw = dest_rect.width;
+	double dh = dest_rect.height;
+	// clamp the source into the level, letterboxing the dest (the view can exceed a small map when fully out)
+	if (sx < 0.0)
+	{
+		dx -= sx * dpx;
+		dw += sx * dpx;
+		sw += sx;
+		sx = 0.0;
+	}
+	if (sy < 0.0)
+	{
+		dy -= sy * dpy;
+		dh += sy * dpy;
+		sh += sy;
+		sy = 0.0;
+	}
+	if (sx + sw > level.width)
+	{
+		const double over = sx + sw - level.width;
+		dw -= over * dpx;
+		sw -= over;
+	}
+	if (sy + sh > level.height)
+	{
+		const double over = sy + sh - level.height;
+		dh -= over * dpy;
+		sh -= over;
+	}
+	if (sw <= 0.0 || sh <= 0.0)
+	{
+		return;
+	}
+	target.push_clip(dest_rect);
+	target.draw_scaled(*level.sheet,
+	                   rect{static_cast<int>(std::lround(sx)), static_cast<int>(std::lround(sy)),
+	                        static_cast<int>(std::lround(sw)), static_cast<int>(std::lround(sh))},
+	                   rect{static_cast<int>(std::lround(dx)), static_cast<int>(std::lround(dy)),
+	                        static_cast<int>(std::lround(dw)), static_cast<int>(std::lround(dh))});
+	if (marker != nullptr)
+	{
+		// the player tile -> on-screen px through the SAME (clamped) level->dest mapping, so the marker sits
+		// exactly on its tile even when the map is letterboxed.
+		const int mx = static_cast<int>(std::lround(dx + ((player_tile_x + 0.5) * ppt_x - sx) * dpx));
+		const int my = static_cast<int>(std::lround(dy + ((player_tile_y + 0.5) * ppt_y - sy) * dpy));
+		marker->draw_rotated(target, marker_frame, mx, my, marker_angle_degrees);
+	}
+	target.pop_clip();
 }
 
 void minimap::draw(renderer& target, const rect& widget_rect, int player_tile_x, int player_tile_y,

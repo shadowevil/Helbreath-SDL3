@@ -48,12 +48,17 @@ character_sheet_test_screen::character_sheet_test_screen(screen_context& context
 	shield.equip_position = static_cast<int>(game::equip_position::left_hand);
 	m_mock_items = {dagger, shield};
 
-	auto sheet = std::make_unique<character_sheet_dialog>();
-	sheet->set_look(m_look);
-	sheet->set_items(m_mock_items);
-	sheet->set_stats({12, 1240, 5000, 118, 120, 76, 80, 55, 60}); // mock live stats for the dev host
-	sheet->center_in(m_context.target.ui_width(), 480);
-	m_dialogs.open(std::move(sheet));
+	// the dialog system only opens REGISTERED ids; register the configured sheet, then open it by id
+	m_dialogs.register_dialog(dialog_id::character_sheet, [this]()
+	                          {
+		                          auto sheet = std::make_unique<character_sheet_dialog>();
+		                          sheet->set_look(m_look);
+		                          sheet->set_items(m_mock_items);
+		                          sheet->set_stats({12, 1240, 5000, 118, 120, 76, 80, 55, 60}); // mock live stats
+		                          sheet->center_in(m_context.target.ui_width(), 480);
+		                          return sheet;
+	                          });
+	m_dialogs.open(dialog_id::character_sheet);
 }
 
 void character_sheet_test_screen::handle_event(const event& incoming)
@@ -68,13 +73,14 @@ void character_sheet_test_screen::handle_event(const event& incoming)
 
 void character_sheet_test_screen::update(double step_seconds)
 {
-	m_dialogs.update(step_seconds);
+	m_dialogs.update(step_seconds, m_context);
 }
 
 void character_sheet_test_screen::render(renderer& target)
 {
 	target.clear(background_color);
 	m_dialogs.render_under_hud(target, m_context);
+	m_dialogs.render_drag_overlay(target, m_context); // show the floating icon when dragging a worn item off
 	m_dialogs.render_over_hud(target, m_context);
 }
 

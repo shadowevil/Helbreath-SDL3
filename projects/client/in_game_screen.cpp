@@ -7,8 +7,11 @@
 #include "main_menu_screen.h"
 #include "renderer.h"
 #include "screen_manager.h"
+#include "bigmap_dialog.h"
 #include "character_sheet_dialog.h"
+#include "entering_dialog.h"
 #include "item_catalog.h"
+#include "minimap_dialog.h"
 #include "portrait.h"
 #include "settings_dialog.h"
 #include "sprite.h"
@@ -229,7 +232,6 @@ constexpr int character_anchor_x = 320;
 constexpr int character_anchor_y = 248;
 constexpr int title_y = 24;
 constexpr int location_y = 46;
-constexpr int status_y = 220;
 
 // the in-game HUD bar (ui_widgets::hud): a 640x82 strip flush across the bottom of the view. The
 // element offsets are HUD-local and were derived from the reference composite (new_hud_bar.png).
@@ -363,13 +365,6 @@ std::string format_exp_value(std::uint64_t current, std::uint64_t next, exp_valu
 	}
 }
 
-// A square minimap widget flush in the top-right corner of the view.
-constexpr int minimap_frame_size = 168; // the framed minimap widget (ui_widgets::minimap_frame art)
-constexpr int minimap_border = 13;      // the frame's border thickness; the map shows in the inner hole
-constexpr int minimap_overlap = 2;      // grow the map under the frame's inner edge so there is no seam
-constexpr int minimap_size = minimap_frame_size - 2 * (minimap_border - minimap_overlap); // 146
-constexpr int minimap_margin = 0;
-
 constexpr int tile_pixels = 32;
 // BASE radius (at zoom L=1), in tiles, of the ground drawn around the player. This is a RENDER margin:
 // 14 tiles reaches past every corner of the 640x480 view (the farthest is ~12.7 tiles away), so the
@@ -475,6 +470,35 @@ private:
 	const std::unordered_set<std::uint32_t>& m_occupied;
 };
 
+// The server-streamed area-of-interest messages - the ones that fill the four per-map collections (remote
+// entities, static objects, ground items, teleport tiles). During a teleport fade-out these are buffered
+// and replayed at the midpoint swap so the old map stays visible until full black; every other message
+// (movement reconcile, combat, vitals, the warp itself, the server clock, inventory) applies live.
+[[nodiscard]] bool is_streamed_aoi(hb::shared::net::message_id id)
+{
+	using msg = hb::shared::net::message_id;
+	switch (id)
+	{
+	case msg::entity_appeared:
+	case msg::entity_moved:
+	case msg::entity_vanished:
+	case msg::entity_stopped:
+	case msg::entity_equipment_updated:
+	case msg::object_appeared:
+	case msg::object_vanished:
+	case msg::ground_item_appeared:
+	case msg::ground_item_vanished:
+	case msg::teleport_tile_appeared:
+	case msg::teleport_tile_vanished:
+#ifdef DEF_CLAUDE_TESTING
+	case msg::creature_spawn_region:
+#endif
+		return true;
+	default:
+		return false;
+	}
+}
+
 } // namespace
 
 in_game_screen::in_game_screen(screen_context& context, std::string world_host,
@@ -486,6 +510,8 @@ in_game_screen::in_game_screen(screen_context& context, std::string world_host,
 	m_camera.follow(m_player); // the view tracks the local player by default
 	reset_session_view_state(); // a clean dev view-state + run latch for this enter
 	apply_camera_zoom(default_camera_zoom); // seat the hard-coded zoom (view size + radii); not a user setting
+	register_dialogs();        // before any open() (load_world_map opens the minimap, capture hooks open more)
+	m_dialogs.open(dialog_id::entering); // the "entering the world" popup, shown until we spawn (or entry fails)
 	m_networked = true;        // connected play: predicted steps are validated by the world server
 #ifdef DEF_CLAUDE_TESTING
 	m_auto_move_on_enter = m_context.auto_move_after_enter; // end-to-end move-protocol test hook
@@ -495,17 +521,13 @@ in_game_screen::in_game_screen(screen_context& context, std::string world_host,
 #pragma warning(suppress : 4996)
 	m_open_inventory_on_enter = std::getenv("HB_OPEN_INVENTORY") != nullptr; // auto-open the bag for capture
 #pragma warning(suppress : 4996)
-	m_inventory_demo = std::getenv("HB_INVENTORY_DEMO") != nullptr; // grab the first item for the capture
-#pragma warning(suppress : 4996)
-	m_inventory_drag = std::getenv("HB_INVENTORY_DRAG") != nullptr; // also drag + release it (persist round-trip)
-#pragma warning(suppress : 4996)
 	m_open_charsheet_on_enter = std::getenv("HB_OPEN_CHARSHEET") != nullptr; // auto-open the Character window
 #pragma warning(suppress : 4996)
 	m_auto_equip_on_enter = std::getenv("HB_AUTO_EQUIP") != nullptr; // equip the first bag item (equip-path test)
 #endif
 	if (!m_connection.begin(world_host, world_port))
 	{
-		m_phase = phase::failed;
+		mark_enter_failed();
 		return;
 	}
 	// queue the claim immediately; it buffers until the connect handshake settles
@@ -524,6 +546,7 @@ in_game_screen::in_game_screen(screen_context& context, local_test test)
 	m_camera.follow(m_player); // the view tracks the spawned player by default
 	reset_session_view_state(); // a clean dev view-state + run latch for this enter (test modes set theirs below)
 	apply_camera_zoom(default_camera_zoom); // seat the hard-coded zoom (view size + radii); not a user setting
+	register_dialogs(); // before any open() (incl. load_world_map's minimap + the local-test seeding below)
 	// no servers: load the named map locally, stand at its center, go straight to entered so the
 	// renderer / minimap can be measured on any map (load_world_map builds the atlas + loads the
 	// minimap's pre-baked LOD pyramid pak)
@@ -546,9 +569,45 @@ in_game_screen::in_game_screen(screen_context& context, local_test test)
 
 	if (test.mode == "inventory")
 	{
-		m_inventory.toggle(); // verification capture: open the inventory window
-		m_dialogs.open(std::make_unique<settings_dialog>(m_context)); // + a dialog, to confirm the HUD sits over both
-		m_inventory_front = true; // focus the inventory so it draws OVER the dialog (verifies focus order)
+		// + a settings dialog first, then the inventory ON TOP (opened last = topmost), to confirm the HUD
+		// sits over both and the manager's z-order works for the ported inventory.
+		m_dialogs.open(dialog_id::settings);
+		// seed a couple of bag items so the ported inventory shows real icons (the local test has no server)
+		panel_item dagger;
+		dagger.guid = 1;
+		dagger.display_id = 1; // dirk
+		dagger.pos_x = 24;
+		dagger.pos_y = 24;
+		dagger.equip_position = 8;
+		dagger.name = "Dagger";
+		panel_item shield;
+		shield.guid = 2;
+		shield.display_id = 22; // woodshield
+		shield.pos_x = 70;
+		shield.pos_y = 24;
+		shield.equip_position = 7;
+		shield.name = "Wooden Shield";
+		m_owned_items = {dagger, shield};
+		m_dialogs.open(dialog_id::inventory);
+	}
+
+	if (test.mode == "bigmap")
+	{
+		m_dialogs.open(dialog_id::big_map); // server-less screenshot of the big-map dialog
+	}
+
+	if (test.mode == "entering" || test.mode == "entering_failed")
+	{
+		// server-less screenshot of the "entering the world" popup (drawn over the loaded map here). The failed
+		// variant swaps in the failure notice the real connect path shows on a denied / dropped entry.
+		m_dialogs.open(dialog_id::entering);
+		if (test.mode == "entering_failed")
+		{
+			if (auto* entering = m_dialogs.find_as<entering_dialog>(dialog_id::entering))
+			{
+				entering->set_message(std::string(lang::get("world.enter_failed")));
+			}
+		}
 	}
 
 	if (test.mode == "observer")
@@ -642,6 +701,17 @@ void in_game_screen::reset_session_view_state()
 	g.run_toggle = false;
 }
 
+void in_game_screen::mark_enter_failed()
+{
+	m_phase = phase::failed;
+	// swap the still-open "entering" popup to the failure notice; Escape (which a non-modal popup lets through)
+	// then bails back to character selection.
+	if (auto* entering = m_dialogs.find_as<entering_dialog>(dialog_id::entering))
+	{
+		entering->set_message(std::string(lang::get("world.enter_failed")));
+	}
+}
+
 void in_game_screen::apply_spawn(const hb::shared::net::world_enter_response& spawn)
 {
 	m_player.look() = spawn.look;
@@ -665,6 +735,7 @@ void in_game_screen::apply_spawn(const hb::shared::net::world_enter_response& sp
 	m_map_damage_allowed = spawn.damage_allowed != 0;
 	m_map_name = spawn.map_name;
 	m_phase = phase::entered;
+	m_dialogs.close(dialog_id::entering); // we are in the world now: dismiss the "entering" popup
 	hb::log::info("entered world '{}' as '{}' (object {}) at ({},{})", spawn.map_name, spawn.name,
 	              spawn.object_id, spawn.x, spawn.y);
 	// fresh entry: no streamed world state yet (the server streams the spawn AOI right after this). This
@@ -678,17 +749,13 @@ void in_game_screen::apply_spawn(const hb::shared::net::world_enter_response& sp
 	// not re-send it), so the bag persists across maps.
 	m_owned_items.clear();
 #ifdef DEF_CLAUDE_TESTING
-	if (m_open_inventory_on_enter && !m_inventory.is_open())
+	if (m_open_inventory_on_enter && !m_dialogs.is_open(dialog_id::inventory))
 	{
-		m_inventory.toggle();          // capture hook: open the bag so the streamed items are visible
-		m_inventory_front = true;
+		m_dialogs.open(dialog_id::inventory); // capture hook: open the bag so the streamed items are visible
 	}
-	if (m_open_charsheet_on_enter && m_dialogs.find("character_sheet") == nullptr)
+	if (m_open_charsheet_on_enter && !m_dialogs.is_open(dialog_id::character_sheet))
 	{
-		auto sheet = std::make_unique<character_sheet_dialog>();
-		sheet->set_unequip_handler([this](std::uint64_t guid) { send_unequip(guid); });
-		sheet->center_in(m_context.target.ui_width(), 480);
-		m_dialogs.open(std::move(sheet));
+		m_dialogs.open(dialog_id::character_sheet);
 	}
 #endif
 	m_ground_items.clear();
@@ -712,11 +779,23 @@ void in_game_screen::apply_spawn(const hb::shared::net::world_enter_response& sp
 void in_game_screen::apply_warp(const hb::shared::net::world_warp& warp)
 {
 	// Snap the player to the destination (no slide) facing the warp direction, standing. The server is
-	// authoritative. This runs at the fade-out midpoint, behind full black, so the swap is hidden. The
-	// OLD-map dynamic state (objects, teleport tiles, remote entities, movement) was ALREADY dropped in
-	// begin_warp, BEFORE the server streamed the new map's AOI - so the streams that arrive during the
-	// fade survive into here instead of being wiped. This step only re-homes the view and loads the new
-	// map's tiles / art / minimap; it must NOT clear the streamed sets.
+	// authoritative. This runs at the fade-out midpoint, behind full black, so the swap is hidden.
+	//
+	// Drop the OLD map's streamed AOI NOW (deferred from begin_warp so those objects stayed visible through
+	// the fade-out instead of popping out while the screen was still bright). The NEW map's AOI that streamed
+	// in during the fade was buffered in m_warp_aoi_buffer; flag it for replay so it is reapplied AFTER this
+	// clear (clearing it here would wipe the new streams too). The frame loop runs update() (this) then
+	// poll_network() then render(), so the replay drains in this SAME frame's pump, before the frame is drawn
+	// - the sets are repopulated the instant the swap becomes visible (no empty-map flash).
+	m_map_objects.clear();
+	m_teleport_tiles.clear();
+	m_remote_entities.clear();
+	m_ground_items.clear();
+#ifdef DEF_CLAUDE_TESTING
+	m_creature_spawns.clear();
+#endif
+	m_warp_replay_ready = true;
+
 	m_player.set_tile(warp.x, warp.y);
 	m_player.set_direction(warp.direction);
 	m_player.start_action(game::entity_action::stand_peace);
@@ -737,21 +816,16 @@ void in_game_screen::begin_warp(const hb::shared::net::world_warp& warp)
 	m_warp_fade = warp_fade::out;
 	m_warp_fade_seconds = 0.0;
 	m_player.start_action(game::entity_action::stand_peace); // idle on the tile while the screen fades out
+	// start this warp's AOI buffer clean: a second (server-forced) warp arriving mid-fade restarts the fade
+	// here, and any AOI buffered for the abandoned destination must not bleed into the new one's replay.
+	m_warp_aoi_buffer.clear();
+	m_warp_replay_ready = false;
 
-	// Drop ALL old-map state the instant the warp arrives - this MUST happen here, not at the midpoint
-	// swap. The server streams the new map's AOI (objects, teleport tiles, entities) immediately after the
-	// warp message, in the same tick, so those streams reach the client DURING the fade. If we cleared at
-	// apply_warp (the midpoint) we would wipe them, and the new map would render empty until the player
-	// walked out of and back into range. Clearing here means the new streams land in an empty set and
-	// survive the swap. Movement/path go too: input is locked while fading, but a held mouse or a pending
-	// goal would otherwise re-path the moment we land.
-	m_map_objects.clear();
-	m_teleport_tiles.clear();
-	m_remote_entities.clear();
-	m_ground_items.clear();
-#ifdef DEF_CLAUDE_TESTING
-	m_creature_spawns.clear(); // the new map's spawn regions re-stream after the warp, like objects/teleports
-#endif
+	// The OLD map's streamed AOI (objects, teleport tiles, remote entities) is deliberately NOT cleared here:
+	// it stays on screen so the old map looks normal until the fade reaches full black. The new map's AOI,
+	// which the server streams during the fade, is buffered (poll_network) and the swap + replay happen
+	// together at the fade-out midpoint (apply_warp). Movement/path DO go now: input is locked while fading,
+	// but a held mouse or a pending goal would otherwise re-path the moment we land.
 	m_path.clear();
 	m_path_index = 0;
 	m_has_move_goal = false;
@@ -819,6 +893,9 @@ void in_game_screen::load_world_map()
 	}
 
 	load_map_objects();
+	// the minimap is a draggable corner dialog now; update() reconciles it open/closed each frame against the
+	// Game "Show minimap" setting AND whether this map actually has minimap data, so it survives warps (it
+	// stays open + keeps its corner) and respects the toggle uniformly however it was flipped.
 }
 
 std::size_t in_game_screen::draw_map(renderer& target)
@@ -1038,6 +1115,89 @@ void in_game_screen::draw_player_equipment(const game::entity& subject, std::spa
 	}
 	m_context.entities.draw_equipment(subject.look(), worn, static_cast<std::uint8_t>(subject.action()),
 	                                  subject.animation_frame(), x, y);
+}
+
+void in_game_screen::register_dialogs()
+{
+	// the registry is the explicit gate: only these ids can ever be opened, and each factory is the single
+	// place an instance is built + wired. Registered once per screen entry, before any open().
+	m_dialogs.register_dialog(dialog_id::inventory, [this]() { return make_inventory_dialog(); });
+	m_dialogs.register_dialog(dialog_id::character_sheet, [this]() { return make_character_sheet_dialog(); });
+	m_dialogs.register_dialog(dialog_id::minimap, [this]() { return make_minimap_dialog(); });
+	m_dialogs.register_dialog(dialog_id::big_map, [this]() { return make_big_map_dialog(); });
+	m_dialogs.register_dialog(dialog_id::settings, [this]() { return std::make_unique<settings_dialog>(m_context); });
+	m_dialogs.register_dialog(dialog_id::entering, []() { return std::make_unique<entering_dialog>(); });
+	// the world is the fallback drop target: a drop on no dialog lands on the player's tile (a future seam).
+	m_dialogs.broker().set_world_drop_handler(
+		[this](const drag_payload& payload) { return drop_item_on_player_tile(payload); });
+}
+
+std::unique_ptr<dialog> in_game_screen::make_inventory_dialog()
+{
+	auto inv = std::make_unique<inventory_dialog>();
+	inv->set_wearer_sex(m_player.look().sex);
+	// a finished drag persists the new bag position; a double-click on a bag item equips it (server resolves
+	// the slot). Both reach the screen through these handlers, the same way the Character window's unequip does.
+	// Apply the move to our owned-items source FIRST (optimistic): the dialog is re-fed m_owned_items every
+	// frame, so without this the next frame snaps the icon back to its old slot (the server's resnapshot may be
+	// a round-trip away, and in the local test there is no server at all). The server stays authoritative - a
+	// rejected move simply resnapshots the old position back over this.
+	inv->set_move_handler([this](std::uint64_t guid, int x, int y, int z)
+	                      {
+		                      for (panel_item& owned : m_owned_items)
+		                      {
+			                      if (owned.guid == guid)
+			                      {
+				                      owned.pos_x = x;
+				                      owned.pos_y = y;
+				                      owned.pos_z = z;
+				                      break;
+			                      }
+		                      }
+		                      send_inventory_move(guid, x, y, z);
+	                      });
+	inv->set_equip_handler([this](std::uint64_t guid) { send_equip(guid); });
+	// the bag is a drop target too: dropping a WORN item (dragged off the Character doll) here unequips it.
+	inv->set_unequip_handler([this](std::uint64_t guid) { send_unequip(guid); });
+	return inv;
+}
+
+std::unique_ptr<dialog> in_game_screen::make_character_sheet_dialog()
+{
+	auto sheet = std::make_unique<character_sheet_dialog>();
+	// taking a worn item off (double-click a slot, or drag it to the bag) sends an unequip; dragging a bag
+	// item onto the window equips it; the live look / items / banner / stats are fed each frame from update().
+	sheet->set_unequip_handler([this](std::uint64_t guid) { send_unequip(guid); });
+	sheet->set_equip_handler([this](std::uint64_t guid) { send_equip(guid); });
+	sheet->center_in(m_context.target.ui_width(), 480);
+	return sheet;
+}
+
+std::unique_ptr<dialog> in_game_screen::make_minimap_dialog()
+{
+	auto mm = std::make_unique<minimap_dialog>();
+	mm->set_minimap(&m_minimap);
+	// a wheel-zoom over the minimap mirrors into the Settings Debug tab's minimap-zoom control (one source).
+	mm->set_zoom_changed_handler(
+		[this]() { m_context.game.debug_minimap_zoom = static_cast<int>(m_minimap.zoom()); });
+	return mm;
+}
+
+std::unique_ptr<dialog> in_game_screen::make_big_map_dialog()
+{
+	auto bm = std::make_unique<bigmap_dialog>();
+	bm->set_minimap(&m_minimap); // the near-full-screen map draws the same per-map LOD pyramid, zoomed + panned
+	return bm;
+}
+
+bool in_game_screen::drop_item_on_player_tile(const drag_payload& payload)
+{
+	// FUTURE SEAM: drop the item on the LOCAL PLAYER's tile (m_player.tile_x()/tile_y()), regardless of where
+	// on the world it was released. When the ground-item system lands this queues a drop_item_request{guid}
+	// (and optimistically removes the item from m_owned_items / m_equipped_items). Until then there is nowhere
+	// to put it, so report not-handled and the source snaps the icon back. Only THIS method changes then.
+	static_cast<void>(payload);
+	return false;
 }
 
 bool in_game_screen::attackable_target(const game::entity& target) const
@@ -1985,7 +2145,7 @@ void in_game_screen::draw_fps_counter(renderer& target)
 
 rect in_game_screen::hud_scale_rect(const rect& r) const
 {
-	const float s = std::clamp(m_context.graphics.action_bar_scale, min_action_bar_scale, max_action_bar_scale);
+	const float s = effective_action_bar_scale(m_context.graphics.action_bar_scale);
 	const float cx = view_width / 2.0f; // the bar is authored around the 640 centre...
 	const float win_cx = static_cast<float>(m_context.target.ui_width()) / 2.0f; // ...and re-centred on the
 	const float cy = static_cast<float>(view_height);                            // window's bottom-centre
@@ -1997,27 +2157,12 @@ rect in_game_screen::hud_scale_rect(const rect& r) const
 
 void in_game_screen::hud_local_point(int screen_x, int screen_y, int& local_x, int& local_y) const
 {
-	const float s = std::clamp(m_context.graphics.action_bar_scale, min_action_bar_scale, max_action_bar_scale);
+	const float s = effective_action_bar_scale(m_context.graphics.action_bar_scale);
 	const float cx = view_width / 2.0f;
 	const float win_cx = static_cast<float>(m_context.target.ui_width()) / 2.0f;
 	const float cy = static_cast<float>(view_height);
 	local_x = static_cast<int>(std::lround(cx + (static_cast<float>(screen_x) - win_cx) / s));
 	local_y = static_cast<int>(std::lround(cy + (static_cast<float>(screen_y) - cy) / s));
-}
-
-rect in_game_screen::minimap_widget_rect() const
-{
-	return rect{m_context.target.ui_width() - minimap_frame_size - minimap_margin, minimap_margin,
-	            minimap_frame_size, minimap_frame_size};
-}
-
-// the area the map renders into - the frame's hole grown by minimap_overlap on each side so the map
-// tucks under the frame's inner edge (no seam); the opaque border covers the overlap
-rect in_game_screen::minimap_content_rect() const
-{
-	const rect widget = minimap_widget_rect();
-	const int inset = minimap_border - minimap_overlap;
-	return rect{widget.x + inset, widget.y + inset, minimap_size, minimap_size};
 }
 
 void in_game_screen::leave_to_menu()
@@ -2028,49 +2173,13 @@ void in_game_screen::leave_to_menu()
 
 void in_game_screen::handle_event(const event& incoming)
 {
-	// dialog windows get first crack. A modal blocks everything (including Esc-to-leave); the non-modal
-	// Settings window does not consume Esc, so Esc still leaves the world.
-	// focus order between the inventory and the dialog windows: the last one clicked sits on top and gets
-	// events first. A modal dialog always wins (the manager blocks everything while one is up).
-	// the inventory panel handles its own hover/drag of items; a finished drag asks us to persist the move.
-	const auto route_inventory = [&]()
+	// every window - the inventory now included - is a dialog in the manager, which owns focus / z-order
+	// (click-to-raise) and the item-drag broker. A modal blocks everything (including Esc-to-leave); the
+	// non-modal windows do not consume Esc, so Esc still leaves the world. The inventory's finished drags /
+	// double-click equips reach us through its handlers (wired when it is opened), not a separate path.
+	if (m_dialogs.handle_event(incoming, m_context))
 	{
-		panel_item_move move;
-		const bool consumed =
-			m_inventory.handle_event(incoming, m_context, m_owned_items, m_player.look().sex, move);
-		if (move.committed)
-		{
-			send_inventory_move(move.guid, move.pos_x, move.pos_y, move.pos_z);
-		}
-		if (move.equip_guid != 0)
-		{
-			send_equip(move.equip_guid); // double-clicked a bag item: equip it (server resolves the slot)
-		}
-		return consumed;
-	};
-	if (m_inventory_front && !m_dialogs.has_modal())
-	{
-		if (route_inventory())
-		{
-			return;
-		}
-		if (m_dialogs.handle_event(incoming, m_context))
-		{
-			if (incoming.type == event_type::mouse_button_down) { m_inventory_front = false; }
-			return;
-		}
-	}
-	else
-	{
-		if (m_dialogs.handle_event(incoming, m_context))
-		{
-			return;
-		}
-		if (route_inventory())
-		{
-			if (incoming.type == event_type::mouse_button_down) { m_inventory_front = true; }
-			return;
-		}
+		return;
 	}
 	if (incoming.type == event_type::key_down && incoming.key == key_code::escape)
 	{
@@ -2083,6 +2192,23 @@ void in_game_screen::handle_event(const event& incoming)
 	{
 		m_context.game.run_toggle = !m_context.game.run_toggle;
 		hb::log::info("run toggle {}", m_context.game.run_toggle ? "on" : "off");
+		return;
+	}
+	// M (no Ctrl) toggles the near-full-screen big map (Ctrl+M, below, is the corner-minimap show/hide).
+	if (incoming.type == event_type::key_down && incoming.key == key_code::m && !incoming.ctrl)
+	{
+		m_dialogs.toggle(dialog_id::big_map);
+		return;
+	}
+	// Ctrl+M shows/hides the corner minimap (a persisted Game setting; update() reconciles the actual window).
+	if (incoming.type == event_type::key_down && incoming.key == key_code::m && incoming.ctrl)
+	{
+		m_context.game.show_minimap = !m_context.game.show_minimap;
+		if (m_context.persist_game_settings)
+		{
+			m_context.persist_game_settings();
+		}
+		hb::log::info("minimap {}", m_context.game.show_minimap ? "shown" : "hidden");
 		return;
 	}
 	// Tab toggles the combat stance (peace <-> combat). Peace stance's basic swing is the attack_peace pose
@@ -2169,15 +2295,7 @@ void in_game_screen::handle_event(const event& incoming)
 		}
 	}
 #endif
-	// zoom only when the cursor is over a VISIBLE minimap, so the wheel does not zoom from anywhere - and an
-	// interior map with no minimap never captures the wheel (the area stays a normal part of the view).
-	if (incoming.type == event_type::mouse_wheel && incoming.wheel != 0 && !m_minimap.is_empty() &&
-	    minimap_widget_rect().contains(incoming.x, incoming.y))
-	{
-		m_minimap.cycle_zoom(incoming.wheel > 0 ? 1 : -1); // wheel up = zoom in (toward zoomed-in)
-		m_context.game.debug_minimap_zoom = static_cast<int>(m_minimap.zoom()); // keep the Debug tab in step
-		return;
-	}
+	// (the wheel-over-minimap zoom now lives in minimap_dialog, which consumes it before this point.)
 	// the + / - keys zoom the minimap too (no cursor position needed); ignored when this map has no minimap
 	if (incoming.type == event_type::key_down && incoming.key == key_code::plus && !m_minimap.is_empty())
 	{
@@ -2222,32 +2340,20 @@ void in_game_screen::handle_event(const event& incoming)
 					if (cell == hud_settings_cell)
 					{
 						// the bottom-right action button is the ONLY way to open Settings (user rule)
-						if (m_dialogs.find("settings") == nullptr)
+						if (!m_dialogs.is_open(dialog_id::settings))
 						{
-							m_dialogs.open(std::make_unique<settings_dialog>(m_context));
-							m_inventory_front = false; // a dialog just took focus
+							m_dialogs.open(dialog_id::settings);
 						}
 					}
 					else if (cell == hud_inventory_cell)
 					{
-						m_inventory.toggle(); // the (0,1) action button shows/hides the inventory window
-						m_inventory_front = m_inventory.is_open(); // opening it focuses it over the dialogs
+						// the (0,1) action button shows/hides the inventory window (now a dialog)
+						m_dialogs.toggle(dialog_id::inventory);
 					}
 					else if (cell == hud_character_cell)
 					{
 						// the (0,0) action button toggles the Character window (equipment + stats)
-						if (m_dialogs.find("character_sheet") != nullptr)
-						{
-							m_dialogs.close_by_id("character_sheet");
-						}
-						else
-						{
-							auto sheet = std::make_unique<character_sheet_dialog>();
-							sheet->set_unequip_handler([this](std::uint64_t guid) { send_unequip(guid); });
-							sheet->center_in(m_context.target.ui_width(), 480);
-							m_dialogs.open(std::move(sheet));
-							m_inventory_front = false; // a dialog just took focus
-						}
+						m_dialogs.toggle(dialog_id::character_sheet);
 					}
 					else
 					{
@@ -2259,11 +2365,17 @@ void in_game_screen::handle_event(const event& incoming)
 		}
 	}
 
-	// left click sets a walk destination and paths to it; holding re-paths toward the cursor (handled
-	// in update). Clicks over a VISIBLE minimap are zoom-only, never a move command; on a map with no
-	// minimap that whole corner is just part of the world and clicking it walks there as normal.
-	if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left &&
-	    (m_minimap.is_empty() || !minimap_widget_rect().contains(incoming.x, incoming.y)))
+	// a full-screen window (the big map) covers the play field: swallow world move/attack/face clicks while it
+	// is up (the action bar above still works - it is handled before this point). Closing it restores play.
+	if (m_dialogs.blocks_world_input())
+	{
+		return;
+	}
+
+	// left click sets a walk destination and paths to it; holding re-paths toward the cursor (handled in
+	// update). A click on the minimap is consumed by its dialog (which drags / zooms) before this point, so a
+	// left-click that reaches here is never on the minimap and always a world command.
+	if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left)
 	{
 		// clicking your OWN character (sprite or foot tile) initiates a pickup, never a move - checked first
 		// so the click can never fall through to a walk command.
@@ -2329,77 +2441,54 @@ void in_game_screen::handle_event(const event& incoming)
 
 void in_game_screen::update(double step_seconds)
 {
-	m_dialogs.update(step_seconds);
-	// feed the open Character window the live appearance + equipped items each frame (the id uniquely
-	// identifies the type, so the cast is safe; the manager owns the dialog).
-	if (dialog* sheet_dialog = m_dialogs.find("character_sheet"))
+	m_dialogs.update(step_seconds, m_context);
+	// feed the open Character window the live appearance + equipped items each frame.
+	if (auto* sheet = m_dialogs.find_as<character_sheet_dialog>(dialog_id::character_sheet))
 	{
-		auto& sheet = static_cast<character_sheet_dialog&>(*sheet_dialog);
-		sheet.set_look(m_player.look());
-		sheet.set_items(m_equipped_items);
+		sheet->set_look(m_player.look());
+		sheet->set_items(m_equipped_items);
 		// the live banner: our character name, the real faction label (e.g. "Traveler" - no faction state yet),
 		// and the current map + tile coordinates.
-		sheet.set_identity(m_character, faction_label(m_player.get_faction(), true, m_player.get_engagement(),
-		                                              m_player.is_criminal()));
-		sheet.set_location(m_map_name, m_player.tile_x(), m_player.tile_y());
-		sheet.set_stats({m_vitals.level, m_vitals.experience, m_vitals.experience_next, m_vitals.hp,
-		                 m_vitals.max_hp, m_vitals.mp, m_vitals.max_mp, m_vitals.sp, m_vitals.max_sp});
+		sheet->set_identity(m_character, faction_label(m_player.get_faction(), true, m_player.get_engagement(),
+		                                               m_player.is_criminal()));
+		sheet->set_location(m_map_name, m_player.tile_x(), m_player.tile_y());
+		sheet->set_stats({m_vitals.level, m_vitals.experience, m_vitals.experience_next, m_vitals.hp,
+		                  m_vitals.max_hp, m_vitals.mp, m_vitals.max_mp, m_vitals.sp, m_vitals.max_sp});
 	}
-	m_inventory.update(step_seconds); // counts down the bag's double-click-to-equip window
+	// feed the open inventory window the live bag items + wearer sex each frame (it is a dialog now; its
+	// double-click timer counts down in its own update via the manager).
+	if (auto* inv = m_dialogs.find_as<inventory_dialog>(dialog_id::inventory))
+	{
+		inv->set_items(m_owned_items);
+		inv->set_wearer_sex(m_player.look().sex);
+	}
+	// reconcile the minimap's open/closed state with the Game "Show minimap" setting (only ever shown when the
+	// map actually has minimap data). This is the single place the toggle takes effect, however it was flipped
+	// (the Game tab, Ctrl+M, or a fresh map without a minimap), so all those paths stay consistent.
+	const bool want_minimap = m_context.game.show_minimap && !m_minimap.is_empty();
+	if (want_minimap != m_dialogs.is_open(dialog_id::minimap))
+	{
+		want_minimap ? m_dialogs.open(dialog_id::minimap) : m_dialogs.close(dialog_id::minimap);
+	}
+	// feed the minimap window the live player tile + facing each frame
+	if (auto* mm = m_dialogs.find_as<minimap_dialog>(dialog_id::minimap))
+	{
+		mm->set_player(m_player.tile_x(), m_player.tile_y());
+		mm->set_facing(static_cast<int>(m_player.facing()));
+	}
+	// feed the open big map the live player tile / facing / map name each frame (it draws the same LOD pyramid)
+	if (auto* bm = m_dialogs.find_as<bigmap_dialog>(dialog_id::big_map))
+	{
+		bm->set_player(m_player.tile_x(), m_player.tile_y());
+		bm->set_facing(static_cast<int>(m_player.facing()));
+		bm->set_map_name(m_map_name);
+	}
 #ifdef DEF_CLAUDE_TESTING
 	// equip-path test hook: once the bag snapshot has arrived, equip the first bag item (fires once)
 	if (m_auto_equip_on_enter && !m_auto_equip_done && m_networked && !m_owned_items.empty())
 	{
 		send_equip(m_owned_items.front().guid);
 		m_auto_equip_done = true;
-	}
-#endif
-#ifdef DEF_CLAUDE_TESTING
-	// capture hook: once the server has streamed the bag in, grab the first item + park the cursor on it so
-	// the highlight + held tooltip render for the screenshot (fires once).
-	if (m_inventory_demo && !m_inventory_demo_done && m_inventory.is_open() && !m_owned_items.empty())
-	{
-		int cursor_x = m_context.mouse_x;
-		int cursor_y = m_context.mouse_y;
-		m_inventory.demo_grab_first(m_context, m_owned_items, m_player.look().sex, cursor_x, cursor_y);
-		m_context.mouse_x = cursor_x;
-		m_context.mouse_y = cursor_y;
-		if (m_inventory_drag)
-		{
-			// drive a full drag through the real panel path: move a fixed delta, then release. The release
-			// commits, so we send the move exactly as the live routing would, persisting the new position.
-			const int target_x = cursor_x + 90;
-			const int target_y = cursor_y - 40;
-			panel_item_move move;
-			// a press first, so the grab's raise-to-front runs (demo_grab_first parks the cursor but skips
-			// the press handler where the raise lives); then move + release commit it, persisting pos_z too.
-			event press;
-			press.type = event_type::mouse_button_down;
-			press.button = mouse_button::left;
-			press.x = cursor_x;
-			press.y = cursor_y;
-			m_inventory.handle_event(press, m_context, m_owned_items, m_player.look().sex, move);
-			event drag_move;
-			drag_move.type = event_type::mouse_move;
-			drag_move.x = target_x;
-			drag_move.y = target_y;
-			m_inventory.handle_event(drag_move, m_context, m_owned_items, m_player.look().sex, move);
-			event drag_release;
-			drag_release.type = event_type::mouse_button_up;
-			drag_release.button = mouse_button::left;
-			drag_release.x = target_x;
-			drag_release.y = target_y;
-			m_inventory.handle_event(drag_release, m_context, m_owned_items, m_player.look().sex, move);
-			if (move.committed)
-			{
-				send_inventory_move(move.guid, move.pos_x, move.pos_y, move.pos_z);
-				hb::log::info("inventory demo: dragged item {} to ({},{},z{})", move.guid, move.pos_x, move.pos_y,
-				              move.pos_z);
-			}
-			m_context.mouse_x = target_x;
-			m_context.mouse_y = target_y;
-		}
-		m_inventory_demo_done = true;
 	}
 #endif
 	// the spawned player is a live entity: advance its animation clock so it idles like
@@ -2792,6 +2881,15 @@ void in_game_screen::poll_network()
 
 	std::vector<hb::shared::net::message> received;
 	const bool alive = m_connection.pump(received);
+	// a teleport swap just completed (apply_warp): replay the new map's AOI that was buffered during the
+	// fade-out, by prepending it ahead of this pump's fresh messages so it flows through the same handlers
+	// below (in chronological order: the buffered streams first, then anything newer this frame).
+	if (m_warp_replay_ready)
+	{
+		received.insert(received.begin(), m_warp_aoi_buffer.begin(), m_warp_aoi_buffer.end());
+		m_warp_aoi_buffer.clear();
+		m_warp_replay_ready = false;
+	}
 	for (const auto& incoming : received)
 	{
 		const auto id = hb::shared::net::peek_message_id(incoming);
@@ -2809,12 +2907,22 @@ void in_game_screen::poll_network()
 			else
 			{
 				hb::log::warning("world entry denied (result {})", static_cast<int>(spawn->result));
-				m_phase = phase::failed;
+				mark_enter_failed();
 			}
 			continue;
 		}
 		if (m_phase == phase::entered)
 		{
+			// a teleport fade-out is playing: the new map's AOI streams in early (right after the world_warp).
+			// buffer it and replay it through THESE SAME handlers right after the midpoint swap (apply_warp sets
+			// m_warp_replay_ready, drained above), so the OLD map's objects stay visible until full black AND the
+			// NEW map's streams survive the clear-on-swap. all other messages (movement, combat, vitals, the warp
+			// itself, the clock, inventory) apply live.
+			if (m_warp_fade == warp_fade::out && id && is_streamed_aoi(*id))
+			{
+				m_warp_aoi_buffer.push_back(incoming);
+				continue;
+			}
 			// reconcile predicted movement against the server's verdict
 			if (id == hb::shared::net::message_id::move_confirm)
 			{
@@ -3178,7 +3286,7 @@ void in_game_screen::poll_network()
 	if (!alive && m_phase == phase::connecting)
 	{
 		hb::log::warning("world connection dropped before entry");
-		m_phase = phase::failed;
+		mark_enter_failed();
 	}
 }
 
@@ -3308,31 +3416,15 @@ void in_game_screen::render(renderer& target)
 		body.draw_text_shadowed(target, exit_hint, (ui_w - body.measure_text(exit_hint)) / 2,
 		                        title_y - body.get_line_height(), label_color, label_shadow);
 
-		// the player marker is the facing arrow (points north at 0 degrees), rotated to the heading
-		// (directions are 0-7 clockwise from north, so 45 degrees per step)
-		m_minimap.draw(target, minimap_content_rect(), m_player.tile_x(), m_player.tile_y(),
-		               &m_context.ui_widgets[ui_widgets::player_marker],
-		               static_cast<double>(m_player.facing()) * 45.0, ui_widgets::hud_player_marker);
-		if (!m_minimap.is_empty())
-		{
-			const rect mm = minimap_widget_rect();
-			m_context.ui_widgets[ui_widgets::minimap_frame].draw(target, ui_widgets::hud_minimap_frame, mm.x,
-			                                                     mm.y);
-		}
+		// the minimap is now a draggable dialog (minimap_dialog) drawn with the other windows below.
 
-		// normal dialogs (the Settings window) and the inventory render UNDER the HUD so the action bar
-		// stays on top of them; modal dialogs render OVER the HUD afterwards. The focused dialog is raised
-		// within this layer by the dialog manager (click-to-raise).
-		if (m_inventory_front)
-		{
-			m_dialogs.render_under_hud(target, m_context);
-			m_inventory.render(target, m_context, m_owned_items, m_player.look().sex);
-		}
-		else
-		{
-			m_inventory.render(target, m_context, m_owned_items, m_player.look().sex);
-			m_dialogs.render_under_hud(target, m_context);
-		}
+		// all normal-tier windows (the Settings, Character, the inventory, and the minimap dialogs) render UNDER the
+		// HUD so the action bar stays on top of them; modal dialogs render OVER the HUD afterwards. Focus /
+		// z-order within this layer is the dialog manager's job (click-to-raise).
+		m_dialogs.render_under_hud(target, m_context);
+		// an item being dragged between windows floats above the dialog stack but below the HUD (where the
+		// inventory's own floating icon used to sit) - the broker draws it at the live UI scale on the cursor.
+		m_dialogs.render_drag_overlay(target, m_context);
 
 		// in-game HUD bar across the bottom: the wooden background, the portrait + stat frame, the HP / MP /
 		// stamina / hunger fills (each EASES toward its true value via m_vital_fill so a hit/heal slides
@@ -3387,8 +3479,7 @@ void in_game_screen::render(renderer& target)
 				constexpr color bar_number_color{205, 220, 235, 255}; // a cool near-white glow under ADD blend
 				const float glyph_scale =
 					num_font.get_pixel_height() > 0.0f ? bar_number_px / num_font.get_pixel_height() : 1.0f;
-				const float hud_scale =
-					std::clamp(m_context.graphics.action_bar_scale, min_action_bar_scale, max_action_bar_scale);
+				const float hud_scale = effective_action_bar_scale(m_context.graphics.action_bar_scale);
 				const auto draw_bar_value = [&](int local_y, int current, int maximum)
 				{
 					if (maximum <= 0)
@@ -3478,8 +3569,7 @@ void in_game_screen::render(renderer& target)
 				constexpr color bar_number_color{205, 220, 235, 255}; // cool near-white glow under ADD blend
 				const float glyph_scale =
 					num_font.get_pixel_height() > 0.0f ? bar_number_px / num_font.get_pixel_height() : 1.0f;
-				const float hud_scale = std::clamp(m_context.graphics.action_bar_scale, min_action_bar_scale,
-				                                   max_action_bar_scale);
+				const float hud_scale = effective_action_bar_scale(m_context.graphics.action_bar_scale);
 				const std::string text = format_exp_value(m_vitals.experience, m_vitals.experience_next,
 				                                          m_context.game.exp_format);
 				const int text_w = static_cast<int>(std::lround(num_font.measure_text(text) * glyph_scale));
@@ -3504,8 +3594,7 @@ void in_game_screen::render(renderer& target)
 				const float glyph_scale = num_font.get_pixel_height() > 0.0f
 				    ? hud_level_number_px / num_font.get_pixel_height()
 				    : 1.0f;
-				const float hud_scale = std::clamp(m_context.graphics.action_bar_scale, min_action_bar_scale,
-				                                   max_action_bar_scale);
+				const float hud_scale = effective_action_bar_scale(m_context.graphics.action_bar_scale);
 				const std::string text = std::format("{}", m_vitals.level);
 				const int text_w = static_cast<int>(std::lround(num_font.measure_text(text) * glyph_scale));
 				const int text_h = static_cast<int>(std::lround(num_font.get_line_height() * glyph_scale));
@@ -3536,9 +3625,10 @@ void in_game_screen::render(renderer& target)
 		return;
 	}
 
-	const std::string_view status =
-		m_phase == phase::failed ? lang::get("world.enter_failed") : lang::get("world.entering");
-	body.draw_text_centered(target, status, 0, m_context.target.ui_width(), status_y, title_color);
+	// connecting / failed: the "entering the world" popup (a normal-tier dialog) over the dusk backdrop. It
+	// reads the entering notice, or the failure text once mark_enter_failed swapped it in; a normal-tier
+	// dialog renders here (render_over_hud is for modals, of which there are none on this screen).
+	m_dialogs.render_under_hud(target, m_context);
 }
 
 } // namespace hb::client
