@@ -196,6 +196,9 @@ private:
 	// Draws the combat-feedback overlay (above the world): each creature's name label and the floating
 	// damage numbers. Drawn crisp in the UI layer, positioned from each creature's silhouette top.
 	void draw_entity_overlays(renderer& target, double extra_seconds);
+	// The horizontal scale from the 640-logical world view to the (possibly wider) UI width, so world-anchored
+	// overlays (nameplates, damage numbers) sit over their entity in widescreen. Identity at 4:3 / letterbox.
+	[[nodiscard]] float overlay_scale() const;
 	// Whether ground-item name labels are currently shown (hold mode: while Alt is held; toggle mode: latched).
 	[[nodiscard]] bool ground_names_visible() const;
 	// Draws the Alt-revealed name label above each in-view ground tile (top item, ellipsis if stacked).

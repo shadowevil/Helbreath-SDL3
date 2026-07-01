@@ -1,4 +1,4 @@
-﻿#include "text_box.h"
+#include "text_box.h"
 
 #include "clipboard.h"
 #include "panel.h"

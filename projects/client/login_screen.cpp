@@ -8,6 +8,7 @@
 #include "main_menu_screen.h"
 #include "screen_manager.h"
 #include "ui_colors.h"
+#include "ui_effects.h"
 
 #include "shared/game/pak.h"
 #include "shared/net/protocol.h"
@@ -77,37 +78,6 @@ constexpr double glow_min_intensity = 0.375;     // the menu's 0.5 x 0.75
 constexpr double glow_max_intensity = 0.75;      // the menu's 1.0 x 0.75
 constexpr double glow_image_radius = 200.0; // glow radius in source-image pixels; scaled to the output by the cover fit
 constexpr double glow_radius_jitter = 0.12;
-
-[[nodiscard]] double flicker(double t, double phase)
-{
-	const double v = 0.62 + 0.22 * std::sin(t * 10.0 + phase) + 0.12 * std::sin(t * 17.3 + phase * 2.3)
-	                 + 0.08 * std::sin(t * 27.9 + phase * 0.6);
-	return std::clamp(v, 0.0, 1.0);
-}
-
-[[nodiscard]] std::unique_ptr<texture> make_glow(renderer& target, int size)
-{
-	std::vector<std::uint8_t> pixels(static_cast<std::size_t>(size) * static_cast<std::size_t>(size) * 4, 0);
-	const double center = (size - 1) / 2.0;
-	for (int y = 0; y < size; ++y)
-	{
-		for (int x = 0; x < size; ++x)
-		{
-			const double dx = x - center;
-			const double dy = y - center;
-			const double d = std::sqrt(dx * dx + dy * dy) / center;
-			double a = d < 1.0 ? 1.0 - d : 0.0;
-			a = a * a * a;
-			const std::size_t i =
-				(static_cast<std::size_t>(y) * static_cast<std::size_t>(size) + static_cast<std::size_t>(x)) * 4;
-			pixels[i + 0] = 255;
-			pixels[i + 1] = 255;
-			pixels[i + 2] = 255;
-			pixels[i + 3] = static_cast<std::uint8_t>(a * 255.0 + 0.5);
-		}
-	}
-	return target.create_texture(pixels.data(), size, size);
-}
 
 // the remembered-username store lives in the client's base directory (the asset root)
 [[nodiscard]] std::filesystem::path remembered_file(const std::filesystem::path& root)

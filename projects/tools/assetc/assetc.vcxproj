@@ -54,6 +54,7 @@
     <ClInclude Include="amd_reader.h" />
     <ClInclude Include="map_convert.h" />
     <ClInclude Include="object_build.h" />
+    <ClInclude Include="pak_cache.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="$(SolutionDir)projects\shared\shared.vcxproj">

@@ -12,10 +12,8 @@ namespace hb::client
 namespace
 {
 
-// Ground-tile side length in pixels. The runtime tile pak holds only 32x32 cells (see
-// 'assetc tiles'); anything else is an object, never a tile.
-constexpr int tile_pixels = 32;
-constexpr int rgba_bytes = 4; // bytes per RGBA pixel
+using hb::shared::game::tile_pixels; // the shared 32px tile cell size (tile_registry.h)
+constexpr int rgba_bytes = 4;        // bytes per RGBA pixel
 
 } // namespace
 

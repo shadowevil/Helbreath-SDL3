@@ -2,6 +2,7 @@
 
 #ifdef DEF_CLAUDE_TESTING
 
+#include "autotest.h"
 #include "main_menu_screen.h"
 #include "renderer.h"
 #include "screen_manager.h"
@@ -16,7 +17,6 @@
 #include <cstdlib>
 #include <filesystem>
 #include <format>
-#include <sstream>
 #include <string_view>
 
 namespace hb::client
@@ -26,7 +26,7 @@ namespace
 
 constexpr int view_width = 640;
 constexpr int view_height = 480;
-constexpr int tile_pixels = 32;
+using hb::shared::game::tile_pixels; // the shared 32px tile cell size (tile_registry.h)
 
 // the entity patrols within +/- this many tiles of home so the fixed camera keeps it in view
 constexpr int patrol_radius = 4;
@@ -53,18 +53,6 @@ constexpr color label_shadow{12, 12, 12, 255};
 // canonical action ids (creature_action order); the sheet index IS this id
 constexpr const char* action_names[] = {"stand", "walk", "attack", "hit", "dying"};
 constexpr const char* direction_names[] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
-
-[[nodiscard]] std::vector<std::string> split_commas(const std::string& spec)
-{
-	std::vector<std::string> parts;
-	std::stringstream stream(spec);
-	std::string token;
-	while (std::getline(stream, token, ','))
-	{
-		parts.push_back(token);
-	}
-	return parts;
-}
 
 [[nodiscard]] std::string_view mode_name(shadow_mode mode)
 {
@@ -124,7 +112,7 @@ entity_test_screen::entity_test_screen(screen_context& context, std::string spec
 	std::sort(m_available.begin(), m_available.end());
 
 	// spec: "gallery[,doll][,<page>]" for the all-entities grid, else "<name>[,<action>[,move]]" detail
-	const std::vector<std::string> tokens = split_commas(spec);
+	const std::vector<std::string> tokens = autotest::split_csv(spec);
 	if (!tokens.empty() && tokens[0] == "gallery")
 	{
 		m_gallery = true;

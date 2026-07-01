@@ -1,4 +1,4 @@
-﻿#include "app.h"
+#include "app.h"
 
 #include "accounts.h"
 #include "world_link.h"
@@ -169,17 +169,10 @@ void dispatch(hb::shared::net::connection& client, const hb::shared::net::messag
 		                                  { return accounts.delete_character(request); });
 		break;
 	case message_id::enter_game_request:
-	{
-		const auto request = enter_game_request::deserialize(received);
-		if (!request.has_value())
-		{
-			log::warning("malformed enter_game_request - ignored");
-			return;
-		}
-		client.queue_message(
-			handle_enter_game(accounts, world, world_host, world_port, *request).serialize());
+		respond<enter_game_request>(client, received, "enter_game_request",
+		                            [&](const auto& request)
+		                            { return handle_enter_game(accounts, world, world_host, world_port, request); });
 		break;
-	}
 	default:
 		log::warning("unhandled message id 0x{:04x}", static_cast<std::uint16_t>(*id));
 		break;

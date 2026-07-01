@@ -23,6 +23,7 @@ namespace
 constexpr int base_atlas_width = 512;
 constexpr int base_atlas_height = 256;
 constexpr float base_atlas_pixel_height = 40.0f;
+constexpr int rgba_bytes = 4; // bytes per RGBA pixel
 
 std::vector<std::uint8_t> read_file(const std::filesystem::path& path)
 {
@@ -91,13 +92,13 @@ void font::bake_truetype(renderer& target, float pixel_height, float device_scal
 	}
 
 	// white glyphs + alpha: one atlas serves every text color via tinting
-	std::vector<std::uint8_t> rgba(alpha.size() * 4);
+	std::vector<std::uint8_t> rgba(alpha.size() * rgba_bytes);
 	for (std::size_t i = 0; i < alpha.size(); ++i)
 	{
-		rgba[i * 4 + 0] = 255;
-		rgba[i * 4 + 1] = 255;
-		rgba[i * 4 + 2] = 255;
-		rgba[i * 4 + 3] = alpha[i];
+		rgba[i * rgba_bytes + 0] = 255;
+		rgba[i * rgba_bytes + 1] = 255;
+		rgba[i * rgba_bytes + 2] = 255;
+		rgba[i * rgba_bytes + 3] = alpha[i];
 	}
 	std::unique_ptr<texture> new_atlas = target.create_texture(rgba.data(), atlas_w, atlas_h);
 

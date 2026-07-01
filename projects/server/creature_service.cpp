@@ -1,12 +1,11 @@
 #include "creature_service.h"
 
+#include "shared/db/cell_readers.h"
 #include "shared/util/log.h"
 
 #include <algorithm>
 #include <string>
-#include <string_view>
 #include <utility>
-#include <variant>
 
 namespace hb::server
 {
@@ -14,58 +13,11 @@ namespace hb::server
 namespace
 {
 
-// Column readers tolerant of SQLite's storage class: an INTEGER column comes back as int64 and a REAL
-// column as double, but a value authored as a whole number in a REAL column (or vice versa) can land in
-// the other variant, so each reader accepts both. A missing column yields the type's zero.
-std::int64_t cell_int(const hb::shared::db::row& row, std::string_view key)
-{
-	const auto found = row.find(std::string(key));
-	if (found == row.end())
-	{
-		return 0;
-	}
-	if (const auto* whole = std::get_if<std::int64_t>(&found->second))
-	{
-		return *whole;
-	}
-	if (const auto* real = std::get_if<double>(&found->second))
-	{
-		return static_cast<std::int64_t>(*real);
-	}
-	return 0;
-}
-
-double cell_real(const hb::shared::db::row& row, std::string_view key)
-{
-	const auto found = row.find(std::string(key));
-	if (found == row.end())
-	{
-		return 0.0;
-	}
-	if (const auto* real = std::get_if<double>(&found->second))
-	{
-		return *real;
-	}
-	if (const auto* whole = std::get_if<std::int64_t>(&found->second))
-	{
-		return static_cast<double>(*whole);
-	}
-	return 0.0;
-}
-
-std::string cell_text(const hb::shared::db::row& row, std::string_view key)
-{
-	const auto found = row.find(std::string(key));
-	if (found == row.end())
-	{
-		return {};
-	}
-	if (const auto* text = std::get_if<std::string>(&found->second))
-	{
-		return *text;
-	}
-	return {};
-}
+// The SQLite-storage-class-tolerant column readers now live in shared/db so every server service shares one
+// copy (this file and item_service.cpp used to declare them independently).
+using hb::shared::db::cell_int;
+using hb::shared::db::cell_real;
+using hb::shared::db::cell_text;
 
 } // namespace
 

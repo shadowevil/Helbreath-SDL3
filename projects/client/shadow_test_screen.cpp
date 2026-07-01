@@ -2,6 +2,7 @@
 
 #ifdef DEF_CLAUDE_TESTING
 
+#include "autotest.h"
 #include "graphics_settings.h"
 #include "main_menu_screen.h"
 #include "screen_manager.h"
@@ -14,7 +15,6 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
-#include <sstream>
 #include <string_view>
 
 namespace hb::client
@@ -50,18 +50,6 @@ constexpr color label_shadow{12, 12, 12, 255};
 // Default DETAIL set when no ids are given: a spread of the largest / most irregular objects.
 constexpr std::uint16_t default_ids[] = {1209, 1403, 348, 282, 1299, 1451, 268, 1290};
 
-[[nodiscard]] std::vector<std::string> split_commas(const std::string& spec)
-{
-	std::vector<std::string> parts;
-	std::stringstream stream(spec);
-	std::string token;
-	while (std::getline(stream, token, ','))
-	{
-		parts.push_back(token);
-	}
-	return parts;
-}
-
 [[nodiscard]] std::string_view mode_name(shadow_mode mode)
 {
 	switch (mode)
@@ -95,7 +83,7 @@ shadow_test_screen::shadow_test_screen(screen_context& context, std::string spec
 		log::warning("shadow test: no ground backdrop ({})", error.what());
 	}
 
-	const std::vector<std::string> tokens = split_commas(spec);
+	const std::vector<std::string> tokens = autotest::split_csv(spec);
 	if (!tokens.empty() && (tokens[0] == "grid" || tokens[0] == "all"))
 	{
 		m_grid = true;

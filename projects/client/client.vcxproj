@@ -148,6 +148,7 @@
     <ClInclude Include="item_catalog.h" />
     <ClInclude Include="item_hitmask.h" />
     <ClInclude Include="item_text.h" />
+    <ClInclude Include="item_ui_constants.h" />
     <ClInclude Include="lang.h" />
     <ClInclude Include="panel.h" />
     <ClInclude Include="fog_field.h" />
@@ -157,6 +158,7 @@
     <ClInclude Include="settings_screen.h" />
     <ClInclude Include="ui_colors.h" />
     <ClInclude Include="ui_controls.h" />
+    <ClInclude Include="ui_effects.h" />
     <ClInclude Include="client_session.h" />
     <ClInclude Include="doll.h" />
     <ClInclude Include="creature_hitmask.h" />

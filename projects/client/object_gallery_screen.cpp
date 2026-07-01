@@ -33,6 +33,8 @@ constexpr int cell_height = 112;
 constexpr int grid_left = 4;
 constexpr int grid_top = 8;
 constexpr int per_page = grid_columns * grid_rows;
+constexpr int footer_label_x = 8;
+constexpr int footer_label_y = 466; // the bottom status line under the grid
 
 bool is_category(const std::string& spec)
 {
@@ -152,7 +154,7 @@ void object_gallery_screen::render(renderer& target)
 		target,
 		std::format("objects.pak   filter:{}   {} objects   page {}/{}", m_filter, m_ids.size(),
 		            m_page + 1, page_count()),
-		8, 466, label_color, label_shadow);
+		footer_label_x, footer_label_y, label_color, label_shadow);
 }
 
 } // namespace hb::client

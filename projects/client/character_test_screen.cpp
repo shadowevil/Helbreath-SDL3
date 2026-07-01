@@ -1,4 +1,4 @@
-﻿#include "character_test_screen.h"
+#include "character_test_screen.h"
 
 #ifdef DEF_CLAUDE_TESTING
 
@@ -38,6 +38,9 @@ constexpr int cell_height = 138;
 constexpr int grid_top = 16;
 constexpr int anchor_offset_y = 96; // foot anchor inside the cell
 constexpr int label_offset_y = 104;
+constexpr int view_height = 480;    // UI view height; the paper doll centres vertically within it
+constexpr int status_label_y = 444; // the bottom status line
+constexpr int status_help_y = 462;  // the help line under the status
 
 constexpr const char* action_lang_ids[game::entity_action_count] = {
 	"test.action_stand_peace", "test.action_stand_combat", "test.action_walk_peace",
@@ -303,7 +306,7 @@ void character_test_screen::render(renderer& target)
 
 		const hb::shared::pak::sprite_frame body_frame = m_doll[doll_body].get_frame(0);
 		const int doll_left = doll_center_x - body_frame.width / 2;
-		const int doll_top = (480 - body_frame.height) / 2;
+		const int doll_top = (view_height - body_frame.height) / 2;
 		const int base_x = doll_left - body_frame.pivot_x;
 		const int base_y = doll_top - body_frame.pivot_y;
 
@@ -373,8 +376,8 @@ void character_test_screen::render(renderer& target)
 	                lang::get("test.hair_style"), m_hair_style, lang::get("test.hair_color"),
 	                m_hair_color, lang::get("test.direction"), m_direction,
 	                lang::get("test.equip"), m_equip_state);
-	body_font.draw_text_shadowed(target, status, 8, 444, status_color, label_shadow);
-	body_font.draw_text_shadowed(target, lang::get("test.help"), 8, 462, status_color, label_shadow);
+	body_font.draw_text_shadowed(target, status, 8, status_label_y, status_color, label_shadow);
+	body_font.draw_text_shadowed(target, lang::get("test.help"), 8, status_help_y, status_color, label_shadow);
 }
 
 } // namespace hb::client

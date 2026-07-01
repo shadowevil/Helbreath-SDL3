@@ -3,6 +3,7 @@
 #include "appearance_colors.h"
 #include "asset_ids.h"
 #include "item_catalog.h"
+#include "item_ui_constants.h"
 #include "lang.h"
 #include "screen.h"
 #include "sprite.h"
@@ -687,12 +688,10 @@ bool character_sheet_dialog::handle_page_event(const event& incoming, int /*page
 	{
 		return false;
 	}
-	constexpr double double_click_window = 0.35;
-	constexpr int double_click_slop = 6;
 	const bool is_double = m_double_click_timer > 0.0 &&
-	                       std::abs(incoming.x - m_double_click_x) <= double_click_slop &&
-	                       std::abs(incoming.y - m_double_click_y) <= double_click_slop;
-	m_double_click_timer = is_double ? 0.0 : double_click_window;
+	                       std::abs(incoming.x - m_double_click_x) <= item_double_click_slop &&
+	                       std::abs(incoming.y - m_double_click_y) <= item_double_click_slop;
+	m_double_click_timer = is_double ? 0.0 : item_double_click_window;
 	m_double_click_x = incoming.x;
 	m_double_click_y = incoming.y;
 	if (!is_double)

@@ -6,6 +6,10 @@
 namespace hb::shared::net
 {
 
+// A length-prefixed string carries its length in a u16, so it can hold at most this many bytes; a longer
+// string is clamped to fit the prefix.
+constexpr std::size_t max_length_prefixed_string = 0xffff;
+
 payload_writer::payload_writer(message_id id)
 {
 	write_u16(static_cast<std::uint16_t>(id));
@@ -48,7 +52,7 @@ void payload_writer::write_fixed_string(std::string_view text, std::size_t field
 
 void payload_writer::write_string(std::string_view text)
 {
-	const std::size_t length = std::min<std::size_t>(text.size(), 0xffff);
+	const std::size_t length = std::min(text.size(), max_length_prefixed_string);
 	write_u16(static_cast<std::uint16_t>(length));
 	m_bytes.insert(m_bytes.end(), text.begin(), text.begin() + static_cast<std::ptrdiff_t>(length));
 }

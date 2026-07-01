@@ -112,8 +112,6 @@ private:
 	// with a cheap broad-phase rect gate before each per-pixel test. Lazily loads the pack hit-masks.
 	std::uint64_t item_at(int screen_x, int screen_y, screen_context& ctx, std::span<const panel_item> items,
 	                      int wearer_sex);
-	// The pack frame index for an item's gendered view, or -1 when it has no pack icon (placeholder).
-	[[nodiscard]] static int pack_frame_of(const panel_item& item, int wearer_sex);
 
 	bool m_open = false;
 	bool m_metrics_ready = false;

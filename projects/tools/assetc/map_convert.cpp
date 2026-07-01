@@ -1,6 +1,7 @@
 #include "map_convert.h"
 
 #include "amd_reader.h"
+#include "pak_cache.h"
 
 #include "shared/game/map_file.h"
 #include "shared/game/pak.h"
@@ -25,10 +26,6 @@ namespace hb::tools::assetc
 
 namespace
 {
-
-// One ground tile is 32x32 pixels. Anything in a map's floor layer whose source frame is
-// not exactly this size is a building/object part (user rule) - ignored for now.
-constexpr std::uint16_t tile_pixels = 32;
 
 // The original engine derives "water" purely from the floor sprite id (Map.cpp water check);
 // there is no stored water bit. The converter bakes it into a real flag so the magic number
@@ -152,11 +149,11 @@ floor_source full_resolve(std::uint16_t floor_id)
 class tile_pak_cache
 {
 public:
-	explicit tile_pak_cache(std::filesystem::path dir) : m_dir(std::move(dir)) {}
+	explicit tile_pak_cache(std::filesystem::path dir) : m_paks(std::move(dir)) {}
 
 	[[nodiscard]] bool is_tile_cell(std::string_view pak, std::uint16_t sprite, std::uint16_t frame)
 	{
-		const hb::shared::pak::pak_file& loaded = load(pak);
+		const hb::shared::pak::pak_file& loaded = m_paks.load(pak);
 		if (sprite >= loaded.sprites.size()) return false;
 		const hb::shared::pak::sprite& spr = loaded.sprites[sprite];
 		if (frame >= spr.frames.size()) return false;
@@ -165,19 +162,7 @@ public:
 	}
 
 private:
-	const hb::shared::pak::pak_file& load(std::string_view pak)
-	{
-		const std::string key(pak);
-		const auto existing = m_cache.find(key);
-		if (existing != m_cache.end())
-		{
-			return existing->second;
-		}
-		return m_cache.emplace(key, hb::shared::pak::load(m_dir / (key + ".pak"))).first->second;
-	}
-
-	std::filesystem::path m_dir;
-	std::map<std::string, hb::shared::pak::pak_file> m_cache;
+	pak_cache m_paks;
 };
 
 void validate_internal_name(const std::string& name)

@@ -89,7 +89,7 @@ const entity_entry* entity_registry::entry_of(std::uint16_t display_id) const
 
 std::optional<std::uint16_t> entity_registry::find_by_name(std::string_view internal_name) const
 {
-	const auto found = m_by_name.find(std::string(internal_name));
+	const auto found = m_by_name.find(internal_name);
 	if (found == m_by_name.end())
 	{
 		return std::nullopt;

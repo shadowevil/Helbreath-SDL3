@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -50,8 +51,18 @@ public:
 	[[nodiscard]] const std::vector<entity_entry>& entries() const { return m_entries; }
 
 private:
+	// Transparent hasher so find() can take a string_view directly, without allocating a std::string key.
+	struct string_hash
+	{
+		using is_transparent = void;
+		[[nodiscard]] std::size_t operator()(std::string_view text) const
+		{
+			return std::hash<std::string_view>{}(text);
+		}
+	};
+
 	std::vector<entity_entry> m_entries; // index == display_id (0-based)
-	std::unordered_map<std::string, std::uint16_t> m_by_name;
+	std::unordered_map<std::string, std::uint16_t, string_hash, std::equal_to<>> m_by_name;
 };
 
 // Constructs the concrete entity subclass for a display_id: a dedicated class where one exists

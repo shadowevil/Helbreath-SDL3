@@ -3,6 +3,7 @@
 #include "asset_ids.h"
 #include "font.h"
 #include "item_catalog.h"
+#include "item_ui_constants.h"
 #include "screen.h"
 #include "sprite.h"
 #include "ui_colors.h"
@@ -13,6 +14,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <numeric>
 #include <string>
 #include <vector>
 
@@ -33,10 +35,6 @@ constexpr int item_hit_margin = 4;
 
 // the raise-to-front ceiling: pos_z rides the wire as a u8, so a grab's bump caps here.
 constexpr int item_pos_z_max = 255;
-
-// double-click (no native event): a second press on the same item within this window + slop equips it.
-constexpr double double_click_window = 0.35;
-constexpr int double_click_slop = 6;
 
 // inset (logical px) of a stack-count badge from the icon's bottom-right corner.
 constexpr int stack_count_inset = 1;
@@ -267,10 +265,7 @@ std::uint64_t inventory_dialog::item_at(int local_x, int local_y, screen_context
 	}
 	m_item_masks.ensure_loaded(ctx.asset_root / "sprites" / "item_atlases.pak");
 	std::vector<std::size_t> order(m_items.size());
-	for (std::size_t i = 0; i < m_items.size(); ++i)
-	{
-		order[i] = i;
-	}
+	std::iota(order.begin(), order.end(), static_cast<std::size_t>(0));
 	std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b)
 	          {
 		          if (m_items[a].pos_z != m_items[b].pos_z)
@@ -342,8 +337,8 @@ bool inventory_dialog::handle_page_event(const event& incoming, int /*page*/, sc
 				return false; // empty panel area: let the base drag the whole window
 			}
 			const bool double_click = m_double_click_timer > 0.0 && m_double_click_guid == hit &&
-			                          std::abs(incoming.x - m_double_click_x) <= double_click_slop &&
-			                          std::abs(incoming.y - m_double_click_y) <= double_click_slop;
+			                          std::abs(incoming.x - m_double_click_x) <= item_double_click_slop &&
+			                          std::abs(incoming.y - m_double_click_y) <= item_double_click_slop;
 			if (double_click)
 			{
 				m_double_click_timer = 0.0;
@@ -375,7 +370,7 @@ bool inventory_dialog::handle_page_event(const event& incoming, int /*page*/, sc
 				m_drag_guid = 0; // do not also start a drag from this press
 				return true;
 			}
-			m_double_click_timer = double_click_window;
+			m_double_click_timer = item_double_click_window;
 			m_double_click_guid = hit;
 			m_double_click_x = incoming.x;
 			m_double_click_y = incoming.y;

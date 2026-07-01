@@ -1,5 +1,7 @@
 #include "object_build.h"
 
+#include "pak_cache.h"
+
 #include "shared/game/object_registry.h"
 #include "shared/game/pak.h"
 #include "shared/util/log.h"
@@ -118,29 +120,6 @@ std::string_view classify(std::uint16_t object_id)
 	return "object";
 }
 
-// Lazily loads source paks from tiles_dir (build/png_sprites) - the same PNG-payload paks the
-// tile build reads.
-class source_pak_cache
-{
-public:
-	explicit source_pak_cache(std::filesystem::path dir) : m_dir(std::move(dir)) {}
-
-	const hb::shared::pak::pak_file& load(std::string_view pak)
-	{
-		const std::string key(pak);
-		const auto existing = m_cache.find(key);
-		if (existing != m_cache.end())
-		{
-			return existing->second;
-		}
-		return m_cache.emplace(key, hb::shared::pak::load(m_dir / (key + ".pak"))).first->second;
-	}
-
-private:
-	std::filesystem::path m_dir;
-	std::map<std::string, hb::shared::pak::pak_file> m_cache;
-};
-
 std::vector<std::filesystem::path> sorted_sidecars(const std::filesystem::path& maps_dir)
 {
 	std::vector<std::filesystem::path> sidecars;
@@ -168,7 +147,7 @@ object_registry_stats build_object_registry(const std::filesystem::path& registr
 	{
 		throw std::runtime_error("failed to load object registry: " + registry_path.string());
 	}
-	source_pak_cache paks(tiles_dir);
+	pak_cache paks(tiles_dir);
 
 	// Track the distinct unresolved ids so the report names them once, not per placement.
 	std::map<std::uint16_t, std::size_t> unresolved_ids;

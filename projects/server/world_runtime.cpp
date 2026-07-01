@@ -79,6 +79,10 @@ constexpr double ground_despawn_check_interval_seconds = 1.0;
 constexpr int inventory_center_x = 157;
 constexpr int inventory_center_y = 125;
 constexpr int pickup_fan_step = 16; // spacing of the fan-out grid around the centre
+// item_location enum codes (item.h) as the u8 the wire and player_items.location store; hoisted here so the
+// inventory handlers (build_worn / equip / unequip / drop / bag counts) all compare against one definition.
+constexpr auto location_equipped = static_cast<std::uint8_t>(hb::shared::game::item_location::equipped);
+constexpr auto location_inventory = static_cast<std::uint8_t>(hb::shared::game::item_location::inventory);
 // floor on a creature's on-tile rest: one server tick (50ms). A rest shorter than a tick cannot be
 // represented - the glide-end stop and the next step would land on the same tick and the rest would
 // vanish (continuous glide). The authored move_delay_ms is used verbatim ABOVE this floor; this is a
@@ -1231,13 +1235,18 @@ void world_runtime::save_all_players()
 	}
 }
 
+std::vector<hb::shared::net::inventory_item>::iterator
+world_runtime::find_inventory_item(client_session& session, std::uint64_t guid)
+{
+	return std::find_if(session.inventory.begin(), session.inventory.end(),
+	                    [&](const hb::shared::net::inventory_item& item) { return item.guid == guid; });
+}
+
 void world_runtime::handle_inventory_move(client_session& session,
                                           const hb::shared::net::inventory_move_request& request)
 {
 	// only an item this character actually owns (loaded into the session at entry) may be moved
-	const auto found = std::find_if(session.inventory.begin(), session.inventory.end(),
-	                                [&](const hb::shared::net::inventory_item& item)
-	                                { return item.guid == request.guid; });
+	const auto found = find_inventory_item(session, request.guid);
 	if (found == session.inventory.end())
 	{
 		log::warning("inventory move from character {} for unowned item guid {} (ignored)",
@@ -1265,12 +1274,10 @@ void world_runtime::send_inventory_snapshot(client_session& session)
 
 std::vector<hb::shared::net::worn_item> world_runtime::build_worn(const client_session& session) const
 {
-	namespace game = hb::shared::game;
-	constexpr auto equipped = static_cast<std::uint8_t>(game::item_location::equipped);
 	std::vector<hb::shared::net::worn_item> worn;
 	for (const hb::shared::net::inventory_item& item : session.inventory)
 	{
-		if (item.location == equipped)
+		if (item.location == location_equipped)
 		{
 			hb::shared::net::worn_item piece;
 			piece.display_id = static_cast<std::uint16_t>(item.display_id);
@@ -1301,15 +1308,11 @@ void world_runtime::broadcast_equipment_change(client_session& player)
 void world_runtime::handle_equip(client_session& session, const hb::shared::net::equip_request& request)
 {
 	namespace game = hb::shared::game;
-	constexpr auto equipped = static_cast<std::uint8_t>(game::item_location::equipped);
-	constexpr auto in_bag = static_cast<std::uint8_t>(game::item_location::inventory);
 	constexpr auto pos_two_hand = static_cast<std::uint8_t>(game::equip_position::two_hand);
 	constexpr auto pos_left_hand = static_cast<std::uint8_t>(game::equip_position::left_hand);
 	constexpr auto pos_right_hand = static_cast<std::uint8_t>(game::equip_position::right_hand);
 
-	const auto found = std::find_if(session.inventory.begin(), session.inventory.end(),
-	                                [&](const hb::shared::net::inventory_item& item)
-	                                { return item.guid == request.guid; });
+	const auto found = find_inventory_item(session, request.guid);
 	if (found == session.inventory.end())
 	{
 		log::warning("equip from character {} for unowned item guid {} (ignored)", session.character_id,
@@ -1323,7 +1326,7 @@ void world_runtime::handle_equip(client_session& session, const hb::shared::net:
 		             request.guid);
 		return;
 	}
-	if (found->location == equipped)
+	if (found->location == location_equipped)
 	{
 		return; // already worn
 	}
@@ -1334,9 +1337,9 @@ void world_runtime::handle_equip(client_session& session, const hb::shared::net:
 	// rewriting the coords here is what used to dump it to the top-left.
 	const auto return_to_bag = [&](hb::shared::net::inventory_item& item)
 	{
-		item.location = in_bag;
+		item.location = location_inventory;
 		m_player.update("player_items",
-		                {{"location", static_cast<std::int64_t>(in_bag)}, {"last_updated", now}},
+		                {{"location", static_cast<std::int64_t>(location_inventory)}, {"last_updated", now}},
 		                {{"guid", static_cast<std::int64_t>(item.guid)}});
 	};
 
@@ -1344,7 +1347,7 @@ void world_runtime::handle_equip(client_session& session, const hb::shared::net:
 	// either hand are mutually exclusive, and a slot already occupied is vacated first.
 	for (hb::shared::net::inventory_item& item : session.inventory)
 	{
-		if (item.guid == found->guid || item.location != equipped)
+		if (item.guid == found->guid || item.location != location_equipped)
 		{
 			continue;
 		}
@@ -1360,9 +1363,9 @@ void world_runtime::handle_equip(client_session& session, const hb::shared::net:
 		}
 	}
 
-	found->location = equipped;
+	found->location = location_equipped;
 	m_player.update("player_items",
-	                {{"location", static_cast<std::int64_t>(equipped)}, {"last_updated", now}},
+	                {{"location", static_cast<std::int64_t>(location_equipped)}, {"last_updated", now}},
 	                {{"guid", static_cast<std::int64_t>(request.guid)}});
 	log::info("inventory: character {} equipped item guid {} to slot {}", session.character_id, request.guid,
 	          static_cast<int>(slot));
@@ -1372,14 +1375,8 @@ void world_runtime::handle_equip(client_session& session, const hb::shared::net:
 
 void world_runtime::handle_unequip(client_session& session, const hb::shared::net::unequip_request& request)
 {
-	namespace game = hb::shared::game;
-	constexpr auto equipped = static_cast<std::uint8_t>(game::item_location::equipped);
-	constexpr auto in_bag = static_cast<std::uint8_t>(game::item_location::inventory);
-
-	const auto found = std::find_if(session.inventory.begin(), session.inventory.end(),
-	                                [&](const hb::shared::net::inventory_item& item)
-	                                { return item.guid == request.guid; });
-	if (found == session.inventory.end() || found->location != equipped)
+	const auto found = find_inventory_item(session, request.guid);
+	if (found == session.inventory.end() || found->location != location_equipped)
 	{
 		log::warning("unequip from character {} for item guid {} that is not equipped (ignored)",
 		             session.character_id, request.guid);
@@ -1387,10 +1384,10 @@ void world_runtime::handle_unequip(client_session& session, const hb::shared::ne
 	}
 	// flip location back to the bag ONLY: pos_x/pos_y/pos_z were preserved through the equip (equip writes
 	// only `location`), so the item returns to the exact slot it left from. Do not touch the coords here.
-	found->location = in_bag;
+	found->location = location_inventory;
 	const std::int64_t now = now_epoch_ms();
 	m_player.update("player_items",
-	                {{"location", static_cast<std::int64_t>(in_bag)}, {"last_updated", now}},
+	                {{"location", static_cast<std::int64_t>(location_inventory)}, {"last_updated", now}},
 	                {{"guid", static_cast<std::int64_t>(request.guid)}});
 	log::info("inventory: character {} unequipped item guid {}", session.character_id, request.guid);
 	send_inventory_snapshot(session);
@@ -1403,9 +1400,7 @@ void world_runtime::handle_use_item(client_session& session, const hb::shared::n
 	constexpr auto on_use = static_cast<int>(game::effect_trigger::on_use);
 	constexpr auto no_effect = static_cast<int>(game::item_effect::none);
 
-	const auto found = std::find_if(session.inventory.begin(), session.inventory.end(),
-	                                [&](const hb::shared::net::inventory_item& item)
-	                                { return item.guid == request.guid; });
+	const auto found = find_inventory_item(session, request.guid);
 	if (found == session.inventory.end())
 	{
 		log::warning("use from character {} for unowned item guid {} (ignored)", session.character_id,
@@ -1508,11 +1503,10 @@ void world_runtime::consume_item_usage(client_session& session, hb::shared::net:
 
 int world_runtime::bag_item_count(const client_session& session) const
 {
-	constexpr auto in_bag = static_cast<std::uint8_t>(hb::shared::game::item_location::inventory);
 	int count = 0;
 	for (const hb::shared::net::inventory_item& item : session.inventory)
 	{
-		if (item.location == in_bag)
+		if (item.location == location_inventory)
 		{
 			++count;
 		}
@@ -1525,12 +1519,11 @@ int world_runtime::bag_item_load(const client_session& session) const
 	// the cap counts every carried item, so a STACK contributes its full quantity (not one per row) - unlike
 	// bag_item_count above, which counts rows for the panel-slot fan-out. Currency (gold) is the exception: it
 	// stacks freely and never counts toward the bag cap.
-	constexpr auto in_bag = static_cast<std::uint8_t>(hb::shared::game::item_location::inventory);
 	constexpr auto currency = static_cast<std::uint8_t>(hb::shared::game::item_type::currency);
 	int load = 0;
 	for (const hb::shared::net::inventory_item& item : session.inventory)
 	{
-		if (item.location == in_bag && item.item_type != currency)
+		if (item.location == location_inventory && item.item_type != currency)
 		{
 			load += item.quantity;
 		}
@@ -1664,21 +1657,16 @@ void world_runtime::broadcast_ground_item_vanished(std::uint32_t instance_id)
 
 void world_runtime::handle_drop(client_session& session, const hb::shared::net::drop_item_request& request)
 {
-	namespace game = hb::shared::game;
-	constexpr auto equipped = static_cast<std::uint8_t>(game::item_location::equipped);
-
 	// any owned item the character carries may be dropped - a bag item, or an EQUIPPED one (dragging gear off
 	// the character onto the ground drops it; its equip slot is freed implicitly).
-	const auto found = std::find_if(session.inventory.begin(), session.inventory.end(),
-	                                [&](const hb::shared::net::inventory_item& item)
-	                                { return item.guid == request.guid; });
+	const auto found = find_inventory_item(session, request.guid);
 	if (found == session.inventory.end())
 	{
 		log::warning("drop from character {} for unowned item guid {} (ignored)", session.character_id,
 		             request.guid);
 		return;
 	}
-	const bool was_equipped = (found->location == equipped);
+	const bool was_equipped = (found->location == location_equipped);
 
 	const int dx = session.entity.tile_x();
 	const int dy = session.entity.tile_y();

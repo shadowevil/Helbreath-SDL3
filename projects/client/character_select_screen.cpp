@@ -1,4 +1,4 @@
-﻿#include "character_select_screen.h"
+#include "character_select_screen.h"
 
 #include "character_create_screen.h"
 #include "in_game_screen.h"

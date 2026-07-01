@@ -41,6 +41,11 @@ constexpr float close_recess_y_fraction = 22.0f / 55.0f; // size, so it tracks a
 constexpr int close_offset_x = 7;                // nudge the close button right
 constexpr int close_offset_y = -2;               // and up
 
+// button-state art frames sit consecutively per width (normal / hover / pressed; see asset_ids.h
+// button_frame): these are the offsets from a width's normal frame to its hover and pressed frames.
+constexpr std::size_t button_frame_hover_offset = 1;
+constexpr std::size_t button_frame_pressed_offset = 2;
+
 // draws a sliced strip stretched into `dest` (edges, label middle, base fill)
 void stretch(renderer& target, sprite& box, std::size_t frame, const rect& dest)
 {
@@ -343,11 +348,11 @@ void draw_kit_button(renderer& target, sprite& buttons, font& label_font, const 
 	std::size_t frame = base_frame;
 	if (pressed)
 	{
-		frame = base_frame + 2;
+		frame = base_frame + button_frame_pressed_offset;
 	}
 	else if (hovered)
 	{
-		frame = base_frame + 1;
+		frame = base_frame + button_frame_hover_offset;
 	}
 	buttons.draw(target, frame, area.x, area.y);
 	const int tx = area.x + (area.width - label_font.measure_text(label)) / 2;

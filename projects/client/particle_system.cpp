@@ -12,8 +12,8 @@ namespace
 {
 
 constexpr int dot_texture_size = 16;
-constexpr double two_pi = 6.283185307179586;
-constexpr double pi = two_pi / 2.0;
+constexpr double pi = 3.141592653589793;
+constexpr double two_pi = pi * 2.0;
 
 // linear blend between two 8-bit channel values
 [[nodiscard]] std::uint8_t mix(std::uint8_t a, std::uint8_t b, float t)

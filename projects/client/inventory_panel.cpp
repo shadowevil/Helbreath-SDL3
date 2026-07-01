@@ -5,6 +5,7 @@
 #include "graphics_settings.h"
 #include "item_catalog.h"
 #include "item_text.h"
+#include "item_ui_constants.h"
 #include "screen.h"
 #include "sprite.h"
 #include "ui_colors.h"
@@ -15,6 +16,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
+#include <numeric>
 #include <string>
 #include <vector>
 
@@ -361,17 +363,6 @@ void inventory_panel::ensure_metrics(screen_context& ctx)
 	m_metrics_ready = true;
 }
 
-int inventory_panel::pack_frame_of(const panel_item& item, int wearer_sex)
-{
-	const item_catalog::item_display* display = item_catalog::get(item.display_id);
-	if (display == nullptr)
-	{
-		return -1;
-	}
-	const item_catalog::gendered_view* view = display->view_for(wearer_sex);
-	return (view != nullptr) ? view->pack_frame : -1;
-}
-
 std::uint64_t inventory_panel::item_at(int screen_x, int screen_y, screen_context& ctx,
                                        std::span<const panel_item> items, int wearer_sex)
 {
@@ -387,10 +378,7 @@ std::uint64_t inventory_panel::item_at(int screen_x, int screen_y, screen_contex
 
 	// front-to-back order: highest pos_z first; for equal layers, the later-drawn (higher index) is on top
 	std::vector<std::size_t> order(items.size());
-	for (std::size_t i = 0; i < items.size(); ++i)
-	{
-		order[i] = i;
-	}
+	std::iota(order.begin(), order.end(), static_cast<std::size_t>(0));
 	std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b)
 	          {
 		          if (items[a].pos_z != items[b].pos_z)
@@ -405,7 +393,7 @@ std::uint64_t inventory_panel::item_at(int screen_x, int screen_y, screen_contex
 		const panel_item& item = items[idx];
 		const int rel_x = local_x - item.pos_x;
 		const int rel_y = local_y - item.pos_y;
-		const int frame = pack_frame_of(item, wearer_sex);
+		const int frame = item_catalog::frame_for(item.display_id, wearer_sex, false);
 		if (frame < 0)
 		{
 			// the magenta placeholder: hit it as a small rect (no silhouette to test) plus the margin
@@ -481,7 +469,7 @@ void inventory_panel::render(renderer& target, screen_context& ctx, std::span<co
 		const panel_item& item = items[idx];
 		const int x = m_panel.x + item.pos_x;
 		const int y = m_panel.y + item.pos_y;
-		const int frame = pack_frame_of(item, wearer_sex);
+		const int frame = item_catalog::frame_for(item.display_id, wearer_sex, false);
 		if (frame < 0)
 		{
 			target.fill_rect(rect{x, y, missing_icon_size, missing_icon_size}, missing_icon_color);
@@ -525,7 +513,8 @@ void inventory_panel::demo_grab_first(screen_context& ctx, std::span<const panel
 	int pivot_y = 0;
 	int width = missing_icon_size;
 	int height = missing_icon_size;
-	static_cast<void>(m_item_masks.frame_bounds(pack_frame_of(item, wearer_sex), pivot_x, pivot_y, width, height));
+	static_cast<void>(m_item_masks.frame_bounds(item_catalog::frame_for(item.display_id, wearer_sex, false),
+	                                             pivot_x, pivot_y, width, height));
 	// the icon's centre in panel-relative logical space, then mapped to the on-screen point via the scale
 	const float centre_x = static_cast<float>(item.pos_x + pivot_x) + static_cast<float>(width) / 2.0f;
 	const float centre_y = static_cast<float>(item.pos_y + pivot_y) + static_cast<float>(height) / 2.0f;
@@ -575,10 +564,9 @@ bool inventory_panel::handle_event(const event& incoming, screen_context& ctx, s
 			if (hit != 0)
 			{
 				// a second quick press on the same item (a double-click) equips it - no drag this press
-				constexpr int double_click_slop = 6;
 				const bool double_click = m_double_click_timer > 0.0 && m_double_click_guid == hit &&
-				                          std::abs(incoming.x - m_double_click_x) <= double_click_slop &&
-				                          std::abs(incoming.y - m_double_click_y) <= double_click_slop;
+				                          std::abs(incoming.x - m_double_click_x) <= item_double_click_slop &&
+				                          std::abs(incoming.y - m_double_click_y) <= item_double_click_slop;
 				if (double_click)
 				{
 					m_double_click_timer = 0.0;
@@ -593,8 +581,7 @@ bool inventory_panel::handle_event(const event& incoming, screen_context& ctx, s
 					m_drag_guid = 0; // do not also start a drag from this press
 					return true;
 				}
-				constexpr double double_click_window = 0.35;
-				m_double_click_timer = double_click_window;
+				m_double_click_timer = item_double_click_window;
 				m_double_click_guid = hit;
 				m_double_click_x = incoming.x;
 				m_double_click_y = incoming.y;

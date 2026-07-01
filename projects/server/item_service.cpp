@@ -1,12 +1,11 @@
 #include "item_service.h"
 
+#include "shared/db/cell_readers.h"
 #include "shared/game/item.h"
 #include "shared/util/log.h"
 
 #include <string>
-#include <string_view>
 #include <utility>
-#include <variant>
 
 namespace hb::server
 {
@@ -14,40 +13,10 @@ namespace hb::server
 namespace
 {
 
-// Column readers tolerant of SQLite's storage class (an INTEGER column may come back as int64 or, if a
-// whole number landed in a REAL column, as double). A missing column yields the type's zero. Mirrors the
-// readers in creature_service.cpp - the one-place tolerant extraction the DB layer leaves to call sites.
-std::int64_t cell_int(const hb::shared::db::row& row, std::string_view key)
-{
-	const auto found = row.find(std::string(key));
-	if (found == row.end())
-	{
-		return 0;
-	}
-	if (const auto* whole = std::get_if<std::int64_t>(&found->second))
-	{
-		return *whole;
-	}
-	if (const auto* real = std::get_if<double>(&found->second))
-	{
-		return static_cast<std::int64_t>(*real);
-	}
-	return 0;
-}
-
-std::string cell_text(const hb::shared::db::row& row, std::string_view key)
-{
-	const auto found = row.find(std::string(key));
-	if (found == row.end())
-	{
-		return {};
-	}
-	if (const auto* text = std::get_if<std::string>(&found->second))
-	{
-		return *text;
-	}
-	return {};
-}
+// The SQLite-storage-class-tolerant column readers now live in shared/db so every server service shares one
+// copy (this file and creature_service.cpp used to declare them independently).
+using hb::shared::db::cell_int;
+using hb::shared::db::cell_text;
 
 } // namespace
 

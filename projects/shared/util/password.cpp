@@ -18,6 +18,9 @@ namespace
 // SHA-256 (FIPS 180-4)
 //============================================================================
 
+// SHA-256 emits a 32-byte digest; this is also the HMAC-SHA256 output size the PBKDF2 fold XORs over.
+constexpr std::size_t sha256_digest_size = 32;
+
 constexpr std::array<std::uint32_t, 64> sha_k = {
 	0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
 	0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -280,21 +283,20 @@ std::array<std::uint8_t, 32> pbkdf2_sha256(std::string_view password,
 {
 	const hmac_states states = derive_hmac_states(as_bytes(password));
 
-	// single 32-byte block (block index 1) - exactly one SHA-256 output needed
+	// single 32-byte block (block index 1) - exactly one SHA-256 output needed. PBKDF2 appends the block
+	// index as a 4-byte big-endian integer; here that is INT(1).
 	std::vector<std::uint8_t> salted(salt.begin(), salt.end());
-	salted.push_back(0);
-	salted.push_back(0);
-	salted.push_back(0);
-	salted.push_back(1);
+	constexpr std::array<std::uint8_t, 4> pbkdf2_block_index_one{0, 0, 0, 1};
+	salted.insert(salted.end(), pbkdf2_block_index_one.begin(), pbkdf2_block_index_one.end());
 
 	std::array<std::uint8_t, 32> block = hmac_from_states(states, salted);
 	std::array<std::uint8_t, 32> result = block;
 	for (int i = 1; i < iterations; ++i)
 	{
 		block = hmac_from_states(states, block);
-		for (int b = 0; b < 32; ++b)
+		for (std::size_t b = 0; b < sha256_digest_size; ++b)
 		{
-			result[static_cast<std::size_t>(b)] ^= block[static_cast<std::size_t>(b)];
+			result[b] ^= block[b];
 		}
 	}
 	return result;

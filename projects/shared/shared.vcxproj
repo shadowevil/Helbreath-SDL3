@@ -80,6 +80,7 @@
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="db\cell_readers.h" />
     <ClInclude Include="db\database.h" />
     <ClInclude Include="db\schemas.h" />
     <ClInclude Include="game\amphis.h" />

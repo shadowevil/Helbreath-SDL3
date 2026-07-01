@@ -237,8 +237,7 @@ int application::run()
 		{
 			// translate mouse positions from window pixels into the 640x480 logical space the game
 			// works in, so hit-testing stays correct under the display scaling
-			if (incoming.type == event_type::mouse_move || incoming.type == event_type::mouse_button_down
-			    || incoming.type == event_type::mouse_button_up || incoming.type == event_type::mouse_wheel)
+			if (is_mouse_event(incoming))
 			{
 				m_renderer.window_to_logical(incoming.x, incoming.y, incoming.x, incoming.y);
 			}

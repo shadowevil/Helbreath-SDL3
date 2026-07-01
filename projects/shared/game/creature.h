@@ -71,7 +71,7 @@ public:
 		{
 			return;
 		}
-		constexpr double ms_per_second = 1000.0;
+		// the swing is authored in ms-per-frame (ms_per_second lives in animation.h, shared by every kind)
 		action_timing& timing = m_timings[static_cast<std::size_t>(creature_action::attack)];
 		const int frames = std::max(1, static_cast<int>(timing.frames_per_direction));
 		timing.frame_period_ms =

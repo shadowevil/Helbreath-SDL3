@@ -20,6 +20,8 @@ namespace hb::client
 namespace
 {
 
+constexpr int rgba_bytes = 4; // bytes per RGBA pixel
+
 class sdl_texture final : public texture
 {
 public:
@@ -404,7 +406,7 @@ std::unique_ptr<texture> sdl_renderer::create_texture(const std::uint8_t* rgba_p
 	{
 		throw std::runtime_error(std::format("SDL_CreateTexture {}x{} failed: {}", width, height, SDL_GetError()));
 	}
-	if (!SDL_UpdateTexture(native, nullptr, rgba_pixels, width * 4))
+	if (!SDL_UpdateTexture(native, nullptr, rgba_pixels, width * rgba_bytes))
 	{
 		SDL_DestroyTexture(native);
 		throw std::runtime_error(std::format("SDL_UpdateTexture failed: {}", SDL_GetError()));
@@ -651,7 +653,7 @@ void sdl_renderer::pop_circle_clip()
 			SDL_DestroyTexture(m_circle_mask);
 			m_circle_mask = nullptr;
 		}
-		std::vector<std::uint8_t> pixels(static_cast<std::size_t>(bw) * static_cast<std::size_t>(bh) * 4, 0);
+		std::vector<std::uint8_t> pixels(static_cast<std::size_t>(bw) * static_cast<std::size_t>(bh) * rgba_bytes, 0);
 		const float cx = static_cast<float>(bw) / 2.0f;
 		const float cy = static_cast<float>(bh) / 2.0f;
 		const float radius = std::min(cx, cy);
@@ -664,7 +666,7 @@ void sdl_renderer::pop_circle_clip()
 				const float dist = std::sqrt(dx * dx + dy * dy);
 				const float coverage = std::clamp(radius - dist + 0.5f, 0.0f, 1.0f);
 				const auto alpha = static_cast<std::uint8_t>(std::lround(coverage * 255.0f));
-				const std::size_t i = (static_cast<std::size_t>(y) * bw + x) * 4;
+				const std::size_t i = (static_cast<std::size_t>(y) * bw + x) * rgba_bytes;
 				pixels[i + 0] = 255;
 				pixels[i + 1] = 255;
 				pixels[i + 2] = 255;
@@ -674,7 +676,7 @@ void sdl_renderer::pop_circle_clip()
 		m_circle_mask = SDL_CreateTexture(m_renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, bw, bh);
 		if (m_circle_mask != nullptr)
 		{
-			SDL_UpdateTexture(m_circle_mask, nullptr, pixels.data(), bw * 4);
+			SDL_UpdateTexture(m_circle_mask, nullptr, pixels.data(), bw * rgba_bytes);
 			SDL_SetTextureScaleMode(m_circle_mask, SDL_SCALEMODE_NEAREST);
 			m_circle_mask_w = bw;
 			m_circle_mask_h = bh;

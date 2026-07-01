@@ -8,6 +8,10 @@
 namespace hb::tools::assetc
 {
 
+// One ground tile is 32x32 pixels. Anything in a map's floor layer whose source frame is not exactly this
+// size is a building/object part (user rule) - ignored for now. Shared by the map convert and the tile build.
+inline constexpr std::uint16_t tile_pixels = 32;
+
 // Summary of one .amd -> .map conversion (for logging and verification).
 struct map_convert_stats
 {

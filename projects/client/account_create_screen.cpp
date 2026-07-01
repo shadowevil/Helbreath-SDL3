@@ -1,4 +1,4 @@
-﻿#include "account_create_screen.h"
+#include "account_create_screen.h"
 
 #include "asset_ids.h"
 #include "autotest.h"

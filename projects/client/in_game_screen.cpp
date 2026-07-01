@@ -382,7 +382,7 @@ std::string format_exp_value(std::uint64_t current, std::uint64_t next, exp_valu
 	}
 }
 
-constexpr int tile_pixels = 32;
+using hb::shared::game::tile_pixels; // the shared 32px tile cell size (tile_registry.h)
 // BASE radius (at zoom L=1), in tiles, of the ground drawn around the player. This is a RENDER margin:
 // 14 tiles reaches past every corner of the 640x480 view (the farthest is ~12.7 tiles away), so the
 // whole visible area is always covered and the drawn boundary stays off-screen - room for oversized
@@ -1048,8 +1048,7 @@ void in_game_screen::draw_world_sorted(renderer& target, double extra_seconds)
 		{
 			continue; // outside the object render radius
 		}
-		const std::uint32_t key = (static_cast<std::uint32_t>(gi.tile_x) << 16) |
-		                          (static_cast<std::uint32_t>(gi.tile_y) & 0xFFFFu);
+		const std::uint32_t key = pack_tile(gi.tile_x, gi.tile_y);
 		const auto found = ground_tops.find(key);
 		if (found == ground_tops.end() || gi.z > found->second->z)
 		{
@@ -1534,6 +1533,11 @@ bool in_game_screen::cursor_centered() const
 	return frame == cursor_frame_grab_1 || frame == cursor_frame_grab_2;
 }
 
+float in_game_screen::overlay_scale() const
+{
+	return static_cast<float>(m_context.target.ui_width()) / static_cast<float>(view_width);
+}
+
 bool in_game_screen::ground_names_visible() const
 {
 	// hold mode: visible only while Alt is held. toggle mode: a latched flag flipped on each Alt press.
@@ -1548,8 +1552,7 @@ void in_game_screen::draw_ground_item_labels(renderer& target)
 		return;
 	}
 	const float zoom = m_camera_zoom;
-	const float overlay_scale =
-		static_cast<float>(m_context.target.ui_width()) / static_cast<float>(view_width);
+	const float overlay_scale = this->overlay_scale();
 	font& label_font = m_context.font_regular;
 	const int player_x = m_player.tile_x();
 	const int player_y = m_player.tile_y();
@@ -1571,8 +1574,7 @@ void in_game_screen::draw_ground_item_labels(renderer& target)
 		{
 			continue;
 		}
-		const std::uint32_t key = (static_cast<std::uint32_t>(gi.tile_x) << 16) |
-		                          (static_cast<std::uint32_t>(gi.tile_y) & 0xFFFFu);
+		const std::uint32_t key = pack_tile(gi.tile_x, gi.tile_y);
 		tile_label& slot = tiles[key];
 		slot.count += 1;
 		if (slot.top == nullptr || gi.z > slot.top->z)
@@ -1664,8 +1666,7 @@ void in_game_screen::draw_entity_overlays(renderer& target, double extra_seconds
 				const world_point foot = entity_render_center(subject, extra_seconds, tile_pixels);
 				// to_screen_x/zoom is a 640-logical x; the world fills the window, so scale it to the UI width
 				// to keep the plate over the entity in widescreen (identity at 4:3 / letterbox, ui_width == 640)
-				const float overlay_scale =
-					static_cast<float>(m_context.target.ui_width()) / static_cast<float>(view_width);
+				const float overlay_scale = this->overlay_scale();
 				const float center_x = static_cast<float>(m_camera.to_screen_x(foot.x)) / zoom * overlay_scale;
 				const float top_y = static_cast<float>(m_camera.to_screen_y(foot.y)) / zoom +
 				                    creature_name_gap_pixels;
@@ -1748,8 +1749,7 @@ void in_game_screen::draw_entity_overlays(renderer& target, double extra_seconds
 
 		// 640-logical x scaled to the UI width so the number sits over the entity in the filled widescreen
 		// world (identity at 4:3 / letterbox); the vertical (480) is unchanged
-		const float center_x = static_cast<float>(m_camera.to_screen_x(number.world_x)) / zoom
-		                       * static_cast<float>(m_context.target.ui_width()) / static_cast<float>(view_width);
+		const float center_x = static_cast<float>(m_camera.to_screen_x(number.world_x)) / zoom * overlay_scale();
 		const float head_y = static_cast<float>(m_camera.to_screen_y(number.world_y)) / zoom;
 		const std::string text = "-" + std::to_string(number.amount) + "pts";
 		const float text_w = static_cast<float>(number_font.measure_text(text)) * static_cast<float>(scale);

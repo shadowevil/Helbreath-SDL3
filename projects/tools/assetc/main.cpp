@@ -1077,9 +1077,9 @@ void force_opaque(rgba_image& image)
 	}
 }
 
-// Side length, in pixels, of a ground tile. Anything not exactly this is not a tile (it is a
-// building/object part) and is never registered, so the registry only ever points at 32x32 cells.
-constexpr int tile_pixels = 32;
+// Side length, in pixels, of a ground tile (the shared assetc constant). Anything not exactly this is not a
+// tile (it is a building/object part) and is never registered, so the registry only ever points at 32x32 cells.
+using hb::tools::assetc::tile_pixels;
 
 static_assert(hb::shared::game::tiles_per_sheet <= hb::shared::pak::max_frames,
               "tiles_per_sheet must fit under the pak frame cap");

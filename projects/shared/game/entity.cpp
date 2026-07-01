@@ -3,13 +3,6 @@
 namespace hb::shared::game
 {
 
-namespace
-{
-
-constexpr double milliseconds_per_second = 1000.0;
-
-}
-
 void entity::turn(int delta)
 {
 	const int count = static_cast<int>(direction_count);
@@ -57,7 +50,7 @@ double entity::action_duration(std::uint8_t action) const
 	if (m_hold_extra > 0 && action == m_action)
 	{
 		seconds += static_cast<double>(m_hold_extra) *
-		           (action_timing_at(action).frame_period_ms / milliseconds_per_second);
+		           (action_timing_at(action).frame_period_ms / ms_per_second);
 	}
 	return seconds;
 }
@@ -65,7 +58,7 @@ double entity::action_duration(std::uint8_t action) const
 double entity::animation_phase() const
 {
 	const action_timing& timing = action_timing_at(m_action);
-	const double period_seconds = timing.frame_period_ms / milliseconds_per_second;
+	const double period_seconds = timing.frame_period_ms / ms_per_second;
 	return period_seconds > 0.0 ? m_anim_elapsed / period_seconds : 0.0;
 }
 
@@ -124,7 +117,7 @@ void entity::advance(double step_seconds)
 std::size_t entity::animation_step() const
 {
 	const action_timing& timing = action_timing_at(m_action);
-	const double period_seconds = timing.frame_period_ms / milliseconds_per_second;
+	const double period_seconds = timing.frame_period_ms / ms_per_second;
 	// the displayed frame derives from the CONTINUOUS animation clock, not the per-step slide clock
 	std::size_t raw_step = static_cast<std::size_t>(m_anim_elapsed / period_seconds);
 	// a frame hold (the dash) dwells on m_hold_frame for extra periods, shifting later frames back by that

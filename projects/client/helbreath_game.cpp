@@ -1,4 +1,4 @@
-﻿#include "helbreath_game.h"
+#include "helbreath_game.h"
 
 #include "account_create_screen.h"
 #include "asset_ids.h"

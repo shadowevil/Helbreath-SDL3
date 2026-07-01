@@ -1,4 +1,4 @@
-﻿#include "app.h"
+#include "app.h"
 
 #include "shared/util/log.h"
 

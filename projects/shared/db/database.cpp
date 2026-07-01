@@ -101,6 +101,35 @@ std::string placeholder_list(const fields& values, const char* separator)
 	return text;
 }
 
+// Joins bare column names into "name1, name2, name3". Names come from code (never user input).
+std::string column_name_list(const fields& values)
+{
+	std::string text;
+	for (const auto& [name, bound] : values)
+	{
+		if (!text.empty())
+		{
+			text += ", ";
+		}
+		text += name;
+	}
+	return text;
+}
+
+std::string column_name_list(const std::vector<std::string>& columns)
+{
+	std::string text;
+	for (const std::string& name : columns)
+	{
+		if (!text.empty())
+		{
+			text += ", ";
+		}
+		text += name;
+	}
+	return text;
+}
+
 class prepared
 {
 public:
@@ -320,16 +349,14 @@ void database::close()
 
 std::int64_t database::insert(const std::string& table, const fields& values)
 {
-	std::string names;
+	const std::string names = column_name_list(values);
 	std::string marks;
-	for (const auto& [name, bound] : values)
+	for (std::size_t i = 0; i < values.size(); ++i)
 	{
-		if (!names.empty())
+		if (i != 0)
 		{
-			names += ", ";
 			marks += ", ";
 		}
-		names += name;
 		marks += "?";
 	}
 	const std::string sql = std::format("INSERT INTO {} ({}) VALUES ({})", table, names, marks);
@@ -408,22 +435,7 @@ std::int64_t database::remove(const std::string& table, const where& condition)
 std::vector<row> database::select(const std::string& table, const std::vector<std::string>& columns,
                                   const where& condition, int limit)
 {
-	std::string column_list;
-	if (columns.empty())
-	{
-		column_list = "*";
-	}
-	else
-	{
-		for (const std::string& name : columns)
-		{
-			if (!column_list.empty())
-			{
-				column_list += ", ";
-			}
-			column_list += name;
-		}
-	}
+	const std::string column_list = columns.empty() ? "*" : column_name_list(columns);
 
 	std::string sql = std::format("SELECT {} FROM {}", column_list, table);
 	if (!condition.empty())

@@ -1,11 +1,11 @@
 #include "map_service.h"
 
 #include "shared/game/map_repository.h"
+#include "shared/game/pathfinding.h"
 #include "shared/game/spawn.h"
 #include "shared/util/log.h"
 
 #include <algorithm>
-#include <cstdlib>
 #include <utility>
 
 namespace hb::server
@@ -185,7 +185,7 @@ void map_service::objects_in_interest(std::string_view map_name, int cx, int cy,
 	}
 	for (const map_object_instance& object : found->second.objects)
 	{
-		if (std::abs(object.x - cx) <= radius && std::abs(object.y - cy) <= radius)
+		if (hb::shared::game::chebyshev_distance(object.x, object.y, cx, cy) <= radius)
 		{
 			out.push_back(object);
 		}
@@ -240,7 +240,7 @@ void map_service::teleports_in_interest(std::string_view map_name, int cx, int c
 	}
 	for (const map_teleport& teleport : found->second.teleports)
 	{
-		if (std::abs(teleport.x - cx) <= radius && std::abs(teleport.y - cy) <= radius)
+		if (hb::shared::game::chebyshev_distance(teleport.x, teleport.y, cx, cy) <= radius)
 		{
 			out.push_back(teleport);
 		}

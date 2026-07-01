@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include "shared/util/claude_testing.h"
 #ifdef DEF_CLAUDE_TESTING

@@ -22,10 +22,14 @@ struct action_timing
 	bool loops;                       // looping actions repeat; one-shot actions finish and hold
 };
 
+// Milliseconds per second - the shared unit for the ms-based frame-timing conversions (frame periods and
+// swing durations are authored in ms; every entity kind divides by this instead of re-declaring 1000.0).
+constexpr double ms_per_second = 1000.0;
+
 // Full duration of one animation cycle (a one-shot action finishes after this).
 constexpr double action_duration_seconds(const action_timing& timing)
 {
-	return timing.frame_period_ms * static_cast<double>(timing.frames_per_direction) / 1000.0;
+	return timing.frame_period_ms * static_cast<double>(timing.frames_per_direction) / ms_per_second;
 }
 
 // Frame layout shared by every restructured action sheet: frames are direction-major - all frames

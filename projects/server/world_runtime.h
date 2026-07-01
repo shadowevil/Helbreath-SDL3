@@ -216,6 +216,10 @@ private:
 	void save_player(const client_session& session);
 	// Saves every entered session's position (the periodic world save / shutdown flush).
 	void save_all_players();
+	// Locate an owned inventory item by its wire guid; returns session.inventory.end() when the character does
+	// not own it. The single lookup every inventory handler (move / equip / unequip / use / drop) shares.
+	[[nodiscard]] std::vector<hb::shared::net::inventory_item>::iterator
+	find_inventory_item(client_session& session, std::uint64_t guid);
 	// Persist a dragged item's new inventory-panel position: validate the guid is one this character owns
 	// (it must be in the session's loaded inventory), update its session copy + the player_items row. The
 	// position is free-floating layout, so the server stores it as given (the client keeps it in-bounds).

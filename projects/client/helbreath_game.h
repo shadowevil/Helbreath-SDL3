@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include "creature_renderer.h"
 #include "player_renderer.h"

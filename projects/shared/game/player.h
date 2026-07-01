@@ -80,7 +80,7 @@ public:
 		{
 			return;
 		}
-		constexpr double ms_per_second = 1000.0; // the swing is authored in ms-per-frame
+		// the swing is authored in ms-per-frame (ms_per_second lives in animation.h, shared by every kind)
 		for (const entity_action a : {entity_action::attack_peace, entity_action::attack_combat})
 		{
 			action_timing& timing = m_timings[static_cast<std::size_t>(a)];
