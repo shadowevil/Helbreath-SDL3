@@ -61,6 +61,7 @@ constexpr color tooltip_border_color{150, 138, 116, 245}; // thin warm-grey roun
 constexpr color tooltip_divider_color{96, 90, 78, 255};   // the rule between the stats and the description
 constexpr color tooltip_name_color{245, 245, 245, 255};   // white item name
 constexpr color tooltip_stat_color{200, 200, 205, 255};   // light grey item stats (type / material / equip)
+constexpr color tooltip_effect_color{150, 210, 150, 255}; // soft green use-effect line (reads as beneficial)
 constexpr color tooltip_desc_color{162, 162, 165, 255};   // readable grey description (dark but legible)
 
 float panel_scale(const screen_context& ctx)
@@ -144,6 +145,11 @@ void draw_item_tooltip(renderer& target, screen_context& ctx, const panel_item& 
 	const std::string sub_str = item_text::sub_type_name(item.item_sub_type);
 	const std::string material_str = item_text::material_name(item.material_type);
 	const std::string equip_str = item_text::equip_position_name(item.equip_position);
+	// the use-effect line for a consumable (empty for items with no effect); a minimal client label until the
+	// cache delivers the server's full template (item-systems.md localization split)
+	const std::string effect_str = item_text::effect_use_line(item.effect_id, item.effect_value1, item.effect_value2);
+	// the stack-size line (empty for a single); drawn right-aligned at the very bottom, below the description
+	const std::string qty_str = item_text::quantity_line(item.quantity);
 	std::string type_line;
 	if (!type_str.empty() && !sub_str.empty())
 	{
@@ -167,9 +173,11 @@ void draw_item_tooltip(renderer& target, screen_context& ctx, const panel_item& 
 	const bool has_name = !item.name.empty();
 	const bool has_stat_row = !type_line.empty() || !material_str.empty();
 	const bool has_equip = !equip_str.empty();
-	const bool has_stats = has_stat_row || has_equip;
+	const bool has_effect = !effect_str.empty();
+	const bool has_stats = has_stat_row || has_equip || has_effect;
 	const bool has_desc = !lines.empty();
-	if (!has_name && !has_stats && !has_desc)
+	const bool has_qty = !qty_str.empty();
+	if (!has_name && !has_stats && !has_desc && !has_qty)
 	{
 		return;
 	}
@@ -184,12 +192,15 @@ void draw_item_tooltip(renderer& target, screen_context& ctx, const panel_item& 
 		stat_row_w = type_line_w + tooltip_stat_gap + material_w;
 	}
 	const int equip_w = scaled_w(stat_font, equip_str, tooltip_stat_scale);
+	const int effect_w = scaled_w(stat_font, effect_str, tooltip_stat_scale);
+	const int qty_w = scaled_w(stat_font, qty_str, tooltip_stat_scale);
 	int desc_w = 0;
 	for (const std::string& line : lines)
 	{
 		desc_w = std::max(desc_w, scaled_w(body_font, line, tooltip_desc_scale));
 	}
-	const int content_w = std::min(std::max({name_w, stat_row_w, equip_w, desc_w}), tooltip_max_content_width);
+	const int content_w =
+		std::min(std::max({name_w, stat_row_w, equip_w, effect_w, desc_w, qty_w}), tooltip_max_content_width);
 
 	const int name_h = scaled_h(name_font, tooltip_name_scale);
 	const int stat_h = scaled_h(stat_font, tooltip_stat_scale);
@@ -202,11 +213,16 @@ void draw_item_tooltip(renderer& target, screen_context& ctx, const panel_item& 
 	}
 	if (has_stats)
 	{
-		box_h += (has_name ? tooltip_section_gap : 0) + (has_stat_row ? stat_h : 0) + (has_equip ? stat_h : 0);
+		box_h += (has_name ? tooltip_section_gap : 0) + (has_stat_row ? stat_h : 0) + (has_equip ? stat_h : 0) +
+		         (has_effect ? stat_h : 0);
 	}
 	if (has_desc)
 	{
 		box_h += 2 * tooltip_section_gap + 1 + static_cast<int>(lines.size()) * line_h; // gap + divider + gap
+	}
+	if (has_qty)
+	{
+		box_h += tooltip_section_gap + stat_h; // a gap, then the right-aligned stack-size line
 	}
 	box_h += tooltip_pad_y;
 	const int box_w = content_w + 2 * tooltip_pad_x;
@@ -253,6 +269,12 @@ void draw_item_tooltip(renderer& target, screen_context& ctx, const panel_item& 
 			                           tooltip_stat_scale, tooltip_stat_color);
 			y += stat_h;
 		}
+		if (has_effect)
+		{
+			stat_font.draw_text_scaled(target, effect_str, static_cast<float>(text_x), static_cast<float>(y),
+			                           tooltip_stat_scale, tooltip_effect_color);
+			y += stat_h;
+		}
 	}
 	if (has_desc)
 	{
@@ -265,6 +287,15 @@ void draw_item_tooltip(renderer& target, screen_context& ctx, const panel_item& 
 			                           tooltip_desc_scale, tooltip_desc_color);
 			y += line_h;
 		}
+	}
+	if (has_qty)
+	{
+		// the stack size, right-aligned at the very bottom (below the description), like the material stat
+		y += tooltip_section_gap;
+		const int qty_x = box_x + box_w - tooltip_pad_x - qty_w;
+		stat_font.draw_text_scaled(target, qty_str, static_cast<float>(qty_x), static_cast<float>(y),
+		                           tooltip_stat_scale, tooltip_stat_color);
+		y += stat_h;
 	}
 }
 

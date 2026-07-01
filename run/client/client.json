@@ -2,14 +2,16 @@
   "game": {
     "exp_format": "current_next",
     "fps": "fps",
+    "ground_names": "hold",
     "show_exp_value": true,
     "show_minimap": true,
     "show_stat_values": true,
-    "stat_format": "numeric"
+    "stat_format": "numeric",
+    "warn_before_dropping": false
   },
   "graphics": {
     "action_bar_scale": 1.0,
-    "antialiasing": true,
+    "antialiasing": false,
     "aspect_mode": "stretch",
     "cursor_scale": 0.699999988079071,
     "damage_numbers_sprite_font": false,

@@ -395,6 +395,8 @@ void character_sheet_dialog::draw_banner(renderer& target, screen_context& ctx, 
 	name_font.draw_text_shadowed(target, name, text_left, y, name_color, status_shadow);
 	const int line2 = y + name_font.get_line_height();
 	small.draw_text_shadowed(target, faction, text_left, line2, subtitle_color, status_shadow);
+	// m_char_map is the raw INTERNAL map identifier, shown as-is (no display transform); its localized name
+	// is a future-cache deliverable, not lang.json content
 	const std::string loc = m_has_location
 	                            ? std::format("{}   ({}, {})", m_char_map, m_char_x, m_char_y)
 	                            : std::format("{}   {}", lang::get("charsheet.sample_map"),

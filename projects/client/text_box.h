@@ -36,6 +36,12 @@ public:
 		m_alphanumeric_only = restricted;
 	}
 
+	// restricts typed input to digits 0-9 (numeric fields like a drop quantity)
+	void set_digits_only(bool restricted)
+	{
+		m_digits_only = restricted;
+	}
+
 	[[nodiscard]] bool is_active() const
 	{
 		return m_active;
@@ -48,6 +54,14 @@ public:
 
 	void set_value(std::string value);
 	void clear();
+
+	// Re-place the box (a dialog computes its field rect only once it knows its centred panel position, and
+	// re-lays it out each frame). Resets the horizontal scroll so the (short) value stays visible.
+	void set_bounds(const rect& bounds)
+	{
+		m_bounds = bounds;
+		m_scroll = 0;
+	}
 
 	// places the caret from a mouse click and starts a drag selection
 	void begin_mouse_selection(int x);
@@ -68,6 +82,7 @@ private:
 	font& m_font;
 	bool m_masked;
 	bool m_alphanumeric_only = false;
+	bool m_digits_only = false;
 	std::size_t m_max_length;
 
 	std::string m_value;

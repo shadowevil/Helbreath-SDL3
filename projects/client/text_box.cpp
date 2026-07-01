@@ -133,10 +133,14 @@ void text_box::insert_text(std::string_view text)
 		{
 			continue;
 		}
+		const bool digit = character >= '0' && character <= '9';
 		const bool alphanumeric = (character >= 'a' && character <= 'z') ||
-		                          (character >= 'A' && character <= 'Z') ||
-		                          (character >= '0' && character <= '9');
+		                          (character >= 'A' && character <= 'Z') || digit;
 		if (m_alphanumeric_only && !alphanumeric)
+		{
+			continue;
+		}
+		if (m_digits_only && !digit)
 		{
 			continue;
 		}

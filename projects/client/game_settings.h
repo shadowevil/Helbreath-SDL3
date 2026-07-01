@@ -63,6 +63,14 @@ enum class fps_display : std::uint8_t
 // as an int here so this lightweight settings struct does not pull in the minimap (renderer) headers.
 constexpr int default_minimap_zoom = 1; // minimap_zoom::mid
 
+// How the Alt key reveals ground-item name labels: hold to show them only while held, or toggle on/off with
+// each press (the Settings Game-tab dropdown picks between them).
+enum class ground_names_mode : std::uint8_t
+{
+	hold,   // labels show only while Alt is held
+	toggle, // each Alt press flips the labels on/off
+};
+
 // Player-facing gameplay/UI preferences, the non-graphics counterpart to graphics_settings. Persisted to
 // the "game" section of client.json (graphics owns the "graphics" section); a missing section falls back
 // to these defaults. Read by the in-game HUD and the FPS counter; written by the settings dialog.
@@ -79,6 +87,11 @@ struct game_settings
 	// the corner minimap widget: shown when on AND the current map actually has minimap data. Toggled from the
 	// Game tab and by Ctrl+M.
 	bool show_minimap = true;
+	// how the Alt key reveals ground-item name labels (hold while pressed, or toggle on each press).
+	ground_names_mode ground_names = ground_names_mode::hold;
+	// whether to show a confirmation before dropping an item on the ground (the "Don't warn me before
+	// dropping items" Game-tab toggle stores its INVERSE: checked = warn_before_dropping false).
+	bool warn_before_dropping = true;
 
 	// --- dev-only (DEF_CLAUDE_TESTING) view-state, session-only (never persisted to client.json) ---
 	// The Settings Debug tab and the keyboard shortcuts both drive these; the in-game screen reads them

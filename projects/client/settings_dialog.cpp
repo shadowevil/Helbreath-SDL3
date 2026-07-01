@@ -188,6 +188,9 @@ settings_dialog::settings_dialog(screen_context& ctx)
 	m_fps.set_selected(static_cast<int>(ctx.game.fps));
 	m_fps.set_visible_count(8); // show all eight at once
 	m_show_minimap.set_value(ctx.game.show_minimap);
+	m_ground_names.set_options({"While holding Alt", "Toggle with Alt"});
+	m_ground_names.set_selected(static_cast<int>(ctx.game.ground_names));
+	m_dont_warn_drop.set_value(!ctx.game.warn_before_dropping);
 
 #ifdef DEF_CLAUDE_TESTING
 	m_debug_perf.set_value(ctx.game.debug_perf);
@@ -224,7 +227,7 @@ int settings_dialog::page_content_height(int page) const
 	{
 	case page_system: return row_pad + 6 * row_h;
 	case page_graphics: return row_pad + 9 * row_h + row_pad; // Apply lives in the footer (aspect folded in)
-	case page_game: return row_pad + 4 * row_h;  // stat-value, exp-value, FPS, then the Show-minimap row
+	case page_game: return row_pad + 6 * row_h;  // stat-value, exp-value, FPS, Show-minimap, ground-names, drop-warn
 	case page_debug: return row_pad + 10 * row_h; // 7 diagnostic toggles + shadows/zoom/minimap dropdowns
 	default: return 0;
 	}
@@ -382,6 +385,12 @@ void settings_dialog::layout_game(const rect& area, int top_y)
 	// row 3: the "Show minimap" toggle (also flipped by Ctrl+M)
 	m_show_minimap.set_bounds(rect{area.x, y, label_col, row_h});
 	y += row_h;
+	// row 4: the ground-item name-label mode dropdown (labelled in the left column)
+	m_ground_names.set_bounds(rect{area.x + label_col, y + (row_h - control_h) / 2, control_w, control_h});
+	y += row_h;
+	// row 5: the "Don't warn me before dropping items" toggle (full-width clickable row for the long label)
+	m_dont_warn_drop.set_bounds(rect{area.x, y, area.width, row_h});
+	y += row_h;
 }
 
 #ifdef DEF_CLAUDE_TESTING
@@ -510,6 +519,9 @@ void settings_dialog::render_contents(renderer& target, int page, const rect& ar
 		dropdown_label(m_fps, "FPS");
 		m_show_minimap.set_value(ctx.game.show_minimap); // mirror live state (Ctrl+M flips it too)
 		m_show_minimap.render(target, kit, body, "Show minimap");
+		dropdown_label(m_ground_names, "Ground item names");
+		m_dont_warn_drop.set_value(!ctx.game.warn_before_dropping); // mirror live state (the drop-confirm modal flips it)
+		m_dont_warn_drop.render(target, kit, body, "Don't warn me before dropping items");
 	}
 #ifdef DEF_CLAUDE_TESTING
 	else if (page == page_debug)
@@ -558,6 +570,7 @@ void settings_dialog::render_page_overlay(renderer& target, int page, screen_con
 		m_stat_format.render_popup(target, kit, body);
 		m_exp_format.render_popup(target, kit, body);
 		m_fps.render_popup(target, kit, body);
+		m_ground_names.render_popup(target, kit, body);
 	}
 #ifdef DEF_CLAUDE_TESTING
 	else if (page == page_debug)
@@ -578,7 +591,7 @@ bool settings_dialog::page_has_open_popup(int page) const
 	}
 	if (page == page_game)
 	{
-		return m_stat_format.is_open() || m_exp_format.is_open() || m_fps.is_open();
+		return m_stat_format.is_open() || m_exp_format.is_open() || m_fps.is_open() || m_ground_names.is_open();
 	}
 #ifdef DEF_CLAUDE_TESTING
 	if (page == page_debug)
@@ -656,6 +669,15 @@ bool settings_dialog::route_open_dropdown(const event& incoming, screen_context&
 		if (m_fps.handle_event(incoming, changed) && changed)
 		{
 			ctx.game.fps = static_cast<fps_display>(m_fps.selected());
+			persist_game();
+		}
+		return true;
+	}
+	if (m_ground_names.is_open())
+	{
+		if (m_ground_names.handle_event(incoming, changed) && changed)
+		{
+			ctx.game.ground_names = static_cast<ground_names_mode>(m_ground_names.selected());
 			persist_game();
 		}
 		return true;
@@ -833,6 +855,24 @@ bool settings_dialog::handle_page_event(const event& incoming, int page, screen_
 			if (changed)
 			{
 				ctx.game.show_minimap = m_show_minimap.value(); // the in-game screen reconciles the window
+				persist();
+			}
+			return true;
+		}
+		if (m_ground_names.handle_event(incoming, changed))
+		{
+			if (changed)
+			{
+				ctx.game.ground_names = static_cast<ground_names_mode>(m_ground_names.selected());
+				persist();
+			}
+			return true;
+		}
+		if (m_dont_warn_drop.handle_event(incoming, changed))
+		{
+			if (changed)
+			{
+				ctx.game.warn_before_dropping = !m_dont_warn_drop.value(); // checkbox = "don't warn"
 				persist();
 			}
 			return true;

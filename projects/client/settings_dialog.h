@@ -85,6 +85,8 @@ private:
 	dropdown m_exp_format;
 	dropdown m_fps;
 	toggle m_show_minimap;
+	dropdown m_ground_names;    // how Alt reveals ground-item name labels (hold vs toggle)
+	toggle m_dont_warn_drop;   // "Don't warn me before dropping items" (stores the inverse of warn_before_dropping)
 
 #ifdef DEF_CLAUDE_TESTING
 	// debug page (dev-only): the on-screen diagnostic toggles plus the view controls, mirroring the

@@ -407,10 +407,18 @@ void helbreath_game::render(renderer& target, double interpolation_alpha)
 		// world fills past the 4:3 view, and the UI mouse position is clamped to that view, so a 4:3 draw
 		// would pin the cursor at the edge. cursor_overlay_rect re-derives the true position from the live
 		// mouse; it falls back to the clamped logical position only if the output cannot be queried.
+		// most cursors anchor their top-left tip on the mouse; the grab hand (whose frames differ in size)
+		// centre-anchors so it does not jump between animation frames - the fingers close about a fixed point.
+		const bool center_cursor = m_screen_manager.cursor_centered();
 		rect cursor_box{};
 		if (target.cursor_overlay_rect(cursor_piece.logical_width(), cursor_piece.logical_height(),
 		                               cursor_scale, cursor_box))
 		{
+			if (center_cursor)
+			{
+				cursor_box.x -= cursor_box.width / 2;
+				cursor_box.y -= cursor_box.height / 2;
+			}
 			target.begin_overlay();
 			cursor_sprite.draw_scaled(target, cursor_frame, cursor_box);
 			target.end_overlay();
@@ -419,8 +427,9 @@ void helbreath_game::render(renderer& target, double interpolation_alpha)
 		{
 			const int cursor_w = static_cast<int>(cursor_piece.logical_width() * cursor_scale + 0.5f);
 			const int cursor_h = static_cast<int>(cursor_piece.logical_height() * cursor_scale + 0.5f);
-			cursor_sprite.draw_scaled(target, cursor_frame,
-			                          rect{m_screen_context->mouse_x, m_screen_context->mouse_y, cursor_w, cursor_h});
+			const int cx = center_cursor ? m_screen_context->mouse_x - cursor_w / 2 : m_screen_context->mouse_x;
+			const int cy = center_cursor ? m_screen_context->mouse_y - cursor_h / 2 : m_screen_context->mouse_y;
+			cursor_sprite.draw_scaled(target, cursor_frame, rect{cx, cy, cursor_w, cursor_h});
 		}
 	}
 }

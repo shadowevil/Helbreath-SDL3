@@ -34,6 +34,11 @@ struct panel_item
 	int item_sub_type = 0;
 	int material_type = 0;
 	int equip_position = 0;
+	// use-effect (item_effect enum + its two values): drives the tooltip's effect line and the double-click-to-
+	// use gate. effect_id 0 = none; value1/value2 fill the {v1}/{v2} of the effect's minimal label.
+	int effect_id = 0;
+	int effect_value1 = 0;
+	int effect_value2 = 0;
 	std::string name;        // tooltip title
 	std::string description; // tooltip body
 };

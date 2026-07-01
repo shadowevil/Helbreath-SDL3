@@ -37,7 +37,8 @@ enum class material_type : std::uint8_t
 	none = 0,
 	metal = 1,
 	wood = 2,
-	// cloth, leather, chain, plate, glass, ... added as items need them
+	glass = 3, // potions and other breakable vessels
+	// cloth, leather, chain, plate, ... added as items need them
 };
 
 // The broad category of an item. Grown as items are added.
@@ -45,8 +46,10 @@ enum class item_type : std::uint8_t
 {
 	none = 0,
 	weapon = 1,
-	armor = 2, // defensive equipment (shields, helms, body, ...)
-	// consumable, material, quest, ... added as items need them
+	armor = 2,      // defensive equipment (shields, helms, body, ...)
+	consumable = 3, // used up on activation (potions, scrolls, food) - carries a use-effect
+	currency = 4,   // gold and other money - stacks freely and is EXEMPT from the bag item cap
+	// material, quest, ... added as items need them
 };
 
 // The specific kind within an item_type (flat across all types). Grown as items are added.
@@ -55,7 +58,8 @@ enum class item_sub_type : std::uint8_t
 	none = 0,
 	dagger = 1,
 	shield = 2,
-	// sword, axe, bow, helm, plate, potion, ... added as items need them
+	potion = 3, // a drinkable consumable
+	// sword, axe, bow, helm, plate, ... added as items need them
 };
 
 // Where an owned item instance lives (player.db player_items.location).
@@ -71,6 +75,31 @@ enum class item_text_field : std::uint8_t
 {
 	name = 0,
 	description = 1,
+};
+
+// What CAUSES an item's effect to fire (world.db items.effect_type). The trigger stays on the ITEM,
+// not the effect, because the same effect can fire differently per item. Only what is needed now;
+// append as new triggers arrive. none = the item has no active effect.
+enum class effect_trigger : std::uint8_t
+{
+	none = 0,
+	on_use = 1, // double-click / explicit activation (a potion drunk, a scroll read)
+};
+
+// The dispatch code selecting WHICH effect an item runs (world.db items.effect_id, mirrored by the
+// item_effects catalog id). Shared so the client can label it and the server can dispatch it; the
+// value is STABLE - never renumber (the DB stores the int). 0 = no effect. Grown as effects arrive.
+enum class item_effect : std::uint8_t
+{
+	none = 0,
+	heal = 1, // restore HP by a rolled amount in [effect_value1, effect_value2]
+};
+
+// Which localized template an effect_localization row carries (world.db effect_localization.field).
+// The text may embed {v1}/{v2} value-injection keys the client fills from the item's effect values.
+enum class effect_text_field : std::uint8_t
+{
+	description = 0, // e.g. "Heals the user for {v1}-{v2} health."
 };
 
 } // namespace hb::shared::game

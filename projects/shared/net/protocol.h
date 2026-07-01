@@ -58,17 +58,20 @@ enum class message_id : std::uint16_t
 	attack_event = 0x0091,   // server: <attacker> swung at <target> for <damage> (drives anim + numbers)
 	entity_hp = 0x0092,      // server: this entity's current/max HP changed (the player's bar; creatures later)
 	entity_experience = 0x0093, // server: the player's level/experience changed (drives the exp bar + level-ups)
-	// ground items: the server streams items lying on the map into the client's interest area, and the
-	// client requests a pickup. SCAFFOLDING for now - the server does not yet drop or hold items, so these
-	// are defined and plumbed but never sent/handled until the item system lands.
+	// ground items: the server streams items lying on the map into the client's interest area; the client
+	// drops an owned item onto its own tile and requests pickups. Items live in gamedata.db ground_items as
+	// a per-tile stack (top = highest z); only the top item of a tile is rendered and picked up.
 	ground_item_appeared = 0x00A0, // a ground item entered the client's interest area
-	ground_item_vanished = 0x00A1, // a known ground item was picked up or left the interest area
-	pickup_request = 0x00A2,       // client: I am picking up this ground item (server validates range/cooldown)
+	ground_item_vanished = 0x00A1, // a known ground item was picked up, despawned, or left the interest area
+	pickup_request = 0x00A2,       // client: I am picking up the top item on my tile (server validates owner/range/cap)
 	inventory_update = 0x00A3,     // server: the character's full owned-item snapshot (at entry + on any change)
 	inventory_move_request = 0x00A4, // client: I dragged an owned item to a new panel position (persist it)
 	equip_request = 0x00A5,          // client: equip this owned item to its slot (server resolves the slot + conflicts)
 	unequip_request = 0x00A6,        // client: take this equipped item off, back to the bag
 	entity_equipment_updated = 0x00A7, // server: a visible player's worn equipment changed (broadcast to observers)
+	drop_item_request = 0x00A8,      // client: drop this owned item onto my tile (server validates the per-tile cap)
+	action_notice = 0x00A9,          // server: a brief action-rejection reason for the player (notice_code)
+	use_item_request = 0x00AA,       // client: use this owned consumable (server runs its effect, consumes a unit)
 	// clock sync: the client asks the world server for its time so the Settings System tab can show it
 	server_time_request = 0x00B0,  // client: what is your clock?
 	server_time_response = 0x00B1, // server: my current unix time (seconds)
@@ -722,25 +725,34 @@ struct entity_experience
 	[[nodiscard]] static std::optional<entity_experience> deserialize(const message& received);
 };
 
-// Server -> client: a ground item entered the interest area. SCAFFOLDING for the item system: the wire
-// shape + client tracking are in place so dropping/picking up only needs the item logic later. The
-// item_display_id is an art handle placeholder (0 = none); owner_id is who dropped it (0 = free for all).
+// Server -> client: a ground item entered the interest area. A tile holds a stack ordered by z; the
+// client renders ONLY the top (highest z) item per tile, and a pickup always takes the top. owner_id is
+// the owning OBJECT id (runtime, matches the local player's object id; 0 = nobody / free-for-all); before
+// owner_protect_until (UTC epoch ms) only the owner may pick it up, and the client fades the icon for
+// non-owners until then. item_name is the INTERNAL
+// name (the client title-cases it for the Alt label; the cache localizes it later) - no server-resolved
+// localized string rides the wire. item_id is the gameplay definition (for the future client cache).
 struct ground_item_appeared
 {
 	static constexpr message_id id = message_id::ground_item_appeared;
 
-	std::uint32_t ground_instance_id = 0; // server instance id (keys the client's ground-item map)
-	std::int16_t x = 0;                   // tile position
+	std::uint32_t ground_instance_id = 0;  // server instance id (keys the client's ground-item map)
+	std::int16_t x = 0;                    // tile position
 	std::int16_t y = 0;
-	std::uint16_t item_display_id = 0;    // art handle placeholder (inert until items exist)
-	std::uint32_t owner_id = 0;           // who dropped it (0 = nobody / first-come)
-	std::uint16_t quantity = 1;           // stack size placeholder
+	std::uint16_t z = 0;                    // per-tile stack layer; top (highest z) is the rendered/pickable one
+	std::uint32_t item_id = 0;             // world.db items(id) - the gameplay definition (future cache key)
+	std::uint16_t item_display_id = 0;     // art handle (the ground icon to draw)
+	std::uint32_t owner_id = 0;            // owning character id (0 = nobody / free-for-all)
+	std::uint64_t owner_protect_until = 0; // UTC epoch ms; before it, only owner_id may pick up (fade + gate)
+	std::uint16_t quantity = 1;            // stack quantity of this single instance
+	std::string item_name;                 // internal item name (title-cased client-side for the Alt label)
 
 	[[nodiscard]] message serialize() const;
 	[[nodiscard]] static std::optional<ground_item_appeared> deserialize(const message& received);
 };
 
-// Server -> client: a known ground item was picked up or left the interest area. The client drops it.
+// Server -> client: a known ground item was picked up, despawned, or left the interest area. The client
+// drops it from its ground-item map (and the next item down the tile's stack becomes the new top).
 struct ground_item_vanished
 {
 	static constexpr message_id id = message_id::ground_item_vanished;
@@ -751,16 +763,56 @@ struct ground_item_vanished
 	[[nodiscard]] static std::optional<ground_item_vanished> deserialize(const message& received);
 };
 
-// Client -> server: I am picking up this ground item. SCAFFOLDING: the server logs + ignores it until the
-// item system exists (no inventory to receive the item yet).
+// Client -> server: I am picking up the top item on my tile. The server picks the authoritative top (highest
+// z) on the player's tile, validates owner window / range / inventory cap, and moves it into the bag.
 struct pickup_request
 {
 	static constexpr message_id id = message_id::pickup_request;
 
-	std::uint32_t ground_instance_id = 0;
+	std::uint32_t ground_instance_id = 0; // the top item the client saw (the server re-resolves the real top)
 
 	[[nodiscard]] message serialize() const;
 	[[nodiscard]] static std::optional<pickup_request> deserialize(const message& received);
+};
+
+// Client -> server: drop one owned item onto the player's own tile. The server validates ownership and the
+// per-tile cap, then places it on the ground (top of the tile's stack). quantity is how many of a stack to
+// drop: the server clamps it to [1, the stack size], splits the stack (the source keeps the remainder), and
+// 0 means "drop the whole stack" (the client sends the picked amount; a single item just sends 1 or 0).
+struct drop_item_request
+{
+	static constexpr message_id id = message_id::drop_item_request;
+
+	std::uint64_t guid = 0;      // player.db player_items.guid of the item to drop
+	std::uint16_t quantity = 0;  // how many to drop (0 = the whole stack); clamped server-side to [1, stack]
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<drop_item_request> deserialize(const message& received);
+};
+
+// Why a drop/pickup was rejected, shown to the player as a brief notice. Wire enum: the client maps the
+// code to a localized lang.json string (a client-side prettification of a shared code).
+enum class notice_code : std::uint16_t
+{
+	none = 0,
+	ground_tile_full = 1, // drop rejected: the target tile already holds the maximum ground items
+	inventory_full = 2,   // pickup rejected: the bag is at the item cap
+	not_owner_yet = 3,    // pickup rejected: still inside the owner's protection window
+	too_far = 4,          // pickup rejected: out of range
+	item_gone = 5,        // pickup rejected: the item is no longer there (already taken / despawned)
+	on_cooldown = 6,      // use rejected: the item's effect is still cooling down
+};
+
+// Server -> client: a brief reason an action was rejected (drop onto a full tile, pickup with a full bag,
+// pickup of another player's not-yet-released loot, ...). The client shows the matching lang.json line.
+struct action_notice
+{
+	static constexpr message_id id = message_id::action_notice;
+
+	std::uint16_t code = 0; // notice_code
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<action_notice> deserialize(const message& received);
 };
 
 // One owned item instance as the client needs it to render and (later) act on it. The server resolves the
@@ -782,11 +834,23 @@ struct inventory_item
 	std::int16_t pos_x = 0;          // inventory-panel-relative position (free-floating layout)
 	std::int16_t pos_y = 0;
 	std::uint8_t pos_z = 1;          // draw layer (stacking order on the panel)
-	// localized display text for the item's tooltip (the item DEFINITION's name + description, resolved
-	// server-side). Carried per-instance for now (small inventories); a client item-definition cache would
-	// dedup it by item_id later. Empty strings are valid (no text authored).
+	// the item's use-effect (world.db items.effect_*), so the client can label a consumable's tooltip line and
+	// decide it is double-click-usable. effect_id selects the effect (item_effect enum; 0 = none); value1/value2
+	// feed its {v1}/{v2}; effect_type is the trigger (effect_trigger enum; on_use = double-click). Raw values
+	// only - the localized template is a future cache deliverable; the client injects the values into a minimal
+	// built-in line until then.
+	std::uint8_t effect_id = 0;      // item_effect enum (0 = none)
+	std::int32_t effect_value1 = 0;  // feeds the effect's {v1}
+	std::int32_t effect_value2 = 0;  // feeds the effect's {v2}
+	std::uint8_t effect_type = 0;    // effect_trigger enum (0 = none, on_use = 1)
+	// 1 = the item HAS an authored description (server-authored content, a future cache deliverable). Only the
+	// existence bit rides the wire, never the text: until the cache lands the client shows a placeholder keyed
+	// by the internal name for items that have one, instead of a blank line (localization split, item-systems.md).
+	std::uint8_t has_description = 0;
+	// the INTERNAL item name (lowercase snake_case, e.g. "small_health_potion"); the client title-cases it
+	// for display. NO server-resolved localized string rides the wire - the localized name + description are
+	// server-authored content the future client cache delivers by item_id (localization split, item-systems.md).
 	std::string name;
-	std::string description;
 };
 
 // Server -> client: the full snapshot of a character's owned items. Sent once right after world entry, and
@@ -843,6 +907,20 @@ struct unequip_request
 
 	[[nodiscard]] message serialize() const;
 	[[nodiscard]] static std::optional<unequip_request> deserialize(const message& received);
+};
+
+// Client -> server: use one owned consumable (double-clicked in the bag). The server re-validates it is a
+// consumable with an on_use effect, checks the effect's cooldown, runs the effect (e.g. heal, streamed via the
+// vitals path), consumes one usage (a stack loses one; the last unit is deleted), and re-sends the full
+// inventory_update. Only the guid travels; the effect + values come from the item's server-side definition.
+struct use_item_request
+{
+	static constexpr message_id id = message_id::use_item_request;
+
+	std::uint64_t guid = 0; // player.db player_items.guid of the item to use
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<use_item_request> deserialize(const message& received);
 };
 
 // DEBUG aid: a creature spawn's home anchor tile plus its spawn/roam rectangle, so a debug client can

@@ -26,6 +26,20 @@
 namespace hb::server
 {
 
+// Durable id range for ground items (own range so it never collides with player ids - which count up
+// from 1 - or creature guids at creature_guid_base). The ground_instance_id doubles as the wire id.
+inline constexpr std::uint32_t ground_item_id_base = 0x30000000;
+
+// Ground-item + inventory tunables, from the worldserver.json "ground_items" block (so non-technical
+// edits need no rebuild). Defaults applied when a key is missing.
+struct ground_item_config
+{
+	int per_tile_max = 12;       // max items stacked on one tile; a drop onto a full tile is rejected
+	int lifetime_ms = 300000;    // a dropped item despawns this long after it lands (5 minutes)
+	int owner_protect_ms = 15000; // the owner-only pickup head-start after a drop (15 seconds)
+	int inventory_item_max = 50; // bag capacity: pickup is rejected at/above it (bag-located items only)
+};
+
 // The running world server: a fixed-rate tick loop that accepts the internal login <->
 // world channel, validates and reserves enter-game preloads against the loaded maps, and
 // expires unclaimed reservations. The client-facing game port and live player simulation
@@ -36,8 +50,8 @@ class world_runtime
 public:
 	world_runtime(hb::shared::db::database& player, hb::shared::db::database& gamedata, map_service& maps,
 	              creature_service& creatures, item_service& items, const combat_config& combat,
-	              const leveling_config& leveling, std::uint16_t interserver_port, std::uint16_t game_port,
-	              std::size_t max_players);
+	              const leveling_config& leveling, const ground_item_config& ground,
+	              std::uint16_t interserver_port, std::uint16_t game_port, std::size_t max_players);
 
 	// Runs until run_seconds elapses (0 = run forever). Returns 0 on a clean exit, 1 if a
 	// listener could not be opened.
@@ -56,6 +70,7 @@ private:
 		hb::shared::net::connection conn;
 		bool entered = false;
 		std::int64_t character_id = 0;
+		std::int64_t account_id = 0; // owning account (player_items rows minted on pickup need it)
 		std::string name;
 		std::string map_name; // the map the character is on (for move validation against its tiles)
 		hb::shared::game::player entity;
@@ -99,8 +114,34 @@ private:
 		double teleport_resolve_seconds = 0.0;
 		// the character's owned items, loaded from player.db at world entry. Held as the ready-to-send wire
 		// shape (display_id already resolved from the item definition), so the inventory snapshot is just a
-		// copy. Read-only for now - in-world mutation (pickup/drop/equip) and its write-back come later.
+		// copy. Mutated in-world by drop/pickup/equip and written back to player_items.
 		std::vector<hb::shared::net::inventory_item> inventory;
+		// ground-item instance ids this connection has been told about (a parallel interest set, like
+		// known_object_ids). Driven by the observer's movement AND by drops/pickups/despawns nearby.
+		std::vector<std::uint32_t> known_ground_item_ids;
+		// per-effect use cooldown: effect_id -> the earliest UTC epoch ms it may fire again. The cooldown is a
+		// property of the EFFECT (item_effects.cooldown_ms), so all items running the same effect share one gate.
+		std::unordered_map<int, std::int64_t> effect_cooldown_until;
+	};
+
+	// A live item lying on a world tile (gamedata.db ground_items). A tile holds a stack ordered by z; the
+	// top (highest z) is the only one rendered and the only one a pickup takes. owner_id is the owning
+	// character id (0 = free-for-all); before owner_protect_until only the owner may pick it up.
+	struct ground_item
+	{
+		std::uint32_t instance_id = 0; // ground_instance_id (durable + wire id)
+		int item_id = 0;               // world.db items(id)
+		int display_id = 0;            // resolved from the item definition (the wire icon)
+		std::string item_name;         // internal name, resolved from the definition (the Alt label / future cache)
+		std::string map_name;
+		int x = 0;
+		int y = 0;
+		int z = 0;
+		int quantity = 1;
+		std::int64_t owner_id = 0;            // owning character id (0 = free-for-all)
+		std::int64_t dropped_at = 0;          // UTC epoch ms
+		std::int64_t despawn_at = 0;          // UTC epoch ms (dropped_at + lifetime)
+		std::int64_t owner_protect_until = 0; // UTC epoch ms; before it, only owner_id may pick up
 	};
 
 	void accept_peers();
@@ -188,6 +229,16 @@ private:
 	void handle_equip(client_session& session, const hb::shared::net::equip_request& request);
 	// Take an equipped item off, back to the bag (location -> inventory at a default spot), persist, re-send.
 	void handle_unequip(client_session& session, const hb::shared::net::unequip_request& request);
+	// Use a consumable (double-clicked): validate it has an on_use effect, check the effect cooldown, run the
+	// effect, consume one usage, and re-send the inventory.
+	void handle_use_item(client_session& session, const hb::shared::net::use_item_request& request);
+	// Run one item's use-effect on the user (dispatch on effect_id): heal rolls [value1, value2] into HP and
+	// streams the new HP. Effects that change other state add their own cases here.
+	void apply_item_effect(client_session& session, const item_definition& def);
+	// Spend one activation of an owned item: bump the per-instance usage_count and, once it reaches max_usage,
+	// destroy one unit (a stack loses one; the last unit's row + inventory entry are removed). Persists to db.
+	void consume_item_usage(client_session& session, hb::shared::net::inventory_item& item,
+	                        const item_definition& def, std::int64_t now);
 	// Re-send the character's full owned-item snapshot (after an equip/unequip changes locations).
 	void send_inventory_snapshot(client_session& session);
 	// The player's VISIBLE worn set (display_id + slot for every equipped item) - what observers need to draw
@@ -196,6 +247,41 @@ private:
 	// Tell every observer who already sees this player that its worn equipment changed (full replace). The
 	// player itself is skipped - it gets its own inventory_update. Called after an equip/unequip.
 	void broadcast_equipment_change(client_session& player);
+
+	// --- ground items (drop / pickup / streaming / despawn) ---
+	// Load the persisted ground items (gamedata.ground_items) into the live list at boot; resolve each
+	// item_id to a definition (an unknown id is dropped from the world + logged), and seed the id allocator
+	// past the highest stored id. Like the creature population resume, but ground items are not regenerable.
+	void load_ground_items();
+	// Reconcile one observer's ground-item interest set against the items now in its AOI: appeared for items
+	// newly in range, vanished for items that left. Driven by the observer's movement; also called after a
+	// nearby drop/pickup/despawn to refresh observers. Streams ALL items in range (not just tile tops) so the
+	// client can reveal the next item the instant a top is taken.
+	void stream_ground_items(client_session& observer);
+	// Drop one owned bag item onto the player's own tile: validate ownership, reject (with a notice) if the
+	// tile is at the per-tile cap, else remove it from player_items, place it on the ground at the top of the
+	// tile's stack, re-send the owner's inventory, and stream the new item to nearby observers.
+	void handle_drop(client_session& session, const hb::shared::net::drop_item_request& request);
+	// Pick up the TOP item on the player's tile: re-resolve the authoritative top, validate the owner window,
+	// range, and the bag cap (notice on each failure), then move it into player_items, re-send the inventory,
+	// and broadcast the item's removal. Replaces the former scaffold that logged + ignored pickups.
+	void handle_pickup(client_session& session, const hb::shared::net::pickup_request& request);
+	// Remove every ground item whose despawn_at has passed (a per-tick sweep, independent per item): delete
+	// its row and broadcast its vanish to observers who knew it.
+	void despawn_ground_items();
+	// Send the player a brief action-rejection reason (drop onto a full tile, pickup with a full bag, ...).
+	void send_action_notice(client_session& session, hb::shared::net::notice_code code);
+	// Build the appeared-message for a ground item (the one place the wire shape is filled, shared by the
+	// AOI stream and a fresh drop).
+	[[nodiscard]] hb::shared::net::ground_item_appeared make_ground_item_appeared(const ground_item& item) const;
+	// Tell every observer that already knows this item that it vanished, and forget it from their sets.
+	void broadcast_ground_item_vanished(std::uint32_t instance_id);
+	// Count the bag-located item ROWS a session owns (drives the pickup panel-slot fan-out; equipped/storage
+	// excluded). NOT the cap metric - a stack is one row here regardless of quantity.
+	[[nodiscard]] int bag_item_count(const client_session& session) const;
+	// The bag's cap LOAD: the total carried item quantity (stacks count in full), currency (gold) excluded.
+	// This is what the pickup cap (inventory_item_max) is measured against.
+	[[nodiscard]] int bag_item_load(const client_session& session) const;
 
 	// --- creature population (npc simulation) ---
 	// Builds the live creature population: resume the persisted instances (gamedata.spawned_creatures),
@@ -294,6 +380,7 @@ private:
 	item_service& m_items;         // static base item definitions (resolves item_id -> display_id at entry)
 	combat_config m_combat;        // tunable HP/MP/SP pool formulas, hand damage, regen, caps
 	leveling_config m_leveling;    // the exp-curve shape + the curve/reward multipliers
+	ground_item_config m_ground;   // ground-item + inventory tunables (per-tile cap, lifetime, owner window, cap)
 	level_table m_levels;          // the per-level requirement table, built from m_leveling at construction
 	pending_entries m_pending;
 	std::uint16_t m_interserver_port;
@@ -301,6 +388,8 @@ private:
 	std::size_t m_max_players;
 	std::uint32_t m_next_object_id = 1; // 0 = no object (players count up from 1)
 	std::uint32_t m_next_creature_guid = creature_guid_base; // durable creature ids (own range)
+	std::uint32_t m_next_ground_item_id = ground_item_id_base; // durable ground-item ids (own range)
+	double m_last_despawn_seconds = 0.0; // monotonic time of the last ground-item despawn sweep
 	double m_last_world_save_seconds = 0.0; // monotonic time of the last periodic world save
 	double m_last_respawn_seconds = 0.0;    // monotonic time of the last respawn refill pass
 	double m_last_sim_seconds = 0.0;        // monotonic time of the last simulation step (gated to tick_interval)
@@ -314,6 +403,7 @@ private:
 	hb::shared::net::tcp_listener m_game_listener;
 	std::vector<client_session> m_clients;
 	std::vector<npc> m_npcs;
+	std::vector<ground_item> m_ground_items; // live items lying on the world's tiles (gamedata.ground_items)
 };
 
 } // namespace hb::server

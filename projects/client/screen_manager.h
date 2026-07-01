@@ -61,6 +61,12 @@ public:
 		return m_current != nullptr ? m_current->cursor_frame() : 0;
 	}
 
+	// Whether that frame is centre-anchored on the mouse (the grab hand) rather than top-left (the pointer).
+	[[nodiscard]] bool cursor_centered() const
+	{
+		return m_current != nullptr && m_current->cursor_centered();
+	}
+
 private:
 	enum class fade_phase : std::uint8_t
 	{

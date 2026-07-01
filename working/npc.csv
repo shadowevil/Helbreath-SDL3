@@ -1,0 +1,49 @@
+Name,HP,Exp,Location,Category,Description,Notable Drops,Lore / Abaddon Connection
+Rabbit,-,-,Town & Farm,Neutral critter,Passive animal; won't attack first. Main XP source for characters under lvl 80.,"Xelima/Merien Stones, Zemstone of Sacrifice, Wood/Targe Shield",None
+Cat,-,-,Town & Farm,Neutral critter,Passive animal; won't attack first. Low-level XP filler like the Rabbit.,"Xelima/Merien Stones, Zemstone of Sacrifice, Wood/Targe Shield",None
+Dummy,51-61,16-60,Barrack,Training object,Practice target found only in the Barrack; deals no real damage (max 1).,None,None
+Slime,2D4+2,2D4+2,Low zones,Beast,Shapeless green organic blob. Bottom-tier starter monster.,"Stones, Wood/Targe Shield, Slime Jelly",None
+Ant Giant,3D4+3,3D4+3,Low zones,Beast,Oversized ant that spits weak red acid.,"Stones, Ant Leg, Ant Feeler",None
+Two-Head Snake,8-20,16-40,Everywhere,Beast,"Two-headed, one-tailed snake; poison bite. Parts used in medicine.","Sword of Medusa, Necklace of Medusa, snake parts",None
+Orc,4D4+4,7D4+7,Low/Mid zones,Humanoid,"Pig-faced, human-bodied, low intelligence; uses human weapons, rarely magic. Tends to chase.","Lucky Gold Ring, Ruby Ring, Ring of Wizard",None
+Zombie,1D10+50,8D4+8,Low/Mid zones,Undead,"Corpse animated by evil energy; sluggish, no special attack.","Sword/Necklace of Medusa, Necklace of Poison Protection",Animated by 'evil energy' (generic)
+Scorpion,1D6+30,8D4+8,Low/Mid zones,Beast,Red scorpion attacking with two large pincers.,"Rings, Scorpion parts",None
+Skeleton,1D8+40,10D4+10,Low/Mid zones,Undead,"Weapon-wielding undead; resistant to melee, weak to magic.","Rings, Skeleton Bones",None
+Magic Orc,61-72,56-140,Middle Land,Humanoid,Orc mutation that wields magic.,"Rings, Orc parts",None
+Giant Frog,176-210,130-325,Mid zones,Beast,Mutated by eating poisoned fish; powerful leg attack.,"Lucky Gold Ring, Ruby Ring, Ring of Wizard",None
+Clay Golem,1D25+125,25D4+25,Mid zones,Construct,"Clay-bodied golem; high HP, weak defense.","Magic Necklace (DF+10), M.Shield Wand, Lump of Clay",None
+Stone Golem,1D20+100,25D4+25,Mid zones,Construct,"Stone kin of the Clay Golem; higher attack, resistant to normal weapons (use bombs/fire/lightning).","Necklace of Stone Golem, M.Shield Wand",None
+Hellhound,1D30+150,35D4+35,Mid zones,Beast,"Gate-guard of Hell; wolf-like, bites and emits weak electricity.","Necklaces, Hellhound parts, Blonde Shield",Named 'gate guard of Hell' (flavor)
+Cyclops,1D45+225,50D4+50,Mid zones,Giant,Blade-and-electricity user; smarter than most giants but retains giant habits.,"Necklaces, Cyclops parts",None
+Cannibal Plant,526-630,300-750,Gardens,Plant,Man-eating plant with dangerous teeth and an electric attack.,"Leather Armor, Iron Shield, weapons",None
+Troll,1D40+200,45D4+45,Mid zones,Giant,Rock-hard skin and HP regeneration; attacks with long claws; communicates with its own kind.,"Troll parts, armor",None
+Ogre,1D85+425,90D4+90,Mid zones,Giant,Descendant of the Giants 'baptized' (corrupted) by Abaddon; extremely strong - flee from groups.,"Ring of Ogre Power, Ogre parts",Corrupted by Abaddon
+Liche,1D90+450,95D4+95,Mid/High zones,Undead,"Degenerate undead; very tough, needs heavy hits to kill.","Ice Storm Manual, Ring of ArcMage/Grand Mage",None
+Ettin,901-1080,700-1780,Middleland / Huntzones,Giant,"Two-headed, single-bodied giant whose heads think separately and even fight each other; very dangerous when enraged.","Giant Battle Hammer, armor",None
+Demon,1701-2040,1320-3300,Dungeon 3rd/4th floor,Fiend,"A former divine messenger who gave himself to force and blood and was cast down into the Dungeon; near-invincible, magic attacks, hunts humans at night.","Demon Slayer, Ring of Demon Power, Blood weapons",Fallen messenger/angel cast down
+Unicorn,1701-2040,1320-3300,Garden,Celestial,Messenger of the gods Eldiniel and Aresien; invisibly aids travelers. Its horn is its magic source and crafts rare weapons.,"Merien gear, Unicorn Horn, Lightning Blade",Messenger of the gods Eldiniel & Aresien
+Wolf / Werewolf,701-840,500-1250,Middle Land,Beast,"Forest wolves cursed by Abaddon into hostility; the Werewolf has sharp senses, speed, high intelligence, possibly detects invisibles.","Merien gear, Werewolf parts",Cursed by Abaddon
+Mountain Giant,501-600,400-1000,Middleland / Huntzones,Giant,"Barbarous, simple-minded giant.","Giant Battle Hammer, armor",None
+Stalker,651-780,500-1250,Middle Land,Beast,Strong-toothed predator with long attack range.,"Earth Shock Wave Manual, gear",None
+Beholder,501-600,280-700,Tower of Hell,Aberration,Fires an ice beam to slow prey before attacking.,Necklace of Beholder,None
+Gargoyle,2001-2400,1600-4000,Tower of Hell,Fiend,Demon-sized and stronger than a Demon.,"Xelima weapons, Excalibur, Ring of Demon Power",None
+Dark Elf,701-840,560-1400,Tower of Hell,Humanoid,Long-range archer that can cast Protection from Magic.,"Dark Elf Bow, gear",None
+Hellclaw,5001-6000,2800-7000,Abaddon zone,Abaddon's retinue,Abaddon's devoted retainer; a mysterious creature. One of the two storyline monsters.,High-tier armor/shields,Abaddon's devoted retainer (storyline)
+Tiger Worm,7501-9000,6000-15000,Abaddon zone,Abaddon's retinue,Abaddon's right-hand; gentle in appearance but brings only death. The other storyline monster.,High-tier armor/shields,Abaddon's right-hand (storyline)
+Vice Rudolph,201-240,140-350,Event/seasonal,Corrupted beast,"A once-gentle creature cursed by Abaddon, now stripped of its former kindness (holiday-event monster).","Hauberk, Blonde Shield, weapons",Cursed by Abaddon
+Ice Golem,301-360,220-550,Icebound,Construct,Legless ice golem with a powerful spin attack and freezing ability.,"Ice Storm Manual, Ring of Grand Mage",None (zone likely later addition)
+Dire Boar,651-780,300-750,Icebound,Beast,Violent boar whose rage turned its hair red.,"Leather Armor, Iron Shield, weapons",None (zone likely later addition)
+Frost,651-780,440-1100,Icebound,Fae,Ice fairy with freezing specialties.,"Storm Bringer, Ice Storm Manual",None (zone likely later addition)
+Barlog,-,-,High zones,Fiend,"Huge winged, horned monster (Balrog homage); fire attacks and furious magic.","The Devastator, Ring of Dragon Power, ESW Manual",None
+Claw Turtle,-,-,High zones,Beast,Mutant turtle with dangerous claws.,-,None
+Fire Wyvern,-,-,Infernia,Dragon-kin (zone boss),Ruler of Infernia; wyvern of land and fire.,"Dark Executor, Excalibur, Xelima/Blood weapons",None (zone likely later addition)
+Giant Crayfish,-,-,Druncnian City,Beast,Found only in Druncnian City; grabs with one arm and attacks with the other.,-,None (zone likely later addition)
+Giant Lizard,-,-,High zones,Humanoid,"Hammer-wielding lizard-man with thick, armored skin that slows it down.","Armor, shields",None
+Giant Plant,-,-,High zones,Plant,"Walking tree; low intelligence, high damage.",-,None
+Ice Wyvern,-,-,Icebound,Dragon-kin (zone boss),Ruler of Icebound; wyvern of water and ice.,"Storm Bringer, Sword of Ice Elemental, Ice Storm Manual",None (zone likely later addition)
+Master Mage Orc,-,-,High zones,Humanoid,The strongest orc master; powerful magic plus weapon attacks.,"Armor, shields",None
+Minotaurs,-,-,Abaddon zone,Mythological,Imported from Greek myth (alongside Centaurus); wields a sharp axe.,Mass Illusion Movement Manual,Greek-myth import
+Nizie,-,-,Water zones,Abaddon's retinue,An eternal water spirit; ranks below Hellclaw in Abaddon's hierarchy.,"Storm Bringer, Ice Storm Manual",Below Hellclaw in Abaddon's hierarchy
+Tentacle (Tentocle),-,-,Ancient zones,Aberration,"Billed as the oldest monster in Helbreath, surviving from ancient ages.",Earth Shock Wave Manual,Oldest creature in Helbreath (flavor)
+Centaurus,-,-,High zones,Mythological,"Half-human, half-horse; violent and casts dangerous magic. Greek-myth import.","Lightning Blade, Excalibur",Greek-myth import
+Abaddon,-,-,Land of Collapse (far east),Apex / final boss,The most dangerous creature on Helbreath; those who went to fight it never returned.,"The Devastator, Dark Executor, Ring of Abaddon, Xelima gear (best loot)",The god of death and destruction himself

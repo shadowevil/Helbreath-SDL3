@@ -35,6 +35,8 @@ public:
 	void set_move_handler(std::function<void(std::uint64_t, int, int, int)> handler) { m_on_move = std::move(handler); }
 	void set_equip_handler(std::function<void(std::uint64_t)> handler) { m_on_equip = std::move(handler); }
 	void set_unequip_handler(std::function<void(std::uint64_t)> handler) { m_on_unequip = std::move(handler); }
+	// double-clicking a consumable uses it (guid); the owner sends the use_item_request
+	void set_use_handler(std::function<void(std::uint64_t)> handler) { m_on_use = std::move(handler); }
 
 	void on_open(screen_context& ctx) override; // size to the chest sprite + centre, BEFORE the first render
 
@@ -70,6 +72,7 @@ private:
 	std::function<void(std::uint64_t, int, int, int)> m_on_move;
 	std::function<void(std::uint64_t)> m_on_equip;
 	std::function<void(std::uint64_t)> m_on_unequip; // fired when a worn item is dropped here from the doll
+	std::function<void(std::uint64_t)> m_on_use;     // fired when a consumable is double-clicked (use it)
 
 	item_hitmask m_item_masks;      // pixel-perfect pack-icon hit masks, lazily loaded
 	std::uint64_t m_hover_guid = 0; // item under the cursor (highlight), refreshed on each move

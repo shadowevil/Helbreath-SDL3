@@ -183,16 +183,42 @@ font::font(renderer& target, const std::filesystem::path& pak_path, std::size_t 
 void font::draw_glyph_run(renderer& target, std::string_view text, float x, float y, float scale,
                           const color& text_color, bool additive)
 {
-	// Position in DEVICE pixels and round there, not in logical space. The atlas is baked at a (possibly
-	// fractional) device_scale, so a glyph's logical y_offset is fractional; rounding (baseline + y_offset)
-	// PER GLYPH in logical space rounds each glyph's baseline a different fraction of a pixel -> the letters
-	// jitter up and down and never share a baseline. Instead we round the baseline + pen ONCE in device px
-	// and add each glyph's INTEGER baked offset (y_offset * scale recovers the integer stbtt yoff), so every
-	// glyph shares the exact same baseline and lands on a real device pixel (crisp).
-	const float dscale = m_atlas_scale; // device px per logical px (1.0 for sprite fonts)
-	const float inverse_atlas_scale = 1.0f / dscale;
-	const float baseline_device = std::round((y + m_ascent * scale) * dscale);
-	float pen_device = x * dscale;
+	// Snap glyphs to whole pixels in the FINAL PRESENTED space - which includes any active dialog push-scale
+	// (push_scale_about) - so every glyph shares one baseline and lands on a real window pixel (crisp). The
+	// font draws in logical coords that apply_ui_scale then smooth-scales by the dialog factor; if we aligned
+	// to our own grid only (logical * presentation), that smooth re-scale would knock each glyph off the grid
+	// by a different fraction -> the per-character jitter / fuzz. So we work in WINDOW px and back-compute the
+	// logical dest that reproduces it. Additionally, WHILE a UI-scale scope is active, we round the font's
+	// resulting pixel SIZE to the nearest half/whole window pixel so scaled UI text never renders at a fuzzy
+	// fractional size (animated world text is drawn unscaled, ui == 1, so its smooth pop is left alone).
+	const float ui = target.active_ui_scale() > 0.0f ? target.active_ui_scale() : 1.0f; // dialog scale (1 = none)
+	const float present = target.logical_scale();    // window px per logical px (the presentation)
+	const float pivot_x = target.active_ui_pivot_x();
+	const float pivot_y = target.active_ui_pivot_y();
+	const float to_window = present * ui;            // window px per LOGICAL (UI) px
+	const float inverse_atlas_scale = 1.0f / m_atlas_scale;
+
+	// the text top-left in window px (the caller's logical origin through the dialog scale + presentation)
+	const float origin_window_x = (pivot_x + (x - pivot_x) * ui) * present;
+	const float origin_window_y = (pivot_y + (y - pivot_y) * ui) * present;
+	// window px per logical FONT unit. While a UI scale is active, round the font's pixel HEIGHT to the nearest
+	// half/whole window pixel and scale the whole run to match, so the rendered size is a clean value.
+	float font_to_window = scale * to_window;
+	if (ui != 1.0f && m_pixel_height > 0.0f)
+	{
+		const float natural_height = m_pixel_height * font_to_window; // the font's height in window px
+		if (natural_height > 0.0f)
+		{
+			const float snapped_height = std::round(natural_height * 2.0f) / 2.0f; // nearest half/whole window px
+			font_to_window *= snapped_height / natural_height;
+		}
+	}
+	// inverse maps: window -> the logical dest apply_ui_scale turns back into that exact window position/size
+	const auto logical_x = [&](float wx) { return pivot_x + (wx / present - pivot_x) / ui; };
+	const auto logical_y = [&](float wy) { return pivot_y + (wy / present - pivot_y) / ui; };
+
+	const float baseline_window = std::round(origin_window_y + m_ascent * font_to_window); // one shared baseline
+	float pen_window = origin_window_x;
 	for (const char character : text)
 	{
 		const glyph* current = find_glyph(character);
@@ -202,12 +228,18 @@ void font::draw_glyph_run(renderer& target, std::string_view text, float x, floa
 		}
 		if (current->source.width > 0)
 		{
-			const float glyph_x = std::round(pen_device + current->x_offset * scale * dscale);
-			const float glyph_y = baseline_device + std::round(current->y_offset * scale * dscale);
-			const float dest_x = glyph_x * inverse_atlas_scale;
-			const float dest_y = glyph_y * inverse_atlas_scale;
-			const float dest_w = static_cast<float>(current->source.width) * inverse_atlas_scale * scale;
-			const float dest_h = static_cast<float>(current->source.height) * inverse_atlas_scale * scale;
+			// per-glyph WINDOW position (shared baseline + the glyph's snapped offsets) and size, all on whole
+			// window pixels; then mapped back to the logical dest apply_ui_scale will turn into exactly this.
+			const float glyph_window_x = std::round(pen_window + current->x_offset * font_to_window);
+			const float glyph_window_y = baseline_window + std::round(current->y_offset * font_to_window);
+			const float glyph_window_w =
+				std::round(static_cast<float>(current->source.width) * inverse_atlas_scale * font_to_window);
+			const float glyph_window_h =
+				std::round(static_cast<float>(current->source.height) * inverse_atlas_scale * font_to_window);
+			const float dest_x = logical_x(glyph_window_x);
+			const float dest_y = logical_y(glyph_window_y);
+			const float dest_w = glyph_window_w / to_window;
+			const float dest_h = glyph_window_h / to_window;
 			if (additive)
 			{
 				target.draw_tinted_scaled_additive(*m_atlas, current->source, dest_x, dest_y, dest_w, dest_h,
@@ -219,7 +251,7 @@ void font::draw_glyph_run(renderer& target, std::string_view text, float x, floa
 				                          text_color);
 			}
 		}
-		pen_device += current->advance * scale * dscale;
+		pen_window += current->advance * font_to_window;
 	}
 }
 

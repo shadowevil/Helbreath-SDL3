@@ -46,16 +46,21 @@ struct map_object
 };
 
 // A ground item the server streams into our interest area: an item lying on a tile, waiting to be picked
-// up. SCAFFOLDING for the item system - the fields + tracking are here so dropping/picking up only needs
-// the item logic later. display_id is an art handle placeholder (no item art exists yet, so these are not
-// rendered); owner_id is who dropped it (0 = free for all).
+// up. A tile holds a stack ordered by z; only the TOP (highest z) item per tile is drawn and picked up.
+// owner_id is the owning OBJECT id (matches the local player's id; 0 = free-for-all); before
+// owner_protect_until (server epoch ms) a non-owner sees the icon faded. item_name is the INTERNAL name
+// (title-cased for the Alt label; the cache localizes it later).
 struct ground_item
 {
 	std::uint16_t display_id = 0;
 	int tile_x = 0;
 	int tile_y = 0;
-	std::uint32_t owner_id = 0;
+	int z = 0;                              // per-tile stack layer; the client renders/picks only the top
+	std::uint32_t item_id = 0;             // gameplay definition id (future cache key)
+	std::uint32_t owner_id = 0;            // owning object id (0 = nobody / free-for-all)
+	std::uint64_t owner_protect_until = 0; // server epoch ms; before it, non-owners see the icon faded
 	std::uint16_t quantity = 1;
+	std::string item_name;                 // internal name (title-cased for the Alt label)
 };
 
 // A remote entity the server streams into our interest area - a player OR a creature/npc - stored
@@ -111,10 +116,15 @@ public:
 	void render(renderer& target) override;
 	[[nodiscard]] bool fills_ui() const override { return true; } // the in-game UI fills the window (edge-anchored)
 	// Relationship-aware cursor frame: hourglass while warping, sword over an attackable creature, friendly/
-	// actionable over an ally or keeper, else the default pointer (driven from the hovered target's identity).
+	// actionable over an ally or keeper, the animated grab hand over a ground item, else the default pointer.
 	[[nodiscard]] int cursor_frame() const override;
+	// The grab-hand frames are centre-anchored (their two sizes differ, so top-left anchoring would jump); the
+	// other frames keep the pointer's top-left tip anchor.
+	[[nodiscard]] bool cursor_centered() const override;
 
 private:
+	// True when the cursor's tile holds a ground item - drives the animated grab-hand cursor.
+	[[nodiscard]] bool is_hovering_ground_item() const;
 	enum class phase : std::uint8_t
 	{
 		connecting,
@@ -162,12 +172,34 @@ private:
 	[[nodiscard]] std::unique_ptr<dialog> make_minimap_dialog();         // draggable corner minimap, pointed at m_minimap
 	[[nodiscard]] std::unique_ptr<dialog> make_big_map_dialog();         // near-full-screen map (M), same LOD pyramid
 	// World-drop seam: the broker calls this when an item is dropped on no dialog target. It drops on the
-	// player's current tile. STUB today (returns false -> snap-back); adding the ground protocol later edits
-	// ONLY this method, never the broker or any dialog.
+	// player's current tile. Only fires when released over the WORLD (not over an open window). When the
+	// "warn before dropping" setting is on it opens the drop-confirm modal and defers to on_drop_confirm;
+	// otherwise it drops immediately via perform_drop.
 	bool drop_item_on_player_tile(const drag_payload& payload);
+	// The quantity a bag/equipped item holds (0 if not found) - drives the "is this a stack?" branch that opens
+	// the amount picker instead of the plain confirm.
+	[[nodiscard]] int item_bag_quantity(std::uint64_t guid) const;
+	// Actually drop the owned item: queue a drop_item_request for `quantity` of it and optimistically update the
+	// bag / equipped lists (a partial drop decrements the stack; the whole stack is removed). The server's
+	// inventory_update re-send corrects a rejected drop.
+	void perform_drop(std::uint64_t guid, int quantity);
+	// The drop-confirm modal's result: apply "don't ask again" (turns the warn setting off + persists) and, if
+	// confirmed, drop the pending item.
+	void on_drop_confirm(bool confirmed, bool dont_ask_again);
+	// Open + configure the amount-picker for the pending item's stack (1..count).
+	void open_drop_quantity(std::uint64_t guid);
+	// The amount-picker modal's result: if confirmed, drop `quantity` of the pending item.
+	void on_drop_quantity(bool confirmed, int quantity);
+	// The confirmation prompt for an owned item ("Drop <name>?"), or a generic prompt when the name is unknown.
+	[[nodiscard]] std::string drop_confirm_message(std::uint64_t guid) const;
+	std::uint64_t m_pending_drop_guid = 0; // the item awaiting the drop-confirm modal's decision (0 = none)
 	// Draws the combat-feedback overlay (above the world): each creature's name label and the floating
 	// damage numbers. Drawn crisp in the UI layer, positioned from each creature's silhouette top.
 	void draw_entity_overlays(renderer& target, double extra_seconds);
+	// Whether ground-item name labels are currently shown (hold mode: while Alt is held; toggle mode: latched).
+	[[nodiscard]] bool ground_names_visible() const;
+	// Draws the Alt-revealed name label above each in-view ground tile (top item, ellipsis if stacked).
+	void draw_ground_item_labels(renderer& target);
 	// Ages the floating damage numbers (rise + fade) and drops expired ones.
 	void update_damage_numbers(double step_seconds);
 	// Spawns a floating damage number rising from a foot world position (combat outcome / debug trigger).
@@ -358,20 +390,38 @@ private:
 	std::unordered_set<std::uint32_t> m_teleport_tiles;
 
 	// ground items in the interest area, keyed by the server's ground instance id (ground_item_appeared /
-	// ground_item_vanished). SCAFFOLDING: empty until the item system drops items; not rendered yet (no item
-	// art). Cleared on warp like the other streamed sets.
+	// ground_item_vanished). A tile holds a stack; the client renders + picks only the top (highest z).
+	// Cleared on warp like the other streamed sets.
 	std::unordered_map<std::uint32_t, ground_item> m_ground_items;
 	// anti-spam: a pickup may only be attempted every pickup_cooldown_seconds (the original's 200ms tail).
 	double m_pickup_cooldown_seconds = 0.0;
-	// Sends a pickup attempt for the ground item on the player's tile (inert until the item system lands).
+	// hold-to-pickup: set while a press over the player's own tile is held, so update() re-triggers begin_pickup
+	// at the cooldown cadence and drains a tile's stack top-down. Cleared on any mouse-button release.
+	bool m_pickup_held = false;
+	// Sends a pickup attempt for a ground item (the server re-resolves the authoritative top on the tile).
 	void send_pickup_request(std::uint32_t ground_instance_id);
 	// Whether the cursor (logical 640x480 coords) is over the player's OWN character - its sprite box or its
 	// foot tile. A self-click initiates a pickup (it must NEVER fall through to a move/attack).
 	[[nodiscard]] bool pointer_on_self(int logical_x, int logical_y);
 	// Plays the pickup animation + a short tail (gated by the cooldown / not mid-action) and, if a ground
-	// item sits on the player's tile, requests it. Called by a left/right/held click on the player. The
-	// animation plays even with no item present (SCAFFOLDING - the grab goes live with the item system).
+	// item sits on the player's tile, requests the TOP one. Called by a left/right/held click on the player.
 	void begin_pickup();
+	// The opacity for a ground item: full for the owner / an unowned item / once the protection window has
+	// elapsed; faded for a non-owner during the window (the live-clock fade lifts itself at expiry).
+	[[nodiscard]] std::uint8_t ground_item_alpha(const ground_item& item) const;
+	// The client's best estimate of the server clock in epoch ms (the last sync extrapolated by local steady
+	// time), or 0 if the clock has not synced yet. Used for the owner-window fade.
+	[[nodiscard]] std::uint64_t server_now_ms() const;
+	// Show a brief on-screen reason an action was rejected (drop onto a full tile, full bag, ...). Maps the
+	// wire code to a lang.json line and holds it for a few seconds.
+	void show_notice(hb::shared::net::notice_code code);
+	std::string m_notice_text;       // the current action-rejection notice (empty = none shown)
+	double m_notice_seconds = 0.0;   // remaining display time for m_notice_text
+	double m_grab_anim_timer = 0.0;  // grab-hand cursor animation clock (wraps every two frame intervals)
+	bool m_ground_names_toggled = false;  // toggle-mode latch for Alt-revealed ground-item labels
+	bool m_prev_alt_down = false;         // previous-frame Alt state, for toggle-mode edge detection
+	bool m_alt_click_since_press = false; // a mouse click happened during this Alt hold (so it was Alt+click,
+	                                      // e.g. a crit-attack, not a clean tap - suppresses the label toggle)
 
 	// click-to-move: the remaining planned steps (excludes the tile the player is on), the index of the
 	// next one to step into, and the standing destination (kept so a held mouse can re-path toward the
@@ -422,6 +472,9 @@ private:
 	// not networked. The server re-sends the full inventory snapshot, which rebuilds the bag + equipped views.
 	void send_equip(std::uint64_t guid);
 	void send_unequip(std::uint64_t guid);
+	// Use an owned consumable (double-clicked): the server runs its effect, consumes a unit, and re-sends the
+	// inventory (and streams any HP change). No-op when not networked.
+	void send_use_item(std::uint64_t guid);
 	// Starts a swing at a target NOW: faces it, predicts the stance/type-appropriate animation (peace basic
 	// -> attack_peace; otherwise the combat swing), and sends the request when networked. The caller has
 	// already checked reach + that the player is settled and not mid-swing.

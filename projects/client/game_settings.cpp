@@ -82,6 +82,24 @@ std::string fps_display_name(fps_display value)
 	}
 }
 
+ground_names_mode parse_ground_names_mode(const std::string& text, ground_names_mode fallback)
+{
+	if (text == "hold") return ground_names_mode::hold;
+	if (text == "toggle") return ground_names_mode::toggle;
+	log::warning("client.json: unknown ground_names mode '{}', using default", text);
+	return fallback;
+}
+
+std::string ground_names_mode_name(ground_names_mode value)
+{
+	switch (value)
+	{
+	case ground_names_mode::hold: return "hold";
+	case ground_names_mode::toggle: return "toggle";
+	default: return "hold";
+	}
+}
+
 } // namespace
 
 game_settings load_game_settings(const std::filesystem::path& config_path)
@@ -110,6 +128,9 @@ game_settings load_game_settings(const std::filesystem::path& config_path)
 			parse_exp_format(game.value("exp_format", exp_format_name(settings.exp_format)), settings.exp_format);
 		settings.fps = parse_fps_display(game.value("fps", fps_display_name(settings.fps)), settings.fps);
 		settings.show_minimap = game.value("show_minimap", settings.show_minimap);
+		settings.ground_names = parse_ground_names_mode(
+			game.value("ground_names", ground_names_mode_name(settings.ground_names)), settings.ground_names);
+		settings.warn_before_dropping = game.value("warn_before_dropping", settings.warn_before_dropping);
 	}
 	catch (const std::exception& error)
 	{
@@ -145,6 +166,8 @@ bool save_game_settings(const game_settings& settings, const std::filesystem::pa
 	game["exp_format"] = exp_format_name(settings.exp_format);
 	game["fps"] = fps_display_name(settings.fps);
 	game["show_minimap"] = settings.show_minimap;
+	game["ground_names"] = ground_names_mode_name(settings.ground_names);
+	game["warn_before_dropping"] = settings.warn_before_dropping;
 	document["game"] = std::move(game);
 
 	std::ofstream file(config_path);

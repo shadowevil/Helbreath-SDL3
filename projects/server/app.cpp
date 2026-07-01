@@ -61,6 +61,11 @@ nlohmann::json default_config()
 		// (exponent log(10)/log(19) ~= 0.78). See leveling.h / docs/plans/leveling-and-experience.md.
 		{"experience",
 		 {{"max_level", 140}, {"base", 100.0}, {"exponent", 0.78}, {"curve_factor", 1.0}, {"gained_factor", 1.0}}},
+		// ground items + inventory: per_tile_max caps a tile's item stack (a drop onto a full tile is
+		// rejected, never destroyed); lifetime_ms is the despawn window; owner_protect_ms is the owner-only
+		// pickup head-start after a drop; inventory_item_max is the bag capacity (the pickup cap).
+		{"ground_items",
+		 {{"per_tile_max", 12}, {"lifetime_ms", 300000}, {"owner_protect_ms", 15000}, {"inventory_item_max", 50}}},
 	};
 }
 
@@ -263,7 +268,18 @@ int run(int argc, char** argv)
 	const combat_config combat = parse_combat_config(config.value("combat", nlohmann::json::object()));
 	const leveling_config leveling = parse_leveling_config(config.value("experience", nlohmann::json::object()));
 
-	world_runtime runtime(player, gamedata, maps, creatures, items, combat, leveling, interserver_port,
+	// ground-item + inventory tunables (per-tile cap, despawn window, owner head-start, bag cap). Missing
+	// keys keep the struct defaults; an absent block yields pure defaults.
+	ground_item_config ground;
+	if (const auto found = config.find("ground_items"); found != config.end() && found->is_object())
+	{
+		ground.per_tile_max = found->value("per_tile_max", ground.per_tile_max);
+		ground.lifetime_ms = found->value("lifetime_ms", ground.lifetime_ms);
+		ground.owner_protect_ms = found->value("owner_protect_ms", ground.owner_protect_ms);
+		ground.inventory_item_max = found->value("inventory_item_max", ground.inventory_item_max);
+	}
+
+	world_runtime runtime(player, gamedata, maps, creatures, items, combat, leveling, ground, interserver_port,
 	                      game_port, max_players);
 	const int code = runtime.run(run_seconds);
 

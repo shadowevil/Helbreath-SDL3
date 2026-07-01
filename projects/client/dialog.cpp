@@ -192,6 +192,24 @@ void dialog::compute_layout(screen_context& ctx, rect& content_area, int& tabs_t
 	m_tab_band = has_tabs ? rect{m_panel.x, tabs_top, m_panel.width, tab_h} : rect{};
 }
 
+void dialog::set_content_size(int content_w, int content_h, screen_context& ctx)
+{
+	content_w = std::max(0, content_w);
+	content_h = std::max(0, content_h);
+	if (!draws_content_box_chrome())
+	{
+		set_size(content_w, content_h); // no chrome: the content fills the whole panel
+		return;
+	}
+	// mirror compute_layout()'s overhead so the resulting content area matches the requested size
+	sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
+	const int top_h = kit.get_frame(ui_widgets::cb_thick_t).logical_height();
+	const int side = kit.get_frame(ui_widgets::cb_thick_l).logical_width();
+	const int bottom = kit.get_frame(ui_widgets::cb_thick_b).logical_height();
+	set_size(content_w + 2 * side + content_side_pad + content_right_pad,
+	         content_h + top_h + header_to_content_gap + bottom + content_bottom_gap);
+}
+
 void dialog::render_background(renderer& target, screen_context& ctx)
 {
 	// the default panel: the content-box chrome (border + fill + header + title). A window with its own art
@@ -435,6 +453,7 @@ bool dialog::handle_event(const event& incoming_raw, screen_context& ctx)
 		}
 		return false;
 	case event_type::key_down:
+	case event_type::text_input:
 		return handle_page_event(incoming, page, ctx);
 	default:
 		return false;
@@ -582,11 +601,35 @@ void dialog_manager::prime(dialog& window, screen_context& ctx)
 	}
 }
 
+bool dialog_manager::point_over_any_open_window(screen_context& ctx) const
+{
+	// mirror deliver_drop's per-window cursor mapping, but only hit-test the panel (any window, drop target
+	// or not). Front-to-back order does not matter here - we only need to know if SOME window is hit.
+	const float ui_scale = dialog_ui_scale(ctx);
+	for (std::size_t k = m_dialogs.size(); k-- > 0;)
+	{
+		dialog* window = m_dialogs[k].get();
+		int hx = ctx.mouse_x;
+		int hy = ctx.mouse_y;
+		if (const float scale = window->scales_with_ui_scale() ? ui_scale : 1.0f; scale != 1.0f)
+		{
+			dialog_local_point(window->panel(), scale, ctx.mouse_x, ctx.mouse_y, hx, hy);
+		}
+		if (window->hit(hx, hy))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 bool dialog_manager::deliver_drop(const drag_payload& payload, screen_context& ctx)
 {
-	// front-to-back: the top-most opted-in drop target under the cursor that can take this payload wins. The
-	// cursor (raw UI space) is mapped into each candidate window's own space so the target hit-tests its
-	// native rects exactly like its handle_page_event does.
+	// front-to-back: the FRONT-MOST window the cursor is over OWNS the drop - it occludes everything behind
+	// it, so a drop released over it must NEVER fall through to a window it is covering. If that window is a
+	// drop target that accepts the payload, it consumes it; otherwise the drop is rejected right here (it does
+	// not leak to a window behind, e.g. an inventory refusing a same-bag move must not equip via the character
+	// sheet underneath). The cursor (raw UI space) is mapped into each window's own space first.
 	const bool modal = has_modal();
 	const float ui_scale = dialog_ui_scale(ctx);
 	for (std::size_t k = m_dialogs.size(); k-- > 0;)
@@ -594,12 +637,7 @@ bool dialog_manager::deliver_drop(const drag_payload& payload, screen_context& c
 		dialog* window = m_dialogs[k].get();
 		if (modal && window->tier() != dialog_tier::modal)
 		{
-			continue;
-		}
-		item_drop_target* target = window->as_drop_target();
-		if (target == nullptr)
-		{
-			continue;
+			continue; // a modal is up: only modal-tier windows can take a drop
 		}
 		int hx = ctx.mouse_x;
 		int hy = ctx.mouse_y;
@@ -607,11 +645,17 @@ bool dialog_manager::deliver_drop(const drag_payload& payload, screen_context& c
 		{
 			dialog_local_point(window->panel(), scale, ctx.mouse_x, ctx.mouse_y, hx, hy);
 		}
-		if (!window->hit(hx, hy) || !target->can_accept_drop(payload, hx, hy))
+		if (!window->hit(hx, hy))
 		{
-			continue;
+			continue; // the cursor is not over this window; try the one behind it
 		}
-		return target->accept_drop(payload, hx, hy, ctx);
+		// the cursor is over THIS window - it owns the drop
+		item_drop_target* target = window->as_drop_target();
+		if (target != nullptr && target->can_accept_drop(payload, hx, hy))
+		{
+			return target->accept_drop(payload, hx, hy, ctx);
+		}
+		return false; // hit a window that will not take it: reject here, do not fall through behind it
 	}
 	return false;
 }
@@ -803,6 +847,19 @@ bool dialog_manager::handle_event(const event& incoming, screen_context& ctx)
 			}
 			return modal;
 		}
+		for (std::size_t k = m_dialogs.size(); k-- > 0;)
+		{
+			dialog* window = m_dialogs[k].get();
+			if (modal && window->tier() != dialog_tier::modal)
+			{
+				continue;
+			}
+			return window->handle_event(incoming, ctx) || modal;
+		}
+		return modal;
+	case event_type::text_input:
+		// typed characters go to the top-most eligible window (a modal owns them) - for a dialog with a text
+		// field (the drop-quantity box). A window with no field returns false; a modal still swallows it.
 		for (std::size_t k = m_dialogs.size(); k-- > 0;)
 		{
 			dialog* window = m_dialogs[k].get();

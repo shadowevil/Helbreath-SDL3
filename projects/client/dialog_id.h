@@ -19,7 +19,9 @@ enum class dialog_id : std::uint8_t
 	big_map,
 	settings,
 	settings_confirm,
-	entering, // the connecting/entering-world popup (spawned modal, not registry-opened)
+	entering,       // the connecting/entering-world popup (spawned modal, not registry-opened)
+	drop_confirm,   // "drop this item?" confirmation modal (Yes/No + don't-ask-again)
+	quantity,       // "how many?" amount picker modal (numeric field + -/+ steppers) for a stack drop/transfer
 };
 
 // A short stable name for logs / diagnostics only - NOT user-facing text (that lives in lang.json).
@@ -41,6 +43,10 @@ enum class dialog_id : std::uint8_t
 		return "settings_confirm";
 	case dialog_id::entering:
 		return "entering";
+	case dialog_id::drop_confirm:
+		return "drop_confirm";
+	case dialog_id::quantity:
+		return "quantity";
 	default:
 		return "unknown";
 	}

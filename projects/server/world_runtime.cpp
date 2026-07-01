@@ -69,6 +69,16 @@ constexpr double creature_wander_stay_chance = 0.25;
 // roughly-random respawn feel (general spawns ~2-5s, the training dummy ~1s, set in the spawn data).
 constexpr double respawn_check_interval_seconds = 0.5;
 constexpr int respawn_jitter_ms = 3000;
+// how often the ground-item despawn sweep runs (each item carries its own absolute despawn_at; a 1s cadence
+// is plenty for a 5-minute lifetime and keeps the per-tick cost off the hot loop).
+constexpr double ground_despawn_check_interval_seconds = 1.0;
+// approximate centre of the client inventory panel (logical px; the panel is the chest art, ~314x251). A
+// picked-up item lands here so it appears in the MIDDLE of the bag, not the top corner; the client clamps it
+// in-bounds (panel pixel bounds are a client concept). Several pickups fan out slightly so they do not
+// perfectly overlap.
+constexpr int inventory_center_x = 157;
+constexpr int inventory_center_y = 125;
+constexpr int pickup_fan_step = 16; // spacing of the fan-out grid around the centre
 // floor on a creature's on-tile rest: one server tick (50ms). A rest shorter than a tick cannot be
 // represented - the glide-end stop and the next step would land on the same tick and the rest would
 // vanish (continuous glide). The authored move_delay_ms is used verbatim ABOVE this floor; this is a
@@ -135,10 +145,6 @@ std::int64_t as_int64(const hb::shared::db::value& column)
 	return std::get<std::int64_t>(column);
 }
 
-// the locale whose item text the server serves to clients. A per-client locale negotiation can replace
-// this; until then every client gets the default locale's name/description.
-constexpr const char* default_locale = "enUS";
-
 // current wall-clock time in UTC epoch milliseconds (item timestamps; player.db stores ms).
 std::int64_t now_epoch_ms()
 {
@@ -152,10 +158,11 @@ std::int64_t now_epoch_ms()
 world_runtime::world_runtime(hb::shared::db::database& player, hb::shared::db::database& gamedata,
                              map_service& maps, creature_service& creatures, item_service& items,
                              const combat_config& combat, const leveling_config& leveling,
-                             std::uint16_t interserver_port, std::uint16_t game_port, std::size_t max_players)
+                             const ground_item_config& ground, std::uint16_t interserver_port,
+                             std::uint16_t game_port, std::size_t max_players)
 	: m_player(player), m_gamedata(gamedata), m_maps(maps), m_creatures(creatures), m_items(items),
-	  m_combat(combat), m_leveling(leveling), m_interserver_port(interserver_port), m_game_port(game_port),
-	  m_max_players(max_players)
+	  m_combat(combat), m_leveling(leveling), m_ground(ground), m_interserver_port(interserver_port),
+	  m_game_port(game_port), m_max_players(max_players)
 {
 	// precompute the per-level requirement table once; log the curve at a few milestones for review/tuning
 	m_levels.build(m_leveling);
@@ -342,7 +349,7 @@ void world_runtime::accept_clients()
 		{
 			break;
 		}
-		m_clients.push_back(client_session{hb::shared::net::connection(std::move(incoming)), false, 0,
+		m_clients.push_back(client_session{hb::shared::net::connection(std::move(incoming)), false, 0, 0,
 		                                   std::string{}, std::string{}, hb::shared::game::player{}, 0.0});
 		log::info("client connected ({} session(s))", m_clients.size());
 	}
@@ -422,6 +429,7 @@ hb::shared::net::world_enter_response world_runtime::handle_world_enter(
 	const std::uint32_t object_id = m_next_object_id++;
 	session.entered = true;
 	session.character_id = claimed->character_id;
+	session.account_id = claimed->account_id;
 	session.name = name;
 	session.map_name = claimed->map_name;
 	session.entity.set_id(object_id);
@@ -486,11 +494,15 @@ hb::shared::net::world_enter_response world_runtime::handle_world_enter(
 		item.pos_x = static_cast<std::int16_t>(as_int64(item_row.at("pos_x")));
 		item.pos_y = static_cast<std::int16_t>(as_int64(item_row.at("pos_y")));
 		item.pos_z = static_cast<std::uint8_t>(as_int64(item_row.at("pos_z")));
-		// the localized tooltip text for the client (default locale for now; no per-client locale yet)
-		const auto name_found = def->names.find(default_locale);
-		const auto desc_found = def->descriptions.find(default_locale);
-		item.name = name_found != def->names.end() ? name_found->second : std::string{};
-		item.description = desc_found != def->descriptions.end() ? desc_found->second : std::string{};
+		item.effect_id = static_cast<std::uint8_t>(def->effect_id);
+		item.effect_value1 = def->effect_value1;
+		item.effect_value2 = def->effect_value2;
+		item.effect_type = static_cast<std::uint8_t>(def->effect_type);
+		item.has_description = def->descriptions.empty() ? 0 : 1;
+		// send the INTERNAL item name only - the client title-cases it for display. The localized name +
+		// description are server-authored content that belong to the future client cache (keyed by item_id),
+		// NOT pre-resolved on the wire (see the localization split in docs/decisions/item-systems.md).
+		item.name = def->item_name;
 		session.inventory.push_back(item);
 	}
 	log::info("inventory: character {} loaded {} item(s)", claimed->character_id, session.inventory.size());
@@ -574,13 +586,18 @@ void world_runtime::service_clients(double now)
 				}
 				else if (id == hb::shared::net::message_id::pickup_request)
 				{
-					// SCAFFOLDING: ground items do not exist yet, so a pickup is accepted on the wire but has
-					// nothing to grant. Logged + ignored until the item system lands (then this validates range
-					// + the anti-spam cooldown and moves the item into the inventory).
+					// pick up the top item on the player's tile (server re-resolves the authoritative top)
 					if (const auto pickup = hb::shared::net::pickup_request::deserialize(incoming))
 					{
-						log::debug("pickup_request from {} for ground item {} (ignored: no item system yet)",
-						           client->entity.id(), pickup->ground_instance_id);
+						handle_pickup(*client, *pickup);
+					}
+				}
+				else if (id == hb::shared::net::message_id::drop_item_request)
+				{
+					// drop one owned bag item onto the player's own tile
+					if (const auto drop_req = hb::shared::net::drop_item_request::deserialize(incoming))
+					{
+						handle_drop(*client, *drop_req);
 					}
 				}
 				else if (id == hb::shared::net::message_id::inventory_move_request)
@@ -603,6 +620,14 @@ void world_runtime::service_clients(double now)
 					if (const auto req = hb::shared::net::unequip_request::deserialize(incoming))
 					{
 						handle_unequip(*client, *req);
+					}
+				}
+				else if (id == hb::shared::net::message_id::use_item_request)
+				{
+					// use one owned consumable (double-clicked): run its effect + consume a unit
+					if (const auto req = hb::shared::net::use_item_request::deserialize(incoming))
+					{
+						handle_use_item(*client, *req);
 					}
 				}
 				continue;
@@ -873,9 +898,10 @@ void world_runtime::broadcast_move(client_session& mover)
 		stream_to(mover, other.entity.id(), other.map_name, other.entity, other.display_name,
 		          hb::shared::net::entity_kind::creature, other.attack_delay_ms);
 	}
-	// the mover's view of static objects and teleport tiles also changes as it moves (neither moves itself)
+	// the mover's view of static objects, teleport tiles, and ground items also changes as it moves
 	stream_objects(mover);
 	stream_teleports(mover);
+	stream_ground_items(mover);
 }
 
 void world_runtime::broadcast_npc_move(npc& subject)
@@ -931,6 +957,7 @@ void world_runtime::announce_enter(client_session& newcomer)
 	}
 	stream_objects(newcomer);
 	stream_teleports(newcomer);
+	stream_ground_items(newcomer);
 #ifdef DEF_CLAUDE_TESTING
 	stream_creature_spawns(newcomer);
 #endif
@@ -1368,6 +1395,586 @@ void world_runtime::handle_unequip(client_session& session, const hb::shared::ne
 	log::info("inventory: character {} unequipped item guid {}", session.character_id, request.guid);
 	send_inventory_snapshot(session);
 	broadcast_equipment_change(session); // observers drop the piece from the player's overlay
+}
+
+void world_runtime::handle_use_item(client_session& session, const hb::shared::net::use_item_request& request)
+{
+	namespace game = hb::shared::game;
+	constexpr auto on_use = static_cast<int>(game::effect_trigger::on_use);
+	constexpr auto no_effect = static_cast<int>(game::item_effect::none);
+
+	const auto found = std::find_if(session.inventory.begin(), session.inventory.end(),
+	                                [&](const hb::shared::net::inventory_item& item)
+	                                { return item.guid == request.guid; });
+	if (found == session.inventory.end())
+	{
+		log::warning("use from character {} for unowned item guid {} (ignored)", session.character_id,
+		             request.guid);
+		return;
+	}
+	const item_definition* def = m_items.definition_of(static_cast<int>(found->item_id));
+	if (def == nullptr || def->effect_type != on_use || def->effect_id == no_effect)
+	{
+		// not a usable item (no on_use effect): the client should not have offered "use". Ignore silently.
+		return;
+	}
+
+	// per-EFFECT cooldown (the cooldown lives on the effect, so every item running it shares one): reject
+	// while it is still cooling down, with a brief notice to the player.
+	const std::int64_t now = now_epoch_ms();
+	const effect_definition* eff = m_items.effect_of(def->effect_id);
+	const int cooldown_ms = eff != nullptr ? eff->cooldown_ms : 0;
+	std::int64_t& ready_at = session.effect_cooldown_until[def->effect_id];
+	if (now < ready_at)
+	{
+		send_action_notice(session, hb::shared::net::notice_code::on_cooldown);
+		return;
+	}
+
+	// run the effect, arm the cooldown, then consume one usage of the unit and re-send the inventory
+	apply_item_effect(session, *def);
+	ready_at = now + cooldown_ms;
+	consume_item_usage(session, *found, *def, now);
+	send_inventory_snapshot(session);
+	log::info("inventory: character {} used item guid {} (effect {})", session.character_id, request.guid,
+	          def->effect_id);
+}
+
+void world_runtime::apply_item_effect(client_session& session, const item_definition& def)
+{
+	namespace game = hb::shared::game;
+	switch (static_cast<game::item_effect>(def.effect_id))
+	{
+	case game::item_effect::heal:
+	{
+		// roll [value1, value2] inclusive and add to HP, clamped to the max, then stream the new HP so the
+		// client's bar updates. A roll at full HP heals 0 but still spends the potion (authentic).
+		const int amount = m_roll.range(def.effect_value1, def.effect_value2);
+		session.current_hp = std::min(session.max_hp, session.current_hp + amount);
+		hb::shared::net::entity_hp hp;
+		hp.object_id = session.entity.id();
+		hp.hp = session.current_hp;
+		hp.max_hp = session.max_hp;
+		session.conn.queue_message(hp.serialize());
+		log::info("effect: character {} healed {} -> hp {}/{}", session.character_id, amount,
+		          session.current_hp, session.max_hp);
+		break;
+	}
+	case game::item_effect::none:
+	default:
+		break;
+	}
+}
+
+void world_runtime::consume_item_usage(client_session& session, hb::shared::net::inventory_item& item,
+                                       const item_definition& def, std::int64_t now)
+{
+	// max_usage is how many activations one unit survives. The per-instance usage_count lives in player_items
+	// (server-only, never on the wire): read it, count this activation, and when it reaches max_usage destroy
+	// one unit - a stack loses one and the next unit starts fresh, the last unit's row is deleted. max_usage
+	// <= 0 means "spend the whole unit every use" (a single-use item that never tracks partial charges).
+	// NOTE: usage_count is not yet carried through drop/pickup (ground_items defaults it to 0), so a partly
+	// used multi-charge unit dropped on the ground resets - harmless while every consumable is max_usage 1.
+	const std::int64_t guid = static_cast<std::int64_t>(item.guid);
+	const std::vector<hb::shared::db::row> rows =
+		m_player.select("player_items", {"usage_count"}, {{"guid", guid}});
+	int usage_count = rows.empty() ? 0 : static_cast<int>(as_int64(rows.front().at("usage_count")));
+	++usage_count;
+	const bool unit_spent = def.max_usage <= 0 || usage_count >= def.max_usage;
+	if (!unit_spent)
+	{
+		m_player.update("player_items",
+		                {{"usage_count", static_cast<std::int64_t>(usage_count)}, {"last_updated", now}},
+		                {{"guid", guid}});
+		return;
+	}
+	if (item.quantity > 1)
+	{
+		item.quantity = static_cast<std::uint16_t>(item.quantity - 1);
+		m_player.update("player_items",
+		                {{"quantity", static_cast<std::int64_t>(item.quantity)},
+		                 {"usage_count", static_cast<std::int64_t>(0)},
+		                 {"last_updated", now}},
+		                {{"guid", guid}});
+		return;
+	}
+	// the last unit is gone: delete the row and drop it from the live inventory (capture the guid by value
+	// first - the erase invalidates `item`)
+	const std::uint64_t remove_guid = item.guid;
+	m_player.remove("player_items", {{"guid", guid}});
+	std::erase_if(session.inventory,
+	              [&](const hb::shared::net::inventory_item& owned) { return owned.guid == remove_guid; });
+}
+
+int world_runtime::bag_item_count(const client_session& session) const
+{
+	constexpr auto in_bag = static_cast<std::uint8_t>(hb::shared::game::item_location::inventory);
+	int count = 0;
+	for (const hb::shared::net::inventory_item& item : session.inventory)
+	{
+		if (item.location == in_bag)
+		{
+			++count;
+		}
+	}
+	return count;
+}
+
+int world_runtime::bag_item_load(const client_session& session) const
+{
+	// the cap counts every carried item, so a STACK contributes its full quantity (not one per row) - unlike
+	// bag_item_count above, which counts rows for the panel-slot fan-out. Currency (gold) is the exception: it
+	// stacks freely and never counts toward the bag cap.
+	constexpr auto in_bag = static_cast<std::uint8_t>(hb::shared::game::item_location::inventory);
+	constexpr auto currency = static_cast<std::uint8_t>(hb::shared::game::item_type::currency);
+	int load = 0;
+	for (const hb::shared::net::inventory_item& item : session.inventory)
+	{
+		if (item.location == in_bag && item.item_type != currency)
+		{
+			load += item.quantity;
+		}
+	}
+	return load;
+}
+
+void world_runtime::send_action_notice(client_session& session, hb::shared::net::notice_code code)
+{
+	hb::shared::net::action_notice notice;
+	notice.code = static_cast<std::uint16_t>(code);
+	session.conn.queue_message(notice.serialize());
+}
+
+hb::shared::net::ground_item_appeared world_runtime::make_ground_item_appeared(const ground_item& item) const
+{
+	hb::shared::net::ground_item_appeared message;
+	message.ground_instance_id = item.instance_id;
+	message.x = static_cast<std::int16_t>(item.x);
+	message.y = static_cast<std::int16_t>(item.y);
+	message.z = static_cast<std::uint16_t>(item.z);
+	message.item_id = static_cast<std::uint32_t>(item.item_id);
+	message.item_display_id = static_cast<std::uint16_t>(item.display_id);
+	message.owner_id = static_cast<std::uint32_t>(item.owner_id);
+	message.owner_protect_until = static_cast<std::uint64_t>(item.owner_protect_until);
+	message.quantity = static_cast<std::uint16_t>(item.quantity);
+	message.item_name = item.item_name; // INTERNAL name (the client title-cases it; cache localizes later)
+	return message;
+}
+
+void world_runtime::load_ground_items()
+{
+	m_ground_items.clear();
+	std::size_t resumed = 0;
+	std::size_t removed = 0;
+	for (const hb::shared::db::row& row : m_gamedata.select("ground_items", {}, {}))
+	{
+		ground_item item;
+		item.instance_id = static_cast<std::uint32_t>(as_int64(row.at("ground_instance_id")));
+		item.item_id = static_cast<int>(as_int64(row.at("item_id")));
+		item.map_name = std::get<std::string>(row.at("map"));
+		item.x = static_cast<int>(as_int64(row.at("x")));
+		item.y = static_cast<int>(as_int64(row.at("y")));
+		item.z = static_cast<int>(as_int64(row.at("z")));
+		item.quantity = static_cast<int>(as_int64(row.at("quantity")));
+		item.owner_id = as_int64(row.at("owner_id"));
+		item.dropped_at = as_int64(row.at("dropped_at"));
+		item.despawn_at = as_int64(row.at("despawn_at"));
+		item.owner_protect_until = as_int64(row.at("owner_protect_until"));
+		// resolve the definition (cross-db, validated here like player_items): an unknown id is removed
+		const item_definition* def = m_items.definition_of(item.item_id);
+		if (def == nullptr)
+		{
+			log::warning("ground item {}: unknown item_id {} (removed)", item.instance_id, item.item_id);
+			m_gamedata.remove("ground_items",
+			                  {{"ground_instance_id", static_cast<std::int64_t>(item.instance_id)}});
+			++removed;
+			continue;
+		}
+		item.display_id = def->display_id;
+		item.item_name = def->item_name;
+		if (item.instance_id >= m_next_ground_item_id)
+		{
+			m_next_ground_item_id = item.instance_id + 1; // keep the allocator past every persisted id
+		}
+		m_ground_items.push_back(std::move(item));
+		++resumed;
+	}
+	log::info("ground items: resumed {} item(s), removed {} with unknown definitions", resumed, removed);
+}
+
+void world_runtime::stream_ground_items(client_session& observer)
+{
+	namespace game = hb::shared::game;
+	const int ox = observer.entity.tile_x();
+	const int oy = observer.entity.tile_y();
+
+	// appeared: in range now, not yet known. Stream EVERY item in range (not just tile tops) so the client
+	// can reveal the next item the instant a top is taken.
+	std::unordered_set<std::uint32_t> in_range_ids;
+	in_range_ids.reserve(m_ground_items.size());
+	for (const ground_item& item : m_ground_items)
+	{
+		if (item.map_name != observer.map_name)
+		{
+			continue;
+		}
+		if (game::chebyshev_distance(ox, oy, item.x, item.y) > object_aoi_radius_tiles)
+		{
+			continue;
+		}
+		in_range_ids.insert(item.instance_id);
+		if (known_contains(observer.known_ground_item_ids, item.instance_id))
+		{
+			continue;
+		}
+		observer.conn.queue_message(make_ground_item_appeared(item).serialize());
+		observer.known_ground_item_ids.push_back(item.instance_id);
+	}
+
+	// vanished: known but no longer in range (swap-erase; order does not matter)
+	for (std::size_t i = 0; i < observer.known_ground_item_ids.size();)
+	{
+		const std::uint32_t id = observer.known_ground_item_ids[i];
+		if (in_range_ids.contains(id))
+		{
+			++i;
+			continue;
+		}
+		hb::shared::net::ground_item_vanished message;
+		message.ground_instance_id = id;
+		observer.conn.queue_message(message.serialize());
+		observer.known_ground_item_ids[i] = observer.known_ground_item_ids.back();
+		observer.known_ground_item_ids.pop_back();
+	}
+}
+
+void world_runtime::broadcast_ground_item_vanished(std::uint32_t instance_id)
+{
+	hb::shared::net::ground_item_vanished message;
+	message.ground_instance_id = instance_id;
+	for (client_session& observer : m_clients)
+	{
+		if (observer.entered && known_contains(observer.known_ground_item_ids, instance_id))
+		{
+			observer.conn.queue_message(message.serialize());
+			std::erase(observer.known_ground_item_ids, instance_id);
+		}
+	}
+}
+
+void world_runtime::handle_drop(client_session& session, const hb::shared::net::drop_item_request& request)
+{
+	namespace game = hb::shared::game;
+	constexpr auto equipped = static_cast<std::uint8_t>(game::item_location::equipped);
+
+	// any owned item the character carries may be dropped - a bag item, or an EQUIPPED one (dragging gear off
+	// the character onto the ground drops it; its equip slot is freed implicitly).
+	const auto found = std::find_if(session.inventory.begin(), session.inventory.end(),
+	                                [&](const hb::shared::net::inventory_item& item)
+	                                { return item.guid == request.guid; });
+	if (found == session.inventory.end())
+	{
+		log::warning("drop from character {} for unowned item guid {} (ignored)", session.character_id,
+		             request.guid);
+		return;
+	}
+	const bool was_equipped = (found->location == equipped);
+
+	const int dx = session.entity.tile_x();
+	const int dy = session.entity.tile_y();
+
+	// per-tile cap: count items already on this tile (and find its top z). A full tile rejects the drop.
+	int on_tile = 0;
+	int top_z = -1;
+	for (const ground_item& existing : m_ground_items)
+	{
+		if (existing.map_name == session.map_name && existing.x == dx && existing.y == dy)
+		{
+			++on_tile;
+			top_z = std::max(top_z, existing.z);
+		}
+	}
+	if (on_tile >= m_ground.per_tile_max)
+	{
+		send_action_notice(session, hb::shared::net::notice_code::ground_tile_full);
+		return;
+	}
+
+	// read what we need off the owned instance before it is (maybe) erased
+	const int item_id_local = static_cast<int>(found->item_id);
+	const int display_id_local = static_cast<int>(found->display_id);
+	const int quantity_local = static_cast<int>(found->quantity);
+	const item_definition* def = m_items.definition_of(item_id_local);
+	const std::string internal_name = def != nullptr ? def->item_name : std::string{};
+
+	// how many to drop: the client's picked amount, clamped to what the stack holds; 0 (or over) = the whole
+	// stack. A partial drop splits the stack - the source keeps the remainder, only `drop_qty` leaves.
+	int drop_qty = static_cast<int>(request.quantity);
+	if (drop_qty <= 0 || drop_qty > quantity_local)
+	{
+		drop_qty = quantity_local;
+	}
+	const bool drop_all = drop_qty >= quantity_local;
+
+	const std::int64_t now = now_epoch_ms();
+	ground_item item;
+	item.instance_id = m_next_ground_item_id++;
+	item.item_id = item_id_local;
+	item.display_id = display_id_local;
+	item.item_name = internal_name;
+	item.map_name = session.map_name;
+	item.x = dx;
+	item.y = dy;
+	item.z = top_z + 1; // the new top of the tile's stack
+	item.quantity = drop_qty;
+	item.owner_id = session.entity.id(); // owning OBJECT id (runtime): the client fades it for non-owners
+	item.dropped_at = now;
+	item.despawn_at = now + m_ground.lifetime_ms;
+	item.owner_protect_until = now + m_ground.owner_protect_ms;
+
+	// persist the ground item, then remove the owned instance from player.db
+	m_gamedata.insert("ground_items",
+	                  {{"ground_instance_id", static_cast<std::int64_t>(item.instance_id)},
+	                   {"item_id", static_cast<std::int64_t>(item.item_id)},
+	                   {"map", item.map_name},
+	                   {"x", static_cast<std::int64_t>(item.x)},
+	                   {"y", static_cast<std::int64_t>(item.y)},
+	                   {"z", static_cast<std::int64_t>(item.z)},
+	                   {"quantity", static_cast<std::int64_t>(item.quantity)},
+	                   {"owner_id", static_cast<std::int64_t>(item.owner_id)},
+	                   {"dropped_at", item.dropped_at},
+	                   {"despawn_at", item.despawn_at},
+	                   {"owner_protect_until", item.owner_protect_until}});
+	// split the source: a full drop removes the row + inventory entry; a partial drop keeps the remainder
+	if (drop_all)
+	{
+		m_player.remove("player_items", {{"guid", static_cast<std::int64_t>(request.guid)}});
+		session.inventory.erase(found);
+	}
+	else
+	{
+		const int remaining = quantity_local - drop_qty;
+		found->quantity = static_cast<std::uint16_t>(remaining);
+		m_player.update("player_items",
+		                {{"quantity", static_cast<std::int64_t>(remaining)}, {"last_updated", now}},
+		                {{"guid", static_cast<std::int64_t>(request.guid)}});
+	}
+	const int placed_z = item.z;
+	m_ground_items.push_back(std::move(item));
+	send_inventory_snapshot(session); // the bag (and, if it was worn, the equipped set) lost the item
+	if (was_equipped)
+	{
+		broadcast_equipment_change(session); // it left the worn set: observers drop the on-character overlay
+	}
+	log::info("ground items: character {} dropped {}x item guid {} at {} ({},{}) z={} (kept {})",
+	          session.character_id, drop_qty, request.guid, session.map_name, dx, dy, placed_z,
+	          drop_all ? 0 : quantity_local - drop_qty);
+
+	// stream the new item to every observer in range (the dropper included) by reconciling their sets
+	for (client_session& observer : m_clients)
+	{
+		if (observer.entered && observer.map_name == session.map_name)
+		{
+			stream_ground_items(observer);
+		}
+	}
+}
+
+void world_runtime::handle_pickup(client_session& session, const hb::shared::net::pickup_request& request)
+{
+	namespace game = hb::shared::game;
+	static_cast<void>(request.ground_instance_id); // the server re-resolves the authoritative top, ignoring it
+
+	const int px = session.entity.tile_x();
+	const int py = session.entity.tile_y();
+
+	// re-resolve the TOP (highest z) item on the player's own tile
+	ground_item* top = nullptr;
+	for (ground_item& item : m_ground_items)
+	{
+		if (item.map_name == session.map_name && item.x == px && item.y == py &&
+		    (top == nullptr || item.z > top->z))
+		{
+			top = &item;
+		}
+	}
+	if (top == nullptr)
+	{
+		send_action_notice(session, hb::shared::net::notice_code::item_gone);
+		return;
+	}
+
+	const std::int64_t now = now_epoch_ms();
+	// owner window: before owner_protect_until, only the owner (by object id) may take it
+	if (top->owner_id != 0 && top->owner_id != static_cast<std::int64_t>(session.entity.id()) &&
+	    now < top->owner_protect_until)
+	{
+		send_action_notice(session, hb::shared::net::notice_code::not_owner_yet);
+		return;
+	}
+	// bag cap: stacks count toward it by quantity (gold is exempt), so refuse a pickup that would push the
+	// carried total past the cap (no partial pickup yet - it is all-or-nothing)
+	if (bag_item_load(session) + static_cast<int>(top->quantity) > m_ground.inventory_item_max)
+	{
+		send_action_notice(session, hb::shared::net::notice_code::inventory_full);
+		return;
+	}
+	const item_definition* def = m_items.definition_of(top->item_id);
+	if (def == nullptr)
+	{
+		send_action_notice(session, hb::shared::net::notice_code::item_gone);
+		return;
+	}
+
+	// stack merging: top up existing bag stacks of the same item before minting a new one (stackable items
+	// only - max_stack 1 never merges, -1 = unlimited). Re-picking-up what you dropped, or a partial pickup,
+	// coalesces back into your existing stack instead of littering the bag with a duplicate; only the leftover
+	// that overflows the stacks (or a non-stacking item) mints a fresh instance. Compute the distribution
+	// first (no writes), so a mint failure below leaves the bag AND the ground item untouched for a retry.
+	constexpr int max_wire_stack = 65535; // inventory_item.quantity is a u16
+	int remaining = static_cast<int>(top->quantity);
+	std::vector<std::pair<std::uint64_t, int>> merges; // (existing stack guid, amount to add)
+	if (def->max_stack != 1)
+	{
+		const int cap = def->max_stack < 0 ? max_wire_stack : def->max_stack;
+		for (const hb::shared::net::inventory_item& owned : session.inventory)
+		{
+			if (remaining <= 0)
+			{
+				break;
+			}
+			if (owned.location != static_cast<std::uint8_t>(game::item_location::inventory) ||
+			    static_cast<int>(owned.item_id) != top->item_id)
+			{
+				continue;
+			}
+			const int room = cap - static_cast<int>(owned.quantity);
+			if (room <= 0)
+			{
+				continue;
+			}
+			const int add = std::min(room, remaining);
+			merges.emplace_back(owned.guid, add);
+			remaining -= add;
+		}
+	}
+
+	// mint the leftover FIRST (the failure-prone op). land it in the MIDDLE of the bag, fanning successive
+	// pickups out in a small grid about the centre so they do not perfectly overlap.
+	std::int64_t new_guid = -1;
+	int new_pos_x = 0;
+	int new_pos_y = 0;
+	int new_pos_z = 1;
+	if (remaining > 0)
+	{
+		const int slot_index = bag_item_count(session);
+		new_pos_x = inventory_center_x + ((slot_index % 5) - 2) * pickup_fan_step;
+		new_pos_y = inventory_center_y + ((slot_index / 5) - 2) * pickup_fan_step;
+		for (const hb::shared::net::inventory_item& it : session.inventory)
+		{
+			if (it.location == static_cast<std::uint8_t>(game::item_location::inventory))
+			{
+				new_pos_z = std::max(new_pos_z, static_cast<int>(it.pos_z) + 1);
+			}
+		}
+		new_pos_z = std::min(new_pos_z, 255);
+		new_guid = m_player.insert(
+			"player_items",
+			{{"account_id", session.account_id},
+			 {"character_id", session.character_id},
+			 {"item_id", static_cast<std::int64_t>(top->item_id)},
+			 {"quantity", static_cast<std::int64_t>(remaining)},
+			 {"location", static_cast<std::int64_t>(game::item_location::inventory)},
+			 {"pos_x", static_cast<std::int64_t>(new_pos_x)},
+			 {"pos_y", static_cast<std::int64_t>(new_pos_y)},
+			 {"pos_z", static_cast<std::int64_t>(new_pos_z)},
+			 {"obtained_when", now},
+			 {"last_updated", now}});
+		if (new_guid < 0)
+		{
+			log::warning("pickup: character {} could not mint a player_items row (insert failed)",
+			             session.character_id);
+			send_action_notice(session, hb::shared::net::notice_code::item_gone);
+			return; // nothing mutated yet - the ground item stays put for a retry
+		}
+	}
+
+	// apply the merges to the existing stacks (in-memory + player.db)
+	for (const auto& [merge_guid, add] : merges)
+	{
+		for (hb::shared::net::inventory_item& owned : session.inventory)
+		{
+			if (owned.guid == merge_guid)
+			{
+				owned.quantity = static_cast<std::uint16_t>(static_cast<int>(owned.quantity) + add);
+				m_player.update(
+					"player_items",
+					{{"quantity", static_cast<std::int64_t>(owned.quantity)}, {"last_updated", now}},
+					{{"guid", static_cast<std::int64_t>(merge_guid)}});
+				break;
+			}
+		}
+	}
+
+	// the leftover that did not merge becomes a fresh bag entry
+	if (new_guid >= 0)
+	{
+		hb::shared::net::inventory_item bag_item;
+		bag_item.guid = static_cast<std::uint64_t>(new_guid);
+		bag_item.item_id = static_cast<std::uint32_t>(top->item_id);
+		bag_item.display_id = static_cast<std::uint32_t>(def->display_id);
+		bag_item.quantity = static_cast<std::uint16_t>(remaining);
+		bag_item.equip_position = static_cast<std::uint8_t>(def->equip_position);
+		bag_item.item_type = static_cast<std::uint8_t>(def->item_type);
+		bag_item.item_sub_type = static_cast<std::uint8_t>(def->item_sub_type);
+		bag_item.material_type = static_cast<std::uint8_t>(def->material_type);
+		bag_item.location = static_cast<std::uint8_t>(game::item_location::inventory);
+		bag_item.pos_x = static_cast<std::int16_t>(new_pos_x);
+		bag_item.pos_y = static_cast<std::int16_t>(new_pos_y);
+		bag_item.pos_z = static_cast<std::uint8_t>(new_pos_z);
+		bag_item.effect_id = static_cast<std::uint8_t>(def->effect_id);
+		bag_item.effect_value1 = def->effect_value1;
+		bag_item.effect_value2 = def->effect_value2;
+		bag_item.effect_type = static_cast<std::uint8_t>(def->effect_type);
+		bag_item.has_description = def->descriptions.empty() ? 0 : 1;
+		bag_item.name = def->item_name; // internal name; the client shows it raw (localized text -> future cache)
+		session.inventory.push_back(bag_item);
+	}
+
+	// remove the ground item from the world (db + live list), and tell every observer who knew it
+	const int picked_qty = static_cast<int>(top->quantity);
+	const std::uint32_t removed_id = top->instance_id;
+	m_gamedata.remove("ground_items", {{"ground_instance_id", static_cast<std::int64_t>(removed_id)}});
+	std::erase_if(m_ground_items,
+	              [&](const ground_item& g) { return g.instance_id == removed_id; });
+	broadcast_ground_item_vanished(removed_id);
+
+	send_inventory_snapshot(session);
+	log::info("ground items: character {} picked up {}x ground item {} ({} merged, {} in a new stack)",
+	          session.character_id, picked_qty, removed_id, picked_qty - remaining, remaining);
+}
+
+void world_runtime::despawn_ground_items()
+{
+	if (m_ground_items.empty())
+	{
+		return;
+	}
+	const std::int64_t now = now_epoch_ms();
+	for (std::size_t i = 0; i < m_ground_items.size();)
+	{
+		if (now < m_ground_items[i].despawn_at)
+		{
+			++i;
+			continue;
+		}
+		const std::uint32_t id = m_ground_items[i].instance_id;
+		m_gamedata.remove("ground_items", {{"ground_instance_id", static_cast<std::int64_t>(id)}});
+		broadcast_ground_item_vanished(id); // observers drop it; does not touch m_ground_items
+		m_ground_items[i] = std::move(m_ground_items.back());
+		m_ground_items.pop_back();
+		// do not advance i: the swapped-in element still needs checking
+	}
 }
 
 world_runtime::client_session* world_runtime::find_session(std::uint32_t object_id)
@@ -2650,6 +3257,10 @@ int world_runtime::run(double run_seconds)
 	// a stopped remote to its rest pose (the gap that had NPCs disabled, user note 2026-06-14, now closed).
 	spawn_npcs();
 
+	// resume any persisted ground items (gamedata.ground_items); unlike creatures these are not
+	// regenerable from world.db, so a wiped gamedata simply starts with a clean ground.
+	load_ground_items();
+
 	const auto started = std::chrono::steady_clock::now();
 	// seed the periodic-save timer so the first world save happens one interval in, not immediately
 	m_last_world_save_seconds = std::chrono::duration<double>(started.time_since_epoch()).count();
@@ -2680,6 +3291,11 @@ int world_runtime::run(double run_seconds)
 			}
 			resolve_pending_teleports(now); // fire teleports whose mover finished sliding (warp + AOI flush below)
 			regen_players(now);             // slow base HP regen (entity_hp pushes flush in service_clients)
+			if (now - m_last_despawn_seconds >= ground_despawn_check_interval_seconds)
+			{
+				despawn_ground_items(); // retire ground items past their per-item despawn_at
+				m_last_despawn_seconds = now;
+			}
 			m_last_sim_seconds = now;
 		}
 

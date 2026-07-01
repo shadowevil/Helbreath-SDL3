@@ -250,8 +250,12 @@ void write_inventory_item(payload_writer& writer, const inventory_item& item)
 	writer.write_u16(static_cast<std::uint16_t>(item.pos_x));
 	writer.write_u16(static_cast<std::uint16_t>(item.pos_y));
 	writer.write_u8(item.pos_z);
+	writer.write_u8(item.effect_id);
+	writer.write_i32(item.effect_value1);
+	writer.write_i32(item.effect_value2);
+	writer.write_u8(item.effect_type);
+	writer.write_u8(item.has_description);
 	writer.write_string(item.name);
-	writer.write_string(item.description);
 }
 
 void read_inventory_item(payload_reader& reader, inventory_item& item)
@@ -268,8 +272,12 @@ void read_inventory_item(payload_reader& reader, inventory_item& item)
 	item.pos_x = static_cast<std::int16_t>(reader.read_u16());
 	item.pos_y = static_cast<std::int16_t>(reader.read_u16());
 	item.pos_z = reader.read_u8();
+	item.effect_id = reader.read_u8();
+	item.effect_value1 = reader.read_i32();
+	item.effect_value2 = reader.read_i32();
+	item.effect_type = reader.read_u8();
+	item.has_description = reader.read_u8();
 	item.name = reader.read_string();
-	item.description = reader.read_string();
 }
 
 } // namespace
@@ -923,9 +931,13 @@ message ground_item_appeared::serialize() const
 	writer.write_u32(ground_instance_id);
 	writer.write_u16(static_cast<std::uint16_t>(x));
 	writer.write_u16(static_cast<std::uint16_t>(y));
+	writer.write_u16(z);
+	writer.write_u32(item_id);
 	writer.write_u16(item_display_id);
 	writer.write_u32(owner_id);
+	writer.write_u64(owner_protect_until);
 	writer.write_u16(quantity);
+	writer.write_string(item_name);
 	return writer.take();
 }
 
@@ -936,9 +948,13 @@ std::optional<ground_item_appeared> ground_item_appeared::deserialize(const mess
 		value.ground_instance_id = reader.read_u32();
 		value.x = static_cast<std::int16_t>(reader.read_u16());
 		value.y = static_cast<std::int16_t>(reader.read_u16());
+		value.z = reader.read_u16();
+		value.item_id = reader.read_u32();
 		value.item_display_id = reader.read_u16();
 		value.owner_id = reader.read_u32();
+		value.owner_protect_until = reader.read_u64();
 		value.quantity = reader.read_u16();
+		value.item_name = reader.read_string();
 	});
 }
 
@@ -969,6 +985,38 @@ std::optional<pickup_request> pickup_request::deserialize(const message& receive
 	return read_message<pickup_request>(received, [](payload_reader& reader, auto& value)
 	{
 		value.ground_instance_id = reader.read_u32();
+	});
+}
+
+message drop_item_request::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u64(guid);
+	writer.write_u16(quantity);
+	return writer.take();
+}
+
+std::optional<drop_item_request> drop_item_request::deserialize(const message& received)
+{
+	return read_message<drop_item_request>(received, [](payload_reader& reader, auto& value)
+	{
+		value.guid = reader.read_u64();
+		value.quantity = reader.read_u16();
+	});
+}
+
+message action_notice::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u16(code);
+	return writer.take();
+}
+
+std::optional<action_notice> action_notice::deserialize(const message& received)
+{
+	return read_message<action_notice>(received, [](payload_reader& reader, auto& value)
+	{
+		value.code = reader.read_u16();
 	});
 }
 
@@ -1043,6 +1091,19 @@ message unequip_request::serialize() const
 std::optional<unequip_request> unequip_request::deserialize(const message& received)
 {
 	return read_message<unequip_request>(received, [](payload_reader& reader, auto& value)
+	{ value.guid = reader.read_u64(); });
+}
+
+message use_item_request::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u64(guid);
+	return writer.take();
+}
+
+std::optional<use_item_request> use_item_request::deserialize(const message& received)
+{
+	return read_message<use_item_request>(received, [](payload_reader& reader, auto& value)
 	{ value.guid = reader.read_u64(); });
 }
 

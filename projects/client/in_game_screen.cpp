@@ -9,6 +9,8 @@
 #include "screen_manager.h"
 #include "bigmap_dialog.h"
 #include "character_sheet_dialog.h"
+#include "drop_confirm_dialog.h"
+#include "quantity_dialog.h"
 #include "entering_dialog.h"
 #include "item_catalog.h"
 #include "minimap_dialog.h"
@@ -78,13 +80,28 @@ constexpr int nameplate_line_gap_pixels = 1;             // vertical gap between
 // cursor sprite frames (ui_widgets::cursor) by intent, per docs/combat_design.md section 7. The art is
 // the original interface cursor sheet (frames 0-12); these are the meaningful ones for combat.
 constexpr int cursor_frame_default = 0;     // plain pointer
+constexpr int cursor_frame_grab_1 = 1;      // grab hand, animation frame A (over a ground item)
+constexpr int cursor_frame_grab_2 = 2;      // grab hand, animation frame B
 constexpr int cursor_frame_sword = 3;       // attack an attackable target
 constexpr int cursor_frame_friendly = 4;    // a friendly ally (no attack)
 constexpr int cursor_frame_actionable = 6;  // an interactable keeper (shop/quest)
 constexpr int cursor_frame_hourglass = 8;   // input blocked (warps/transitions)
+// the grab hand flips between its two frames every this many seconds while hovering a ground item
+constexpr double grab_anim_frame_interval = 0.2;
 
 // anti-spam: a ground-item pickup may only be attempted this often (the original's ~200ms pickup tail)
 constexpr double pickup_cooldown_seconds = 0.2;
+// a non-owner sees a ground item faded to this alpha during the owner-protection window (255 = full)
+constexpr std::uint8_t ground_item_unowned_alpha = 110;
+// how long an action-rejection notice (full tile, full bag, ...) stays on screen, in seconds
+constexpr double ground_notice_seconds = 2.5;
+// the notice baseline y in the 480-tall UI view (upper-middle, clear of the bottom HUD)
+constexpr float ground_notice_y = 158.0f;
+// Alt-revealed ground-item name labels: how far above the tile centre the label sits, and its colour.
+constexpr int ground_label_gap_pixels = 24;
+constexpr color ground_label_color{232, 226, 208, 255};
+// a tile with more than one item appends this hint to the top item's name (Diablo-style "...more here")
+constexpr std::string_view ground_label_stack_ellipsis = "...";
 // the player's self-click box (view-space px, around the foot): clicking here is "click your own character"
 // (a pickup), not a move. Generous (you are clicking yourself); a precise player hitmask is a later refinement.
 constexpr int self_pick_half_width = 18;  // half the box width (~one tile)
@@ -757,6 +774,17 @@ void in_game_screen::apply_spawn(const hb::shared::net::world_enter_response& sp
 	{
 		m_dialogs.open(dialog_id::character_sheet);
 	}
+#pragma warning(suppress : 4996) // std::getenv is portable; MSVC's C4996 is a false alarm here
+	if (std::getenv("HB_OPEN_QUANTITY") != nullptr && !m_dialogs.is_open(dialog_id::quantity))
+	{
+		// capture hook: open the amount picker configured with a sample stack so a screenshot can inspect it
+		m_dialogs.open(dialog_id::quantity);
+		if (auto* picker = m_dialogs.find_as<quantity_dialog>(dialog_id::quantity))
+		{
+			picker->configure(std::string(lang::get("world.quantity_drop_prompt")), 30,
+			                  std::string(lang::get("world.drop_confirm_yes")));
+		}
+	}
 #endif
 	m_ground_items.clear();
 #ifdef DEF_CLAUDE_TESTING
@@ -977,6 +1005,7 @@ void in_game_screen::draw_world_sorted(renderer& target, double extra_seconds)
 		const game::entity* entity = nullptr;
 		bool is_creature = false; // entities only: pick creature_renderer vs player_renderer
 		double fade_elapsed = -1.0; // entities only: >= 0 = a fading corpse, drawn at decreasing alpha
+		const ground_item* ground = nullptr; // a ground item lying on a tile (tie 0, under entities)
 	};
 	std::vector<draw_item> items;
 	items.reserve(m_map_objects.size() + m_remote_entities.size() + 1);
@@ -1007,6 +1036,35 @@ void in_game_screen::draw_world_sorted(renderer& target, double extra_seconds)
 	{
 		items.push_back({m_player.tile_y(), m_player.tile_x(), 1, nullptr, &m_player});
 	}
+	// ground items: only the TOP (highest z) item per tile is drawn; the rest are buried under it. tie 0
+	// (like a ground decal) so an entity (tie 1) on the same tile stands in front of it.
+	std::unordered_map<std::uint32_t, const ground_item*> ground_tops; // packed (x<<16|y) -> top item
+	for (const auto& entry : m_ground_items)
+	{
+		const ground_item& gi = entry.second;
+		const int offset_x = gi.tile_x - player_x;
+		const int offset_y = gi.tile_y - player_y;
+		if (offset_x * offset_x + offset_y * offset_y > radius_squared)
+		{
+			continue; // outside the object render radius
+		}
+		const std::uint32_t key = (static_cast<std::uint32_t>(gi.tile_x) << 16) |
+		                          (static_cast<std::uint32_t>(gi.tile_y) & 0xFFFFu);
+		const auto found = ground_tops.find(key);
+		if (found == ground_tops.end() || gi.z > found->second->z)
+		{
+			ground_tops[key] = &gi;
+		}
+	}
+	for (const auto& [key, gi] : ground_tops)
+	{
+		draw_item d;
+		d.tile_y = gi->tile_y;
+		d.tile_x = gi->tile_x;
+		d.tie = 0;
+		d.ground = gi;
+		items.push_back(d);
+	}
 
 	std::ranges::sort(items, [](const draw_item& a, const draw_item& b)
 	{
@@ -1020,7 +1078,36 @@ void in_game_screen::draw_world_sorted(renderer& target, double extra_seconds)
 	const shadow_mode shadow = m_context.graphics.shadow;
 	for (const draw_item& item : items)
 	{
-		if (item.object != nullptr)
+		if (item.ground != nullptr)
+		{
+			// an item lying on the tile: its ground icon (item_atlases sprite 0), faded for non-owners during
+			// the owner-protection window. Anchored at the tile pixel; the frame's own pivot positions it.
+			const ground_item& gi = *item.ground;
+			const item_catalog::item_display* disp = item_catalog::get(gi.display_id);
+			const item_catalog::gendered_view* view = disp != nullptr ? disp->view_for(0) : nullptr;
+			if (view != nullptr && view->ground_frame >= 0)
+			{
+				sprite& ground_icons = m_context.item_atlases[item_catalog::ground_atlas_sprite];
+				const auto frame = static_cast<std::size_t>(view->ground_frame);
+				// centre the icon's content on the tile's centre. sprite::draw places the frame top-left at
+				// (anchor + pivot), so back the pivot and half the logical size out of the tile centre.
+				const hb::shared::pak::sprite_frame f = ground_icons.get_frame(frame);
+				const int tile_cx = origin_x + gi.tile_x * tile_pixels + tile_pixels / 2;
+				const int tile_cy = origin_y + gi.tile_y * tile_pixels + tile_pixels / 2;
+				const int anchor_x = tile_cx - f.pivot_x - f.logical_width() / 2;
+				const int anchor_y = tile_cy - f.pivot_y - f.logical_height() / 2;
+				const std::uint8_t alpha = ground_item_alpha(gi);
+				if (alpha >= 255)
+				{
+					ground_icons.draw(target, frame, anchor_x, anchor_y);
+				}
+				else
+				{
+					ground_icons.draw_tinted(target, frame, anchor_x, anchor_y, color{255, 255, 255, alpha});
+				}
+			}
+		}
+		else if (item.object != nullptr)
 		{
 			const game::object_sheet_cell cell = game::object_sheet_cell_of(item.object->display_id);
 			// anchor like the original (tile screen pixel); the sprite's own per-frame pivot is added in draw
@@ -1127,6 +1214,13 @@ void in_game_screen::register_dialogs()
 	m_dialogs.register_dialog(dialog_id::big_map, [this]() { return make_big_map_dialog(); });
 	m_dialogs.register_dialog(dialog_id::settings, [this]() { return std::make_unique<settings_dialog>(m_context); });
 	m_dialogs.register_dialog(dialog_id::entering, []() { return std::make_unique<entering_dialog>(); });
+	m_dialogs.register_dialog(dialog_id::drop_confirm, [this]()
+	                          { return std::make_unique<drop_confirm_dialog>(
+	                                [this](bool confirmed, bool dont_ask) { on_drop_confirm(confirmed, dont_ask); }); });
+	m_dialogs.register_dialog(dialog_id::quantity, [this]()
+	                          { return std::make_unique<quantity_dialog>(
+	                                m_context.dialog_font_regular,
+	                                [this](bool confirmed, int quantity) { on_drop_quantity(confirmed, quantity); }); });
 	// the world is the fallback drop target: a drop on no dialog lands on the player's tile (a future seam).
 	m_dialogs.broker().set_world_drop_handler(
 		[this](const drag_payload& payload) { return drop_item_on_player_tile(payload); });
@@ -1157,6 +1251,8 @@ std::unique_ptr<dialog> in_game_screen::make_inventory_dialog()
 		                      send_inventory_move(guid, x, y, z);
 	                      });
 	inv->set_equip_handler([this](std::uint64_t guid) { send_equip(guid); });
+	// double-clicking a consumable uses it (drink a potion -> heal); the server runs the effect + consumes it.
+	inv->set_use_handler([this](std::uint64_t guid) { send_use_item(guid); });
 	// the bag is a drop target too: dropping a WORN item (dragged off the Character doll) here unequips it.
 	inv->set_unequip_handler([this](std::uint64_t guid) { send_unequip(guid); });
 	return inv;
@@ -1192,12 +1288,158 @@ std::unique_ptr<dialog> in_game_screen::make_big_map_dialog()
 
 bool in_game_screen::drop_item_on_player_tile(const drag_payload& payload)
 {
-	// FUTURE SEAM: drop the item on the LOCAL PLAYER's tile (m_player.tile_x()/tile_y()), regardless of where
-	// on the world it was released. When the ground-item system lands this queues a drop_item_request{guid}
-	// (and optimistically removes the item from m_owned_items / m_equipped_items). Until then there is nowhere
-	// to put it, so report not-handled and the source snaps the icon back. Only THIS method changes then.
-	static_cast<void>(payload);
-	return false;
+	// drop the item on the LOCAL PLAYER's tile, but ONLY when the drag was released over the WORLD. A release
+	// over an open window (e.g. a same-bag reposition the inventory deliberately refuses, which reaches the
+	// broker as a "rejected" drop) must NOT drop on the ground - return not-handled so the source repositions.
+	if (m_dialogs.point_over_any_open_window(m_context))
+	{
+		return false;
+	}
+	if (!m_networked)
+	{
+		return false; // no server to drop onto (the source snaps the icon back)
+	}
+	// the drop-warning setting applies to everything: when it is ON, the confirm modal comes FIRST, and for a
+	// STACK the confirm chains into the amount picker on Yes (on_drop_confirm). When the warning is OFF, a stack
+	// goes straight to the amount picker and a single item drops at once.
+	if (m_context.game.warn_before_dropping)
+	{
+		m_pending_drop_guid = payload.guid;
+		m_dialogs.open(dialog_id::drop_confirm);
+		if (auto* confirm = m_dialogs.find_as<drop_confirm_dialog>(dialog_id::drop_confirm))
+		{
+			confirm->set_message(drop_confirm_message(payload.guid));
+		}
+		return true; // handled: the source clears its drag; the modal decides the item's fate
+	}
+	if (item_bag_quantity(payload.guid) > 1)
+	{
+		m_pending_drop_guid = payload.guid;
+		open_drop_quantity(payload.guid);
+		return true;
+	}
+	perform_drop(payload.guid, 1);
+	return true; // handled: the drag does not snap back
+}
+
+void in_game_screen::open_drop_quantity(std::uint64_t guid)
+{
+	m_dialogs.open(dialog_id::quantity);
+	if (auto* picker = m_dialogs.find_as<quantity_dialog>(dialog_id::quantity))
+	{
+		picker->configure(std::string(lang::get("world.quantity_drop_prompt")), item_bag_quantity(guid),
+		                  std::string(lang::get("world.drop_confirm_yes")));
+	}
+}
+
+int in_game_screen::item_bag_quantity(std::uint64_t guid) const
+{
+	for (const panel_item& item : m_owned_items)
+	{
+		if (item.guid == guid)
+		{
+			return item.quantity;
+		}
+	}
+	for (const panel_item& item : m_equipped_items)
+	{
+		if (item.guid == guid)
+		{
+			return item.quantity; // equipped items never stack, but keep the lookup total
+		}
+	}
+	return 0;
+}
+
+void in_game_screen::perform_drop(std::uint64_t guid, int quantity)
+{
+	if (!m_networked)
+	{
+		return;
+	}
+	hb::shared::net::drop_item_request request;
+	request.guid = guid;
+	request.quantity = static_cast<std::uint16_t>(std::max(0, quantity));
+	m_connection.queue(request.serialize());
+	// optimistically reflect the change so the icon updates at once; the server's authoritative
+	// inventory_update re-send corrects a rejected drop (a full tile). A partial drop decrements the stack;
+	// dropping the whole stack (or an equipped item) removes it.
+	const auto apply = [&](std::vector<panel_item>& items)
+	{
+		for (auto it = items.begin(); it != items.end(); ++it)
+		{
+			if (it->guid != guid)
+			{
+				continue;
+			}
+			if (quantity <= 0 || quantity >= it->quantity)
+			{
+				items.erase(it);
+			}
+			else
+			{
+				it->quantity -= quantity;
+			}
+			return;
+		}
+	};
+	apply(m_owned_items);
+	apply(m_equipped_items);
+}
+
+void in_game_screen::on_drop_quantity(bool confirmed, int quantity)
+{
+	if (confirmed && m_pending_drop_guid != 0 && quantity > 0)
+	{
+		perform_drop(m_pending_drop_guid, quantity);
+	}
+	m_pending_drop_guid = 0;
+}
+
+void in_game_screen::on_drop_confirm(bool confirmed, bool dont_ask_again)
+{
+	if (dont_ask_again)
+	{
+		m_context.game.warn_before_dropping = false; // future drops skip the confirm
+		if (m_context.persist_game_settings)
+		{
+			m_context.persist_game_settings();
+		}
+	}
+	if (!confirmed || m_pending_drop_guid == 0)
+	{
+		m_pending_drop_guid = 0;
+		return;
+	}
+	// a confirmed STACK now goes to the amount picker (which keeps m_pending_drop_guid for on_drop_quantity);
+	// a single confirmed item drops at once.
+	if (item_bag_quantity(m_pending_drop_guid) > 1)
+	{
+		open_drop_quantity(m_pending_drop_guid);
+		return; // leave m_pending_drop_guid set - the amount picker resolves it
+	}
+	perform_drop(m_pending_drop_guid, 1);
+	m_pending_drop_guid = 0;
+}
+
+std::string in_game_screen::drop_confirm_message(std::uint64_t guid) const
+{
+	// name the item in the prompt when we can (the server-resolved tooltip title); else a generic prompt
+	for (const panel_item& item : m_owned_items)
+	{
+		if (item.guid == guid && !item.name.empty())
+		{
+			return std::vformat(lang::get("world.drop_confirm"), std::make_format_args(item.name));
+		}
+	}
+	for (const panel_item& item : m_equipped_items)
+	{
+		if (item.guid == guid && !item.name.empty())
+		{
+			return std::vformat(lang::get("world.drop_confirm"), std::make_format_args(item.name));
+		}
+	}
+	return std::string(lang::get("world.drop_confirm_generic"));
 }
 
 bool in_game_screen::attackable_target(const game::entity& target) const
@@ -1255,7 +1497,114 @@ int in_game_screen::cursor_frame() const
 			return cursor_frame_default; // passive: plain pointer
 		}
 	}
+	// hovering a ground item (and not a creature): the grab hand, animating between its two frames
+	if (is_hovering_ground_item())
+	{
+		return m_grab_anim_timer < grab_anim_frame_interval ? cursor_frame_grab_1 : cursor_frame_grab_2;
+	}
 	return cursor_frame_default;
+}
+
+bool in_game_screen::is_hovering_ground_item() const
+{
+	if (m_phase != phase::entered)
+	{
+		return false;
+	}
+	if (m_dialogs.point_over_any_open_window(m_context))
+	{
+		return false; // the cursor is over a window, not the world - no grab affordance through it
+	}
+	const game::tile_coord tile = tile_at_screen(m_context.mouse_x, m_context.mouse_y);
+	for (const auto& [instance_id, item] : m_ground_items)
+	{
+		if (item.tile_x == tile.x && item.tile_y == tile.y)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+bool in_game_screen::cursor_centered() const
+{
+	// centre-anchor only the grab-hand frames (their two frames differ in size, so a top-left anchor would
+	// make the hand jump between them); every other cursor keeps the pointer's top-left tip anchor.
+	const int frame = cursor_frame();
+	return frame == cursor_frame_grab_1 || frame == cursor_frame_grab_2;
+}
+
+bool in_game_screen::ground_names_visible() const
+{
+	// hold mode: visible only while Alt is held. toggle mode: a latched flag flipped on each Alt press.
+	return m_context.game.ground_names == ground_names_mode::toggle ? m_ground_names_toggled
+	                                                                 : m_context.alt_down;
+}
+
+void in_game_screen::draw_ground_item_labels(renderer& target)
+{
+	if (!ground_names_visible())
+	{
+		return;
+	}
+	const float zoom = m_camera_zoom;
+	const float overlay_scale =
+		static_cast<float>(m_context.target.ui_width()) / static_cast<float>(view_width);
+	font& label_font = m_context.font_regular;
+	const int player_x = m_player.tile_x();
+	const int player_y = m_player.tile_y();
+	const int radius_squared = m_object_render_radius_tiles * m_object_render_radius_tiles;
+
+	// the top item + the item count for each in-view tile: only the top item is named, and a tile holding a
+	// stack appends an ellipsis hint that there is more underneath (Diablo-style).
+	struct tile_label
+	{
+		const ground_item* top = nullptr;
+		int count = 0;
+	};
+	std::unordered_map<std::uint32_t, tile_label> tiles;
+	for (const auto& [instance_id, gi] : m_ground_items)
+	{
+		const int offset_x = gi.tile_x - player_x;
+		const int offset_y = gi.tile_y - player_y;
+		if (offset_x * offset_x + offset_y * offset_y > radius_squared)
+		{
+			continue;
+		}
+		const std::uint32_t key = (static_cast<std::uint32_t>(gi.tile_x) << 16) |
+		                          (static_cast<std::uint32_t>(gi.tile_y) & 0xFFFFu);
+		tile_label& slot = tiles[key];
+		slot.count += 1;
+		if (slot.top == nullptr || gi.z > slot.top->z)
+		{
+			slot.top = &gi;
+		}
+	}
+	for (const auto& [key, slot] : tiles)
+	{
+		if (slot.top == nullptr)
+		{
+			continue;
+		}
+		std::string text = slot.top->item_name; // raw INTERNAL name (no display transform - see localization split)
+		if (text.empty())
+		{
+			continue;
+		}
+		if (slot.count > 1)
+		{
+			text += ground_label_stack_ellipsis;
+		}
+		// anchor centred above the tile centre (the same camera / ui_width mapping the nameplate uses)
+		const int world_cx = slot.top->tile_x * tile_pixels + tile_pixels / 2;
+		const int world_cy = slot.top->tile_y * tile_pixels + tile_pixels / 2;
+		const float center_x = static_cast<float>(m_camera.to_screen_x(world_cx)) / zoom * overlay_scale;
+		const float top_y =
+			static_cast<float>(m_camera.to_screen_y(world_cy)) / zoom - ground_label_gap_pixels;
+		const float x = center_x - static_cast<float>(label_font.measure_text(text)) / 2.0f;
+		label_font.draw_text_scaled(target, text, x + 1.0f, top_y + 1.0f, 1.0f, creature_name_shadow);
+		label_font.draw_text_scaled(target, text, x, top_y, 1.0f, ground_label_color);
+	}
 }
 
 void in_game_screen::draw_entity_overlays(renderer& target, double extra_seconds)
@@ -1304,7 +1653,7 @@ void in_game_screen::draw_entity_overlays(renderer& target, double extra_seconds
 			else if (const game::entity_entry* registered =
 			             m_context.entity_registry.entry_of(subject.display_id()))
 			{
-				name = registered->internal_name;
+				name = registered->internal_name; // raw INTERNAL name (localized name is a future-cache deliverable)
 			}
 			if (!name.empty())
 			{
@@ -1692,6 +2041,17 @@ void in_game_screen::send_unequip(std::uint64_t guid)
 	m_connection.queue(request.serialize());
 }
 
+void in_game_screen::send_use_item(std::uint64_t guid)
+{
+	if (!m_networked)
+	{
+		return;
+	}
+	hb::shared::net::use_item_request request;
+	request.guid = guid;
+	m_connection.queue(request.serialize());
+}
+
 void in_game_screen::send_pickup_request(std::uint32_t ground_instance_id)
 {
 	if (!m_networked)
@@ -1747,14 +2107,67 @@ void in_game_screen::begin_pickup()
 		m_player.action_duration(static_cast<std::uint8_t>(game::entity_action::pickup));
 	m_pickup_cooldown_seconds = pickup_cooldown_seconds;
 	// grab a ground item under us if one is there (inert until the item system drops items)
+	std::uint32_t top_id = 0;
+	int top_z = -1;
 	for (const auto& [instance_id, item] : m_ground_items)
 	{
-		if (item.tile_x == m_player.tile_x() && item.tile_y == m_player.tile_y())
+		if (item.tile_x == m_player.tile_x() && item.tile_y == m_player.tile_y() && item.z > top_z)
 		{
-			send_pickup_request(instance_id);
-			break;
+			top_z = item.z;
+			top_id = instance_id;
 		}
 	}
+	if (top_z >= 0)
+	{
+		send_pickup_request(top_id); // the server re-resolves the authoritative top
+	}
+}
+
+std::uint64_t in_game_screen::server_now_ms() const
+{
+	if (!m_context.session.has_server_time)
+	{
+		return 0; // the server clock has not synced yet
+	}
+	const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+	                         std::chrono::steady_clock::now() - m_context.session.server_synced_at)
+	                         .count();
+	return m_context.session.server_unix_seconds * 1000ull +
+	       static_cast<std::uint64_t>(std::max<std::int64_t>(0, elapsed));
+}
+
+std::uint8_t in_game_screen::ground_item_alpha(const ground_item& item) const
+{
+	// the owner, an unowned item, or one past its protection window all draw at full opacity; a non-owner
+	// during the window draws faded (the live clock lifts the fade itself at expiry, no message needed).
+	if (item.owner_id == 0 || item.owner_id == m_player.id())
+	{
+		return 255;
+	}
+	const std::uint64_t now = server_now_ms();
+	if (now == 0 || now >= item.owner_protect_until)
+	{
+		return 255;
+	}
+	return ground_item_unowned_alpha;
+}
+
+void in_game_screen::show_notice(hb::shared::net::notice_code code)
+{
+	std::string_view id;
+	switch (code)
+	{
+	case hb::shared::net::notice_code::ground_tile_full: id = "world.notice.ground_tile_full"; break;
+	case hb::shared::net::notice_code::inventory_full: id = "world.notice.inventory_full"; break;
+	case hb::shared::net::notice_code::not_owner_yet: id = "world.notice.not_owner_yet"; break;
+	case hb::shared::net::notice_code::too_far: id = "world.notice.too_far"; break;
+	case hb::shared::net::notice_code::item_gone: id = "world.notice.item_gone"; break;
+	case hb::shared::net::notice_code::on_cooldown: id = "world.notice.on_cooldown"; break;
+	case hb::shared::net::notice_code::none:
+	default: return; // nothing to show
+	}
+	m_notice_text = std::string(lang::get(id));
+	m_notice_seconds = ground_notice_seconds;
 }
 
 void in_game_screen::begin_attack(std::uint32_t target_id, std::uint8_t attack_type)
@@ -2173,6 +2586,12 @@ void in_game_screen::leave_to_menu()
 
 void in_game_screen::handle_event(const event& incoming)
 {
+	// a mouse click during an Alt hold marks it as Alt+click (not a clean tap), so the ground-label toggle
+	// (toggle mode) is suppressed for that Alt - the same Alt is also the critical-attack modifier.
+	if (incoming.type == event_type::mouse_button_down && m_context.alt_down)
+	{
+		m_alt_click_since_press = true;
+	}
 	// every window - the inventory now included - is a dialog in the manager, which owns focus / z-order
 	// (click-to-raise) and the item-drag broker. A modal blocks everything (including Esc-to-leave); the
 	// non-modal windows do not consume Esc, so Esc still leaves the world. The inventory's finished drags /
@@ -2381,6 +2800,7 @@ void in_game_screen::handle_event(const event& incoming)
 		// so the click can never fall through to a walk command.
 		if (pointer_on_self(incoming.x, incoming.y))
 		{
+			m_pickup_held = true; // hold to keep picking up (drains the tile's stack top-down)
 			begin_pickup();
 			return;
 		}
@@ -2403,6 +2823,7 @@ void in_game_screen::handle_event(const event& incoming)
 	if (incoming.type == event_type::mouse_button_up && incoming.button == mouse_button::left)
 	{
 		m_mouse_held = false;
+		m_pickup_held = false; // releasing ends a hold-to-pickup
 		m_hud_pressed_action = -1; // release the action-grid press feedback
 		// releasing the button ends a hold-to-attack sequence. A swing already queued (m_pending_attack_id)
 		// still fires once, so even a quick click lands exactly one swing.
@@ -2420,6 +2841,7 @@ void in_game_screen::handle_event(const event& incoming)
 		// a right click on your own character also initiates a pickup (consumed, never a facing/move)
 		if (pointer_on_self(incoming.x, incoming.y))
 		{
+			m_pickup_held = true; // hold to keep picking up (drains the tile's stack top-down)
 			begin_pickup();
 			return;
 		}
@@ -2435,6 +2857,7 @@ void in_game_screen::handle_event(const event& incoming)
 	if (incoming.type == event_type::mouse_button_up && incoming.button == mouse_button::right)
 	{
 		m_right_held = false;
+		m_pickup_held = false; // releasing ends a hold-to-pickup
 		m_attack_target_id = 0; // ending a right-hold stationary attack disengages too
 	}
 }
@@ -2500,6 +2923,35 @@ void in_game_screen::update(double step_seconds)
 	// swing cannot start until this clears (gated in engage_target / the queued + repeat fires below).
 	m_player_flinch_seconds = std::max(0.0, m_player_flinch_seconds - step_seconds); // stagger timer (move lock)
 	m_pickup_cooldown_seconds = std::max(0.0, m_pickup_cooldown_seconds - step_seconds); // pickup anti-spam
+	m_notice_seconds = std::max(0.0, m_notice_seconds - step_seconds); // action-rejection notice fade-out
+	if (m_pickup_held)
+	{
+		begin_pickup(); // self-gates on cooldown / busy; drains the tile's stack while the button is held
+	}
+	m_grab_anim_timer += step_seconds; // grab-hand cursor animation clock (wraps every two frame intervals)
+	if (m_grab_anim_timer >= grab_anim_frame_interval * 2.0)
+	{
+		m_grab_anim_timer -= grab_anim_frame_interval * 2.0;
+	}
+	// ground-item name labels. In TOGGLE mode a clean Alt TAP (press+release with no click in between) flips
+	// the labels; an Alt press that is part of a click - Alt+click to critical-attack, say - does NOT toggle,
+	// so the shared Alt modifier never flips labels as a side effect. Hold mode reads alt_down live in
+	// ground_names_visible(). The latch is reset outside toggle mode, so switching modes starts fresh. Alt is a
+	// modifier flag (no key event), so the edges are detected here; m_alt_click_since_press is set in handle_event.
+	const bool alt_now = m_context.alt_down;
+	if (alt_now && !m_prev_alt_down)
+	{
+		m_alt_click_since_press = false; // Alt just pressed: start watching for a click during the hold
+	}
+	if (m_context.game.ground_names != ground_names_mode::toggle)
+	{
+		m_ground_names_toggled = false; // hold mode (or any non-toggle): the latch is dormant / reset
+	}
+	else if (!alt_now && m_prev_alt_down && !m_alt_click_since_press)
+	{
+		m_ground_names_toggled = !m_ground_names_toggled; // a clean Alt tap flips the labels
+	}
+	m_prev_alt_down = alt_now;
 
 	// ease the vital bars toward their true fill so HP/MP/SP/hunger slide rather than snap on a hit/heal
 	{
@@ -3174,13 +3626,21 @@ void in_game_screen::poll_network()
 			}
 			else if (id == hb::shared::net::message_id::ground_item_appeared)
 			{
-				// SCAFFOLDING: track an item lying on the ground. Not drawn yet (no item art), but ready for
-				// pickup once the item system streams real items.
+				// an item lying on the ground entered our interest area: track it (the renderer draws the top
+				// of each tile's stack; begin_pickup grabs the top)
 				if (const auto appeared = hb::shared::net::ground_item_appeared::deserialize(incoming))
 				{
-					m_ground_items[appeared->ground_instance_id] = ground_item{
-						appeared->item_display_id, appeared->x, appeared->y, appeared->owner_id,
-						appeared->quantity};
+					ground_item gi;
+					gi.display_id = appeared->item_display_id;
+					gi.tile_x = appeared->x;
+					gi.tile_y = appeared->y;
+					gi.z = appeared->z;
+					gi.item_id = appeared->item_id;
+					gi.owner_id = appeared->owner_id;
+					gi.owner_protect_until = appeared->owner_protect_until;
+					gi.quantity = appeared->quantity;
+					gi.item_name = appeared->item_name;
+					m_ground_items[appeared->ground_instance_id] = std::move(gi);
 				}
 			}
 			else if (id == hb::shared::net::message_id::ground_item_vanished)
@@ -3188,6 +3648,14 @@ void in_game_screen::poll_network()
 				if (const auto vanished = hb::shared::net::ground_item_vanished::deserialize(incoming))
 				{
 					m_ground_items.erase(vanished->ground_instance_id);
+				}
+			}
+			else if (id == hb::shared::net::message_id::action_notice)
+			{
+				// a brief reason an action was rejected (drop onto a full tile, full bag, not-your-loot, ...)
+				if (const auto notice = hb::shared::net::action_notice::deserialize(incoming))
+				{
+					show_notice(static_cast<hb::shared::net::notice_code>(notice->code));
 				}
 			}
 			else if (id == hb::shared::net::message_id::world_warp)
@@ -3255,8 +3723,15 @@ void in_game_screen::poll_network()
 						entry.item_sub_type = owned.item_sub_type;
 						entry.material_type = owned.material_type;
 						entry.equip_position = owned.equip_position;
+						entry.effect_id = owned.effect_id;
+						entry.effect_value1 = owned.effect_value1;
+						entry.effect_value2 = owned.effect_value2;
+						// show the RAW server data (no display transform): the wire's internal item name, and - for
+						// items that HAVE a description - an interim "description: <internal_name>" placeholder. Both
+						// the localized name and description are a future-cache deliverable; keeping the raw name on
+						// screen makes un-localized content obvious instead of hiding it (localization split).
 						entry.name = owned.name;
-						entry.description = owned.description;
+						entry.description = owned.has_description ? ("description: " + owned.name) : std::string{};
 						if (owned.location == static_cast<std::uint8_t>(game::item_location::equipped))
 						{
 							m_equipped_items.push_back(std::move(entry));
@@ -3368,6 +3843,8 @@ void in_game_screen::render(renderer& target)
 			// combat-feedback overlay (creature names + floating damage numbers) on top of the composited
 			// world, drawn crisp in the UI layer (positioned from the world view via the camera)
 			draw_entity_overlays(target, extra_seconds);
+			// Alt-revealed ground-item name labels, in the same crisp UI overlay layer
+			draw_ground_item_labels(target);
 		}
 
 #ifdef DEF_CLAUDE_TESTING
@@ -3389,13 +3866,29 @@ void in_game_screen::render(renderer& target)
 #endif
 		draw_fps_counter(target); // user-facing FPS read-out (game_settings), independent of the debug overlay
 
+		// a brief action-rejection notice (drop onto a full tile, full bag, not-your-loot, ...), centred
+		// above the HUD; the wire code was mapped to a lang.json line in show_notice
+		if (m_notice_seconds > 0.0 && !m_notice_text.empty())
+		{
+			font& notice_font = m_context.font_regular;
+			const float width = static_cast<float>(notice_font.measure_text(m_notice_text));
+			const float x = (static_cast<float>(target.ui_width()) - width) / 2.0f;
+			notice_font.draw_text_scaled(target, m_notice_text, x + 1.0f, ground_notice_y + 1.0f, 1.0,
+			                             color{0, 0, 0, 200});
+			notice_font.draw_text_scaled(target, m_notice_text, x, ground_notice_y, 1.0,
+			                             color{255, 210, 140, 255});
+		}
+
 		// the world title / location / hint overlay centres on the WINDOW (ui_width), not the 4:3 view
 		const int ui_w = m_context.target.ui_width();
 		body.draw_text_centered(target, lang::get("world.title"), 0, ui_w, title_y, title_color);
 		const int tile_x = m_player.tile_x();
 		const int tile_y = m_player.tile_y();
+		// m_map_name is the raw INTERNAL map identifier, shown as-is (no display transform); its localized
+		// display name is a future-cache deliverable, not lang.json content
+		const std::string& map_display = m_map_name;
 		const std::string location = std::vformat(std::string(lang::get("world.location")),
-		                                          std::make_format_args(m_map_name, tile_x, tile_y));
+		                                          std::make_format_args(map_display, tile_x, tile_y));
 		body.draw_text_centered(target, location, 0, ui_w, location_y, label_color);
 		// brief shadow-mode label after the 'o' toggle (a shipping feature - the visual feedback for the
 		// mode switch); it holds, then fades over the last shadow_label_fade_seconds

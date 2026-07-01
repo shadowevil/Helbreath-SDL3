@@ -17,6 +17,15 @@ std::string localized(std::string_view id)
 	return std::string(lang::get(id));
 }
 
+// replaces every occurrence of `key` in `text` with `value` (the {v1}/{v2} injection for effect lines)
+void inject(std::string& text, std::string_view key, std::string_view value)
+{
+	for (std::size_t at = text.find(key); at != std::string::npos; at = text.find(key, at + value.size()))
+	{
+		text.replace(at, key.size(), value);
+	}
+}
+
 } // namespace
 
 std::string type_name(int code)
@@ -27,6 +36,10 @@ std::string type_name(int code)
 		return localized("item.type.weapon");
 	case hb::shared::game::item_type::armor:
 		return localized("item.type.armor");
+	case hb::shared::game::item_type::consumable:
+		return localized("item.type.consumable");
+	case hb::shared::game::item_type::currency:
+		return localized("item.type.currency");
 	case hb::shared::game::item_type::none:
 	default:
 		return {};
@@ -41,6 +54,8 @@ std::string sub_type_name(int code)
 		return localized("item.subtype.dagger");
 	case hb::shared::game::item_sub_type::shield:
 		return localized("item.subtype.shield");
+	case hb::shared::game::item_sub_type::potion:
+		return localized("item.subtype.potion");
 	case hb::shared::game::item_sub_type::none:
 	default:
 		return {};
@@ -55,6 +70,8 @@ std::string material_name(int code)
 		return localized("item.material.metal");
 	case hb::shared::game::material_type::wood:
 		return localized("item.material.wood");
+	case hb::shared::game::material_type::glass:
+		return localized("item.material.glass");
 	case hb::shared::game::material_type::none:
 	default:
 		return {};
@@ -94,6 +111,35 @@ std::string equip_position_name(int code)
 	default:
 		return {};
 	}
+}
+
+std::string effect_use_line(int effect_id, int value1, int value2)
+{
+	std::string_view id;
+	switch (static_cast<hb::shared::game::item_effect>(effect_id))
+	{
+	case hb::shared::game::item_effect::heal:
+		id = "item.effect.heal";
+		break;
+	case hb::shared::game::item_effect::none:
+	default:
+		return {};
+	}
+	std::string text = localized(id);
+	inject(text, "{v1}", std::to_string(value1));
+	inject(text, "{v2}", std::to_string(value2));
+	return text;
+}
+
+std::string quantity_line(int quantity)
+{
+	if (quantity <= 1)
+	{
+		return {};
+	}
+	std::string text = localized("item.tooltip.quantity");
+	inject(text, "{n}", std::to_string(quantity));
+	return text;
 }
 
 } // namespace hb::client::item_text

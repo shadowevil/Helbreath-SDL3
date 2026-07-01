@@ -53,9 +53,16 @@ Repo root = `$(SolutionDir)`, contains `helbreath.slnx`.
 
 1. **No magic numbers.** Every constant is named and labeled.
 2. **Client+server shared logic lives in `shared/`.** Never duplicated.
-3. **All user-facing strings in `assets/lang.json`** — one universal file: string-ID map, each
-   entry holds per-locale variants inline (`"enUS"`, `"enGB"`, ...). `enUS` = default/fallback
-   and only locale for now. Baked-in strings only where unavoidable (pre-asset-load fatals).
+3. **Localization splits by ORIGIN** (refined 2026-06-30, the client-localization audit) — **client-
+   authored** UI strings and shared **enum-code labels** (item.type.*, faction.*, ...) live in
+   `assets/client/data/lang.json` (one universal file: string-ID map, per-locale variants inline
+   `"enUS"`/`"enGB"`/...; `enUS` = default/fallback, only locale for now; baked-in literals only for
+   pre-asset-load fatals). **Server-authored content** (item / map / NPC names + descriptions,
+   authored in the server DBs) is a **client-cache deliverable** — never in lang.json, never
+   pre-resolved on the wire. Interim until the cache lands: the wire carries the INTERNAL name and the
+   client shows it RAW (no display transform) - a deliberate choice so un-localized server content stays
+   visibly obvious (snake_case on screen) instead of being cosmetically hidden. See *item systems
+   roadmap* (`decisions/item-systems.md`).
 4. **All directories and file names lowercase** (Linux/Windows compat). `original/` interior is
    exempt (frozen). Vendored upstream files keep upstream names.
 5. **Asset paths resolve from a runtime variable**, default = executing directory + relative
@@ -534,9 +541,11 @@ planar split + deflate is ~96% smaller (~1.1MB).
 - **Identity = internal name, in-file** (lowercase snake_case, ≤31 chars, charset
   `[a-z0-9_]`): a map repository scans fixed headers at boot and indexes name → file; file
   names never matter; duplicate names = fatal. The sidecars key off the same internal name.
-  Display names live in `lang.json` (`map.<name>`); numeric map ids are authored in the
-  `world.db` map registry (id ↔ name ↔ content hash; see below) and reach the client via the
-  cache-data system, never in map files — mirrors the item-system pattern.
+  Display names are server-authored content -> the client cache (superseding the earlier
+  `lang.json` `map.<name>` plan, per the 2026-06-30 localization audit); until the cache lands the
+  client shows the raw internal name (no display transform). Numeric map ids are authored in the `world.db`
+  map registry (id ↔ name ↔ content hash; see below) and reach the client via the cache-data
+  system, never in map files — mirrors the item-system pattern.
 - **Other gameplay config is not in the `.map`.** The remaining per-map `.txt` content
   (spawns, mob gen, limits, BGM zone / location name, day-night) is static game content →
   `gamedata.db` (see *server data architecture*), keyed by internal name. (The teleport-loc

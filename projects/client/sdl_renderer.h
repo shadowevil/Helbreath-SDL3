@@ -32,6 +32,9 @@ public:
 	void get_output_size(int& width, int& height) const override;
 	[[nodiscard]] std::vector<std::pair<int, int>> supported_resolutions() const override;
 	[[nodiscard]] float logical_scale() const override;
+	[[nodiscard]] float active_ui_scale() const override { return m_ui_scale_active ? m_ui_scale : 1.0f; }
+	[[nodiscard]] float active_ui_pivot_x() const override { return m_ui_pivot_x; }
+	[[nodiscard]] float active_ui_pivot_y() const override { return m_ui_pivot_y; }
 	[[nodiscard]] int ui_width() const override { return m_ui_width; }
 	void window_to_logical(int window_x, int window_y, int& logical_x, int& logical_y) const override;
 	void map_ui_to_world(int ui_x, int ui_y, int& world_x, int& world_y) const override;

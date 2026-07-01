@@ -74,6 +74,13 @@ public:
 	// crisp. 1.0 before any presentation is applied.
 	[[nodiscard]] virtual float logical_scale() const = 0;
 
+	// The active dialog push-scale (push_scale_about) and its pivot. Text needs these to snap glyphs to whole
+	// pixels in the FINAL presented space (presentation x this scale), so a scaled dialog does not smear text
+	// off the pixel grid. active_ui_scale() is 1.0 (pivot unused) when no push-scale scope is active.
+	[[nodiscard]] virtual float active_ui_scale() const = 0;
+	[[nodiscard]] virtual float active_ui_pivot_x() const = 0;
+	[[nodiscard]] virtual float active_ui_pivot_y() const = 0;
+
 	// The UI logical width for the current window. The UI logical view is 480 tall always, and this wide:
 	// the fixed 640 when the world is letterboxed (Borderless-letterbox), or the screen-aspect width (e.g.
 	// ~853 at 16:9) when the world fills - so the UI fills the window, anchored to its edges, scaled

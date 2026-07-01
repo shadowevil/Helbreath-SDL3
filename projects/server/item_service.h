@@ -26,10 +26,31 @@ struct item_definition
 	int item_sub_type = 0;
 	bool is_equippable = false;
 	int max_stack = 1; // 1 = no stacking; N = stack to N; -1 = unlimited
+	// use-effect wiring (world.db items.effect_*). effect_id selects the effect (item_effect enum; 0 = none);
+	// value1/value2 feed its {v1}/{v2}; effect_type is the trigger (effect_trigger enum); max_usage is how many
+	// activations one unit survives before it is destroyed (0 = not consumable / no effect).
+	int effect_id = 0;
+	int effect_value1 = 0;
+	int effect_value2 = 0;
+	int effect_type = 0;
+	int max_usage = 0;
 	// localized text by locale (item_localization): the display name and the description, per locale id
 	// ("enUS", ...). Used by the eventual tooltip/inspect path; the canonical item_name above is locale-free.
 	std::unordered_map<std::string, std::string> names;        // locale -> display name (field 0)
 	std::unordered_map<std::string, std::string> descriptions; // locale -> description (field 1)
+};
+
+// A use-effect DEFINITION (world.db item_effects + effect_localization), addressed by its own id (the
+// item_effect enum code). The catalog an item's effect_id references; the COOLDOWN lives here (on the effect,
+// not the item) so the same effect shared by two items shares one cooldown. Loaded once at boot, read-only.
+struct effect_definition
+{
+	int id = 0;
+	std::string effect_name; // canonical internal name (logs / at-a-glance)
+	int cooldown_ms = 0;     // minimum ms between two activations of this effect (0 = none)
+	// localized description template by locale (effect_localization field 0), may embed {v1}/{v2}. Future
+	// cache source; not resolved server-side onto the wire.
+	std::unordered_map<std::string, std::string> descriptions;
 };
 
 // Loads the base item definitions and their localized text from world.db (the static authoring layer) and
@@ -46,8 +67,12 @@ public:
 	[[nodiscard]] const item_definition* definition_of(int item_id) const;
 	[[nodiscard]] std::size_t definition_count() const { return m_definitions.size(); }
 
+	[[nodiscard]] const effect_definition* effect_of(int effect_id) const;
+	[[nodiscard]] std::size_t effect_count() const { return m_effects.size(); }
+
 private:
 	std::unordered_map<int, item_definition> m_definitions; // by items.id
+	std::unordered_map<int, effect_definition> m_effects;   // by item_effects.id
 };
 
 } // namespace hb::server

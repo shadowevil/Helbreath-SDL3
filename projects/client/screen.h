@@ -167,6 +167,14 @@ public:
 		return 0;
 	}
 
+	// Whether the current cursor frame should be anchored by its CENTRE on the mouse instead of its top-left.
+	// The pointer's hotspot is its top-left tip; a multi-frame animation whose frames differ in size (the
+	// grab hand) must centre-anchor so it does not jump between frames. Default: top-left (false).
+	[[nodiscard]] virtual bool cursor_centered() const
+	{
+		return false;
+	}
+
 protected:
 	screen_context& m_context;
 };

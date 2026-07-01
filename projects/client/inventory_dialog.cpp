@@ -1,15 +1,19 @@
 #include "inventory_dialog.h"
 
 #include "asset_ids.h"
+#include "font.h"
 #include "item_catalog.h"
 #include "screen.h"
 #include "sprite.h"
 #include "ui_colors.h"
 
+#include "shared/game/item.h"
 #include "shared/game/pak.h"
+#include "shared/util/claude_testing.h"
 
 #include <algorithm>
 #include <cstdlib>
+#include <string>
 #include <vector>
 
 namespace hb::client
@@ -33,6 +37,11 @@ constexpr int item_pos_z_max = 255;
 // double-click (no native event): a second press on the same item within this window + slop equips it.
 constexpr double double_click_window = 0.35;
 constexpr int double_click_slop = 6;
+
+// inset (logical px) of a stack-count badge from the icon's bottom-right corner.
+constexpr int stack_count_inset = 1;
+// the badge uses the 11px label font scaled up ~2px (to ~13px) for readability on the icon.
+constexpr float stack_count_font_scale = 13.0f / 11.0f;
 
 } // namespace
 
@@ -123,6 +132,26 @@ void inventory_dialog::draw_pack_item(renderer& target, screen_context& ctx, con
 		pack_icons.draw_tinted_additive(target, static_cast<std::size_t>(frame), x, y,
 		                                ui_colors::item_hover_highlight);
 	}
+	// a stack of more than one shows its count in the icon's bottom-right corner (Diablo-style). Drawn in the
+	// same panel-scaled space as the icon so it tracks the icon size; the logical footprint is design_* (the
+	// HD-bake on-screen size), falling back to the atlas rect when unset.
+	if (item.quantity > 1)
+	{
+		const hb::shared::pak::sprite_frame f = pack_icons.get_frame(static_cast<std::size_t>(frame));
+		const int icon_w = f.design_width != 0 ? f.design_width : f.width;
+		const int icon_h = f.design_height != 0 ? f.design_height : f.height;
+		const std::string count = std::to_string(item.quantity);
+		// the 11px label font reads a touch small on the icon, so scale it up ~2px; the shadowed helper is
+		// unscaled, so hand-draw the one-px drop shadow under the scaled glyphs.
+		const float text_w = static_cast<float>(ctx.font_label.measure_text(count)) * stack_count_font_scale;
+		const float text_h = static_cast<float>(ctx.font_label.get_line_height()) * stack_count_font_scale;
+		const float badge_x = static_cast<float>(x + icon_w - stack_count_inset) - text_w;
+		const float badge_y = static_cast<float>(y + icon_h - stack_count_inset) - text_h;
+		ctx.font_label.draw_text_scaled(target, count, badge_x + 1.0f, badge_y + 1.0f, stack_count_font_scale,
+		                                ui_colors::text_shadow);
+		ctx.font_label.draw_text_scaled(target, count, badge_x, badge_y, stack_count_font_scale,
+		                                ui_colors::gold_label);
+	}
 }
 
 void inventory_dialog::render_contents(renderer& target, int /*page*/, const rect& /*area*/, screen_context& ctx)
@@ -209,6 +238,23 @@ void inventory_dialog::cancel_drag()
 
 void inventory_dialog::render_unscaled_overlay(renderer& target, screen_context& ctx)
 {
+#ifdef DEF_CLAUDE_TESTING
+	// capture hook: HB_HOVER_ITEM forces the first bag item's tooltip (no real mouse), so a headless screenshot
+	// can inspect the tooltip (stats / effect line / description). Only when nothing is actually being dragged.
+#pragma warning(suppress : 4996) // std::getenv is portable; MSVC's C4996 is a false alarm here
+	if (m_drag_guid == 0 && !m_items.empty() && std::getenv("HB_HOVER_ITEM") != nullptr)
+	{
+		// anchor the tooltip at a fixed, fully-visible spot for the capture (the real path follows the cursor)
+		const int saved_mouse_x = ctx.mouse_x;
+		const int saved_mouse_y = ctx.mouse_y;
+		ctx.mouse_x = 40;
+		ctx.mouse_y = 120;
+		inventory_panel::render_held_tooltip(target, ctx, m_items, m_items.front().guid);
+		ctx.mouse_x = saved_mouse_x;
+		ctx.mouse_y = saved_mouse_y;
+		return;
+	}
+#endif
 	// the held item's tooltip, drawn at 1:1 by the manager (outside the panel scale) - the shared look.
 	inventory_panel::render_held_tooltip(target, ctx, m_items, m_drag_guid);
 }
@@ -301,16 +347,30 @@ bool inventory_dialog::handle_page_event(const event& incoming, int /*page*/, sc
 			if (double_click)
 			{
 				m_double_click_timer = 0.0;
+				// context-aware double-click: a consumable is USED, an equippable is EQUIPPED (mirrors the
+				// original's right-click-to-use / double-click-to-equip split, folded onto one gesture here)
+				constexpr int consumable = static_cast<int>(hb::shared::game::item_type::consumable);
 				for (const panel_item& item : m_items)
 				{
-					if (item.guid == hit && item.equip_position != 0)
+					if (item.guid != hit)
+					{
+						continue;
+					}
+					if (item.item_type == consumable)
+					{
+						if (m_on_use)
+						{
+							m_on_use(hit); // the owner sends the use_item_request
+						}
+					}
+					else if (item.equip_position != 0)
 					{
 						if (m_on_equip)
 						{
 							m_on_equip(hit); // the owner sends the equip request
 						}
-						break;
 					}
+					break;
 				}
 				m_drag_guid = 0; // do not also start a drag from this press
 				return true;

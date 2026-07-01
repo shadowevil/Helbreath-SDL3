@@ -61,6 +61,10 @@ public:
 	[[nodiscard]] std::vector<std::unique_ptr<dialog>> take_pending_children();
 
 	void set_size(int width, int height);
+	// Size the PANEL so its CONTENT AREA is (content_w x content_h): inverts the content-box chrome overhead
+	// (borders + header/padding gaps from compute_layout) so a dialog fits itself to its content instead of
+	// guessing a panel size. Needs ctx for the baked chrome slice sizes.
+	void set_content_size(int content_w, int content_h, screen_context& ctx);
 	void set_position(int x, int y);
 	void center_in(int view_width, int view_height);
 	void select_tab(int index); // open straight to a given page (e.g. Settings -> Graphics)
@@ -289,6 +293,11 @@ public:
 	// Deliver a dropped payload to the front-most opted-in drop target under the cursor (read from ctx),
 	// mapping the cursor into that window's space. Returns true if a target consumed it. Used by the broker.
 	bool deliver_drop(const drag_payload& payload, screen_context& ctx);
+
+	// Whether the cursor (read from ctx, raw UI space) sits over ANY open window's panel. The world-drop
+	// seam consults this so a drag RELEASED over a window (e.g. a same-bag reposition the inventory refuses,
+	// which comes back "rejected") is not mistaken for a drop onto the world behind it.
+	[[nodiscard]] bool point_over_any_open_window(screen_context& ctx) const;
 
 	// Single entry point. Returns true when a dialog consumed the event. When a modal is up it consumes
 	// everything (the caller should not also act on it).
