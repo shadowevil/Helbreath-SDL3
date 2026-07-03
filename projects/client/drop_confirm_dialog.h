@@ -22,6 +22,8 @@ public:
 
 	void set_message(std::string message) { m_message = std::move(message); }
 	void on_open(screen_context& ctx) override;
+	// no close (X) button - Drop / Cancel are the only way out
+	[[nodiscard]] bool shows_close_button() const override { return false; }
 
 protected:
 	[[nodiscard]] int page_content_height(int page) const override;

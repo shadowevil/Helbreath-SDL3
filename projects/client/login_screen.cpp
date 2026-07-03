@@ -3,6 +3,7 @@
 #include "asset_ids.h"
 #include "character_select_screen.h"
 #include "content_box.h"
+#include "content_cache.h"
 #include "cover_fit.h"
 #include "lang.h"
 #include "main_menu_screen.h"
@@ -243,6 +244,29 @@ void login_screen::on_connect()
 	m_overlay.show_busy(lang::get("login.title"), lang::get("login.connecting"));
 }
 
+void login_screen::begin_cache_sync()
+{
+	// second login-server request: offer the hashes we hold for archetype_presets + loc_archetype; the server
+	// answers UNCHANGED or the fresh bytes. The loading overlay stays up; update() services m_cache_request.
+	if (m_cache_request.begin(m_context.content
+	                              .build_request(std::string(hb::shared::net::cache_default_locale),
+	                                             cache_resources::char_select)
+	                              .serialize()))
+	{
+		m_fetching_cache = true;
+		return;
+	}
+	enter_character_select(); // could not open the cache request: proceed with the on-disk / built-in fallback
+}
+
+void login_screen::enter_character_select()
+{
+	m_cache_request.finish();
+	m_fetching_cache = false;
+	m_overlay.hide();
+	m_context.manager.set_screen<character_select_screen>();
+}
+
 void login_screen::on_return()
 {
 	if (m_request.active())
@@ -282,6 +306,29 @@ void login_screen::update(double step_seconds)
 	}
 #endif
 
+	// after a successful login: service the char-select cache handshake, then enter character select. A cache
+	// answer, a failure, or a timeout all fall through to enter_character_select (the on-disk copy / built-in
+	// fallback covers a miss), so login never stalls on the cache.
+	if (m_fetching_cache)
+	{
+		std::vector<hb::shared::net::message> cache_received;
+		const server_request::status cache_state = m_cache_request.update(step_seconds, cache_received);
+		for (const auto& incoming : cache_received)
+		{
+			if (const auto response = hb::shared::net::cache_sync_response::deserialize(incoming))
+			{
+				m_context.content.apply(*response);
+				enter_character_select();
+				return;
+			}
+		}
+		if (cache_state == server_request::status::failed)
+		{
+			enter_character_select(); // proceed with whatever the cache already holds on disk
+		}
+		return;
+	}
+
 	std::vector<hb::shared::net::message> received;
 	const server_request::status state = m_request.update(step_seconds, received);
 
@@ -299,8 +346,7 @@ void login_screen::update(double step_seconds)
 			m_context.session.account = m_account.get_value();
 			m_context.session.password = m_password.get_value();
 			m_context.session.characters = response->characters;
-			m_overlay.hide();
-			m_context.manager.set_screen<character_select_screen>();
+			begin_cache_sync(); // fetch archetype_presets + loc_archetype, then enter character select
 		}
 		else
 		{

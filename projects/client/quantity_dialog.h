@@ -27,6 +27,8 @@ public:
 
 	void on_open(screen_context& ctx) override;
 	void update(double step_seconds) override;
+	// no close (X) button - the confirm / Cancel buttons are the only way out
+	[[nodiscard]] bool shows_close_button() const override { return false; }
 
 protected:
 	[[nodiscard]] int page_content_height(int page) const override;

@@ -6,8 +6,8 @@ namespace hb::shared::game
 {
 
 // The single source of truth for the item enum CODES stored in the databases (world.db items.*,
-// player.db player_items.location, world.db item_localization.field). Client and server both include
-// this so the integer columns mean the same thing on both sides. Values are explicit and STABLE - never
+// player.db player_items.location). Client and server both include this so the integer columns mean the
+// same thing on both sides. Values are explicit and STABLE - never
 // renumber an existing one (the databases store the int); add new ones at the end.
 
 // The slot an item equips to. The numbering matches the original 1999 equip-position values AND the
@@ -37,8 +37,12 @@ enum class material_type : std::uint8_t
 	none = 0,
 	metal = 1,
 	wood = 2,
-	glass = 3, // potions and other breakable vessels
-	// cloth, leather, chain, plate, ... added as items need them
+	glass = 3,   // potions and other breakable vessels
+	cloth = 4,   // shirts, trousers, robes
+	leather = 5, // boots, light armor
+	meat = 6,    // meat food
+	bread = 7,   // bread food
+	// chain, plate, ... added as items need them
 };
 
 // The broad category of an item. Grown as items are added.
@@ -46,10 +50,12 @@ enum class item_type : std::uint8_t
 {
 	none = 0,
 	weapon = 1,
-	armor = 2,      // defensive equipment (shields, helms, body, ...)
+	armor = 2,      // defensive equipment (shields, helms, body plate, ...)
 	consumable = 3, // used up on activation (potions, scrolls, food) - carries a use-effect
 	currency = 4,   // gold and other money - stacks freely and is EXEMPT from the bag item cap
-	// material, quest, ... added as items need them
+	clothing = 5,   // worn garments (shirts, trousers, footwear); like armor, MAY carry defense
+	resource = 6,   // crafting / drop materials (slime jelly, mushrooms); stacks, not equippable
+	// quest, ... added as items need them (food is a CONSUMABLE with sub_type food + a meat/bread material)
 };
 
 // The specific kind within an item_type (flat across all types). Grown as items are added.
@@ -58,9 +64,33 @@ enum class item_sub_type : std::uint8_t
 	none = 0,
 	dagger = 1,
 	shield = 2,
-	potion = 3, // a drinkable consumable
-	// sword, axe, bow, helm, plate, ... added as items need them
+	potion = 3,   // a drinkable consumable
+	feet = 4,     // footwear (shoes, boots)
+	shirt = 5,    // torso garment
+	leggings = 6, // leg garment (trousers, skirt)
+	food = 7,     // edible consumable (meat, bread, ...); the specific food is the material
+	cape = 8,     // back garment / cloak (armor, back slot)
+	hat = 9,      // headgear (wizard hat, ...; armor, head slot)
+	// sword, axe, bow, plate, ... added as items need them
 };
+
+// Whether a garment is restricted to one sex. Stored on world.db items.sex_restriction and mirrored into the
+// item cache; the server rejects a wrong-sex equip and the client blocks the attempt up front. The numbering
+// is (appearance sex + 1) for the restricted sexes so the check is a simple compare (male appearance = 0,
+// female = 1). any = wearable by either.
+enum class sex_requirement : std::uint8_t
+{
+	any = 0,
+	male = 1,   // wearer must be male (appearance sex 0)
+	female = 2, // wearer must be female (appearance sex 1)
+};
+
+// True when a wearer of the given appearance sex (0 = male, 1 = female) may wear an item with this
+// restriction. Shared so the server rule and the client's up-front block use one predicate.
+[[nodiscard]] inline bool sex_can_wear(int sex_restriction, int wearer_sex)
+{
+	return sex_restriction == static_cast<int>(sex_requirement::any) || sex_restriction == wearer_sex + 1;
+}
 
 // Where an owned item instance lives (player.db player_items.location).
 enum class item_location : std::uint8_t
@@ -68,13 +98,6 @@ enum class item_location : std::uint8_t
 	inventory = 0,
 	equipped = 1,
 	storage = 2,
-};
-
-// Which localized string an item_localization row carries (world.db item_localization.field).
-enum class item_text_field : std::uint8_t
-{
-	name = 0,
-	description = 1,
 };
 
 // What CAUSES an item's effect to fire (world.db items.effect_type). The trigger stays on the ITEM,
@@ -92,14 +115,8 @@ enum class effect_trigger : std::uint8_t
 enum class item_effect : std::uint8_t
 {
 	none = 0,
-	heal = 1, // restore HP by a rolled amount in [effect_value1, effect_value2]
-};
-
-// Which localized template an effect_localization row carries (world.db effect_localization.field).
-// The text may embed {v1}/{v2} value-injection keys the client fills from the item's effect values.
-enum class effect_text_field : std::uint8_t
-{
-	description = 0, // e.g. "Heals the user for {v1}-{v2} health."
+	heal = 1,           // restore HP by a rolled amount in [effect_value1, effect_value2]
+	satiate_hunger = 2, // restore hunger by a rolled PERCENT in [effect_value1, effect_value2] of max hunger
 };
 
 } // namespace hb::shared::game

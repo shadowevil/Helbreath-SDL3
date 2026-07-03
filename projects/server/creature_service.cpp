@@ -31,7 +31,7 @@ bool creature_service::load(hb::shared::db::database& world)
 		creature_template tmpl;
 		tmpl.id = static_cast<int>(cell_int(row, "id"));
 		tmpl.display_id = static_cast<std::uint16_t>(cell_int(row, "display_id"));
-		tmpl.display_name = cell_text(row, "display_name");
+		tmpl.internal_name = cell_text(row, "internal_name");
 		tmpl.hp_min = static_cast<int>(cell_int(row, "hp_min"));
 		tmpl.hp_max = static_cast<int>(cell_int(row, "hp_max"));
 		tmpl.mp_min = static_cast<int>(cell_int(row, "mp_min"));

@@ -4,6 +4,8 @@
 
 #include "shared/game/item.h"
 
+#include <algorithm>
+#include <string>
 #include <string_view>
 
 namespace hb::client::item_text
@@ -26,6 +28,22 @@ void inject(std::string& text, std::string_view key, std::string_view value)
 	}
 }
 
+// The trigger prefix for an effect line ("On use", "On hit", ...): a label for the shared effect_trigger enum
+// code, looked up from lang.json. Because the trigger is a SHARED enum (shared/game/item.h) the client owns its
+// label, exactly like the item.type.* / item.material.* codes - this is client UI chrome, not the server's
+// effect description. `none` / unknown returns "".
+std::string effect_trigger_label(int effect_type)
+{
+	switch (static_cast<hb::shared::game::effect_trigger>(effect_type))
+	{
+	case hb::shared::game::effect_trigger::on_use:
+		return localized("item.effect.trigger.on_use");
+	case hb::shared::game::effect_trigger::none:
+	default:
+		return {};
+	}
+}
+
 } // namespace
 
 std::string type_name(int code)
@@ -40,6 +58,10 @@ std::string type_name(int code)
 		return localized("item.type.consumable");
 	case hb::shared::game::item_type::currency:
 		return localized("item.type.currency");
+	case hb::shared::game::item_type::clothing:
+		return localized("item.type.clothing");
+	case hb::shared::game::item_type::resource:
+		return localized("item.type.resource");
 	case hb::shared::game::item_type::none:
 	default:
 		return {};
@@ -56,6 +78,18 @@ std::string sub_type_name(int code)
 		return localized("item.subtype.shield");
 	case hb::shared::game::item_sub_type::potion:
 		return localized("item.subtype.potion");
+	case hb::shared::game::item_sub_type::feet:
+		return localized("item.subtype.feet");
+	case hb::shared::game::item_sub_type::shirt:
+		return localized("item.subtype.shirt");
+	case hb::shared::game::item_sub_type::leggings:
+		return localized("item.subtype.leggings");
+	case hb::shared::game::item_sub_type::food:
+		return localized("item.subtype.food");
+	case hb::shared::game::item_sub_type::cape:
+		return localized("item.subtype.cape");
+	case hb::shared::game::item_sub_type::hat:
+		return localized("item.subtype.hat");
 	case hb::shared::game::item_sub_type::none:
 	default:
 		return {};
@@ -72,6 +106,14 @@ std::string material_name(int code)
 		return localized("item.material.wood");
 	case hb::shared::game::material_type::glass:
 		return localized("item.material.glass");
+	case hb::shared::game::material_type::cloth:
+		return localized("item.material.cloth");
+	case hb::shared::game::material_type::leather:
+		return localized("item.material.leather");
+	case hb::shared::game::material_type::meat:
+		return localized("item.material.meat");
+	case hb::shared::game::material_type::bread:
+		return localized("item.material.bread");
 	case hb::shared::game::material_type::none:
 	default:
 		return {};
@@ -113,22 +155,60 @@ std::string equip_position_name(int code)
 	}
 }
 
-std::string effect_use_line(int effect_id, int value1, int value2)
+std::string effect_use_line(int effect_type, std::string_view effect_name,
+                            std::string_view localized_description, int value1, int value2)
 {
-	std::string_view id;
-	switch (static_cast<hb::shared::game::item_effect>(effect_id))
+	// "<trigger>: <description>". The TRIGGER label is the client's (a shared effect_trigger enum code, like
+	// item.type.*). The DESCRIPTION is server-authored: when the cache has delivered the effect's localized
+	// template (key 'effect.<name>.description', with {v1}/{v2}) we inject its two values; otherwise we show
+	// the effect's RAW internal name until the cache lands. No effect -> "".
+	if (effect_name.empty())
 	{
-	case hb::shared::game::item_effect::heal:
-		id = "item.effect.heal";
-		break;
-	case hb::shared::game::item_effect::none:
-	default:
 		return {};
 	}
-	std::string text = localized(id);
-	inject(text, "{v1}", std::to_string(value1));
-	inject(text, "{v2}", std::to_string(value2));
+	std::string body;
+	if (!localized_description.empty())
+	{
+		body = std::string(localized_description);
+		inject(body, "{v1}", std::to_string(value1));
+		inject(body, "{v2}", std::to_string(value2));
+	}
+	else
+	{
+		body = std::string(effect_name);
+	}
+	const std::string trigger = effect_trigger_label(effect_type);
+	if (trigger.empty())
+	{
+		return body; // unknown/none trigger: show the description/name alone rather than ": body"
+	}
+	std::string text = localized("item.tooltip.effect");
+	inject(text, "{trigger}", trigger);
+	inject(text, "{name}", body);
 	return text;
+}
+
+std::string grouped_number(long long value)
+{
+	const bool negative = value < 0;
+	const std::string digits = std::to_string(negative ? -value : value);
+	std::string out;
+	int seen = 0;
+	for (auto it = digits.rbegin(); it != digits.rend(); ++it)
+	{
+		if (seen != 0 && seen % 3 == 0)
+		{
+			out.push_back(',');
+		}
+		out.push_back(*it);
+		++seen;
+	}
+	if (negative)
+	{
+		out.push_back('-');
+	}
+	std::reverse(out.begin(), out.end());
+	return out;
 }
 
 std::string quantity_line(int quantity)
@@ -138,8 +218,45 @@ std::string quantity_line(int quantity)
 		return {};
 	}
 	std::string text = localized("item.tooltip.quantity");
-	inject(text, "{n}", std::to_string(quantity));
+	inject(text, "{n}", grouped_number(quantity));
 	return text;
+}
+
+std::string damage_line(int damage_min, int damage_max)
+{
+	if (damage_max <= 0)
+	{
+		return {}; // not a weapon (or no range) - the tooltip omits the line
+	}
+	std::string text = localized("item.tooltip.damage");
+	inject(text, "{min}", std::to_string(damage_min));
+	inject(text, "{max}", std::to_string(damage_max));
+	return text;
+}
+
+std::string defense_line(int defense)
+{
+	if (defense <= 0)
+	{
+		return {}; // not armor/clothing (or no defense) - the tooltip omits the line
+	}
+	std::string text = localized("item.tooltip.defense");
+	inject(text, "{n}", std::to_string(defense));
+	return text;
+}
+
+std::string sex_restriction_line(int sex_restriction)
+{
+	switch (static_cast<hb::shared::game::sex_requirement>(sex_restriction))
+	{
+	case hb::shared::game::sex_requirement::male:
+		return localized("item.tooltip.male_only");
+	case hb::shared::game::sex_requirement::female:
+		return localized("item.tooltip.female_only");
+	case hb::shared::game::sex_requirement::any:
+	default:
+		return {}; // unrestricted - the tooltip omits the line
+	}
 }
 
 } // namespace hb::client::item_text

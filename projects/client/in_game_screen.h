@@ -3,6 +3,7 @@
 #include "camera.h"
 #include "creature_hitmask.h"
 #include "dialog.h"
+#include "entity_renderer.h" // equipped_visual (the worn-piece unit build_worn yields)
 #include "graphics_settings.h"
 #include "inventory_dialog.h"
 #include "inventory_panel.h" // panel_item (the shared item-surface unit) + the static item tooltip
@@ -23,6 +24,7 @@
 #include <span>
 #include <vector>
 
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -59,7 +61,7 @@ struct ground_item
 	std::uint32_t item_id = 0;             // gameplay definition id (future cache key)
 	std::uint32_t owner_id = 0;            // owning object id (0 = nobody / free-for-all)
 	std::uint64_t owner_protect_until = 0; // server epoch ms; before it, non-owners see the icon faded
-	std::uint16_t quantity = 1;
+	std::uint32_t quantity = 1;            // u32 to match the wire (gold stacks reach millions)
 	std::string item_name;                 // internal name (title-cased for the Alt label)
 };
 
@@ -70,8 +72,10 @@ struct ground_item
 struct remote_entity
 {
 	std::unique_ptr<hb::shared::game::entity> sim; // the shared simulation entity (player or creature)
-	std::string display_name;     // the streamed name (a player's name, used on its nameplate; creatures use
-	                              // the entity registry for theirs, but it is stored for both)
+	std::string display_name;     // players: the streamed character name (its nameplate). Empty for creatures -
+	                              // they resolve their localized name from creature_id via the creatures cache.
+	std::uint16_t creature_id = 0; // creatures: the world.db template id (0 for players); keys the creatures
+	                               // cache to the correct localized name, disambiguating shared art (guards).
 	bool is_creature = false;
 	// the player's worn equipment overlay (display_id + slot per piece) - the per-entity cache the user
 	// described: seeded by entity_appeared, overridden by entity_equipment_updated, dropped when it vanishes.
@@ -133,6 +137,10 @@ private:
 	};
 
 	void apply_spawn(const hb::shared::net::world_enter_response& spawn);
+	// The current map's localized display name from the content cache (key 'map.<internal>.name'), or the raw
+	// internal identifier (m_map_name) until the cache delivers it. Resolved on demand so a live cache push
+	// re-localizes the HUD/character-sheet/bigmap labels on the next frame (docs/plans/cache-system.md).
+	[[nodiscard]] std::string localized_map_name() const;
 	// Entry could not complete (connect failed, denied, or the link dropped before spawn): mark the screen
 	// failed and switch the still-open "entering" popup to the failure notice (Escape then returns to menu).
 	void mark_enter_failed();
@@ -158,10 +166,16 @@ private:
 	// nearest-the-camera draws on top (the original's row-major object order). Entities are interleaved
 	// with objects by tile position - a character below a tree overdraws it, above it is overdrawn.
 	void draw_world_sorted(renderer& target, double extra_seconds);
-	// Overlays a player's worn equipment on the body (over the same foot anchor), resolving each piece's
-	// display_id to its world model. Fed the local player's m_equipped_items or a remote player's cached worn.
-	void draw_player_equipment(const hb::shared::game::entity& subject, std::span<const panel_item> equipped,
-	                           int x, int y);
+	// Overlays a player's worn equipment on the body (over the same foot anchor). Takes the already-resolved
+	// world models (build_worn output) so the caller resolves them once and shares the list with the under pass.
+	void draw_player_equipment(const hb::shared::game::entity& subject,
+	                           std::span<const equipped_visual> worn, int x, int y);
+	// Draws the behind-the-body equipment (a cape when facing the camera) BEFORE the body, so the body then
+	// occludes it. Same worn list as draw_player_equipment; the two bracket the body draw.
+	void draw_player_equipment_under(const hb::shared::game::entity& subject,
+	                                 std::span<const equipped_visual> worn, int x, int y);
+	// Resolves a worn-item snapshot to the world models to overlay (skips pieces with no model pak).
+	std::vector<equipped_visual> build_worn(std::span<const panel_item> equipped) const;
 	// Registers every dialog (id -> factory) with the manager. Called from both constructors before any
 	// open(), so only these explicitly-registered windows can ever be opened. Each factory builds AND wires
 	// its instance, so opening by id is the single mint+wire point.
@@ -169,6 +183,7 @@ private:
 	// Dialog factories: build + wire a fresh instance. The manager calls these when an id is opened.
 	[[nodiscard]] std::unique_ptr<dialog> make_inventory_dialog();       // bag: drag persist + equip + unequip-drop
 	[[nodiscard]] std::unique_ptr<dialog> make_character_sheet_dialog(); // equipment doll + stats; unequip wired
+	[[nodiscard]] std::unique_ptr<dialog> make_stat_allocate_dialog();   // Level-Up window: stage + submit a stat batch
 	[[nodiscard]] std::unique_ptr<dialog> make_minimap_dialog();         // draggable corner minimap, pointed at m_minimap
 	[[nodiscard]] std::unique_ptr<dialog> make_big_map_dialog();         // near-full-screen map (M), same LOD pyramid
 	// World-drop seam: the broker calls this when an item is dropped on no dialog target. It drops on the
@@ -206,7 +221,7 @@ private:
 	// Ages the floating damage numbers (rise + fade) and drops expired ones.
 	void update_damage_numbers(double step_seconds);
 	// Spawns a floating damage number rising from a foot world position (combat outcome / debug trigger).
-	void spawn_damage_number(int amount, double foot_world_x, double foot_world_y);
+	void spawn_damage_number(int amount, double foot_world_x, double foot_world_y, bool is_heal = false);
 	// The topmost remote CREATURE whose pixel-perfect silhouette the cursor (logical 640x480) lands on,
 	// within the hit margin, or nullptr. Used for hover + targeting.
 	[[nodiscard]] const hb::shared::game::entity* creature_at_cursor(int logical_x, int logical_y);
@@ -215,6 +230,14 @@ private:
 	// keeper is never attackable. Drives the cursor, the click-to-attack gate, and the hold-repeat together.
 	[[nodiscard]] bool attackable_target(const hb::shared::game::entity& target) const;
 	void leave_to_menu();
+	// The Settings System-tab session actions. revive_character: ask the server to revive the dead player at
+	// their home town (the warp home clears m_player_dead). switch_character: drop the world link and return to
+	// character select (stay signed in). Logout reuses leave_to_menu (back to the main menu).
+	void revive_character();
+	void switch_character();
+	// Local death: start the dying animation, freeze input, and drop any in-flight move/attack/pickup so the
+	// player holds still until revive. Idempotent (guards on m_player_dead).
+	void mark_local_player_dead();
 
 	// --- click-to-move (Phase 4) ---
 	// In-bounds AND not blocked AND not water - the walkability rule the client pathfinder uses (our
@@ -292,6 +315,7 @@ private:
 	// capture hooks: HB_OPEN_CHARSHEET auto-opens the Character window; HB_AUTO_EQUIP equips the first bag
 	// item once the snapshot arrives (exercises the equip request -> server -> resnapshot round-trip).
 	bool m_open_charsheet_on_enter = false;
+	bool m_open_allocate_on_enter = false; // HB_OPEN_ALLOCATE: auto-open the Level-Up window for capture
 	bool m_auto_equip_on_enter = false;
 	bool m_auto_equip_done = false;
 	double m_smoothed_render_seconds = 0.0; // exponential average of per-frame draw cost ("draw X ms")
@@ -381,6 +405,30 @@ private:
 		int level = 1;
 	};
 	vitals m_vitals;
+	// the player's seven primary attributes + the level-up point pool + the allocation limits, all from the
+	// world-enter response and kept live by stats_updated. Feeds the Character sheet's Attributes column and
+	// bounds the Level-Up allocate dialog. The limits are server config (base floor, per-stat cap, points per
+	// level, level cap), streamed so the client never hardcodes them.
+	struct stat_state
+	{
+		std::array<int, 7> attributes{}; // str, vit, dex, int, mag, spi, agi
+		int unspent_points = 0;
+		int base = 10;
+		int cap = 200;
+		int points_per_level = 3;
+		int max_level = 160;
+		// combat-scaling inputs (server config) the Character sheet needs to show the player's potential damage
+		// range: the bare-hand range used when no weapon is worn, and the STR melee bonus at max STR in basis
+		// points (1000 = +100%). The sheet mirrors the server's roll * (1 + str_frac) with these.
+		int hand_damage_min = 1;
+		int hand_damage_max = 5;
+		int str_damage_bonus_bp = 1000;
+	};
+	stat_state m_stats;
+	// the Character sheet's two stat-column category selections, persisted here (the dialog is recreated each
+	// open, so it seeds from these and reports switches back). Defaults: Attributes (0) + Combat (1).
+	int m_sheet_cat_left = 0;
+	int m_sheet_cat_right = 1;
 	// smoothed bar fill fractions (0=hp,1=mp,2=sp,3=hunger), eased toward the true value each update so a
 	// hit/heal slides the bar instead of snapping. < 0 = not yet seeded (snaps to the real value on frame 1).
 	double m_vital_fill[4] = {-1.0, -1.0, -1.0, -1.0};
@@ -401,11 +449,26 @@ private:
 	// hold-to-pickup: set while a press over the player's own tile is held, so update() re-triggers begin_pickup
 	// at the cooldown cadence and drains a tile's stack top-down. Cleared on any mouse-button release.
 	bool m_pickup_held = false;
+	// set while the LEFT button is held (any world press), so update_held_left_action re-selects the action from
+	// the cursor each frame. Cleared on left release.
+	bool m_left_held = false;
 	// Sends a pickup attempt for a ground item (the server re-resolves the authoritative top on the tile).
 	void send_pickup_request(std::uint32_t ground_instance_id);
 	// Whether the cursor (logical 640x480 coords) is over the player's OWN character - its sprite box or its
 	// foot tile. A self-click initiates a pickup (it must NEVER fall through to a move/attack).
 	[[nodiscard]] bool pointer_on_self(int logical_x, int logical_y);
+	// While the left button is held, re-select the action from what is under the cursor each frame (self ->
+	// pickup, enemy -> attack, ground -> move), so switching targets mid-hold switches the action. Only flips
+	// the mode flags; the per-mode update blocks do the throttled work.
+	void update_held_left_action();
+	// Right-button held: like update_held_left_action but ACTION-ONLY - never moves. On an enemy it is a
+	// stationary attack, on self a pickup, on open ground it just faces the cursor. Non-sticky (drops the attack
+	// when the cursor leaves the target).
+	void update_held_right_action();
+	// Shared prologue for both held-action handlers: classifies the held cursor (self / attackable enemy /
+	// neither) into the three out-params and enforces non-sticky targeting (drops the engaged attack once the
+	// cursor leaves it). Returns false when the player is dead, in which case the caller takes no held action.
+	bool resolve_held_cursor(bool& on_self, bool& on_enemy, const hb::shared::game::entity*& enemy);
 	// Plays the pickup animation + a short tail (gated by the cooldown / not mid-action) and, if a ground
 	// item sits on the player's tile, requests the TOP one. Called by a left/right/held click on the player.
 	void begin_pickup();
@@ -478,6 +541,11 @@ private:
 	// Use an owned consumable (double-clicked): the server runs its effect, consumes a unit, and re-sends the
 	// inventory (and streams any HP change). No-op when not networked.
 	void send_use_item(std::uint64_t guid);
+	// Ask the server to revive the dead player at their home-town spawn (no-op when not networked).
+	void send_revive_request();
+	// Submit a staged stat-point batch (per-stat deltas, canonical order) to the server (no-op when not
+	// networked). The server validates + recomputes vitals + persists and re-sends the authoritative stats.
+	void send_allocate_stats(const std::array<int, 7>& deltas);
 	// Starts a swing at a target NOW: faces it, predicts the stance/type-appropriate animation (peace basic
 	// -> attack_peace; otherwise the combat swing), and sends the request when networked. The caller has
 	// already checked reach + that the player is settled and not mid-swing.
@@ -540,6 +608,7 @@ private:
 		double world_x = 0.0; // foot anchor in world pixels, fixed at spawn (the number rises from here)
 		double world_y = 0.0;
 		double age_seconds = 0.0;
+		bool is_heal = false; // a heal (HP gain) draws green "+N" instead of the damage "-Npts"
 	};
 	std::vector<damage_number> m_damage_numbers;
 
@@ -567,6 +636,10 @@ private:
 	// hit-flinch: while > 0 the player is staggered by a hit - the hit animation plays and movement is
 	// blocked (the server also rejects moves). Attacks are blocked via m_swing_busy_seconds (set alongside).
 	double m_player_flinch_seconds = 0.0;
+	// dead: killed and awaiting a player-triggered revive. The dying animation plays out (one-shot, holds its
+	// final frame) and the player is immovable + cannot act until the Settings "Revive" button warps them home
+	// (cleared in apply_warp). Detected from the killing attack_event, backed by an hp<=0 update.
+	bool m_player_dead = false;
 
 	// dash afterimage trail: while the player is lunging, captured poses (world position + action + frame)
 	// are recorded here (oldest first) and drawn as additive copies behind the character, faint at the tail

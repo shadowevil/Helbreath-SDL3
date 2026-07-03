@@ -59,9 +59,11 @@ public:
 
 	// Overlays the character's worn equipment ON TOP of the body, each piece drawn from its model pak
 	// (items/<model>.pak) at the SAME (action, frame) as the body so it stays glued to the pose, in slot
-	// layer order. The base no-ops (creatures wear nothing); player_renderer composites the pieces.
+	// layer order. `facing` (0-7) selects a cape's depth: when facing the camera the cape hides BEHIND the
+	// body (drawn in draw_equipment_under_body instead) and is skipped here. The base no-ops (creatures wear
+	// nothing); player_renderer composites the pieces.
 	virtual void draw_equipment(const hb::shared::game::appearance& look, std::span<const equipped_visual> worn,
-	                            std::uint8_t action, std::size_t frame, int x, int y)
+	                            std::uint8_t action, std::size_t frame, int x, int y, std::uint8_t facing)
 	{
 		static_cast<void>(look);
 		static_cast<void>(worn);
@@ -69,6 +71,23 @@ public:
 		static_cast<void>(frame);
 		static_cast<void>(x);
 		static_cast<void>(y);
+		static_cast<void>(facing);
+	}
+
+	// Draws only the equipment that layers BEHIND the body for this facing (a cape when the character faces
+	// the camera), so the body then draws over it. Called between the shadow and the body; the rest of the
+	// gear follows in draw_equipment. The base no-ops; player_renderer composites the behind-body cape.
+	virtual void draw_equipment_under_body(const hb::shared::game::appearance& look,
+	                                       std::span<const equipped_visual> worn, std::uint8_t action,
+	                                       std::size_t frame, int x, int y, std::uint8_t facing)
+	{
+		static_cast<void>(look);
+		static_cast<void>(worn);
+		static_cast<void>(action);
+		static_cast<void>(frame);
+		static_cast<void>(x);
+		static_cast<void>(y);
+		static_cast<void>(facing);
 	}
 
 	// Draws the entity's projected shadow at the same foot anchor, BEFORE the body. A no-op when the

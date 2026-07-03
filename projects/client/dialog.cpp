@@ -78,9 +78,9 @@ void render_window_scaled(renderer& target, screen_context& ctx, dialog& window,
 	target.push_scale_about(scale, pivot_x, pivot_y);
 	window.render(target, ctx);
 	target.pop_scale();
-	// cursor-anchored overlays (e.g. an item tooltip) draw at 1:1 OUTSIDE the scale so they sit at the mouse,
-	// not scaled about the panel centre - mirroring how the inventory panel draws its tooltip unscaled.
-	window.render_unscaled_overlay(target, ctx);
+	// NOTE: cursor-anchored overlays (item tooltips) are NOT drawn here - they draw in a dedicated pass
+	// (render_tooltip_overlay) invoked AFTER the HUD/action bar, so a tooltip near the bottom sits above the
+	// action bar instead of being painted over by it.
 }
 
 } // namespace
@@ -222,7 +222,7 @@ void dialog::render_background(renderer& target, screen_context& ctx)
 	style.header = header;
 	style.show_label = header == 2; // only the bar header carries the 3-slice title plate
 	style.bottom_ornament = false;
-	style.close_button = true;
+	style.close_button = shows_close_button();
 	style.close_disabled = !can_close();
 	style.close_state = can_close() ? m_close_state : 0;
 	style.defer_close_draw = true; // the close button is drawn later (after the contents) by render()
@@ -284,7 +284,7 @@ void dialog::render(renderer& target, screen_context& ctx)
 	// the content-box close button draws after the scroll view + tabs so the scrollbar (and content) pass
 	// BEHIND it, but before the dropdown overlay so an open popup still sits on top. Skipped for a window that
 	// draws its own background (no content-box X).
-	if (draws_content_box_chrome())
+	if (draws_content_box_chrome() && shows_close_button())
 	{
 		content_box_style close_style{};
 		close_style.thick_frame = true;
@@ -405,6 +405,12 @@ bool dialog::handle_event(const event& incoming_raw, screen_context& ctx)
 				request_close();
 			}
 			return true; // consume the right-press inside the panel either way
+		}
+		if (incoming.button == mouse_button::middle)
+		{
+			// the middle button goes straight to the page (the Level-Up steppers use a middle-hold auto-repeat);
+			// only inside the panel, and only when the page actually consumes it.
+			return m_panel.contains(incoming.x, incoming.y) && handle_page_event(incoming, page, ctx);
 		}
 		if (incoming.button != mouse_button::left)
 		{
@@ -793,24 +799,33 @@ bool dialog_manager::handle_event(const event& incoming, screen_context& ctx)
 	case event_type::mouse_move:
 	{
 		bool over = false;
+		bool occluded = false; // once a window UNDER the cursor claims the hover, windows behind it get none
 		const float ui_scale = dialog_ui_scale(ctx);
-		for (std::size_t k = m_dialogs.size(); k-- > 0;)
+		for (std::size_t k = m_dialogs.size(); k-- > 0;) // front-to-back
 		{
 			dialog* window = m_dialogs[k].get();
 			if (modal && window->tier() != dialog_tier::modal)
 			{
 				continue;
 			}
-			window->handle_event(incoming, ctx); // RAW; the dialog maps internally + keeps raw for drag
 			int hx = incoming.x;
 			int hy = incoming.y;
 			if (const float scale = window->scales_with_ui_scale() ? ui_scale : 1.0f; scale != 1.0f)
 			{
 				dialog_local_point(window->panel(), scale, incoming.x, incoming.y, hx, hy);
 			}
+			// a window in front is already under the cursor: this one is occluded, so it must not light up an
+			// item hover behind the front window (the hover-through-layers bug). Drop any stale hover instead.
+			if (occluded)
+			{
+				window->clear_hover();
+				continue;
+			}
+			window->handle_event(incoming, ctx); // RAW; the dialog maps internally + keeps raw for drag
 			if (window->hit(hx, hy))
 			{
 				over = true;
+				occluded = true; // windows behind this one are covered at the cursor
 			}
 		}
 		return modal || over;
@@ -872,6 +887,9 @@ bool dialog_manager::handle_event(const event& incoming, screen_context& ctx)
 		return modal;
 	case event_type::mouse_button_down:
 	case event_type::mouse_button_up:
+	{
+		const std::size_t size_before = m_dialogs.size();
+		dialog* top_before = m_dialogs.back().get();
 		for (std::size_t k = m_dialogs.size(); k-- > 0;)
 		{
 			dialog* window = m_dialogs[k].get();
@@ -881,7 +899,12 @@ bool dialog_manager::handle_event(const event& incoming, screen_context& ctx)
 			}
 			if (window->handle_event(incoming, ctx))
 			{
-				if (incoming.type == event_type::mouse_button_down)
+				// raise the clicked window to the front - UNLESS its handler changed the stack (opened / re-opened
+				// another dialog, which fronts itself): raising then would bury the new window under this one.
+				// Guard on BOTH the size AND the front-most being unchanged so a same-size re-open is caught too
+				// (and k stays a valid index). This lets a freshly-opened window keep focus (Level Up -> allocate).
+				if (incoming.type == event_type::mouse_button_down && m_dialogs.size() == size_before &&
+				    m_dialogs.back().get() == top_before)
 				{
 					raise(k);
 				}
@@ -889,6 +912,7 @@ bool dialog_manager::handle_event(const event& incoming, screen_context& ctx)
 			}
 		}
 		return modal; // a modal swallows clicks even outside its panel
+	}
 	default:
 		return false;
 	}
@@ -946,6 +970,26 @@ void dialog_manager::render_under_hud(renderer& target, screen_context& ctx)
 void dialog_manager::render_drag_overlay(renderer& target, screen_context& ctx)
 {
 	m_broker.render_overlay(target, ctx);
+}
+
+void dialog_manager::render_tooltip_overlay(renderer& target, screen_context& ctx)
+{
+	m_ctx = &ctx;
+	// cursor-anchored overlays (item tooltips, the held-drag tooltip) draw LAST and unscaled, so they sit at the
+	// mouse ABOVE the HUD/action bar. Only the window under the cursor (or dragging) draws anything; the rest are
+	// no-ops. The occlusion fix in handle_event guarantees at most one window has a live hover, so exactly one
+	// tooltip shows. When a modal is up, only the modal's tooltip draws (a normal window behind the veil must not
+	// paint its stale hover over the modal).
+	const bool modal = has_modal();
+	for (const std::unique_ptr<dialog>& window : m_dialogs)
+	{
+		if (modal && window->tier() != dialog_tier::modal)
+		{
+			continue;
+		}
+		prime(*window, ctx);
+		window->render_unscaled_overlay(target, ctx);
+	}
 }
 
 void dialog_manager::render_over_hud(renderer& target, screen_context& ctx)

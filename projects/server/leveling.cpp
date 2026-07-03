@@ -14,6 +14,7 @@ leveling_config parse_leveling_config(const nlohmann::json& experience)
 		return config; // absent block -> the designed defaults
 	}
 	config.max_level = std::max(1, experience.value("max_level", config.max_level));
+	config.points_per_level = std::max(0, experience.value("points_per_level", config.points_per_level));
 	config.base = std::max(1.0, experience.value("base", config.base));
 	config.exponent = std::clamp(experience.value("exponent", config.exponent), 0.1, 8.0);
 	config.curve_factor = std::max(0.01, experience.value("curve_factor", config.curve_factor));

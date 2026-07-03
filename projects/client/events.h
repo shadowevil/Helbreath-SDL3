@@ -24,6 +24,7 @@ enum class mouse_button : std::uint8_t
 {
 	left,
 	right,
+	middle,
 	other,
 };
 

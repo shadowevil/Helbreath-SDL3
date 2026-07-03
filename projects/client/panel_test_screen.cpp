@@ -155,6 +155,7 @@ void panel_test_screen::render(renderer& target)
 	// the dialog system on top: the Settings window exercises the tabs, scrollbar, dropdowns + toggles
 	m_dialogs.render_under_hud(target, m_context);
 	m_dialogs.render_over_hud(target, m_context);
+	m_dialogs.render_tooltip_overlay(target, m_context); // item tooltips moved to their own pass (drawn last)
 }
 
 } // namespace hb::client

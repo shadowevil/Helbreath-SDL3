@@ -5,6 +5,7 @@
 #include "autotest.h"
 #include "character_select_screen.h"
 #include "content_box.h"
+#include "content_cache.h"
 #include "entity_renderer.h"
 #include "lang.h"
 #include "panel.h"
@@ -66,35 +67,51 @@ constexpr std::size_t name_max_length = hb::shared::net::character_name_size;
 constexpr int value_x = 204;
 constexpr int appearance_value_x = 190; // keeps "Female" clear of the steppers
 constexpr int appearance_label_ys[5] = {156, 172, 188, 204, 220}; // text-line tops; steppers centre on these
-constexpr int stat_label_ys[6] = {275, 291, 307, 323, 339, 355};
+constexpr int points_y = 245;
+// seven stat rows; the optional archetype buttons live at the panel bottom, so the stats own the middle.
+constexpr int stat_label_ys[7] = {262, 278, 294, 310, 326, 342, 358};
 constexpr int left_arrow_x0 = 236, left_arrow_x1 = 257;
 constexpr int right_arrow_x0 = 259, right_arrow_x1 = 280;
-constexpr int points_y = 245;
 
 // ---- the new stepper buttons (the 30x30 art scaled down into the rows) ----
 constexpr int stepper_size = 14; // sits within the 16px row pitch with a small gap
 constexpr int left_stepper_cx = (left_arrow_x0 + left_arrow_x1) / 2;   // 246
 constexpr int right_stepper_cx = (right_arrow_x0 + right_arrow_x1) / 2; // 269
 
-// ---- buttons, now INSIDE the panels (presets in the form panel, create/cancel in the hint panel) ----
+// ---- Create / Cancel (in the hint panel) + the optional archetype buttons (form-panel bottom band) ----
 constexpr int button_width = 74, button_height = 17; // kit L button size
-constexpr int button_y = 430;                        // inside both panels, clear of the bottom frame
-constexpr int preset_gap = 8;
-constexpr int presets_total = 3 * button_width + 2 * preset_gap;
-constexpr int preset_first_x = form_panel.x + (form_panel.width - presets_total) / 2;
-constexpr int preset_xs[3] = {preset_first_x, preset_first_x + button_width + preset_gap,
-                              preset_first_x + 2 * (button_width + preset_gap)};
+constexpr int button_y = 430;                        // Create/Cancel row, clear of the bottom frame
 constexpr int action_gap = 16;
 constexpr int actions_total = 2 * button_width + action_gap;
 constexpr int create_x = hint_panel.x + (hint_panel.width - actions_total) / 2;
 constexpr int cancel_x = create_x + button_width + action_gap;
 
-// the three class presets (original cases 26-28): Warrior, Magician, Master fill
-// the stat pool with the original's distributions (str, vit, dex, int, mag, chr)
-constexpr int preset_stats[3][6] = {
-	{14, 12, 14, 10, 10, 10}, // warrior
-	{10, 12, 10, 14, 14, 10}, // magician
-	{14, 10, 10, 12, 12, 14}, // master (the original's PRIEST preset)
+// the optional archetype buttons: a GRID across the form panel's bottom band, as many per row as fit and
+// wrapping to further rows. The width MUST be the kit button's native width - draw_kit_button blits the
+// button art at native size (it does not stretch to the rect), so a narrower rect would let the art overflow
+// into its neighbour and a wider one would leave the centred label off to the side. Rows stack up so the
+// bottom row aligns with the Create/Cancel row and clears the panel's bottom frame.
+constexpr int preset_btn_w = 74;          // kit_btn_l native width (fits the longest authored name)
+constexpr int preset_btn_h = 17;
+constexpr int preset_btn_gap = 6;
+constexpr int preset_row_gap = 4;
+constexpr int preset_band_edge = 6;       // side inset within the form panel
+constexpr int preset_band_bottom = 447;   // the bottom row's lower edge (level with Create/Cancel)
+
+// the built-in FALLBACK presets, used only when the login response carried none (world.db unavailable).
+// Names are the raw INTERNAL names, shown as-is (localization is a future-cache job); they mirror the
+// world.db archetype_presets seed. Canonical stat order: str, vit, dex, int, mag, spi, agi (each sums to 80).
+struct fallback_preset
+{
+	const char* name;
+	int stats[7];
+};
+constexpr fallback_preset fallback_presets[] = {
+	{"warrior", {16, 12, 12, 10, 10, 10, 10}},
+	{"mage", {10, 12, 10, 15, 13, 10, 10}},
+	{"archer", {10, 12, 13, 10, 10, 10, 15}},
+	{"support", {10, 12, 10, 13, 10, 15, 10}},
+	{"battlemage", {14, 13, 10, 13, 10, 10, 10}},
 };
 
 // the live preview porthole + the equipment-panel portrait (inside the preview panel)
@@ -103,18 +120,19 @@ constexpr int panel_doll_center_x = 410;
 constexpr int panel_doll_center_y = 162;
 constexpr double preview_turn_seconds = 1.1;
 
-// the gameplay caps live with the wire format - the steppers physically cannot
-// build a character the server would size-reject
-constexpr int stat_minimum = hb::shared::net::character_stat_minimum;
-constexpr int stat_maximum = hb::shared::net::character_stat_maximum;
-constexpr int stat_pool = hb::shared::net::character_stat_pool;
+// the creation rules live with the wire format - the steppers physically cannot build a character the
+// server would reject: every stat sits in [base, base + creation_points] and the pool is the creation sum.
+constexpr int stat_minimum = hb::shared::net::character_stat_base;
+constexpr int stat_maximum = hb::shared::net::character_stat_base + hb::shared::net::character_creation_points;
+constexpr int stat_pool = hb::shared::net::character_stat_creation_sum;
+constexpr int stat_count = static_cast<int>(hb::shared::net::character_stat_count);
 
 constexpr const char* appearance_lang_ids[5] = {"charcreate.gender", "charcreate.skin",
                                                 "charcreate.hair_style", "charcreate.hair_color",
                                                 "charcreate.underwear"};
-constexpr const char* stat_lang_ids[6] = {"charcreate.strength", "charcreate.vitality",
+constexpr const char* stat_lang_ids[7] = {"charcreate.strength", "charcreate.vitality",
                                           "charcreate.dexterity", "charcreate.intelligence",
-                                          "charcreate.magic", "charcreate.charisma"};
+                                          "charcreate.magic", "charcreate.spirit", "charcreate.agility"};
 
 // ---- text colors, tuned for the dark panel interior (like character select) ----
 constexpr color ink = ui_colors::panel_hint;       // labels
@@ -129,7 +147,7 @@ constexpr color derived_box_border{110, 104, 96, 255};
 // the form-state lines fill the space under the stats; the hover-context area is
 // the original's hint spot, kept inside the hint panel
 constexpr int status_left = 64, status_right = 282;
-constexpr int status_y = 384;
+constexpr int status_y = 376; // below the seventh stat row, above the optional archetype-button band
 constexpr int hint_left = 375, hint_right = 575;
 constexpr int hint_y = 330;
 constexpr int hint_line_height = 16;
@@ -182,6 +200,10 @@ character_create_screen::character_create_screen(screen_context& context, std::s
 
 	m_preview.start_action(game::entity_action::walk_peace);
 	m_preview.set_direction(4);
+	// start NEUTRAL (every stat at base, the full pool unspent): archetypes are optional buttons, not a
+	// mandatory pick. The presets come from the login response (world.db), or the built-in fallback.
+	build_presets();
+	layout_preset_buttons();
 
 #ifdef DEF_CLAUDE_TESTING
 	// "g1s2h3c4u5!Name@account:password" presets appearance, name and session
@@ -229,24 +251,75 @@ int character_create_screen::points_left() const
 	return stat_pool - spent;
 }
 
+void character_create_screen::build_presets()
+{
+	// prefer the cache-delivered presets (dev-authored in world.db, fetched during login); fall back to the
+	// built-ins only when the cache carried none (world.db unavailable / cache miss). The button LABELS are
+	// localized at render through loc_archetype; the raw internal name here is the localization key + fallback.
+	m_presets = m_context.content.archetype_presets();
+	if (m_presets.empty())
+	{
+		for (const fallback_preset& fp : fallback_presets)
+		{
+			hb::shared::net::archetype_preset preset;
+			preset.name = fp.name;
+			for (int i = 0; i < stat_count; ++i)
+			{
+				preset.stats[static_cast<std::size_t>(i)] = static_cast<std::uint16_t>(fp.stats[i]);
+			}
+			m_presets.push_back(std::move(preset));
+		}
+	}
+}
+
+void character_create_screen::layout_preset_buttons()
+{
+	m_preset_rects.assign(m_presets.size(), rect{});
+	const int count = static_cast<int>(m_presets.size());
+	if (count == 0)
+	{
+		return;
+	}
+	// a uniform grid: as many fixed-width buttons per row as fit the usable width, wrapping to more rows
+	const int usable = form_panel.width - 2 * preset_band_edge;
+	const int per_row = std::max(1, (usable + preset_btn_gap) / (preset_btn_w + preset_btn_gap));
+	const int rows = (count + per_row - 1) / per_row;
+	const int top_y = preset_band_bottom - rows * preset_btn_h - (rows - 1) * preset_row_gap;
+
+	for (int i = 0; i < count; ++i)
+	{
+		const int row = i / per_row;
+		const int col = i % per_row;
+		const int in_row = std::min(per_row, count - row * per_row); // buttons on THIS row (last row may be short)
+		const int row_total = in_row * preset_btn_w + (in_row - 1) * preset_btn_gap;
+		const int row_x = form_panel.x + (form_panel.width - row_total) / 2;
+		m_preset_rects[static_cast<std::size_t>(i)] =
+			rect{row_x + col * (preset_btn_w + preset_btn_gap), top_y + row * (preset_btn_h + preset_row_gap),
+			     preset_btn_w, preset_btn_h};
+	}
+}
+
+void character_create_screen::apply_archetype(int index)
+{
+	if (index < 0 || index >= static_cast<int>(m_presets.size()))
+	{
+		return;
+	}
+	for (int stat = 0; stat < stat_count; ++stat)
+	{
+		m_stats[stat] = static_cast<int>(m_presets[static_cast<std::size_t>(index)].stats[static_cast<std::size_t>(stat)]);
+	}
+}
+
 const char* character_create_screen::hover_hint_id() const
 {
 	const int x = m_context.mouse_x;
 	const int y = m_context.mouse_y;
 	const int line_height = m_context.font_regular.get_line_height();
 
-	// the button row: presets, create, cancel
+	// the Create / Cancel row
 	if (y >= button_y && y <= button_y + button_height)
 	{
-		constexpr const char* preset_ids[3] = {"charcreate.hint_warrior", "charcreate.hint_magician",
-		                                       "charcreate.hint_master"};
-		for (int preset = 0; preset < 3; ++preset)
-		{
-			if (x >= preset_xs[preset] && x <= preset_xs[preset] + button_width)
-			{
-				return preset_ids[preset];
-			}
-		}
 		if (x >= create_x && x <= create_x + button_width)
 		{
 			return "charcreate.hint_create";
@@ -254,6 +327,15 @@ const char* character_create_screen::hover_hint_id() const
 		if (x >= cancel_x && x <= cancel_x + button_width)
 		{
 			return "charcreate.hint_cancel";
+		}
+	}
+
+	// the optional archetype buttons (bottom band of the form panel)
+	for (const rect& button : m_preset_rects)
+	{
+		if (button.contains(x, y))
+		{
+			return "charcreate.hint_archetype";
 		}
 	}
 
@@ -285,11 +367,11 @@ const char* character_create_screen::hover_hint_id() const
 		{
 			return appearance_ids[appearance_row];
 		}
-		constexpr const char* stat_ids[6] = {"charcreate.hint_strength", "charcreate.hint_vitality",
-		                                     "charcreate.hint_dexterity",
-		                                     "charcreate.hint_intelligence", "charcreate.hint_magic",
-		                                     "charcreate.hint_charisma"};
-		const int stat_row = band_at(y, stat_label_ys, 6, line_height);
+		constexpr const char* stat_ids[7] = {"charcreate.hint_strength",     "charcreate.hint_vitality",
+		                                     "charcreate.hint_dexterity",    "charcreate.hint_intelligence",
+		                                     "charcreate.hint_magic",        "charcreate.hint_spirit",
+		                                     "charcreate.hint_agility"};
+		const int stat_row = band_at(y, stat_label_ys, stat_count, line_height);
 		if (stat_row >= 0)
 		{
 			return stat_ids[stat_row];
@@ -386,8 +468,18 @@ void character_create_screen::handle_event(const event& incoming)
 		}
 	}
 
-	// stat steppers: + left, - right (each stat 10..14 from the 70-point pool)
-	if (const int row = band_at(y, stat_label_ys, 6, line_height); row >= 0)
+	// optional archetype buttons: clicking one fills the stats with that suggested spread (still editable)
+	for (std::size_t i = 0; i < m_preset_rects.size(); ++i)
+	{
+		if (m_preset_rects[i].contains(x, y))
+		{
+			apply_archetype(static_cast<int>(i));
+			return;
+		}
+	}
+
+	// stat steppers: + left, - right (each stat base..base+creation_points, drawing from the point pool)
+	if (const int row = band_at(y, stat_label_ys, stat_count, line_height); row >= 0)
 	{
 		if (x >= left_arrow_x0 && x <= left_arrow_x1 && points_left() > 0 &&
 		    m_stats[row] < stat_maximum)
@@ -404,17 +496,6 @@ void character_create_screen::handle_event(const event& incoming)
 
 	if (y >= button_y && y <= button_y + button_height)
 	{
-		for (int preset = 0; preset < 3; ++preset)
-		{
-			if (x >= preset_xs[preset] && x <= preset_xs[preset] + button_width)
-			{
-				for (int stat = 0; stat < 6; ++stat)
-				{
-					m_stats[stat] = preset_stats[preset][stat];
-				}
-				return;
-			}
-		}
 		if (x >= create_x && x <= create_x + button_width)
 		{
 			on_create();
@@ -494,11 +575,12 @@ void character_create_screen::update(double step_seconds)
 	if (!m_autotest_fired && !m_autotest_spec.empty())
 	{
 		m_autotest_fired = true;
-		// spend the pool evenly so Create validates (10 points -> +2,+2,+2,+2,+1,+1)
+		// the constructor already applied an archetype (a valid, fully-spent spread); spend any leftover
+		// points evenly as a safety net so Create always validates, then fire it
 		if (!m_name.get_value().empty())
 		{
 			int remaining = points_left();
-			for (int row = 0; remaining > 0; row = (row + 1) % 6)
+			for (int row = 0; remaining > 0; row = (row + 1) % stat_count)
 			{
 				if (m_stats[row] < stat_maximum)
 				{
@@ -624,7 +706,7 @@ void character_create_screen::render(renderer& target)
 	                    points_y, ink);
 
 	// stat rows: label, value, + / - steppers (left = +, right = -, the original polarity)
-	for (int row = 0; row < 6; ++row)
+	for (int row = 0; row < stat_count; ++row)
 	{
 		body_font.draw_text(target, lang::get(stat_lang_ids[row]), label_x, stat_label_ys[row], ink);
 		body_font.draw_text(target, std::format("{}", m_stats[row]), value_x, stat_label_ys[row], value_ink);
@@ -699,18 +781,32 @@ void character_create_screen::render(renderer& target)
 		                            tints.hair);
 	}
 
-	// the buttons: three class presets in the form panel, Create / Cancel in the hint panel
 	sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
+
+	// the OPTIONAL archetype buttons: one kit button per preset (name shown raw). Clicking one fills the
+	// stats with its spread; the player may ignore them entirely and allocate by hand.
+	for (std::size_t i = 0; i < m_preset_rects.size(); ++i)
+	{
+		const rect& button = m_preset_rects[i];
+		const bool hovered = button.contains(m_context.mouse_x, m_context.mouse_y);
+		// the archetype name localized through the content cache (key 'archetype.<internal>.name'); falls back
+		// to the raw internal name until loc_archetype is delivered (docs/plans/cache-system.md)
+		const std::string label = m_context.content.localization().resolve(
+			hb::shared::game::localization::ns_archetype, m_presets[i].name,
+			hb::shared::game::localization::field_name, m_presets[i].name);
+		draw_kit_button(target, buttons, m_context.font_label, button, label,
+		                ui_widgets::kit_btn_l_normal, hovered, hovered && m_mouse_down);
+	}
+
+	// Create / Cancel in the hint panel
 	const bool in_button_row =
 		m_context.mouse_y >= button_y && m_context.mouse_y <= button_y + button_height;
 	const auto over = [&](int x)
 	{ return in_button_row && m_context.mouse_x >= x && m_context.mouse_x <= x + button_width; };
-	const int button_xs[5] = {preset_xs[0], preset_xs[1], preset_xs[2], create_x, cancel_x};
-	const std::string_view button_labels[5] = {
-		lang::get("charcreate.preset_warrior"), lang::get("charcreate.preset_magician"),
-		lang::get("charcreate.preset_master"), lang::get("charcreate.button_create"),
-		lang::get("charcreate.button_cancel")};
-	for (int i = 0; i < 5; ++i)
+	const int button_xs[2] = {create_x, cancel_x};
+	const std::string_view button_labels[2] = {lang::get("charcreate.button_create"),
+	                                           lang::get("charcreate.button_cancel")};
+	for (int i = 0; i < 2; ++i)
 	{
 		const bool hovered = over(button_xs[i]);
 		draw_kit_button(target, buttons, m_context.font_label,

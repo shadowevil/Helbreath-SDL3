@@ -21,6 +21,7 @@ namespace hb::client
 
 class entity_renderer;
 class screen_manager;
+class content_cache;
 struct game_settings;
 
 // Standard screen-fade timing (user rule, docs/decisions.md): every screen fades
@@ -51,6 +52,10 @@ struct screen_context
 	std::filesystem::path asset_root;
 	// the signed-in account and its character list, shared across screens
 	client_session& session;
+	// the hash-validated cache of server-authored static content (localization + archetype presets), owned by
+	// the game so it persists across screen transitions. Screens read localized text through
+	// content.localization().resolve(key, raw) and drive the per-phase cache_sync handshakes through it.
+	content_cache& content;
 	// asks the application to shut down cleanly (main menu exit, fatal screens)
 	std::function<void()> request_quit;
 	// the shared character compositor: owned by the game so body/hair/underwear

@@ -8,9 +8,12 @@
 #include "shared/util/log.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <limits>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <unordered_map>
@@ -34,6 +37,11 @@ constexpr int max_accepts_per_tick = 8;
 // A safety net against crashes/power loss between the authoritative disconnect saves; 4 minutes keeps
 // the write load trivial while bounding how much progress a hard kill could lose.
 constexpr double world_save_interval_seconds = 240.0;
+
+// How often the world re-reads its cache resources from world.db and pushes any that changed to connected
+// clients (docs/plans/cache-system.md, force-push). Short enough that a live localization edit shows up
+// promptly, cheap enough to poll (a few hundred localization rows, hashed); most passes find no change.
+constexpr double cache_recheck_interval_seconds = 5.0;
 
 // Anti-speedhack floor: the minimum real time between two accepted steps. Below the run cadence
 // (0.304 s/tile) with margin for network jitter, so legitimate walking/running passes and a client
@@ -157,17 +165,41 @@ std::int64_t now_epoch_ms()
 	    .count();
 }
 
+// the one canonical stat_block -> wire array mapping (str,vit,dex,int,mag,spi,agi), shared by every stats
+// message so a new/reordered stat is spelled out in exactly one place.
+std::array<std::uint16_t, hb::shared::net::character_stat_count> to_wire_stats(const stat_block& s)
+{
+	return {static_cast<std::uint16_t>(s.strength),     static_cast<std::uint16_t>(s.vitality),
+	        static_cast<std::uint16_t>(s.dexterity),    static_cast<std::uint16_t>(s.intelligence),
+	        static_cast<std::uint16_t>(s.magic),        static_cast<std::uint16_t>(s.spirit),
+	        static_cast<std::uint16_t>(s.agility)};
+}
+
 } // namespace
 
 world_runtime::world_runtime(hb::shared::db::database& player, hb::shared::db::database& gamedata,
-                             map_service& maps, creature_service& creatures, item_service& items,
-                             const combat_config& combat, const leveling_config& leveling,
-                             const ground_item_config& ground, std::uint16_t interserver_port,
-                             std::uint16_t game_port, std::size_t max_players)
-	: m_player(player), m_gamedata(gamedata), m_maps(maps), m_creatures(creatures), m_items(items),
-	  m_combat(combat), m_leveling(leveling), m_ground(ground), m_interserver_port(interserver_port),
-	  m_game_port(game_port), m_max_players(max_players)
+                             hb::shared::db::database& world, map_service& maps, creature_service& creatures,
+                             item_service& items, const combat_config& combat,
+                             const leveling_config& leveling, const ground_item_config& ground,
+                             std::uint16_t interserver_port, std::uint16_t game_port,
+                             std::size_t max_players)
+	: m_player(player), m_gamedata(gamedata), m_world(world), m_maps(maps), m_creatures(creatures),
+	  m_items(items), m_combat(combat), m_leveling(leveling), m_ground(ground),
+	  m_interserver_port(interserver_port), m_game_port(game_port), m_max_players(max_players)
 {
+	// the world-enter cache: the client hash-validates its loc_item/effect/map/creature copies against the
+	// world server (docs/plans/cache-system.md). Served from the same world.db the item/map/creature
+	// definitions were loaded from; recheck_cache re-hashes it on a timer to force-push live edits.
+	const std::array<hb::shared::net::cache_resource, 6> cache_owned = {
+		hb::shared::net::cache_resource::items, hb::shared::net::cache_resource::creatures,
+		hb::shared::net::cache_resource::loc_item, hb::shared::net::cache_resource::loc_effect,
+		hb::shared::net::cache_resource::loc_map, hb::shared::net::cache_resource::loc_creature};
+	const std::array<std::string, 1> cache_locales = {std::string(hb::shared::net::cache_default_locale)};
+	if (!m_cache.load(m_world, cache_owned, cache_locales))
+	{
+		log::warning("cache: world-enter cache failed to load - clients fall back to raw internal names");
+	}
+
 	// precompute the per-level requirement table once; log the curve at a few milestones for review/tuning
 	m_levels.build(m_leveling);
 	hb::log::info("leveling: cap {}, curve base {:.1f} L^{:.2f} x{:.2f}, gained x{:.2f}", m_leveling.max_level,
@@ -377,8 +409,8 @@ hb::shared::net::world_enter_response world_runtime::handle_world_enter(
 	const auto rows = m_player.select(
 		"characters",
 		{"name", "sex", "skin", "hair_style", "hair_color", "underwear_color", "strength", "vitality",
-		 "dexterity", "intelligence", "magic", "charisma", "level", "hunger", "faction", "engagement",
-		 "is_criminal", "cur_hp", "cur_mp", "cur_sp", "experience"},
+		 "dexterity", "intelligence", "magic", "spirit", "agility", "unspent_stat_points", "level", "hunger",
+		 "faction", "engagement", "is_criminal", "cur_hp", "cur_mp", "cur_sp", "experience"},
 		{{"id", claimed->character_id}}, 1);
 	if (rows.empty())
 	{
@@ -405,24 +437,46 @@ hb::shared::net::world_enter_response world_runtime::handle_world_enter(
 	stats.dexterity = static_cast<int>(as_int64(row.at("dexterity")));
 	stats.intelligence = static_cast<int>(as_int64(row.at("intelligence")));
 	stats.magic = static_cast<int>(as_int64(row.at("magic")));
-	stats.charisma = static_cast<int>(as_int64(row.at("charisma")));
+	stats.spirit = static_cast<int>(as_int64(row.at("spirit")));
+	stats.agility = static_cast<int>(as_int64(row.at("agility")));
 	stats.level = static_cast<int>(level);
+	int unspent_points = static_cast<int>(as_int64(row.at("unspent_stat_points")));
 
 	// anti-cheat: reject a character whose stored stats exceed the per-stat or total caps (corruption or a
-	// hacked save). A one-time gate at enter - there is no live stat mutation yet, so a passing character
-	// stays valid for the session. A normal character is always well within these.
+	// hacked save). A normal character is always well within these.
 	const int total_stats = stats.strength + stats.vitality + stats.dexterity + stats.intelligence +
-	                        stats.magic + stats.charisma;
+	                        stats.magic + stats.spirit + stats.agility;
 	const bool stat_over_cap = stats.strength > m_combat.stat_cap_per || stats.vitality > m_combat.stat_cap_per ||
 	                           stats.dexterity > m_combat.stat_cap_per ||
 	                           stats.intelligence > m_combat.stat_cap_per ||
-	                           stats.magic > m_combat.stat_cap_per || stats.charisma > m_combat.stat_cap_per;
+	                           stats.magic > m_combat.stat_cap_per || stats.spirit > m_combat.stat_cap_per ||
+	                           stats.agility > m_combat.stat_cap_per;
 	if (stat_over_cap || total_stats > m_combat.stat_cap_total)
 	{
 		log::warning("world enter rejected: character {} stats exceed caps (total {} / cap {}, per-stat cap {})",
 		             claimed->character_id, total_stats, m_combat.stat_cap_total, m_combat.stat_cap_per);
 		response.result = world_enter_result::server_error;
 		return response;
+	}
+
+	// reconcile the point economy so (base + allocated + unspent == earned) always holds. `earned` is the
+	// creation grant plus points_per_level for each level gained; `allocated` is whatever sits above the base
+	// floor across all seven stats. Correcting `unspent = earned - allocated` here means a character created
+	// under the old 6-stat model (or leveled before points existed, or after a tuning change) picks up the
+	// right pool on next login - and the charisma that was dropped in the migration is refunded into it. If a
+	// character is somehow OVER-allocated (a tuning-down or a hacked save), we clamp the pool to 0 and leave
+	// the stats intact (no forced respec); the persist on the next save banks the corrected pool.
+	constexpr int base_total = static_cast<int>(hb::shared::net::character_stat_count) *
+	                           hb::shared::net::character_stat_base;
+	const int allocated = total_stats - base_total;
+	const int earned = hb::shared::net::character_creation_points +
+	                   m_leveling.points_per_level * std::max(0, stats.level - 1);
+	const int reconciled_unspent = std::max(0, earned - allocated);
+	if (reconciled_unspent != unspent_points)
+	{
+		log::info("world enter: character {} point reconcile (stored unspent {} -> {}; allocated {}, earned {})",
+		          claimed->character_id, unspent_points, reconciled_unspent, allocated, earned);
+		unspent_points = reconciled_unspent;
 	}
 
 	const int max_hp = m_combat.max_hp.evaluate(stats);
@@ -448,7 +502,8 @@ hb::shared::net::world_enter_response world_runtime::handle_world_enter(
 	session.entity.set_engagement(
 		static_cast<hb::shared::game::engagement>(static_cast<std::uint8_t>(as_int64(row.at("engagement")))));
 	session.entity.set_criminal_count(static_cast<int>(as_int64(row.at("is_criminal"))));
-	session.stats = stats; // kept for the HP-regen dice roll
+	session.stats = stats; // kept for the vitals formulas + the HP-regen dice roll
+	session.unspent_stat_points = unspent_points;
 	// restore the persisted current pools (clamped to the freshly-derived max); the -1 sentinel (a fresh
 	// character, or one created before vitals persistence) means "start at full".
 	const auto restore_pool = [](std::int64_t stored, int maximum)
@@ -461,6 +516,13 @@ hb::shared::net::world_enter_response world_runtime::handle_world_enter(
 	session.current_hp = restore_pool(as_int64(row.at("cur_hp")), max_hp);
 	session.current_mp = restore_pool(as_int64(row.at("cur_mp")), max_mp);
 	session.current_sp = restore_pool(as_int64(row.at("cur_sp")), max_sp);
+	// no character ever enters the world dead: a death state is never persisted (save_player writes the
+	// revived state), but as insurance against a crash between death and save, a loaded hp of 0 auto-revives
+	// to full - so a player who died and dropped is always alive again at their next login.
+	if (session.current_hp <= 0)
+	{
+		session.current_hp = max_hp;
+	}
 	// experience earned into the current level (per-level storage); clamp negatives away
 	session.experience = static_cast<std::uint64_t>(std::max<std::int64_t>(0, as_int64(row.at("experience"))));
 	session.hunger = hunger;
@@ -485,28 +547,17 @@ hb::shared::net::world_enter_response world_runtime::handle_world_enter(
 			             claimed->character_id, item_id);
 			continue;
 		}
+		// the def lookup stays for validation (an unknown item_id is dropped above); the wire now carries only
+		// the per-instance state - the client resolves the definition (display/enum/effect/names) from the
+		// items cache by item_id (docs/plans/cache-system.md).
 		hb::shared::net::inventory_item item;
 		item.guid = static_cast<std::uint64_t>(as_int64(item_row.at("guid")));
 		item.item_id = static_cast<std::uint32_t>(item_id);
-		item.display_id = static_cast<std::uint32_t>(def->display_id);
-		item.quantity = static_cast<std::uint16_t>(as_int64(item_row.at("quantity")));
-		item.equip_position = static_cast<std::uint8_t>(def->equip_position);
-		item.item_type = static_cast<std::uint8_t>(def->item_type);
-		item.item_sub_type = static_cast<std::uint8_t>(def->item_sub_type);
-		item.material_type = static_cast<std::uint8_t>(def->material_type);
+		item.quantity = static_cast<std::uint32_t>(as_int64(item_row.at("quantity")));
 		item.location = static_cast<std::uint8_t>(as_int64(item_row.at("location")));
 		item.pos_x = static_cast<std::int16_t>(as_int64(item_row.at("pos_x")));
 		item.pos_y = static_cast<std::int16_t>(as_int64(item_row.at("pos_y")));
 		item.pos_z = static_cast<std::uint8_t>(as_int64(item_row.at("pos_z")));
-		item.effect_id = static_cast<std::uint8_t>(def->effect_id);
-		item.effect_value1 = def->effect_value1;
-		item.effect_value2 = def->effect_value2;
-		item.effect_type = static_cast<std::uint8_t>(def->effect_type);
-		item.has_description = def->descriptions.empty() ? 0 : 1;
-		// send the INTERNAL item name only - the client title-cases it for display. The localized name +
-		// description are server-authored content that belong to the future client cache (keyed by item_id),
-		// NOT pre-resolved on the wire (see the localization split in docs/decisions/item-systems.md).
-		item.name = def->item_name;
 		session.inventory.push_back(item);
 	}
 	log::info("inventory: character {} loaded {} item(s)", claimed->character_id, session.inventory.size());
@@ -524,6 +575,16 @@ hb::shared::net::world_enter_response world_runtime::handle_world_enter(
 	// a pure ratio with no curve of its own. bracket() returns 0 past the cap, which the client reads as "full".
 	response.experience = session.experience;
 	response.experience_next = m_levels.bracket(static_cast<int>(level));
+	// the seven primary stats (canonical order) + the unspent pool, so the Character sheet can show them and
+	// the Level-Up dialog can spend from the pool.
+	response.stats = to_wire_stats(stats);
+	response.unspent_stat_points = static_cast<std::uint16_t>(unspent_points);
+	// allocation limits, streamed from server config so the client's allocate UI is bounded by the same
+	// numbers the server enforces (tuning them needs no client rebuild).
+	response.stat_base = static_cast<std::uint16_t>(hb::shared::net::character_stat_base);
+	response.stat_cap = static_cast<std::uint16_t>(m_combat.stat_cap_per);
+	response.stat_points_per_level = static_cast<std::uint16_t>(m_leveling.points_per_level);
+	response.stat_max_level = static_cast<std::uint16_t>(m_levels.max_level());
 	response.hp = session.current_hp;
 	response.max_hp = max_hp;
 	response.mp = session.current_mp;
@@ -534,6 +595,12 @@ hb::shared::net::world_enter_response world_runtime::handle_world_enter(
 	response.max_hunger = m_combat.hunger_max;
 	response.attack_swing_ms = m_combat.attack_swing_ms;       // the client times its swing animation to this
 	response.crit_attack_range = m_combat.crit_attack_range;   // the critical's reach (mirrors the server)
+	// the bare-hand range + STR bonus (basis points) so the Character sheet can show the player's potential
+	// damage range with the same formula the server rolls (see handle_attack). Clamped into the u16 wire field.
+	response.hand_damage_min = static_cast<std::uint16_t>(std::max(0, m_combat.hand_damage_min));
+	response.hand_damage_max = static_cast<std::uint16_t>(std::max(0, m_combat.hand_damage_max));
+	response.str_damage_bonus_bp = static_cast<std::uint16_t>(
+		std::clamp(std::lround(m_combat.str_damage_bonus_max * 1000.0), 0L, 65535L));
 	response.faction = static_cast<std::uint8_t>(session.entity.get_faction());
 	response.engagement = static_cast<std::uint8_t>(session.entity.get_engagement());
 	response.criminal_count = session.entity.get_criminal_count();
@@ -556,6 +623,17 @@ void world_runtime::service_clients(double now)
 		for (const auto& incoming : received)
 		{
 			const auto id = hb::shared::net::peek_message_id(incoming);
+			if (id == hb::shared::net::message_id::cache_sync_request)
+			{
+				// world-enter cache phase: answer the client's hash-validation for the in-world resources
+				// (loc_item/effect/map/creature). Stateless, so it is allowed before OR after world entry -
+				// the client primes its cache during the loading screen, before the first inventory snapshot.
+				if (const auto request = hb::shared::net::cache_sync_request::deserialize(incoming))
+				{
+					client->conn.queue_message(m_cache.handle(*request).serialize());
+				}
+				continue;
+			}
 			if (client->entered)
 			{
 				// in-world: route by message id (movement + melee attacks; more actions in later slices)
@@ -634,6 +712,22 @@ void world_runtime::service_clients(double now)
 						handle_use_item(*client, *req);
 					}
 				}
+				else if (id == hb::shared::net::message_id::revive_request)
+				{
+					// the dead player chose to revive: warp home at full hp. Ignored unless actually dead.
+					if (hb::shared::net::revive_request::deserialize(incoming) && client->dead)
+					{
+						revive_player(*client, now);
+					}
+				}
+				else if (id == hb::shared::net::message_id::allocate_stats_request)
+				{
+					// the player applied a batch of staged stat-point spends from the Level-Up dialog
+					if (const auto req = hb::shared::net::allocate_stats_request::deserialize(incoming))
+					{
+						handle_allocate_stats(*client, *req);
+					}
+				}
 				continue;
 			}
 			// pre-entry: only a valid world-enter is accepted; anything else is ignored
@@ -691,7 +785,15 @@ void world_runtime::handle_move(client_session& session, const hb::shared::net::
 		           request.sequence, request.from_x, request.from_y, request.to_x, request.to_y);
 	};
 
-	// 0. locked: a player who has committed to a teleport tile cannot move until the teleport resolves
+	// 0. dead: a killed player is immovable until they revive. Snap back any move (a well-behaved client
+	//    already locks input while dead; this is the authority against a hacked one).
+	if (session.dead)
+	{
+		reject();
+		return;
+	}
+
+	// 0a. locked: a player who has committed to a teleport tile cannot move until the teleport resolves
 	//    (it fires once the slide finishes; a rejection clears this). Snap back any move until then.
 	if (session.teleport_pending)
 	{
@@ -763,6 +865,37 @@ void world_runtime::handle_move(client_session& session, const hb::shared::net::
 	log::debug("move ok: object {} seq {} -> ({},{})", session.entity.id(), request.sequence,
 	           request.to_x, request.to_y);
 	broadcast_move(session);
+	// running spends stamina (fractional per tile, carried as a debt so 1-SP-per-2-tiles accumulates), and each
+	// SP actually spent nibbles hunger (again debt-carried). Both rates are worldserver.json-tunable. Walking is
+	// free. When either pool actually changes, stream the new stamina + hunger to the owner.
+	if (request.running != 0)
+	{
+		session.last_run_seconds = now; // pause SP regen while running (it resumes a short window after)
+		// only accrue debt while there is SP to actually spend, so it can never grow without bound at 0 SP (which
+		// would let a later refill from a level-up / eating be drained in a single tile).
+		if (session.current_sp > 0)
+		{
+			session.run_sp_debt += m_combat.run_stamina_per_tile;
+			const int sp_to_spend = std::min(session.current_sp, static_cast<int>(session.run_sp_debt));
+			if (sp_to_spend > 0)
+			{
+				session.run_sp_debt -= sp_to_spend;
+				session.current_sp -= sp_to_spend;
+				session.hunger_debt += sp_to_spend * m_combat.hunger_percent_per_stamina;
+				const int hunger_to_spend = std::min(session.hunger, static_cast<int>(session.hunger_debt));
+				if (hunger_to_spend > 0)
+				{
+					session.hunger_debt -= hunger_to_spend;
+					session.hunger -= hunger_to_spend;
+				}
+				// a pool that just hit 0 drops its leftover fractional debt, so refilling it later (level-up,
+				// eating) is not instantly re-drained by stale debt.
+				if (session.current_sp == 0) session.run_sp_debt = 0.0;
+				if (session.hunger == 0) session.hunger_debt = 0.0;
+				send_player_vitals(session);
+			}
+		}
+	}
 
 	// teleport: stepping onto a teleport tile STARTS a teleport, but the warp/rejection is deferred until
 	// the client's render slide finishes (the player is then fully on the tile). Record it and lock the
@@ -797,9 +930,9 @@ bool world_runtime::tile_occupied(const std::string& map_name, int x, int y,
 {
 	for (const client_session& other : m_clients)
 	{
-		if (!other.entered || other.entity.id() == exclude_id || other.map_name != map_name)
+		if (!other.entered || other.dead || other.entity.id() == exclude_id || other.map_name != map_name)
 		{
-			continue;
+			continue; // a dead player is a corpse - it does not block the tile (1999 behavior)
 		}
 		if (other.entity.tile_x() == x && other.entity.tile_y() == y)
 		{
@@ -855,13 +988,26 @@ bool world_runtime::stream_to(client_session& observer, std::uint32_t subject_id
 			message.criminal_count = as_player->get_criminal_count();
 		}
 		// players carry their worn equipment so the newly-seeing observer draws the on-character overlay; it
-		// seeds the observer's per-entity cache (entity_equipment_updated overrides it after an equip change)
+		// seeds the observer's per-entity cache (entity_equipment_updated overrides it after an equip change).
+		// The dead flag lets an observer entering range AFTER the killing blow still see a corpse (the client
+		// streams it straight into the held dying pose) - true for a dead player awaiting revive OR a lingering
+		// creature body not yet reaped.
 		if (kind == hb::shared::net::entity_kind::player)
 		{
 			if (const client_session* owner = find_session(subject_id))
 			{
+				message.dead = owner->dead ? 1 : 0;
 				message.worn = build_worn(*owner);
 			}
+		}
+		else if (const npc* body = find_npc(subject_id))
+		{
+			message.dead = body->dead ? 1 : 0;
+			// the creature TEMPLATE id lets the client resolve the localized name from the creatures cache
+			// (disambiguating shared art like the guard templates); the name string itself is not sent for
+			// creatures (the client localizes via the id).
+			message.creature_id = static_cast<std::uint16_t>(body->creature_id);
+			message.name.clear();
 		}
 		observer.conn.queue_message(message.serialize());
 		observer.known_ids.push_back(subject_id);
@@ -899,7 +1045,7 @@ void world_runtime::broadcast_move(client_session& mover)
 	// the mover's view of every npc may also change as it crosses their interest range
 	for (npc& other : m_npcs)
 	{
-		stream_to(mover, other.entity.id(), other.map_name, other.entity, other.display_name,
+		stream_to(mover, other.entity.id(), other.map_name, other.entity, other.internal_name,
 		          hb::shared::net::entity_kind::creature, other.attack_delay_ms);
 	}
 	// the mover's view of static objects, teleport tiles, and ground items also changes as it moves
@@ -917,7 +1063,7 @@ void world_runtime::broadcast_npc_move(npc& subject)
 		{
 			continue;
 		}
-		if (stream_to(observer, subject_id, subject.map_name, subject.entity, subject.display_name,
+		if (stream_to(observer, subject_id, subject.map_name, subject.entity, subject.internal_name,
 		              hb::shared::net::entity_kind::creature, subject.attack_delay_ms))
 		{
 			queue_entity_moved(observer.conn, subject_id, subject.entity);
@@ -956,7 +1102,7 @@ void world_runtime::announce_enter(client_session& newcomer)
 	}
 	for (npc& other : m_npcs)
 	{
-		stream_to(newcomer, other.entity.id(), other.map_name, other.entity, other.display_name,
+		stream_to(newcomer, other.entity.id(), other.map_name, other.entity, other.internal_name,
 		          hb::shared::net::entity_kind::creature, other.attack_delay_ms);
 	}
 	stream_objects(newcomer);
@@ -1084,18 +1230,19 @@ bool world_runtime::teleport_allowed(const client_session& session, const map_te
 	return true;
 }
 
-void world_runtime::perform_warp(client_session& session, const map_teleport& teleport)
+bool world_runtime::perform_warp(client_session& session, const map_teleport& teleport)
 {
 	// Resolve the destination, reusing spawn validation: dest_x/dest_y of -1 -> the dest map's initial
 	// point; otherwise that exact tile (facing south, the spawn default - the teleport table has no
 	// direction column). An invalid/blocked destination aborts the warp (the player simply stays put).
+	// Returns whether the warp actually landed - callers that must not proceed on an abort (revive) check it.
 	constexpr int default_facing = static_cast<int>(hb::shared::game::direction::south);
 	const auto spawn = m_maps.resolve_spawn(teleport.dest_map, teleport.dest_x, teleport.dest_y, default_facing);
 	if (!spawn)
 	{
 		log::warning("teleport aborted: '{}' -> {} ({},{}) is not a valid destination", session.name,
 		             teleport.dest_map, teleport.dest_x, teleport.dest_y);
-		return;
+		return false;
 	}
 
 	const std::string from_map = session.map_name;
@@ -1133,6 +1280,7 @@ void world_runtime::perform_warp(client_session& session, const map_teleport& te
 
 	log::info("teleport: '{}' warped {} -> {} ({},{})", session.name, from_map, session.map_name, spawn->x,
 	          spawn->y);
+	return true;
 }
 
 void world_runtime::resolve_pending_teleports(double now)
@@ -1190,32 +1338,76 @@ void world_runtime::save_player(const client_session& session)
 	}
 	// snapshot the authoritative instance and persist what is durable (its world position). As the
 	// entity gains stats/inventory, persist those here too from the same snapshot.
+	//
+	// A DEAD player is never persisted as a death state (user rule): write the state they will revive INTO -
+	// full hp at the faction-home town spawn - so the next login loads them alive at home (the auto-revive
+	// for a player who logged out / disconnected while dead). A live player persists its real position + hp.
+	std::string save_map = session.map_name;
+	int save_x = session.entity.tile_x();
+	int save_y = session.entity.tile_y();
+	int save_dir = session.entity.facing();
+	int save_hp = session.current_hp;
+	if (session.dead)
+	{
+		save_hp = session.max_hp;
+		constexpr int default_facing = static_cast<int>(hb::shared::game::direction::south);
+		const map_teleport home = revive_destination(session);
+		if (const auto spawn = m_maps.resolve_spawn(home.dest_map, home.dest_x, home.dest_y, default_facing))
+		{
+			save_map = home.dest_map;
+			save_x = spawn->x;
+			save_y = spawn->y;
+			save_dir = spawn->direction;
+		}
+		// unresolvable home: fall through with full hp at the current tile - still a valid live state (not a
+		// death state), just not relocated home (resolve_spawn logs the reason).
+	}
 	const std::int64_t affected = m_player.update(
 		"character_position",
-		{{"map_name", session.map_name},
-		 {"x", static_cast<std::int64_t>(session.entity.tile_x())},
-		 {"y", static_cast<std::int64_t>(session.entity.tile_y())},
-		 {"direction", static_cast<std::int64_t>(session.entity.facing())}},
+		{{"map_name", save_map},
+		 {"x", static_cast<std::int64_t>(save_x)},
+		 {"y", static_cast<std::int64_t>(save_y)},
+		 {"direction", static_cast<std::int64_t>(save_dir)}},
 		{{"character_id", session.character_id}});
-	// persist the current vital pools too (loaded back at the next world-enter; a respawn's full heal is
-	// captured by the next save). Position is the primary record, so its result drives the log below.
+	// persist the current vital pools too (loaded back at the next world-enter). Position is the primary
+	// record, so its result drives the log below.
 	m_player.update("characters",
-	                {{"cur_hp", static_cast<std::int64_t>(session.current_hp)},
+	                {{"cur_hp", static_cast<std::int64_t>(save_hp)},
 	                 {"cur_mp", static_cast<std::int64_t>(session.current_mp)},
 	                 {"cur_sp", static_cast<std::int64_t>(session.current_sp)},
+	                 {"hunger", static_cast<std::int64_t>(session.hunger)},
 	                 {"level", static_cast<std::int64_t>(session.stats.level)},
 	                 {"experience", static_cast<std::int64_t>(session.experience)}},
 	                {{"id", session.character_id}});
+	// persist the stat block + unspent pool alongside (banks the world-enter reconciliation + any allocation).
+	persist_stats(session);
 	if (affected < 0)
 	{
 		log::warning("save position failed for character {} ('{}')", session.character_id, session.name);
 	}
 	else
 	{
-		log::debug("saved position: character {} -> '{}' ({},{}) dir {}", session.character_id,
-		           session.map_name, session.entity.tile_x(), session.entity.tile_y(),
-		           session.entity.facing());
+		log::debug("saved position: character {} -> '{}' ({},{}) dir {}{}", session.character_id, save_map,
+		           save_x, save_y, save_dir, session.dead ? " (dead -> revived state)" : "");
 	}
+}
+
+void world_runtime::persist_stats(const client_session& session)
+{
+	if (!session.entered || session.character_id == 0)
+	{
+		return;
+	}
+	m_player.update("characters",
+	                {{"strength", static_cast<std::int64_t>(session.stats.strength)},
+	                 {"vitality", static_cast<std::int64_t>(session.stats.vitality)},
+	                 {"dexterity", static_cast<std::int64_t>(session.stats.dexterity)},
+	                 {"intelligence", static_cast<std::int64_t>(session.stats.intelligence)},
+	                 {"magic", static_cast<std::int64_t>(session.stats.magic)},
+	                 {"spirit", static_cast<std::int64_t>(session.stats.spirit)},
+	                 {"agility", static_cast<std::int64_t>(session.stats.agility)},
+	                 {"unspent_stat_points", static_cast<std::int64_t>(std::max(0, session.unspent_stat_points))}},
+	                {{"id", session.character_id}});
 }
 
 void world_runtime::save_all_players()
@@ -1245,6 +1437,10 @@ world_runtime::find_inventory_item(client_session& session, std::uint64_t guid)
 void world_runtime::handle_inventory_move(client_session& session,
                                           const hb::shared::net::inventory_move_request& request)
 {
+	if (session.dead)
+	{
+		return; // a dead player cannot rearrange the bag - only revive
+	}
 	// only an item this character actually owns (loaded into the session at entry) may be moved
 	const auto found = find_inventory_item(session, request.guid);
 	if (found == session.inventory.end())
@@ -1277,13 +1473,21 @@ std::vector<hb::shared::net::worn_item> world_runtime::build_worn(const client_s
 	std::vector<hb::shared::net::worn_item> worn;
 	for (const hb::shared::net::inventory_item& item : session.inventory)
 	{
-		if (item.location == location_equipped)
+		if (item.location != location_equipped)
 		{
-			hb::shared::net::worn_item piece;
-			piece.display_id = static_cast<std::uint16_t>(item.display_id);
-			piece.equip_position = item.equip_position;
-			worn.push_back(piece);
+			continue;
 		}
+		// the display_id + slot are DEFINITIONAL (no longer on the slimmed inventory_item); resolve them from
+		// the item definition, which observers still need on the wire to draw the on-character overlay.
+		const item_definition* def = m_items.definition_of(static_cast<int>(item.item_id));
+		if (def == nullptr)
+		{
+			continue;
+		}
+		hb::shared::net::worn_item piece;
+		piece.display_id = static_cast<std::uint16_t>(def->display_id);
+		piece.equip_position = static_cast<std::uint8_t>(def->equip_position);
+		worn.push_back(piece);
 	}
 	return worn;
 }
@@ -1307,10 +1511,22 @@ void world_runtime::broadcast_equipment_change(client_session& player)
 
 void world_runtime::handle_equip(client_session& session, const hb::shared::net::equip_request& request)
 {
+	if (session.dead)
+	{
+		return; // a dead player cannot change equipment - only revive
+	}
 	namespace game = hb::shared::game;
 	constexpr auto pos_two_hand = static_cast<std::uint8_t>(game::equip_position::two_hand);
 	constexpr auto pos_left_hand = static_cast<std::uint8_t>(game::equip_position::left_hand);
 	constexpr auto pos_right_hand = static_cast<std::uint8_t>(game::equip_position::right_hand);
+
+	// the worn SLOT is definitional (no longer on the slimmed inventory_item); resolve it from the item def
+	const auto equip_slot_of = [&](const hb::shared::net::inventory_item& item) -> std::uint8_t
+	{
+		const item_definition* def = m_items.definition_of(static_cast<int>(item.item_id));
+		return def != nullptr ? static_cast<std::uint8_t>(def->equip_position)
+		                      : static_cast<std::uint8_t>(game::equip_position::none);
+	};
 
 	const auto found = find_inventory_item(session, request.guid);
 	if (found == session.inventory.end())
@@ -1319,7 +1535,7 @@ void world_runtime::handle_equip(client_session& session, const hb::shared::net:
 		             request.guid);
 		return;
 	}
-	const std::uint8_t slot = found->equip_position;
+	const std::uint8_t slot = equip_slot_of(*found);
 	if (slot == static_cast<std::uint8_t>(game::equip_position::none))
 	{
 		log::warning("equip: character {} item guid {} has no equip slot (ignored)", session.character_id,
@@ -1329,6 +1545,16 @@ void world_runtime::handle_equip(client_session& session, const hb::shared::net:
 	if (found->location == location_equipped)
 	{
 		return; // already worn
+	}
+	// gender gate: a sex-locked garment (e.g. the female-only Skirt) cannot be worn by the other sex. The client
+	// blocks this up front too (the flag rides the item cache); this is the authority/anti-cheat backstop.
+	if (const item_definition* def = m_items.definition_of(static_cast<int>(found->item_id));
+	    def != nullptr && !game::sex_can_wear(def->sex_restriction, session.entity.look().sex))
+	{
+		log::warning("equip: character {} cannot wear sex-restricted item guid {} (restriction {}, sex {})",
+		             session.character_id, request.guid, def->sex_restriction,
+		             static_cast<int>(session.entity.look().sex));
+		return;
 	}
 
 	const std::int64_t now = now_epoch_ms();
@@ -1351,7 +1577,7 @@ void world_runtime::handle_equip(client_session& session, const hb::shared::net:
 		{
 			continue;
 		}
-		const std::uint8_t occupied = item.equip_position;
+		const std::uint8_t occupied = equip_slot_of(item);
 		const bool same_slot = occupied == slot;
 		const bool two_hand_clash = (slot == pos_two_hand &&
 		                             (occupied == pos_left_hand || occupied == pos_right_hand)) ||
@@ -1375,6 +1601,10 @@ void world_runtime::handle_equip(client_session& session, const hb::shared::net:
 
 void world_runtime::handle_unequip(client_session& session, const hb::shared::net::unequip_request& request)
 {
+	if (session.dead)
+	{
+		return; // a dead player cannot change equipment - only revive
+	}
 	const auto found = find_inventory_item(session, request.guid);
 	if (found == session.inventory.end() || found->location != location_equipped)
 	{
@@ -1397,6 +1627,10 @@ void world_runtime::handle_unequip(client_session& session, const hb::shared::ne
 void world_runtime::handle_use_item(client_session& session, const hb::shared::net::use_item_request& request)
 {
 	namespace game = hb::shared::game;
+	if (session.dead)
+	{
+		return; // a dead player cannot drink/use items - only revive
+	}
 	constexpr auto on_use = static_cast<int>(game::effect_trigger::on_use);
 	constexpr auto no_effect = static_cast<int>(game::item_effect::none);
 
@@ -1455,10 +1689,34 @@ void world_runtime::apply_item_effect(client_session& session, const item_defini
 		          session.current_hp, session.max_hp);
 		break;
 	}
+	case game::item_effect::satiate_hunger:
+	{
+		// roll [value1, value2] as a PERCENT of max hunger and add it, clamped to the max, then stream the new
+		// hunger so the client's bar updates. Eating at full hunger restores 0 but still spends the food.
+		const int percent = m_roll.range(def.effect_value1, def.effect_value2);
+		const int gain = std::max(0, session.max_hunger * percent / 100);
+		session.hunger = std::min(session.max_hunger, session.hunger + gain);
+		send_player_vitals(session);
+		log::info("effect: character {} ate for +{}% ({}) -> hunger {}/{}", session.character_id, percent, gain,
+		          session.hunger, session.max_hunger);
+		break;
+	}
 	case game::item_effect::none:
 	default:
 		break;
 	}
+}
+
+void world_runtime::send_player_vitals(client_session& session)
+{
+	hb::shared::net::vitals_update vitals;
+	vitals.mp = session.current_mp;
+	vitals.max_mp = session.max_mp;
+	vitals.sp = session.current_sp;
+	vitals.max_sp = session.max_sp;
+	vitals.hunger = session.hunger;
+	vitals.max_hunger = session.max_hunger;
+	session.conn.queue_message(vitals.serialize());
 }
 
 void world_runtime::consume_item_usage(client_session& session, hb::shared::net::inventory_item& item,
@@ -1485,7 +1743,7 @@ void world_runtime::consume_item_usage(client_session& session, hb::shared::net:
 	}
 	if (item.quantity > 1)
 	{
-		item.quantity = static_cast<std::uint16_t>(item.quantity - 1);
+		item.quantity = static_cast<std::uint32_t>(item.quantity - 1);
 		m_player.update("player_items",
 		                {{"quantity", static_cast<std::int64_t>(item.quantity)},
 		                 {"usage_count", static_cast<std::int64_t>(0)},
@@ -1519,14 +1777,22 @@ int world_runtime::bag_item_load(const client_session& session) const
 	// the cap counts every carried item, so a STACK contributes its full quantity (not one per row) - unlike
 	// bag_item_count above, which counts rows for the panel-slot fan-out. Currency (gold) is the exception: it
 	// stacks freely and never counts toward the bag cap.
-	constexpr auto currency = static_cast<std::uint8_t>(hb::shared::game::item_type::currency);
+	using hb::shared::game::item_type;
 	int load = 0;
 	for (const hb::shared::net::inventory_item& item : session.inventory)
 	{
-		if (item.location == location_inventory && item.item_type != currency)
+		if (item.location != location_inventory)
 		{
-			load += item.quantity;
+			continue;
 		}
+		// item_type is definitional (no longer on the slimmed inventory_item); resolve it from the def so
+		// currency (gold) can be excluded from the cap. An unknown def counts as a normal item (conservative).
+		const item_definition* def = m_items.definition_of(static_cast<int>(item.item_id));
+		if (def != nullptr && static_cast<item_type>(def->item_type) == item_type::currency)
+		{
+			continue;
+		}
+		load += item.quantity;
 	}
 	return load;
 }
@@ -1546,11 +1812,10 @@ hb::shared::net::ground_item_appeared world_runtime::make_ground_item_appeared(c
 	message.y = static_cast<std::int16_t>(item.y);
 	message.z = static_cast<std::uint16_t>(item.z);
 	message.item_id = static_cast<std::uint32_t>(item.item_id);
-	message.item_display_id = static_cast<std::uint16_t>(item.display_id);
 	message.owner_id = static_cast<std::uint32_t>(item.owner_id);
 	message.owner_protect_until = static_cast<std::uint64_t>(item.owner_protect_until);
-	message.quantity = static_cast<std::uint16_t>(item.quantity);
-	message.item_name = item.item_name; // INTERNAL name (the client title-cases it; cache localizes later)
+	message.quantity = static_cast<std::uint32_t>(item.quantity);
+	// display_id + internal name are DEFINITIONAL - the client resolves them from the items cache by item_id
 	return message;
 }
 
@@ -1657,6 +1922,10 @@ void world_runtime::broadcast_ground_item_vanished(std::uint32_t instance_id)
 
 void world_runtime::handle_drop(client_session& session, const hb::shared::net::drop_item_request& request)
 {
+	if (session.dead)
+	{
+		return; // a dead player cannot drop items onto the world - only revive
+	}
 	// any owned item the character carries may be dropped - a bag item, or an EQUIPPED one (dragging gear off
 	// the character onto the ground drops it; its equip slot is freed implicitly).
 	const auto found = find_inventory_item(session, request.guid);
@@ -1688,11 +1957,12 @@ void world_runtime::handle_drop(client_session& session, const hb::shared::net::
 		return;
 	}
 
-	// read what we need off the owned instance before it is (maybe) erased
+	// read what we need off the owned instance before it is (maybe) erased; display_id + internal name are
+	// DEFINITIONAL (no longer on the slimmed inventory_item) - resolve them from the item definition
 	const int item_id_local = static_cast<int>(found->item_id);
-	const int display_id_local = static_cast<int>(found->display_id);
 	const int quantity_local = static_cast<int>(found->quantity);
 	const item_definition* def = m_items.definition_of(item_id_local);
+	const int display_id_local = def != nullptr ? static_cast<int>(def->display_id) : 0;
 	const std::string internal_name = def != nullptr ? def->item_name : std::string{};
 
 	// how many to drop: the client's picked amount, clamped to what the stack holds; 0 (or over) = the whole
@@ -1742,7 +2012,7 @@ void world_runtime::handle_drop(client_session& session, const hb::shared::net::
 	else
 	{
 		const int remaining = quantity_local - drop_qty;
-		found->quantity = static_cast<std::uint16_t>(remaining);
+		found->quantity = static_cast<std::uint32_t>(remaining);
 		m_player.update("player_items",
 		                {{"quantity", static_cast<std::int64_t>(remaining)}, {"last_updated", now}},
 		                {{"guid", static_cast<std::int64_t>(request.guid)}});
@@ -1771,6 +2041,10 @@ void world_runtime::handle_drop(client_session& session, const hb::shared::net::
 void world_runtime::handle_pickup(client_session& session, const hb::shared::net::pickup_request& request)
 {
 	namespace game = hb::shared::game;
+	if (session.dead)
+	{
+		return; // a dead player cannot pick up items - only revive
+	}
 	static_cast<void>(request.ground_instance_id); // the server re-resolves the authoritative top, ignoring it
 
 	const int px = session.entity.tile_x();
@@ -1800,17 +2074,19 @@ void world_runtime::handle_pickup(client_session& session, const hb::shared::net
 		send_action_notice(session, hb::shared::net::notice_code::not_owner_yet);
 		return;
 	}
-	// bag cap: stacks count toward it by quantity (gold is exempt), so refuse a pickup that would push the
-	// carried total past the cap (no partial pickup yet - it is all-or-nothing)
-	if (bag_item_load(session) + static_cast<int>(top->quantity) > m_ground.inventory_item_max)
-	{
-		send_action_notice(session, hb::shared::net::notice_code::inventory_full);
-		return;
-	}
 	const item_definition* def = m_items.definition_of(top->item_id);
 	if (def == nullptr)
 	{
 		send_action_notice(session, hb::shared::net::notice_code::item_gone);
+		return;
+	}
+	// bag cap: stacks count toward it by quantity, so refuse a pickup that would push the carried total past the
+	// cap (no partial pickup yet - it is all-or-nothing). CURRENCY (gold) is the exception: it stacks freely and
+	// is always pickable, never blocked by a full bag.
+	const bool is_currency = def->item_type == static_cast<int>(hb::shared::game::item_type::currency);
+	if (!is_currency && bag_item_load(session) + static_cast<int>(top->quantity) > m_ground.inventory_item_max)
+	{
+		send_action_notice(session, hb::shared::net::notice_code::inventory_full);
 		return;
 	}
 
@@ -1819,12 +2095,14 @@ void world_runtime::handle_pickup(client_session& session, const hb::shared::net
 	// coalesces back into your existing stack instead of littering the bag with a duplicate; only the leftover
 	// that overflows the stacks (or a non-stacking item) mints a fresh instance. Compute the distribution
 	// first (no writes), so a mint failure below leaves the bag AND the ground item untouched for a retry.
-	constexpr int max_wire_stack = 65535; // inventory_item.quantity is a u16
+	// the merge cap for an "unlimited" (max_stack < 0) item like gold: quantity rides the wire as u32, so this is
+	// just a sane ceiling that keeps the int arithmetic below well clear of overflow (gold in the billions).
+	constexpr int unlimited_stack_cap = 1'000'000'000;
 	int remaining = static_cast<int>(top->quantity);
 	std::vector<std::pair<std::uint64_t, int>> merges; // (existing stack guid, amount to add)
 	if (def->max_stack != 1)
 	{
-		const int cap = def->max_stack < 0 ? max_wire_stack : def->max_stack;
+		const int cap = def->max_stack < 0 ? unlimited_stack_cap : def->max_stack;
 		for (const hb::shared::net::inventory_item& owned : session.inventory)
 		{
 			if (remaining <= 0)
@@ -1894,7 +2172,7 @@ void world_runtime::handle_pickup(client_session& session, const hb::shared::net
 		{
 			if (owned.guid == merge_guid)
 			{
-				owned.quantity = static_cast<std::uint16_t>(static_cast<int>(owned.quantity) + add);
+				owned.quantity = static_cast<std::uint32_t>(static_cast<int>(owned.quantity) + add);
 				m_player.update(
 					"player_items",
 					{{"quantity", static_cast<std::int64_t>(owned.quantity)}, {"last_updated", now}},
@@ -1907,25 +2185,15 @@ void world_runtime::handle_pickup(client_session& session, const hb::shared::net
 	// the leftover that did not merge becomes a fresh bag entry
 	if (new_guid >= 0)
 	{
+		// per-instance state only; the client resolves the definition from the items cache by item_id
 		hb::shared::net::inventory_item bag_item;
 		bag_item.guid = static_cast<std::uint64_t>(new_guid);
 		bag_item.item_id = static_cast<std::uint32_t>(top->item_id);
-		bag_item.display_id = static_cast<std::uint32_t>(def->display_id);
-		bag_item.quantity = static_cast<std::uint16_t>(remaining);
-		bag_item.equip_position = static_cast<std::uint8_t>(def->equip_position);
-		bag_item.item_type = static_cast<std::uint8_t>(def->item_type);
-		bag_item.item_sub_type = static_cast<std::uint8_t>(def->item_sub_type);
-		bag_item.material_type = static_cast<std::uint8_t>(def->material_type);
+		bag_item.quantity = static_cast<std::uint32_t>(remaining);
 		bag_item.location = static_cast<std::uint8_t>(game::item_location::inventory);
 		bag_item.pos_x = static_cast<std::int16_t>(new_pos_x);
 		bag_item.pos_y = static_cast<std::int16_t>(new_pos_y);
 		bag_item.pos_z = static_cast<std::uint8_t>(new_pos_z);
-		bag_item.effect_id = static_cast<std::uint8_t>(def->effect_id);
-		bag_item.effect_value1 = def->effect_value1;
-		bag_item.effect_value2 = def->effect_value2;
-		bag_item.effect_type = static_cast<std::uint8_t>(def->effect_type);
-		bag_item.has_description = def->descriptions.empty() ? 0 : 1;
-		bag_item.name = def->item_name; // internal name; the client shows it raw (localized text -> future cache)
 		session.inventory.push_back(bag_item);
 	}
 
@@ -1989,10 +2257,52 @@ npc* world_runtime::find_npc(std::uint32_t object_id)
 	return nullptr;
 }
 
+int world_runtime::mitigated_damage(int raw, int defense) const
+{
+	if (raw <= 0)
+	{
+		return 0;
+	}
+	if (defense <= 0)
+	{
+		return std::max(1, raw); // no defense (or none yet, e.g. players pre-armor) - full damage, floored at 1
+	}
+	// defense removes a FRACTION of the hit, capped: mitigation = min(cap, def/(def+k)). This replaces the old
+	// flat subtraction, so a high-defense target is tanky but never immune - a hit always lands for >= 1.
+	const double mitigation =
+		std::min(m_combat.defense_cap, static_cast<double>(defense) / (defense + m_combat.defense_k));
+	return std::max(1, static_cast<int>(std::lround(raw * (1.0 - mitigation))));
+}
+
+int world_runtime::player_defense(const client_session& session) const
+{
+	int defense = 0;
+	for (const hb::shared::net::inventory_item& item : session.inventory)
+	{
+		if (item.location != location_equipped)
+		{
+			continue;
+		}
+		// the item definition's defense is 0 for anything but armor (item_service enforces the rule), so this
+		// naturally sums only worn armor.
+		if (const item_definition* def = m_items.definition_of(static_cast<int>(item.item_id)))
+		{
+			defense += def->defense;
+		}
+	}
+	return defense;
+}
+
 void world_runtime::handle_attack(client_session& session, const hb::shared::net::attack_request& request,
                                   double now)
 {
 	namespace game = hb::shared::game;
+
+	// dead: a killed player cannot swing until they revive (the client locks input; enforced here too)
+	if (session.dead)
+	{
+		return;
+	}
 
 	// swing-speed floor: a player may not swing again until (the swing duration minus a small grace) has
 	// elapsed. The grace absorbs server-tick quantization + client frame jitter so a swing the client paced
@@ -2104,12 +2414,37 @@ void world_runtime::handle_attack(client_session& session, const hb::shared::net
 	bool killed = false;
 	if (!no_damage)
 	{
-		// roll bare-hand damage, add the dash/critical flat bonus (worldserver.json), minus the creature's
-		// rolled defense, floored at 1 (a hit always stings). Hit-ratio miss chance is a later refinement.
-		int total = m_roll.range(m_combat.hand_damage_min, m_combat.hand_damage_max);
+		// the damage range: the equipped WEAPON's range when one is worn (an equipped item whose definition is
+		// item_type::weapon with a real range), else the bare-hand range (worldserver.json). The weapon range
+		// REPLACES bare hand - not additive. Deliberately a flat uniform roll for now; stat/skill/crit scaling
+		// (gated by weapon sub-type) is a later slice.
+		int dmg_min = m_combat.hand_damage_min;
+		int dmg_max = m_combat.hand_damage_max;
+		for (const hb::shared::net::inventory_item& worn : session.inventory)
+		{
+			if (worn.location != location_equipped)
+			{
+				continue;
+			}
+			const item_definition* weapon_def = m_items.definition_of(static_cast<int>(worn.item_id));
+			if (weapon_def != nullptr &&
+			    weapon_def->item_type == static_cast<int>(hb::shared::game::item_type::weapon) &&
+			    weapon_def->damage_max > 0)
+			{
+				dmg_min = weapon_def->damage_min;
+				dmg_max = weapon_def->damage_max;
+				break;
+			}
+		}
+		// roll the weapon/hand range, apply the STR melee bonus (one of the three equal damage thirds: base
+		// weapon / STR / future mods), add the dash/critical flat bonus, then percentage defense mitigation.
+		// STR scales the roll by (1 + str_frac), ramping from +0% at the base stat floor to +str_damage_bonus_max
+		// at the per-stat cap. Hit-ratio miss chance is a later refinement.
+		const double str_frac = stat_ramp(session.stats.strength) * m_combat.str_damage_bonus_max;
+		int total = static_cast<int>(std::lround(m_roll.range(dmg_min, dmg_max) * (1.0 + str_frac)));
 		if (request.attack_type == attack_type_dash) total += m_combat.dash_flat_bonus;
 		else if (request.attack_type == attack_type_critical) total += m_combat.critical_flat_bonus;
-		damage = std::max(1, total - target->defense);
+		damage = mitigated_damage(total, target->defense);
 		target->current_hp -= damage;
 		killed = target->current_hp <= 0;
 		if (killed)
@@ -2180,9 +2515,10 @@ void world_runtime::creature_attack(npc& subject, client_session& target, double
 		target.entity.tile_x() - subject.entity.tile_x(), target.entity.tile_y() - subject.entity.tile_y());
 	subject.entity.set_direction(static_cast<std::uint8_t>(face));
 
-	// roll the creature's per-strike damage (its template range), floored at 1. Player VIT mitigation is a
-	// later refinement; for now the rolled damage applies directly.
-	const int damage = std::max(1, m_roll.range(subject.damage_min, subject.damage_max));
+	// roll the creature's per-strike damage (its template range), then percentage mitigation by the player's
+	// total worn-armor defense (0 if unarmoured) - the same formula creatures use.
+	const int damage =
+		mitigated_damage(m_roll.range(subject.damage_min, subject.damage_max), player_defense(target));
 	target.current_hp -= damage;
 	const bool killed = target.current_hp <= 0;
 	if (killed)
@@ -2216,7 +2552,7 @@ void world_runtime::creature_attack(npc& subject, client_session& target, double
 
 	if (killed)
 	{
-		respawn_player(target, now);
+		kill_player(target, now);
 	}
 }
 
@@ -2232,8 +2568,9 @@ void world_runtime::creature_attack_creature(npc& subject, npc& victim, double n
 		victim.entity.tile_x() - subject.entity.tile_x(), victim.entity.tile_y() - subject.entity.tile_y());
 	subject.entity.set_direction(static_cast<std::uint8_t>(face));
 
-	// roll damage minus the VICTIM creature's defense (floored at 1), so a guard actually wears a monster down
-	const int damage = std::max(1, m_roll.range(subject.damage_min, subject.damage_max) - victim.defense);
+	// roll damage, then percentage mitigation by the VICTIM creature's defense, so a guard actually wears a
+	// monster down instead of chipping 1s off a high-defense target
+	const int damage = mitigated_damage(m_roll.range(subject.damage_min, subject.damage_max), victim.defense);
 	victim.current_hp -= damage;
 	const bool killed = victim.current_hp <= 0;
 	if (killed)
@@ -2337,6 +2674,7 @@ std::uint64_t world_runtime::creature_experience_award(const npc& subject, const
 
 void world_runtime::grant_experience(client_session& session, std::uint64_t amount)
 {
+	const int old_level = session.stats.level;
 	int level = session.stats.level;
 	std::uint64_t into = session.experience + amount;
 	bool leveled = false;
@@ -2368,8 +2706,11 @@ void world_runtime::grant_experience(client_session& session, std::uint64_t amou
 		session.current_hp = session.max_hp;
 		session.current_mp = session.max_mp;
 		session.current_sp = session.max_sp;
-		log::info("player {} ({}) reached level {} (hp {} mp {} sp {})", session.entity.id(), session.name,
-		          level, session.max_hp, session.max_mp, session.max_sp);
+		// grant the level-up stat points for every level actually gained (a multi-level jump grants them all).
+		session.unspent_stat_points += (level - old_level) * m_leveling.points_per_level;
+		log::info("player {} ({}) reached level {} (hp {} mp {} sp {}, +{} stat points -> {} unspent)",
+		          session.entity.id(), session.name, level, session.max_hp, session.max_mp, session.max_sp,
+		          (level - old_level) * m_leveling.points_per_level, session.unspent_stat_points);
 	}
 
 	// always push the result: the bar moves on every kill, and a level-up also carries the new vital pools.
@@ -2385,18 +2726,118 @@ void world_runtime::grant_experience(client_session& session, std::uint64_t amou
 	update.sp = session.current_sp;
 	update.max_sp = session.max_sp;
 	session.conn.queue_message(update.serialize());
+
+	// a level-up also changes the unspent pool (and the maxes), which the exp message does not carry - push
+	// the authoritative stat state so the Character sheet's stats + unspent count stay live without a re-enter.
+	if (leveled)
+	{
+		send_stats_updated(session);
+	}
 }
 
-void world_runtime::respawn_player(client_session& session, double now)
+void world_runtime::send_stats_updated(client_session& session)
+{
+	hb::shared::net::stats_updated update;
+	update.stats = to_wire_stats(session.stats);
+	update.unspent_stat_points = static_cast<std::uint16_t>(std::max(0, session.unspent_stat_points));
+	update.hp = session.current_hp;
+	update.max_hp = session.max_hp;
+	update.mp = session.current_mp;
+	update.max_mp = session.max_mp;
+	update.sp = session.current_sp;
+	update.max_sp = session.max_sp;
+	session.conn.queue_message(update.serialize());
+}
+
+void world_runtime::handle_allocate_stats(client_session& session,
+                                          const hb::shared::net::allocate_stats_request& request)
+{
+	// A dead player cannot allocate (they can do nothing until revived); silently ignore.
+	if (session.dead)
+	{
+		return;
+	}
+	// The deltas arrive in canonical stat order. Bind them to the live stat fields so validation + apply read
+	// as one list rather than seven near-identical branches.
+	int* const targets[hb::shared::net::character_stat_count] = {
+	    &session.stats.strength, &session.stats.vitality,     &session.stats.dexterity, &session.stats.intelligence,
+	    &session.stats.magic,    &session.stats.spirit,       &session.stats.agility};
+
+	// Validate the WHOLE batch before touching anything (atomic all-or-nothing). Reject: any negative delta
+	// (refund/respec is reserved wire, not enabled), a total spend past the unspent pool, or any stat pushed
+	// over the per-stat cap. On any rejection, re-send the unchanged truth so the client's staged UI reverts.
+	int spent = 0;
+	bool valid = true;
+	for (std::size_t i = 0; i < hb::shared::net::character_stat_count; ++i)
+	{
+		const int delta = request.deltas[i];
+		if (delta < 0)
+		{
+			valid = false; // refund/respec not enabled yet
+			break;
+		}
+		if (*targets[i] + delta > m_combat.stat_cap_per)
+		{
+			valid = false; // would exceed the per-stat cap
+			break;
+		}
+		spent += delta;
+	}
+	if (!valid || spent > session.unspent_stat_points)
+	{
+		log::warning("player {} ({}) sent an invalid stat allocation (spent {}, unspent {}) - rejected",
+		             session.entity.id(), session.name, spent, session.unspent_stat_points);
+		send_stats_updated(session); // re-sync the client to the unchanged authoritative state
+		return;
+	}
+	if (spent == 0)
+	{
+		return; // an empty batch: nothing to do, and no need to churn the wire
+	}
+
+	// apply the validated batch, draw down the pool, then recompute the max pools (their formulas carry the
+	// stats). current is PRESERVED (a bigger max does not top you up); clamp current down only if a max ever
+	// shrank (it never does on a spend, but the clamp keeps the invariant regardless).
+	for (std::size_t i = 0; i < hb::shared::net::character_stat_count; ++i)
+	{
+		*targets[i] += request.deltas[i];
+	}
+	session.unspent_stat_points -= spent;
+	session.max_hp = m_combat.max_hp.evaluate(session.stats);
+	session.max_mp = m_combat.max_mp.evaluate(session.stats);
+	session.max_sp = m_combat.max_sp.evaluate(session.stats);
+	session.current_hp = std::min(session.current_hp, session.max_hp);
+	session.current_mp = std::min(session.current_mp, session.max_mp);
+	session.current_sp = std::min(session.current_sp, session.max_sp);
+
+	// persist immediately so a spend survives a crash before the next cadence save, then push the new truth.
+	persist_stats(session);
+	send_stats_updated(session);
+	log::info("player {} ({}) allocated {} stat point(s); {} unspent remain", session.entity.id(), session.name,
+	          spent, session.unspent_stat_points);
+}
+
+void world_runtime::kill_player(client_session& session, double now)
 {
 	namespace game = hb::shared::game;
-	session.current_hp = session.max_hp;
+	// Mark the session dead: it stays where it fell, immovable and unable to act, until the player triggers a
+	// revive (revive_request) or disconnects (the save writes the revived state). The killing blow's
+	// attack_event (killed = 1) already went out, so observers play the dying animation; switch the
+	// authoritative pose to dying so a newly-streamed observer also sees a corpse. No warp, no heal.
+	session.dead = true;
+	session.current_hp = 0;
+	session.teleport_pending = false; // a pending teleport is void once dead
+	session.entity.start_action(game::entity_action::dying);
+	static_cast<void>(now);
+	log::info("player {} ({}) was killed and awaits revive", session.entity.id(), session.name);
+}
 
-	// respawn at the FACTION-HOME town's initial spawn point (not the death spot): Aresden -> 'aresden',
-	// Elvine -> 'elvine', and a traveler (everyone, until faction selection lands) -> the starting map. If a
-	// faction's home map is not loaded, fall back to the starting map so a death always resolves somewhere
-	// valid. Reuse the warp path: it resolves the initial point (-1,-1), switches/reloads the map, snaps +
-	// re-streams, and persists.
+map_teleport world_runtime::revive_destination(const client_session& session) const
+{
+	namespace game = hb::shared::game;
+	// The FACTION-HOME town's initial spawn point: Aresden -> 'aresden', Elvine -> 'elvine', and a traveler
+	// (everyone, until faction selection lands) -> the starting map. If a faction's home map is not loaded,
+	// fall back to the starting map so a revive always resolves somewhere valid.
 	std::string home_map(game::starting_map_name);
 	switch (session.entity.get_faction())
 	{
@@ -2415,7 +2856,29 @@ void world_runtime::respawn_player(client_session& session, double now)
 	home.dest_map = home_map;
 	home.dest_x = game::position_use_initial_point;
 	home.dest_y = game::position_use_initial_point;
-	perform_warp(session, home);
+	return home;
+}
+
+void world_runtime::revive_player(client_session& session, double now)
+{
+	// Restore full hp and warp to the home-town spawn. Reuse the warp path: it resolves the initial point
+	// (-1,-1), switches/reloads the map, snaps + re-streams, sets a standing pose, and persists the position.
+	// Clear dead BEFORE the warp so perform_warp's re-stream (announce_enter) shows home-area observers a LIVE
+	// player, not a corpse (entity_appeared now carries the dead flag). If the home spawn cannot resolve,
+	// perform_warp aborts before it changes anything, so revert to dead - the player stays a corpse and the
+	// Revive request can be retried (and the client, which clears its own dead state only on the world_warp,
+	// is not left soft-locked with the server thinking it is alive).
+	session.current_hp = session.max_hp;
+	session.dead = false;
+	const map_teleport home = revive_destination(session);
+	if (!perform_warp(session, home))
+	{
+		session.dead = true;    // no valid home spawn: remain a corpse, Revive stays available
+		session.current_hp = 0;
+		log::error("revive: home spawn for player {} ('{}') did not resolve - staying dead",
+		           session.entity.id(), session.name);
+		return;
+	}
 	session.last_move_seconds = now;
 	session.settled_at_seconds = now;
 
@@ -2426,8 +2889,8 @@ void world_runtime::respawn_player(client_session& session, double now)
 	hp.max_hp = session.max_hp;
 	session.conn.queue_message(hp.serialize());
 
-	log::info("player {} ({}) died and respawned at the '{}' initial point", session.entity.id(),
-	          session.name, home_map);
+	log::info("player {} ({}) revived at the '{}' initial point", session.entity.id(), session.name,
+	          home.dest_map);
 }
 
 void world_runtime::reap_dead_creatures(double now)
@@ -2473,9 +2936,9 @@ world_runtime::client_session* world_runtime::nearest_player(const npc& subject,
 	int best_distance = radius + 1;
 	for (client_session& client : m_clients)
 	{
-		if (!client.entered || client.map_name != subject.map_name)
+		if (!client.entered || client.dead || client.map_name != subject.map_name)
 		{
-			continue;
+			continue; // a dead player is a corpse, never a valid target
 		}
 		const int distance = hb::shared::game::chebyshev_distance(
 			client.entity.tile_x(), client.entity.tile_y(), subject.entity.tile_x(), subject.entity.tile_y());
@@ -2643,7 +3106,7 @@ void world_runtime::init_npc_from_template(npc& instance, const creature_templat
                                            const creature_spawn_def& spawn)
 {
 	namespace game = hb::shared::game;
-	instance.display_name = tmpl.display_name;
+	instance.internal_name = tmpl.internal_name;
 	instance.creature_id = tmpl.id;
 	instance.spawn_id = spawn.id;
 	instance.wander_radius = tmpl.wander_distance;
@@ -2773,7 +3236,7 @@ void world_runtime::respawn_creatures(double now)
 					if (observer.entered)
 					{
 						stream_to(observer, fresh->entity.id(), fresh->map_name, fresh->entity,
-						          fresh->display_name, hb::shared::net::entity_kind::creature,
+						          fresh->internal_name, hb::shared::net::entity_kind::creature,
 						          fresh->attack_delay_ms);
 					}
 				}
@@ -2888,8 +3351,11 @@ void world_runtime::decide_npc(npc& subject, const hb::shared::game::map_data& m
 	std::string target_map;
 	if (subject.target_id != 0)
 	{
-		if (client_session* target_player = find_session(subject.target_id))
+		if (client_session* target_player = find_session(subject.target_id);
+		    target_player != nullptr && !target_player->dead)
 		{
+			// a live player: a valid target. A DEAD player (a corpse) resolves as invalid, so the chase-drop
+			// below returns the creature to wander instead of pinning it on the body.
 			target_valid = true;
 			target_map = target_player->map_name;
 			target_x = target_player->entity.tile_x();
@@ -3100,8 +3566,9 @@ void world_runtime::tick_npcs(double now)
 			if (client_session* victim = find_session(subject.target_id))
 			{
 				// a PLAYER target also must be fully settled on its tile (settled_at_seconds), so a creature
-				// never strikes a player that has merely committed to entering a tile.
-				if (victim->map_name == subject.map_name && creature_settled &&
+				// never strikes a player that has merely committed to entering a tile. A player that has died
+				// (mid-chase) is now a corpse: stop striking it (the chase resets to wander next decision tick).
+				if (!victim->dead && victim->map_name == subject.map_name && creature_settled &&
 				    now >= victim->settled_at_seconds &&
 				    in_reach(victim->entity.tile_x(), victim->entity.tile_y()))
 				{
@@ -3184,42 +3651,114 @@ void world_runtime::tick_npcs(double now)
 	}
 }
 
+double world_runtime::stat_ramp(int stat) const
+{
+	// normalize a stat onto 0..1 from the base floor (character_stat_base) to the per-stat cap: the shared ramp
+	// behind STR melee scaling and pool regen. At/below the floor -> 0, at/above the cap -> 1.
+	constexpr int base = hb::shared::net::character_stat_base;
+	const double span = static_cast<double>(std::max(1, m_combat.stat_cap_per - base));
+	return std::clamp((stat - base) / span, 0.0, 1.0);
+}
+
+bool world_runtime::regen_pool(double now, int& current, int max, const regen_config& cfg, double& last,
+                               double& next, int primary_stat, int secondary_stat)
+{
+	if (cfg.interval_max_ms <= 0)
+	{
+		return false;
+	}
+	// each regen stat's ramp from the base floor to the per-stat cap (the same ramp STR damage scaling uses)
+	const double primary_frac = stat_ramp(primary_stat);
+	const double secondary_frac = secondary_stat >= 0 ? stat_ramp(secondary_stat) : 0.0;
+	// the randomized wait until the next tick: roll a base wait in [interval_min, interval_max], then shorten it
+	// by the regen stats (additive cut). So the interval is a genuine RANGE, tightened as the stats climb.
+	const auto roll_interval = [&]() -> double
+	{
+		const double cut = std::min(0.90, cfg.interval_cut_max * (primary_frac + secondary_frac));
+		const double base_ms = static_cast<double>(m_roll.range(cfg.interval_min_ms, cfg.interval_max_ms));
+		return std::max(0.5, base_ms * (1.0 - cut) / 1000.0);
+	};
+	if (last == 0.0) // seed on the first visit so a fresh enter waits a full interval before its first tick
+	{
+		last = now;
+		next = roll_interval();
+		return false;
+	}
+	if (now - last < next)
+	{
+		return false;
+	}
+	last = now;
+	next = roll_interval();
+	if (current <= 0 || current >= max)
+	{
+		return false; // dead (respawn handles healing) or already full
+	}
+	const int base_amount = m_roll.range(cfg.amount_min, cfg.amount_max);
+	const int amount =
+		std::max(1, static_cast<int>(std::lround(base_amount * (1.0 + cfg.amount_bonus_max * primary_frac))));
+	current = std::min(max, current + amount);
+	return true;
+}
+
 void world_runtime::regen_players(double now)
 {
-	const double interval_seconds = static_cast<double>(m_combat.regen_hp_interval_ms) / 1000.0;
-	if (interval_seconds <= 0.0)
-	{
-		return;
-	}
+	// SP regen pauses briefly after a running step (regen only "while not running"); the window is config-driven
+	const double run_regen_pause_seconds = m_combat.run_regen_pause_seconds;
 	for (client_session& session : m_clients)
 	{
 		if (!session.entered)
 		{
 			continue;
 		}
-		// seed the timer on the first visit so a fresh enter waits a full interval before its first tick
-		if (session.last_regen_seconds == 0.0)
+		const stat_block& s = session.stats;
+		// HP: VIT-driven amount + interval, Spirit also shortens the interval. Streams via entity_hp (which the
+		// client turns into the green heal float).
+		if (regen_pool(now, session.current_hp, session.max_hp, m_combat.regen_hp, session.last_hp_regen_seconds,
+		               session.next_hp_regen_seconds, s.vitality, s.spirit))
 		{
-			session.last_regen_seconds = now;
-			continue;
+			hb::shared::net::entity_hp hp;
+			hp.object_id = session.entity.id();
+			hp.hp = session.current_hp;
+			hp.max_hp = session.max_hp;
+			session.conn.queue_message(hp.serialize());
 		}
-		if (now - session.last_regen_seconds < interval_seconds)
+		// MP (MAG + Spirit) and SP (Spirit) stream via vitals_update. SP only regenerates while not running.
+		bool vitals_changed = regen_pool(now, session.current_mp, session.max_mp, m_combat.regen_mp,
+		                                 session.last_mp_regen_seconds, session.next_mp_regen_seconds, s.magic,
+		                                 s.spirit);
+		if (now - session.last_run_seconds >= run_regen_pause_seconds)
 		{
-			continue;
+			vitals_changed |= regen_pool(now, session.current_sp, session.max_sp, m_combat.regen_sp,
+			                             session.last_sp_regen_seconds, session.next_sp_regen_seconds, s.spirit, -1);
 		}
-		session.last_regen_seconds = now;
-		if (session.current_hp <= 0 || session.current_hp >= session.max_hp)
+		if (vitals_changed)
 		{
-			continue; // dead (respawn handles healing) or already full
+			send_player_vitals(session);
 		}
-		// heal dice(1, VIT): a slow trickle, the original leaned on potions for real recovery
-		const int heal = m_roll.range(1, std::max(1, session.stats.vitality));
-		session.current_hp = std::min(session.max_hp, session.current_hp + heal);
-		hb::shared::net::entity_hp hp;
-		hp.object_id = session.entity.id();
-		hp.hp = session.current_hp;
-		hp.max_hp = session.max_hp;
-		session.conn.queue_message(hp.serialize());
+	}
+}
+
+void world_runtime::recheck_cache(double now)
+{
+	static_cast<void>(now);
+	const std::vector<hb::shared::net::cache_update> updates =
+		m_cache.recheck(m_world, std::string(hb::shared::net::cache_default_locale));
+	if (updates.empty())
+	{
+		return; // the common case: no data edit since the last pass, nothing to push
+	}
+	// push each changed resource to every connected client (entered or on the loading screen); the client
+	// stores + re-parses the bytes exactly as it would a cache_sync_response refresh.
+	for (const hb::shared::net::cache_update& update : updates)
+	{
+		const hb::shared::net::message serialized = update.serialize();
+		for (client_session& client : m_clients)
+		{
+			client.conn.queue_message(serialized);
+		}
+		log::info("cache: pushed resource {} (hash {:016x}) to {} client(s)", update.resource,
+		          update.server_hash, m_clients.size());
 	}
 }
 
@@ -3285,6 +3824,12 @@ int world_runtime::run(double run_seconds)
 				m_last_despawn_seconds = now;
 			}
 			m_last_sim_seconds = now;
+		}
+
+		if (now - m_last_cache_recheck_seconds >= cache_recheck_interval_seconds)
+		{
+			recheck_cache(now); // force-push any cache resource whose world.db data changed (queued below)
+			m_last_cache_recheck_seconds = now;
 		}
 
 		service_clients(now); // flush queued messages + read/dispatch incoming client packets, every iteration

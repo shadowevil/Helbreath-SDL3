@@ -51,9 +51,9 @@ public:
 		m_char_y = y;
 		m_has_location = true;
 	}
-	// the live stat values shown in the "stats at a glance" columns - real data fed by the owner. Only the
-	// values we actually have today: level, experience (into the level / what the next needs), and the HP / MP
-	// / SP pools. Attributes and damage/defense are omitted until the stat + combat systems land.
+	// the live stat values shown in the "stats at a glance" columns - real data fed by the owner: level,
+	// experience (into the level / what the next needs), the HP / MP / SP pools, the seven attributes, and the
+	// combat-scaling inputs the Combat column derives Defense + Damage from (see all_categories/compute_combat).
 	struct sheet_stats
 	{
 		int level = 1;
@@ -62,13 +62,47 @@ public:
 		int hp = 0, max_hp = 0;
 		int mp = 0, max_mp = 0;
 		int sp = 0, max_sp = 0;
+		// the seven primary attributes in canonical order (str, vit, dex, int, mag, spi, agi) and the pool of
+		// level-up points not yet spent. Fed by the owner from the authoritative world-enter / stats-updated data.
+		std::array<int, 7> attributes{};
+		int unspent_points = 0;
+		// combat-scaling inputs (server config, streamed at world-enter) the Combat column needs to show the
+		// player's potential Damage range. stat_base/stat_cap bound the STR ramp; hand_damage_* is the bare-hand
+		// range used when no weapon is worn; str_damage_bonus_bp is the STR bonus at max STR in basis points
+		// (1000 = +100%). The equipped weapon's range + total worn-armor defense come from the items themselves.
+		int stat_base = 10;
+		int stat_cap = 200;
+		int hand_damage_min = 1;
+		int hand_damage_max = 5;
+		int str_damage_bonus_bp = 1000;
 	};
 	void set_stats(const sheet_stats& stats) { m_stats = stats; }
+	// opens the Level-Up allocate dialog. The owner (in_game_screen) wires this - it owns the connection the
+	// allocate batch is sent on and the dialog manager the allocate window lives in.
+	void set_level_up_handler(std::function<void()> handler) { m_on_level_up = std::move(handler); }
+	// the two stat-column categories to show initially (dropdown indices). The dialog is recreated each open, so
+	// the owner persists the player's last choice and feeds it here; the change handler reports every switch back
+	// so it survives the next open (fixes the "dropdown resets on close/open" bug).
+	void set_selected_categories(int left, int right)
+	{
+		m_initial_cat_left = left;
+		m_initial_cat_right = right;
+	}
+	void set_category_change_handler(std::function<void(int, int)> handler)
+	{
+		m_on_category_change = std::move(handler);
+	}
 
 protected:
 	[[nodiscard]] int header_kind() const override { return 1; } // the ornate banner header
 	[[nodiscard]] std::vector<std::string> tab_labels() const override;
 	[[nodiscard]] int page_content_height(int page) const override;
+	// a fixed footer band carrying the Level-Up button (opens the allocate dialog); always present so it
+	// reads as a permanent action, not a points notification (the badge is deliberately omitted).
+	[[nodiscard]] int page_footer_height(int page) const override;
+	void render_page_footer(renderer& target, int page, const rect& footer, screen_context& ctx) override;
+	bool handle_page_footer_event(const event& incoming, int page, const rect& footer,
+	                              screen_context& ctx) override;
 	void layout_page(int page, const rect& area, int top_y, screen_context& ctx) override;
 	void render_contents(renderer& target, int page, const rect& area, screen_context& ctx) override;
 	void render_page_overlay(renderer& target, int page, screen_context& ctx) override;
@@ -78,6 +112,7 @@ protected:
 	bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
 	void update(double step_seconds) override;
 	[[nodiscard]] item_drop_target* as_drop_target() override { return this; } // accepts a bag item -> equip
+	void clear_hover() override { m_hover_slot = -1; m_hover_worn_guid = 0; } // occluded: drop slot + doll hover
 	void cancel_drag() override; // a modal stole focus / the sheet closed mid-drag: just drop the grab
 
 private:
@@ -115,6 +150,8 @@ private:
 	std::vector<panel_item> m_items;
 	std::function<void(std::uint64_t)> m_on_unequip;
 	std::function<void(std::uint64_t)> m_on_equip; // a bag item dropped on the window equips it
+	std::function<void()> m_on_level_up;           // opens the allocate dialog (owner-wired)
+	bool m_level_up_hover = false;
 
 	// live banner data (fed by the owner); falls back to the sample strings when unset
 	std::string m_char_name;
@@ -160,6 +197,11 @@ private:
 	scroll_view m_stats_left;
 	scroll_view m_stats_right;
 	bool m_stats_init = false;
+	// the initial category selection (fed by the owner from the persisted choice) + the callback that reports a
+	// switch back so it survives the next open. Defaults: Attributes (0) + Combat (1).
+	int m_initial_cat_left = 0;
+	int m_initial_cat_right = 1;
+	std::function<void(int, int)> m_on_category_change;
 
 	// double-click detection (no native double-click event): a second left-press close in time + space.
 	double m_double_click_timer = 0.0;

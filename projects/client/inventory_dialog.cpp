@@ -3,6 +3,7 @@
 #include "asset_ids.h"
 #include "font.h"
 #include "item_catalog.h"
+#include "item_text.h" // grouped_number (thousands separators on the stack count)
 #include "item_ui_constants.h"
 #include "screen.h"
 #include "sprite.h"
@@ -36,8 +37,11 @@ constexpr int item_hit_margin = 4;
 // the raise-to-front ceiling: pos_z rides the wire as a u8, so a grab's bump caps here.
 constexpr int item_pos_z_max = 255;
 
-// inset (logical px) of a stack-count badge from the icon's bottom-right corner.
-constexpr int stack_count_inset = 1;
+// the stack-count badge sits JUST BELOW the icon art, right-aligned to this fraction of the art's width so
+// it tucks under the item and any longer count flows leftward. gap is the px between the art bottom and the
+// count's top.
+constexpr float stack_count_width_fraction = 0.8f;
+constexpr int stack_count_below_gap = 1;
 // the badge uses the 11px label font scaled up ~2px (to ~13px) for readability on the icon.
 constexpr float stack_count_font_scale = 13.0f / 11.0f;
 
@@ -138,13 +142,36 @@ void inventory_dialog::draw_pack_item(renderer& target, screen_context& ctx, con
 		const hb::shared::pak::sprite_frame f = pack_icons.get_frame(static_cast<std::size_t>(frame));
 		const int icon_w = f.design_width != 0 ? f.design_width : f.width;
 		const int icon_h = f.design_height != 0 ? f.design_height : f.height;
-		const std::string count = std::to_string(item.quantity);
+		const std::string count = item_text::grouped_number(item.quantity); // 100000 -> "100,000" (gold, big stacks)
 		// the 11px label font reads a touch small on the icon, so scale it up ~2px; the shadowed helper is
 		// unscaled, so hand-draw the one-px drop shadow under the scaled glyphs.
 		const float text_w = static_cast<float>(ctx.font_label.measure_text(count)) * stack_count_font_scale;
-		const float text_h = static_cast<float>(ctx.font_label.get_line_height()) * stack_count_font_scale;
-		const float badge_x = static_cast<float>(x + icon_w - stack_count_inset) - text_w;
-		const float badge_y = static_cast<float>(y + icon_h - stack_count_inset) - text_h;
+		// measure against the icon's ACTUAL OPAQUE art (the pixel silhouette), not the frame/design box: the
+		// atlas is baked 1:1 so the mask's pixel space maps straight to on-screen, and the design box can pad
+		// past OR fall short of the silhouette (meat, bread, jelly). The count sits JUST BELOW the art and is
+		// right-aligned to 80% of the art's width, so it tucks under the item and a long number flows left.
+		// (The mask is loaded once per render pass in render_contents, not here per item.)
+		int content_left = 0, content_top = 0, content_right = 0, content_bottom = 0;
+		int art_left = 0;
+		int art_right = 0;
+		int art_bottom = 0;
+		if (m_item_masks.content_bounds(frame, content_left, content_top, content_right, content_bottom))
+		{
+			art_left = x + content_left;
+			art_right = x + content_right;
+			art_bottom = y + content_bottom;
+		}
+		else
+		{
+			// no mask: fall back to the drawn content box (origin + pivot spans [pivot, pivot + icon])
+			art_left = x + f.pivot_x;
+			art_right = x + f.pivot_x + icon_w;
+			art_bottom = y + f.pivot_y + icon_h;
+		}
+		const float right_edge =
+			static_cast<float>(art_left) + stack_count_width_fraction * static_cast<float>(art_right - art_left);
+		const float badge_x = right_edge - text_w;                                  // right-aligned, flows left
+		const float badge_y = static_cast<float>(art_bottom + stack_count_below_gap); // just below the art
 		ctx.font_label.draw_text_scaled(target, count, badge_x + 1.0f, badge_y + 1.0f, stack_count_font_scale,
 		                                ui_colors::text_shadow);
 		ctx.font_label.draw_text_scaled(target, count, badge_x, badge_y, stack_count_font_scale,
@@ -154,6 +181,9 @@ void inventory_dialog::draw_pack_item(renderer& target, screen_context& ctx, con
 
 void inventory_dialog::render_contents(renderer& target, int /*page*/, const rect& /*area*/, screen_context& ctx)
 {
+	// the pixel masks back the stack-count badge placement (opaque art bounds); load them once per render pass
+	// rather than rebuilding the pak path for every stacked item in draw_pack_item (the load itself is one-shot).
+	m_item_masks.ensure_loaded(ctx.asset_root / "sprites" / "item_atlases.pak");
 	// items free-float on the chest at panel-relative logical coords (the base scale transforms them). Draw
 	// back-to-front (low pos_z first). The actively-dragged item is SKIPPED here and drawn instead in
 	// render_page_overlay (outside the scroll clip) so it stays visible when dragged off the panel. The hovered

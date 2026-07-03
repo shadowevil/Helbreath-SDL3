@@ -6,6 +6,7 @@
 #include "shared/db/database.h"
 #include "shared/db/schemas.h"
 #include "shared/game/version.h"
+#include "shared/net/cache_service.h"
 #include "shared/net/connection.h"
 #include "shared/net/ports.h"
 #include "shared/net/protocol.h"
@@ -15,10 +16,12 @@
 #include "shared/util/log.h"
 #include "shared/util/password.h"
 
+#include <array>
 #include <chrono>
 #include <filesystem>
 #include <string>
 #include <thread>
+#include <variant>
 #include <vector>
 
 namespace hb::server::login
@@ -39,8 +42,10 @@ nlohmann::json default_config()
 		// secret server-side pepper mixed into every password hash; generated once at
 		// first provision - keep it with the config, never in the database
 		{"password_pepper", hb::shared::password::generate_salt_hex()},
-		// both servers run from one server folder and share data/ inside it
-		{"databases", {{"player", "data/player.db"}}},
+		// both servers run from one server folder and share data/ inside it. The login server writes only
+		// player.db; it also opens the shared world.db purely to READ the creation archetype presets it hands
+		// the client (it never writes world.db; the world server is the authority for its content).
+		{"databases", {{"player", "data/player.db"}, {"world", "data/world.db"}}},
 		// assets root: the server's OWN run folder. The deploy gives run/server its own db
 		// migrations (<assets_dir>/db/<name>/); "." resolves them from the working directory.
 		// Login needs only the player migrations (no maps).
@@ -129,7 +134,7 @@ hb::shared::net::enter_game_response handle_enter_game(account_service& accounts
 
 void dispatch(hb::shared::net::connection& client, const hb::shared::net::message& received,
               account_service& accounts, world_link& world, const std::string& world_host,
-              std::uint16_t world_port)
+              std::uint16_t world_port, hb::shared::net::cache_service& cache)
 {
 	using namespace hb::shared::net;
 
@@ -140,6 +145,12 @@ void dispatch(hb::shared::net::connection& client, const hb::shared::net::messag
 	}
 	switch (*id)
 	{
+	case message_id::cache_sync_request:
+		// char-select cache phase: the client validates its archetype_presets + loc_archetype copies. The
+		// login server is their authority (char-select is pre-world); it answers UNCHANGED or the fresh bytes.
+		respond<cache_sync_request>(client, received, "cache_sync_request",
+		                            [&](const auto& request) { return cache.handle(request); });
+		break;
 	case message_id::account_create_request:
 		respond<account_create_request>(client, received, "account_create_request",
 		                                [&](const auto& request)
@@ -217,7 +228,35 @@ int run(int argc, char** argv)
 	{
 		return 1;
 	}
+
 	account_service accounts(player, pepper);
+
+	// the shared world.db, opened for the char-select cache: char-select is pre-world, so the login server is
+	// the only one that can serve the archetype_presets + loc_archetype resources the creation screen needs
+	// (docs/plans/cache-system.md). Opened WITHOUT a migrations dir: the WORLD server owns world.db migrations,
+	// so the login server must never be a second migrator (that raced the world server at startup - a fresh
+	// world.db that is not yet migrated simply yields an empty cache here, and the client keeps its built-ins).
+	// Optional - if it cannot be opened at all the cache serves nothing and login is unaffected.
+	hb::shared::db::database world_db;
+	const auto world_path = config.at("databases").value("world", std::string("data/world.db"));
+	if (!world_db.open(world_path, {}))
+	{
+		log::warning("world.db unavailable ({}) - char-select cache disabled (client uses its built-ins)",
+		             world_path);
+	}
+
+	hb::shared::net::cache_service login_cache;
+	if (world_db.is_open())
+	{
+		const std::array<hb::shared::net::cache_resource, 2> owned = {
+			hb::shared::net::cache_resource::archetype_presets,
+			hb::shared::net::cache_resource::loc_archetype};
+		const std::array<std::string, 1> locales = {std::string(hb::shared::net::cache_default_locale)};
+		if (!login_cache.load(world_db, owned, locales))
+		{
+			log::warning("cache: char-select cache failed to load - client falls back to its built-ins");
+		}
+	}
 
 	// link to the world server's internal channel, and the endpoint handed to admitted
 	// clients (the world's address + its client-facing game port)
@@ -277,7 +316,7 @@ int run(int argc, char** argv)
 			const bool alive = client->pump_receive(received);
 			for (const auto& incoming : received)
 			{
-				dispatch(*client, incoming, accounts, world, world_address, world_game_port);
+				dispatch(*client, incoming, accounts, world, world_address, world_game_port, login_cache);
 			}
 			if (!alive || !client->flush())
 			{

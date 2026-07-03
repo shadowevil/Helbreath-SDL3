@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 
 namespace hb::client::item_text
 {
@@ -13,14 +14,36 @@ namespace hb::client::item_text
 [[nodiscard]] std::string material_name(int material_type);
 [[nodiscard]] std::string equip_position_name(int equip_position);
 
-// The minimal use-effect line for a consumable's tooltip: a client-side label for the effect enum code
-// (item_effect, from lang.json) with the item's two values injected into its {v1}/{v2} keys - e.g. heal ->
-// "Restores 5 to 35 HP". An interim view until the cache delivers the server's full effect_localization
-// template; a "none" / unknown effect returns an empty string, which the tooltip omits.
-[[nodiscard]] std::string effect_use_line(int effect_id, int value1, int value2);
+// The use-effect line for an item's tooltip: "<trigger>: <description>", e.g. "On use: Heals the user for
+// 5-35 health." The TRIGGER ("On use", "On hit", ...) is a client-authored label for the shared effect_trigger
+// enum code (effect_type), like the item.type.* / item.material.* codes. The DESCRIPTION is server-authored
+// (the unified localization table, key 'effect.<name>.description', a {v1}/{v2} template): when the cache has
+// delivered it, `localized_description` is that template and this injects value1/value2 into it; when it has
+// not (empty template), it falls back to the effect's RAW internal name (effect_name). An empty effect name
+// returns "", which the tooltip omits.
+[[nodiscard]] std::string effect_use_line(int effect_type, std::string_view effect_name,
+                                          std::string_view localized_description, int value1, int value2);
 
 // The tooltip's stack-size line (lang.json "item.tooltip.quantity" with {n} injected), e.g. "Quantity: 50".
 // Empty for a single (quantity <= 1), which the tooltip omits.
 [[nodiscard]] std::string quantity_line(int quantity);
+
+// A count formatted with thousands separators, e.g. 100000 -> "100,000". Used for stack counts (gold especially
+// runs into the millions); small counts are returned unchanged.
+[[nodiscard]] std::string grouped_number(long long value);
+
+// The weapon-damage line (lang.json "item.tooltip.damage" with {min}/{max} injected), e.g. "Damage: 3-6".
+// The label is client UI chrome; the values come from the item definition (the items cache). Empty when the
+// item has no weapon damage (damage_max <= 0), which the tooltip omits.
+[[nodiscard]] std::string damage_line(int damage_min, int damage_max);
+
+// The armor-defense line (lang.json "item.tooltip.defense" with {n} injected), e.g. "Defense: 5". Empty when
+// the item has no defense (defense <= 0), which the tooltip omits.
+[[nodiscard]] std::string defense_line(int defense);
+
+// The gender-restriction line for a sex-locked garment: "Female only" / "Male only" (lang.json
+// "item.tooltip.female_only" / "item.tooltip.male_only"). Empty for an unrestricted item (sex_requirement
+// enum code any), which the tooltip omits.
+[[nodiscard]] std::string sex_restriction_line(int sex_restriction);
 
 } // namespace hb::client::item_text

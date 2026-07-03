@@ -89,6 +89,8 @@ mouse_button translate_button(std::uint8_t native)
 		return mouse_button::left;
 	case SDL_BUTTON_RIGHT:
 		return mouse_button::right;
+	case SDL_BUTTON_MIDDLE:
+		return mouse_button::middle;
 	default:
 		return mouse_button::other;
 	}

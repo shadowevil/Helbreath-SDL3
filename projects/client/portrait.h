@@ -1,8 +1,11 @@
 #pragma once
 
+#include "inventory_panel.h" // panel_item (the worn set the portrait composites)
 #include "sprite_collection.h"
 
 #include "shared/game/appearance.h"
+
+#include <span>
 
 namespace hb::client
 {
@@ -20,8 +23,11 @@ class portrait_compositor
 public:
 	portrait_compositor();
 
+	// Draws the head portrait. `worn` is the character's equipped items (empty for none); head/upper-body pieces
+	// (helm, chest armor) composite over the head so equipping updates the portrait. The same signature serves
+	// the local player (its live equipped set) and, later, a remote party member (its cached worn set).
 	void draw(renderer& target, screen_context& ctx, const rect& dest,
-	          const hb::shared::game::appearance& look);
+	          const hb::shared::game::appearance& look, std::span<const panel_item> worn = {});
 
 private:
 	sprite_collection& doll_for(screen_context& ctx, int sex);

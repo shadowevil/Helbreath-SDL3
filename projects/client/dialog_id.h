@@ -22,6 +22,8 @@ enum class dialog_id : std::uint8_t
 	entering,       // the connecting/entering-world popup (spawned modal, not registry-opened)
 	drop_confirm,   // "drop this item?" confirmation modal (Yes/No + don't-ask-again)
 	quantity,       // "how many?" amount picker modal (numeric field + -/+ steppers) for a stack drop/transfer
+	revive,         // "You have died" window: a movable, non-closable prompt with the single Revive action
+	stat_allocate,  // the Level-Up window: stage stat-point spends from the unspent pool, then submit the batch
 };
 
 // A short stable name for logs / diagnostics only - NOT user-facing text (that lives in lang.json).
@@ -47,6 +49,10 @@ enum class dialog_id : std::uint8_t
 		return "drop_confirm";
 	case dialog_id::quantity:
 		return "quantity";
+	case dialog_id::revive:
+		return "revive";
+	case dialog_id::stat_allocate:
+		return "stat_allocate";
 	default:
 		return "unknown";
 	}

@@ -48,6 +48,10 @@ public:
 	// for cursor-anchored overlays like an item tooltip following the mouse, which must not scale about the
 	// panel centre. Default no-op; the Character window draws its equip-slot tooltip here.
 	virtual void render_unscaled_overlay(renderer& /*target*/, screen_context& /*ctx*/) {}
+	// Drop any live item/slot hover state. The manager calls this on a window the cursor does NOT own because a
+	// window in front of it covers the cursor, so an occluded window never lights up a hover (or shows a tooltip)
+	// through the window on top. Default no-op; windows with item hover (inventory, Character sheet) override it.
+	virtual void clear_hover() {}
 	// Returns true when the dialog consumed the event. The manager raises the dialog on a consumed press.
 	bool handle_event(const event& incoming, screen_context& ctx);
 	virtual void update(double step_seconds);
@@ -95,9 +99,14 @@ public:
 	virtual void cancel_drag() {}
 
 protected:
-	// Close policy: the close button is drawn + acts only while this returns true. Closable -> always;
+	// Close policy: the close button ACTS only while this returns true. Closable -> always;
 	// notification -> never (dismissed another way); conditional -> a caller-owned predicate.
 	[[nodiscard]] virtual bool can_close() const { return true; }
+
+	// Whether the close-button chrome is drawn at all. Default: yes (a non-closable window still shows a
+	// disabled X socket). A window that must not be closed AND wants no dead socket (the "You have died"
+	// prompt) overrides this to false so the header carries no close button at all.
+	[[nodiscard]] virtual bool shows_close_button() const { return true; }
 
 	// Which content-box header straddles the top: 2 = the standard bar + title plate (Settings et al.);
 	// 1 = the ornate banner (no title plate - a window that titles itself in its own content overrides
@@ -309,6 +318,8 @@ public:
 	// BELOW the HUD (where the inventory's floating icon used to sit). The screen calls this between the passes.
 	void render_drag_overlay(renderer& target, screen_context& ctx);
 	void render_over_hud(renderer& target, screen_context& ctx);   // modal veil + modal-tier dialogs
+	// cursor-anchored item tooltips, drawn LAST (after the HUD) so they sit above the action bar
+	void render_tooltip_overlay(renderer& target, screen_context& ctx);
 
 private:
 	void install(std::unique_ptr<dialog> window); // the only mint path: wires the broker + brings to front

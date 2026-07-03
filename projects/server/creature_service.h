@@ -18,7 +18,7 @@ struct creature_template
 {
 	int id = 0;
 	std::uint16_t display_id = 0;
-	std::string display_name;
+	std::string internal_name; // lowercase snake_case (slime, stone_golem); localization key creature.<name>.name
 	int hp_min = 0, hp_max = 0;
 	int mp_min = 0, mp_max = 0;
 	int damage_min = 0, damage_max = 0;

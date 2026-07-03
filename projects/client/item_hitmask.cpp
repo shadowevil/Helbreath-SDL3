@@ -7,6 +7,7 @@
 
 #include <stb/stb_image.h>
 
+#include <algorithm>
 #include <utility>
 
 namespace hb::client
@@ -52,6 +53,10 @@ bool item_hitmask::ensure_loaded(const std::filesystem::path& atlas_pak)
 			mask.pivot_x = frame.pivot_x;
 			mask.pivot_y = frame.pivot_y;
 			mask.solid.assign(static_cast<std::size_t>(frame.width) * frame.height, 0);
+			int min_col = frame.width;
+			int min_row = frame.height;
+			int max_col = -1;
+			int max_row = -1;
 			if (pixels != nullptr)
 			{
 				for (int row = 0; row < frame.height; ++row)
@@ -68,9 +73,21 @@ bool item_hitmask::ensure_loaded(const std::filesystem::path& atlas_pak)
 						if (pixels[src + 3] > alpha_solid_threshold)
 						{
 							mask.solid[static_cast<std::size_t>(row) * frame.width + col] = 1;
+							min_col = std::min(min_col, col);
+							min_row = std::min(min_row, row);
+							max_col = std::max(max_col, col);
+							max_row = std::max(max_row, row);
 						}
 					}
 				}
+			}
+			if (max_col >= 0)
+			{
+				mask.has_solid = true;
+				mask.solid_left = min_col;
+				mask.solid_top = min_row;
+				mask.solid_right = max_col + 1;    // exclusive
+				mask.solid_bottom = max_row + 1;   // exclusive
 			}
 			m_frames.push_back(std::move(mask));
 		}
@@ -98,6 +115,25 @@ bool item_hitmask::frame_bounds(int frame_index, int& pivot_x, int& pivot_y, int
 	pivot_y = mask.pivot_y;
 	width = mask.width;
 	height = mask.height;
+	return true;
+}
+
+bool item_hitmask::content_bounds(int frame_index, int& left, int& top, int& right, int& bottom) const
+{
+	if (!m_usable || frame_index < 0 || static_cast<std::size_t>(frame_index) >= m_frames.size())
+	{
+		return false;
+	}
+	const frame_mask& mask = m_frames[static_cast<std::size_t>(frame_index)];
+	if (!mask.has_solid)
+	{
+		return false;
+	}
+	// fold the pivot in so the box is draw-origin-relative (the icon draws its content at origin + pivot)
+	left = mask.pivot_x + mask.solid_left;
+	top = mask.pivot_y + mask.solid_top;
+	right = mask.pivot_x + mask.solid_right;
+	bottom = mask.pivot_y + mask.solid_bottom;
 	return true;
 }
 

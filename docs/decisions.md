@@ -63,6 +63,27 @@ Repo root = `$(SolutionDir)`, contains `helbreath.slnx`.
    client shows it RAW (no display transform) - a deliberate choice so un-localized server content stays
    visibly obvious (snake_case on screen) instead of being cosmetically hidden. See *item systems
    roadmap* (`decisions/item-systems.md`).
+   UNIFIED LOCALIZATION TABLE (LANDED 2026-07-02, migrations 0029 + 0030): the per-system localization tables
+   (`item_localization`, `effect_localization`) were folded into ONE world.db `localization` table - a FLAT
+   `(key, locale, text)` key->text store (no field column/enum). The key is a dotted, fully-qualified
+   `<identifier>.<entity>.<field>`: the IDENTIFIER is the content kind (`item`, `effect`, `archetype`, `map`),
+   the ENTITY the row's raw internal name (`dagger`, `heal`, `warrior`, `aresden`), the FIELD which text of it
+   (`name`, `description`) - e.g. `item.dagger.name`, `effect.heal.description`, `map.aresden.name`. Internal
+   names are snake_case (no dots), so the key parses unambiguously; a new text kind is just a new field token,
+   a new content kind a new namespace - neither needs a schema/code change. The grammar + the key builder live
+   in `shared/game/localization.h` (the single source of truth: namespace + field tokens + `key()` helper);
+   the old `localization_field` enum is gone. Map display names moved OFF the interim lang.json path into this
+   table (0030, `map.<name>.name`; names from the Helbreath wiki + descriptive fallbacks). Creatures were the
+   last holdout: 0031 renamed `creatures.display_name` -> `internal_name` (snake_case, like `item_name`) and
+   seeded `creature.<name>.name` from the Helbreath Nemesis monster list; the server streams the raw internal
+   name until the cache localizes it. The old per-system
+   tables are DROPPED; `item_service` routes `item.*`/`effect.*` rows to their definitions by entity name.
+   Nothing on the wire changed - it still carries only the raw internal names (an item's `item_name`, an
+   effect's `effect_name`, an archetype's / map's name), which ARE the join keys - and everything still shows
+   RAW today per this rule. REMAINING (the cache system, still deferred): the server delivers this whole table
+   to the client ONCE as a bulk cache (not per-message) that the client loads + refreshes reliably; the client
+   then builds a key from the raw name it already holds and looks it up, falling back to the raw internal name
+   when a key is missing/stale.
 4. **All directories and file names lowercase** (Linux/Windows compat). `original/` interior is
    exempt (frozen). Vendored upstream files keep upstream names.
 5. **Asset paths resolve from a runtime variable**, default = executing directory + relative
@@ -679,6 +700,45 @@ source on its equip slots AND the doll figure (a press arms, a small move promot
 issues the unequip via the existing `unequip_request` - no new protocol). A modal appearing mid-drag cancels
 cleanly. The world ground-drop is a deliberate FUTURE seam: `in_game_screen::drop_item_on_player_tile` is the
 sole edit site for adding the `drop_item_request{guid}` protocol + server handler later.
+
+## progression & stat system (2026-07-01, user-approved)
+
+Full design in `docs/plans/progression-and-stats.md`; this records the landed architecture. SEVEN primary
+stats replace the 1999 six: Strength, Vitality, Dexterity, Intelligence, Magic, Spirit, Agility (canonical
+wire/DB order). Charisma was dropped as a dump stat - but its `characters.charisma` column is NOT NULL with
+no default and SQLite cannot cheaply add one, so migration 0010 leaves the column ORPHANED (never read/shown)
+and the login-server insert writes the base floor into it to satisfy the constraint. Spirit + Agility are new
+columns (default = base). Classless: five EMERGENT archetypes (Warrior/Mage/Archer/Support/Battlemage) are
+just starting stat spreads, not classes.
+
+TUNABLES are server config, streamed to the client at world-enter so tuning needs no client rebuild: base 10
+per stat, 10 creation points, 200 per-stat cap (combat_config `stat_caps`), 160 level cap + 3 points/level
+(leveling_config `max_level`/`points_per_level`). Creation is validated by RULE (each stat in
+[base, base+creation_points], the seven sum to base*7 + creation_points = 80), never against a preset.
+
+WIRE (protocol.h): `world_enter_response` gained the 7 stats + unspent pool + the four limits. New messages:
+`allocate_stats_request` (0x00B3) carries SIGNED per-stat deltas (a whole batch, staged client-side then
+submitted with Apply; negatives reserved for a future respec, rejected today) and `stats_updated` (0x00B4)
+is the authoritative push after a level-up or an allocate (accepted -> new stats; rejected -> unchanged, so
+the client re-syncs). VITALS recompute SERVER-ONLY (`combat_config` pool formulas); the client is only ever
+told the resulting current/max numbers, and current is preserved across a recompute (a bigger max never tops
+you up).
+
+POINT RECONCILIATION at world-enter enforces `base + allocated + unspent == earned`, where earned =
+creation_points + points_per_level*(level-1). This makes the migration self-correcting: a character created
+under the old 6-stat model (or leveled before points existed) picks up the right pool on next login, and the
+dropped charisma is refunded into it. Over-allocation (a tuning-down / hacked save) clamps the pool to 0 and
+leaves stats intact (no forced respec). The reconciled pool + any allocation persist through the normal save.
+
+ARCHETYPE PRESETS live in `world.db` (`archetype_presets`, migration 0028, five seeded rows: code, lang_id,
+seven stat columns summing to 80). The creation screen currently MIRRORS these as a hardcoded client table
+(an archetype `< >` selector that fills the steppers); delivering them from world.db (so a designer re-tunes
+without a client rebuild) is a deferred step - the login server would open world.db read-only and serve them.
+
+OUT OF SCOPE for this slice (wire/DB left ready where noted): respec of committed points, spells/battlestaffs,
+concave anti-dump combat curves, gear stat-requirements, mastery, professions. FUTURE (needs the cache):
+per-stat descriptions as a subscript line under each stat in the allocate panel + Character sheet, delivered
+as server-authored cache content (not lang.json) so designers re-word without a client rebuild (see the plan).
 
 ## open questions
 

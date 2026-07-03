@@ -34,13 +34,22 @@ struct panel_item
 	int item_sub_type = 0;
 	int material_type = 0;
 	int equip_position = 0;
-	// use-effect (item_effect enum + its two values): drives the tooltip's effect line and the double-click-to-
-	// use gate. effect_id 0 = none; value1/value2 fill the {v1}/{v2} of the effect's minimal label.
+	// use-effect (item_effect enum + its two values): effect_id 0 = none; value1/value2 feed the {v1}/{v2} of the
+	// server's localized template (a future cache deliverable). The double-click-to-use gate is server-validated.
 	int effect_id = 0;
+	int effect_type = 0; // effect_trigger enum (0 = none, on_use = 1): the tooltip's "On use:" / "On hit:" prefix
 	int effect_value1 = 0;
 	int effect_value2 = 0;
-	std::string name;        // tooltip title
-	std::string description; // tooltip body
+	// melee damage range for a weapon (0/0 for non-weapons); the tooltip shows "Damage: min-max"
+	int damage_min = 0;
+	int damage_max = 0;
+	int defense = 0; // defense for an armor/clothing item (0 otherwise); the tooltip shows "Defense: N"
+	int sex_restriction = 0; // sex_requirement enum (0 = any); gates equip + shows a "<sex> only" tooltip line
+	std::string name;        // tooltip title (raw internal item name)
+	std::string description; // tooltip body (raw interim placeholder)
+	// the effect's raw INTERNAL name from the wire (e.g. "heal"; empty = no effect). The tooltip shows this raw,
+	// like the name/description - the localized effect DESCRIPTION is server-authored and comes from the cache.
+	std::string effect_name;
 };
 
 // The result of a finished item drag the owning screen persists: it sends an inventory_move_request for it.

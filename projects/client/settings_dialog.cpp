@@ -5,6 +5,7 @@
 #include "font.h"
 #include "game_settings.h"
 #include "graphics_settings.h"
+#include "lang.h"
 #include "screen.h"
 #include "sprite.h"
 #include "ui_colors.h"
@@ -34,6 +35,13 @@ constexpr int row_pad = 6;       // top padding before the first row
 constexpr int apply_w = 53;      // kit_btn_m width
 constexpr int apply_h = 18;
 constexpr int footer_pad = 6;    // padding around the Apply button in the fixed footer band
+// the System-tab session buttons: Switch Character (kit_btn_xl, wide enough for the long label) then Logout
+// (kit_btn_l), anchored bottom-LEFT of the footer
+constexpr int switch_btn_w = 118; // kit_btn_xl width
+constexpr int switch_btn_h = 18;
+constexpr int logout_btn_w = 74;  // kit_btn_l width
+constexpr int logout_btn_h = 17;
+constexpr int session_btn_gap = 8; // gap between the two System buttons
 
 constexpr std::array<int, 6> fps_cap_presets = {0, 30, 60, 120, 144, 240};
 
@@ -212,6 +220,12 @@ settings_dialog::settings_dialog(screen_context& ctx)
 	m_committed_mode = m_window_mode.selected();
 }
 
+void settings_dialog::set_session_actions(std::function<void()> on_switch_character, std::function<void()> on_logout)
+{
+	m_on_switch_character = std::move(on_switch_character);
+	m_on_logout = std::move(on_logout);
+}
+
 std::vector<std::string> settings_dialog::tab_labels() const
 {
 	std::vector<std::string> labels = {"System", "Graphics", "Game"};
@@ -244,12 +258,26 @@ rect settings_dialog::apply_button_rect(const rect& footer) const
 	return rect{footer.x + footer.width - apply_w, footer.y + (footer.height - apply_h) / 2, apply_w, apply_h};
 }
 
+void settings_dialog::system_footer_buttons(const rect& footer, rect& switch_rect, rect& logout_rect) const
+{
+	// Switch Character then Logout, anchored bottom-left; each vertically centred on its own height
+	const int sx = footer.x;
+	switch_rect = rect{sx, footer.y + (footer.height - switch_btn_h) / 2, switch_btn_w, switch_btn_h};
+	logout_rect = rect{sx + switch_btn_w + session_btn_gap, footer.y + (footer.height - logout_btn_h) / 2,
+	                   logout_btn_w, logout_btn_h};
+}
+
 int settings_dialog::page_footer_height(int page) const
 {
 	// the Graphics footer only takes space (and shows the Apply button) while a change is pending
 	if (page == page_graphics && resolution_pending())
 	{
 		return apply_h + footer_pad * 2;
+	}
+	// the System footer carries the in-game Switch Character / Logout buttons (only when those actions are wired)
+	if (page == page_system && has_session_actions())
+	{
+		return switch_btn_h + footer_pad * 2;
 	}
 	return 0;
 }
@@ -936,6 +964,20 @@ bool settings_dialog::handle_page_event(const event& incoming, int page, screen_
 
 void settings_dialog::render_page_footer(renderer& target, int page, const rect& footer, screen_context& ctx)
 {
+	if (page == page_system && has_session_actions())
+	{
+		// a subtle separator, then the bottom-left Switch Character / Logout buttons (the in-game session actions)
+		target.fill_rect(rect{footer.x, footer.y, footer.width, 1}, color{90, 78, 60, 180});
+		rect switch_rect{};
+		rect logout_rect{};
+		system_footer_buttons(footer, switch_rect, logout_rect);
+		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
+		draw_kit_button(target, buttons, ctx.dialog_font_label, switch_rect, lang::get("world.switch_character"),
+		                ui_widgets::kit_btn_xl_normal, m_switch_hover, false);
+		draw_kit_button(target, buttons, ctx.dialog_font_label, logout_rect, lang::get("world.logout"),
+		                ui_widgets::kit_btn_l_normal, m_logout_hover, false);
+		return;
+	}
 	if (page != page_graphics || !resolution_pending())
 	{
 		return;
@@ -952,6 +994,32 @@ void settings_dialog::render_page_footer(renderer& target, int page, const rect&
 bool settings_dialog::handle_page_footer_event(const event& incoming, int page, const rect& footer,
                                                screen_context& ctx)
 {
+	if (page == page_system && has_session_actions())
+	{
+		rect switch_rect{};
+		rect logout_rect{};
+		system_footer_buttons(footer, switch_rect, logout_rect);
+		if (incoming.type == event_type::mouse_move)
+		{
+			m_switch_hover = switch_rect.contains(incoming.x, incoming.y);
+			m_logout_hover = logout_rect.contains(incoming.x, incoming.y);
+			return false;
+		}
+		if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left)
+		{
+			if (switch_rect.contains(incoming.x, incoming.y) && m_on_switch_character)
+			{
+				m_on_switch_character();
+				return true;
+			}
+			if (logout_rect.contains(incoming.x, incoming.y) && m_on_logout)
+			{
+				m_on_logout();
+				return true;
+			}
+		}
+		return false;
+	}
 	if (page != page_graphics || !resolution_pending())
 	{
 		return false;

@@ -20,24 +20,50 @@ namespace
 {
 // the on-character equipment layer order, drawn back-to-front so a held weapon / shield sits over the
 // body and armour: clothing/armour first, then the hands. Keyed by equip_position; an unlisted slot draws
-// last. (The original's exact per-direction sub-order is undocumented; the model paks already bake the
-// per-facing weapon side, so a fixed slot order reads correctly for the common cases.)
+// last. Scaled x10 so a cape can slot at a half-step (see cape_over_body_rank). (The model paks already bake
+// the per-facing weapon side, so a fixed slot order reads correctly for the common cases.)
 int equip_layer_rank(int equip_position)
 {
 	using ep = game::equip_position;
 	switch (static_cast<ep>(equip_position))
 	{
-	case ep::back: return 0;       // cape
-	case ep::pants: return 1;
-	case ep::leggings: return 2;   // boots
-	case ep::body: return 3;       // chest armour
-	case ep::arms: return 4;
-	case ep::head: return 5;       // helm (over the hair)
-	case ep::left_hand: return 6;  // shield / off-hand
-	case ep::right_hand: return 7; // one-handed weapon
-	case ep::two_hand: return 8;   // two-handed weapon / bow
-	default: return 9;             // neck / fingers: no world overlay, drawn last if ever present
+	case ep::back: return 0;        // cape (its real depth is facing-driven; see cape_over_body_rank)
+	case ep::pants: return 10;
+	case ep::leggings: return 20;   // boots
+	case ep::body: return 30;       // chest armour
+	case ep::arms: return 40;
+	case ep::head: return 50;       // helm (over the hair)
+	case ep::left_hand: return 60;  // shield / off-hand
+	case ep::right_hand: return 70; // one-handed weapon
+	case ep::two_hand: return 80;   // two-handed weapon / bow
+	default: return 90;             // neck / fingers: no world overlay, drawn last if ever present
 	}
+}
+
+// a cape's depth changes with facing, mirroring the original client's _cMantleDrawingOrder table (indexed
+// there by direction 1-8; our facing 0-7 equals that index minus one). Three phases:
+//   0 = BEHIND the body (drawn in the under-body pass; the body then occludes it) - facing the camera
+//   1 = OVER all other gear (frontmost) - facing away, the cape covers the back
+//   2 = above the head but below the hands - the side facings
+// N/NE/E show the back so the cape is frontmost; SE/S/SW face us so it hides behind the body; W/NW are sideways.
+constexpr int cape_phase_for_facing(std::uint8_t facing)
+{
+	constexpr int phase[game::direction_count] = {1, 1, 1, 0, 0, 0, 2, 2};
+	return phase[facing % game::direction_count];
+}
+
+// true when the cape hides behind the body for this facing (phase 0), so the under-body pass draws it and the
+// over-body pass skips it.
+constexpr bool cape_behind_body(std::uint8_t facing)
+{
+	return cape_phase_for_facing(facing) == 0;
+}
+
+// the over-body draw rank of a cape at this facing: frontmost (phase 1, over every rank) or just above the
+// head but below the hands (phase 2, between head=50 and left_hand=60). Phase-0 capes never reach here.
+constexpr int cape_over_body_rank(std::uint8_t facing)
+{
+	return cape_phase_for_facing(facing) == 1 ? 1000 : 55;
 }
 } // namespace
 
@@ -113,44 +139,91 @@ sprite_collection* player_renderer::equipment_pak(const std::string& model)
 	return raw;
 }
 
+// true when this worn piece is a cape (back slot).
+namespace
+{
+bool is_cape(const equipped_visual& piece)
+{
+	return static_cast<game::equip_position>(piece.equip_position) == game::equip_position::back;
+}
+} // namespace
+
+// draws one worn piece's model sheet at the shared body pose; a no-op for a model with no pak or no art for
+// this action. `item_sprite` is the (action, sex) sheet slot common to every piece.
+void player_renderer::draw_worn_piece(const equipped_visual& piece, std::size_t item_sprite, std::size_t frame,
+                                      int x, int y)
+{
+	sprite_collection* pak = equipment_pak(piece.model);
+	if (pak == nullptr || item_sprite >= pak->slot_count())
+	{
+		return;
+	}
+	sprite& sheet = (*pak)[item_sprite];
+	// a placeholder slot (a single tiny frame) means this action has no art for the piece - skip it
+	if (sheet.get_frame_count() < game::direction_count)
+	{
+		return;
+	}
+	sheet.draw(m_target, frame, x, y);
+}
+
+std::size_t player_renderer::worn_item_sprite(const game::appearance& look, std::uint8_t action_id) const
+{
+	const int sex = look.sex % game::appearance_sex_count;
+	const auto action = static_cast<std::size_t>(action_id);
+	// the model paks lay each character action out as a sprite: 0-11 male, 12-23 female (recipe), so the slot
+	// is action + sex*entity_action_count, and the frame is the SAME body animation frame.
+	return action + (sex == 1 ? static_cast<std::size_t>(game::entity_action_count) : 0u);
+}
+
+void player_renderer::draw_equipment_under_body(const game::appearance& look,
+                                                std::span<const equipped_visual> worn, std::uint8_t action_id,
+                                                std::size_t frame, int x, int y, std::uint8_t facing)
+{
+	if (worn.empty() || !cape_behind_body(facing))
+	{
+		return; // nothing hides behind the body at this facing
+	}
+	const std::size_t item_sprite = worn_item_sprite(look, action_id);
+	for (const equipped_visual& piece : worn)
+	{
+		if (is_cape(piece))
+		{
+			draw_worn_piece(piece, item_sprite, frame, x, y);
+		}
+	}
+}
+
 void player_renderer::draw_equipment(const game::appearance& look, std::span<const equipped_visual> worn,
-                                     std::uint8_t action_id, std::size_t frame, int x, int y)
+                                     std::uint8_t action_id, std::size_t frame, int x, int y,
+                                     std::uint8_t facing)
 {
 	if (worn.empty())
 	{
 		return;
 	}
-	const int sex = look.sex % game::appearance_sex_count;
-	const auto action = static_cast<std::size_t>(action_id);
-	// the model paks lay each character action out as a sprite: 0-11 male, 12-23 female (recipe), so the slot
-	// is action + sex*entity_action_count, and the frame is the SAME body animation frame.
-	const std::size_t item_sprite =
-		action + (sex == 1 ? static_cast<std::size_t>(game::entity_action_count) : 0u);
+	const std::size_t item_sprite = worn_item_sprite(look, action_id);
 
-	// draw in slot layer order (a held weapon over the body); the input order is not guaranteed.
+	// draw in slot layer order (a held weapon over the body); the input order is not guaranteed. A cape gets a
+	// facing-dependent rank; a behind-the-body cape (phase 0) is skipped here (draw_equipment_under_body drew it).
+	const auto piece_rank = [facing](const equipped_visual& p)
+	{ return is_cape(p) ? cape_over_body_rank(facing) : equip_layer_rank(p.equip_position); };
 	std::vector<const equipped_visual*> order;
 	order.reserve(worn.size());
 	for (const equipped_visual& piece : worn)
 	{
+		if (is_cape(piece) && cape_behind_body(facing))
+		{
+			continue; // hidden behind the body for this facing - already drawn under
+		}
 		order.push_back(&piece);
 	}
-	std::sort(order.begin(), order.end(), [](const equipped_visual* a, const equipped_visual* b)
-	          { return equip_layer_rank(a->equip_position) < equip_layer_rank(b->equip_position); });
+	std::sort(order.begin(), order.end(), [&](const equipped_visual* a, const equipped_visual* b)
+	          { return piece_rank(*a) < piece_rank(*b); });
 
 	for (const equipped_visual* piece : order)
 	{
-		sprite_collection* pak = equipment_pak(piece->model);
-		if (pak == nullptr || item_sprite >= pak->slot_count())
-		{
-			continue;
-		}
-		sprite& sheet = (*pak)[item_sprite];
-		// a placeholder slot (a single tiny frame) means this action has no art for the piece - skip it
-		if (sheet.get_frame_count() < game::direction_count)
-		{
-			continue;
-		}
-		sheet.draw(m_target, frame, x, y);
+		draw_worn_piece(*piece, item_sprite, frame, x, y);
 	}
 }
 

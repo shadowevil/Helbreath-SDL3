@@ -10,6 +10,7 @@
 
 #include "shared/db/database.h"
 #include "shared/game/player.h"
+#include "shared/net/cache_service.h"
 #include "shared/net/connection.h"
 #include "shared/net/protocol.h"
 #include "shared/net/tcp_socket.h"
@@ -48,10 +49,11 @@ struct ground_item_config
 class world_runtime
 {
 public:
-	world_runtime(hb::shared::db::database& player, hb::shared::db::database& gamedata, map_service& maps,
-	              creature_service& creatures, item_service& items, const combat_config& combat,
-	              const leveling_config& leveling, const ground_item_config& ground,
-	              std::uint16_t interserver_port, std::uint16_t game_port, std::size_t max_players);
+	world_runtime(hb::shared::db::database& player, hb::shared::db::database& gamedata,
+	              hb::shared::db::database& world, map_service& maps, creature_service& creatures,
+	              item_service& items, const combat_config& combat, const leveling_config& leveling,
+	              const ground_item_config& ground, std::uint16_t interserver_port, std::uint16_t game_port,
+	              std::size_t max_players);
 
 	// Runs until run_seconds elapses (0 = run forever). Returns 0 on a clean exit, 1 if a
 	// listener could not be opened.
@@ -78,16 +80,31 @@ private:
 		double settled_at_seconds = 0.0;  // time the player's current step finishes sliding onto its tile;
 		                                  // creatures only strike a target that is fully settled (not gliding)
 		double flinch_until = 0.0;        // staggered by a hit until this time: moves are rejected while it plays
+		bool dead = false;                // killed and awaiting a player-triggered revive: immovable, cannot act,
+		                                  // and never persisted as a death state (save writes the revived state)
 		// vital pools (computed from the character's stats at enter; current changes with combat/regen).
 		// Authoritative HP lives here - the client mirrors it for the bar via entity_hp.
 		int current_hp = 1, max_hp = 1;
 		int current_mp = 0, max_mp = 0;
 		int current_sp = 0, max_sp = 0;
 		int hunger = 0, max_hunger = 0;
-		stat_block stats;                 // the character's six primary stats + level (regen dice + cap checks)
+		// fractional debt carried between steps so running's sub-1 SP cost per tile and hunger's sub-1 loss per
+		// SP accumulate smoothly (see handle_move): SP is spent once run_sp_debt crosses 1, hunger once its debt
+		// crosses 1. Reset is harmless (they only ever hold < 1).
+		double run_sp_debt = 0.0;
+		double hunger_debt = 0.0;
+		stat_block stats;                 // the character's seven primary stats + level (vitals, regen dice, cap checks)
+		int unspent_stat_points = 0;      // level-up points earned but not yet allocated; reconciled at world-enter
+		                                  // (base + allocated + unspent == earned) and spent via allocate_stats_request
 		std::uint64_t experience = 0;     // experience INTO the current level (per-level storage; resets on
 		                                  // level-up). The level itself is authoritative in stats.level.
-		double last_regen_seconds = 0.0;  // monotonic time of the last HP-regen tick (0 = not yet seeded)
+		// per-pool passive regen bookkeeping: the monotonic time of the last tick and the randomized wait until
+		// the next one, for each of HP / MP / SP (0 last = not yet seeded). last_run_seconds is when the player
+		// last took a running step - SP regen pauses for a short window after it (regen only while not running).
+		double last_hp_regen_seconds = 0.0, next_hp_regen_seconds = 0.0;
+		double last_mp_regen_seconds = 0.0, next_mp_regen_seconds = 0.0;
+		double last_sp_regen_seconds = 0.0, next_sp_regen_seconds = 0.0;
+		double last_run_seconds = 0.0;
 		int spawn_x = 0, spawn_y = 0;     // the character's enter tile (its respawn point for now)
 		double last_attack_seconds = 0.0; // monotonic time of the last melee swing (attack-cooldown floor)
 		// object ids this connection has been told about (its current interest set). The interest
@@ -204,7 +221,9 @@ private:
 	// Warp a player onto a teleport: resolve the destination (-1,-1 -> dest map initial point), drop the
 	// player from the old map's observers, switch map + snap, reset the interest sets, tell the client to
 	// load the new map, re-stream the new AOI, and persist. No-op (logged) if the destination is invalid.
-	void perform_warp(client_session& session, const map_teleport& teleport);
+	// Warp a player to a teleport destination (snap + re-stream + persist). Returns false when the destination
+	// cannot resolve (the warp is aborted and nothing changes); revive_player relies on this to stay dead.
+	bool perform_warp(client_session& session, const map_teleport& teleport);
 	// Completes any teleport whose mover has now finished sliding fully onto the tile (now >= the session's
 	// teleport_resolve_seconds): allowed -> warp; rejected -> clear the lock and log once. Players only.
 	void resolve_pending_teleports(double now);
@@ -214,6 +233,10 @@ private:
 	// row. Called right before a player disconnects, on a periodic world-save timer, and at shutdown.
 	// No-op for sessions that have not entered.
 	void save_player(const client_session& session);
+	// Writes a session's seven primary stats + unspent point pool back to its characters row. Called from
+	// the allocation handler (immediate durability after a spend) and folded into the periodic save so the
+	// world-enter point reconciliation is banked. No-op for sessions that have not entered.
+	void persist_stats(const client_session& session);
 	// Saves every entered session's position (the periodic world save / shutdown flush).
 	void save_all_players();
 	// Locate an owned inventory item by its wire guid; returns session.inventory.end() when the character does
@@ -239,6 +262,10 @@ private:
 	// Run one item's use-effect on the user (dispatch on effect_id): heal rolls [value1, value2] into HP and
 	// streams the new HP. Effects that change other state add their own cases here.
 	void apply_item_effect(client_session& session, const item_definition& def);
+	// Stream the player's private stamina + hunger pools to their own client (vitals_update). HP has its own
+	// entity_hp channel; SP/hunger have no other incremental push, so running (spends SP) and eating (restores
+	// hunger) call this after mutating the pools.
+	void send_player_vitals(client_session& session);
 	// Spend one activation of an owned item: bump the per-instance usage_count and, once it reaches max_usage,
 	// destroy one unit (a stack loses one; the last unit's row + inventory entry are removed). Persists to db.
 	void consume_item_usage(client_session& session, hb::shared::net::inventory_item& item,
@@ -323,6 +350,14 @@ private:
 	// potion-leaning original cadence). A dead player (mid-respawn) is skipped; a healed player gets an
 	// entity_hp push so their bar climbs. MP/SP regen waits until something consumes them.
 	void regen_players(double now);
+	// Tick one passive-regen pool for a session: on a randomized interval (shortened by the primary + secondary
+	// regen stats), restore a rolled amount (scaled up by the primary stat). Advances last/next timers; returns
+	// true when the pool actually gained this call (so the caller streams the change). secondary_stat < 0 = none.
+	[[nodiscard]] bool regen_pool(double now, int& current, int max, const regen_config& cfg, double& last,
+	                              double& next, int primary_stat, int secondary_stat);
+	// Normalizes a stat onto 0..1 from the base floor (character_stat_base) to the per-stat cap - the shared
+	// ramp behind STR melee damage scaling and pool regen. At/below the floor -> 0, at/above the cap -> 1.
+	[[nodiscard]] double stat_ramp(int stat) const;
 	void tick_npcs(double now);
 	// Re-evaluate one npc's behaviour state and (re)plan its path. now is the loop time in seconds.
 	void decide_npc(npc& subject, const hb::shared::game::map_data& map, double now);
@@ -345,8 +380,17 @@ private:
 	// the attacker's cooldown, roll hand damage minus the creature's defense (min 1), apply it, broadcast
 	// the swing to nearby clients, and kill the creature when it drops to 0. now is the loop time in seconds.
 	void handle_attack(client_session& session, const hb::shared::net::attack_request& request, double now);
+	// Applies percentage defense mitigation to a raw damage figure: mitigation = min(defense_cap,
+	// defense/(defense + defense_k)), so defense scales a FRACTION off the hit (never a flat wall) and is
+	// capped (combat.defense.cap). Universal - every combat damage site (player->creature, creature->creature,
+	// and creature->player once armor lands) routes through this. Result is floored at 1.
+	[[nodiscard]] int mitigated_damage(int raw, int defense) const;
+	// The player's total defense: the sum of the defense of every EQUIPPED armor piece (item_service enforces
+	// that only armor carries defense, so non-armor equips contribute 0). Fed into mitigated_damage when a
+	// creature strikes the player. Recomputed per hit (the equipped set is small).
+	[[nodiscard]] int player_defense(const client_session& session) const;
 	// A creature strikes its acquired target (the adjacent player): roll its damage, apply to the player's
-	// hp, broadcast the swing, push the new hp to the player's bar, and respawn the player on death.
+	// hp, broadcast the swing, push the new hp to the player's bar, and kill the player at 0 hp.
 	void creature_attack(npc& subject, client_session& target, double now);
 	// A creature strikes another creature (a guard hitting a monster): roll damage minus the victim's
 	// defense, apply it, broadcast the swing, let the victim retaliate, and kill it at 0 hp.
@@ -368,17 +412,44 @@ private:
 	// A level gained recomputes the max pools (their formula has a level term) and full-heals. Always pushes
 	// the result to the client (entity_experience) so the bar - and any level-up's new vitals - stay in sync.
 	void grant_experience(client_session& session, std::uint64_t amount);
-	// Reset a dead player to full hp at its spawn tile, snap it there for every observer, and refresh its
-	// bar. Same-map reposition (no map reload), since the respawn point is the character's enter tile.
-	void respawn_player(client_session& session, double now);
+	// Apply a batch of staged stat-point spends from a client's allocate dialog. Validates the whole batch
+	// against the unspent pool + per-stat cap (rejecting negatives - refund/respec is future wire), applies
+	// it atomically (all-or-nothing), recomputes the max pools (current is preserved), persists, and answers
+	// with stats_updated. A rejected batch changes nothing and simply re-sends the unchanged authoritative
+	// state, so the client's staged UI reverts to the truth.
+	void handle_allocate_stats(client_session& session, const hb::shared::net::allocate_stats_request& request);
+	// Queue a stats_updated to the client carrying the current authoritative stats, unspent pool, and vital
+	// pools. A pure serializer of present state - the caller recomputes vitals first when they changed.
+	void send_stats_updated(client_session& session);
+	// Kill a player: mark the session dead (immovable, cannot act), zero its hp, and switch its authoritative
+	// pose to the dying animation. NO warp - the body stays in place until the player triggers a revive (or a
+	// disconnect/next-login auto-revives). The killing blow's attack_event (killed = 1) drives the dying
+	// animation on observers; the caller has already pushed the player's hp bar to 0.
+	void kill_player(client_session& session, double now);
+	// The home-town destination a revive sends a player to: the faction-home map's initial spawn point
+	// (Aresden -> 'aresden', Elvine -> 'elvine', traveler/other -> the starting map), falling back to the
+	// starting map when the home map is not loaded. Used by revive_player and by the dead-state save.
+	[[nodiscard]] map_teleport revive_destination(const client_session& session) const;
+	// Revive a dead player: clear the dead flag, restore full hp, and warp to revive_destination (the faction-
+	// home town spawn), snapping + re-streaming there and refreshing the hp bar. Reuses the warp path.
+	void revive_player(client_session& session, double now);
 	// Retire creatures whose dying linger has elapsed: tell every observer that knows them they vanished and
 	// erase them from the live population. (Respawn on the spawn timer is a later slice.)
 	void reap_dead_creatures(double now);
 
 	[[nodiscard]] std::size_t population() const;
 
+	// Force-push driver (docs/plans/cache-system.md, phase 4): re-read the world-enter cache resources from
+	// world.db, and if any hash changed since the last check, push the fresh bytes (cache_update) to every
+	// connected client so a live data edit (e.g. an item localization) applies without a relogin. Paced by
+	// cache_recheck_interval_seconds. Chosen over a server console command because the dev servers run
+	// headless under the supervisor (no interactive console).
+	void recheck_cache(double now);
+
 	hb::shared::db::database& m_player;
 	hb::shared::db::database& m_gamedata; // live runtime state: the persisted creature population
+	hb::shared::db::database& m_world;    // static authoring db (map/creature/item defs + the localization cache)
+	hb::shared::net::cache_service m_cache; // world-enter cache authority (loc_item/effect/map/creature)
 	map_service& m_maps;
 	creature_service& m_creatures; // static creature templates + spawn definitions
 	item_service& m_items;         // static base item definitions (resolves item_id -> display_id at entry)
@@ -397,6 +468,7 @@ private:
 	double m_last_world_save_seconds = 0.0; // monotonic time of the last periodic world save
 	double m_last_respawn_seconds = 0.0;    // monotonic time of the last respawn refill pass
 	double m_last_sim_seconds = 0.0;        // monotonic time of the last simulation step (gated to tick_interval)
+	double m_last_cache_recheck_seconds = 0.0; // monotonic time of the last cache data re-hash (force-push)
 	// per-spawn respawn countdown: spawn_id -> earliest time its next instance may roll (set when the spawn
 	// is first noticed under its limit; absent = at limit / not counting down).
 	std::unordered_map<int, double> m_spawn_respawn_time;

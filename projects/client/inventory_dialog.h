@@ -47,6 +47,7 @@ public:
 
 protected:
 	[[nodiscard]] item_drop_target* as_drop_target() override { return this; }
+	void clear_hover() override { m_hover_guid = 0; } // occluded by a window in front: drop the item hover
 	void cancel_drag() override; // a modal stole focus / the bag closed mid-drag: drop the grab, snap home
 	[[nodiscard]] bool draws_content_box_chrome() const override { return false; } // draws its own chest panel
 	[[nodiscard]] bool can_close() const override { return false; }                 // closed by right-click / the bar

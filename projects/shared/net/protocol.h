@@ -58,6 +58,8 @@ enum class message_id : std::uint16_t
 	attack_event = 0x0091,   // server: <attacker> swung at <target> for <damage> (drives anim + numbers)
 	entity_hp = 0x0092,      // server: this entity's current/max HP changed (the player's bar; creatures later)
 	entity_experience = 0x0093, // server: the player's level/experience changed (drives the exp bar + level-ups)
+	vitals_update = 0x0094,  // server: the player's stamina + hunger changed (running spends SP, eating restores
+	                         // hunger); sent only to the owning client (these pools are private)
 	// ground items: the server streams items lying on the map into the client's interest area; the client
 	// drops an owned item onto its own tile and requests pickups. Items live in gamedata.db ground_items as
 	// a per-tile stack (top = highest z); only the top item of a tile is rendered and picked up.
@@ -75,6 +77,19 @@ enum class message_id : std::uint16_t
 	// clock sync: the client asks the world server for its time so the Settings System tab can show it
 	server_time_request = 0x00B0,  // client: what is your clock?
 	server_time_response = 0x00B1, // server: my current unix time (seconds)
+	// death / revive: a killed player stays down (dying animation, immovable) until they choose to revive
+	revive_request = 0x00B2,       // client: revive me at my faction-home town spawn (honored only while dead)
+	// stat allocation: the client stages point spends locally and submits the whole batch; the server
+	// validates against the unspent pool + caps, recomputes vitals, persists, and re-sends the truth.
+	allocate_stats_request = 0x00B3, // client: apply this batch of per-stat point spends (from the unspent pool)
+	stats_updated = 0x00B4,          // server: authoritative stats + unspent points + recomputed vitals (allocate/level-up)
+	// client cache (docs/plans/cache-system.md): the client hash-validates its locally cached copies of
+	// server-authored static content and pulls only what changed. Handshaken once per loading phase (login
+	// for char-select resources, world-enter for in-world resources); the server can also push a fresh copy
+	// to a connected client when the underlying data is edited.
+	cache_sync_request = 0x00C0,  // client: here are the hashes I hold for these resources - what changed?
+	cache_sync_response = 0x00C1, // server: per resource, UNCHANGED or the new hash + canonical bytes
+	cache_update = 0x00C2,        // server push: this resource changed - here is the new hash + bytes
 	// internal login <-> world server channel (never sent by clients)
 	preload_request = 0x0100,
 	preload_response = 0x0101,
@@ -90,10 +105,16 @@ inline constexpr std::size_t character_name_size = 10;
 inline constexpr std::size_t account_name_min_size = 3;
 inline constexpr std::size_t account_password_min_size = 4;
 inline constexpr std::size_t character_slot_count = 4;
-inline constexpr std::size_t character_stat_count = 6; // str, vit, dex, int, mag, chr
-inline constexpr int character_stat_minimum = 10;
-inline constexpr int character_stat_maximum = 14;
-inline constexpr int character_stat_pool = 70;
+inline constexpr std::size_t character_stat_count = 7; // str, vit, dex, int, mag, spi, agi
+// creation model: every stat starts at the base floor, and the player distributes a fixed pool of
+// creation points on top (archetype presets pre-fill them, editable). Enforced identically client-side
+// (the stepper UI) and login-side (create validation). The per-level allocation model that follows uses
+// the same base floor; its limits (per-stat cap, points/level, level cap) are server config streamed at
+// world-enter, NOT fixed here, so tuning propagates without a client rebuild.
+inline constexpr int character_stat_base = 10;         // floor + starting value of every stat
+inline constexpr int character_creation_points = 10;   // points distributed across stats at creation
+inline constexpr int character_stat_creation_sum =     // total of all stats a valid new character has
+	static_cast<int>(character_stat_count) * character_stat_base + character_creation_points;
 // single-use enter-game ticket: a random lowercase-hex string (matches the salt format,
 // 16 bytes -> 32 hex chars). Binds the login server's world preload to the client's
 // subsequent connection to the world server.
@@ -114,6 +135,9 @@ class payload_writer
 {
 public:
 	explicit payload_writer(message_id id);
+	// framing-free byte accumulator (NO leading message id) for building cache resource blobs and other
+	// sub-payloads; pair it with take_bytes(). The message-id constructor stays the normal message path.
+	payload_writer() = default;
 
 	void write_u8(std::uint8_t value);
 	void write_u16(std::uint16_t value);
@@ -129,7 +153,13 @@ public:
 	// truncate; the 1999-style fields stay write_fixed_string. Over-0xffff input is truncated.
 	void write_string(std::string_view text);
 
+	// opaque byte blob: a u32 byte length then the bytes. Carries a whole cache resource's canonical bytes
+	// inside a message; over-length input is truncated to max_cache_blob_size.
+	void write_blob(std::span<const std::uint8_t> bytes);
+
 	[[nodiscard]] message take(delivery_class delivery = delivery_class::reliable_ordered);
+	// the accumulated bytes as-is (the framing-free path: build a blob, then hash/ship it)
+	[[nodiscard]] std::vector<std::uint8_t> take_bytes();
 
 private:
 	std::vector<std::uint8_t> m_bytes;
@@ -149,6 +179,9 @@ public:
 	[[nodiscard]] std::string read_fixed_string(std::size_t field_size);
 	// reads a u16 length then that many bytes; a length past the payload end marks the reader invalid.
 	[[nodiscard]] std::string read_string();
+	// reads a u32 length then that many bytes (the write_blob pairing); a length past the payload end or
+	// over max_cache_blob_size marks the reader invalid.
+	[[nodiscard]] std::vector<std::uint8_t> read_blob();
 
 	[[nodiscard]] bool is_valid() const
 	{
@@ -211,6 +244,21 @@ struct character_summary
 	std::uint16_t level = 1;
 };
 
+// A character-creation archetype preset (dev-authored in world.db archetype_presets): the internal name
+// and the seven starting stat values in canonical order. Delivered to the client through the cache system
+// (cache_resource::archetype_presets, docs/plans/cache-system.md) so the creation screen's optional
+// archetype buttons come straight from the database (a designer re-tunes them with no client rebuild). The
+// name is the INTERNAL value; the client localizes it through the loc_archetype cache (key
+// 'archetype.<name>.name'), falling back to the raw name until it is delivered.
+struct archetype_preset
+{
+	std::string name; // internal name (e.g. "warrior"); localized client-side via the loc_archetype cache
+	std::array<std::uint16_t, character_stat_count> stats{}; // str, vit, dex, int, mag, spi, agi
+};
+// upper bound on the presets carried in one cache blob (well above the five authored today); the count
+// rides as a u8 and both sides clamp to it.
+inline constexpr std::size_t max_archetype_presets = 32;
+
 struct login_request
 {
 	static constexpr message_id id = message_id::login_request;
@@ -254,7 +302,7 @@ struct character_create_request
 	std::string password; // <= account_password_size
 	std::string name;     // <= character_name_size
 	hb::shared::game::appearance look{};
-	std::array<std::uint8_t, character_stat_count> stats{}; // str, vit, dex, int, mag, chr
+	std::array<std::uint8_t, character_stat_count> stats{}; // str, vit, dex, int, mag, spi, agi
 
 	[[nodiscard]] message serialize() const;
 	[[nodiscard]] static std::optional<character_create_request> deserialize(const message& received);
@@ -436,6 +484,19 @@ struct world_enter_response
 	// by entity_experience messages.
 	std::uint64_t experience = 0;
 	std::uint64_t experience_next = 0;
+	// the player's seven primary stats in canonical order (str, vit, dex, int, mag, spi, agi). The client
+	// displays these on the Character sheet; it never derives vitals from them (the server owns that math).
+	std::array<std::uint16_t, character_stat_count> stats{};
+	// points earned but not yet spent (level-ups grant them; a fresh character has 0). The Level-Up
+	// allocate dialog spends from this pool and submits a batch; the server re-sends the reconciled total.
+	std::uint16_t unspent_stat_points = 0;
+	// allocation limits, streamed from server config so tuning propagates without a client rebuild: the
+	// base/floor value every stat starts at, the per-stat hard cap, the points granted per level, and the
+	// level cap. The client uses these to drive + bound the allocate UI.
+	std::uint16_t stat_base = 10;
+	std::uint16_t stat_cap = 200;
+	std::uint16_t stat_points_per_level = 3;
+	std::uint16_t stat_max_level = 160;
 	// the spawned character's vital pools (current + max) and hunger. current == max on entry (no combat
 	// yet); the client draws these as the bottom-left bars and updates them as combat/regen messages arrive.
 	std::int32_t hp = 0;
@@ -453,6 +514,13 @@ struct world_enter_response
 	// the CRITICAL strike's reach in tiles (Chebyshev). Bare-hand basic attacks are always 1 tile; the
 	// critical is the only attack that reaches farther (overrides the melee range). The client mirrors this.
 	std::int32_t crit_attack_range = 2;
+	// the bare-hand melee range (worldserver.json) the Character sheet shows when no weapon is worn, plus the
+	// STR melee bonus at max STR in basis points (1000 = +100%). The sheet mirrors the server's damage formula
+	// to show the player's potential range: roll * (1 + str_frac), where str_frac ramps linearly from 0 at
+	// stat_base to (str_damage_bonus_bp / 1000) at stat_cap. Streamed so the client never hardcodes the curve.
+	std::uint16_t hand_damage_min = 1;
+	std::uint16_t hand_damage_max = 5;
+	std::uint16_t str_damage_bonus_bp = 1000;
 	// the player's own identity (team + PvP state). The client uses these to compute the relationship to
 	// other entities (cursor/nameplate). Default traveler/civilian/innocent until factions are assignable.
 	std::uint8_t faction = 0;       // hb::shared::game::faction (0 = traveler)
@@ -541,6 +609,203 @@ struct server_time_response
 	[[nodiscard]] static std::optional<server_time_response> deserialize(const message& received);
 };
 
+// Client -> server: the dead player asks to be revived at their faction-home town spawn. No payload - the
+// server knows which session sent it and ignores the request unless that session is actually dead.
+struct revive_request
+{
+	static constexpr message_id id = message_id::revive_request;
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<revive_request> deserialize(const message& received);
+};
+
+// The client stages point spends in its Level-Up allocate dialog and submits the whole batch at once
+// (never per point). deltas are signed and in canonical stat order: positive spends from the unspent
+// pool onto that stat. Negative (refund/respec) is reserved for the future and rejected today. The
+// server validates the batch (pool sufficiency, per-stat cap, no negatives), applies it atomically
+// (all-or-nothing), recomputes vitals, persists, and answers with stats_updated - which the client
+// adopts wholesale, so a rejected batch simply re-syncs the unchanged truth.
+struct allocate_stats_request
+{
+	static constexpr message_id id = message_id::allocate_stats_request;
+
+	std::array<std::int16_t, character_stat_count> deltas{}; // per-stat point spends, canonical order
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<allocate_stats_request> deserialize(const message& received);
+};
+
+// The authoritative progression state, pushed after a level-up (new points + bigger pools) or an
+// allocate attempt (accepted => new stats; rejected => unchanged). The client replaces its local copy
+// wholesale; there is no partial apply. Vitals are recomputed server-side (the client is only told the
+// numbers); current values are preserved across a recompute (a bigger max does not top you up).
+struct stats_updated
+{
+	static constexpr message_id id = message_id::stats_updated;
+
+	std::array<std::uint16_t, character_stat_count> stats{}; // canonical order (str, vit, dex, int, mag, spi, agi)
+	std::uint16_t unspent_stat_points = 0;
+	std::int32_t hp = 0;
+	std::int32_t max_hp = 0;
+	std::int32_t mp = 0;
+	std::int32_t max_mp = 0;
+	std::int32_t sp = 0;
+	std::int32_t max_sp = 0;
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<stats_updated> deserialize(const message& received);
+};
+
+//============================================================================
+// client cache (docs/plans/cache-system.md)
+//============================================================================
+
+// the only locale today (the client sends it in every cache_sync_request; the server pushes it). enUS is
+// the authoring default; multi-locale is a later slice that keys the loc_* resources per locale.
+inline constexpr std::string_view cache_default_locale = "enUS";
+// how many resources one cache handshake may name (well above the v1 set; the count rides as a u8)
+inline constexpr std::size_t max_cache_resources = 32;
+// a single resource's canonical bytes are length-prefixed by a u32; this bounds one blob well above any
+// real content size (all localized text for a namespace is a few KB) while capping a malformed length.
+inline constexpr std::size_t max_cache_blob_size = 1u << 20; // 1 MiB
+
+// The server-authored static resources the cache delivers. The id rides the wire as a u16 and is STABLE
+// (never renumbered): structure resources in 1..9, localization slices in 10..19. Structure is locale-free;
+// the loc_* slices are per-locale. Only the v1 set is listed - the atlases and the item/creature/map
+// STRUCTURE caches join later with their wire-simplification consumers (docs/plans/cache-system.md).
+enum class cache_resource : std::uint16_t
+{
+	archetype_presets = 1, // structure: creation presets (code + seven stats) - char-select phase
+	items = 2,             // structure: item definitions (display + enum codes + effect) - world-enter phase
+	creatures = 3,         // structure: creature templates (display_id + internal_name) - world-enter phase
+	loc_archetype = 10,    // strings: 'archetype.*' names - char-select phase
+	loc_item = 11,         // strings: 'item.*' names + descriptions - world-enter phase
+	loc_effect = 12,       // strings: 'effect.*' description templates - world-enter phase
+	loc_map = 13,          // strings: 'map.*' names - world-enter phase
+	loc_creature = 14,     // strings: 'creature.*' names - world-enter phase
+};
+
+// One item DEFINITION as the client cache carries it (cache_resource::items): everything the client needs to
+// render an owned/ground item from its item_id alone, so the gameplay messages (inventory_item,
+// ground_item_appeared) no longer repeat it per instance. Server-authority fields (max_usage, cooldown, ...)
+// are deliberately absent - the server enforces those. The names ride raw; the client localizes them via the
+// loc_item/loc_effect caches. ids + enum codes are u16 (uniform); the effect VALUES are per-definition here
+// (same for every instance of the item). Sorted by id in the blob (see serialize_items_blob).
+struct item_cache_row
+{
+	std::uint16_t id = 0;             // world.db items(id) - the key inventory_item/ground_item reference
+	std::string item_name;            // internal name (loc_item key + raw fallback)
+	std::uint16_t display_id = 0;     // client display catalog id (the icon to draw)
+	std::uint16_t equip_position = 0; // equip_position enum
+	std::uint16_t material_type = 0;  // material_type enum
+	std::uint16_t item_type = 0;      // item_type enum
+	std::uint16_t item_sub_type = 0;  // item_sub_type enum
+	std::uint16_t effect_id = 0;      // item_effect enum (0 = none)
+	std::uint16_t effect_type = 0;    // effect_trigger enum (0 = none, on_use = 1)
+	std::int32_t effect_value1 = 0;   // feeds the effect's {v1}
+	std::int32_t effect_value2 = 0;   // feeds the effect's {v2}
+	std::string effect_name;          // effect internal name (loc_effect key + raw fallback; empty = no effect)
+	std::int16_t max_stack = 1;       // 1 = no stacking; N = stack to N; -1 = unlimited
+	std::uint16_t damage_min = 0;     // melee damage range for a WEAPON (0 for non-weapons); shown in the tooltip
+	std::uint16_t damage_max = 0;     // (the server rolls this range on an attack; the client only displays it)
+	std::uint16_t defense = 0;        // defense for an ARMOR/CLOTHING item (0 otherwise, enforced server-side);
+	                                  // shown in the tooltip + summed into the wearer's total defense on the sheet
+	std::uint8_t sex_restriction = 0; // sex_requirement enum (0 = any); the client blocks a wrong-sex equip and
+	                                  // shows a "<sex> only" line in the tooltip (the server also enforces it)
+};
+
+// One creature TEMPLATE as the client cache carries it (cache_resource::creatures): enough to resolve a
+// streamed creature from its TEMPLATE id alone - the art handle (display_id) and the internal name (which
+// keys loc_creature and disambiguates shared art, e.g. the three guard templates that share one art). All
+// gameplay stats stay server-only. Sorted by id in the blob.
+struct creature_cache_row
+{
+	std::uint16_t id = 0;         // world.db creatures(id) - the template id entity_appeared references
+	std::uint16_t display_id = 0; // entity_registry art handle (the sprite to draw)
+	std::string internal_name;    // template internal name (loc_creature key + raw fallback)
+};
+
+// one localization row as the cache carries it: the dotted key and its text for one locale. A loc_*
+// resource's canonical blob is these rows sorted by key (serialize_localization_blob below).
+struct localization_row
+{
+	std::string key;
+	std::string text;
+};
+
+// Canonical cache-blob codecs. The server serializes a resource's rows to these exact bytes, hashes them,
+// and ships them; the client stores the bytes verbatim, re-hashes them (shared/util/hash.h), and parses
+// them back with the matching reader - so the two sides agree on the hashed bytes by construction. The
+// caller pre-sorts rows (by key / by code) so the bytes are stable across runs and machines.
+[[nodiscard]] std::vector<std::uint8_t> serialize_localization_blob(const std::vector<localization_row>& rows);
+[[nodiscard]] std::vector<localization_row> parse_localization_blob(std::span<const std::uint8_t> bytes);
+[[nodiscard]] std::vector<std::uint8_t> serialize_archetype_blob(const std::vector<archetype_preset>& presets);
+[[nodiscard]] std::vector<archetype_preset> parse_archetype_blob(std::span<const std::uint8_t> bytes);
+[[nodiscard]] std::vector<std::uint8_t> serialize_items_blob(const std::vector<item_cache_row>& rows);
+[[nodiscard]] std::vector<item_cache_row> parse_items_blob(std::span<const std::uint8_t> bytes);
+[[nodiscard]] std::vector<std::uint8_t> serialize_creatures_blob(const std::vector<creature_cache_row>& rows);
+[[nodiscard]] std::vector<creature_cache_row> parse_creatures_blob(std::span<const std::uint8_t> bytes);
+
+// Client -> server: the hashes the client holds for a set of cache resources, plus the locale it wants
+// strings in. The server answers each with UNCHANGED or the fresh bytes. Sent once per loading phase
+// (login for char-select resources; world-enter for in-world resources).
+struct cache_sync_request
+{
+	static constexpr message_id id = message_id::cache_sync_request;
+
+	// one requested resource + the hash the client currently holds for it (0 = "I have nothing, always send")
+	struct entry
+	{
+		std::uint16_t resource = 0;    // cache_resource
+		std::uint64_t client_hash = 0;
+	};
+
+	std::string locale;           // e.g. "enUS" (the only locale today); applies to the loc_* resources
+	std::vector<entry> resources; // <= max_cache_resources
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<cache_sync_request> deserialize(const message& received);
+};
+
+// Server -> client: per requested resource, whether the client's copy is current. When it is not (or the
+// client had none) the fresh hash + canonical bytes ride along; the client stores the bytes verbatim,
+// re-hashes them on its next handshake, and parses them for use. All requested resources ride in this one
+// bundled message today (comfortably under the transport cap at current content sizes); if the bundle ever
+// approaches the cap, per-resource delivery (one cache_update per changed resource) is the documented next
+// step (docs/plans/cache-system.md).
+struct cache_sync_response
+{
+	static constexpr message_id id = message_id::cache_sync_response;
+
+	struct entry
+	{
+		std::uint16_t resource = 0;      // cache_resource
+		bool changed = false;            // false = the client's copy is current (bytes omitted)
+		std::uint64_t server_hash = 0;   // the authoritative hash (sent either way, for the client's record)
+		std::vector<std::uint8_t> bytes; // the canonical resource bytes (present only when changed)
+	};
+
+	std::vector<entry> resources; // <= max_cache_resources
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<cache_sync_response> deserialize(const message& received);
+};
+
+// Server -> a connected client: a resource the client cares about changed on the server (a live data edit
+// the periodic re-check caught). Carries the full new bytes so the client refreshes without re-handshaking;
+// it stores + re-parses exactly as it would a cache_sync_response refresh.
+struct cache_update
+{
+	static constexpr message_id id = message_id::cache_update;
+
+	std::uint16_t resource = 0;      // cache_resource
+	std::uint64_t server_hash = 0;
+	std::vector<std::uint8_t> bytes; // the canonical resource bytes
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<cache_update> deserialize(const message& received);
+};
+
 // What KIND of entity an entity_appeared describes - the leading discriminator the client reads to pick
 // the renderer and how to interpret the rest of the message. player => use `look` (the appearance) +
 // the player_renderer; creature => use `display_id` (the entity_registry art handle) + the
@@ -580,16 +845,26 @@ struct entity_appeared
 	std::uint8_t direction = 0;
 	hb::shared::game::appearance look{};  // players: the layered appearance
 	std::uint16_t display_id = 0;         // creatures: the entity_registry art handle
+	std::uint16_t creature_id = 0;        // creatures: the world.db creatures TEMPLATE id (0 for players). The
+	                                      // client resolves the localized name from it via the creatures cache
+	                                      // (creature.<internal_name>.name) - which disambiguates shared art
+	                                      // (the three guard templates share one display_id). Sent empty `name`
+	                                      // for creatures; the further slim of the player-only fields (look /
+	                                      // name / worn) for creatures via kind-conditional serialization is a
+	                                      // documented follow-up (docs/plans/cache-system.md).
 	std::uint16_t attack_delay_ms = 0;    // creatures: the swing speed (its attack ATime); the client times
 	                                      // its attack ANIMATION to this so a slow creature swings slowly. 0
 	                                      // for players (their swing speed rides world_enter_response).
-	std::string name; // <= character_name_size
+	std::string name; // players: the character name (<= character_name_size); empty for creatures
 	// identity for the client's relationship() (cursor frame + nameplate color). faction applies to every
 	// entity; engagement/criminal are meaningful only for player entities; invulnerable marks a keeper.
 	std::uint8_t faction = 0;       // hb::shared::game::faction
 	std::uint8_t engagement = 0;    // hb::shared::game::engagement (players)
 	std::uint8_t invulnerable = 0;  // 1 = keeper (never damaged; friendly cursor)
 	std::int32_t criminal_count = 0; // players: > 0 = flagged (red)
+	std::uint8_t dead = 0;           // 1 = a corpse (killed, awaiting revive, or a lingering creature body): the
+	                                 // client streams it straight into the held dying pose instead of standing,
+	                                 // so an observer entering range after the killing blow still sees a corpse
 	std::vector<worn_item> worn;     // players: the worn equipment overlays (seeds the client's per-entity
 	                                 // cache on first sighting; entity_equipment_updated overrides it). Empty
 	                                 // for creatures.
@@ -725,13 +1000,28 @@ struct entity_experience
 	[[nodiscard]] static std::optional<entity_experience> deserialize(const message& received);
 };
 
+// Server -> client: the player's stamina (SP) and hunger changed. HP has its own entity_hp channel; SP and
+// hunger have no incremental push otherwise, so running (which spends SP) and eating (which restores hunger)
+// stream through this. Sent only to the owning client - these pools are private (not broadcast to observers).
+struct vitals_update
+{
+	static constexpr message_id id = message_id::vitals_update;
+
+	std::int32_t mp = 0, max_mp = 0;
+	std::int32_t sp = 0, max_sp = 0;
+	std::int32_t hunger = 0, max_hunger = 0;
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<vitals_update> deserialize(const message& received);
+};
+
 // Server -> client: a ground item entered the interest area. A tile holds a stack ordered by z; the
 // client renders ONLY the top (highest z) item per tile, and a pickup always takes the top. owner_id is
 // the owning OBJECT id (runtime, matches the local player's object id; 0 = nobody / free-for-all); before
 // owner_protect_until (UTC epoch ms) only the owner may pick it up, and the client fades the icon for
-// non-owners until then. item_name is the INTERNAL
-// name (the client title-cases it for the Alt label; the cache localizes it later) - no server-resolved
-// localized string rides the wire. item_id is the gameplay definition (for the future client cache).
+// non-owners until then. The definition (display_id / internal name) no longer rides the wire - the client
+// resolves it from the items cache by item_id (content_cache::item_of) and localizes the Alt label through
+// loc_item (docs/plans/cache-system.md, items structure cache).
 struct ground_item_appeared
 {
 	static constexpr message_id id = message_id::ground_item_appeared;
@@ -740,12 +1030,10 @@ struct ground_item_appeared
 	std::int16_t x = 0;                    // tile position
 	std::int16_t y = 0;
 	std::uint16_t z = 0;                    // per-tile stack layer; top (highest z) is the rendered/pickable one
-	std::uint32_t item_id = 0;             // world.db items(id) - the gameplay definition (future cache key)
-	std::uint16_t item_display_id = 0;     // art handle (the ground icon to draw)
+	std::uint32_t item_id = 0;             // world.db items(id) - the definition the client resolves from the cache
 	std::uint32_t owner_id = 0;            // owning character id (0 = nobody / free-for-all)
 	std::uint64_t owner_protect_until = 0; // UTC epoch ms; before it, only owner_id may pick up (fade + gate)
-	std::uint16_t quantity = 1;            // stack quantity of this single instance
-	std::string item_name;                 // internal item name (title-cased client-side for the Alt label)
+	std::uint32_t quantity = 1;            // stack quantity of this single instance (u32 so gold reaches millions)
 
 	[[nodiscard]] message serialize() const;
 	[[nodiscard]] static std::optional<ground_item_appeared> deserialize(const message& received);
@@ -784,7 +1072,7 @@ struct drop_item_request
 	static constexpr message_id id = message_id::drop_item_request;
 
 	std::uint64_t guid = 0;      // player.db player_items.guid of the item to drop
-	std::uint16_t quantity = 0;  // how many to drop (0 = the whole stack); clamped server-side to [1, stack]
+	std::uint32_t quantity = 0;  // how many to drop (0 = the whole stack); clamped server-side to [1, stack]
 
 	[[nodiscard]] message serialize() const;
 	[[nodiscard]] static std::optional<drop_item_request> deserialize(const message& received);
@@ -820,37 +1108,20 @@ struct action_notice
 // is the durable instance id the client will reference for drag/equip/drop. location says whether it sits in
 // the bag, is worn, or is in storage; pos_x/pos_y/pos_z are inventory-panel-relative (the free-floating
 // layout). Internal channel, so plain values over packing (matches entity_appeared's reasoning).
+// Slimmed to the per-INSTANCE state only (docs/plans/cache-system.md, items structure cache): everything
+// definitional (display_id, the enum codes, the effect id/type/values, the internal item + effect names) is
+// no longer repeated per item - the client looks it all up from the items cache by item_id (content_cache::
+// item_of) and localizes the names through loc_item/loc_effect. What stays is what varies per owned instance:
+// the durable guid, which definition it is (item_id), how many, where it lives, and its panel spot.
 struct inventory_item
 {
-	std::uint64_t guid = 0;          // player.db player_items.guid (durable instance id)
-	std::uint32_t item_id = 0;       // world.db items(id) - the gameplay definition
-	std::uint32_t display_id = 0;    // client display catalog id - the icon to draw
-	std::uint16_t quantity = 1;
-	std::uint8_t equip_position = 0; // equip_position enum (the worn slot; 0 = none)
-	std::uint8_t item_type = 0;      // item_type enum (the broad category, for the tooltip)
-	std::uint8_t item_sub_type = 0;  // item_sub_type enum (the specific kind)
-	std::uint8_t material_type = 0;  // material_type enum
-	std::uint8_t location = 0;       // item_location enum: 0 inventory, 1 equipped, 2 storage
-	std::int16_t pos_x = 0;          // inventory-panel-relative position (free-floating layout)
+	std::uint64_t guid = 0;    // player.db player_items.guid (durable instance id)
+	std::uint32_t item_id = 0; // world.db items(id) - the definition the client resolves from the items cache
+	std::uint32_t quantity = 1; // stack size (u32 so gold reaches millions - the comma display expects it)
+	std::uint8_t location = 0; // item_location enum: 0 inventory, 1 equipped, 2 storage
+	std::int16_t pos_x = 0;    // inventory-panel-relative position (free-floating layout)
 	std::int16_t pos_y = 0;
-	std::uint8_t pos_z = 1;          // draw layer (stacking order on the panel)
-	// the item's use-effect (world.db items.effect_*), so the client can label a consumable's tooltip line and
-	// decide it is double-click-usable. effect_id selects the effect (item_effect enum; 0 = none); value1/value2
-	// feed its {v1}/{v2}; effect_type is the trigger (effect_trigger enum; on_use = double-click). Raw values
-	// only - the localized template is a future cache deliverable; the client injects the values into a minimal
-	// built-in line until then.
-	std::uint8_t effect_id = 0;      // item_effect enum (0 = none)
-	std::int32_t effect_value1 = 0;  // feeds the effect's {v1}
-	std::int32_t effect_value2 = 0;  // feeds the effect's {v2}
-	std::uint8_t effect_type = 0;    // effect_trigger enum (0 = none, on_use = 1)
-	// 1 = the item HAS an authored description (server-authored content, a future cache deliverable). Only the
-	// existence bit rides the wire, never the text: until the cache lands the client shows a placeholder keyed
-	// by the internal name for items that have one, instead of a blank line (localization split, item-systems.md).
-	std::uint8_t has_description = 0;
-	// the INTERNAL item name (lowercase snake_case, e.g. "small_health_potion"); the client title-cases it
-	// for display. NO server-resolved localized string rides the wire - the localized name + description are
-	// server-authored content the future client cache delivers by item_id (localization split, item-systems.md).
-	std::string name;
+	std::uint8_t pos_z = 1;    // draw layer (stacking order on the panel)
 };
 
 // Server -> client: the full snapshot of a character's owned items. Sent once right after world entry, and

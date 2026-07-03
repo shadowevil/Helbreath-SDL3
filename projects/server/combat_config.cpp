@@ -14,7 +14,7 @@ namespace hb::server
 namespace
 {
 
-constexpr std::array<std::string_view, 7> known_terms{"str", "vit", "dex", "int", "mag", "chr", "level"};
+constexpr std::array<std::string_view, 8> known_terms{"str", "vit", "dex", "int", "mag", "spi", "agi", "level"};
 
 [[nodiscard]] bool is_known_term(const std::string& key)
 {
@@ -67,7 +67,8 @@ int pool_formula::evaluate(const stat_block& stats) const
 		else if (term == "dex") value = stats.dexterity;
 		else if (term == "int") value = stats.intelligence;
 		else if (term == "mag") value = stats.magic;
-		else if (term == "chr") value = stats.charisma;
+		else if (term == "spi") value = stats.spirit;
+		else if (term == "agi") value = stats.agility;
 		else if (term == "level") value = stats.level;
 		else continue; // unrecognized (parse already warned); contributes nothing
 		sum += static_cast<double>(value) * multiplier;
@@ -79,10 +80,16 @@ int pool_formula::evaluate(const stat_block& stats) const
 combat_config parse_combat_config(const nlohmann::json& combat)
 {
 	combat_config config;
-	// defaults mirror the verified original formulas (AngelicXXX item bonuses + the curse term excluded)
-	config.max_hp.terms = {{"vit", 3.0}, {"level", 2.0}, {"str", 0.5}};
-	config.max_mp.terms = {{"mag", 2.0}, {"level", 2.0}, {"int", 0.5}};
-	config.max_sp.terms = {{"str", 2.0}, {"level", 2.0}};
+	// pool weights: each stat contributes its share of the pool (HP is VIT-major, MP MAG-major, SP Spirit-major),
+	// plus a flat per-Level bonus so leveling alone still grows the pools. Fully data-driven from worldserver.json.
+	config.max_hp.terms = {{"vit", 3.0}, {"str", 1.8}, {"spi", 1.2}, {"level", 2.0}};
+	config.max_mp.terms = {{"mag", 3.0}, {"int", 1.0}, {"spi", 1.0}, {"level", 2.0}};
+	config.max_sp.terms = {{"spi", 3.0}, {"str", 0.5}, {"vit", 1.0}, {"level", 2.0}};
+	// per-pool regen defaults {interval_min_ms, interval_max_ms, amount_min, amount_max, amount_bonus_max,
+	// interval_cut_max}. SP regenerates faster + heavier (boosted) since running drains it.
+	config.regen_hp = {11000, 19000, 2, 5, 2.0, 0.20};
+	config.regen_mp = {15000, 25000, 1, 3, 2.0, 0.20};
+	config.regen_sp = {6000, 10000, 5, 9, 2.0, 0.20};
 
 	if (!combat.is_object())
 	{
@@ -110,19 +117,49 @@ combat_config parse_combat_config(const nlohmann::json& combat)
 	if (combat.contains("max_sp")) config.max_sp = read_formula(combat["max_sp"], config.max_sp);
 
 	config.hunger_max = combat.value("hunger_max", config.hunger_max);
+	if (combat.contains("stamina") && combat["stamina"].is_object())
+	{
+		const auto& stamina = combat["stamina"];
+		config.run_stamina_per_tile = stamina.value("run_cost_per_tile", config.run_stamina_per_tile);
+		config.hunger_percent_per_stamina =
+			stamina.value("hunger_percent_per_stamina", config.hunger_percent_per_stamina);
+		config.run_regen_pause_seconds =
+			stamina.value("regen_pause_seconds", config.run_regen_pause_seconds);
+	}
 
 	if (combat.contains("regen") && combat["regen"].is_object())
 	{
 		const auto& regen = combat["regen"];
-		config.regen_hp_interval_ms = regen.value("hp_interval_ms", config.regen_hp_interval_ms);
-		config.regen_mp_interval_ms = regen.value("mp_interval_ms", config.regen_mp_interval_ms);
-		config.regen_sp_interval_ms = regen.value("sp_interval_ms", config.regen_sp_interval_ms);
+		const auto read_pool = [](const nlohmann::json& pool, regen_config& out)
+		{
+			if (!pool.is_object())
+			{
+				return;
+			}
+			out.interval_min_ms = pool.value("interval_min_ms", out.interval_min_ms);
+			out.interval_max_ms = pool.value("interval_max_ms", out.interval_max_ms);
+			out.amount_min = pool.value("amount_min", out.amount_min);
+			out.amount_max = pool.value("amount_max", out.amount_max);
+			out.amount_bonus_max = pool.value("amount_bonus_max", out.amount_bonus_max);
+			out.interval_cut_max = pool.value("interval_cut_max", out.interval_cut_max);
+		};
+		if (regen.contains("hp")) read_pool(regen["hp"], config.regen_hp);
+		if (regen.contains("mp")) read_pool(regen["mp"], config.regen_mp);
+		if (regen.contains("sp")) read_pool(regen["sp"], config.regen_sp);
 	}
 	if (combat.contains("stat_caps") && combat["stat_caps"].is_object())
 	{
 		const auto& caps = combat["stat_caps"];
 		config.stat_cap_per = caps.value("per_stat", config.stat_cap_per);
 		config.stat_cap_total = caps.value("total", config.stat_cap_total);
+	}
+	// STR melee scaling + percentage defense mitigation (the 80% cap lives here so it retunes without a rebuild)
+	config.str_damage_bonus_max = combat.value("str_damage_bonus_max", config.str_damage_bonus_max);
+	if (combat.contains("defense") && combat["defense"].is_object())
+	{
+		const auto& defense = combat["defense"];
+		config.defense_k = defense.value("k", config.defense_k);
+		config.defense_cap = std::clamp(defense.value("cap", config.defense_cap), 0.0, 1.0);
 	}
 	return config;
 }

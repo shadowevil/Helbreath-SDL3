@@ -47,12 +47,24 @@ nlohmann::json default_config()
 		{"combat",
 		 {{"hand_damage", {{"min", 1}, {"max", 5}}},
 		  {"attack_cooldown_ms", 1000},
-		  {"max_hp", {{"vit", 3.0}, {"level", 2.0}, {"str", 0.5}}},
-		  {"max_mp", {{"mag", 2.0}, {"level", 2.0}, {"int", 0.5}}},
-		  {"max_sp", {{"str", 2.0}, {"level", 2.0}}},
+		  // pool weights (HP is VIT-major, MP MAG-major, SP Spirit-major) + a per-Level bonus on top.
+		  {"max_hp", {{"vit", 3.0}, {"str", 1.8}, {"spi", 1.2}, {"level", 2.0}}},
+		  {"max_mp", {{"mag", 3.0}, {"int", 1.0}, {"spi", 1.0}, {"level", 2.0}}},
+		  {"max_sp", {{"spi", 3.0}, {"str", 0.5}, {"vit", 1.0}, {"level", 2.0}}},
 		  {"hunger_max", 100},
-		  {"regen", {{"hp_interval_ms", 15000}, {"mp_interval_ms", 20000}, {"sp_interval_ms", 10000}}},
-		  {"stat_caps", {{"per_stat", 200}, {"total", 610}}}}},
+		  // running spends stamina (1 SP per 2 tiles) and each spent SP nibbles hunger (1% per 10 SP); tune here.
+		  {"stamina", {{"run_cost_per_tile", 0.5}, {"hunger_percent_per_stamina", 0.1}}},
+		  // per-pool passive regen: randomized interval + rolled amount, scaled up by the pool's primary stat
+		  // (amount + interval) and Spirit (HP/MP interval). SP regenerates only while not running.
+		  {"regen",
+		   {{"hp", {{"interval_min_ms", 11000}, {"interval_max_ms", 19000}, {"amount_min", 2}, {"amount_max", 5}, {"amount_bonus_max", 2.0}, {"interval_cut_max", 0.20}}},
+		    {"mp", {{"interval_min_ms", 15000}, {"interval_max_ms", 25000}, {"amount_min", 1}, {"amount_max", 3}, {"amount_bonus_max", 2.0}, {"interval_cut_max", 0.20}}},
+		    {"sp", {{"interval_min_ms", 6000}, {"interval_max_ms", 10000}, {"amount_min", 5}, {"amount_max", 9}, {"amount_bonus_max", 2.0}, {"interval_cut_max", 0.20}}}}},
+		  {"stat_caps", {{"per_stat", 200}, {"total", 560}}},
+		  // STR melee-damage scaling (+100% of the roll at max STR) + percentage defense mitigation with an
+		  // 80% hard cap: mitigation = min(cap, def/(def+k)); tweak the cap/k here without a rebuild.
+		  {"str_damage_bonus_max", 1.0},
+		  {"defense", {{"k", 60}, {"cap", 0.80}}}}},
 		// leveling: a smooth power curve bracket(L) = base * L^exponent * curve_factor (per-level requirement)
 		// + a separate reward multiplier. curve_factor scales the requirement, gained_factor the exp per kill -
 		// both 1.0 = neutral. Per-creature exp is now DERIVED FROM STATS and authored in world.db (effort-to-kill,
@@ -60,7 +72,12 @@ nlohmann::json default_config()
 		// only for a quick global grind tweak without re-authoring. The curve: level 1->2 ~100, 19->20 ~1000
 		// (exponent log(10)/log(19) ~= 0.78). See leveling.h / docs/plans/leveling-and-experience.md.
 		{"experience",
-		 {{"max_level", 140}, {"base", 100.0}, {"exponent", 0.78}, {"curve_factor", 1.0}, {"gained_factor", 1.0}}},
+		 {{"max_level", 160},
+		  {"points_per_level", 3},
+		  {"base", 100.0},
+		  {"exponent", 0.78},
+		  {"curve_factor", 1.0},
+		  {"gained_factor", 1.0}}},
 		// ground items + inventory: per_tile_max caps a tile's item stack (a drop onto a full tile is
 		// rejected, never destroyed); lifetime_ms is the despawn window; owner_protect_ms is the owner-only
 		// pickup head-start after a drop; inventory_item_max is the bag capacity (the pickup cap).
@@ -279,8 +296,8 @@ int run(int argc, char** argv)
 		ground.inventory_item_max = found->value("inventory_item_max", ground.inventory_item_max);
 	}
 
-	world_runtime runtime(player, gamedata, maps, creatures, items, combat, leveling, ground, interserver_port,
-	                      game_port, max_players);
+	world_runtime runtime(player, gamedata, world, maps, creatures, items, combat, leveling, ground,
+	                      interserver_port, game_port, max_players);
 	const int code = runtime.run(run_seconds);
 
 	hb::shared::net::tcp_socket::shutdown();

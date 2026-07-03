@@ -123,7 +123,9 @@ int run_probe(const std::string& login_host, const std::string& account, const s
 		create.password = password;
 		create.name = character;
 		create.look = {}; // all-zero appearance is valid
-		create.stats = {12, 12, 12, 12, 11, 11}; // sums to the required pool of 70
+		// seven stats (str, vit, dex, int, mag, spi, agi), each within [base, base+creation_points] and
+		// summing to the creation total (7*10 base + 10 points = 80)
+		create.stats = {12, 12, 12, 11, 11, 11, 11};
 		const auto create_reply = request<character_create_response>(*login, create, request_timeout);
 		if (!create_reply.has_value() || create_reply->result != character_create_result::ok)
 		{

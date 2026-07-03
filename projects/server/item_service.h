@@ -8,7 +8,8 @@
 namespace hb::server
 {
 
-// A base item DEFINITION (world.db items + item_localization), addressed by its own id. This is the
+// A base item DEFINITION (world.db items + the unified localization table, keyed 'item.<name>.name' +
+// '.description'), addressed by its own id. This is the
 // gameplay definition every owned instance (player.db player_items) references by item_id. display_id
 // points at the CLIENT display catalog (assets/client/data/items.json) - the server never validates it
 // (it is visual only); it forwards it to the client, which draws a pink placeholder if it cannot resolve
@@ -26,6 +27,17 @@ struct item_definition
 	int item_sub_type = 0;
 	bool is_equippable = false;
 	int max_stack = 1; // 1 = no stacking; N = stack to N; -1 = unlimited
+	// melee damage range for a WEAPON (world.db items.damage_min/max). When this item is the equipped weapon,
+	// the attack roll uses [damage_min, damage_max] instead of the bare-hand range. 0/0 for non-weapons.
+	int damage_min = 0;
+	int damage_max = 0;
+	// defense for a defensive garment (world.db items.defense), summed into the wearer's total defense when
+	// equipped. RULE: only ARMOR or CLOTHING carries defense - it is forced to 0 for any other type at load (a
+	// weapon/consumable/resource can never grant defense, even if the DB column is set).
+	int defense = 0;
+	// sex restriction (world.db items.sex_restriction; sex_requirement enum, 0 = any). A garment locked to one
+	// sex cannot be worn by the other - the server rejects the equip and the client blocks it up front.
+	int sex_restriction = 0;
 	// use-effect wiring (world.db items.effect_*). effect_id selects the effect (item_effect enum; 0 = none);
 	// value1/value2 feed its {v1}/{v2}; effect_type is the trigger (effect_trigger enum); max_usage is how many
 	// activations one unit survives before it is destroyed (0 = not consumable / no effect).
@@ -34,13 +46,15 @@ struct item_definition
 	int effect_value2 = 0;
 	int effect_type = 0;
 	int max_usage = 0;
-	// localized text by locale (item_localization): the display name and the description, per locale id
-	// ("enUS", ...). Used by the eventual tooltip/inspect path; the canonical item_name above is locale-free.
+	// localized text by locale (unified localization table): the display name (key 'item.<item_name>.name')
+	// and the description (key 'item.<item_name>.description'), per locale. Used by the eventual tooltip/
+	// inspect path; item_name is locale-free.
 	std::unordered_map<std::string, std::string> names;        // locale -> display name (field 0)
 	std::unordered_map<std::string, std::string> descriptions; // locale -> description (field 1)
 };
 
-// A use-effect DEFINITION (world.db item_effects + effect_localization), addressed by its own id (the
+// A use-effect DEFINITION (world.db item_effects + the unified localization table, key
+// 'effect.<name>.description'), addressed by its own id (the
 // item_effect enum code). The catalog an item's effect_id references; the COOLDOWN lives here (on the effect,
 // not the item) so the same effect shared by two items shares one cooldown. Loaded once at boot, read-only.
 struct effect_definition
@@ -48,8 +62,8 @@ struct effect_definition
 	int id = 0;
 	std::string effect_name; // canonical internal name (logs / at-a-glance)
 	int cooldown_ms = 0;     // minimum ms between two activations of this effect (0 = none)
-	// localized description template by locale (effect_localization field 0), may embed {v1}/{v2}. Future
-	// cache source; not resolved server-side onto the wire.
+	// localized description template by locale (unified localization table, key 'effect.<name>.description'),
+	// may embed {v1}/{v2}. Future cache source; not resolved server-side onto the wire.
 	std::unordered_map<std::string, std::string> descriptions;
 };
 
@@ -59,9 +73,9 @@ struct effect_definition
 class item_service
 {
 public:
-	// Loads all rows from world.db items, then attaches item_localization text. Returns false only on a
-	// hard failure (an empty items table is fine - logged). Localization rows whose item_id has no
-	// definition, or whose field code is unknown, are skipped (logged).
+	// Loads all rows from world.db items + item_effects, then attaches text from the unified localization
+	// table (routing 'item.*' / 'effect.*' rows by name; other kinds are skipped). Returns false only on a
+	// hard failure (an empty items table is fine - logged). Rows whose name has no definition are skipped.
 	[[nodiscard]] bool load(hb::shared::db::database& world);
 
 	[[nodiscard]] const item_definition* definition_of(int item_id) const;

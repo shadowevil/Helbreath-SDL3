@@ -18,7 +18,8 @@ namespace hb::server
 // curve_factor (the limit) and gained_factor (the reward) without a rebuild.
 struct leveling_config
 {
-	int max_level = 140;
+	int max_level = 160;
+	int points_per_level = 3;    // stat points granted on each level gained (the level-up allocation pool)
 	double base = 100.0;         // bracket(1): the level 1->2 requirement
 	double exponent = 0.78;      // curve steepness; ~0.78 puts level 19->20 at ~1000 (solved from the anchors)
 	double curve_factor = 1.0;   // scales the requirement (the limit), baked into the table

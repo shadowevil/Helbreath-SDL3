@@ -2,6 +2,7 @@
 
 #include "creature_renderer.h"
 #include "player_renderer.h"
+#include "content_cache.h"
 #include "font.h"
 #include "game.h"
 #include "screen.h"
@@ -74,6 +75,10 @@ private:
 	std::optional<creature_renderer> m_creatures;
 	screen_manager m_screen_manager;
 	client_session m_session;
+	// the client cache of server-authored static content (localization + archetype presets). Constructed in
+	// initialize() once asset_root is known (its files live under asset_root/"cache") and shared via
+	// screen_context; a std::optional because it needs that runtime path, like m_screen_context.
+	std::optional<content_cache> m_content_cache;
 	std::optional<screen_context> m_screen_context;
 	bool m_quit_requested = false;
 #ifdef DEF_CLAUDE_TESTING

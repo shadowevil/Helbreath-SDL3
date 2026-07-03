@@ -3,6 +3,7 @@
 #include "dialog.h"
 #include "ui_controls.h"
 
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -20,6 +21,11 @@ class settings_dialog : public closable_dialog
 {
 public:
 	explicit settings_dialog(screen_context& ctx);
+
+	// Wire the System-tab session actions (in-game only). on_switch_character drops the world link and returns
+	// to character select; on_logout returns to the main menu. When left unset (any non-game reuse of this
+	// dialog) the System-tab footer with these buttons is not shown.
+	void set_session_actions(std::function<void()> on_switch_character, std::function<void()> on_logout);
 
 protected:
 	[[nodiscard]] std::vector<std::string> tab_labels() const override;
@@ -59,6 +65,10 @@ private:
 	// true when the resolution or window-mode dropdown differs from the committed value (Apply is pending)
 	[[nodiscard]] bool resolution_pending() const;
 	[[nodiscard]] rect apply_button_rect(const rect& footer) const;
+	// true when the System-tab session actions are wired (in-game): drives the System footer's visibility
+	[[nodiscard]] bool has_session_actions() const { return m_on_switch_character && m_on_logout; }
+	// The bottom-left Switch Character / Logout button rects within the System-tab footer (render + events agree)
+	void system_footer_buttons(const rect& footer, rect& switch_rect, rect& logout_rect) const;
 
 	// graphics controls
 	dropdown m_resolution;
@@ -71,6 +81,12 @@ private:
 	toggle m_vsync;
 	toggle m_antialiasing;
 	bool m_apply_hover = false;
+	// System-tab session actions (in-game only): the bottom-left Switch Character / Logout buttons. Wired via
+	// set_session_actions; when unset the System-tab footer is hidden. The rects are measured in the footer pass.
+	std::function<void()> m_on_switch_character;
+	std::function<void()> m_on_logout;
+	bool m_switch_hover = false;
+	bool m_logout_hover = false;
 	int m_committed_res = 0;  // the resolution/window-mode/ui-scale currently in force (Apply pending = differs)
 	int m_committed_mode = 0;
 	int m_committed_ui_scale = 0;

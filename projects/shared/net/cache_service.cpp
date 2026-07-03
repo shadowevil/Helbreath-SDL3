@@ -1,0 +1,322 @@
+#include "shared/net/cache_service.h"
+
+#include "shared/db/cell_readers.h"
+#include "shared/game/item.h"
+#include "shared/util/hash.h"
+#include "shared/util/log.h"
+
+#include <algorithm>
+#include <array>
+#include <set>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
+
+namespace hb::shared::net
+{
+
+namespace
+{
+
+using hb::shared::db::cell_int;
+using hb::shared::db::cell_text;
+
+// resource ids >= 10 are the per-locale localization slices (structure resources are 1..9); mirrors the
+// numbering in the cache_resource enum (protocol.h).
+[[nodiscard]] constexpr bool is_localized(cache_resource resource)
+{
+	return static_cast<std::uint16_t>(resource) >= 10;
+}
+
+// the localization key NAMESPACE a loc_* resource serves (the '<identifier>' segment of its keys). Mirrors
+// the namespaces authored in the unified localization table (shared/game/localization.h). Empty for a
+// non-localized resource.
+[[nodiscard]] std::string_view namespace_of(cache_resource resource)
+{
+	switch (resource)
+	{
+	case cache_resource::loc_archetype: return "archetype";
+	case cache_resource::loc_item: return "item";
+	case cache_resource::loc_effect: return "effect";
+	case cache_resource::loc_map: return "map";
+	case cache_resource::loc_creature: return "creature";
+	case cache_resource::archetype_presets:
+	default: return {};
+	}
+}
+
+// all localization rows for one namespace + locale, sorted by key so the serialized bytes (and thus the
+// hash) are stable across runs and machines. The structured DB layer has no LIKE, so this reads the locale's
+// rows and filters by the '<namespace>.' prefix in C++ (the table is a few hundred rows).
+[[nodiscard]] std::vector<localization_row> load_localization_rows(hb::shared::db::database& world,
+                                                                  std::string_view name_space,
+                                                                  const std::string& locale)
+{
+	std::vector<localization_row> rows;
+	const std::string prefix = std::string(name_space) + ".";
+	for (const hb::shared::db::row& record :
+	     world.select("localization", {"key", "text"}, {{"locale", locale}}))
+	{
+		std::string key = cell_text(record, "key");
+		if (key.size() < prefix.size() || key.compare(0, prefix.size(), prefix) != 0)
+		{
+			continue;
+		}
+		localization_row row;
+		row.key = std::move(key);
+		row.text = cell_text(record, "text");
+		rows.push_back(std::move(row));
+	}
+	std::sort(rows.begin(), rows.end(),
+	          [](const localization_row& a, const localization_row& b) { return a.key < b.key; });
+	return rows;
+}
+
+// the creation archetype presets (code + seven stats), validated against the creation rules and sorted by
+// name for a stable hash. This is the former login-server loader, moved here so the presets now travel the
+// cache instead of a bespoke login-response field. A malformed row is logged + skipped so a bad edit cannot
+// ship a broken preset; the name rides raw (localization is the loc_archetype resource's job).
+[[nodiscard]] std::vector<archetype_preset> load_archetype_presets(hb::shared::db::database& world)
+{
+	constexpr int base = character_stat_base;
+	constexpr int span_points = character_creation_points;
+	static constexpr std::array<const char*, character_stat_count> stat_cols = {
+		"strength", "vitality", "dexterity", "intelligence", "magic", "spirit", "agility"};
+
+	std::vector<std::string> columns = {"code"};
+	for (const char* col : stat_cols)
+	{
+		columns.emplace_back(col);
+	}
+
+	std::vector<archetype_preset> presets;
+	for (const hb::shared::db::row& record : world.select("archetype_presets", columns, {}))
+	{
+		archetype_preset preset;
+		preset.name = cell_text(record, "code");
+
+		int sum = 0;
+		bool valid = !preset.name.empty();
+		for (std::size_t i = 0; i < character_stat_count; ++i)
+		{
+			const int value = static_cast<int>(cell_int(record, stat_cols[i]));
+			if (value < base || value > base + span_points)
+			{
+				valid = false;
+			}
+			preset.stats[i] = static_cast<std::uint16_t>(value);
+			sum += value;
+		}
+		if (!valid || sum != character_stat_creation_sum)
+		{
+			log::warning("cache: archetype preset '{}' invalid (stat sum {} != {}) - skipped", preset.name,
+			             sum, character_stat_creation_sum);
+			continue;
+		}
+		presets.push_back(std::move(preset));
+	}
+	// sort by name BEFORE applying the cap, so the surviving subset (and thus the hash) is deterministic no
+	// matter what order SQLite scanned the rows in - a truncate-before-sort would pick a scan-order-dependent
+	// subset and hash differently across runs/machines for identical data.
+	std::sort(presets.begin(), presets.end(),
+	          [](const archetype_preset& a, const archetype_preset& b) { return a.name < b.name; });
+	if (presets.size() > max_archetype_presets)
+	{
+		presets.resize(max_archetype_presets);
+	}
+	return presets;
+}
+
+// the item DEFINITIONS the client cache carries (display + enum codes + effect), with each item's effect
+// internal name baked in from item_effects so the client resolves the effect line without a second table.
+// Sorted by id for a stable hash. Server-authority columns (max_usage, is_equippable) are not projected.
+[[nodiscard]] std::vector<item_cache_row> load_items(hb::shared::db::database& world)
+{
+	std::unordered_map<int, std::string> effect_names; // item_effects.id -> effect_name
+	for (const hb::shared::db::row& record : world.select("item_effects", {"id", "effect_name"}, {}))
+	{
+		effect_names.emplace(static_cast<int>(cell_int(record, "id")), cell_text(record, "effect_name"));
+	}
+
+	std::vector<item_cache_row> rows;
+	for (const hb::shared::db::row& record : world.select("items", {}, {}))
+	{
+		item_cache_row row;
+		row.id = static_cast<std::uint16_t>(cell_int(record, "id"));
+		row.item_name = cell_text(record, "item_name");
+		row.display_id = static_cast<std::uint16_t>(cell_int(record, "display_id"));
+		row.equip_position = static_cast<std::uint16_t>(cell_int(record, "equip_position"));
+		row.material_type = static_cast<std::uint16_t>(cell_int(record, "material_type"));
+		row.item_type = static_cast<std::uint16_t>(cell_int(record, "item_type"));
+		row.item_sub_type = static_cast<std::uint16_t>(cell_int(record, "item_sub_type"));
+		row.effect_id = static_cast<std::uint16_t>(cell_int(record, "effect_id"));
+		row.effect_type = static_cast<std::uint16_t>(cell_int(record, "effect_type"));
+		row.effect_value1 = static_cast<std::int32_t>(cell_int(record, "effect_value1"));
+		row.effect_value2 = static_cast<std::int32_t>(cell_int(record, "effect_value2"));
+		row.max_stack = static_cast<std::int16_t>(cell_int(record, "max_stack"));
+		row.damage_min = static_cast<std::uint16_t>(cell_int(record, "damage_min"));
+		row.damage_max = static_cast<std::uint16_t>(cell_int(record, "damage_max"));
+		row.defense = static_cast<std::uint16_t>(cell_int(record, "defense"));
+		row.sex_restriction = static_cast<std::uint8_t>(cell_int(record, "sex_restriction"));
+		// RULE (mirrors item_service): only armor or clothing carries defense; zero it on any other type so the
+		// client never shows / sums defense on a non-defensive item.
+		if (row.item_type != static_cast<std::uint16_t>(hb::shared::game::item_type::armor) &&
+		    row.item_type != static_cast<std::uint16_t>(hb::shared::game::item_type::clothing))
+		{
+			row.defense = 0;
+		}
+		const auto eff = effect_names.find(static_cast<int>(row.effect_id));
+		if (eff != effect_names.end())
+		{
+			row.effect_name = eff->second;
+		}
+		rows.push_back(std::move(row));
+	}
+	std::sort(rows.begin(), rows.end(),
+	          [](const item_cache_row& a, const item_cache_row& b) { return a.id < b.id; });
+	return rows;
+}
+
+// the creature TEMPLATES the client cache carries (template id -> art display_id + internal name). Sorted by
+// id for a stable hash. Gameplay stats (hp/damage/aggro/...) are server-only and not projected.
+[[nodiscard]] std::vector<creature_cache_row> load_creatures(hb::shared::db::database& world)
+{
+	std::vector<creature_cache_row> rows;
+	for (const hb::shared::db::row& record :
+	     world.select("creatures", {"id", "display_id", "internal_name"}, {}))
+	{
+		creature_cache_row row;
+		row.id = static_cast<std::uint16_t>(cell_int(record, "id"));
+		row.display_id = static_cast<std::uint16_t>(cell_int(record, "display_id"));
+		row.internal_name = cell_text(record, "internal_name");
+		rows.push_back(std::move(row));
+	}
+	std::sort(rows.begin(), rows.end(),
+	          [](const creature_cache_row& a, const creature_cache_row& b) { return a.id < b.id; });
+	return rows;
+}
+
+// serialize one locale-free STRUCTURE resource to its canonical bytes (each has its own loader + codec).
+// Returns an empty blob for an unknown structure resource (never happens with the registered owned set).
+[[nodiscard]] std::vector<std::uint8_t> serialize_structure(hb::shared::db::database& world,
+                                                            cache_resource resource)
+{
+	switch (resource)
+	{
+	case cache_resource::archetype_presets: return serialize_archetype_blob(load_archetype_presets(world));
+	case cache_resource::items: return serialize_items_blob(load_items(world));
+	case cache_resource::creatures: return serialize_creatures_blob(load_creatures(world));
+	default: return {};
+	}
+}
+
+} // namespace
+
+cache_service::entry_map cache_service::build(hb::shared::db::database& world) const
+{
+	entry_map entries;
+	for (const cache_resource resource : m_owned)
+	{
+		if (!is_localized(resource))
+		{
+			// a locale-free STRUCTURE resource: one blob, stored under the empty locale
+			resource_entry entry;
+			entry.bytes = serialize_structure(world, resource);
+			entry.hash = util::fnv1a_64(entry.bytes);
+			entries.emplace(std::make_pair(resource, std::string()), std::move(entry));
+			continue;
+		}
+
+		const std::string_view name_space = namespace_of(resource);
+		for (const std::string& locale : m_locales)
+		{
+			const std::vector<localization_row> rows = load_localization_rows(world, name_space, locale);
+			resource_entry entry;
+			entry.bytes = serialize_localization_blob(rows);
+			entry.hash = util::fnv1a_64(entry.bytes);
+			entries.emplace(std::make_pair(resource, locale), std::move(entry));
+		}
+	}
+	return entries;
+}
+
+bool cache_service::load(hb::shared::db::database& world, std::span<const cache_resource> owned,
+                         std::span<const std::string> locales)
+{
+	m_owned.assign(owned.begin(), owned.end());
+	m_locales.assign(locales.begin(), locales.end());
+	m_entries = build(world);
+
+	std::size_t bytes_total = 0;
+	for (const auto& [key, entry] : m_entries)
+	{
+		bytes_total += entry.bytes.size();
+	}
+	log::info("cache: serving {} resource(s) across {} locale(s) - {} entr(y/ies), {} byte(s)",
+	          m_owned.size(), m_locales.size(), m_entries.size(), bytes_total);
+	return true;
+}
+
+cache_sync_response cache_service::handle(const cache_sync_request& request) const
+{
+	cache_sync_response response;
+	response.resources.reserve(request.resources.size());
+	for (const cache_sync_request::entry& requested : request.resources)
+	{
+		cache_sync_response::entry out;
+		out.resource = requested.resource;
+		const cache_resource resource = static_cast<cache_resource>(requested.resource);
+		const std::string locale = is_localized(resource) ? request.locale : std::string();
+		const auto found = m_entries.find({resource, locale});
+		if (found != m_entries.end())
+		{
+			out.server_hash = found->second.hash;
+			out.changed = requested.client_hash != found->second.hash;
+			if (out.changed)
+			{
+				out.bytes = found->second.bytes;
+			}
+		}
+		// a resource this service does not own stays changed=false / hash 0: the client keeps its copy and
+		// fetches it from the server/phase that is its authority.
+		response.resources.push_back(std::move(out));
+	}
+	return response;
+}
+
+std::vector<cache_update> cache_service::recheck(hb::shared::db::database& world,
+                                                 const std::string& push_locale)
+{
+	entry_map rebuilt = build(world);
+
+	std::set<cache_resource> changed;
+	for (const auto& [key, entry] : rebuilt)
+	{
+		const auto previous = m_entries.find(key);
+		if (previous == m_entries.end() || previous->second.hash != entry.hash)
+		{
+			changed.insert(key.first);
+		}
+	}
+	m_entries = std::move(rebuilt);
+
+	std::vector<cache_update> updates;
+	updates.reserve(changed.size());
+	for (const cache_resource resource : changed)
+	{
+		const std::string locale = is_localized(resource) ? push_locale : std::string();
+		const auto found = m_entries.find({resource, locale});
+		if (found == m_entries.end())
+		{
+			continue;
+		}
+		cache_update update;
+		update.resource = static_cast<std::uint16_t>(resource);
+		update.server_hash = found->second.hash;
+		update.bytes = found->second.bytes;
+		updates.push_back(std::move(update));
+	}
+	return updates;
+}
+
+} // namespace hb::shared::net

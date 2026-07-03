@@ -228,18 +228,21 @@ account_service::create_character_verdict(std::int64_t account_id,
 {
 	using result = hb::shared::net::character_create_result;
 
-	// the client sent optimistically; everything is re-validated here
+	// the client sent optimistically; everything is re-validated here. The creation rules: every stat starts
+	// at the base floor and the player distributes a fixed pool of creation points, so each stat is within
+	// [base, base + creation_points] and the seven sum to base*count + creation_points. Validated by RULE,
+	// never against an archetype preset (a preset is only a client-side starting fill the player may edit).
 	int stat_sum = 0;
 	bool stats_in_range = true;
 	for (const std::uint8_t stat : request.stats)
 	{
 		stat_sum += stat;
 		stats_in_range = stats_in_range &&
-		                 stat >= hb::shared::net::character_stat_minimum &&
-		                 stat <= hb::shared::net::character_stat_maximum;
+		                 stat >= hb::shared::net::character_stat_base &&
+		                 stat <= hb::shared::net::character_stat_base + hb::shared::net::character_creation_points;
 	}
 	if (!is_valid_name(request.name) || !hb::shared::game::is_valid(request.look) ||
-	    !stats_in_range || stat_sum != hb::shared::net::character_stat_pool)
+	    !stats_in_range || stat_sum != hb::shared::net::character_stat_creation_sum)
 	{
 		log::info("character create rejected (invalid input): '{}'", request.name);
 		return result::invalid_input;
@@ -273,7 +276,12 @@ account_service::create_character_verdict(std::int64_t account_id,
 	     {"dexterity", static_cast<std::int64_t>(request.stats[2])},
 	     {"intelligence", static_cast<std::int64_t>(request.stats[3])},
 	     {"magic", static_cast<std::int64_t>(request.stats[4])},
-	     {"charisma", static_cast<std::int64_t>(request.stats[5])},
+	     {"spirit", static_cast<std::int64_t>(request.stats[5])},
+	     {"agility", static_cast<std::int64_t>(request.stats[6])},
+	     {"unspent_stat_points", static_cast<std::int64_t>(0)},
+	     // charisma was dropped from the stat lineup (see migration 0010) but its column is still NOT NULL, so
+	     // write the base floor to satisfy the constraint; it is orphaned - never read or shown again.
+	     {"charisma", static_cast<std::int64_t>(hb::shared::net::character_stat_base)},
 	     {"created_at", now_seconds()}});
 	if (row_id < 0)
 	{

@@ -1,6 +1,7 @@
 #include "in_game_screen.h"
 
 #include "asset_ids.h"
+#include "content_cache.h"
 #include "entity_renderer.h"
 #include "game_settings.h"
 #include "lang.h"
@@ -8,6 +9,7 @@
 #include "renderer.h"
 #include "screen_manager.h"
 #include "bigmap_dialog.h"
+#include "character_select_screen.h"
 #include "character_sheet_dialog.h"
 #include "drop_confirm_dialog.h"
 #include "quantity_dialog.h"
@@ -15,8 +17,10 @@
 #include "item_catalog.h"
 #include "minimap_dialog.h"
 #include "portrait.h"
+#include "revive_dialog.h"
 #include "settings_dialog.h"
 #include "sprite.h"
+#include "stat_allocate_dialog.h"
 #include "tile_sheet_set.h"
 
 #include "shared/game/creature.h"
@@ -177,6 +181,7 @@ constexpr double vital_fill_ease_rate = 9.0;
 // then drew the damage text at x2 brightness in 565-space (its colour "hack") -> components (20,42,2) ->
 // bit-replicated back to RGBA8888 = (165,170,16). It was also slightly alpha-blended (peak alpha < full).
 constexpr color damage_number_color{165, 170, 16, 255};
+constexpr color heal_number_color{86, 222, 96, 255};   // green "+N" for an HP gain (regen / potion), same style
 constexpr int damage_number_base_alpha = 224;          // peak alpha (slightly translucent, like the original)
 constexpr int damage_number_head_gap_pixels = 6;       // gap between the silhouette top (head) and the number
 constexpr int name_font_reduction_pixels = 3;          // shrink the name label by this many px (2-4 range)
@@ -540,6 +545,8 @@ in_game_screen::in_game_screen(screen_context& context, std::string world_host,
 #pragma warning(suppress : 4996)
 	m_open_charsheet_on_enter = std::getenv("HB_OPEN_CHARSHEET") != nullptr; // auto-open the Character window
 #pragma warning(suppress : 4996)
+	m_open_allocate_on_enter = std::getenv("HB_OPEN_ALLOCATE") != nullptr; // auto-open the Level-Up window
+#pragma warning(suppress : 4996)
 	m_auto_equip_on_enter = std::getenv("HB_AUTO_EQUIP") != nullptr; // equip the first bag item (equip-path test)
 #endif
 	if (!m_connection.begin(world_host, world_port))
@@ -547,7 +554,16 @@ in_game_screen::in_game_screen(screen_context& context, std::string world_host,
 		mark_enter_failed();
 		return;
 	}
-	// queue the claim immediately; it buffers until the connect handshake settles
+	// prime the world-enter content cache FIRST, before the world_enter claim (docs/plans/cache-system.md):
+	// the server processes messages in order, so answering the cache handshake before world entry guarantees
+	// the items/creatures caches (and localization) are applied on this client BEFORE the inventory snapshot
+	// and the entity stream arrive - both now resolve their definitions (display/name) from those caches by
+	// id. Buffers until the connect handshake settles, like the claim below.
+	m_connection.queue(m_context.content
+	                       .build_request(std::string(hb::shared::net::cache_default_locale),
+	                                      cache_resources::world_enter)
+	                       .serialize());
+	// then the world-entry claim
 	hb::shared::net::world_enter_request request;
 	request.character = m_character;
 	request.ticket = std::move(ticket);
@@ -611,6 +627,18 @@ in_game_screen::in_game_screen(screen_context& context, local_test test)
 	if (test.mode == "bigmap")
 	{
 		m_dialogs.open(dialog_id::big_map); // server-less screenshot of the big-map dialog
+	}
+
+	if (test.mode == "settings")
+	{
+		m_dialogs.open(dialog_id::settings); // server-less screenshot of the Settings System-tab footer
+	}
+
+	if (test.mode == "death")
+	{
+		// server-less screenshot of the death flow: the dying pose + the movable "You have died" window
+		m_local_player_visible = true;
+		mark_local_player_dead();
 	}
 
 	if (test.mode == "entering" || test.mode == "entering_failed")
@@ -729,6 +757,12 @@ void in_game_screen::mark_enter_failed()
 	}
 }
 
+std::string in_game_screen::localized_map_name() const
+{
+	return m_context.content.localization().resolve(hb::shared::game::localization::ns_map, m_map_name,
+	                                                hb::shared::game::localization::field_name, m_map_name);
+}
+
 void in_game_screen::apply_spawn(const hb::shared::net::world_enter_response& spawn)
 {
 	m_player.look() = spawn.look;
@@ -740,6 +774,19 @@ void in_game_screen::apply_spawn(const hb::shared::net::world_enter_response& sp
 	            spawn.max_mp,      spawn.sp,               spawn.max_sp,
 	            spawn.hunger,      spawn.max_hunger,       spawn.experience,
 	            spawn.experience_next, static_cast<int>(spawn.level)};
+	// the seven primary attributes, the unspent point pool, and the allocation limits (server config)
+	for (std::size_t i = 0; i < m_stats.attributes.size(); ++i)
+	{
+		m_stats.attributes[i] = static_cast<int>(spawn.stats[i]);
+	}
+	m_stats.unspent_points = static_cast<int>(spawn.unspent_stat_points);
+	m_stats.base = static_cast<int>(spawn.stat_base);
+	m_stats.cap = static_cast<int>(spawn.stat_cap);
+	m_stats.points_per_level = static_cast<int>(spawn.stat_points_per_level);
+	m_stats.max_level = static_cast<int>(spawn.stat_max_level);
+	m_stats.hand_damage_min = static_cast<int>(spawn.hand_damage_min);
+	m_stats.hand_damage_max = static_cast<int>(spawn.hand_damage_max);
+	m_stats.str_damage_bonus_bp = static_cast<int>(spawn.str_damage_bonus_bp);
 	// time the player's swing animation + pacing to the server's authoritative swing speed, so the
 	// animation lasts exactly one swing and the client never swings faster than a hit can land
 	m_player.set_attack_swing_seconds(static_cast<double>(spawn.attack_swing_ms) / 1000.0);
@@ -773,6 +820,17 @@ void in_game_screen::apply_spawn(const hb::shared::net::world_enter_response& sp
 	if (m_open_charsheet_on_enter && !m_dialogs.is_open(dialog_id::character_sheet))
 	{
 		m_dialogs.open(dialog_id::character_sheet);
+	}
+	if (m_open_allocate_on_enter && !m_dialogs.is_open(dialog_id::stat_allocate))
+	{
+		m_dialogs.open(dialog_id::stat_allocate); // capture hook: open the Level-Up window
+	}
+#pragma warning(suppress : 4996)
+	if (std::getenv("HB_TEST_ALLOCATE") != nullptr)
+	{
+		// round-trip hook: spend +2 STR / +1 VIT from the pool right after entering, so the server's
+		// allocate handler + stats_updated reply can be verified end-to-end (the sheet then shows the change).
+		send_allocate_stats({2, 1, 0, 0, 0, 0, 0});
 	}
 #pragma warning(suppress : 4996) // std::getenv is portable; MSVC's C4996 is a false alarm here
 	if (std::getenv("HB_OPEN_QUANTITY") != nullptr && !m_dialogs.is_open(dialog_id::quantity))
@@ -827,6 +885,13 @@ void in_game_screen::apply_warp(const hb::shared::net::world_warp& warp)
 	m_player.set_tile(warp.x, warp.y);
 	m_player.set_direction(warp.direction);
 	m_player.start_action(game::entity_action::stand_peace);
+	// a warp is the resurrection for a dead player: clear the dead state and close the "You have died" window
+	// (the revive server-warps us home). A normal (non-death) teleport clears an already-false flag - harmless.
+	if (m_player_dead)
+	{
+		m_player_dead = false;
+		m_dialogs.close(dialog_id::revive);
+	}
 	m_map_name = warp.map_name;
 	m_map_damage_allowed = warp.damage_allowed != 0;
 
@@ -843,7 +908,17 @@ void in_game_screen::begin_warp(const hb::shared::net::world_warp& warp)
 	m_pending_warp = warp;
 	m_warp_fade = warp_fade::out;
 	m_warp_fade_seconds = 0.0;
-	m_player.start_action(game::entity_action::stand_peace); // idle on the tile while the screen fades out
+	// a revive is a warp: hold the dying pose through the fade-out (do NOT pop upright) and close the "You have
+	// died" window now so it is not drawn over the fading screen; apply_warp clears m_player_dead + stands the
+	// revived body up on the destination tile at the fade midpoint. A normal teleport (not dead) just idles.
+	if (m_player_dead)
+	{
+		m_dialogs.close(dialog_id::revive);
+	}
+	else
+	{
+		m_player.start_action(game::entity_action::stand_peace); // idle on the tile while the screen fades out
+	}
 	// start this warp's AOI buffer clean: a second (server-forced) warp arriving mid-fade restarts the fade
 	// here, and any AOI buffered for the abandoned destination must not bleed into the new one's replay.
 	m_warp_aoi_buffer.clear();
@@ -1162,33 +1237,41 @@ void in_game_screen::draw_world_sorted(renderer& target, double extra_seconds)
 			}
 			else
 			{
-				compositor.draw(*item.entity, screen_x, screen_y);
-				// worn equipment overlay (players only, drawn over the body at the same anchor): the local
-				// player's gear from its inventory snapshot, a remote player's from its streamed worn cache.
+				// resolve a player's worn equipment ONCE (panel_items -> world models): the same list feeds
+				// the under-body pass (a camera-facing cape hides behind the body) and the over-body pass, so
+				// this avoids re-walking item_catalog + reallocating twice per player per frame. The local
+				// player's gear comes from its inventory snapshot, a remote player's from its streamed cache.
+				std::vector<equipped_visual> worn;
 				if (!item.is_creature)
 				{
 					if (item.entity == &m_player)
 					{
-						draw_player_equipment(*item.entity, m_equipped_items, screen_x, screen_y);
+						worn = build_worn(m_equipped_items);
 					}
 					else if (const auto found = m_remote_entities.find(item.entity->id());
 					         found != m_remote_entities.end())
 					{
-						draw_player_equipment(*item.entity, found->second.worn, screen_x, screen_y);
+						worn = build_worn(found->second.worn);
 					}
+				}
+				// under-body layer (a back-facing cape) draws between the shadow and the body so the body
+				// then occludes it; the rest of the gear draws over the body just below.
+				if (!worn.empty())
+				{
+					draw_player_equipment_under(*item.entity, worn, screen_x, screen_y);
+				}
+				compositor.draw(*item.entity, screen_x, screen_y);
+				if (!worn.empty())
+				{
+					draw_player_equipment(*item.entity, worn, screen_x, screen_y);
 				}
 			}
 		}
 	}
 }
 
-void in_game_screen::draw_player_equipment(const game::entity& subject, std::span<const panel_item> equipped,
-                                           int x, int y)
+std::vector<equipped_visual> in_game_screen::build_worn(std::span<const panel_item> equipped) const
 {
-	if (equipped.empty())
-	{
-		return;
-	}
 	std::vector<equipped_visual> worn;
 	worn.reserve(equipped.size());
 	for (const panel_item& eq : equipped)
@@ -1199,8 +1282,30 @@ void in_game_screen::draw_player_equipment(const game::entity& subject, std::spa
 			worn.push_back(equipped_visual{display->model, eq.equip_position});
 		}
 	}
+	return worn;
+}
+
+void in_game_screen::draw_player_equipment(const game::entity& subject, std::span<const equipped_visual> worn,
+                                           int x, int y)
+{
+	if (worn.empty())
+	{
+		return;
+	}
 	m_context.entities.draw_equipment(subject.look(), worn, static_cast<std::uint8_t>(subject.action()),
-	                                  subject.animation_frame(), x, y);
+	                                  subject.animation_frame(), x, y, subject.facing());
+}
+
+void in_game_screen::draw_player_equipment_under(const game::entity& subject,
+                                                 std::span<const equipped_visual> worn, int x, int y)
+{
+	if (worn.empty())
+	{
+		return;
+	}
+	m_context.entities.draw_equipment_under_body(subject.look(), worn,
+	                                             static_cast<std::uint8_t>(subject.action()),
+	                                             subject.animation_frame(), x, y, subject.facing());
 }
 
 void in_game_screen::register_dialogs()
@@ -1211,7 +1316,21 @@ void in_game_screen::register_dialogs()
 	m_dialogs.register_dialog(dialog_id::character_sheet, [this]() { return make_character_sheet_dialog(); });
 	m_dialogs.register_dialog(dialog_id::minimap, [this]() { return make_minimap_dialog(); });
 	m_dialogs.register_dialog(dialog_id::big_map, [this]() { return make_big_map_dialog(); });
-	m_dialogs.register_dialog(dialog_id::settings, [this]() { return std::make_unique<settings_dialog>(m_context); });
+	m_dialogs.register_dialog(dialog_id::settings, [this]()
+	                          {
+		                          auto settings = std::make_unique<settings_dialog>(m_context);
+		                          // the System-tab session actions: Switch Character returns to character select
+		                          // (still signed in), Logout returns to the main menu. Both drop the world link.
+		                          settings->set_session_actions([this]() { switch_character(); },
+		                                                         [this]() { leave_to_menu(); });
+		                          return settings;
+	                          });
+	// "You have died" window: opened when the local player is killed, closed when the revive warp lands. Its
+	// Revive button asks the server to revive us at the home-town spawn.
+	m_dialogs.register_dialog(dialog_id::revive, [this]()
+	                          { return std::make_unique<revive_dialog>([this]() { revive_character(); }); });
+	// the Level-Up window: opened from the Character sheet, submits a staged stat-point batch to the server.
+	m_dialogs.register_dialog(dialog_id::stat_allocate, [this]() { return make_stat_allocate_dialog(); });
 	m_dialogs.register_dialog(dialog_id::entering, []() { return std::make_unique<entering_dialog>(); });
 	m_dialogs.register_dialog(dialog_id::drop_confirm, [this]()
 	                          { return std::make_unique<drop_confirm_dialog>(
@@ -1237,6 +1356,11 @@ std::unique_ptr<dialog> in_game_screen::make_inventory_dialog()
 	// rejected move simply resnapshots the old position back over this.
 	inv->set_move_handler([this](std::uint64_t guid, int x, int y, int z)
 	                      {
+		                      if (m_player_dead)
+		                      {
+			                      return; // no rearranging the bag while dead: skip the optimistic move so the
+			                              // next frame's set_items snaps the icon back (the server rejects it too)
+		                      }
 		                      for (panel_item& owned : m_owned_items)
 		                      {
 			                      if (owned.guid == guid)
@@ -1264,8 +1388,23 @@ std::unique_ptr<dialog> in_game_screen::make_character_sheet_dialog()
 	// item onto the window equips it; the live look / items / banner / stats are fed each frame from update().
 	sheet->set_unequip_handler([this](std::uint64_t guid) { send_unequip(guid); });
 	sheet->set_equip_handler([this](std::uint64_t guid) { send_equip(guid); });
+	// the Level-Up button opens the allocate window (the manager mints + wires it via its factory)
+	sheet->set_level_up_handler([this]() { m_dialogs.open(dialog_id::stat_allocate); });
+	// persist the two stat-column category selections across close/open (the dialog is recreated each open): seed
+	// it with the last choice and record every switch back onto the screen.
+	sheet->set_selected_categories(m_sheet_cat_left, m_sheet_cat_right);
+	sheet->set_category_change_handler([this](int left, int right)
+	                                   { m_sheet_cat_left = left; m_sheet_cat_right = right; });
 	sheet->center_in(m_context.target.ui_width(), 480);
 	return sheet;
+}
+
+std::unique_ptr<dialog> in_game_screen::make_stat_allocate_dialog()
+{
+	auto allocate = std::make_unique<stat_allocate_dialog>();
+	// Apply submits the staged per-stat batch; the server validates + recomputes + re-sends the truth (stats_updated).
+	allocate->set_apply_handler([this](const std::array<int, 7>& deltas) { send_allocate_stats(deltas); });
+	return allocate;
 }
 
 std::unique_ptr<dialog> in_game_screen::make_minimap_dialog()
@@ -1287,6 +1426,10 @@ std::unique_ptr<dialog> in_game_screen::make_big_map_dialog()
 
 bool in_game_screen::drop_item_on_player_tile(const drag_payload& payload)
 {
+	if (m_player_dead)
+	{
+		return false; // no dropping while dead (the source snaps the icon back)
+	}
 	// drop the item on the LOCAL PLAYER's tile, but ONLY when the drag was released over the WORLD. A release
 	// over an open window (e.g. a same-bag reposition the inventory deliberately refuses, which reaches the
 	// broker as a "rejected" drop) must NOT drop on the ground - return not-handled so the source repositions.
@@ -1358,7 +1501,7 @@ void in_game_screen::perform_drop(std::uint64_t guid, int quantity)
 	}
 	hb::shared::net::drop_item_request request;
 	request.guid = guid;
-	request.quantity = static_cast<std::uint16_t>(std::max(0, quantity));
+	request.quantity = static_cast<std::uint32_t>(std::max(0, quantity));
 	m_connection.queue(request.serialize());
 	// optimistically reflect the change so the icon updates at once; the server's authoritative
 	// inventory_update re-send corrects a rejected drop (a full tile). A partial drop decrements the stack;
@@ -1423,19 +1566,25 @@ void in_game_screen::on_drop_confirm(bool confirmed, bool dont_ask_again)
 
 std::string in_game_screen::drop_confirm_message(std::uint64_t guid) const
 {
-	// name the item in the prompt when we can (the server-resolved tooltip title); else a generic prompt
+	namespace loc = hb::shared::game::localization;
+	// name the item in the prompt when we can, localized through the content cache (key 'item.<name>.name') so
+	// it matches the tooltip; the raw internal name is the key + the fallback. Else a generic prompt.
 	for (const panel_item& item : m_owned_items)
 	{
 		if (item.guid == guid && !item.name.empty())
 		{
-			return std::vformat(lang::get("world.drop_confirm"), std::make_format_args(item.name));
+			std::string display =
+				m_context.content.localization().resolve(loc::ns_item, item.name, loc::field_name, item.name);
+			return std::vformat(lang::get("world.drop_confirm"), std::make_format_args(display));
 		}
 	}
 	for (const panel_item& item : m_equipped_items)
 	{
 		if (item.guid == guid && !item.name.empty())
 		{
-			return std::vformat(lang::get("world.drop_confirm"), std::make_format_args(item.name));
+			std::string display =
+				m_context.content.localization().resolve(loc::ns_item, item.name, loc::field_name, item.name);
+			return std::vformat(lang::get("world.drop_confirm"), std::make_format_args(display));
 		}
 	}
 	return std::string(lang::get("world.drop_confirm_generic"));
@@ -1466,6 +1615,12 @@ int in_game_screen::cursor_frame() const
 		return cursor_frame_hourglass;
 	}
 	if (m_phase != phase::entered)
+	{
+		return cursor_frame_default;
+	}
+	// dead: every world command is swallowed until revive, so never advertise an attack/pickup affordance -
+	// the plain pointer (the Revive window + HUD are still clickable)
+	if (m_player_dead)
 	{
 		return cursor_frame_default;
 	}
@@ -1588,7 +1743,11 @@ void in_game_screen::draw_ground_item_labels(renderer& target)
 		{
 			continue;
 		}
-		std::string text = slot.top->item_name; // raw INTERNAL name (no display transform - see localization split)
+		// the item name, localized through the content cache (key 'item.<internal>.name'); falls back to the
+		// raw internal name until the cache delivers it (docs/plans/cache-system.md).
+		std::string text = m_context.content.localization().resolve(
+			hb::shared::game::localization::ns_item, slot.top->item_name,
+			hb::shared::game::localization::field_name, slot.top->item_name);
 		if (text.empty())
 		{
 			continue;
@@ -1652,10 +1811,30 @@ void in_game_screen::draw_entity_overlays(renderer& target, double extra_seconds
 			{
 				name = found->second.display_name;
 			}
-			else if (const game::entity_entry* registered =
-			             m_context.entity_registry.entry_of(subject.display_id()))
+			else
 			{
-				name = registered->internal_name; // raw INTERNAL name (localized name is a future-cache deliverable)
+				// the creature's kind name, localized through the content cache. Prefer the TEMPLATE id from
+				// the wire (creatures cache -> the exact template internal_name), which disambiguates shared
+				// art like the three guard templates; fall back to the entity_registry ART name when the
+				// template is not cached (still localizes 1:1 art, e.g. slime). A missing creature.<name>.name
+				// key shows the raw internal name.
+				namespace loc = hb::shared::game::localization;
+				std::string internal;
+				if (const hb::shared::net::creature_cache_row* tmpl =
+				        m_context.content.creature_of(found->second.creature_id))
+				{
+					internal = tmpl->internal_name;
+				}
+				else if (const game::entity_entry* registered =
+				             m_context.entity_registry.entry_of(subject.display_id()))
+				{
+					internal = registered->internal_name;
+				}
+				if (!internal.empty())
+				{
+					name = m_context.content.localization().resolve(loc::ns_creature, internal, loc::field_name,
+					                                                internal);
+				}
 			}
 			if (!name.empty())
 			{
@@ -1751,7 +1930,9 @@ void in_game_screen::draw_entity_overlays(renderer& target, double extra_seconds
 		// world (identity at 4:3 / letterbox); the vertical (480) is unchanged
 		const float center_x = static_cast<float>(m_camera.to_screen_x(number.world_x)) / zoom * overlay_scale();
 		const float head_y = static_cast<float>(m_camera.to_screen_y(number.world_y)) / zoom;
-		const std::string text = "-" + std::to_string(number.amount) + "pts";
+		// a heal (HP gain) reads green "+N"; damage reads the original "-Npts"
+		const std::string text =
+			number.is_heal ? "+" + std::to_string(number.amount) : "-" + std::to_string(number.amount) + "pts";
 		const float text_w = static_cast<float>(number_font.measure_text(text)) * static_cast<float>(scale);
 		const float text_h = static_cast<float>(number_font.get_line_height()) * static_cast<float>(scale);
 		// the number's BOTTOM sits a gap above the silhouette top (the head), then rises; it grows upward
@@ -1760,7 +1941,8 @@ void in_game_screen::draw_entity_overlays(renderer& target, double extra_seconds
 			head_y - static_cast<float>(damage_number_head_gap_pixels) - static_cast<float>(rise);
 		const float draw_x = center_x - text_w / 2.0f;
 		const float draw_y = bottom_y - text_h;
-		const color fill{damage_number_color.r, damage_number_color.g, damage_number_color.b, alpha};
+		const color& base_col = number.is_heal ? heal_number_color : damage_number_color;
+		const color fill{base_col.r, base_col.g, base_col.b, alpha};
 		const color shadow{0, 0, 0, static_cast<std::uint8_t>(alpha / 2)};
 		number_font.draw_text_scaled(target, text, draw_x + 1.0f, draw_y + 1.0f,
 		                             static_cast<float>(scale), shadow);
@@ -1780,9 +1962,9 @@ void in_game_screen::update_damage_numbers(double step_seconds)
 	});
 }
 
-void in_game_screen::spawn_damage_number(int amount, double foot_world_x, double foot_world_y)
+void in_game_screen::spawn_damage_number(int amount, double foot_world_x, double foot_world_y, bool is_heal)
 {
-	m_damage_numbers.push_back(damage_number{amount, foot_world_x, foot_world_y, 0.0});
+	m_damage_numbers.push_back(damage_number{amount, foot_world_x, foot_world_y, 0.0, is_heal});
 }
 
 const game::entity* in_game_screen::creature_at_cursor(int logical_x, int logical_y)
@@ -1874,9 +2056,27 @@ void in_game_screen::face_cursor(int screen_x, int screen_y)
 
 void in_game_screen::issue_move_to(int tile_x, int tile_y)
 {
+	if (m_player_dead)
+	{
+		return; // dead: immovable until revive
+	}
 	if (m_warp_fade != warp_fade::none)
 	{
 		return; // locked during a teleport fade (covers click-to-move, which calls this directly)
+	}
+	// a move onto the tile we already stand on is a STOP, not a move: clear the goal + path so a held repath
+	// that lands on the player's own tile (after arriving under the cursor) settles cleanly instead of leaving a
+	// lingering empty-path goal that pins the walk pose. (Fixes the 1-tile "walk animation never ends".)
+	if (tile_x == m_player.tile_x() && tile_y == m_player.tile_y())
+	{
+		m_has_move_goal = false;
+		m_path.clear();
+		m_path_index = 0;
+		if (m_player.is_moving())
+		{
+			m_player.start_rest();
+		}
+		return;
 	}
 	m_move_goal = game::tile_coord{tile_x, tile_y};
 	m_has_move_goal = true;
@@ -1895,6 +2095,11 @@ void in_game_screen::issue_move_to(int tile_x, int tile_y)
 
 void in_game_screen::advance_along_path()
 {
+	// dead: no stepping until revive (the body holds its dying pose; the server also rejects moves)
+	if (m_player_dead)
+	{
+		return;
+	}
 	// staggered by a hit: no stepping while the flinch plays (the queued path resumes once it ends; the
 	// server also rejects moves during this window)
 	if (m_player_flinch_seconds > 0.0)
@@ -2007,6 +2212,10 @@ void in_game_screen::send_attack_request(std::uint32_t target_id, std::uint8_t a
 
 void in_game_screen::send_inventory_move(std::uint64_t guid, int pos_x, int pos_y, int pos_z)
 {
+	if (m_player_dead)
+	{
+		return; // no item actions while dead (the icon snaps back; the server also rejects it)
+	}
 	if (!m_networked)
 	{
 		return; // local test: the drag is kept in memory only, nothing to persist to
@@ -2021,9 +2230,23 @@ void in_game_screen::send_inventory_move(std::uint64_t guid, int pos_x, int pos_
 
 void in_game_screen::send_equip(std::uint64_t guid)
 {
-	if (!m_networked)
+	if (m_player_dead || !m_networked)
 	{
-		return;
+		return; // no equipping while dead
+	}
+	// gender gate: block a wrong-sex equip up front (a female-only Skirt on a male, say) so it never leaves the
+	// bag - the server enforces the same rule as the authority/anti-cheat backstop. Equip only ever comes from
+	// the bag, so the restriction rides the owned-item snapshot.
+	for (const panel_item& item : m_owned_items)
+	{
+		if (item.guid == guid && !game::sex_can_wear(item.sex_restriction, m_player.look().sex))
+		{
+			hb::log::info("equip blocked: item '{}' is sex-restricted ({}) - wearer sex {}", item.name,
+			              item.sex_restriction, static_cast<int>(m_player.look().sex));
+			m_notice_text = std::string(lang::get("world.notice.wrong_sex"));
+			m_notice_seconds = ground_notice_seconds;
+			return;
+		}
 	}
 	hb::shared::net::equip_request request;
 	request.guid = guid;
@@ -2032,9 +2255,9 @@ void in_game_screen::send_equip(std::uint64_t guid)
 
 void in_game_screen::send_unequip(std::uint64_t guid)
 {
-	if (!m_networked)
+	if (m_player_dead || !m_networked)
 	{
-		return;
+		return; // no unequipping while dead
 	}
 	hb::shared::net::unequip_request request;
 	request.guid = guid;
@@ -2043,9 +2266,9 @@ void in_game_screen::send_unequip(std::uint64_t guid)
 
 void in_game_screen::send_use_item(std::uint64_t guid)
 {
-	if (!m_networked)
+	if (m_player_dead || !m_networked)
 	{
-		return;
+		return; // no using items while dead
 	}
 	hb::shared::net::use_item_request request;
 	request.guid = guid;
@@ -2087,11 +2310,113 @@ bool in_game_screen::pointer_on_self(int logical_x, int logical_y)
 	return tile.x == m_player.tile_x() && tile.y == m_player.tile_y();
 }
 
+bool in_game_screen::resolve_held_cursor(bool& on_self, bool& on_enemy, const game::entity*& enemy)
+{
+	// Shared prologue for both held-action handlers: classify what the held cursor points at (self / an
+	// attackable enemy / neither) and enforce NON-STICKY targeting - the instant the cursor is no longer on the
+	// engaged target, drop the attack + its chase. Returns false when the player is dead (the caller takes no
+	// held action); the three out-params are only meaningful when it returns true.
+	if (m_player_dead)
+	{
+		return false;
+	}
+	const int mx = m_context.mouse_x;
+	const int my = m_context.mouse_y;
+	on_self = pointer_on_self(mx, my);
+	enemy = on_self ? nullptr : creature_at_cursor(mx, my);
+	on_enemy = enemy != nullptr && attackable_target(*enemy);
+	if (m_attack_target_id != 0 && !(on_enemy && enemy->id() == m_attack_target_id))
+	{
+		m_attack_target_id = 0; // cursor left the engaged target: stop attacking it (no sticky targeting)
+		m_pending_attack_id = 0;
+	}
+	return true;
+}
+
+void in_game_screen::update_held_left_action()
+{
+	// re-select the held-left action from what is under the cursor RIGHT NOW, so dragging the cursor between
+	// yourself, an enemy, and open ground switches the action live (self -> pickup, enemy -> attack, ground ->
+	// move). This only flips the mode flags; the per-mode update blocks (pickup / attack-repeat / move-repath)
+	// carry out the throttled work.
+	bool on_self = false;
+	bool on_enemy = false;
+	const game::entity* enemy = nullptr;
+	if (!resolve_held_cursor(on_self, on_enemy, enemy))
+	{
+		return; // a dead player takes no held action
+	}
+	if (on_self)
+	{
+		// Do NOT flip to pickup while a move is in flight: tile_x/y jumps to the DESTINATION the instant a step
+		// starts (entity.h), so a 1-tile move momentarily puts the cursor on our own tile - switching to pickup
+		// here would wipe the move goal and the walk would never settle to a stand. Wait until settled.
+		if (!m_pickup_held && !m_player.is_moving() && !m_has_move_goal)
+		{
+			m_mouse_held = false;
+			m_pickup_held = true;
+		}
+		return;
+	}
+	if (on_enemy)
+	{
+		m_pickup_held = false;
+		m_mouse_held = false;
+		if (m_attack_target_id != enemy->id()) // engage a NEW target (abandons any prior chase inside engage_target)
+		{
+			engage_target(*enemy, true);
+		}
+		return;
+	}
+	// over open ground -> walk toward the cursor. Coming FROM pickup / a just-cleared attack (or not yet moving),
+	// start the move; the repath block then keeps walking to the cursor while held.
+	if (m_pickup_held || !m_mouse_held)
+	{
+		m_pickup_held = false;
+		m_mouse_held = true;
+		m_repath_timer_seconds = repath_interval_seconds; // fire a repath immediately next tick
+	}
+}
+
+void in_game_screen::update_held_right_action()
+{
+	// the RIGHT button, held, follows the cursor like the left one but is ACTION-ONLY - it never moves or paths:
+	// on an enemy it is a STATIONARY attack, on yourself a pickup, on open ground it just faces the cursor
+	// (handled by the right-hold facing block in update). Non-sticky targeting is shared via resolve_held_cursor.
+	bool on_self = false;
+	bool on_enemy = false;
+	const game::entity* enemy = nullptr;
+	if (!resolve_held_cursor(on_self, on_enemy, enemy))
+	{
+		return; // a dead player takes no held action
+	}
+	if (on_self)
+	{
+		if (!m_pickup_held && !m_player.is_moving())
+		{
+			m_pickup_held = true;
+		}
+		return;
+	}
+	if (on_enemy)
+	{
+		m_pickup_held = false;
+		if (m_attack_target_id != enemy->id())
+		{
+			engage_target(*enemy, false); // stationary: right click never paths or dashes
+		}
+		return;
+	}
+	// over open ground / no target: no attack, no pickup. The right-hold facing block turns us to the cursor.
+	m_pickup_held = false;
+}
+
 void in_game_screen::begin_pickup()
 {
-	// settle / not-busy gate (the on-tile rule: pickup starts only when fully on a tile and not mid-action)
-	if (m_pickup_cooldown_seconds > 0.0 || m_swing_busy_seconds > 0.0 || m_player_flinch_seconds > 0.0 ||
-	    m_player.is_moving())
+	// settle / not-busy gate (the on-tile rule: pickup starts only when fully on a tile and not mid-action);
+	// a dead player cannot pick up until revive
+	if (m_player_dead || m_pickup_cooldown_seconds > 0.0 || m_swing_busy_seconds > 0.0 ||
+	    m_player_flinch_seconds > 0.0 || m_player.is_moving())
 	{
 		return;
 	}
@@ -2199,6 +2524,10 @@ void in_game_screen::begin_attack(std::uint32_t target_id, std::uint8_t attack_t
 
 void in_game_screen::engage_target(const game::entity& target, bool allow_move)
 {
+	if (m_player_dead)
+	{
+		return; // dead: cannot attack until revive
+	}
 	const std::uint32_t target_id = target.id();
 	const int reach = game::chebyshev_distance(m_player.tile_x(), m_player.tile_y(), target.tile_x(),
 	                                           target.tile_y());
@@ -2584,6 +2913,76 @@ void in_game_screen::leave_to_menu()
 	m_context.manager.set_screen<main_menu_screen>();
 }
 
+void in_game_screen::switch_character()
+{
+	// drop the world link and return to character selection (still signed in - the account's character list is
+	// held in the session). A player who does this while dead auto-revives at their next login (no death state
+	// is persisted server-side).
+	m_connection.close();
+	m_context.manager.set_screen<character_select_screen>();
+}
+
+void in_game_screen::mark_local_player_dead()
+{
+	if (m_player_dead)
+	{
+		return; // idempotent: the killing attack_event and an hp<=0 update can both report the same death
+	}
+	m_player_dead = true;
+	// play the death animation (one-shot: it runs then holds its final frame) and drop every in-flight intent
+	// so the body holds still - no queued path, no queued/held attack, no held pickup, no lingering flinch.
+	m_player.start_action(game::entity_action::dying);
+	m_path.clear();
+	m_path_index = 0;
+	m_has_move_goal = false;
+	m_mouse_held = false;
+	m_right_held = false;
+	m_pickup_held = false;
+	m_pending_attack_id = 0;
+	m_attack_target_id = 0;
+	m_swing_busy_seconds = 0.0;
+	m_player_flinch_seconds = 0.0;
+	// the "You have died" window: its Revive button is the way back (or leaving the world, which auto-revives
+	// at the next login).
+	m_dialogs.open(dialog_id::revive);
+	hb::log::info("local player died - awaiting revive");
+}
+
+void in_game_screen::revive_character()
+{
+	if (!m_player_dead)
+	{
+		return;
+	}
+	// ask the server to revive us at the home-town spawn. The authoritative warp home clears m_player_dead and
+	// closes the window (apply_warp); nothing changes locally until it arrives.
+	send_revive_request();
+}
+
+void in_game_screen::send_revive_request()
+{
+	if (!m_networked)
+	{
+		return; // revive is a server action; a local test has no server to warp us home
+	}
+	hb::shared::net::revive_request request;
+	m_connection.queue(request.serialize());
+}
+
+void in_game_screen::send_allocate_stats(const std::array<int, 7>& deltas)
+{
+	if (!m_networked)
+	{
+		return; // stat allocation is server-authoritative; a local test has no server to validate + persist it
+	}
+	hb::shared::net::allocate_stats_request request;
+	for (std::size_t i = 0; i < request.deltas.size(); ++i)
+	{
+		request.deltas[i] = static_cast<std::int16_t>(deltas[i]);
+	}
+	m_connection.queue(request.serialize());
+}
+
 void in_game_screen::handle_event(const event& incoming)
 {
 	// a mouse click during an Alt hold marks it as Alt+click (not a clean tap), so the ground-label toggle
@@ -2634,7 +3033,7 @@ void in_game_screen::handle_event(const event& incoming)
 	// and deals zero damage; combat stance lands real melee damage and walks/stands in the combat pose. The
 	// player class applies it IMMEDIATELY even mid-slide (swap_action preserves the tile slide + gait), so
 	// there is no delay on the toggle.
-	if (incoming.type == event_type::key_down && incoming.key == key_code::tab)
+	if (incoming.type == event_type::key_down && incoming.key == key_code::tab && !m_player_dead)
 	{
 		m_player.set_combat_stance(!m_player.is_combat_stance());
 		hb::log::info("stance {}", m_player.is_combat_stance() ? "combat" : "peace");
@@ -2751,7 +3150,10 @@ void in_game_screen::handle_event(const event& incoming)
 			{
 				if (hud_stance_rect().contains(hud_px, hud_py))
 				{
-					m_player.set_combat_stance(!m_player.is_combat_stance());
+					if (!m_player_dead) // a dead player cannot change stance until revive
+					{
+						m_player.set_combat_stance(!m_player.is_combat_stance());
+					}
 				}
 				else
 				{
@@ -2790,12 +3192,19 @@ void in_game_screen::handle_event(const event& incoming)
 	{
 		return;
 	}
+	// dead: a killed player is immovable and cannot act - swallow every world command until they revive (the
+	// action bar / windows above still work, so the revive + Settings buttons stay reachable).
+	if (m_player_dead)
+	{
+		return;
+	}
 
 	// left click sets a walk destination and paths to it; holding re-paths toward the cursor (handled in
 	// update). A click on the minimap is consumed by its dialog (which drags / zooms) before this point, so a
 	// left-click that reaches here is never on the minimap and always a world command.
 	if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left)
 	{
+		m_left_held = true; // arm the held-action follow (update_held_left_action re-selects the mode by cursor)
 		// clicking your OWN character (sprite or foot tile) initiates a pickup, never a move - checked first
 		// so the click can never fall through to a walk command.
 		if (pointer_on_self(incoming.x, incoming.y))
@@ -2822,6 +3231,7 @@ void in_game_screen::handle_event(const event& incoming)
 	}
 	if (incoming.type == event_type::mouse_button_up && incoming.button == mouse_button::left)
 	{
+		m_left_held = false;
 		m_mouse_held = false;
 		m_pickup_held = false; // releasing ends a hold-to-pickup
 		m_hud_pressed_action = -1; // release the action-grid press feedback
@@ -2874,9 +3284,33 @@ void in_game_screen::update(double step_seconds)
 		// and the current map + tile coordinates.
 		sheet->set_identity(m_character, faction_label(m_player.get_faction(), true, m_player.get_engagement(),
 		                                               m_player.is_criminal()));
-		sheet->set_location(m_map_name, m_player.tile_x(), m_player.tile_y());
-		sheet->set_stats({m_vitals.level, m_vitals.experience, m_vitals.experience_next, m_vitals.hp,
-		                  m_vitals.max_hp, m_vitals.mp, m_vitals.max_mp, m_vitals.sp, m_vitals.max_sp});
+		sheet->set_location(localized_map_name(), m_player.tile_x(), m_player.tile_y());
+		character_sheet_dialog::sheet_stats sheet_stats{};
+		sheet_stats.level = m_vitals.level;
+		sheet_stats.exp = m_vitals.experience;
+		sheet_stats.exp_next = m_vitals.experience_next;
+		sheet_stats.hp = m_vitals.hp;
+		sheet_stats.max_hp = m_vitals.max_hp;
+		sheet_stats.mp = m_vitals.mp;
+		sheet_stats.max_mp = m_vitals.max_mp;
+		sheet_stats.sp = m_vitals.sp;
+		sheet_stats.max_sp = m_vitals.max_sp;
+		sheet_stats.attributes = m_stats.attributes;
+		sheet_stats.unspent_points = m_stats.unspent_points;
+		// combat-scaling inputs so the sheet can derive the potential Damage range (bare-hand/weapon roll scaled
+		// by STR) and cap the STR ramp - the same formula the server rolls
+		sheet_stats.stat_base = m_stats.base;
+		sheet_stats.stat_cap = m_stats.cap;
+		sheet_stats.hand_damage_min = m_stats.hand_damage_min;
+		sheet_stats.hand_damage_max = m_stats.hand_damage_max;
+		sheet_stats.str_damage_bonus_bp = m_stats.str_damage_bonus_bp;
+		sheet->set_stats(sheet_stats);
+	}
+	// feed the open Level-Up window the live attributes + pool + cap each frame (staging is kept locally in the
+	// dialog; a server stats_updated flows in through m_stats and re-syncs it).
+	if (auto* allocate = m_dialogs.find_as<stat_allocate_dialog>(dialog_id::stat_allocate))
+	{
+		allocate->set_state(m_stats.attributes, m_stats.unspent_points, m_stats.cap);
 	}
 	// feed the open inventory window the live bag items + wearer sex each frame (it is a dialog now; its
 	// double-click timer counts down in its own update via the manager).
@@ -2904,7 +3338,7 @@ void in_game_screen::update(double step_seconds)
 	{
 		bm->set_player(m_player.tile_x(), m_player.tile_y());
 		bm->set_facing(static_cast<int>(m_player.facing()));
-		bm->set_map_name(m_map_name);
+		bm->set_map_name(localized_map_name());
 	}
 #ifdef DEF_CLAUDE_TESTING
 	// equip-path test hook: once the bag snapshot has arrived, equip the first bag item (fires once)
@@ -2924,6 +3358,17 @@ void in_game_screen::update(double step_seconds)
 	m_player_flinch_seconds = std::max(0.0, m_player_flinch_seconds - step_seconds); // stagger timer (move lock)
 	m_pickup_cooldown_seconds = std::max(0.0, m_pickup_cooldown_seconds - step_seconds); // pickup anti-spam
 	m_notice_seconds = std::max(0.0, m_notice_seconds - step_seconds); // action-rejection notice fade-out
+	// while a button is held, the action FOLLOWS the cursor (re-selected each frame; the per-mode blocks below
+	// then act). LEFT: self->pickup, enemy->attack, ground->walk. RIGHT (action-only, never moves): self->pickup,
+	// enemy->stationary attack, ground->face. Right takes priority when both are down (it is the "stop/act" button).
+	if (m_right_held)
+	{
+		update_held_right_action();
+	}
+	else if (m_left_held)
+	{
+		update_held_left_action();
+	}
 	if (m_pickup_held)
 	{
 		begin_pickup(); // self-gates on cooldown / busy; drains the tile's stack while the button is held
@@ -3129,9 +3574,11 @@ void in_game_screen::update(double step_seconds)
 		}
 		game::entity* target = nullptr;
 		bool target_is_creature = false;
+		bool target_dead = false;
 		if (it->target_id == m_player.id())
 		{
 			target = &m_player;
+			target_dead = m_player_dead;
 		}
 		else
 		{
@@ -3140,6 +3587,7 @@ void in_game_screen::update(double step_seconds)
 			{
 				target = found->second.sim.get();
 				target_is_creature = found->second.is_creature;
+				target_dead = found->second.dead;
 			}
 		}
 		if (target != nullptr)
@@ -3147,18 +3595,22 @@ void in_game_screen::update(double step_seconds)
 			const world_point foot = entity_render_center(*target, 0.0, tile_pixels);
 			const double head_y = foot.y + m_hitmask.silhouette_top(*target);
 			spawn_damage_number(it->amount, foot.x, head_y);
-			// flinch: the struck target plays its hit animation at the impact. can_start refuses it on a
-			// dying creature, so a killing blow keeps its death animation. For the local player it also
-			// stops any swing + locks movement until the flinch finishes (the server blocks moves too).
-			if (target_is_creature)
+			// flinch: the struck target plays its hit animation at the impact - but NEVER a DEAD target, so a
+			// killing blow's own dying pose holds (can_start also refuses a hit mid-dying, but a corpse whose
+			// death animation has finished must not twitch when the delayed number lands). For a surviving
+			// local player it also stops any swing + locks movement until the flinch finishes.
+			if (!target_dead)
 			{
-				target->start_action(static_cast<std::uint8_t>(game::creature_action::hit));
-			}
-			else if (target->start_action(static_cast<std::uint8_t>(game::entity_action::hit)) &&
-			         target == &m_player)
-			{
-				m_player_flinch_seconds = m_player.action_duration(m_player.action());
-				m_swing_busy_seconds = m_player_flinch_seconds; // also blocks attacks during the flinch
+				if (target_is_creature)
+				{
+					target->start_action(static_cast<std::uint8_t>(game::creature_action::hit));
+				}
+				else if (target->start_action(static_cast<std::uint8_t>(game::entity_action::hit)) &&
+				         target == &m_player)
+				{
+					m_player_flinch_seconds = m_player.action_duration(m_player.action());
+					m_swing_busy_seconds = m_player_flinch_seconds; // also blocks attacks during the flinch
+				}
 			}
 		}
 		it = m_pending_impacts.erase(it);
@@ -3345,6 +3797,26 @@ void in_game_screen::poll_network()
 	for (const auto& incoming : received)
 	{
 		const auto id = hb::shared::net::peek_message_id(incoming);
+		// content cache (docs/plans/cache-system.md): the world-enter handshake answer arrives during the
+		// loading screen; a cache_update is a live server push while in-world. Applying it re-parses the loc_*
+		// blobs into the shared localization table, so item/map/creature names re-localize on the next frame
+		// (every render site resolves through m_context.content.localization()). Handled in any phase.
+		if (id == hb::shared::net::message_id::cache_sync_response)
+		{
+			if (const auto response = hb::shared::net::cache_sync_response::deserialize(incoming))
+			{
+				m_context.content.apply(*response);
+			}
+			continue;
+		}
+		if (id == hb::shared::net::message_id::cache_update)
+		{
+			if (const auto update = hb::shared::net::cache_update::deserialize(incoming))
+			{
+				m_context.content.apply(*update);
+			}
+			continue;
+		}
 		if (m_phase == phase::connecting)
 		{
 			const auto spawn = hb::shared::net::world_enter_response::deserialize(incoming);
@@ -3419,7 +3891,8 @@ void in_game_screen::poll_network()
 						remote.sim = std::move(player);
 						remote.worn = worn_to_panel_items(appeared->worn); // seed the worn-overlay cache
 					}
-					remote.display_name = appeared->name; // the player's name (creatures label via the registry)
+					remote.display_name = appeared->name;      // the player's name (empty for creatures)
+					remote.creature_id = appeared->creature_id; // creatures: keys the localized name in the cache
 					remote.sim->set_id(appeared->object_id);
 					remote.sim->set_tile(static_cast<std::int16_t>(appeared->x),
 					                     static_cast<std::int16_t>(appeared->y));
@@ -3433,6 +3906,16 @@ void in_game_screen::poll_network()
 						auto* remote_player = static_cast<game::player*>(remote.sim.get());
 						remote_player->set_engagement(static_cast<game::engagement>(appeared->engagement));
 						remote_player->set_criminal_count(appeared->criminal_count);
+					}
+					// streamed in as a corpse (killed player awaiting revive, or a lingering creature body): flag
+					// it dead and hold the dying pose, so an observer arriving after the killing blow sees a body,
+					// not a standing entity - and a later entity_vanished fades the corpse instead of popping it.
+					if (appeared->dead != 0)
+					{
+						remote.dead = true;
+						remote.sim->start_action(is_creature
+						                             ? static_cast<std::uint8_t>(game::creature_action::dying)
+						                             : static_cast<std::uint8_t>(game::entity_action::dying));
 					}
 					hb::log::info("remote {} appeared: object {} (display {}) at ({},{})",
 					              is_creature ? "creature" : "player", appeared->object_id,
@@ -3463,10 +3946,10 @@ void in_game_screen::poll_network()
 					if (found != m_remote_entities.end() && found->second.dead &&
 					    found->second.fade_elapsed < 0.0)
 					{
-						// a slain creature the server is retiring: fade the corpse out (update() removes it
-						// when the fade completes) rather than popping it instantly
+						// a slain creature or player the server is retiring: fade the corpse out (update()
+						// removes it when the fade completes) rather than popping it instantly
 						found->second.fade_elapsed = 0.0;
-						hb::log::info("remote creature {} retired (corpse fading)", vanished->object_id);
+						hb::log::info("remote entity {} retired (corpse fading)", vanished->object_id);
 					}
 					else
 					{
@@ -3565,12 +4048,23 @@ void in_game_screen::poll_network()
 							{event->target_id, event->damage, attack_impact_fraction * swing_duration});
 					}
 
-					// killed: a creature target plays its dying animation and is flagged dead, so its corpse
-					// fades (rather than pops) when the server retires it later via entity_vanished
-					if (event->killed != 0 && target_remote != nullptr && target_remote->is_creature)
+					// killed: the target plays its dying animation. A creature is flagged dead so its corpse
+					// fades (rather than pops) when the server retires it via entity_vanished; a remote PLAYER
+					// likewise plays + holds the dying pose (it stays streamed as a corpse until it revives).
+					// The LOCAL player's death opens the revive flow (immovable + the "You have died" window).
+					if (event->killed != 0 && target != nullptr)
 					{
-						target_remote->dead = true;
-						target->start_action(static_cast<std::uint8_t>(game::creature_action::dying));
+						if (event->target_id == m_player.id())
+						{
+							mark_local_player_dead();
+						}
+						else if (target_remote != nullptr)
+						{
+							target_remote->dead = true;
+							target->start_action(target_remote->is_creature
+							                         ? static_cast<std::uint8_t>(game::creature_action::dying)
+							                         : static_cast<std::uint8_t>(game::entity_action::dying));
+						}
 					}
 				}
 			}
@@ -3582,9 +4076,39 @@ void in_game_screen::poll_network()
 				{
 					if (hp->object_id == m_player.id())
 					{
+						const int prev_hp = m_vitals.hp;
 						m_vitals.hp = hp->hp;
 						m_vitals.max_hp = hp->max_hp;
+						// an HP GAIN (regen tick, drunk potion) floats a green "+N" up from the player - the same
+						// style as damage numbers. Guard prev > 0 so a respawn (0 -> full) does not spew one, and
+						// jitter the x a little so consecutive heals never stack on the exact same pixel.
+						if (hp->hp > prev_hp && prev_hp > 0)
+						{
+							const world_point foot = entity_render_center(m_player, 0.0, tile_pixels);
+							const int jitter = ((static_cast<int>(m_damage_numbers.size()) % 5) - 2) * 5;
+							spawn_damage_number(hp->hp - prev_hp, foot.x + jitter, foot.y, true);
+						}
+						// defensive: an hp update that drops us to 0 also opens the revive flow (the killing
+						// attack_event is the usual trigger; this covers a death that arrives without one).
+						if (hp->hp <= 0)
+						{
+							mark_local_player_dead();
+						}
 					}
+				}
+			}
+			else if (id == hb::shared::net::message_id::vitals_update)
+			{
+				// the player's stamina + hunger changed (running spends SP; eating restores hunger). No other
+				// message carries these incrementally, so mirror them here and let the HUD bars ease over.
+				if (const auto v = hb::shared::net::vitals_update::deserialize(incoming))
+				{
+					m_vitals.mp = v->mp;
+					m_vitals.max_mp = v->max_mp;
+					m_vitals.sp = v->sp;
+					m_vitals.max_sp = v->max_sp;
+					m_vitals.hunger = v->hunger;
+					m_vitals.max_hunger = v->max_hunger;
 				}
 			}
 			else if (id == hb::shared::net::message_id::entity_experience)
@@ -3606,6 +4130,27 @@ void in_game_screen::poll_network()
 						m_vitals.sp = xp->sp;
 						m_vitals.max_sp = xp->max_sp;
 					}
+				}
+			}
+			else if (id == hb::shared::net::message_id::stats_updated)
+			{
+				// authoritative progression state, pushed after a level-up (new points + bigger pools) or an
+				// allocate attempt (accepted -> new stats; rejected -> unchanged). Adopt it wholesale: it re-syncs
+				// the Character sheet's attributes + unspent count and the vital pools (the open Level-Up window
+				// reads m_stats each frame, so a rejected batch reverts and an accepted one shows the new totals).
+				if (const auto update = hb::shared::net::stats_updated::deserialize(incoming))
+				{
+					for (std::size_t i = 0; i < m_stats.attributes.size(); ++i)
+					{
+						m_stats.attributes[i] = static_cast<int>(update->stats[i]);
+					}
+					m_stats.unspent_points = static_cast<int>(update->unspent_stat_points);
+					m_vitals.hp = update->hp;
+					m_vitals.max_hp = update->max_hp;
+					m_vitals.mp = update->mp;
+					m_vitals.max_mp = update->max_mp;
+					m_vitals.sp = update->sp;
+					m_vitals.max_sp = update->max_sp;
 				}
 			}
 			else if (id == hb::shared::net::message_id::object_appeared)
@@ -3631,7 +4176,8 @@ void in_game_screen::poll_network()
 				if (const auto appeared = hb::shared::net::ground_item_appeared::deserialize(incoming))
 				{
 					ground_item gi;
-					gi.display_id = appeared->item_display_id;
+					const hb::shared::net::item_cache_row* def = m_context.content.item_of(static_cast<std::uint16_t>(appeared->item_id)); // display_id + name are definitional (items cache)
+					gi.display_id = def != nullptr ? def->display_id : 0;
 					gi.tile_x = appeared->x;
 					gi.tile_y = appeared->y;
 					gi.z = appeared->z;
@@ -3639,7 +4185,7 @@ void in_game_screen::poll_network()
 					gi.owner_id = appeared->owner_id;
 					gi.owner_protect_until = appeared->owner_protect_until;
 					gi.quantity = appeared->quantity;
-					gi.item_name = appeared->item_name;
+					gi.item_name = def != nullptr ? def->item_name : std::string{};
 					m_ground_items[appeared->ground_instance_id] = std::move(gi);
 				}
 			}
@@ -3711,27 +4257,48 @@ void in_game_screen::poll_network()
 					m_equipped_items.clear();
 					for (const auto& owned : update->items)
 					{
+						// the wire carries only per-instance state; resolve the DEFINITION (display/enum/effect +
+						// the raw item + effect names) from the items cache by item_id (docs/plans/cache-system.md).
+						// The tooltip localizes name/description/effect through loc_item/loc_effect at render, so
+						// panel_item.name stays the RAW internal name (the localization key + fallback).
+						const hb::shared::net::item_cache_row* def =
+							m_context.content.item_of(static_cast<std::uint16_t>(owned.item_id));
 						panel_item entry;
 						entry.guid = owned.guid;
-						entry.display_id = static_cast<int>(owned.display_id);
 						entry.location = owned.location;
 						entry.pos_x = owned.pos_x;
 						entry.pos_y = owned.pos_y;
 						entry.pos_z = owned.pos_z;
 						entry.quantity = static_cast<int>(owned.quantity);
-						entry.item_type = owned.item_type;
-						entry.item_sub_type = owned.item_sub_type;
-						entry.material_type = owned.material_type;
-						entry.equip_position = owned.equip_position;
-						entry.effect_id = owned.effect_id;
-						entry.effect_value1 = owned.effect_value1;
-						entry.effect_value2 = owned.effect_value2;
-						// show the RAW server data (no display transform): the wire's internal item name, and - for
-						// items that HAVE a description - an interim "description: <internal_name>" placeholder. Both
-						// the localized name and description are a future-cache deliverable; keeping the raw name on
-						// screen makes un-localized content obvious instead of hiding it (localization split).
-						entry.name = owned.name;
-						entry.description = owned.has_description ? ("description: " + owned.name) : std::string{};
+						if (def != nullptr)
+						{
+							entry.display_id = static_cast<int>(def->display_id);
+							entry.item_type = static_cast<int>(def->item_type);
+							entry.item_sub_type = static_cast<int>(def->item_sub_type);
+							entry.material_type = static_cast<int>(def->material_type);
+							entry.equip_position = static_cast<int>(def->equip_position);
+							entry.effect_id = static_cast<int>(def->effect_id);
+							entry.effect_type = static_cast<int>(def->effect_type);
+							entry.effect_value1 = def->effect_value1;
+							entry.effect_value2 = def->effect_value2;
+							entry.damage_min = static_cast<int>(def->damage_min);
+							entry.damage_max = static_cast<int>(def->damage_max);
+							entry.defense = static_cast<int>(def->defense);
+							entry.sex_restriction = static_cast<int>(def->sex_restriction);
+							entry.effect_name = def->effect_name;
+							entry.name = def->item_name;
+						}
+						else
+						{
+							// a cache miss (fetch failure, or an item authored after the last sync): render a
+							// placeholder icon with no tooltip metadata rather than crash. The hash handshake
+							// normally keeps the cache current, so this is rare.
+							hb::log::warning("inventory: item_id {} not in the items cache (placeholder)",
+							                 owned.item_id);
+						}
+						// the description is resolved from loc_item at render (no interim wire placeholder now
+						// that the loc cache is delivered); leave it empty as the fallback.
+						entry.description.clear();
 						if (owned.location == static_cast<std::uint8_t>(game::item_location::equipped))
 						{
 							m_equipped_items.push_back(std::move(entry));
@@ -3879,17 +4446,10 @@ void in_game_screen::render(renderer& target)
 			                             color{255, 210, 140, 255});
 		}
 
-		// the world title / location / hint overlay centres on the WINDOW (ui_width), not the 4:3 view
+		// the map name + coordinates now render in the action bar's middle band (with the HUD, below); the old
+		// centred "Helbreath" title and "Esc to leave" hint have been removed. Only the transient shadow-mode
+		// label still draws here, centred on the WINDOW (ui_width), not the 4:3 view.
 		const int ui_w = m_context.target.ui_width();
-		body.draw_text_centered(target, lang::get("world.title"), 0, ui_w, title_y, title_color);
-		const int tile_x = m_player.tile_x();
-		const int tile_y = m_player.tile_y();
-		// m_map_name is the raw INTERNAL map identifier, shown as-is (no display transform); its localized
-		// display name is a future-cache deliverable, not lang.json content
-		const std::string& map_display = m_map_name;
-		const std::string location = std::vformat(std::string(lang::get("world.location")),
-		                                          std::make_format_args(map_display, tile_x, tile_y));
-		body.draw_text_centered(target, location, 0, ui_w, location_y, label_color);
 		// brief shadow-mode label after the 'o' toggle (a shipping feature - the visual feedback for the
 		// mode switch); it holds, then fades over the last shadow_label_fade_seconds
 		if (m_shadow_label_seconds > 0.0)
@@ -3903,11 +4463,6 @@ void in_game_screen::render(renderer& target)
 			body.draw_text_shadowed(target, shadow_text, label_x, location_y + body.get_line_height(), text,
 			                        shade);
 		}
-		// Esc-to-leave hint: centered at the very top, one line above the title. (The dev resolution/view
-		// readout moved up under the FPS overlay; the bottom-left is now clear for the vital bars.)
-		const std::string exit_hint(lang::get("world.exit_hint"));
-		body.draw_text_shadowed(target, exit_hint, (ui_w - body.measure_text(exit_hint)) / 2,
-		                        title_y - body.get_line_height(), label_color, label_shadow);
 
 		// the minimap is now a draggable dialog (minimap_dialog) drawn with the other windows below.
 
@@ -3942,7 +4497,7 @@ void in_game_screen::render(renderer& target)
 			                hud_scale_rect(rect{hud_x + hud_portrait_disc_cx - hud_portrait_disc_r,
 			                                    hud_y + hud_portrait_disc_cy - hud_portrait_disc_r,
 			                                    2 * hud_portrait_disc_r, 2 * hud_portrait_disc_r}),
-			                m_player.look());
+			                m_player.look(), m_equipped_items); // worn set -> portrait reflects equipment live
 			// the decorative scrollwork inset over the wooden middle (a translucent overlay)
 			blit(ui_widgets::hud_status_area, hud_x + hud_status_x, hud_y + hud_status_y);
 
@@ -4098,11 +4653,80 @@ void in_game_screen::render(renderer& target)
 				                                   static_cast<float>(on.y), glyph_scale * hud_scale,
 				                                   level_number_color);
 			}
+
+			// map name + coordinates, centred in the action bar's decorative middle band (between the vital bars
+			// and the action-button grid) - moved here from the old top-of-screen overlay. Drawn HUD-scaled +
+			// shadowed so it reads over the wooden bar.
+			{
+				font& map_font = m_context.font_regular;
+				const std::string map_name = localized_map_name();
+				const int mtx = m_player.tile_x();
+				const int mty = m_player.tile_y();
+				const std::string map_loc = std::vformat(std::string(lang::get("world.location")),
+				                                         std::make_format_args(map_name, mtx, mty));
+				constexpr float map_px = 12.0f;
+				const float glyph_scale =
+					map_font.get_pixel_height() > 0.0f ? map_px / map_font.get_pixel_height() : 1.0f;
+				const float hud_scale = effective_action_bar_scale(m_context.graphics.action_bar_scale);
+				const int text_w = static_cast<int>(std::lround(map_font.measure_text(map_loc) * glyph_scale));
+				const int text_h = static_cast<int>(std::lround(map_font.get_line_height() * glyph_scale));
+				const int local_x = hud_x + hud_status_x + ((hud_stance_x - hud_status_x) - text_w) / 2;
+				const int local_y = hud_y + hud_status_y + (hud_stance_size - text_h) / 2;
+				const rect on = hud_scale_rect(rect{local_x, local_y, text_w, text_h});
+				map_font.draw_text_scaled(target, map_loc, static_cast<float>(on.x) + 1.0f,
+				                          static_cast<float>(on.y) + 1.0f, glyph_scale * hud_scale,
+				                          color{0, 0, 0, 200});
+				map_font.draw_text_scaled(target, map_loc, static_cast<float>(on.x), static_cast<float>(on.y),
+				                          glyph_scale * hud_scale, color{224, 214, 188, 255});
+			}
+
+			// stamina / hunger hover tooltips: hovering either vertical bar shows its value (hunger as a
+			// percentage), like an item tooltip. Hit-tested in the unscaled HUD space (hud_local_point inverts the
+			// action-bar scale); drawn last so it sits above the bars + chrome.
+			{
+				int lx = 0;
+				int ly = 0;
+				hud_local_point(m_context.mouse_x, m_context.mouse_y, lx, ly);
+				const rect stamina_bar{hud_x + hud_stamina_x, hud_y + hud_bar_v_y, hud_bar_v_w, hud_bar_v_h};
+				const rect hunger_bar{hud_x + hud_hunger_x, hud_y + hud_bar_v_y, hud_bar_v_w, hud_bar_v_h};
+				std::string tip;
+				if (stamina_bar.contains(lx, ly))
+				{
+					tip = std::vformat(std::string(lang::get("world.tooltip.stamina")),
+					                   std::make_format_args(m_vitals.sp, m_vitals.max_sp));
+				}
+				else if (hunger_bar.contains(lx, ly))
+				{
+					const int pct = m_vitals.max_hunger > 0 ? m_vitals.hunger * 100 / m_vitals.max_hunger : 0;
+					tip = std::vformat(std::string(lang::get("world.tooltip.hunger")), std::make_format_args(pct));
+				}
+				if (!tip.empty())
+				{
+					font& f = m_context.font_regular;
+					constexpr int pad = 4;
+					const int bw = f.measure_text(tip) + 2 * pad;
+					const int bh = f.get_line_height() + 2 * pad;
+					const int bx = std::clamp(m_context.mouse_x + 14, 0, std::max(0, m_context.target.ui_width() - bw));
+					const int by = std::max(0, m_context.mouse_y - bh - 4);
+					const rect box{bx, by, bw, bh};
+					constexpr color border{120, 108, 86, 255};
+					target.fill_rect(box, color{18, 16, 14, 235});
+					target.fill_rect(rect{box.x, box.y, box.width, 1}, border);
+					target.fill_rect(rect{box.x, box.y + box.height - 1, box.width, 1}, border);
+					target.fill_rect(rect{box.x, box.y, 1, box.height}, border);
+					target.fill_rect(rect{box.x + box.width - 1, box.y, 1, box.height}, border);
+					f.draw_text_shadowed(target, tip, box.x + pad, box.y + pad, color{235, 228, 210, 255},
+					                     color{0, 0, 0, 255});
+				}
+			}
 		}
 
 		// modal dialogs (a confirm-revert) dim the screen and sit ON TOP of the HUD; the normal dialogs
 		// and the inventory already rendered UNDER the HUD above
 		m_dialogs.render_over_hud(target, m_context);
+		// item tooltips draw LAST - after the HUD and modals - so a tooltip near the bottom of the screen sits
+		// ABOVE the action bar instead of being painted over by it.
+		m_dialogs.render_tooltip_overlay(target, m_context);
 
 		// teleport fade: a black overlay over EVERYTHING (world, UI, minimap), drawn last. Alpha ramps
 		// 0->1 fading out and 1->0 fading in, so the map switch at full black is hidden.

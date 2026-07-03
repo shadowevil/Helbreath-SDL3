@@ -2,6 +2,7 @@
 
 #include "appearance_colors.h"
 #include "asset_ids.h"
+#include "content_box.h" // draw_kit_button (the Level-Up footer button)
 #include "item_catalog.h"
 #include "item_ui_constants.h"
 #include "lang.h"
@@ -12,9 +13,12 @@
 #include "shared/game/item.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <format>
 #include <iterator>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -27,7 +31,7 @@ namespace
 namespace game = hb::shared::game;
 
 constexpr int slot_size = 28; // square equip slot (uniform, no caption)
-constexpr int box_inset = 8;  // inner padding inside a bordered box
+constexpr int box_inset = 5;  // inner padding inside a bordered box (tightened so the stats box gets more room)
 
 constexpr color slot_fill{24, 22, 20, 235};
 constexpr color slot_border{116, 106, 88, 255};
@@ -46,20 +50,31 @@ constexpr color stat_value_color{238, 234, 224, 255};
 
 constexpr int stat_row_h = 15;
 
-// the on-doll equip overlay anchor table (1999 client). Indexed by equip_position 1..12; overlays anchor
-// off the doll reference point (171,290).
-struct slot_anchor
+// the on-doll equip overlay anchor table + doll reference point now live in item_ui_constants.h (doll_anchors,
+// doll_anchor_offset), shared with the portrait and dev doll views.
+
+// back-to-front draw order for the equipped overlays on the doll: leggings, shirt, feet, chest armor, helm,
+// then the cape OVER the armor, then the hands. A lower number draws first (further back). The cape art bakes
+// a body-shaped hole (the figure + armor show through the cutout), so drawing the whole cape over the armor
+// reads correctly - the clasps land on top while the drape frames the figure. Pieces with no doll overlay
+// (rings, amulet) get a middle value - they never draw, so it is moot.
+int equip_layer_order(int equip_position)
 {
-	int male_x, male_y, female_x, female_y;
-};
-constexpr slot_anchor doll_anchors[13] = {
-	{171, 290, 171, 290}, {72, 135, 72, 139},  {171, 290, 171, 290}, {171, 290, 171, 290},
-	{171, 290, 171, 290}, {171, 290, 171, 290}, {35, 120, 35, 120},   {90, 170, 84, 175},
-	{57, 186, 60, 191},   {57, 186, 60, 191},   {32, 193, 32, 193},   {98, 182, 98, 182},
-	{41, 137, 45, 143},
-};
-constexpr int doll_ref_x = 171;
-constexpr int doll_ref_y = 290;
+	using ep = game::equip_position;
+	switch (static_cast<ep>(equip_position))
+	{
+	case ep::pants: return 1;      // leggings
+	case ep::arms: return 2;       // shirt
+	case ep::leggings: return 3;   // feet / boots
+	case ep::body: return 4;       // chest armor
+	case ep::head: return 5;       // helm
+	case ep::back: return 6;       // cape - over the body + armor (its body cutout shows the figure through)
+	case ep::right_hand:
+	case ep::two_hand: return 7;   // main hand
+	case ep::left_hand: return 8;  // off hand
+	default: return 4;             // accessories with no doll overlay (order is moot - they do not draw)
+	}
+}
 
 struct stat_row
 {
@@ -72,13 +87,71 @@ struct stat_category
 	std::vector<stat_row> rows;
 };
 
-// the selectable stat categories, built from the live values the client actually has. Attributes and
-// damage/defense are intentionally omitted - there is no stat or player-defense system yet, so showing them
-// would be placeholder text. Either column's dropdown picks a category (two visible at a time).
-std::vector<stat_category> all_categories(const character_sheet_dialog::sheet_stats& s)
+// the player's derived combat numbers, computed from the equipped items + the streamed scaling config, so the
+// Combat column mirrors what the server would roll. Total defense is the sum of every worn armor piece's
+// defense (non-armor items carry 0 from the server). The Damage range is the equipped weapon's range - or the
+// bare-hand range when no weapon is worn - scaled by the STR bonus exactly as handle_attack does:
+// total = round(roll * (1 + str_frac)), str_frac ramping 0..(bonus_bp/1000) linearly across stat_base..stat_cap.
+struct combat_derived
+{
+	int defense = 0;
+	int damage_min = 0;
+	int damage_max = 0;
+};
+
+combat_derived compute_combat(const character_sheet_dialog::sheet_stats& s, std::span<const panel_item> items)
+{
+	combat_derived out;
+	int base_min = s.hand_damage_min;
+	int base_max = s.hand_damage_max;
+	bool weapon_worn = false;
+	for (const panel_item& item : items)
+	{
+		if (item.location != static_cast<int>(game::item_location::equipped))
+		{
+			continue;
+		}
+		out.defense += item.defense; // non-armor items carry 0, so summing every worn piece is safe
+		// the equipped WEAPON replaces the bare-hand range (the first worn weapon with a real range wins, as on
+		// the server); anything else worn is armor/accessory and does not change the roll range.
+		if (!weapon_worn && item.item_type == static_cast<int>(game::item_type::weapon) && item.damage_max > 0)
+		{
+			base_min = item.damage_min;
+			base_max = item.damage_max;
+			weapon_worn = true;
+		}
+	}
+	const int strength = s.attributes[0];
+	const double span = static_cast<double>(std::max(1, s.stat_cap - s.stat_base));
+	const double str_frac =
+		std::clamp(static_cast<double>(strength - s.stat_base) / span, 0.0, 1.0) * (s.str_damage_bonus_bp / 1000.0);
+	out.damage_min = static_cast<int>(std::lround(base_min * (1.0 + str_frac)));
+	out.damage_max = static_cast<int>(std::lround(base_max * (1.0 + str_frac)));
+	return out;
+}
+
+// the selectable stat categories, built from the live values the client has. Either column's dropdown picks a
+// category (two visible at a time). The Combat category derives Defense + potential Damage from the worn items
+// (see compute_combat); the rest are read straight off the streamed stats.
+std::vector<stat_category> all_categories(const character_sheet_dialog::sheet_stats& s,
+                                          std::span<const panel_item> items)
 {
 	const auto over = [](std::uint64_t a, std::uint64_t b) { return std::format("{} / {}", a, b); };
+	// the seven primary attributes in canonical order (str, vit, dex, int, mag, spi, agi)
+	constexpr const char* attribute_ids[] = {"charsheet.str", "charsheet.vit", "charsheet.dex", "charsheet.int",
+	                                         "charsheet.mag", "charsheet.spi", "charsheet.agi"};
+	std::vector<stat_row> attribute_rows;
+	for (std::size_t i = 0; i < std::size(attribute_ids); ++i)
+	{
+		attribute_rows.push_back({lang::get(attribute_ids[i]), std::format("{}", s.attributes[i])});
+	}
+	attribute_rows.push_back({lang::get("charsheet.unspent"), std::format("{}", s.unspent_points)});
+	const combat_derived combat = compute_combat(s, items);
 	return {
+		{lang::get("charsheet.attributes"), std::move(attribute_rows)},
+		{lang::get("charsheet.combat"),
+		 {{lang::get("charsheet.damage"), std::format("{}-{}", combat.damage_min, combat.damage_max)},
+		  {lang::get("charsheet.defense"), std::format("{}", combat.defense)}}},
 		{lang::get("charsheet.general"),
 		 {{lang::get("charsheet.level"), std::format("{}", s.level)},
 		  {lang::get("charsheet.exp"),
@@ -136,14 +209,17 @@ void character_sheet_dialog::ensure_stats_init()
 		return;
 	}
 	std::vector<std::string> names;
-	for (const stat_category& cat : all_categories(m_stats))
+	for (const stat_category& cat : all_categories(m_stats, m_items))
 	{
 		names.emplace_back(cat.label);
 	}
 	m_cat_left.set_options(names);
 	m_cat_right.set_options(names);
-	m_cat_left.set_selected(0);  // General
-	m_cat_right.set_selected(1); // Vitals
+	// restore the player's last-picked categories (fed by the owner); defaults are Attributes + Combat. Clamp in
+	// case the category list shrank since the choice was made.
+	const int count = static_cast<int>(names.size());
+	m_cat_left.set_selected(std::clamp(m_initial_cat_left, 0, std::max(0, count - 1)));
+	m_cat_right.set_selected(std::clamp(m_initial_cat_right, 0, std::max(0, count - 1)));
 	m_stats_init = true;
 }
 
@@ -181,8 +257,9 @@ int character_sheet_dialog::equip_overlay_pos(const panel_item& item, int sex, i
 	{
 		return -1;
 	}
-	const int pos = item.equip_position;
-	if (pos < 1 || pos >= static_cast<int>(std::size(doll_anchors)))
+	int off_x = 0;
+	int off_y = 0;
+	if (!doll_anchor_offset(item.equip_position, sex, off_x, off_y))
 	{
 		return -1;
 	}
@@ -191,9 +268,8 @@ int character_sheet_dialog::equip_overlay_pos(const panel_item& item, int sex, i
 	{
 		return -1;
 	}
-	const slot_anchor& a = doll_anchors[pos];
-	draw_x = anchor_x + (sex == 1 ? a.female_x : a.male_x) - doll_ref_x;
-	draw_y = anchor_y + (sex == 1 ? a.female_y : a.male_y) - doll_ref_y;
+	draw_x = anchor_x + off_x;
+	draw_y = anchor_y + off_y;
 	return frame;
 }
 
@@ -205,6 +281,7 @@ std::uint64_t character_sheet_dialog::doll_item_at(int local_x, int local_y, scr
 	const int sex = m_look.sex % game::appearance_sex_count;
 	sprite& equip = ctx.item_atlases[item_catalog::equip_atlas_sprite];
 	std::uint64_t hit = 0;
+	int best_order = -1;
 	for (const panel_item& item : m_items)
 	{
 		int draw_x = 0;
@@ -220,7 +297,13 @@ std::uint64_t character_sheet_dialog::doll_item_at(int local_x, int local_y, scr
 		const rect box{draw_x + f.pivot_x, draw_y + f.pivot_y, f.logical_width(), f.logical_height()};
 		if (box.contains(local_x, local_y))
 		{
-			hit = item.guid; // keep going: the last match is the front-most drawn
+			// pick the VISUALLY front-most piece: draw_doll draws by equip_layer_order, so the highest order is
+			// on top. >= keeps the later m_items entry on a tie, mirroring draw_doll's stable_sort tie order.
+			if (const int order = equip_layer_order(item.equip_position); order >= best_order)
+			{
+				best_order = order;
+				hit = item.guid;
+			}
 		}
 	}
 	return hit;
@@ -312,6 +395,18 @@ character_sheet_dialog::doll_metrics character_sheet_dialog::draw_doll(renderer&
 	m_doll[1].draw_tinted(target, 0, anchor_x, anchor_y, tints.underwear);
 	m_doll[2].draw_tinted(target, static_cast<std::size_t>(hair), anchor_x, anchor_y, tints.hair);
 
+	// collect the drawable equipped overlays, then draw them in the layer order (so a shirt sits over leggings,
+	// a helm over hair, the cape over the armor, etc.) regardless of the order the items arrived in. The cape's
+	// body cutout shows the figure through, so drawing it over the armor reads correctly.
+	struct doll_overlay
+	{
+		int frame;
+		int draw_x;
+		int draw_y;
+		int order;
+		std::uint64_t guid;
+	};
+	std::vector<doll_overlay> overlays;
 	for (const panel_item& item : m_items)
 	{
 		if (item.guid == m_drag_guid)
@@ -325,11 +420,17 @@ character_sheet_dialog::doll_metrics character_sheet_dialog::draw_doll(renderer&
 		{
 			continue;
 		}
-		sprite& equip = ctx.item_atlases[item_catalog::equip_atlas_sprite];
-		equip.draw(target, static_cast<std::size_t>(frame), draw_x, draw_y);
-		if (item.guid == m_hover_worn_guid)
+		overlays.push_back({frame, draw_x, draw_y, equip_layer_order(item.equip_position), item.guid});
+	}
+	std::stable_sort(overlays.begin(), overlays.end(),
+	                 [](const doll_overlay& a, const doll_overlay& b) { return a.order < b.order; });
+	sprite& equip = ctx.item_atlases[item_catalog::equip_atlas_sprite];
+	for (const doll_overlay& o : overlays)
+	{
+		equip.draw(target, static_cast<std::size_t>(o.frame), o.draw_x, o.draw_y);
+		if (o.guid == m_hover_worn_guid)
 		{
-			equip.draw_tinted_additive(target, static_cast<std::size_t>(frame), draw_x, draw_y,
+			equip.draw_tinted_additive(target, static_cast<std::size_t>(o.frame), o.draw_x, o.draw_y,
 			                           ui_colors::item_hover_highlight);
 		}
 	}
@@ -347,7 +448,7 @@ character_sheet_dialog::doll_metrics character_sheet_dialog::draw_doll(renderer&
 void character_sheet_dialog::place_slots(const rect& box, const doll_metrics& dm)
 {
 	using ep = game::equip_position;
-	const int row_step = slot_size + 4;
+	const int row_step = slot_size + 2;
 	const int left_x = box.x + box_inset;
 	const int right_x = box.x + box.width - box_inset - slot_size;
 	const int col_top = box.y + box_inset;
@@ -368,7 +469,7 @@ void character_sheet_dialog::place_slots(const rect& box, const doll_metrics& dm
 			rect{right_x, col_top + i * row_step, slot_size, slot_size}, static_cast<int>(right_col[i]), false};
 	}
 
-	const int weapon_y = std::max(dm.top + dm.height, col_top + 5 * row_step) + 6;
+	const int weapon_y = std::max(dm.top + dm.height, col_top + 5 * row_step) + 3;
 	const int center_x = box.x + box.width / 2;
 	constexpr int gap = 8;
 	const int total = 2 * slot_size + gap;
@@ -405,7 +506,7 @@ void character_sheet_dialog::draw_banner(renderer& target, screen_context& ctx, 
 	small.draw_text_shadowed(target, loc, right_edge - small.measure_text(loc), line2, location_color,
 	                         status_shadow);
 
-	content_top = line2 + small.get_line_height() + 6;
+	content_top = line2 + small.get_line_height() + 2; // tightened gap so the doll box seats higher
 }
 
 void character_sheet_dialog::draw_slot(renderer& target, screen_context& ctx, const rect& cell,
@@ -428,19 +529,40 @@ void character_sheet_dialog::draw_slot(renderer& target, screen_context& ctx, co
 	const hb::shared::pak::sprite_frame f = icons.get_frame(static_cast<std::size_t>(frame));
 	const int cx = cell.x + cell.width / 2;
 	const int cy = cell.y + cell.height / 2;
-	const int icon_x = cx - f.logical_width() / 2 - f.pivot_x;
-	const int icon_y = cy - f.logical_height() / 2 - f.pivot_y;
-	icons.draw(target, static_cast<std::size_t>(frame), icon_x, icon_y);
-	if (worn->guid == m_hover_worn_guid)
+	const int icon_w = f.logical_width();
+	const int icon_h = f.logical_height();
+	const int slot_dim = std::min(cell.width, cell.height);
+	if (std::max(icon_w, icon_h) <= slot_dim)
 	{
-		icons.draw_tinted_additive(target, static_cast<std::size_t>(frame), icon_x, icon_y, ui_colors::item_hover_highlight);
+		// already fits the slot: draw at native size, centred (pivot-correct), with the hover brighten
+		const int icon_x = cx - icon_w / 2 - f.pivot_x;
+		const int icon_y = cy - icon_h / 2 - f.pivot_y;
+		icons.draw(target, static_cast<std::size_t>(frame), icon_x, icon_y);
+		if (worn->guid == m_hover_worn_guid)
+		{
+			icons.draw_tinted_additive(target, static_cast<std::size_t>(frame), icon_x, icon_y,
+			                           ui_colors::item_hover_highlight);
+		}
+		return;
 	}
+	// too big for the slot: downscale slightly toward the slot (never below half) and scissor-clip to the cell
+	// so the edges do not bleed past the slot border. Aims a touch larger than the slot (fit_factor) so only a
+	// thin margin is trimmed rather than shrinking the whole icon. The hover feedback rides the slot wash.
+	constexpr double fit_factor = 1.15;
+	const double scale =
+		std::clamp(static_cast<double>(slot_dim) * fit_factor / std::max(icon_w, icon_h), 0.5, 1.0);
+	const int scaled_w = std::max(1, static_cast<int>(std::lround(icon_w * scale)));
+	const int scaled_h = std::max(1, static_cast<int>(std::lround(icon_h * scale)));
+	const rect dest{cx - scaled_w / 2, cy - scaled_h / 2, scaled_w, scaled_h};
+	target.push_clip(cell);
+	icons.draw_scaled(target, static_cast<std::size_t>(frame), dest);
+	target.pop_clip();
 }
 
 void character_sheet_dialog::draw_stat_column(renderer& target, screen_context& ctx, scroll_view& scroll,
                                               const rect& content_box, int category_index)
 {
-	const std::vector<stat_category> cats = all_categories(m_stats);
+	const std::vector<stat_category> cats = all_categories(m_stats, m_items);
 	target.fill_rect(content_box, stat_box_fill);
 	stroke_rect(target, content_box, box_border);
 	if (category_index < 0 || category_index >= static_cast<int>(cats.size()))
@@ -466,6 +588,58 @@ int character_sheet_dialog::page_content_height(int /*page*/) const
 	return 0; // the page never scrolls; only the two stat columns (nested scroll regions) do
 }
 
+namespace
+{
+constexpr int level_up_btn_w = 74; // kit_btn_l
+constexpr int level_up_btn_h = 17;
+constexpr int footer_pad = 3; // tightened band around the Level-Up button
+
+// the Level-Up button, anchored bottom-right of the footer band
+[[nodiscard]] rect level_up_button_rect(const rect& footer)
+{
+	return rect{footer.x + footer.width - level_up_btn_w - footer_pad,
+	            footer.y + (footer.height - level_up_btn_h) / 2, level_up_btn_w, level_up_btn_h};
+}
+} // namespace
+
+int character_sheet_dialog::page_footer_height(int /*page*/) const
+{
+	return level_up_btn_h + 2 * footer_pad; // a fixed band for the Level-Up button
+}
+
+void character_sheet_dialog::render_page_footer(renderer& target, int /*page*/, const rect& footer,
+                                                screen_context& ctx)
+{
+	// a subtle separator above the band, the unspent-point count at the left, then the Level-Up button
+	target.fill_rect(rect{footer.x, footer.y, footer.width, 1}, color{90, 78, 60, 180});
+	font& body = ctx.dialog_font_regular;
+	const int text_y = footer.y + (footer.height - body.get_line_height()) / 2;
+	const std::string points =
+		std::vformat(std::string(lang::get("charsheet.unspent_points")), std::make_format_args(m_stats.unspent_points));
+	body.draw_text_shadowed(target, points, footer.x + footer_pad, text_y, stat_label_color, status_shadow);
+	draw_kit_button(target, ctx.ui_widgets[ui_widgets::buttons], ctx.dialog_font_label,
+	                level_up_button_rect(footer), lang::get("charsheet.level_up"), ui_widgets::kit_btn_l_normal,
+	                m_level_up_hover, false);
+}
+
+bool character_sheet_dialog::handle_page_footer_event(const event& incoming, int /*page*/, const rect& footer,
+                                                      screen_context& /*ctx*/)
+{
+	const rect button = level_up_button_rect(footer);
+	if (incoming.type == event_type::mouse_move)
+	{
+		m_level_up_hover = button.contains(incoming.x, incoming.y);
+		return false;
+	}
+	if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left &&
+	    button.contains(incoming.x, incoming.y) && m_on_level_up)
+	{
+		m_on_level_up();
+		return true;
+	}
+	return false;
+}
+
 void character_sheet_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& ctx)
 {
 	ensure_doll(ctx);
@@ -483,7 +657,7 @@ void character_sheet_dialog::layout_page(int /*page*/, const rect& area, int /*t
 	const hb::shared::pak::sprite_frame body = m_doll[0].get_frame(0);
 	const int center_x = m_equip_box.x + m_equip_box.width / 2;
 	m_doll_anchor_x = center_x - body.pivot_x - body.logical_width() / 2;
-	m_doll_anchor_y = (m_equip_box.y + box_inset + 2) - body.pivot_y;
+	m_doll_anchor_y = (m_equip_box.y + box_inset) - body.pivot_y;
 	m_dm = doll_metrics{m_doll_anchor_x, m_doll_anchor_y, m_doll_anchor_x + body.pivot_x,
 	                    m_doll_anchor_y + body.pivot_y, body.logical_width(), body.logical_height()};
 
@@ -494,7 +668,7 @@ void character_sheet_dialog::layout_page(int /*page*/, const rect& area, int /*t
 	// the stats box fills the rest: two columns, each a category dropdown over a scrolling content area
 	m_stats_box.x = area.x + 2;
 	m_stats_box.width = area.width - 4;
-	m_stats_box.y = m_equip_box.y + m_equip_box.height + 6;
+	m_stats_box.y = m_equip_box.y + m_equip_box.height + 4;
 	m_stats_box.height = std::max(0, (area.y + area.height) - m_stats_box.y - 2);
 
 	constexpr int sp = 6;
@@ -516,7 +690,7 @@ void character_sheet_dialog::layout_page(int /*page*/, const rect& area, int /*t
 		rect{m_left_content.x + 2, m_left_content.y + 2, m_left_content.width - 4, m_left_content.height - 4});
 	m_stats_right.set_viewport(rect{m_right_content.x + 2, m_right_content.y + 2, m_right_content.width - 4,
 	                                m_right_content.height - 4});
-	const std::vector<stat_category> cats = all_categories(m_stats);
+	const std::vector<stat_category> cats = all_categories(m_stats, m_items);
 	m_stats_left.set_content_height(category_content_height(cats[static_cast<std::size_t>(m_cat_left.selected())]));
 	m_stats_right.set_content_height(
 		category_content_height(cats[static_cast<std::size_t>(m_cat_right.selected())]));
@@ -570,14 +744,28 @@ void character_sheet_dialog::render_unscaled_overlay(renderer& target, screen_co
 		inventory_panel::render_held_tooltip(target, ctx, m_items, m_drag_guid);
 		return;
 	}
-	if (m_hover_slot < 0 || m_hover_slot >= static_cast<int>(m_slot_rects.size()))
+	// the equip slot under the cursor shows its item's tooltip...
+	if (m_hover_slot >= 0 && m_hover_slot < static_cast<int>(m_slot_rects.size()))
 	{
+		const panel_item* worn = equipped_in(m_slot_rects[static_cast<std::size_t>(m_hover_slot)].equip_position);
+		if (worn != nullptr)
+		{
+			inventory_panel::render_item_tooltip(target, ctx, *worn);
+		}
 		return;
 	}
-	const panel_item* worn = equipped_in(m_slot_rects[static_cast<std::size_t>(m_hover_slot)].equip_position);
-	if (worn != nullptr)
+	// ...and if the cursor is instead over a piece drawn on the doll FIGURE (not a slot), show that item's
+	// tooltip too, the same way a hovered bag item does (m_hover_worn_guid is set for both slot + doll hover).
+	if (m_hover_worn_guid != 0)
 	{
-		inventory_panel::render_item_tooltip(target, ctx, *worn);
+		for (const panel_item& item : m_items)
+		{
+			if (item.guid == m_hover_worn_guid)
+			{
+				inventory_panel::render_item_tooltip(target, ctx, item);
+				return;
+			}
+		}
 	}
 }
 
@@ -645,11 +833,20 @@ bool character_sheet_dialog::handle_page_event(const event& incoming, int /*page
 		return true;
 	}
 
+	// report a category switch so the owner persists it across the next open (the dialog is recreated each time)
+	const auto emit_category = [&]
+	{
+		if (changed && m_on_category_change)
+		{
+			m_on_category_change(m_cat_left.selected(), m_cat_right.selected());
+		}
+	};
 	// an open category dropdown gets first refusal (its list + wheel)
 	if (m_cat_left.is_open())
 	{
 		if (m_cat_left.handle_event(incoming, changed))
 		{
+			emit_category();
 			return true;
 		}
 	}
@@ -657,6 +854,7 @@ bool character_sheet_dialog::handle_page_event(const event& incoming, int /*page
 	{
 		if (m_cat_right.handle_event(incoming, changed))
 		{
+			emit_category();
 			return true;
 		}
 	}
@@ -667,6 +865,7 @@ bool character_sheet_dialog::handle_page_event(const event& incoming, int /*page
 		{
 			m_cat_right.close();
 		}
+		emit_category();
 		return true;
 	}
 	if (m_cat_right.handle_event(incoming, changed))
@@ -675,6 +874,7 @@ bool character_sheet_dialog::handle_page_event(const event& incoming, int /*page
 		{
 			m_cat_left.close();
 		}
+		emit_category();
 		return true;
 	}
 

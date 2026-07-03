@@ -31,7 +31,11 @@ public:
 	void draw(const hb::shared::game::entity& subject, int x, int y) override;
 
 	void draw_equipment(const hb::shared::game::appearance& look, std::span<const equipped_visual> worn,
-	                    std::uint8_t action, std::size_t frame, int x, int y) override;
+	                    std::uint8_t action, std::size_t frame, int x, int y, std::uint8_t facing) override;
+
+	void draw_equipment_under_body(const hb::shared::game::appearance& look,
+	                               std::span<const equipped_visual> worn, std::uint8_t action,
+	                               std::size_t frame, int x, int y, std::uint8_t facing) override;
 
 	// Faithful to the original, the shadow is cast from the BODY sprite alone (the dominant
 	// silhouette); hair and equipment do not cast their own. A no-op when the mode is off.
@@ -57,6 +61,12 @@ private:
 	// loads + caches an on-character equipment pak (items/<model>.pak) by model name; returns nullptr (cached)
 	// when the model has no pak, so a missing piece is skipped without retrying every frame.
 	sprite_collection* equipment_pak(const std::string& model);
+
+	// the (action, sex) sheet slot shared by every worn piece for this pose.
+	std::size_t worn_item_sprite(const hb::shared::game::appearance& look, std::uint8_t action) const;
+
+	// draws one worn piece's model sheet at the shared body pose (no-op when it has no pak / no art here).
+	void draw_worn_piece(const equipped_visual& piece, std::size_t item_sprite, std::size_t frame, int x, int y);
 
 	renderer& m_target;
 	std::filesystem::path m_sprites;

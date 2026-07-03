@@ -1,6 +1,7 @@
 #include "inventory_panel.h"
 
 #include "asset_ids.h"
+#include "content_cache.h"
 #include "font.h"
 #include "graphics_settings.h"
 #include "item_catalog.h"
@@ -147,9 +148,29 @@ void draw_item_tooltip(renderer& target, screen_context& ctx, const panel_item& 
 	const std::string sub_str = item_text::sub_type_name(item.item_sub_type);
 	const std::string material_str = item_text::material_name(item.material_type);
 	const std::string equip_str = item_text::equip_position_name(item.equip_position);
-	// the use-effect line for a consumable (empty for items with no effect); a minimal client label until the
-	// cache delivers the server's full template (item-systems.md localization split)
-	const std::string effect_str = item_text::effect_use_line(item.effect_id, item.effect_value1, item.effect_value2);
+	// server-authored text resolved through the content cache (docs/plans/cache-system.md): the item NAME and
+	// DESCRIPTION by key 'item.<internal>.name' / '.description', and the effect's localized template by
+	// 'effect.<internal>.description'. Each falls back to the raw internal name / interim placeholder when the
+	// cache has not delivered it, so un-localized content stays visibly raw. Resolved every render, so a live
+	// cache push (cache_update) re-localizes the tooltip on the next frame with no inventory re-send.
+	namespace loc = hb::shared::game::localization;
+	const content_localization& strings = ctx.content.localization();
+	const std::string display_name = strings.resolve(loc::ns_item, item.name, loc::field_name, item.name);
+	const std::string display_desc =
+		strings.resolve(loc::ns_item, item.name, loc::field_description, item.description);
+	const std::string effect_template =
+		item.effect_name.empty()
+			? std::string{}
+			: strings.resolve(loc::ns_effect, item.effect_name, loc::field_description, std::string_view{});
+	// the use-effect line: "<trigger>: <description>" - the localized template with {v1}/{v2} injected when the
+	// cache has it, else the raw internal effect name (item_text handles the fallback).
+	const std::string effect_str = item_text::effect_use_line(item.effect_type, item.effect_name, effect_template,
+	                                                          item.effect_value1, item.effect_value2);
+	// the weapon-damage / armor-defense lines (empty for the wrong item type); shown in the stat section
+	const std::string damage_str = item_text::damage_line(item.damage_min, item.damage_max);
+	const std::string defense_str = item_text::defense_line(item.defense);
+	// the gender-restriction line for a sex-locked garment (empty when unrestricted); shown in the stat section
+	const std::string gender_str = item_text::sex_restriction_line(item.sex_restriction);
 	// the stack-size line (empty for a single); drawn right-aligned at the very bottom, below the description
 	const std::string qty_str = item_text::quantity_line(item.quantity);
 	std::string type_line;
@@ -165,18 +186,21 @@ void draw_item_tooltip(renderer& target, screen_context& ctx, const panel_item& 
 	// the description, wrapped to its display column + trimmed so every line shares the name's left edge
 	const int desc_wrap_width = static_cast<int>(static_cast<float>(tooltip_desc_wrap) / tooltip_desc_scale);
 	std::vector<std::string> lines =
-		item.description.empty() ? std::vector<std::string>{} : body_font.wrap_text(item.description, desc_wrap_width);
+		display_desc.empty() ? std::vector<std::string>{} : body_font.wrap_text(display_desc, desc_wrap_width);
 	for (std::string& line : lines)
 	{
 		const std::size_t first = line.find_first_not_of(' ');
 		line = (first == std::string::npos) ? std::string{} : line.substr(first);
 	}
 
-	const bool has_name = !item.name.empty();
+	const bool has_name = !display_name.empty();
 	const bool has_stat_row = !type_line.empty() || !material_str.empty();
 	const bool has_equip = !equip_str.empty();
+	const bool has_damage = !damage_str.empty();
+	const bool has_defense = !defense_str.empty();
+	const bool has_gender = !gender_str.empty();
 	const bool has_effect = !effect_str.empty();
-	const bool has_stats = has_stat_row || has_equip || has_effect;
+	const bool has_stats = has_stat_row || has_equip || has_damage || has_defense || has_gender || has_effect;
 	const bool has_desc = !lines.empty();
 	const bool has_qty = !qty_str.empty();
 	if (!has_name && !has_stats && !has_desc && !has_qty)
@@ -185,7 +209,7 @@ void draw_item_tooltip(renderer& target, screen_context& ctx, const panel_item& 
 	}
 
 	// measure each row's display width and find the content column
-	const int name_w = has_name ? scaled_w(name_font, item.name, tooltip_name_scale) : 0;
+	const int name_w = has_name ? scaled_w(name_font, display_name, tooltip_name_scale) : 0;
 	const int type_line_w = scaled_w(stat_font, type_line, tooltip_stat_scale);
 	const int material_w = scaled_w(stat_font, material_str, tooltip_stat_scale);
 	int stat_row_w = type_line.empty() ? material_w : type_line_w;
@@ -195,14 +219,18 @@ void draw_item_tooltip(renderer& target, screen_context& ctx, const panel_item& 
 	}
 	const int equip_w = scaled_w(stat_font, equip_str, tooltip_stat_scale);
 	const int effect_w = scaled_w(stat_font, effect_str, tooltip_stat_scale);
+	const int damage_w = scaled_w(stat_font, damage_str, tooltip_stat_scale);
+	const int defense_w = scaled_w(stat_font, defense_str, tooltip_stat_scale);
+	const int gender_w = scaled_w(stat_font, gender_str, tooltip_stat_scale);
 	const int qty_w = scaled_w(stat_font, qty_str, tooltip_stat_scale);
 	int desc_w = 0;
 	for (const std::string& line : lines)
 	{
 		desc_w = std::max(desc_w, scaled_w(body_font, line, tooltip_desc_scale));
 	}
-	const int content_w =
-		std::min(std::max({name_w, stat_row_w, equip_w, effect_w, desc_w, qty_w}), tooltip_max_content_width);
+	const int content_w = std::min(
+		std::max({name_w, stat_row_w, equip_w, effect_w, damage_w, defense_w, gender_w, desc_w, qty_w}),
+		tooltip_max_content_width);
 
 	const int name_h = scaled_h(name_font, tooltip_name_scale);
 	const int stat_h = scaled_h(stat_font, tooltip_stat_scale);
@@ -216,6 +244,7 @@ void draw_item_tooltip(renderer& target, screen_context& ctx, const panel_item& 
 	if (has_stats)
 	{
 		box_h += (has_name ? tooltip_section_gap : 0) + (has_stat_row ? stat_h : 0) + (has_equip ? stat_h : 0) +
+		         (has_damage ? stat_h : 0) + (has_defense ? stat_h : 0) + (has_gender ? stat_h : 0) +
 		         (has_effect ? stat_h : 0);
 	}
 	if (has_desc)
@@ -243,7 +272,7 @@ void draw_item_tooltip(renderer& target, screen_context& ctx, const panel_item& 
 	int y = box_y + tooltip_pad_y;
 	if (has_name)
 	{
-		name_font.draw_text_scaled(target, item.name, static_cast<float>(text_x), static_cast<float>(y),
+		name_font.draw_text_scaled(target, display_name, static_cast<float>(text_x), static_cast<float>(y),
 		                           tooltip_name_scale, tooltip_name_color);
 		y += name_h;
 	}
@@ -268,6 +297,24 @@ void draw_item_tooltip(renderer& target, screen_context& ctx, const panel_item& 
 		if (has_equip)
 		{
 			stat_font.draw_text_scaled(target, equip_str, static_cast<float>(text_x), static_cast<float>(y),
+			                           tooltip_stat_scale, tooltip_stat_color);
+			y += stat_h;
+		}
+		if (has_damage)
+		{
+			stat_font.draw_text_scaled(target, damage_str, static_cast<float>(text_x), static_cast<float>(y),
+			                           tooltip_stat_scale, tooltip_stat_color);
+			y += stat_h;
+		}
+		if (has_defense)
+		{
+			stat_font.draw_text_scaled(target, defense_str, static_cast<float>(text_x), static_cast<float>(y),
+			                           tooltip_stat_scale, tooltip_stat_color);
+			y += stat_h;
+		}
+		if (has_gender)
+		{
+			stat_font.draw_text_scaled(target, gender_str, static_cast<float>(text_x), static_cast<float>(y),
 			                           tooltip_stat_scale, tooltip_stat_color);
 			y += stat_h;
 		}

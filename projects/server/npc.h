@@ -32,7 +32,8 @@ struct npc
 
 	hb::shared::game::creature entity; // id (== guid), tile, facing, action, display_id (the shared sim state)
 	std::string map_name;
-	std::string display_name; // the creature template's name, streamed to clients (entity_appeared.name)
+	std::string internal_name; // the template's INTERNAL name (snake_case), streamed raw as entity_appeared.name
+	                           // until the cache localizes it via key creature.<internal_name>.name
 
 	// template / spawner identity (for persistence and respawn accounting)
 	int creature_id = 0; // -> world.db creatures template

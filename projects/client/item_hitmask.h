@@ -25,6 +25,13 @@ public:
 	[[nodiscard]] bool frame_bounds(int frame_index, int& pivot_x, int& pivot_y, int& width,
 	                                int& height) const;
 
+	// The bounding box of the frame's SOLID (opaque) pixels, in draw-origin-relative coordinates (add the
+	// icon's draw x/y to get screen space) - i.e. the pivot is already folded in. left/top are inclusive,
+	// right/bottom exclusive, so the visible art spans [left,right) x [top,bottom). Lets a stack-count badge
+	// hug the actual art corner instead of the frame box (which may pad far past the silhouette). False when
+	// the frame is unknown, nothing loaded, or the frame is fully transparent.
+	[[nodiscard]] bool content_bounds(int frame_index, int& left, int& top, int& right, int& bottom) const;
+
 	// True when (rel_x, rel_y) - the cursor RELATIVE to the icon's draw origin (the x,y passed to
 	// sprite::draw, before the frame pivot) - lands within `margin` pixels (Chebyshev) of a solid pixel of
 	// the pack frame. Mirrors creature_hitmask::hit_test.
@@ -38,6 +45,13 @@ private:
 		int pivot_x = 0;
 		int pivot_y = 0;
 		std::vector<std::uint8_t> solid; // width*height, 1 = solid (alpha over threshold)
+		// tightest box of solid pixels, in frame-local columns/rows (right/bottom exclusive). has_solid is
+		// false for a fully transparent frame (the box is then meaningless).
+		bool has_solid = false;
+		int solid_left = 0;
+		int solid_top = 0;
+		int solid_right = 0;
+		int solid_bottom = 0;
 	};
 
 	bool m_attempted = false; // load is one-shot: ensure_loaded has run (success or failure)

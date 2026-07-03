@@ -30,6 +30,16 @@ transform - a deliberate choice, 2026-07-01, so un-localized content stays visib
 snake_case instead of being cosmetically hidden) and injects values locally for templated text it
 cannot yet localize.
 
+UPDATE (2026-07-02, migrations 0029 + 0030): the per-system authoring tables `item_localization` +
+`effect_localization` were CONSOLIDATED into one world.db `localization` table - a FLAT `(key, locale, text)`
+store keyed by a dotted `<identifier>.<entity>.<field>` (`item.dagger.name`, `effect.heal.description`,
+`archetype.warrior.name`, `map.aresden.name`); no field column/enum. Grammar + key builder live in
+`shared/game/localization.h`. Map display names also moved OFF lang.json into this table (0030). Old per-
+system tables dropped; `item_service` routes rows by entity name. This is the single authoring home + future
+cache source. The cache DELIVERY (server -> client bulk cache, load + refresh, raw-name fallback) is
+planned in `docs/plans/cache-system.md` (per-resource FNV-1a hash handshake; definition + localization
+caches in v1, spawn/teleport atlases deferred). Details in decisions.md rule 3.
+
 ### localization audit (phase 2 task list)
 
 - `inventory_item.name` / `inventory_item.description` on the wire are server-resolved

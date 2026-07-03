@@ -54,7 +54,9 @@ character_sheet_test_screen::character_sheet_test_screen(screen_context& context
 		                          auto sheet = std::make_unique<character_sheet_dialog>();
 		                          sheet->set_look(m_look);
 		                          sheet->set_items(m_mock_items);
-		                          sheet->set_stats({12, 1240, 5000, 118, 120, 76, 80, 55, 60}); // mock live stats
+		                          // mock live stats: vitals + the seven attributes (str,vit,dex,int,mag,spi,agi) + unspent
+		                          sheet->set_stats({12, 1240, 5000, 118, 120, 76, 80, 55, 60,
+		                                            {45, 60, 38, 22, 15, 18, 30}, 6});
 		                          sheet->center_in(m_context.target.ui_width(), 480);
 		                          return sheet;
 	                          });
@@ -82,6 +84,7 @@ void character_sheet_test_screen::render(renderer& target)
 	m_dialogs.render_under_hud(target, m_context);
 	m_dialogs.render_drag_overlay(target, m_context); // show the floating icon when dragging a worn item off
 	m_dialogs.render_over_hud(target, m_context);
+	m_dialogs.render_tooltip_overlay(target, m_context); // item tooltips moved to their own pass (drawn last)
 }
 
 } // namespace hb::client

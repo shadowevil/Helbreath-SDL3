@@ -1,8 +1,12 @@
 #include "portrait.h"
 
 #include "appearance_colors.h"
+#include "item_catalog.h"
+#include "item_ui_constants.h" // slot_anchor / doll_anchors / doll_anchor_offset (shared with the doll)
 #include "screen.h"
 #include "sprite.h"
+
+#include "shared/game/item.h"
 
 #include <cmath>
 #include <format>
@@ -22,6 +26,11 @@ constexpr float head_center_x = 28.0f;     // the head's centre column, this far
 constexpr float head_center_y = 16.0f;     // the head's centre, this far below the body frame's top edge
 constexpr float portrait_head_px = 40.0f;  // the doll-local height that fills the disc (head + a little neck)
 constexpr float head_anchor_frac = 0.46f;  // the head centre sits this far down the disc
+
+// the on-doll equip anchor table + reference point live in item_ui_constants.h (doll_anchor_offset), the ONE
+// source shared with the Character sheet doll. An equip frame's on-figure position is that per-slot offset plus
+// the frame's own pivot; running it through the SAME head scaling as the base layers lands the piece on the
+// portrait exactly as it sits on the doll (the head reference cancels in the body-relative math).
 } // namespace
 
 portrait_compositor::portrait_compositor()
@@ -50,7 +59,7 @@ sprite_collection& portrait_compositor::doll_for(screen_context& ctx, int sex)
 }
 
 void portrait_compositor::draw(renderer& target, screen_context& ctx, const rect& dest,
-                               const hb::shared::game::appearance& look)
+                               const hb::shared::game::appearance& look, std::span<const panel_item> worn)
 {
 	if (dest.width <= 0 || dest.height <= 0)
 	{
@@ -77,14 +86,45 @@ void portrait_compositor::draw(renderer& target, screen_context& ctx, const rect
 	const float anchor_x = static_cast<float>(dest.x) + static_cast<float>(dest.width) / 2.0f;
 	const float anchor_y = static_cast<float>(dest.y) + static_cast<float>(dest.height) * head_anchor_frac;
 
-	// each layer's screen rect: scale its frame about the head reference (preserving the pivots that align
-	// the small underwear / hair overlays onto the body), then clip the lot to the disc.
-	const auto place = [&](const hb::shared::pak::sprite_frame& f)
+	// a frame's screen rect: scale it about the head reference (preserving the pivots that align the overlays
+	// onto the body), given the frame's design pivot + logical size. Equipment passes an ADJUSTED pivot (its own
+	// pivot + the per-slot doll anchor offset) so it lands where the paper-doll draws it.
+	const auto place_px = [&](int pivot_x, int pivot_y, int lw, int lh)
 	{
-		const int lx = static_cast<int>(std::lround(anchor_x + (static_cast<float>(f.pivot_x) - head_ref_x) * scale));
-		const int ly = static_cast<int>(std::lround(anchor_y + (static_cast<float>(f.pivot_y) - head_ref_y) * scale));
-		return rect{lx, ly, static_cast<int>(std::lround(static_cast<float>(f.logical_width()) * scale)),
-		            static_cast<int>(std::lround(static_cast<float>(f.logical_height()) * scale))};
+		const int lx = static_cast<int>(std::lround(anchor_x + (static_cast<float>(pivot_x) - head_ref_x) * scale));
+		const int ly = static_cast<int>(std::lround(anchor_y + (static_cast<float>(pivot_y) - head_ref_y) * scale));
+		return rect{lx, ly, static_cast<int>(std::lround(static_cast<float>(lw) * scale)),
+		            static_cast<int>(std::lround(static_cast<float>(lh) * scale))};
+	};
+	const auto place = [&](const hb::shared::pak::sprite_frame& f)
+	{ return place_px(f.pivot_x, f.pivot_y, f.logical_width(), f.logical_height()); };
+
+	// composite one equip slot's worn piece(s), placed with the SAME per-slot doll anchor the Character
+	// paper-doll uses, so it sits on the portrait exactly as on the doll (scaled to the head).
+	sprite& equip = ctx.item_atlases[item_catalog::equip_atlas_sprite];
+	const auto draw_slot = [&](int slot)
+	{
+		int off_x = 0;
+		int off_y = 0;
+		if (!doll_anchor_offset(slot, sex, off_x, off_y))
+		{
+			return;
+		}
+		for (const panel_item& item : worn)
+		{
+			if (item.location != static_cast<int>(game::item_location::equipped) || item.equip_position != slot)
+			{
+				continue;
+			}
+			const int frame = item_catalog::frame_for(item.display_id, sex, true);
+			if (frame < 0)
+			{
+				continue;
+			}
+			const hb::shared::pak::sprite_frame ef = equip.get_frame(static_cast<std::size_t>(frame));
+			equip.draw_scaled(target, static_cast<std::size_t>(frame),
+			                  place_px(ef.pivot_x + off_x, ef.pivot_y + off_y, ef.logical_width(), ef.logical_height()));
+		}
 	};
 
 	// clip to the disc (not the rect) so the figure's shoulders never spill into the metal ring or square off
@@ -93,6 +133,14 @@ void portrait_compositor::draw(renderer& target, screen_context& ctx, const rect
 	doll[0].draw_tinted_scaled(target, 0, place(body), tints.skin);
 	doll[1].draw_tinted_scaled(target, 0, place(underwear), tints.underwear);
 	doll[2].draw_tinted_scaled(target, static_cast<std::size_t>(hair), place(hair_frame), tints.hair);
+	// the head/upper-body armor, then the cape OVER it: the cape art bakes a body-shaped hole, so drawing the
+	// whole cape on top reads correctly (the clasps land over the armor, the figure shows through the cutout).
+	// There is no hand slot in the head crop, so nothing needs to sit over the cape here. Lower-body pieces
+	// (legs, feet) fall below the head crop and simply clip away.
+	draw_slot(static_cast<int>(game::equip_position::body)); // chest armor
+	draw_slot(static_cast<int>(game::equip_position::arms)); // shirt
+	draw_slot(static_cast<int>(game::equip_position::head)); // helm / hat
+	draw_slot(static_cast<int>(game::equip_position::back)); // cape - over the armor (its cutout shows the figure)
 	target.pop_circle_clip();
 }
 

@@ -124,9 +124,14 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 	// that resolves it. A missing registry is not fatal (creatures simply will not resolve their art).
 	static_cast<void>(m_entity_registry.load(asset_root / "data" / "entity_registry.json"));
 	m_creatures.emplace(target, asset_root, m_entity_registry);
+	// the content cache lives under asset_root/"cache"; load whatever a prior session persisted so the
+	// client already holds last session's localization + presets before it connects (the per-phase
+	// cache_sync handshakes then fetch only what changed).
+	m_content_cache.emplace(asset_root / "cache");
+	m_content_cache->load(cache_resources::all);
 	m_screen_context.emplace(screen_context{m_ui_screens, m_ui_widgets, m_item_atlases, *m_font_regular,
 	                                        *m_font_bold, *m_font_medieval, *m_font_label, m_screen_manager,
-	                                        target, asset_root, m_session,
+	                                        target, asset_root, m_session, *m_content_cache,
 	                                        [this]() { m_quit_requested = true; }, *m_entities,
 	                                        *m_creatures, m_entity_registry,
 	                                        settings, std::move(persist_settings),

@@ -4,6 +4,7 @@
 
 #include "appearance_colors.h"
 #include "autotest.h"
+#include "item_ui_constants.h" // doll_anchor_offset (shared paper-doll equip placement)
 #include "lang.h"
 #include "main_menu_screen.h"
 #include "screen_manager.h"
@@ -321,30 +322,12 @@ void character_test_screen::render(renderer& target)
 		const int equip_frame = m_item_equip[m_female ? 1 : 0];
 		if (m_equip_state != 0 && equip_frame >= 0)
 		{
-			struct slot_anchor
-			{
-				int male_x, male_y, female_x, female_y;
-			};
-			// indexed by equip position 1..12; doll anchor = (171, 290)
-			static constexpr slot_anchor anchors[13] = {
-				{171, 290, 171, 290}, // 0 (unused)
-				{72, 135, 72, 139},   // 1 head
-				{171, 290, 171, 290}, // 2 body
-				{171, 290, 171, 290}, // 3 arms
-				{171, 290, 171, 290}, // 4 pants
-				{171, 290, 171, 290}, // 5 leggings/boots
-				{35, 120, 35, 120},   // 6 neck
-				{90, 170, 84, 175},   // 7 left hand (shield)
-				{57, 186, 60, 191},   // 8 right hand (weapon)
-				{57, 186, 60, 191},   // 9 two-hand (bow)
-				{32, 193, 32, 193},   // 10 right finger
-				{98, 182, 98, 182},   // 11 left finger
-				{41, 137, 45, 143},   // 12 back (cape)
-			};
-			const int pos = (m_item_equip_pos >= 1 && m_item_equip_pos <= 12) ? m_item_equip_pos : 0;
-			const slot_anchor& anchor = anchors[pos];
-			const int dx = (m_female ? anchor.female_x : anchor.male_x) - 171;
-			const int dy = (m_female ? anchor.female_y : anchor.male_y) - 290;
+			// the doll draws at dialog point (171,290); body-worn pieces share it, held and worn-apart pieces
+			// have their own per-sex anchors - all from the shared table (item_ui_constants.h). An out-of-range
+			// slot leaves the offset at (0,0), same as the old anchors[0] entry.
+			int dx = 0;
+			int dy = 0;
+			doll_anchor_offset(m_item_equip_pos, m_female ? 1 : 0, dx, dy);
 			m_atlases[2].draw(target, static_cast<std::size_t>(equip_frame), base_x + dx, base_y + dy);
 		}
 
