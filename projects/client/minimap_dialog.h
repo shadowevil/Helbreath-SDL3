@@ -49,6 +49,12 @@ private:
 	// offsets by (frame/2)*(scale-1) so the on-screen minimap meets the window edge with no gap.
 	void snap_to_corner(bool to_right, bool to_bottom);
 
+	// Re-resolves the currently-occupied corner from the panel centre and re-flushes the widget there against
+	// the live ui_width/scale. Called every non-drag frame (layout_page) so the dock tracks window-metric
+	// changes - teleports, resolution switches, fullscreen toggles - instead of drifting off a stale position,
+	// and on drag release so the drop snaps to the nearest corner.
+	void reseat_in_corner();
+
 	minimap* m_minimap = nullptr; // non-owning; the screen owns it (it loads the per-map LOD pyramid)
 	int m_player_x = 0;
 	int m_player_y = 0;

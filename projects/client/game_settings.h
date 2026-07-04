@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphics_settings.h" // default_camera_zoom (the debug camera-zoom default)
+#include "light_source.h"      // light_default_* (the debug light-slider defaults)
 
 #include <cstdint>
 #include <filesystem>
@@ -100,10 +101,20 @@ struct game_settings
 	bool debug_grid = false;     // the tile-boundary lattice (key g)
 	bool debug_path = false;     // the planned-path overlay (key p)
 	bool debug_tints = false;    // teleport/object/non-walkable tile tints (key h)
+	bool debug_object_ids = false; // a display-id label at each map object's art corner
 	bool debug_overview = false; // whole-map overview - every tile (key v)
 	bool debug_free_cam = false; // detach the camera and pan it with the arrow keys (key c)
 	float debug_camera_zoom = default_camera_zoom; // the camera zoom-out factor (key z)
 	int debug_minimap_zoom = default_minimap_zoom; // minimap LOD mode (keys +/- and the wheel)
+	// the world-light steering (Debug-tab sliders): the single day-night time (0.5 = noon; night at both
+	// ends so a looping clock wraps seamlessly), the wobble amount, and the in-world light overlay.
+	bool debug_light_overlay = false;
+	double debug_light_time = light_default_time;
+	double debug_light_wobble = light_default_wobble;
+	// the sky steering (Debug-tab dropdowns): indices into weather.h's cloud_density / weather_type
+	// enums. The server will drive the same knobs later; until then these are the whole sky.
+	int debug_cloud_density = 0;
+	int debug_weather = 0;
 
 	// the run latch (Ctrl+R): walk vs run when no shift is held. Gameplay state, session-only.
 	bool run_toggle = false;

@@ -176,6 +176,41 @@ public:
 	                                         float dest_y, float dest_width, float dest_height,
 	                                         const color& tint, bool snap = false) = 0;
 
+	// Same but LIGHTEN-blended: each channel keeps the BRIGHTER of source and destination, so
+	// overlapping light pools in the light layer merge like bubbles instead of stacking hotter where
+	// they cross. The max operation ignores blend factors, so intensity rides the tint's RGB (the caller
+	// pre-scales it; tint.a is ignored) and the texture must carry its radial falloff in RGB, not alpha -
+	// draw the PREMULTIPLIED glow (make_glow_premultiplied) with this, never the additive one.
+	virtual void draw_tinted_scaled_max(const texture& source_texture, const rect& source, float dest_x,
+	                                    float dest_y, float dest_width, float dest_height,
+	                                    const color& tint) = 0;
+
+	// Blits a source rectangle onto an arbitrary 4-corner quad (corners in TL, TR, BR, BL order), tinted.
+	// The projected-shadow renderer draws its light-invariant baked silhouette as a sheared parallelogram
+	// with this - the light direction/length live in the corner positions, so a moving light source costs
+	// no texture rebuild. Corners are in the same logical space as every other primitive.
+	virtual void draw_quad(const texture& source_texture, const rect& source, const float (&corner_xs)[4],
+	                       const float (&corner_ys)[4], const color& tint) = 0;
+
+	// The world's ambient LIGHT LAYER (must nest inside begin/end_world_layer): begin redirects drawing
+	// to an offscreen light buffer cleared to `ambient` - the scene's global illumination (day = a near-
+	// white warm tint, night = the dark moonlit blue). Local light sources (torches, spells) ADD bright
+	// pools into the buffer between the two calls, punching holes in the night. end composites the buffer
+	// MULTIPLICATIVELY over the world layer (world * light), so a white ambient is an exact no-op and
+	// darkness preserves the scene's own contrast. The UI draws after end_world_layer, unaffected.
+	virtual void begin_light_layer(const color& ambient) = 0;
+	virtual void end_light_layer() = 0;
+
+	// A MERGE SCOPE inside the light layer: draws between the two calls land in a scratch buffer
+	// cleared to BLACK, and end composites the whole buffer back onto the light layer with ONE
+	// additive blit. Light pools drawn into the scratch with the lighten/max blend merge like bubbles
+	// (overlaps collapse to one shape instead of stacking), while the single final ADD keeps their
+	// falloff fading warmly into the ambient - a direct per-channel max against a COLORED ambient
+	// would instead hue-shift the falloff ring (red beats a blue-ish night ambient long before green
+	// and blue do). Not nestable; must balance inside begin/end_light_layer.
+	virtual void begin_light_merge() = 0;
+	virtual void end_light_merge() = 0;
+
 	// Alpha-blended filled rectangle - screen fades, dialog shading.
 	virtual void fill_rect(const rect& area, const color& fill) = 0;
 

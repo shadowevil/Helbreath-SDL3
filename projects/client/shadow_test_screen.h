@@ -59,7 +59,7 @@ private:
 	void draw_ground(renderer& target);
 
 	sprite_collection m_objects; // objects.pak sheets (the runtime object art)
-	shadow_caster m_shadows;     // the same projected shadows the in-world screen draws
+	shadow_caster m_shadows{shadow_anchor::tile_left}; // the same projected shadows the in-world screen draws
 	std::vector<std::uint16_t> m_ids;
 	hb::shared::game::map_data m_ground_map; // a real map's tiles, the iso-ground backdrop (detail mode)
 	tile_atlas m_ground_atlas;

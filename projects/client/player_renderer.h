@@ -39,7 +39,8 @@ public:
 
 	// Faithful to the original, the shadow is cast from the BODY sprite alone (the dominant
 	// silhouette); hair and equipment do not cast their own. A no-op when the mode is off.
-	void draw_shadow(const hb::shared::game::entity& subject, int x, int y, shadow_mode mode) override;
+	void draw_shadow(const hb::shared::game::entity& subject, int x, int y, shadow_mode mode,
+	                 const shadow_projection& projection) override;
 
 	// Additive afterimage of the player at a captured pose (the dash trail): the layered body/underwear/
 	// hair drawn additively in their appearance colors at `alpha` intensity.

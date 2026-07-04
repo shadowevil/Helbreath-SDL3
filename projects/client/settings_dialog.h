@@ -80,6 +80,7 @@ private:
 	slider m_cursor_scale; // scales the mouse cursor sprite
 	toggle m_vsync;
 	toggle m_antialiasing;
+	toggle m_tree_sway; // the trees' cosmetic canopy sway (some players find ambient motion disorienting)
 	bool m_apply_hover = false;
 	// System-tab session actions (in-game only): the bottom-left Switch Character / Logout buttons. Wired via
 	// set_session_actions; when unset the System-tab footer is hidden. The rects are measured in the footer pass.
@@ -112,12 +113,17 @@ private:
 	toggle m_debug_grid;
 	toggle m_debug_path;
 	toggle m_debug_tints;
+	toggle m_debug_object_ids;
 	toggle m_debug_overview;
 	toggle m_debug_free_cam;
 	toggle m_debug_run;
 	dropdown m_debug_shadow;
 	dropdown m_debug_zoom;
 	dropdown m_debug_minimap;
+	// the in-world light overlay readout toggle (the sun/shadow diagnostics). The sky itself is
+	// SERVER-owned now - the old time/wobble sliders and cloud/weather dropdowns are gone; headless
+	// captures pose the sky through the HB_LIGHT / HB_WEATHER hooks instead.
+	toggle m_debug_light_overlay;
 #endif
 
 	int m_top_y = 0; // the scrolled content top from the last layout (shared by render + events)

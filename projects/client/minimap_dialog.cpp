@@ -48,6 +48,16 @@ void minimap_dialog::layout_page(int /*page*/, const rect& /*area*/, int /*top_y
 	m_scale = effective_ui_scale(ctx.graphics.ui_scale);
 	m_panel.width = frame_size;
 	m_panel.height = frame_size;
+	// Re-seat the docked corner against the LIVE window metrics every frame (except mid-drag, so a drag can
+	// carry the widget freely). A teleport, a resolution switch, or a fullscreen toggle changes ui_width and
+	// moves the window's edge; an absolute position saved against the OLD width would leave the minimap floating
+	// inward, off its corner. Re-resolving which corner the panel currently occupies and re-flushing it there
+	// keeps it hugging the edge across all of those. It is idempotent at a standstill - after a snap the panel
+	// centre sits firmly in one half of the window - so the widget holds its corner without drift.
+	if (!is_capturing())
+	{
+		reseat_in_corner();
+	}
 }
 
 void minimap_dialog::render_background(renderer& target, screen_context& ctx)
@@ -101,12 +111,19 @@ void minimap_dialog::snap_to_corner(bool to_right, bool to_bottom)
 	set_position(to_right ? far_x : near_off + corner_margin, to_bottom ? far_y : near_off + corner_margin);
 }
 
-void minimap_dialog::on_window_drag_end()
+void minimap_dialog::reseat_in_corner()
 {
-	// snap to the nearest of the four screen corners, decided by which half the panel's centre lands in.
+	// pick the corner the panel currently occupies (which half of the window its centre lands in) and flush its
+	// scaled footprint there against the live ui_width. Shared by the drag-release snap and the per-frame
+	// re-seat so both resolve the corner the same way (view_height is a fixed 480, so only the width varies).
 	const int centre_x = m_panel.x + frame_size / 2;
 	const int centre_y = m_panel.y + frame_size / 2;
 	snap_to_corner(centre_x >= m_ui_width / 2, centre_y >= view_height / 2);
+}
+
+void minimap_dialog::on_window_drag_end()
+{
+	reseat_in_corner(); // snap to the nearest of the four screen corners where the user dropped it
 }
 
 } // namespace hb::client

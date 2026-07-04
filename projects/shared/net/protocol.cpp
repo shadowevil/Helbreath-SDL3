@@ -1114,6 +1114,40 @@ std::optional<server_time_response> server_time_response::deserialize(const mess
 	});
 }
 
+message world_clock::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u16(time_scaled);
+	return writer.take();
+}
+
+std::optional<world_clock> world_clock::deserialize(const message& received)
+{
+	return read_message<world_clock>(received, [](payload_reader& reader, auto& clock)
+	{
+		clock.time_scaled = reader.read_u16();
+	});
+}
+
+message map_weather::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_fixed_string(map_name, map_name_size);
+	writer.write_u8(clouds);
+	writer.write_u8(weather);
+	return writer.take();
+}
+
+std::optional<map_weather> map_weather::deserialize(const message& received)
+{
+	return read_message<map_weather>(received, [](payload_reader& reader, auto& weather)
+	{
+		weather.map_name = reader.read_fixed_string(map_name_size);
+		weather.clouds = reader.read_u8();
+		weather.weather = reader.read_u8();
+	});
+}
+
 message entity_appeared::serialize() const
 {
 	payload_writer writer(id);

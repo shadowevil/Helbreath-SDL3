@@ -1,42 +1,118 @@
-{
-  "bind_address": "0.0.0.0",
-  "combat": {
-    "hand": {
-      "base_damage": { "min": 1, "max": 5 },
-      "crit_attack_range": 2
-    },
-    "attack_swing_ms": 600,
-    "dash_flat_bonus": 5,
-    "critical_flat_bonus": 10,
-    "corpse_linger_seconds": 1.5,
-    "max_hp": { "vit": 3.0, "str": 1.8, "spi": 1.2, "level": 2.0 },
-    "max_mp": { "mag": 3.0, "int": 1.0, "spi": 1.0, "level": 2.0 },
-    "max_sp": { "spi": 3.0, "str": 0.5, "vit": 1.0, "level": 2.0 },
-    "hunger_max": 100,
-    "stamina": { "run_cost_per_tile": 0.5, "hunger_percent_per_stamina": 0.1, "regen_pause_seconds": 1.5 },
-    "regen": {
-      "hp": { "interval_min_ms": 11000, "interval_max_ms": 19000, "amount_min": 2, "amount_max": 5, "amount_bonus_max": 2.0, "interval_cut_max": 0.20 },
-      "mp": { "interval_min_ms": 15000, "interval_max_ms": 25000, "amount_min": 1, "amount_max": 3, "amount_bonus_max": 2.0, "interval_cut_max": 0.20 },
-      "sp": { "interval_min_ms": 6000, "interval_max_ms": 10000, "amount_min": 5, "amount_max": 9, "amount_bonus_max": 2.0, "interval_cut_max": 0.20 }
-    },
-    "stat_caps": { "per_stat": 200, "total": 560 },
-    "str_damage_bonus_max": 1.0,
-    "defense": { "k": 60, "cap": 0.80 }
-  },
-  "ground_items": { "inventory_item_max": 1000 },
-  "databases": {
-    "gamedata": "data/gamedata.db",
-    "player": "data/player.db",
-    "world": "data/world.db"
-  },
-  "experience": {
-    "max_level": 160,
-    "points_per_level": 3,
-    "base": 100.0,
-    "exponent": 0.78,
-    "curve_factor": 1.0,
-    "gained_factor": 1.0
-  },
-  "max_players": 500,
-  "port": 18201
+﻿{
+    "bind_address":  "0.0.0.0",
+    "combat":  {
+                   "hand":  {
+                                "base_damage":  {
+                                                    "min":  1,
+                                                    "max":  5
+                                                },
+                                "crit_attack_range":  2
+                            },
+                   "attack_swing_ms":  600,
+                   "dash_flat_bonus":  5,
+                   "critical_flat_bonus":  10,
+                   "corpse_linger_seconds":  1.5,
+                   "max_hp":  {
+                                  "vit":  3.0,
+                                  "str":  1.8,
+                                  "spi":  1.2,
+                                  "level":  2.0
+                              },
+                   "max_mp":  {
+                                  "mag":  3.0,
+                                  "int":  1.0,
+                                  "spi":  1.0,
+                                  "level":  2.0
+                              },
+                   "max_sp":  {
+                                  "spi":  3.0,
+                                  "str":  0.5,
+                                  "vit":  1.0,
+                                  "level":  2.0
+                              },
+                   "hunger_max":  100,
+                   "stamina":  {
+                                   "run_cost_per_tile":  0.5,
+                                   "hunger_percent_per_stamina":  0.05,
+                                   "regen_hunger_percent":  1.0,
+                                   "regen_pause_seconds":  1.5
+                               },
+                   "regen":  {
+                                 "hp":  {
+                                            "interval_min_ms":  11000,
+                                            "interval_max_ms":  19000,
+                                            "amount_min":  2,
+                                            "amount_max":  5,
+                                            "amount_bonus_max":  2.0,
+                                            "interval_cut_max":  0.20
+                                        },
+                                 "mp":  {
+                                            "interval_min_ms":  15000,
+                                            "interval_max_ms":  25000,
+                                            "amount_min":  1,
+                                            "amount_max":  3,
+                                            "amount_bonus_max":  2.0,
+                                            "interval_cut_max":  0.20
+                                        },
+                                 "sp":  {
+                                            "interval_min_ms":  6000,
+                                            "interval_max_ms":  10000,
+                                            "amount_min":  5,
+                                            "amount_max":  9,
+                                            "amount_bonus_max":  2.0,
+                                            "interval_cut_max":  0.20
+                                        }
+                             },
+                   "stat_caps":  {
+                                     "per_stat":  200,
+                                     "total":  560
+                                 },
+                   "str_damage_bonus_max":  1.0,
+                   "defense":  {
+                                   "k":  60,
+                                   "cap":  0.80
+                               }
+               },
+    "ground_items":  {
+                         "inventory_item_max":  1000
+                     },
+    "databases":  {
+                      "gamedata":  "data/gamedata.db",
+                      "player":  "data/player.db",
+                      "world":  "data/world.db"
+                  },
+    "experience":  {
+                       "max_level":  160,
+                       "points_per_level":  3,
+                       "base":  100.0,
+                       "exponent":  0.78,
+                       "curve_factor":  1.0,
+                       "gained_factor":  1.0
+                   },
+    "max_players":  500,
+    "port":  18201,
+    "sky":  {
+                "day_cycle_seconds":  3600,
+                "day_percent":  50,
+                "night_percent":  50,
+                "sim_tick_seconds":  5,
+                "max_step_percent":  2,
+                "dwell_min_seconds":  180,
+                "dwell_max_seconds":  600,
+                "clock_push_seconds":  2,
+                "checkpoint_seconds":  30,
+                "cloud_weights":  [
+                                      30,
+                                      30,
+                                      25,
+                                      15
+                                  ],
+                "weather_weights":  [
+                                        45,
+                                        20,
+                                        18,
+                                        10,
+                                        7
+                                    ]
+            }
 }

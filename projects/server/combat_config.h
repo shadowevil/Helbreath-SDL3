@@ -89,10 +89,16 @@ struct combat_config
 	int hunger_max = 100; // full hunger; the regen penalty when low is a later slice
 	// stamina + hunger drain from running (data-driven so the economy retunes without a rebuild). Running (not
 	// walking) spends run_stamina_per_tile SP per tile stepped (0.5 = 1 SP per 2 tiles). Every SP actually
-	// spent drains hunger_percent_per_stamina hunger points (0.1 = 1 hunger% per 10 SP). Fractional debt is
-	// carried per session so the costs accumulate smoothly across steps.
+	// spent drains hunger_percent_per_stamina hunger points (0.05 = 1 hunger% per 20 SP). Halved from the old
+	// 10-SP rate because passive regen now also charges hunger (see regen_hunger_percent), so the two together
+	// keep the overall hunger burn in the same ballpark. Fractional debt is carried per session so the costs
+	// accumulate smoothly across steps.
 	double run_stamina_per_tile = 0.5;
-	double hunger_percent_per_stamina = 0.1;
+	double hunger_percent_per_stamina = 0.05;
+	// every passive-regen tick that actually restores a stat (HP, MP, or SP) also spends this much hunger,
+	// charged ONCE per tick regardless of how many pools it refilled (the gentlest reading of "recovering
+	// anything costs hunger" - regen is fuelled by food). 1.0 = 1% of max hunger. Bounded at the hunger floor.
+	double regen_hunger_percent = 1.0;
 	// SP regen pauses for this long after a running step (SP only refills "while not running"); kept here with
 	// the rest of the run/stamina economy so the whole thing tunes from worldserver.json without a rebuild.
 	double run_regen_pause_seconds = 1.5;

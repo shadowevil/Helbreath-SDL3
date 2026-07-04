@@ -16,58 +16,67 @@ namespace hb::client
 
 class renderer;
 
-// Tunable geometry of the projected ground shadow (the "lay-down" of the upright sprite onto the
-// isometric ground). Per unit of pixel HEIGHT above the contact line:
-//   shear  - how far LEFT the shadow leans (the light's horizontal direction).
-//   squash - how far UP it compresses (the band height; the vertical foreshortening).
-// And independent of height:
-//   skew   - the ISOMETRIC tilt of the contact line: a pixel's horizontal offset from the foot also
-//            shifts it vertically, so the base follows the iso ground's diagonal instead of a flat
-//            horizontal line. ~0.5 matches a 2:1 iso ground.
-//   darkness - ground darkening at full coverage (0..1; 0.75 reproduces the 1999 ~25% darken).
-// The defaults are the current in-world look; the shadow tuner overrides them per object to find the
-// right values empirically.
-struct shadow_params
+// Per-caster ground projection of an upright sprite under the world light: the screen displacement of
+// a caster pixel per unit of its HEIGHT above the contact line (+x right, +y down; the shadow lays away
+// from the light), plus a strength scale. Derived per caster from the map-anchored light_source (each
+// caster's own position relative to the light), applied at DRAW time as a sheared quad over the cached
+// light-invariant bake - so a moving/wobbling light costs no texture rebuild.
+struct shadow_projection
 {
-	// Base geometry measured from the original's baked shadows (tree object overlaid on its TreeShadows
-	// pair, centroid-matched): 0.42x height foreshorten + 0.25 left shear = a 30.8-degree lay-down off
-	// vertical. User asked for 25 degrees MORE to the left, keeping the measured foreshorten, so the lean
-	// is 55.8 degrees off vertical: shear = 0.42 * tan(55.8deg) = 0.617.
-	float shear = 0.617f;
-	float squash = 0.42f;
-	float skew = 0.0f;
-	float darkness = 0.75f;
+	float x_per_height = 0.0f;
+	float y_per_height = 0.0f;
+	float strength = 1.0f; // 0..1 opacity scale (fades as the light sinks / the cast stretches out)
 };
 
-inline constexpr shadow_params default_shadow_params{};
+// The historical fixed look (light at the lower-right): geometry measured from the original's baked
+// shadows (0.42x height foreshorten) with the user-tuned extra left lean (0.42 * tan(55.8deg) = 0.617).
+// Used by the test screens (no world/light exists there) and as the light's calibration reference.
+inline constexpr shadow_projection default_shadow_projection{-0.617f, -0.42f, 1.0f};
 
-// Builds and caches projected shadows for a set of source sprite sheets (objects.pak, a body pak),
-// reproducing the original client's PutShadowSprite. Each opaque source pixel (ix, iy) of a frame of
-// height szy is placed at the screen offset (relative to the draw anchor, where the sprite's own pivot
-// already lands its foot):
-//
-//     x += pivot_x + ix + (iy - szy)/3   // a left-lean shear: the top rows lean left, the foot does not
-//     y  = pivot_y + (iy + 2*szy)/3      // a 3:1 vertical squash: the silhouette collapses into a band
-//                                        // sitting directly under the feet
-//
-// so the shadow's BASE coincides with the caster's foot anchor by construction (base connects to base).
-// The geometry is identical to the original; the one deliberate difference is sampling density: the
-// original darkened only every third source row (`iy += 3`) as a fill-rate shortcut, which subsamples
-// thin features into dashed, scribbly shadows for sparse/skeletal objects. Because we pre-bake we sample
-// EVERY source row and OR each group of three into one squashed shadow row (the true 3:1 downsample),
-// so sparse objects read as solid shadows, not dashes. The shadow is drawn as a pure-black sprite whose per-pixel alpha is the
-// silhouette coverage scaled to ~0.75, so the standard over-blend darkens the ground to ~0.25 - bit-for
-// -intent identical to the 1999 `(dst & mask) >> 2`.
+// Ground darkening at full coverage (0..1; 0.75 reproduces the 1999 ~25% darken).
+inline constexpr float shadow_darkness = 0.75f;
+
+// Bake density of the canonical band: the light-invariant bake vertically collapses the silhouette by
+// this factor (the measured 1999 foreshorten), and draw() rescales the band to the projection's actual
+// length. Keeping the bake near the common on-screen density means the draw-time stretch stays close to
+// 1:1 where it matters (linear filtering only has to work hard at extreme dawn/dusk stretches).
+inline constexpr float shadow_canonical_squash = 0.42f;
+
+// Builds and caches the LIGHT-INVARIANT canonical shadow band for a set of source sprite sheets
+// (objects.pak, a body pak), descended from the original client's PutShadowSprite. The bake collapses
+// the silhouette above the contact row into a vertical band (shadow_canonical_squash, sampling EVERY
+// source row and max-combining collisions so sparse objects read solid, unlike the original's dashed
+// every-third-row shortcut), keeps below-contact pixels (canopy droop, the feet's bottom edge) at their
+// natural position, and bakes the per-mode contact-hardening tip blur. The band carries NO light
+// direction: draw() lays it onto the ground as a sheared quad from the caller's shadow_projection, with
+// the contact edge pinned at the caster's anchor - so the base connects to the base for ANY light, and
+// a moving light re-uses the same cached texture. The shadow is a pure-black sprite whose per-pixel
+// alpha is coverage scaled to ~0.75, so the standard over-blend darkens the ground to ~0.25 - bit-for-
+// intent identical to the 1999 `(dst & mask) >> 2`.
 //
 // The per-mode "contact-hardening" blur softens only the far tip: the blur radius ramps from 0 at the
 // base (the contact point at the feet stays sharp) up to the mode's maximum at the tip. crisp = no blur.
 //
-// Lazy + cached: a shadow texture is built on the first draw of a (sheet, frame) and memoized. A mode
-// change is noticed on the next draw and drops the cache so it rebuilds for the new mode - only the
-// shadows actually on screen pay the rebuild, so the live toggle stays smooth.
+// Lazy + cached: a band is built on the first draw of a (sheet, frame) and memoized. A mode change is
+// noticed on the next draw and drops the cache so it rebuilds for the new mode - only the shadows
+// actually on screen pay the rebuild, so the live toggle stays smooth.
+
+// Where a caster's draw anchor sits relative to the ground it stands on, which decides the column band
+// build() scans for the CONTACT row (the hinge of the projection). Map objects anchor at their tile's
+// LEFT edge (in_game_screen draws them at the tile pixel), so the object meets the ground somewhere over
+// the tile-wide band right of the anchor column. Entities anchor at their foot CENTER (the interpolated
+// render center), so the band straddles the anchor column.
+enum class shadow_anchor
+{
+	foot_center,
+	tile_left,
+};
+
 class shadow_caster
 {
 public:
+	explicit shadow_caster(shadow_anchor anchor = shadow_anchor::foot_center) : m_anchor(anchor) {}
+
 	// Decodes pak_path's sprites into resident CPU alpha masks (one per pak sprite). The sheet index here
 	// IS the pak sprite index - the same index the matching sprite_collection draws by - so the caller
 	// asks for a shadow by the same (sheet, frame) it draws the sprite by. Returns false (logged) on
@@ -75,9 +84,11 @@ public:
 	[[nodiscard]] bool load(const std::filesystem::path& pak_path);
 
 	// Draws the shadow for source (sheet, frame) at the caster's foot anchor (sx, sy) - the SAME (x, y)
-	// the sprite is drawn at - building and caching it for the current mode on first use. A no-op when the
-	// mode is off, the sheet/frame is out of range, or the projected silhouette is empty.
-	void draw(renderer& target, shadow_mode mode, std::size_t sheet, std::size_t frame, int sx, int sy);
+	// the sprite is drawn at - laying the cached canonical band onto the ground along `projection`
+	// (building and caching the band for the current mode on first use). A no-op when the mode is off,
+	// the projection strength is zero, the sheet/frame is out of range, or the silhouette is empty.
+	void draw(renderer& target, shadow_mode mode, std::size_t sheet, std::size_t frame, int sx, int sy,
+	          const shadow_projection& projection);
 
 	[[nodiscard]] bool is_loaded() const
 	{
@@ -94,13 +105,23 @@ private:
 		std::vector<hb::shared::pak::sprite_frame> frames;
 	};
 
-	// Builds the shadow sprite for (sheet, frame) under m_cache_mode, inserts it into m_cache, and returns
-	// a pointer to it. Returns nullptr (nothing inserted) when the projected silhouette is empty.
-	sprite* build(renderer& target, std::size_t sheet, std::size_t frame);
+	// The cached light-invariant bake: the band texture (its frame pivot = the image origin in anchor
+	// space) plus where the CONTACT line sits inside the image - rows above it are the band draw() lays
+	// along the projection; rows below it are on-the-ground content drawn 1:1 at natural position.
+	struct baked_shadow
+	{
+		sprite image;
+		int contact_image_row = 0;
+	};
+
+	// Builds the canonical band for (sheet, frame) under m_cache_mode, inserts it into m_cache, and
+	// returns a pointer to it. Returns nullptr (nothing inserted) when the silhouette is empty.
+	baked_shadow* build(renderer& target, std::size_t sheet, std::size_t frame);
 
 	std::vector<alpha_sheet> m_sheets;
-	std::unordered_map<std::uint64_t, sprite> m_cache; // key = (sheet << 32) | frame
-	shadow_mode m_cache_mode = shadow_mode::off;       // the mode m_cache holds; a change drops the cache
+	std::unordered_map<std::uint64_t, baked_shadow> m_cache; // key = (sheet << 32) | frame
+	shadow_mode m_cache_mode = shadow_mode::off;             // the mode m_cache holds; a change drops it
+	shadow_anchor m_anchor = shadow_anchor::foot_center;
 };
 
 // Whether a streamed map object casts a projected shadow at all - a per-object property baked from the

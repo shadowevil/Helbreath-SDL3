@@ -183,6 +183,7 @@ settings_dialog::settings_dialog(screen_context& ctx)
 
 	m_vsync.set_value(ctx.graphics.vsync);
 	m_antialiasing.set_value(ctx.graphics.antialiasing);
+	m_tree_sway.set_value(ctx.graphics.tree_sway);
 
 	m_show_values.set_value(ctx.game.show_stat_values);
 	m_stat_format.set_options({"Numeric", "Current/Max", "Percentage"});
@@ -205,6 +206,7 @@ settings_dialog::settings_dialog(screen_context& ctx)
 	m_debug_grid.set_value(ctx.game.debug_grid);
 	m_debug_path.set_value(ctx.game.debug_path);
 	m_debug_tints.set_value(ctx.game.debug_tints);
+	m_debug_object_ids.set_value(ctx.game.debug_object_ids);
 	m_debug_overview.set_value(ctx.game.debug_overview);
 	m_debug_free_cam.set_value(ctx.game.debug_free_cam);
 	m_debug_run.set_value(ctx.game.run_toggle);
@@ -214,6 +216,8 @@ settings_dialog::settings_dialog(screen_context& ctx)
 	m_debug_zoom.set_selected(nearest_index_float(camera_zoom_presets, ctx.game.debug_camera_zoom));
 	m_debug_minimap.set_options({"Full map", "Mid", "Zoomed in"});
 	m_debug_minimap.set_selected(std::clamp(ctx.game.debug_minimap_zoom, 0, 2));
+	// the sky is server-owned now; only the light-overlay diagnostics toggle remains
+	m_debug_light_overlay.set_value(ctx.game.debug_light_overlay);
 #endif
 
 	m_committed_res = m_resolution.selected();
@@ -240,9 +244,9 @@ int settings_dialog::page_content_height(int page) const
 	switch (page)
 	{
 	case page_system: return row_pad + 6 * row_h;
-	case page_graphics: return row_pad + 9 * row_h + row_pad; // Apply lives in the footer (aspect folded in)
+	case page_graphics: return row_pad + 10 * row_h + row_pad; // Apply lives in the footer (aspect folded in)
 	case page_game: return row_pad + 6 * row_h;  // stat-value, exp-value, FPS, Show-minimap, ground-names, drop-warn
-	case page_debug: return row_pad + 10 * row_h; // 7 diagnostic toggles + shadows/zoom/minimap dropdowns
+	case page_debug: return row_pad + 12 * row_h; // 9 toggles + 3 dropdowns (the sky is server-owned)
 	default: return 0;
 	}
 }
@@ -386,6 +390,7 @@ void settings_dialog::layout_graphics(const rect& area, int top_y)
 	};
 	place_toggle(m_vsync);
 	place_toggle(m_antialiasing);
+	place_toggle(m_tree_sway);
 	place_dropdown(m_shadow);
 	place_dropdown(m_fps_cap);
 	place_slider(m_bar_scale);
@@ -438,12 +443,14 @@ void settings_dialog::layout_debug(const rect& area, int top_y)
 	place_toggle(m_debug_grid);
 	place_toggle(m_debug_path);
 	place_toggle(m_debug_tints);
+	place_toggle(m_debug_object_ids);
 	place_toggle(m_debug_overview);
 	place_toggle(m_debug_free_cam);
 	place_toggle(m_debug_run);
 	place_dropdown(m_debug_shadow);
 	place_dropdown(m_debug_zoom);
 	place_dropdown(m_debug_minimap);
+	place_toggle(m_debug_light_overlay);
 }
 #endif
 
@@ -525,6 +532,7 @@ void settings_dialog::render_contents(renderer& target, int page, const rect& ar
 	{
 		m_vsync.render(target, kit, body, "VSync");
 		m_antialiasing.render(target, kit, body, "Anti-aliasing");
+		m_tree_sway.render(target, kit, body, "Tree sway");
 		dropdown_label(m_shadow, "Shadows");
 		dropdown_label(m_fps_cap, "FPS cap");
 		slider_label(m_bar_scale, "Action-bar size");
@@ -560,6 +568,7 @@ void settings_dialog::render_contents(renderer& target, int page, const rect& ar
 		m_debug_grid.set_value(ctx.game.debug_grid);
 		m_debug_path.set_value(ctx.game.debug_path);
 		m_debug_tints.set_value(ctx.game.debug_tints);
+		m_debug_object_ids.set_value(ctx.game.debug_object_ids);
 		m_debug_overview.set_value(ctx.game.debug_overview);
 		m_debug_free_cam.set_value(ctx.game.debug_free_cam);
 		m_debug_run.set_value(ctx.game.run_toggle);
@@ -567,16 +576,20 @@ void settings_dialog::render_contents(renderer& target, int page, const rect& ar
 		m_debug_zoom.set_selected(nearest_index_float(camera_zoom_presets, ctx.game.debug_camera_zoom));
 		m_debug_minimap.set_selected(std::clamp(ctx.game.debug_minimap_zoom, 0, 2));
 
+		m_debug_light_overlay.set_value(ctx.game.debug_light_overlay);
+
 		m_debug_perf.render(target, kit, body, "Performance overlay (draw cost + tiles)");
 		m_debug_grid.render(target, kit, body, "Tile grid");
 		m_debug_path.render(target, kit, body, "Path overlay");
 		m_debug_tints.render(target, kit, body, "Tile tints");
+		m_debug_object_ids.render(target, kit, body, "Object ids");
 		m_debug_overview.render(target, kit, body, "Map overview");
 		m_debug_free_cam.render(target, kit, body, "Free camera");
 		m_debug_run.render(target, kit, body, "Run");
 		dropdown_label(m_debug_shadow, "Shadows");
 		dropdown_label(m_debug_zoom, "Camera zoom");
 		dropdown_label(m_debug_minimap, "Minimap zoom");
+		m_debug_light_overlay.render(target, kit, body, "Light overlay (sun position + shadow ray)");
 	}
 #endif
 }
@@ -770,6 +783,17 @@ bool settings_dialog::handle_page_event(const event& incoming, int page, screen_
 			}
 			return true;
 		}
+		if (m_tree_sway.handle_event(incoming, changed))
+		{
+			if (changed)
+			{
+				// nothing renderer-side to re-apply - the world draw reads the flag every frame -
+				// but apply_graphics_live also persists the choice to client.json
+				ctx.graphics.tree_sway = m_tree_sway.value();
+				apply_graphics_live(ctx);
+			}
+			return true;
+		}
 		if (m_shadow.handle_event(incoming, changed))
 		{
 			if (changed)
@@ -928,6 +952,7 @@ bool settings_dialog::handle_page_event(const event& incoming, int page, screen_
 		if (debug_toggle(m_debug_grid, ctx.game.debug_grid)) return true;
 		if (debug_toggle(m_debug_path, ctx.game.debug_path)) return true;
 		if (debug_toggle(m_debug_tints, ctx.game.debug_tints)) return true;
+		if (debug_toggle(m_debug_object_ids, ctx.game.debug_object_ids)) return true;
 		if (debug_toggle(m_debug_overview, ctx.game.debug_overview)) return true;
 		if (debug_toggle(m_debug_free_cam, ctx.game.debug_free_cam)) return true;
 		if (debug_toggle(m_debug_run, ctx.game.run_toggle)) return true;
@@ -956,6 +981,8 @@ bool settings_dialog::handle_page_event(const event& incoming, int page, screen_
 			}
 			return true;
 		}
+		// the light-overlay diagnostics readout (the sky itself is server-owned; no steering here)
+		if (debug_toggle(m_debug_light_overlay, ctx.game.debug_light_overlay)) return true;
 		return false;
 	}
 #endif

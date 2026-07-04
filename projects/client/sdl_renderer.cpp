@@ -312,6 +312,14 @@ sdl_renderer::~sdl_renderer()
 	{
 		SDL_DestroyTexture(m_world_target);
 	}
+	if (m_light_target != nullptr)
+	{
+		SDL_DestroyTexture(m_light_target);
+	}
+	if (m_light_merge_target != nullptr)
+	{
+		SDL_DestroyTexture(m_light_merge_target);
+	}
 	if (m_circle_compose != nullptr)
 	{
 		SDL_DestroyTexture(m_circle_compose);
@@ -395,6 +403,124 @@ void sdl_renderer::end_world_layer(float offset_x, float offset_y)
 	SDL_SetRenderLogicalPresentation(m_renderer, m_world_view_w, m_world_view_h, world_mode);
 	SDL_RenderTexture(m_renderer, m_world_target, nullptr, &dest);
 	SDL_SetRenderLogicalPresentation(m_renderer, m_ui_width, m_logical_height, ui_mode);
+}
+
+void sdl_renderer::begin_light_layer(const color& ambient)
+{
+	// the light buffer mirrors the world target's size so it composites 1:1 over it
+	if (m_world_target == nullptr)
+	{
+		return; // no world layer to light (its creation failed); draws fall through harmlessly
+	}
+	if (m_light_target == nullptr || m_light_target_w != m_world_target_w ||
+	    m_light_target_h != m_world_target_h)
+	{
+		if (m_light_target != nullptr)
+		{
+			SDL_DestroyTexture(m_light_target);
+			m_light_target = nullptr;
+		}
+		m_light_target = SDL_CreateTexture(m_renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET,
+		                                   m_world_target_w, m_world_target_h);
+		if (m_light_target == nullptr)
+		{
+			log::error("light layer target {}x{} failed: {}", m_world_target_w, m_world_target_h,
+			           SDL_GetError());
+			return; // non-fatal: the world simply stays unlit (full bright)
+		}
+		m_light_target_w = m_world_target_w;
+		m_light_target_h = m_world_target_h;
+		SDL_SetTextureScaleMode(m_light_target, SDL_SCALEMODE_NEAREST); // composited 1:1, never scaled
+	}
+	if (!SDL_SetRenderTarget(m_renderer, m_light_target))
+	{
+		log::warning("set light target failed: {}", SDL_GetError());
+		return; // m_light_layer_active stays false, so end will not composite a stale buffer
+	}
+	// the ambient is the scene's global illumination; local lights ADD bright pools over it
+	SDL_SetRenderDrawBlendMode(m_renderer, SDL_BLENDMODE_NONE);
+	SDL_SetRenderDrawColor(m_renderer, ambient.r, ambient.g, ambient.b, 255);
+	SDL_RenderClear(m_renderer);
+	m_light_layer_active = true;
+}
+
+void sdl_renderer::end_light_layer()
+{
+	// composite only a buffer this frame's begin actually redirected into and cleared - without the
+	// flag, a failed begin would MUL a stale (or never-cleared) buffer over the world
+	if (!m_light_layer_active)
+	{
+		return;
+	}
+	m_light_layer_active = false;
+	// back to the world layer, then MULTIPLY the light buffer over it: world * light. A white ambient
+	// is an exact no-op; darkness scales the scene's own colors, preserving contrast (no gray fog).
+	if (!SDL_SetRenderTarget(m_renderer, m_world_target))
+	{
+		log::warning("restore world target failed: {}", SDL_GetError());
+		return;
+	}
+	SDL_SetTextureBlendMode(m_light_target, SDL_BLENDMODE_MUL);
+	SDL_RenderTexture(m_renderer, m_light_target, nullptr, nullptr);
+}
+
+void sdl_renderer::begin_light_merge()
+{
+	// the scratch the pools max-merge in; meaningless without an active light layer
+	if (!m_light_layer_active)
+	{
+		return;
+	}
+	if (m_light_merge_target == nullptr || m_light_merge_w != m_light_target_w ||
+	    m_light_merge_h != m_light_target_h)
+	{
+		if (m_light_merge_target != nullptr)
+		{
+			SDL_DestroyTexture(m_light_merge_target);
+			m_light_merge_target = nullptr;
+		}
+		m_light_merge_target = SDL_CreateTexture(m_renderer, SDL_PIXELFORMAT_RGBA32,
+		                                         SDL_TEXTUREACCESS_TARGET, m_light_target_w,
+		                                         m_light_target_h);
+		if (m_light_merge_target == nullptr)
+		{
+			log::error("light merge target {}x{} failed: {}", m_light_target_w, m_light_target_h,
+			           SDL_GetError());
+			return; // pools then draw straight into the light layer - brighter overlaps, nothing lost
+		}
+		m_light_merge_w = m_light_target_w;
+		m_light_merge_h = m_light_target_h;
+		SDL_SetTextureScaleMode(m_light_merge_target, SDL_SCALEMODE_NEAREST); // composited 1:1
+	}
+	if (!SDL_SetRenderTarget(m_renderer, m_light_merge_target))
+	{
+		log::warning("set light merge target failed: {}", SDL_GetError());
+		return;
+	}
+	// black = "no local light": max-merged pools rise from it, and the additive composite back onto
+	// the light layer leaves un-pooled pixels untouched. Alpha stays opaque so the ADD carries RGB 1:1.
+	SDL_SetRenderDrawBlendMode(m_renderer, SDL_BLENDMODE_NONE);
+	SDL_SetRenderDrawColor(m_renderer, 0, 0, 0, 255);
+	SDL_RenderClear(m_renderer);
+	m_light_merge_active = true;
+}
+
+void sdl_renderer::end_light_merge()
+{
+	if (!m_light_merge_active)
+	{
+		return;
+	}
+	m_light_merge_active = false;
+	if (!SDL_SetRenderTarget(m_renderer, m_light_target))
+	{
+		log::warning("restore light target failed: {}", SDL_GetError());
+		return;
+	}
+	// ONE additive blit: the merged pool field adds over the ambient, so its falloff fades warmly
+	// into the night instead of hue-shifting the way a direct max against the colored ambient would
+	SDL_SetTextureBlendMode(m_light_merge_target, SDL_BLENDMODE_ADD);
+	SDL_RenderTexture(m_renderer, m_light_merge_target, nullptr, nullptr);
 }
 
 std::unique_ptr<texture> sdl_renderer::create_texture(const std::uint8_t* rgba_pixels, int width, int height,
@@ -508,6 +634,82 @@ void sdl_renderer::draw_tinted_scaled_additive(const texture& source_texture, co
 	apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h, snap); // glowing text smooth; HD chrome snaps
 	SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
 	SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
+}
+
+void sdl_renderer::draw_tinted_scaled_max(const texture& source_texture, const rect& source,
+                                          float dest_x, float dest_y, float dest_width,
+                                          float dest_height, const color& tint)
+{
+	// per-channel max(dst, src): overlapping light pools merge like bubbles instead of adding up.
+	// MAXIMUM ignores the blend factors on every backend, so the source must arrive fully formed:
+	// falloff in the texture's RGB, intensity pre-scaled into the tint (alpha plays no part).
+	if (m_max_blend == 0)
+	{
+		m_max_blend = static_cast<std::uint32_t>(SDL_ComposeCustomBlendMode(
+		    SDL_BLENDFACTOR_ONE, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_MAXIMUM, SDL_BLENDFACTOR_ONE,
+		    SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_MAXIMUM));
+	}
+	SDL_Texture* native = to_sdl(source_texture).get_native();
+	if (!SDL_SetTextureBlendMode(native, static_cast<SDL_BlendMode>(m_max_blend)))
+	{
+		// a backend without MIN/MAX custom blends (the software renderer): the set fails and the
+		// texture keeps BLEND, which would stamp each pool opaquely over its neighbours. Degrade to
+		// additive instead - overlaps brighten rather than merge, but nothing corrupts.
+		if (!m_max_blend_unsupported)
+		{
+			m_max_blend_unsupported = true;
+			log::warning("lighten blend unsupported by '{}'; light pools fall back to additive",
+			             get_backend_name());
+		}
+		draw_tinted_scaled_additive(source_texture, source, dest_x, dest_y, dest_width, dest_height,
+		                            color{tint.r, tint.g, tint.b, 255});
+		return;
+	}
+	SDL_SetTextureColorMod(native, tint.r, tint.g, tint.b);
+	SDL_SetTextureAlphaMod(native, 255);
+	const SDL_FRect source_rect{static_cast<float>(source.x), static_cast<float>(source.y),
+	                            static_cast<float>(source.width), static_cast<float>(source.height)};
+	SDL_FRect dest_rect{dest_x, dest_y, dest_width, dest_height};
+	apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h, false);
+	SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
+	SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
+}
+
+void sdl_renderer::draw_quad(const texture& source_texture, const rect& source,
+                             const float (&corner_xs)[4], const float (&corner_ys)[4], const color& tint)
+{
+	SDL_Texture* native = to_sdl(source_texture).get_native();
+	// SDL_RenderGeometry ignores the texture color/alpha mods - modulation rides per-vertex instead
+	float texture_w = 0.0f;
+	float texture_h = 0.0f;
+	if (!SDL_GetTextureSize(native, &texture_w, &texture_h) || texture_w <= 0.0f || texture_h <= 0.0f)
+	{
+		return;
+	}
+	const float u0 = static_cast<float>(source.x) / texture_w;
+	const float v0 = static_cast<float>(source.y) / texture_h;
+	const float u1 = static_cast<float>(source.x + source.width) / texture_w;
+	const float v1 = static_cast<float>(source.y + source.height) / texture_h;
+	const SDL_FColor vertex_color{static_cast<float>(tint.r) / 255.0f, static_cast<float>(tint.g) / 255.0f,
+	                              static_cast<float>(tint.b) / 255.0f, static_cast<float>(tint.a) / 255.0f};
+	// corners arrive TL, TR, BR, BL; an active UI-scale scope transforms each corner about its pivot
+	// (identity in the world layer, where no scope is ever active)
+	const float corner_us[4] = {u0, u1, u1, u0};
+	const float corner_vs[4] = {v0, v0, v1, v1};
+	SDL_Vertex vertices[4];
+	for (int corner = 0; corner < 4; ++corner)
+	{
+		float x = corner_xs[corner];
+		float y = corner_ys[corner];
+		float unused_w = 0.0f;
+		float unused_h = 0.0f;
+		apply_ui_scale(x, y, unused_w, unused_h);
+		vertices[corner].position = SDL_FPoint{x, y};
+		vertices[corner].color = vertex_color;
+		vertices[corner].tex_coord = SDL_FPoint{corner_us[corner], corner_vs[corner]};
+	}
+	constexpr int quad_indices[6] = {0, 1, 2, 0, 2, 3};
+	SDL_RenderGeometry(m_renderer, native, vertices, 4, quad_indices, 6);
 }
 
 void sdl_renderer::fill_rect(const rect& area, const color& fill)

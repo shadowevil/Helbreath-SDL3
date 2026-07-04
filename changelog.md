@@ -1,21 +1,30 @@
-## The Character sheet and character-select screen get a polish pass, Escape recalls you to a home-town spawn, transitions are quicker, and a batch of rendering, stance, and scrolling fixes lands
+## Shadows stay attached to their bases and now follow a movable sun
 
 **Fixed**
-- A held weapon no longer shows through your body at the west and north-west facings, and clicking the cape's see-through centre on the paper-doll now selects the armour behind it.
-- Teleporting keeps your combat stance instead of dropping to the peace stance until you next move.
-- The Character sheet's second stat column now scrolls when you point at it (the wheel follows the hovered panel), and equipped-item icons no longer bleed over their slot borders.
-- The pulsing glow on the Level Up and action-bar Character buttons now matches each button's exact shape and size.
-- A stray green fringe on the Gandalf NPC's sprite is gone.
+- Shadows of trees and wide props no longer slide off their trunks: the shadow now pins itself where the object actually meets the ground on its tile, so drooping branches can't drag it away (lamp posts, signs, and character shadows were already right and are untouched).
+- Teleporting no longer flashes the destination early: everything you could see - your position and stray combat numbers included - now switches only while the screen is fully black.
+- Running out of stamina now forces a walk (you can no longer sprint on empty), and an emptied stamina bar recovers again instead of staying stuck at zero.
+- The minimap stays glued to its window corner through teleports, resolution changes, and fullscreen toggles.
+- Controls scrolled out of view in a settings-style window can no longer be clicked "through" the window border - only what is visible is interactable, and grabbing the border always drags the window.
 
 **Added**
-- The Character sheet's Combat view now also shows your Attack Speed, DPS, and Damage Reduction %.
-- Empty equipment slots show what goes there on hover, and an item you cannot wear shows the reason (e.g. "Female only") in red.
-- The character-selection screen shows each character wearing their gear, with a larger name and their level and location listed beneath it.
-- Pressing Escape recalls you to a random spawn point of your home town (with a short cooldown); it no longer leaves the world (use the Settings window for that).
-- When you have unspent level-up points, the Level Up button and the action-bar Character button gently pulse.
+- A movable sun now drives every shadow: trees, props, and characters each cast away from the sun's actual map position, so shadows fan naturally, stretch long and fade out as the sun drops toward the horizon, shrink toward noon, and drift gently in length so the world never looks frozen.
+- Developer builds gain a Settings > Debug day-night slider - one track for the whole cycle, sunrise to noon (sun highest over the map's middle) to sunset, with night at both ends so the loop wraps seamlessly - plus a drift slider and a light overlay showing the sun's position, its bearing from you, and exactly where your shadow falls; groundwork for the server-run day/night cycle.
+
+- The world itself now lives the day-night cycle: full day carries a faint warm sunlight tone, dusk dims the whole scene, and night sinks the world into a gentle moonlit blue - while the interface stays bright - with the moon taking over as the light source at night, casting its own soft shadows at a fraction of the sun's darkness.
+- At night you see best close to yourself: a soft pool of visibility surrounds your character and the world deepens into darkness toward the edges of the view, fading away entirely as day breaks.
+- Glass lamp posts become the world's first real light sources: a bright flickering flame glows in each glass head while a warm pool of light spreads across the ground from the post's base, punching through the night darkness (and naturally invisible in daylight). Neighbouring pools melt together like merging bubbles instead of doubling up, anyone standing in a pool casts a flame-lit shadow away from the post at night, and the three-headed plaza lamp joins in with all three lanterns lit.
+- Which objects glow is now game data, not code: each light's position, pool center and size, color, flicker, and brightness are read from a new light-emitters data file at startup, so new light sources can be added by editing data alone.
+- Developer builds gain an Object ids debug toggle (Settings > Debug) that labels every map object with its id at the corner of its art; middle-clicking an object targets it, outlining its bounds and reading out the exact art pixel under the cursor - the coordinates light sources are authored in.
+- Doorway lanterns, wall sconces, and the three-headed plaza lamp join the street lamps as lit objects, each with its own pool of light authored in the light-emitters data file.
+- Maps can now opt out of the day-night cycle in a new map-environments data file: building interiors stay in plain daylight around the clock, while dungeons and other underground places are locked to night - moonlit dark, the close-range visibility pool, and glowing lamps - whatever time it is outside.
+- Light sources can now also live on map tiles, not just objects: torch and wall-lamp art baked into blocking ground tiles glows through the same light-emitters data file via a tile id.
+- Trees come alive: canopies sway gently in crisp pixel steps while the trunk stays planted, and fireflies circle every tree, slipping behind branches and back out, sometimes rising above the crown, each carrying a tiny green-gold glow (and trail) that lights up at night. The sway can be switched off on the Settings Graphics tab for players who find ambient motion distracting.
+- A clouds-and-weather system arrives: cloud shadows drift across the ground and darken the day by cover (Clear to Dense Clouds), while rain falls in a wind-slanted curtain from the upper right - gentle sparse drops in a drizzle, a dense sheet in a thunderstorm - splashing into ground ripples sized to the storm, but only ever over open walkable ground (never rooftops), with thunderstorms lighting up patches of ground in white lightning flashes. Indoor and underground maps ignore the weather entirely.
+- The server now runs the sky for everyone: one shared world clock cycles day and night (half an hour each by default, fully configurable including the day/night split), and every map lives its own gradual weather - the server rolls a destination sky from configurable weights (want more thunderstorms? raise a number), drifts toward it a little at a time so weather fronts roll in rather than snap, then settles before the next change. The whole sky survives server restarts and crashes, resuming right where it left off. The old debug sky controls are gone - the world owns its weather now.
 
 **Changed**
-- The Character window is wider, its attributes are spelled out in full instead of abbreviations, and the unspent-points line is gone (the pulsing Level Up button signals points now).
-- Menu and map transitions are snappier and teleports resolve faster, and the loading screen preloads the world's object art so entering and teleporting no longer pause to load scenery.
+- Hunger economics rebalanced: running now costs 1% hunger per 20 stamina spent (was per 10), and every regeneration tick that actually restores health, mana, or stamina costs 1% hunger - resting is no longer free.
+- Shadow edges are smoother: soft sprite edges and thin branches now cast lighter, proportional shadow instead of a hard cutoff, and the sharp-at-the-feet softening now measures from the true ground contact (the off/crisp/crisp-soft/soft options are unchanged).
 
-Summary: A polish pass on the Character and character-select screens - fuller combat readouts, empty-slot and un-wearable-item hints, dressed selection cards, and a wider layout - arrives with a new Escape-to-town recall, quicker transitions, and fixes to weapon layering, teleport stance, column scrolling, and button glows. (2026-07-03)
+Summary: Every shadow anchors exactly where its owner touches the ground and is cast from a movable sun, the world lives a full day-night cycle with data-driven lamps and lanterns lighting the night, trees sway with fireflies circling them, indoor and underground maps keep their own fixed light, and teleport, stamina, hunger, and minimap fixes round it out. (2026-07-04)

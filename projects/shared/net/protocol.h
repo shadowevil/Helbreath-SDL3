@@ -91,6 +91,9 @@ enum class message_id : std::uint16_t
 	cache_sync_request = 0x00C0,  // client: here are the hashes I hold for these resources - what changed?
 	cache_sync_response = 0x00C1, // server: per resource, UNCHANGED or the new hash + canonical bytes
 	cache_update = 0x00C2,        // server push: this resource changed - here is the new hash + bytes
+	// the server-owned sky (docs/decisions/shadows.md): the world clock and each map's weather
+	world_clock = 0x00D0, // server: the global day-night time (pushed on entry and every few seconds)
+	map_weather = 0x00D1, // server: a map's cloud/precipitation levels (on entry, warp, and change)
 	// internal login <-> world server channel (never sent by clients)
 	preload_request = 0x0100,
 	preload_response = 0x0101,
@@ -629,6 +632,34 @@ struct server_time_response
 
 	[[nodiscard]] message serialize() const;
 	[[nodiscard]] static std::optional<server_time_response> deserialize(const message& received);
+};
+
+// Server -> client: the world's day-night time. time_scaled spans one full cycle (0 = midnight wrap,
+// 32768 ~ noon) as the client light model's t in 1/65535 steps; the server paces it through its
+// configured day/night lengths and pushes every few seconds, so the client just applies it (the
+// steps are far below visible ambient change).
+struct world_clock
+{
+	static constexpr message_id id = message_id::world_clock;
+
+	std::uint16_t time_scaled = 0;
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<world_clock> deserialize(const message& received);
+};
+
+// Server -> client: a map's sky levels, 0..255 each (the server sim slides them gradually - the
+// client renders them directly). map_name lets the client drop a stale push racing a warp.
+struct map_weather
+{
+	static constexpr message_id id = message_id::map_weather;
+
+	std::string map_name;
+	std::uint8_t clouds = 0;  // 0 = clear .. 255 = dense cover
+	std::uint8_t weather = 0; // 0 = dry .. 255 = thunderstorm
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<map_weather> deserialize(const message& received);
 };
 
 // Client -> server: the dead player asks to be revived at their faction-home town spawn. No payload - the

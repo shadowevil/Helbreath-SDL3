@@ -238,6 +238,30 @@ void sprite::draw_partial_width(renderer& target, std::size_t frame_index, int x
 	                          static_cast<float>(clip), static_cast<float>(dh), color{255, 255, 255, 255}, true);
 }
 
+void sprite::draw_region_quad(renderer& target, std::size_t frame_index, const rect& region,
+                              const float (&corner_xs)[4], const float (&corner_ys)[4], const color& tint)
+{
+	const hb::shared::pak::sprite_frame* frame = resolve_frame(frame_index);
+	if (frame == nullptr || region.width <= 0 || region.height <= 0)
+	{
+		return;
+	}
+	const rect source{frame->x + region.x, frame->y + region.y, region.width, region.height};
+	target.draw_quad(*m_sheet, source, corner_xs, corner_ys, tint);
+}
+
+void sprite::draw_region_tinted(renderer& target, std::size_t frame_index, const rect& region, int x, int y,
+                                const color& tint)
+{
+	const hb::shared::pak::sprite_frame* frame = resolve_frame(frame_index);
+	if (frame == nullptr || region.width <= 0 || region.height <= 0)
+	{
+		return;
+	}
+	const rect source{frame->x + region.x, frame->y + region.y, region.width, region.height};
+	target.draw_tinted(*m_sheet, source, x, y, tint);
+}
+
 hb::shared::pak::sprite_frame sprite::get_frame(std::size_t frame_index) const
 {
 	if (frame_index < m_frames.size())

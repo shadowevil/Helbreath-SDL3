@@ -10,15 +10,16 @@
     "warn_before_dropping": false
   },
   "graphics": {
-    "action_bar_scale": 1.0,
+    "action_bar_scale": 0.8500000238418579,
     "antialiasing": true,
     "aspect_mode": "stretch",
     "cursor_scale": 0.699999988079071,
     "damage_numbers_sprite_font": true,
     "fps_cap": 60,
-    "output_height": 1200,
-    "output_width": 1600,
+    "output_height": 1080,
+    "output_width": 1920,
     "shadow_mode": "crisp_soft",
+    "tree_sway": true,
     "ui_scale": 1.0,
     "vsync": true,
     "window_mode": "windowed"

@@ -14,7 +14,9 @@
 #include "in_game_screen.h"
 #include "item_catalog.h"
 #include "lang.h"
+#include "light_emitters.h"
 #include "loading_screen.h"
+#include "map_environment.h"
 #include "login_screen.h"
 #include "main_menu_screen.h"
 #include "settings_screen.h"
@@ -118,6 +120,12 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 	{
 		return false;
 	}
+	// object-mounted light sources (lamp posts) are data-driven; a missing/broken file is not fatal -
+	// the world simply has no object lights until it is fixed
+	static_cast<void>(light_emitters::load(asset_root / "data" / "light_emitters.json"));
+	// per-map lighting environments (indoor = pinned noon, night = pinned dark) - same deal: a
+	// missing/broken file only means every map lives the full day-night cycle
+	static_cast<void>(map_environment::load(asset_root / "data" / "map_environments.json"));
 
 	m_entities.emplace(target, asset_root);
 	// the creature/npc art is registry-driven: load the display_id -> pak registry, then the compositor

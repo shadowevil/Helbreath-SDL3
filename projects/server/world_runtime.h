@@ -7,6 +7,7 @@
 #include "map_service.h"
 #include "npc.h"
 #include "pending_entries.h"
+#include "sky_service.h"
 
 #include "shared/db/database.h"
 #include "shared/game/player.h"
@@ -51,9 +52,9 @@ class world_runtime
 public:
 	world_runtime(hb::shared::db::database& player, hb::shared::db::database& gamedata,
 	              hb::shared::db::database& world, map_service& maps, creature_service& creatures,
-	              item_service& items, const combat_config& combat, const leveling_config& leveling,
-	              const ground_item_config& ground, std::uint16_t interserver_port, std::uint16_t game_port,
-	              std::size_t max_players);
+	              item_service& items, sky_service& sky, const combat_config& combat,
+	              const leveling_config& leveling, const ground_item_config& ground,
+	              std::uint16_t interserver_port, std::uint16_t game_port, std::size_t max_players);
 
 	// Runs until run_seconds elapses (0 = run forever). Returns 0 on a clean exit, 1 if a
 	// listener could not be opened.
@@ -456,6 +457,7 @@ private:
 	map_service& m_maps;
 	creature_service& m_creatures; // static creature templates + spawn definitions
 	item_service& m_items;         // static base item definitions (resolves item_id -> display_id at entry)
+	sky_service& m_sky;            // the server-owned day-night clock + per-map weather simulation
 	combat_config m_combat;        // tunable HP/MP/SP pool formulas, hand damage, regen, caps
 	leveling_config m_leveling;    // the exp-curve shape + the curve/reward multipliers
 	ground_item_config m_ground;   // ground-item + inventory tunables (per-tile cap, lifetime, owner window, cap)
@@ -472,6 +474,7 @@ private:
 	double m_last_respawn_seconds = 0.0;    // monotonic time of the last respawn refill pass
 	double m_last_sim_seconds = 0.0;        // monotonic time of the last simulation step (gated to tick_interval)
 	double m_last_cache_recheck_seconds = 0.0; // monotonic time of the last cache data re-hash (force-push)
+	double m_last_clock_push_seconds = 0.0;    // monotonic time of the last world_clock broadcast
 	// per-spawn respawn countdown: spawn_id -> earliest time its next instance may roll (set when the spawn
 	// is first noticed under its limit; absent = at limit / not counting down).
 	std::unordered_map<int, double> m_spawn_respawn_time;

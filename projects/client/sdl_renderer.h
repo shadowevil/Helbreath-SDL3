@@ -46,6 +46,10 @@ public:
 
 	void begin_world_layer(int view_width, int view_height) override;
 	void end_world_layer(float offset_x, float offset_y) override;
+	void begin_light_layer(const color& ambient) override;
+	void end_light_layer() override;
+	void begin_light_merge() override;
+	void end_light_merge() override;
 
 	[[nodiscard]] std::unique_ptr<texture> create_texture(const std::uint8_t* rgba_pixels,
 	                                                      int width, int height, bool smooth = false) override;
@@ -63,6 +67,11 @@ public:
 	void draw_tinted_scaled_additive(const texture& source_texture, const rect& source, float dest_x,
 	                                 float dest_y, float dest_width, float dest_height,
 	                                 const color& tint, bool snap = false) override;
+	void draw_tinted_scaled_max(const texture& source_texture, const rect& source, float dest_x,
+	                            float dest_y, float dest_width, float dest_height,
+	                            const color& tint) override;
+	void draw_quad(const texture& source_texture, const rect& source, const float (&corner_xs)[4],
+	               const float (&corner_ys)[4], const color& tint) override;
 	void fill_rect(const rect& area, const color& fill) override;
 	void push_clip(const rect& area) override;
 	void pop_clip() override;
@@ -101,6 +110,17 @@ private:
 	SDL_Texture* m_world_target = nullptr;
 	int m_world_target_w = 0;
 	int m_world_target_h = 0;
+	// off-screen light buffer (the world's ambient illumination + future local light pools), sized to the
+	// world target and MULTIPLIED over it by end_light_layer.
+	SDL_Texture* m_light_target = nullptr;
+	int m_light_target_w = 0;
+	int m_light_target_h = 0;
+	// scratch buffer for the light-merge scope: pools max-merge here against black, then the whole
+	// buffer ADDS onto the light target once. Sized to the light target; lazily (re)created.
+	SDL_Texture* m_light_merge_target = nullptr;
+	int m_light_merge_w = 0;
+	int m_light_merge_h = 0;
+	bool m_light_merge_active = false;
 	// the requested world VIEW size (before the margin). When it differs from the 640x480 logical view
 	// the world is zoomed out, so end_world_layer composites it at its OWN presentation size (it cannot
 	// route through the smaller 640x480 logical view without a lossy downscale).
@@ -145,6 +165,9 @@ private:
 	int m_circle_mask_w = 0;
 	int m_circle_mask_h = 0;
 	std::uint32_t m_alpha_mult_blend = 0; // custom blend: dstA *= srcA, dstRGB kept (0 until composed)
+	std::uint32_t m_max_blend = 0;        // custom blend: per-channel max(dst, src) (0 until composed)
+	bool m_max_blend_unsupported = false; // backend rejected the max blend; pools degrade to additive
+	bool m_light_layer_active = false;    // begin_light_layer fully succeeded (end composites only then)
 	bool m_circle_active = false;         // a real circular scope is open (capture target in use)
 	bool m_circle_fallback = false;       // the target failed; the scope degraded to a rectangular push_clip
 	rect m_circle_region{};               // the active bounds in logical pixels (capture + composite region)

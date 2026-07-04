@@ -53,6 +53,7 @@
     <ClCompile Include="main.cpp" />
     <ClCompile Include="map_service.cpp" />
     <ClCompile Include="pending_entries.cpp" />
+    <ClCompile Include="sky_service.cpp" />
     <ClCompile Include="world_runtime.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -64,6 +65,7 @@
     <ClInclude Include="map_service.h" />
     <ClInclude Include="npc.h" />
     <ClInclude Include="pending_entries.h" />
+    <ClInclude Include="sky_service.h" />
     <ClInclude Include="world_runtime.h" />
   </ItemGroup>
   <ItemGroup>

@@ -359,6 +359,20 @@ bool dialog::handle_event(const event& incoming_raw, screen_context& ctx)
 		return true;
 	}
 
+	// The page's controls live in the SCROLLED content and are drawn clipped to `scroll_viewport` (the render
+	// pass does push_clip on exactly this rect via scroll_view::begin). A control scrolled out of view is only
+	// hidden VISUALLY - its hit rect still sits at its scrolled position, which lands over the border strips or
+	// whitespace the user grabs to drag the window. Gate every control-committing PRESS on that same clip rect
+	// so a press over a hidden (clipped-away) control never fires it: the press then falls through to the
+	// window-drag handler as intended, and a partially visible control still works over its visible span (the
+	// clip edge is the rule). Only presses commit a control action (see ui_controls.cpp); mouse_move/button_up
+	// stay ungated so a control captured by a press INSIDE the viewport (slider / scrollbar drag) still gets its
+	// tracking + release when the cursor wanders past the edge, and open-popup / footer routing is unaffected.
+	const auto press_reaches_page = [&](const event& press) -> bool
+	{
+		return scroll_viewport.contains(press.x, press.y) && handle_page_event(press, page, ctx);
+	};
+
 	switch (incoming.type)
 	{
 	case event_type::mouse_wheel:
@@ -394,9 +408,11 @@ bool dialog::handle_event(const event& incoming_raw, screen_context& ctx)
 			{
 				return false; // a right-press outside the panel is not ours
 			}
-			// the page gets first refusal (the inventory closes + cancels its drag here); otherwise a
+			// the page gets first refusal (the inventory closes + cancels its drag here) - but only over the
+			// VISIBLE scrolled content, so a right-press on the border/whitespace over a scrolled-out control
+			// closes the window (its intended behaviour) instead of reaching that hidden control; otherwise a
 			// right-press on any dismissable window's whitespace closes it, the same as its close button.
-			if (handle_page_event(incoming, page, ctx))
+			if (press_reaches_page(incoming))
 			{
 				return true;
 			}
@@ -409,8 +425,9 @@ bool dialog::handle_event(const event& incoming_raw, screen_context& ctx)
 		if (incoming.button == mouse_button::middle)
 		{
 			// the middle button goes straight to the page (the Level-Up steppers use a middle-hold auto-repeat);
-			// only inside the panel, and only when the page actually consumes it.
-			return m_panel.contains(incoming.x, incoming.y) && handle_page_event(incoming, page, ctx);
+			// only over the VISIBLE scrolled content (never a control hidden past the scroll clip), and only when
+			// the page actually consumes it.
+			return press_reaches_page(incoming);
 		}
 		if (incoming.button != mouse_button::left)
 		{
@@ -430,8 +447,11 @@ bool dialog::handle_event(const event& incoming_raw, screen_context& ctx)
 			handle_page_footer_event(incoming, page, footer_area, ctx);
 			return true; // the footer band is opaque: it blocks clicks from the scrolled controls behind it
 		}
-		if (m_panel.contains(incoming.x, incoming.y) &&
-		    (sv.handle_event(incoming) || handle_page_event(incoming, page, ctx)))
+		// the scrollbar first (its rail/thumb rects self-check), then the page controls - the latter gated to
+		// the visible scroll viewport so a press over a control scrolled OUT of view (now hidden under the
+		// border or the panel whitespace) never fires it; that press falls through to the window-drag handler
+		// below, so grabbing the border to move the window can no longer trip an invisible control.
+		if (sv.handle_event(incoming) || press_reaches_page(incoming))
 		{
 			return true;
 		}

@@ -65,6 +65,17 @@ public:
 	// PutSpriteFastWidth - e.g. the loading progress bar).
 	void draw_partial_width(renderer& target, std::size_t frame_index, int x, int y, int clip_width);
 
+	// Draws a frame-local sub-rectangle of the frame onto an arbitrary 4-corner quad (TL, TR, BR, BL),
+	// tinted. The pivot is ignored - the caller owns the corner placement. The projected-shadow renderer
+	// lays its canonical band onto the ground with this (the light's shear lives in the corners).
+	void draw_region_quad(renderer& target, std::size_t frame_index, const rect& region,
+	                      const float (&corner_xs)[4], const float (&corner_ys)[4], const color& tint);
+
+	// Draws a frame-local sub-rectangle 1:1 with its top-left at (x, y), tinted. The pivot is ignored.
+	// The projected-shadow renderer draws its below-contact remainder (on-the-ground content) with this.
+	void draw_region_tinted(renderer& target, std::size_t frame_index, const rect& region, int x, int y,
+	                        const color& tint);
+
 	[[nodiscard]] bool is_empty() const
 	{
 		return m_sheet == nullptr;

@@ -2,6 +2,7 @@
 
 #include "asset_ids.h"
 #include "content_cache.h"
+#include "graphics_settings.h"
 #include "entity_renderer.h"
 #include "game_settings.h"
 #include "lang.h"
@@ -14,14 +15,18 @@
 #include "drop_confirm_dialog.h"
 #include "quantity_dialog.h"
 #include "entering_dialog.h"
+#include "fireflies.h"
 #include "item_catalog.h"
+#include "light_emitters.h"
 #include "minimap_dialog.h"
+#include "object_tree_table.h"
 #include "portrait.h"
 #include "revive_dialog.h"
 #include "settings_dialog.h"
 #include "sprite.h"
 #include "stat_allocate_dialog.h"
 #include "tile_sheet_set.h"
+#include "ui_effects.h" // make_glow (the player's night-vision pool)
 
 #include "shared/game/creature.h"
 #include "shared/game/entity_registry.h"
@@ -104,6 +109,19 @@ constexpr float ground_notice_y = 158.0f;
 // Alt-revealed ground-item name labels: how far above the tile centre the label sits, and its colour.
 constexpr int ground_label_gap_pixels = 24;
 constexpr color ground_label_color{232, 226, 208, 255};
+#ifdef DEF_CLAUDE_TESTING
+// Debug object-id overlay: the label/probe plate style (a dark plate under a bright value stays
+// readable over any ground art), the middle-click target's outline, and the cursor probe's offset
+// from the mouse tip.
+constexpr color object_id_plate_color{8, 8, 8, 200};
+constexpr color object_id_text_color{255, 232, 128, 255};
+constexpr color object_target_outline_color{140, 235, 255, 255};
+constexpr int object_id_label_padding = 2;
+// the probe readout sits BELOW the cursor sprite (which draws over everything in a final overlay
+// pass): a nudge right of the cursor's left edge, and a gap beneath the sprite's scaled bottom
+constexpr int object_probe_gap_x = 2;
+constexpr int object_probe_gap_y = 6;
+#endif
 // a tile with more than one item appends this hint to the top item's name (Diablo-style "...more here")
 constexpr std::string_view ground_label_stack_ellipsis = "...";
 // the player's self-click box (view-space px, around the foot): clicking here is "click your own character"
@@ -410,6 +428,104 @@ constexpr int base_object_render_radius_tiles = base_render_radius_tiles * 3 / 2
 // positions it. (My first cut wrongly subtracted another 16 and landed objects on the 4-tile corner.)
 constexpr int object_anchor_offset = 0;
 
+// The player's night-vision pool (the atmospheric see-better-close-by falloff): the radial glow's
+// reach in world pixels (user-tuned: doubled to 840 so the pool's soft reach spans the whole view,
+// with the falloff carrying the edges into the far darkness) and the baked falloff's resolution.
+constexpr float night_glow_radius = 840.0f;
+constexpr int night_glow_texture_size = 256;
+
+// Object-mounted light sources - real lights punched into the night layer. WHICH objects glow, where
+// their emitters and ambient pool centers sit (both art-local), the pool radii, and the brightness all
+// come from assets/client/data/light_emitters.json (light_emitters.h) - authored data, never code.
+// Each light draws as: an ambient FLOOR POOL (lighten/max blend, so neighbouring pools merge like
+// bubbles), a bright SOURCE HALO at the emitter, and a post-composite FLAME CORE - all breathing on one
+// organic flame flicker, phase seeded per tile (and per head) so neighbours never pulse in sync.
+// the floor pool's intensity multiplier at brightness 1.0 (headroom keeps the flicker peak unclipped);
+// with the lighten blend the intensity rides the tint's RGB, not an alpha
+constexpr float flame_floor_intensity = 0.9f;
+// the compact bright halo around the emitter itself (the visible source) - shared art-scale radii,
+// scaled by each light's brightness only through intensity, never size
+constexpr float flame_halo_radius_x = 56.0f;
+constexpr float flame_halo_radius_y = 44.0f;
+// The source halo runs 50% brighter than one additive pass can express (user spec): the total is split
+// across stacked passes - additive blending sums them, so the pair lands the exact overdriven intensity.
+constexpr int flame_halo_alpha = 240;
+constexpr float flame_halo_intensity = 1.5f;
+// The flame CORE: a small near-white bloom added OVER the composited world at the emitter. The light
+// layer MULTIPLIES the scene, so it can never push the glass head past its own art brightness - the
+// glow reads as sitting behind the lamp. Only an additive pass on top can over-expose the glass and put
+// the flame visibly INSIDE it (user spec). Sized as a fraction of the halo, tint slid toward white,
+// faded out with daylight like every night light.
+constexpr float flame_core_scale = 0.4f;   // core radii as a fraction of the halo radii
+constexpr float flame_core_whiten = 0.65f; // how far the tint slides toward pure white
+constexpr int flame_core_alpha = 235;
+// A lamp's shadow strength right at the post (full night, brightness 1.0): clearly above the moon's
+// 0.35, so up close the flame owns the caster. It falls off quadratically toward the pool edge,
+// handing the caster back to the moon roughly two-thirds out.
+constexpr double lamp_shadow_opacity = 0.55;
+// Flicker phase seeds: tile-position multipliers (plus a per-head offset for multi-headed posts)
+// spread every flame's phase so neighbours never pulse in sync.
+constexpr double flame_phase_per_tile_x = 13.7;
+constexpr double flame_phase_per_tile_y = 7.3;
+constexpr double flame_phase_per_head = 5.1;
+
+// One visible lamp light's per-frame glow placement - gathered once so the floor-pool, halo, and
+// post-composite core passes all reuse the same math (and the same breathing flame).
+struct lamp_glow
+{
+	const light_emitters::light_source_def* light;
+	float emitter_x; // screen space
+	float emitter_y;
+	float pool_x; // the ambient pool's center (authored art-local, resolved to screen space)
+	float pool_y;
+	double flame;
+};
+
+// Whether a map object is a TREE (registry category, baked like the shadow table) - trees get the
+// ambient life treatments: the canopy sway and the circling fireflies.
+[[nodiscard]] bool object_is_tree(std::uint16_t display_id)
+{
+	return display_id < object_tree_table_size && object_tree_table[display_id];
+}
+
+// Tree canopy sway: the crown drifts, the trunk stays pinned. The art draws as full-width bands
+// blitted 1:1 at WHOLE-PIXEL offsets - an integer position samples texels exactly, so the crown
+// never resamples (fractional mesh warping read as U-shaped blur zones wherever the displacement
+// field sat between pixels - user feedback); the bend is a stack of clean 1px steps in the game's
+// own pixel-art language. One phase for the whole tree (a per-height phase is a wave TRAVELING up
+// the art - the earlier scan-band artifact), amplitude still height-squared so the trunk is pinned.
+constexpr float tree_sway_max_pixels = 2.2f; // at the very top of the crown ("slightly")
+constexpr int tree_sway_band_pixels = 10;    // thin bands so the whole-pixel steps stack into a bend
+constexpr double tree_sway_speed_a = 0.9;    // rad/s - two non-harmonic rates, never visibly repeats
+constexpr double tree_sway_speed_b = 1.47;
+constexpr double tree_sway_weight_a = 0.62;
+constexpr double tree_sway_weight_b = 0.38;
+constexpr double tree_sway_trunk_exponent = 2.0; // amplitude ~ height_fraction^2: trunk pinned
+
+// The sideways shear at a given art row (art-local y, 0 = the frame's top).
+[[nodiscard]] double tree_sway_offset(double art_y, double frame_height, double time, double phase)
+{
+	const double height_fraction =
+		frame_height > 0.0 ? std::clamp(1.0 - art_y / frame_height, 0.0, 1.0) : 0.0;
+	const double amplitude =
+		tree_sway_max_pixels * std::pow(height_fraction, tree_sway_trunk_exponent);
+	const double wave = tree_sway_weight_a * std::sin(time * tree_sway_speed_a + phase)
+	    + tree_sway_weight_b * std::sin(time * tree_sway_speed_b + phase * 1.7);
+	return amplitude * wave;
+}
+
+// Fireflies: the drawn form of one bug - a bright head with a 1px trail of its own recent positions
+// (the stateless path lets the trail simply re-evaluate a few slices back in time).
+constexpr int firefly_head_pixels = 2;
+constexpr int firefly_trail_pixels = 1;
+constexpr int firefly_trail_samples = 2;
+constexpr double firefly_trail_step_seconds = 0.09;
+constexpr float firefly_trail_falloff = 0.45f;         // alpha multiplier per trail step
+constexpr color firefly_night_color{206, 255, 140, 235}; // warm green-gold, the classic firefly
+constexpr color firefly_day_color{84, 104, 66, 140};     // a faint dark mote in daylight
+constexpr float firefly_glow_radius = 14.0f; // the night light-layer pool around each bug
+constexpr int firefly_glow_alpha = 90;
+
 // Pack a non-negative tile (x, y) into one key (tiles fit in 16 bits) - the streamed-teleport-tile set
 // and the debug tint lookups key off it.
 [[nodiscard]] std::uint32_t pack_tile(int x, int y)
@@ -549,6 +665,53 @@ in_game_screen::in_game_screen(screen_context& context, std::string world_host,
 	m_open_allocate_on_enter = std::getenv("HB_OPEN_ALLOCATE") != nullptr; // auto-open the Level-Up window
 #pragma warning(suppress : 4996)
 	m_auto_equip_on_enter = std::getenv("HB_AUTO_EQUIP") != nullptr; // equip the first bag item (equip-path test)
+	// light capture hook: HB_LIGHT=<time>[,<wobble>[,overlay]] poses the day-night cycle (0.5 = noon,
+	// night at both ends - the Debug-tab slider's units) so headless screenshots can set the hour
+#pragma warning(suppress : 4996)
+	if (const char* light_spec = std::getenv("HB_LIGHT"))
+	{
+		double time = m_context.game.debug_light_time;
+		double wobble = m_context.game.debug_light_wobble;
+		char overlay[16] = {};
+		const int parsed = sscanf_s(light_spec, "%lf,%lf,%15s", &time, &wobble, overlay,
+		                            static_cast<unsigned>(sizeof overlay));
+		if (parsed >= 1)
+		{
+			m_context.game.debug_light_time = time;
+			m_context.game.debug_light_wobble = wobble;
+			m_context.game.debug_light_overlay = overlay[0] != '\0';
+			m_light_hook = true; // the posed hour overrides the server clock for this capture
+			hb::log::info("light hook: time {:.2f} wobble {:.2f} overlay {}", time, wobble,
+			              m_context.game.debug_light_overlay);
+		}
+	}
+	// capture hook: label every streamed object with its display id; the value "probe" also targets
+	// the object nearest the player and reads its art-center pixels (the middle-click flow, headless)
+#pragma warning(suppress : 4996)
+	if (const char* object_ids = std::getenv("HB_OBJECT_IDS"))
+	{
+		m_context.game.debug_object_ids = true;
+		m_object_probe_demo = std::string_view(object_ids) == "probe";
+	}
+	// weather capture hook: HB_WEATHER=<clouds 0-3>,<weather 0-4>[,strobe] poses the sky (the
+	// Debug-tab dropdowns' indices); "strobe" chains lightning back-to-back so any frame lands in one
+#pragma warning(suppress : 4996)
+	if (const char* weather_spec = std::getenv("HB_WEATHER"))
+	{
+		int clouds = m_context.game.debug_cloud_density;
+		int weather = m_context.game.debug_weather;
+		char strobe[16] = {};
+		if (sscanf_s(weather_spec, "%d,%d,%15s", &clouds, &weather,
+		             strobe, static_cast<unsigned>(sizeof strobe)) >= 1)
+		{
+			m_context.game.debug_cloud_density = clouds;
+			m_context.game.debug_weather = weather;
+			m_weather.set_lightning_strobe(strobe[0] != '\0');
+			m_weather_hook = true; // the posed sky overrides the server weather for this capture
+			hb::log::info("weather hook: clouds {} weather {} strobe {}", clouds, weather,
+			              strobe[0] != '\0');
+		}
+	}
 #endif
 	if (!m_connection.begin(world_host, world_port))
 	{
@@ -628,6 +791,53 @@ in_game_screen::in_game_screen(screen_context& context, local_test test)
 	if (test.mode == "bigmap")
 	{
 		m_dialogs.open(dialog_id::big_map); // server-less screenshot of the big-map dialog
+	}
+
+	if (test.mode == "trees")
+	{
+		// a seeded grove + a lamp post around the spawn: server-less verification of the tree canopy
+		// sway and the circling fireflies (placements are server-streamed, so the local test seeds
+		// its own - the same pattern the inventory mode uses for items)
+		const int center_x = m_player.tile_x();
+		const int center_y = m_player.tile_y();
+		constexpr std::uint16_t grove_trees[] = {20, 88, 212, 64};
+		constexpr int grove_offsets[][2] = {{-6, -2}, {3, -4}, {6, 3}, {-2, 4}};
+		std::uint32_t seeded_id = 1;
+		for (std::size_t i = 0; i < std::size(grove_trees); ++i)
+		{
+			m_map_objects[seeded_id++] = map_object{grove_trees[i], center_x + grove_offsets[i][0],
+			                                        center_y + grove_offsets[i][1]};
+		}
+		constexpr std::uint16_t glass_lamp_post = 1014;
+		m_map_objects[seeded_id] = map_object{glass_lamp_post, center_x, center_y + 2};
+		// the light + weather hooks work here too, so the grove can be captured at night / in rain
+#pragma warning(suppress : 4996)
+		if (const char* light_spec = std::getenv("HB_LIGHT"))
+		{
+			double time = m_context.game.debug_light_time;
+			double wobble = m_context.game.debug_light_wobble;
+			if (sscanf_s(light_spec, "%lf,%lf", &time, &wobble) >= 1)
+			{
+				m_context.game.debug_light_time = time;
+				m_context.game.debug_light_wobble = wobble;
+				m_light_hook = true;
+			}
+		}
+#pragma warning(suppress : 4996)
+		if (const char* weather_spec = std::getenv("HB_WEATHER"))
+		{
+			int clouds = m_context.game.debug_cloud_density;
+			int weather = m_context.game.debug_weather;
+			char strobe[16] = {};
+			if (sscanf_s(weather_spec, "%d,%d,%15s", &clouds, &weather, strobe,
+			             static_cast<unsigned>(sizeof strobe)) >= 1)
+			{
+				m_context.game.debug_cloud_density = clouds;
+				m_context.game.debug_weather = weather;
+				m_weather.set_lightning_strobe(strobe[0] != '\0');
+				m_weather_hook = true;
+			}
+		}
 	}
 
 	if (test.mode == "settings")
@@ -883,6 +1093,11 @@ void in_game_screen::apply_warp(const hb::shared::net::world_warp& warp)
 	m_teleport_tiles.clear();
 	m_remote_entities.clear();
 	m_ground_items.clear();
+	// Floating combat overlays are anchored to entities/tiles that do not exist on the new map. Drop any that
+	// were in flight (a heal "+N" or a queued strike number spawned during the fade-out) so they do not bleed
+	// across the teleport and float over the destination when it fades in - the swap must reveal a clean scene.
+	m_damage_numbers.clear();
+	m_pending_impacts.clear();
 #ifdef DEF_CLAUDE_TESTING
 	m_creature_spawns.clear();
 #endif
@@ -994,6 +1209,32 @@ void in_game_screen::load_world_map()
 		{
 			hb::log::warning("map '{}' tiles unavailable - drawing the player without ground", m_map_name);
 		}
+		// the world light's normalized parameters resolve against this map's pixel size
+		m_light.set_map_size(m_map.width * tile_pixels, m_map.height * tile_pixels);
+		// the map's lighting environment: interiors pin to noon, underground maps to full night;
+		// update() applies the pin every frame, so warping between environments just works
+		m_map_light = map_environment::light_of(m_map_name);
+		// tile-mounted lights (wall/torch art baked into blocking ground tiles): one grid scan per
+		// map load - tiles never move or stream, so the list stays valid until the next map
+		m_tile_lamps.clear();
+		if (light_emitters::any_tile_lights())
+		{
+			for (int tile_y = 0; tile_y < m_map.height; ++tile_y)
+			{
+				for (int tile_x = 0; tile_x < m_map.width; ++tile_x)
+				{
+					const std::uint16_t tile_id = m_map.tile_id[m_map.index(tile_x, tile_y)];
+					if (const auto* lights = light_emitters::find_tile(tile_id))
+					{
+						m_tile_lamps.push_back(tile_lamp{lights, tile_x, tile_y});
+					}
+				}
+			}
+			if (!m_tile_lamps.empty())
+			{
+				hb::log::info("map '{}': {} tile light(s)", m_map_name, m_tile_lamps.size());
+			}
+		}
 		// point the minimap at this map's pre-baked LOD pyramid pak (missing pak -> empty, no-op draw)
 		m_minimap.load(m_context.target,
 		               m_context.asset_root / "sprites" / "minimaps" / (m_map_name + ".pak"), m_map);
@@ -1065,8 +1306,203 @@ void in_game_screen::load_map_objects()
 	static_cast<void>(m_context.object_shadows.load(objects_pak));
 }
 
+void in_game_screen::rebuild_world_lamps()
+{
+	m_world_lamps.clear();
+	// lamp shadows exist only when the night does - like every local light, they fade with the day
+	const double night = 1.0 - m_light.time_strength();
+	if (night <= 0.0)
+	{
+		return;
+	}
+	// One placed light set (an object's or a tile's) melts into ONE shadow source: the emitters'
+	// centroid over the widest pool, so a multi-headed post never stacks near-identical shadows
+	// from heads a few pixels apart.
+	const auto melt = [&](const light_emitters::object_lights& lights, double art_left, double art_top)
+	{
+		double sum_x = 0.0;
+		double sum_ground_y = 0.0;
+		double sum_altitude = 0.0;
+		double radius_x = 0.0;
+		double radius_y = 0.0;
+		double brightness = 0.0;
+		for (const light_emitters::light_source_def& light : lights.sources)
+		{
+			sum_x += art_left + light.ambient_x;
+			sum_ground_y += art_top + light.ambient_y;
+			sum_altitude += std::max(1, light.ambient_y - light.y); // emitter height above its pool center
+			radius_x = std::max(radius_x, static_cast<double>(light.ambient_radius_x));
+			radius_y = std::max(radius_y, static_cast<double>(light.ambient_radius_y));
+			brightness = std::max(brightness, static_cast<double>(light.brightness));
+		}
+		const double head_count = static_cast<double>(lights.sources.size());
+		// the shadow altitude: at least the emitters' true height, but raised until the projection's
+		// stretch cap lands at the pool's rim - the shadow's stretch-out dissolve and the pool's own
+		// falloff then end together, so every caster INSIDE the pool casts and none outside it does
+		// (a true 79px lamp head would otherwise dissolve shadows barely two tiles out)
+		const double altitude = std::max(sum_altitude / head_count,
+		                                 radius_x / light_source::max_stretch);
+		m_world_lamps.push_back(world_lamp{sum_x / head_count, sum_ground_y / head_count, altitude,
+		                                   radius_x, radius_y,
+		                                   lamp_shadow_opacity * brightness * night});
+	};
+	for (const auto& [object_id, object] : m_map_objects)
+	{
+		const light_emitters::object_lights* lights = light_emitters::find(object.display_id);
+		if (lights == nullptr || lights->sources.empty())
+		{
+			continue;
+		}
+		const game::object_sheet_cell cell = game::object_sheet_cell_of(object.display_id);
+		const hb::shared::pak::sprite_frame frame =
+			m_context.object_sprites[cell.sprite].get_frame(cell.frame);
+		melt(*lights, object.tile_x * tile_pixels - object_anchor_offset + frame.pivot_x,
+		     object.tile_y * tile_pixels - object_anchor_offset + frame.pivot_y);
+	}
+	// tile lamps are map-wide (no streaming), so cull to the neighbourhood whose pools could
+	// possibly reach a visible caster
+	constexpr int tile_lamp_shadow_range_tiles = 30;
+	const int player_x = m_player.tile_x();
+	const int player_y = m_player.tile_y();
+	for (const tile_lamp& lamp : m_tile_lamps)
+	{
+		if (lamp.lights->sources.empty()
+		    || std::abs(lamp.tile_x - player_x) > tile_lamp_shadow_range_tiles
+		    || std::abs(lamp.tile_y - player_y) > tile_lamp_shadow_range_tiles)
+		{
+			continue;
+		}
+		// a tile's light positions are relative to its 32x32 cell's top-left (no pivot, no anchor)
+		melt(*lamp.lights, lamp.tile_x * tile_pixels, lamp.tile_y * tile_pixels);
+	}
+}
+
+void in_game_screen::draw_swaying_tree(renderer& target, sprite& sheet, std::size_t frame_index,
+                                       const hb::shared::pak::sprite_frame& frame, float art_left,
+                                       float art_top, double time, double phase)
+{
+	// full-width bands, each blitted 1:1 at its own WHOLE-PIXEL offset: integer positions never
+	// resample (no blur), horizontal shifts of stacked bands never open gaps, and the rounded
+	// offsets of neighbouring bands differ by at most a pixel - a clean stepped bend. The bottom
+	// band's offset rounds to 0 (the trunk is pinned to the ground).
+	const int base_x = static_cast<int>(std::lround(art_left));
+	const int base_y = static_cast<int>(std::lround(art_top));
+	for (int band_top = 0; band_top < frame.height; band_top += tree_sway_band_pixels)
+	{
+		const int band_bottom =
+			std::min(band_top + tree_sway_band_pixels, static_cast<int>(frame.height));
+		const double band_center = (band_top + band_bottom) / 2.0;
+		const int offset = static_cast<int>(
+			std::lround(tree_sway_offset(band_center, frame.height, time, phase)));
+		sheet.draw_region_tinted(target, frame_index,
+		                         rect{0, band_top, frame.width, band_bottom - band_top},
+		                         base_x + offset, base_y + band_top, color{255, 255, 255, 255});
+	}
+}
+
+void in_game_screen::draw_firefly(renderer& target, float art_left, float art_top, double tree_phase,
+                                  int bug, double time, const hb::shared::pak::sprite_frame& frame,
+                                  const fireflies::spot& head)
+{
+	// the bug's look blends between its day form (a faint dark mote) and its night form (the warm
+	// green-gold ember) on the same curve as the rest of the night lighting
+	const double night = 1.0 - m_light.time_strength();
+	const auto blend = [&](std::uint8_t day_channel, std::uint8_t night_channel)
+	{
+		return static_cast<std::uint8_t>(
+			std::lround(day_channel + (night_channel - day_channel) * night));
+	};
+	const color body{blend(firefly_day_color.r, firefly_night_color.r),
+	                 blend(firefly_day_color.g, firefly_night_color.g),
+	                 blend(firefly_day_color.b, firefly_night_color.b),
+	                 blend(firefly_day_color.a, firefly_night_color.a)};
+	// the trail first (dimmer, 1px), sampled back along the bug's own path - stateless re-evaluation
+	for (int sample = firefly_trail_samples; sample >= 1; --sample)
+	{
+		const fireflies::spot past = fireflies::evaluate(
+			tree_phase, bug, time - sample * firefly_trail_step_seconds, frame.width, frame.height);
+		float fade = 1.0f;
+		for (int step = 0; step < sample; ++step)
+		{
+			fade *= firefly_trail_falloff;
+		}
+		target.fill_rect(rect{static_cast<int>(std::lround(art_left + past.x)),
+		                      static_cast<int>(std::lround(art_top + past.y)), firefly_trail_pixels,
+		                      firefly_trail_pixels},
+		                 color{body.r, body.g, body.b,
+		                       static_cast<std::uint8_t>(body.a * fade * head.brightness)});
+	}
+	// then the head, its alpha breathing with the blink
+	target.fill_rect(rect{static_cast<int>(std::lround(art_left + head.x)),
+	                      static_cast<int>(std::lround(art_top + head.y)), firefly_head_pixels,
+	                      firefly_head_pixels},
+	                 color{body.r, body.g, body.b,
+	                       static_cast<std::uint8_t>(body.a * head.brightness)});
+	// the light pass reads these after the world draws: at night each bug carries a tiny glow
+	m_firefly_glows.push_back(firefly_glow{art_left + head.x, art_top + head.y, head.brightness});
+}
+
+shadow_projection in_game_screen::combined_projection_at(double world_x, double world_y) const
+{
+	// the celestial candidate first (the light model picks sun vs moon internally)...
+	shadow_projection best = m_light.projection_at(world_x, world_y);
+	// ...then every lamp pool the caster stands in. A lamp's claim falls off quadratically with the
+	// caster's normalized elliptical distance from its ground point (zero at the pool edge), so up
+	// close the flame owns the shadow and toward the rim the moon smoothly takes it back.
+	for (const world_lamp& lamp : m_world_lamps)
+	{
+		if (lamp.radius_x <= 0.0 || lamp.radius_y <= 0.0)
+		{
+			continue;
+		}
+		const double distance = std::hypot((world_x - lamp.world_x) / lamp.radius_x,
+		                                   (world_y - lamp.ground_y) / lamp.radius_y);
+		if (distance >= 1.0)
+		{
+			continue;
+		}
+		const double claim = lamp.strength * (1.0 - distance * distance);
+		if (claim <= best.strength)
+		{
+			continue; // cannot beat the current winner even before the stretch fade
+		}
+		const shadow_projection candidate = light_source::project_from(
+			lamp.world_x, lamp.ground_y, lamp.altitude, claim, world_x, world_y);
+		if (candidate.strength > best.strength)
+		{
+			best = candidate;
+		}
+	}
+	// ...and the lightning: while a strike is running, every caster inside its wash casts away
+	// from the bolt. The claim rides the flash envelope, so shadows snap out at the strike and the
+	// moon/lamps smoothly take the casters back as the light dims; the same pool-rim altitude rule
+	// as the lamps keeps every shadow inside the lit ellipse.
+	const weather_system::flash_light flash = m_weather.current_flash_light();
+	if (flash.strength > 0.0 && flash.radius_x > 0.0 && flash.radius_y > 0.0)
+	{
+		const double distance = std::hypot((world_x - flash.world_x) / flash.radius_x,
+		                                   (world_y - flash.world_y) / flash.radius_y);
+		if (distance < 1.0)
+		{
+			const double claim = flash.strength * (1.0 - distance * distance);
+			if (claim > best.strength)
+			{
+				const shadow_projection candidate = light_source::project_from(
+					flash.world_x, flash.world_y, flash.radius_x / light_source::max_stretch, claim,
+					world_x, world_y);
+				if (candidate.strength > best.strength)
+				{
+					best = candidate;
+				}
+			}
+		}
+	}
+	return best;
+}
+
 void in_game_screen::draw_world_sorted(renderer& target, double extra_seconds)
 {
+	m_firefly_glows.clear(); // regathered by every tree drawn this frame (the light pass reads it)
 	const int player_x = m_player.tile_x();
 	const int player_y = m_player.tile_y();
 	const int origin_x = m_camera.origin_x();
@@ -1194,12 +1630,58 @@ void in_game_screen::draw_world_sorted(renderer& target, double extra_seconds)
 			// anchor like the original (tile screen pixel); the sprite's own per-frame pivot is added in draw
 			const int anchor_x = origin_x + item.object->tile_x * tile_pixels - object_anchor_offset;
 			const int anchor_y = origin_y + item.object->tile_y * tile_pixels - object_anchor_offset;
-			// the upright object's shadow (decals, building parts and flat walk-on structures cast none)
+			// the upright object's shadow (decals, building parts and flat walk-on structures cast none),
+			// laid along this object's own line to the world light (its tile center vs the lamp)
 			if (shadow != shadow_mode::off && object_casts_shadow(item.object->display_id))
 			{
-				m_context.object_shadows.draw(target, shadow, cell.sprite, cell.frame, anchor_x, anchor_y);
+				const shadow_projection projection = combined_projection_at(
+					item.object->tile_x * tile_pixels + tile_pixels / 2,
+					item.object->tile_y * tile_pixels + tile_pixels / 2);
+				m_context.object_shadows.draw(target, shadow, cell.sprite, cell.frame, anchor_x, anchor_y,
+				                              projection);
 			}
-			m_context.object_sprites[cell.sprite].draw(target, cell.frame, anchor_x, anchor_y);
+			if (object_is_tree(item.object->display_id))
+			{
+				// trees live: the canopy sways (trunk pinned) and fireflies circle the crown - the
+				// far half of each orbit draws UNDER the art here, the near half OVER it below
+				const hb::shared::pak::sprite_frame frame =
+					m_context.object_sprites[cell.sprite].get_frame(cell.frame);
+				const double time = m_flame_seconds + extra_seconds;
+				const double tree_phase = item.object->tile_x * flame_phase_per_tile_x
+				    + item.object->tile_y * flame_phase_per_tile_y;
+				const float art_left = static_cast<float>(anchor_x + frame.pivot_x);
+				const float art_top = static_cast<float>(anchor_y + frame.pivot_y);
+				const int bug_count = fireflies::count_for(frame.width);
+				const auto draw_bug_pass = [&](bool front_pass)
+				{
+					for (int bug = 0; bug < bug_count; ++bug)
+					{
+						const fireflies::spot head = fireflies::evaluate(tree_phase, bug, time,
+						                                                 frame.width, frame.height);
+						if (head.in_front != front_pass)
+						{
+							continue;
+						}
+						draw_firefly(target, art_left, art_top, tree_phase, bug, time, frame, head);
+					}
+				};
+				draw_bug_pass(false); // the far side of the orbits, behind the branches
+				if (m_context.graphics.tree_sway)
+				{
+					draw_swaying_tree(target, m_context.object_sprites[cell.sprite], cell.frame,
+					                  frame, art_left, art_top, time, tree_phase);
+				}
+				else
+				{
+					// sway disabled (Graphics toggle): the tree draws as plain static art
+					m_context.object_sprites[cell.sprite].draw(target, cell.frame, anchor_x, anchor_y);
+				}
+				draw_bug_pass(true); // the near side (and any bug lifted above the crown)
+			}
+			else
+			{
+				m_context.object_sprites[cell.sprite].draw(target, cell.frame, anchor_x, anchor_y);
+			}
 		}
 		else
 		{
@@ -1210,7 +1692,8 @@ void in_game_screen::draw_world_sorted(renderer& target, double extra_seconds)
 			// creatures composite from their entity pak (creature_renderer), players from the layered
 			// body/hair/equipment (player_renderer); both behind the abstract entity_renderer interface
 			entity_renderer& compositor = item.is_creature ? m_context.creatures : m_context.entities;
-			compositor.draw_shadow(*item.entity, screen_x, screen_y, shadow); // under the body
+			compositor.draw_shadow(*item.entity, screen_x, screen_y, shadow,
+			                       combined_projection_at(center.x, center.y)); // under the body
 			// dash afterimage: draw the captured trail additively just UNDER the player, oldest faintest,
 			// so a fading glow follows the lunge in (then the solid player draws on top)
 			if (item.entity == &m_player && !m_ghost_trail.empty())
@@ -2022,6 +2505,17 @@ bool in_game_screen::tile_walkable(int tile_x, int tile_y) const
 	return m_map.is_passable(tile_x, tile_y) && !tile_entity_occupied(tile_x, tile_y);
 }
 
+ground_probe in_game_screen::rain_ground_probe() const
+{
+	// TERRAIN passability only (not entity occupancy - rain falls on tiles creatures stand on):
+	// walls/rooftops/water-blocked tiles are where the drops must not show
+	return [this](float world_x, float world_y)
+	{
+		return m_map.is_passable(static_cast<int>(std::floor(world_x / tile_pixels)),
+		                         static_cast<int>(std::floor(world_y / tile_pixels)));
+	};
+}
+
 bool in_game_screen::tile_entity_occupied(int tile_x, int tile_y) const
 {
 	// any OTHER streamed entity (remote player or creature) standing on this tile - the same occupancy the
@@ -2167,8 +2661,12 @@ void in_game_screen::advance_along_path()
 	const int from_y = m_player.tile_y();
 	const game::direction dir = game::direction_from_delta(next.x - from_x, next.y - from_y);
 	// running is decided here, at the tile boundary: hold shift OR the Ctrl+R toggle. Reading it only at
-	// step start means a mid-slide change never alters the tile currently in progress.
-	const bool running = m_context.shift_down || m_context.game.run_toggle;
+	// step start means a mid-slide change never alters the tile currently in progress. A character out of
+	// stamina is forced to walk: in connected play the server downgrades a 0-SP run to a walk, so we predict
+	// the walk too (gating on the mirrored SP) to avoid a run/walk animation mismatch. Offline test modes have
+	// no server and no live SP, so they are never gated (autorun keeps running).
+	const bool running = (m_context.shift_down || m_context.game.run_toggle) &&
+	                     (!m_networked || m_vitals.sp > 0);
 	m_player.start_move(dir, running); // predict immediately (optimistic)
 	++m_path_index;
 	if (m_networked)
@@ -2788,6 +3286,23 @@ std::size_t in_game_screen::draw_map_overview(renderer& target)
 	const int marker_y =
 		static_cast<int>((origin_y + (static_cast<float>(m_player.tile_y()) + 0.5f) * tile_pixels) * scale);
 	target.fill_rect(rect{marker_x - 2, marker_y - 2, 5, 5}, marker_color);
+
+	// the sun: the world light's ground position on the same overview scale. A far lamp usually sits
+	// OUTSIDE the map, so clamp the marker to the overview's edge and let its off-edge side flatten -
+	// the flattened side points at the true position.
+	constexpr color sun_color{255, 216, 64, 255};
+	constexpr color sun_core_color{255, 250, 210, 255};
+	constexpr int sun_half = 4;
+	const int sun_true_x = static_cast<int>((origin_x + m_light.world_x_pixels()) * scale);
+	const int sun_true_y = static_cast<int>((origin_y + m_light.world_y_pixels()) * scale);
+	const int overview_left = static_cast<int>(origin_x * scale);
+	const int overview_top = static_cast<int>(origin_y * scale);
+	const int overview_right = static_cast<int>((origin_x + map_pixels_w) * scale);
+	const int overview_bottom = static_cast<int>((origin_y + map_pixels_h) * scale);
+	const int sun_x = std::clamp(sun_true_x, overview_left, overview_right - 1);
+	const int sun_y = std::clamp(sun_true_y, overview_top, overview_bottom - 1);
+	target.fill_rect(rect{sun_x - sun_half, sun_y - sun_half, sun_half * 2 + 1, sun_half * 2 + 1}, sun_color);
+	target.fill_rect(rect{sun_x - 1, sun_y - 1, 3, 3}, sun_core_color);
 	return drawn;
 }
 
@@ -2814,6 +3329,279 @@ void in_game_screen::draw_perf_overlay(renderer& target)
 	                        std::format("{}x{} @{:.2f}x  view {}x{} ({}x{}t)", out_w, out_h, m_camera_zoom,
 	                                    view_w, view_h, tiles_w, tiles_h),
 	                        8, 56, text_color, shadow_color);
+}
+
+void in_game_screen::draw_light_overlay_world(renderer& target)
+{
+	constexpr color bearing_color{255, 216, 64, 210};      // dotted ray: player toward the lamp
+	constexpr color shadow_ray_color{110, 90, 255, 230};   // solid ray: the player's shadow direction
+	constexpr int ray_dot = 2;                             // dot size (and the dotted ray's on/off unit)
+	constexpr int bearing_reach = 480;                     // how far the bearing ray extends, in view px
+	constexpr int shadow_reference_height = 56;            // a body-height pole, so the ray length IS the cast
+	constexpr int sun_half = 5;
+
+	const double player_wx = m_player.tile_x() * tile_pixels + tile_pixels / 2.0;
+	const double player_wy = m_player.tile_y() * tile_pixels + tile_pixels / 2.0;
+	const double light_wx = m_light.world_x_pixels();
+	const double light_wy = m_light.world_y_pixels();
+	const int px = m_camera.to_screen_x(player_wx);
+	const int py = m_camera.to_screen_y(player_wy);
+
+	const double toward_x = light_wx - player_wx;
+	const double toward_y = light_wy - player_wy;
+	const double distance = std::hypot(toward_x, toward_y);
+	if (distance > 0.0)
+	{
+		// dotted bearing ray (every other dot) toward the lamp, clipped to its true distance
+		const double unit_x = toward_x / distance;
+		const double unit_y = toward_y / distance;
+		const int reach = static_cast<int>(std::min<double>(distance, bearing_reach));
+		for (int step = 0; step < reach; step += ray_dot * 2)
+		{
+			target.fill_rect(rect{px + static_cast<int>(std::lround(unit_x * step)),
+			                      py + static_cast<int>(std::lround(unit_y * step)), ray_dot, ray_dot},
+			                 bearing_color);
+		}
+	}
+
+	// the player's own shadow ray: the live projection applied to a body-height pole, so the solid ray
+	// lands exactly where the player's shadow tip lands (direction, stretch, and the dusk fade all
+	// show) - the COMBINED projection, so a nearby lamp claiming the shadow shows here too
+	const shadow_projection projection = combined_projection_at(player_wx, player_wy);
+	const double tip_dx = static_cast<double>(projection.x_per_height) * shadow_reference_height;
+	const double tip_dy = static_cast<double>(projection.y_per_height) * shadow_reference_height;
+	const double tip_distance = std::hypot(tip_dx, tip_dy);
+	const int tip_steps = static_cast<int>(tip_distance / ray_dot);
+	for (int step = 0; step <= tip_steps; ++step)
+	{
+		const double along = tip_steps > 0 ? static_cast<double>(step) / tip_steps : 0.0;
+		target.fill_rect(rect{px + static_cast<int>(std::lround(tip_dx * along)),
+		                      py + static_cast<int>(std::lround(tip_dy * along)), ray_dot, ray_dot},
+		                 color{shadow_ray_color.r, shadow_ray_color.g, shadow_ray_color.b,
+		                       static_cast<std::uint8_t>(shadow_ray_color.a * projection.strength)});
+	}
+
+	// the lamp's ground marker, when its ground position is actually inside the view
+	const int sun_x = m_camera.to_screen_x(light_wx);
+	const int sun_y = m_camera.to_screen_y(light_wy);
+	if (sun_x >= -sun_half && sun_x < m_camera.view_width() + sun_half && sun_y >= -sun_half &&
+	    sun_y < m_camera.view_height() + sun_half)
+	{
+		target.fill_rect(rect{sun_x - sun_half, sun_y - 1, sun_half * 2 + 1, 3}, bearing_color);
+		target.fill_rect(rect{sun_x - 1, sun_y - sun_half, 3, sun_half * 2 + 1}, bearing_color);
+	}
+}
+
+void in_game_screen::draw_light_overlay_readout(renderer& target)
+{
+	font& body = m_context.font_regular;
+	constexpr color text_color{255, 220, 120, 255};
+	constexpr color shadow_color{24, 16, 4, 255};
+	constexpr double degrees_per_radian = 57.29577951308232;
+	constexpr int readout_x = 8;
+	constexpr int readout_y = 72; // below the perf overlay's three lines (24/40/56)
+
+	const double player_wx = m_player.tile_x() * tile_pixels + tile_pixels / 2.0;
+	const double player_wy = m_player.tile_y() * tile_pixels + tile_pixels / 2.0;
+	const double toward_x = m_light.world_x_pixels() - player_wx;
+	const double toward_y = m_light.world_y_pixels() - player_wy;
+	// screen-compass bearing toward the lamp: 0 = up/north, clockwise positive
+	const double bearing =
+		std::fmod(std::atan2(toward_x, -toward_y) * degrees_per_radian + 360.0, 360.0);
+	const double wobble_pct =
+		m_light.base_altitude_pixels() > 0.0
+			? (m_light.effective_altitude_pixels() / m_light.base_altitude_pixels() - 1.0) * 100.0
+			: 0.0;
+	const shadow_projection projection = combined_projection_at(player_wx, player_wy);
+	const double stretch = std::hypot(projection.x_per_height, projection.y_per_height);
+
+	// the cycle phase, named from the slider time (noon = 0.5) and the day strength (0 = faded night)
+	constexpr double morning_until = 0.4;
+	constexpr double midday_until = 0.6;
+	const double time = m_context.game.debug_light_time;
+	const double day_strength = m_light.time_strength();
+	const char* phase = "midday";
+	if (day_strength <= 0.0) phase = "night";
+	else if (day_strength < 1.0) phase = time < 0.5 ? "dawn" : "dusk";
+	else if (time < morning_until) phase = "morning";
+	else if (time > midday_until) phase = "evening";
+	body.draw_text_shadowed(target,
+	                        std::format("time {:.2f} ({})  sun map ({:.2f}, {:.2f})  height {:.2f} ({:+.1f}% wobble)",
+	                                    time, phase, m_light.normalized_x(), m_light.normalized_y(),
+	                                    m_light.normalized_altitude(), wobble_pct),
+	                        readout_x, readout_y, text_color, shadow_color);
+	// the sun's elevation ABOVE THE HORIZON as seen from the player - the intuitive "how high is the
+	// sun" number (90 = overhead, 0 = on the horizon); shadow stretch is exactly cot(elevation)
+	const double elevation =
+		std::atan2(m_light.effective_altitude_pixels(), std::hypot(toward_x, toward_y)) * degrees_per_radian;
+	body.draw_text_shadowed(
+		target,
+		std::format("elev {:.0f} deg  bearing {:.0f} deg  dist {:.0f}t  shadow x{:.2f}  strength {:.0f}%",
+	                elevation, bearing, std::hypot(toward_x, toward_y) / tile_pixels, stretch,
+	                projection.strength * 100.0f),
+		readout_x, readout_y + 16, text_color, shadow_color);
+}
+
+void in_game_screen::draw_object_id_labels(renderer& target)
+{
+	constexpr int ui_view_height = 480; // the UI view is always 480 tall (renderer: ui_width() x 480)
+
+	const float zoom = m_camera_zoom;
+	const float overlay_scale = this->overlay_scale();
+	font& label_font = m_context.font_label;
+	const int line_height = label_font.get_line_height();
+	// world px -> the crisp UI layer, the same mapping the nameplates use
+	const auto to_ui_x = [&](double world_x)
+	{
+		return static_cast<float>(m_camera.to_screen_x(world_x)) / zoom * overlay_scale;
+	};
+	const auto to_ui_y = [&](double world_y)
+	{
+		return static_cast<float>(m_camera.to_screen_y(world_y)) / zoom;
+	};
+	// a dark plate under a bright value, clipped away when fully off-view
+	const auto draw_plated_text = [&](std::string_view text, float x, float y)
+	{
+		const int text_width = label_font.measure_text(text);
+		const rect plate{static_cast<int>(std::lround(x)) - object_id_label_padding,
+		                 static_cast<int>(std::lround(y)) - object_id_label_padding,
+		                 text_width + object_id_label_padding * 2,
+		                 line_height + object_id_label_padding * 2};
+		if (plate.x + plate.width < 0 || plate.y + plate.height < 0 || plate.x > target.ui_width()
+		    || plate.y > ui_view_height)
+		{
+			return;
+		}
+		target.fill_rect(plate, object_id_plate_color);
+		label_font.draw_text_scaled(target, text, x, y, 1.0f, object_id_text_color);
+	};
+
+	// each streamed object's display id, hugging the bottom-right corner of its art bounds
+	for (const auto& [object_id, object] : m_map_objects)
+	{
+		const game::object_sheet_cell cell = game::object_sheet_cell_of(object.display_id);
+		const hb::shared::pak::sprite_frame frame =
+			m_context.object_sprites[cell.sprite].get_frame(cell.frame);
+		const double art_left = object.tile_x * tile_pixels - object_anchor_offset + frame.pivot_x;
+		const double art_top = object.tile_y * tile_pixels - object_anchor_offset + frame.pivot_y;
+		const std::string text = std::to_string(object.display_id);
+		const float x = to_ui_x(art_left + frame.width)
+		    - static_cast<float>(label_font.measure_text(text) + object_id_label_padding);
+		const float y =
+			to_ui_y(art_top + frame.height) - static_cast<float>(line_height + object_id_label_padding);
+		draw_plated_text(text, x, y);
+	}
+
+	// capture hook: with no real mouse, target the object nearest the player so the probe shows
+	if (m_object_probe_demo && m_debug_target_object == 0)
+	{
+		int best_distance = 0;
+		for (const auto& [object_id, object] : m_map_objects)
+		{
+			const int offset_x = object.tile_x - m_player.tile_x();
+			const int offset_y = object.tile_y - m_player.tile_y();
+			const int distance = offset_x * offset_x + offset_y * offset_y;
+			if (m_debug_target_object == 0 || distance < best_distance)
+			{
+				m_debug_target_object = object_id;
+				best_distance = distance;
+			}
+		}
+	}
+
+	// the middle-click target: outline its art bounds, then probe the cursor's ART-LOCAL pixel
+	// position (the light_emitters.json authoring convention - pixels from the drawn frame's
+	// top-left), shown only while the cursor is actually inside the bounds
+	if (m_debug_target_object == 0)
+	{
+		return;
+	}
+	const auto found = m_map_objects.find(m_debug_target_object);
+	if (found == m_map_objects.end())
+	{
+		m_debug_target_object = 0; // the target streamed out of the interest area
+		return;
+	}
+	const auto& object = found->second;
+	const game::object_sheet_cell cell = game::object_sheet_cell_of(object.display_id);
+	const hb::shared::pak::sprite_frame frame =
+		m_context.object_sprites[cell.sprite].get_frame(cell.frame);
+	const double art_left = object.tile_x * tile_pixels - object_anchor_offset + frame.pivot_x;
+	const double art_top = object.tile_y * tile_pixels - object_anchor_offset + frame.pivot_y;
+	const int left = static_cast<int>(std::lround(to_ui_x(art_left)));
+	const int top = static_cast<int>(std::lround(to_ui_y(art_top)));
+	const int right = static_cast<int>(std::lround(to_ui_x(art_left + frame.width)));
+	const int bottom = static_cast<int>(std::lround(to_ui_y(art_top + frame.height)));
+	target.fill_rect(rect{left, top, right - left, 1}, object_target_outline_color);
+	target.fill_rect(rect{left, bottom - 1, right - left, 1}, object_target_outline_color);
+	target.fill_rect(rect{left, top, 1, bottom - top}, object_target_outline_color);
+	target.fill_rect(rect{right - 1, top, 1, bottom - top}, object_target_outline_color);
+
+	// the cursor -> world mapping the click-to-move picker uses, then into the frame's own pixels
+	int world_ui_x = m_context.mouse_x;
+	int world_ui_y = m_context.mouse_y;
+	m_context.target.map_ui_to_world(world_ui_x, world_ui_y, world_ui_x, world_ui_y);
+	double world_x = m_camera.to_world_x(static_cast<int>(std::lround(world_ui_x * zoom)));
+	double world_y = m_camera.to_world_y(static_cast<int>(std::lround(world_ui_y * zoom)));
+	float probe_anchor_x = static_cast<float>(m_context.mouse_x);
+	float probe_anchor_y = static_cast<float>(m_context.mouse_y);
+	if (m_object_probe_demo)
+	{
+		// capture hook: pretend the cursor rests on the art's center
+		world_x = art_left + frame.width / 2.0;
+		world_y = art_top + frame.height / 2.0;
+		probe_anchor_x = to_ui_x(world_x);
+		probe_anchor_y = to_ui_y(world_y);
+	}
+	const int art_x = static_cast<int>(std::floor(world_x - art_left));
+	const int art_y = static_cast<int>(std::floor(world_y - art_top));
+	if (art_x < 0 || art_x >= frame.width || art_y < 0 || art_y >= frame.height)
+	{
+		return; // the readout only exists while the cursor is inside the object
+	}
+	// clear the cursor sprite's own footprint (it draws over everything in a final overlay pass, so
+	// a label at the tip would hide behind it): drop below its scaled bottom edge
+	const auto cursor_piece =
+		m_context.ui_widgets[ui_widgets::cursor].get_frame(static_cast<std::size_t>(cursor_frame()));
+	const float cursor_clearance = static_cast<float>(cursor_piece.logical_height())
+	    * effective_cursor_scale(m_context.graphics.cursor_scale)
+	    + static_cast<float>(object_probe_gap_y);
+	draw_plated_text(std::format("{}, {}", art_x, art_y),
+	                 probe_anchor_x + static_cast<float>(object_probe_gap_x),
+	                 probe_anchor_y + cursor_clearance);
+}
+
+std::uint32_t in_game_screen::object_at_cursor(int ui_x, int ui_y) const
+{
+	// the same UI -> world mapping the click-to-move picker uses
+	m_context.target.map_ui_to_world(ui_x, ui_y, ui_x, ui_y);
+	const double world_x = m_camera.to_world_x(static_cast<int>(std::lround(ui_x * m_camera_zoom)));
+	const double world_y = m_camera.to_world_y(static_cast<int>(std::lround(ui_y * m_camera_zoom)));
+	std::uint32_t best = 0;
+	int best_tile_y = 0;
+	int best_tile_x = 0;
+	for (const auto& [object_id, object] : m_map_objects)
+	{
+		const game::object_sheet_cell cell = game::object_sheet_cell_of(object.display_id);
+		const hb::shared::pak::sprite_frame frame =
+			m_context.object_sprites[cell.sprite].get_frame(cell.frame);
+		const double art_left = object.tile_x * tile_pixels - object_anchor_offset + frame.pivot_x;
+		const double art_top = object.tile_y * tile_pixels - object_anchor_offset + frame.pivot_y;
+		if (world_x < art_left || world_x >= art_left + frame.width || world_y < art_top
+		    || world_y >= art_top + frame.height)
+		{
+			continue;
+		}
+		// the topmost hit = the one drawn LAST (greater tile y, then greater tile x)
+		if (best == 0 || object.tile_y > best_tile_y
+		    || (object.tile_y == best_tile_y && object.tile_x > best_tile_x))
+		{
+			best = object_id;
+			best_tile_y = object.tile_y;
+			best_tile_x = object.tile_x;
+		}
+	}
+	return best;
 }
 #endif
 
@@ -3291,6 +4079,16 @@ void in_game_screen::handle_event(const event& incoming)
 		m_pickup_held = false; // releasing ends a hold-to-pickup
 		m_attack_target_id = 0; // ending a right-hold stationary attack disengages too
 	}
+#ifdef DEF_CLAUDE_TESTING
+	// middle click with the object-ids overlay on: target the object under the cursor (a click on
+	// empty ground clears it) - the overlay outlines the target and the cursor probe then reads
+	// art-local pixels off it for authoring (light_emitters.json emitter/pool positions)
+	if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::middle
+	    && m_context.game.debug_object_ids)
+	{
+		m_debug_target_object = object_at_cursor(incoming.x, incoming.y);
+	}
+#endif
 }
 
 void in_game_screen::update(double step_seconds)
@@ -3301,6 +4099,59 @@ void in_game_screen::update(double step_seconds)
 	constexpr double pulse_speed = 3.6; // rad/s
 	m_hud_pulse_phase += step_seconds * pulse_speed;
 	m_hud_pulse = 0.5 + 0.5 * std::sin(m_hud_pulse_phase);
+	// the world light: advance the smooth altitude wobble, then apply the SERVER's world clock
+	// (world_clock pushes land in m_sky_time01). Indoor maps pin to plain noon and always-night
+	// maps to the moonlit dark - exempt from the clock entirely; the HB_LIGHT capture hook (dev)
+	// overrides everything so headless screenshots can pose the hour.
+	m_light.advance(step_seconds);
+	m_flame_seconds += step_seconds; // the object-light flame flicker clock
+	if (m_map_light == map_environment::map_light::indoor)
+	{
+		m_light.set_time_of_day(light_default_time, 0.0);
+	}
+	else if (m_map_light == map_environment::map_light::night)
+	{
+		m_light.set_time_of_day(light_night_time, 0.0);
+	}
+	else
+	{
+		double time = m_sky_time01;
+		double wobble = light_default_wobble;
+#ifdef DEF_CLAUDE_TESTING
+		if (m_light_hook)
+		{
+			time = m_context.game.debug_light_time;
+			wobble = m_context.game.debug_light_wobble;
+		}
+#endif
+		m_light.set_time_of_day(time, wobble);
+	}
+	// the weather: the server's per-map levels (map_weather pushes), with the same shelter rule -
+	// anywhere without a sky (indoor buildings, underground night maps) sees no clouds or rain -
+	// and the HB_WEATHER capture hook (dev) overriding for posed screenshots
+	if (m_map_light == map_environment::map_light::cycle)
+	{
+		double clouds = m_sky_clouds01;
+		double weather = m_sky_weather01;
+#ifdef DEF_CLAUDE_TESTING
+		if (m_weather_hook)
+		{
+			clouds = level_of(static_cast<cloud_density>(
+				std::clamp(m_context.game.debug_cloud_density, 0, cloud_density_count - 1)));
+			weather = level_of(static_cast<weather_type>(
+				std::clamp(m_context.game.debug_weather, 0, weather_type_count - 1)));
+		}
+#endif
+		m_weather.set_levels(clouds, weather);
+	}
+	else
+	{
+		m_weather.set_levels(0.0, 0.0);
+	}
+	m_weather.set_view(m_camera.view_width(), m_camera.view_height());
+	m_weather.set_view_origin(m_camera.to_world_x(0), m_camera.to_world_y(0));
+	m_weather.set_day_strength(m_light.time_strength()); // warm day shadows, blue night ones
+	m_weather.update(step_seconds, rain_ground_probe());
 	if (m_recall_cooldown_seconds > 0.0)
 	{
 		m_recall_cooldown_seconds = std::max(0.0, m_recall_cooldown_seconds - step_seconds);
@@ -3880,6 +4731,19 @@ void in_game_screen::poll_network()
 				m_warp_aoi_buffer.push_back(incoming);
 				continue;
 			}
+			// A teleport is under way (fade-out OR fade-in): drop movement reconciliation. begin_warp already
+			// cleared the predicted path + in-flight step count, and apply_warp snaps us to the server's
+			// authoritative destination at full black - so a move_reject/move_confirm arriving mid-fade refers to
+			// a pre-warp step that no longer exists. Letting a move_reject through would call reconcile_reject and
+			// SNAP the visible player to that stale tile ON THE OLD MAP, before the screen is black - the exact
+			// "position moved before the fade midpoint" glitch. Every visible position change must wait for the
+			// full-black midpoint (apply_warp), so these are discarded rather than applied or replayed.
+			if (m_warp_fade != warp_fade::none &&
+			    (id == hb::shared::net::message_id::move_confirm ||
+			     id == hb::shared::net::message_id::move_reject))
+			{
+				continue;
+			}
 			// reconcile predicted movement against the server's verdict
 			if (id == hb::shared::net::message_id::move_confirm)
 			{
@@ -4202,6 +5066,28 @@ void in_game_screen::poll_network()
 					m_map_objects.erase(vanished->object_id);
 				}
 			}
+			else if (id == hb::shared::net::message_id::world_clock)
+			{
+				// the server's day-night clock; update() feeds it into the light model each frame
+				if (const auto clock = hb::shared::net::world_clock::deserialize(incoming))
+				{
+					constexpr double time_scale_max = 65535.0;
+					m_sky_time01 = clock->time_scaled / time_scale_max;
+				}
+			}
+			else if (id == hb::shared::net::message_id::map_weather)
+			{
+				// this map's sky levels; the name check drops a stale push racing a warp
+				if (const auto weather = hb::shared::net::map_weather::deserialize(incoming))
+				{
+					if (weather->map_name == m_map_name)
+					{
+						constexpr double level_scale_max = 255.0;
+						m_sky_clouds01 = weather->clouds / level_scale_max;
+						m_sky_weather01 = weather->weather / level_scale_max;
+					}
+				}
+			}
 			else if (id == hb::shared::net::message_id::ground_item_appeared)
 			{
 				// an item lying on the ground entered our interest area: track it (the renderer draws the top
@@ -4387,6 +5273,9 @@ void in_game_screen::render(renderer& target)
 	if (m_phase == phase::entered)
 	{
 		[[maybe_unused]] std::size_t tiles_drawn = 0;
+		// refresh the lamp shadow sources BEFORE any branch: the sorted world pass projects from them,
+		// and the debug light readout queries them even when the map-overview branch skips that pass
+		rebuild_world_lamps();
 
 #ifdef DEF_CLAUDE_TESTING
 		if (m_context.game.debug_overview)
@@ -4425,15 +5314,235 @@ void in_game_screen::render(renderer& target)
 				draw_tile_tints(target); // teleport/object/non-walkable tints, on the ground beneath objects
 			}
 #endif
+			// the rain lives at TILE LEVEL: streaks and ground splashes draw over the bare ground
+			// but BEFORE the objects/entities below, so the world occludes the weather and the
+			// light layer shades it (dark rain at night, lamplit rain inside the pools)
+			m_weather.set_view_origin(m_camera.to_world_x(0), m_camera.to_world_y(0));
+			m_weather.draw_ground_weather(target);
 			// Objects, the player, and other entities all draw in ONE depth-sorted pass (by tile y, then
 			// x) so nearer-the-camera (greater y, then greater x) draws on top - the original's row-major
 			// object order. Each caster's projected shadow is drawn just before its own sprite (so it lands
 			// on the ground beneath it), reproducing the original's interleaved shadow-then-sprite order.
 			draw_world_sorted(target, extra_seconds);
+			// the world's ambient light: full day multiplies by a faint warm tint (near no-op), night
+			// sinks the whole scene into the moonlit blue - world layer only, the UI above stays
+			// bright. An overcast/stormy sky pulls the whole ambient down on top of the cycle.
+			color ambient = m_light.ambient_color();
+			const double sky_keep = 1.0 - m_weather.ambient_gloom();
+			ambient.r = static_cast<std::uint8_t>(std::lround(ambient.r * sky_keep));
+			ambient.g = static_cast<std::uint8_t>(std::lround(ambient.g * sky_keep));
+			ambient.b = static_cast<std::uint8_t>(std::lround(ambient.b * sky_keep));
+			target.begin_light_layer(ambient);
+			if (m_night_glow == nullptr)
+			{
+				m_night_glow = make_glow(target, night_glow_texture_size); // shared radial falloff
+			}
+			// cloud shadows first, BENEATH every local light: lamps and the player's night pool sit
+			// under the clouds, so their light still punches through the overcast (world-anchored:
+			// refresh where the view sits on the map before every weather draw)
+			m_weather.set_view_origin(m_camera.to_world_x(0), m_camera.to_world_y(0));
+			m_weather.draw_cloud_shadows(target);
+			// the player's night-vision pool: a soft radial lift around the player toward the near-night
+			// level, so you see better close by and the distance deepens - it fades away with the day
+			// (the glow delta is zero outside the night)
+			const color night_glow = m_light.player_glow_color();
+			if ((night_glow.r | night_glow.g | night_glow.b) != 0)
+			{
+				const world_point player_center = entity_render_center(m_player, extra_seconds, tile_pixels);
+				const float glow_x = static_cast<float>(m_camera.to_screen_x(player_center.x));
+				const float glow_y = static_cast<float>(m_camera.to_screen_y(player_center.y));
+				target.draw_tinted_scaled_additive(
+					*m_night_glow, rect{0, 0, night_glow_texture_size, night_glow_texture_size},
+					glow_x - night_glow_radius, glow_y - night_glow_radius, night_glow_radius * 2.0f,
+					night_glow_radius * 2.0f, night_glow);
+			}
+			// object-mounted lights (data-driven, light_emitters.json): gather every visible light's
+			// screen placement once - the floor-pool, halo, and post-composite core passes below all
+			// reuse it. Every component scales by how deep into night we are: the old "day saturates
+			// them away" free ride only held when pools maxed DIRECTLY against the near-white ambient -
+			// the merge scratch ADDS instead, which would leave a pale over-white patch under every lamp
+			// at noon, so the lamps now fade with the day exactly like the flame cores and lamp shadows.
+			const double lamp_night = 1.0 - m_light.time_strength();
+			std::vector<lamp_glow> lit_lamps;
+			if (lamp_night > 0.0)
+			{
+				for (const auto& [object_id, object] : m_map_objects)
+				{
+					const light_emitters::object_lights* lights =
+						light_emitters::find(object.display_id);
+					if (lights == nullptr)
+					{
+						continue;
+					}
+					const game::object_sheet_cell cell = game::object_sheet_cell_of(object.display_id);
+					const hb::shared::pak::sprite_frame frame =
+						m_context.object_sprites[cell.sprite].get_frame(cell.frame);
+					// the art's top-left = tile anchor + the frame's own pivot; the emitter and the
+					// authored ambient-pool center are both art-local from there
+					const float art_left = static_cast<float>(m_camera.origin_x()
+					    + object.tile_x * tile_pixels - object_anchor_offset + frame.pivot_x);
+					const float art_top = static_cast<float>(m_camera.origin_y()
+					    + object.tile_y * tile_pixels - object_anchor_offset + frame.pivot_y);
+					for (std::size_t head = 0; head < lights->sources.size(); ++head)
+					{
+						const light_emitters::light_source_def& light = lights->sources[head];
+						// organic flame: +/- flicker around full intensity; phase seeded per tile AND
+						// per head, so neither neighbouring posts nor a triple post's own heads pulse
+						// in sync
+						const double phase = object.tile_x * flame_phase_per_tile_x
+						    + object.tile_y * flame_phase_per_tile_y + head * flame_phase_per_head;
+						const double flame =
+							1.0 + light.flicker * (flicker(m_flame_seconds, phase) * 2.0 - 1.0);
+						lit_lamps.push_back({&light, art_left + static_cast<float>(light.x),
+						                     art_top + static_cast<float>(light.y),
+						                     art_left + static_cast<float>(light.ambient_x),
+						                     art_top + static_cast<float>(light.ambient_y), flame});
+					}
+				}
+				// tile-mounted lights (wall/torch art baked into blocking tiles): the map-load scan
+				// found them all; here only the ones whose pool could reach the view join the pass.
+				// A tile's light positions are relative to its 32x32 cell (no pivot, no anchor).
+				for (const tile_lamp& lamp : m_tile_lamps)
+				{
+					const float art_left =
+						static_cast<float>(m_camera.origin_x() + lamp.tile_x * tile_pixels);
+					const float art_top =
+						static_cast<float>(m_camera.origin_y() + lamp.tile_y * tile_pixels);
+					for (std::size_t head = 0; head < lamp.lights->sources.size(); ++head)
+					{
+						const light_emitters::light_source_def& light = lamp.lights->sources[head];
+						const float reach_x = light.ambient_radius_x + flame_halo_radius_x;
+						const float reach_y = light.ambient_radius_y + flame_halo_radius_y;
+						if (art_left + tile_pixels + reach_x < 0.0f
+						    || art_left - reach_x > static_cast<float>(m_camera.view_width())
+						    || art_top + tile_pixels + reach_y < 0.0f
+						    || art_top - reach_y > static_cast<float>(m_camera.view_height()))
+						{
+							continue; // its pool cannot touch the view this frame
+						}
+						const double phase = lamp.tile_x * flame_phase_per_tile_x
+						    + lamp.tile_y * flame_phase_per_tile_y + head * flame_phase_per_head;
+						const double flame =
+							1.0 + light.flicker * (flicker(m_flame_seconds, phase) * 2.0 - 1.0);
+						lit_lamps.push_back({&light, art_left + static_cast<float>(light.x),
+						                     art_top + static_cast<float>(light.y),
+						                     art_left + static_cast<float>(light.ambient_x),
+						                     art_top + static_cast<float>(light.ambient_y), flame});
+					}
+				}
+			}
+			if (!lit_lamps.empty())
+			{
+				const rect glow_source{0, 0, night_glow_texture_size, night_glow_texture_size};
+				// the floor pools first, max-merged in the light-merge scratch: where pools overlap
+				// they collapse into one smooth bubble (per-channel max against black - the channels
+				// scale together, so no hue shift), and the scratch then ADDS onto the light layer
+				// once, fading each pool warmly into the ambient. Max ignores alpha, so the intensity
+				// (base level x brightness x flame x night) is pre-scaled into the tint's RGB, and the
+				// texture is the premultiplied glow (falloff in RGB).
+				if (m_pool_glow == nullptr)
+				{
+					m_pool_glow = make_glow_premultiplied(target, night_glow_texture_size);
+				}
+				target.begin_light_merge();
+				for (const lamp_glow& lamp : lit_lamps)
+				{
+					const light_emitters::light_source_def& light = *lamp.light;
+					const double intensity =
+						flame_floor_intensity * light.brightness * lamp.flame * lamp_night;
+					const auto pool_channel = [&](std::uint8_t channel)
+					{
+						return static_cast<std::uint8_t>(
+							std::clamp<long>(std::lround(channel * intensity), 0, 255));
+					};
+					target.draw_tinted_scaled_max(
+						*m_pool_glow, glow_source, lamp.pool_x - light.ambient_radius_x,
+						lamp.pool_y - light.ambient_radius_y, light.ambient_radius_x * 2.0f,
+						light.ambient_radius_y * 2.0f,
+						color{pool_channel(light.tint.r), pool_channel(light.tint.g),
+						      pool_channel(light.tint.b), 255});
+				}
+				target.end_light_merge();
+				// then the source halos, additive OVER the merged pools: the bright glass heads
+				// themselves, overdriven past a single pass - the flickered total splits into
+				// full-alpha passes plus the remainder, and additive blending sums them back to the
+				// exact intensity
+				for (const lamp_glow& lamp : lit_lamps)
+				{
+					const light_emitters::light_source_def& light = *lamp.light;
+					double halo_total = flame_halo_alpha * flame_halo_intensity * light.brightness
+					    * lamp.flame * lamp_night;
+					while (halo_total > 0.5)
+					{
+						const std::uint8_t pass_alpha =
+							static_cast<std::uint8_t>(std::clamp<long>(std::lround(halo_total), 0, 255));
+						target.draw_tinted_scaled_additive(
+							*m_night_glow, glow_source, lamp.emitter_x - flame_halo_radius_x,
+							lamp.emitter_y - flame_halo_radius_y, flame_halo_radius_x * 2.0f,
+							flame_halo_radius_y * 2.0f,
+							color{light.tint.r, light.tint.g, light.tint.b, pass_alpha});
+						halo_total -= 255.0;
+					}
+				}
+			}
+			// the fireflies' night glows: a tiny additive pool riding each bug the world pass drew
+			// this frame, breathing with its blink and gone by day (same fade as every night light)
+			if (lamp_night > 0.0 && !m_firefly_glows.empty() && m_night_glow != nullptr)
+			{
+				const rect glow_source{0, 0, night_glow_texture_size, night_glow_texture_size};
+				for (const firefly_glow& glow : m_firefly_glows)
+				{
+					const auto alpha = static_cast<std::uint8_t>(std::clamp<long>(
+						std::lround(firefly_glow_alpha * glow.brightness * lamp_night), 0, 255));
+					target.draw_tinted_scaled_additive(
+						*m_night_glow, glow_source, glow.x - firefly_glow_radius,
+						glow.y - firefly_glow_radius, firefly_glow_radius * 2.0f,
+						firefly_glow_radius * 2.0f,
+						color{firefly_night_color.r, firefly_night_color.g, firefly_night_color.b,
+						      alpha});
+				}
+			}
+			// the lightning wash is REAL LIGHT: added into the layer so the strike genuinely lights
+			// the scene (night ambient and cloud shadows wash out under it)
+			m_weather.draw_lightning_light(target);
+			target.end_light_layer();
+			// the flame cores: added OVER the composited world - the multiply layer above can only
+			// darken the art, so this is the one pass that can over-expose the glass head and put the
+			// flame visibly inside the lamp; it fades out with daylight like every night light
+			const double core_strength = 1.0 - m_light.time_strength();
+			if (core_strength > 0.0)
+			{
+				const auto whiten = [](std::uint8_t channel)
+				{
+					return static_cast<std::uint8_t>(std::lround(
+						static_cast<float>(channel) + (255.0f - static_cast<float>(channel)) * flame_core_whiten));
+				};
+				constexpr float core_radius_x = flame_halo_radius_x * flame_core_scale;
+				constexpr float core_radius_y = flame_halo_radius_y * flame_core_scale;
+				for (const lamp_glow& lamp : lit_lamps)
+				{
+					const light_emitters::light_source_def& light = *lamp.light;
+					const std::uint8_t core_alpha = static_cast<std::uint8_t>(std::clamp<long>(
+						std::lround(flame_core_alpha * light.brightness * lamp.flame * core_strength), 0,
+						255));
+					target.draw_tinted_scaled_additive(
+						*m_night_glow, rect{0, 0, night_glow_texture_size, night_glow_texture_size},
+						lamp.emitter_x - core_radius_x, lamp.emitter_y - core_radius_y,
+						core_radius_x * 2.0f, core_radius_y * 2.0f,
+						color{whiten(light.tint.r), whiten(light.tint.g), whiten(light.tint.b), core_alpha});
+				}
+			}
+			// the lightning's over-expose kicker: alive only through the bright phase, on top of the
+			// lit world - the multiply ceiling cannot white-out, so this small additive pass does
+			m_weather.draw_lightning_kicker(target);
 #ifdef DEF_CLAUDE_TESTING
 			if (m_map_ready && m_context.game.debug_grid)
 			{
 				draw_tile_grid(target);
+			}
+			if (m_context.game.debug_light_overlay)
+			{
+				draw_light_overlay_world(target); // the ray toward the lamp + its ground marker, in-world
 			}
 #endif
 
@@ -4445,6 +5554,12 @@ void in_game_screen::render(renderer& target)
 			draw_entity_overlays(target, extra_seconds);
 			// Alt-revealed ground-item name labels, in the same crisp UI overlay layer
 			draw_ground_item_labels(target);
+#ifdef DEF_CLAUDE_TESTING
+			if (m_context.game.debug_object_ids)
+			{
+				draw_object_id_labels(target); // per-object display ids, same crisp UI overlay layer
+			}
+#endif
 		}
 
 #ifdef DEF_CLAUDE_TESTING
@@ -4462,6 +5577,10 @@ void in_game_screen::render(renderer& target)
 		if (m_context.game.debug_perf) // toggled from the Settings Debug tab (off by default)
 		{
 			draw_perf_overlay(target);
+		}
+		if (m_context.game.debug_light_overlay)
+		{
+			draw_light_overlay_readout(target); // the fixed light-state text block
 		}
 #endif
 		draw_fps_counter(target); // user-facing FPS read-out (game_settings), independent of the debug overlay

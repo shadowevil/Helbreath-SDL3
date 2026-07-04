@@ -123,6 +123,8 @@ combat_config parse_combat_config(const nlohmann::json& combat)
 		config.run_stamina_per_tile = stamina.value("run_cost_per_tile", config.run_stamina_per_tile);
 		config.hunger_percent_per_stamina =
 			stamina.value("hunger_percent_per_stamina", config.hunger_percent_per_stamina);
+		config.regen_hunger_percent =
+			stamina.value("regen_hunger_percent", config.regen_hunger_percent);
 		config.run_regen_pause_seconds =
 			stamina.value("regen_pause_seconds", config.run_regen_pause_seconds);
 	}

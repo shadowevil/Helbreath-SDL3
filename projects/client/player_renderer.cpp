@@ -101,7 +101,8 @@ void player_renderer::ensure_loaded(std::uint8_t sex)
 	set.loaded = true;
 }
 
-void player_renderer::draw_shadow(const game::entity& subject, int x, int y, shadow_mode mode)
+void player_renderer::draw_shadow(const game::entity& subject, int x, int y, shadow_mode mode,
+                                  const shadow_projection& projection)
 {
 	if (mode == shadow_mode::off)
 	{
@@ -112,7 +113,7 @@ void player_renderer::draw_shadow(const game::entity& subject, int x, int y, sha
 	sex_set& set = m_sets[look.sex % game::appearance_sex_count];
 	const auto action = static_cast<std::size_t>(subject.action());
 	const std::size_t frame = subject.animation_frame();
-	set.body_shadow.draw(m_target, mode, action, frame, x, y);
+	set.body_shadow.draw(m_target, mode, action, frame, x, y, projection);
 }
 
 void player_renderer::draw(const game::entity& subject, int x, int y)

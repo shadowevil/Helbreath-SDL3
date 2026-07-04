@@ -5,6 +5,7 @@
 #include "leveling.h"
 #include "map_service.h"
 #include "pending_entries.h"
+#include "sky_service.h"
 #include "world_runtime.h"
 
 #include "shared/db/database.h"
@@ -83,6 +84,22 @@ nlohmann::json default_config()
 		// pickup head-start after a drop; inventory_item_max is the bag capacity (the pickup cap).
 		{"ground_items",
 		 {{"per_tile_max", 12}, {"lifetime_ms", 300000}, {"owner_protect_ms", 15000}, {"inventory_item_max", 50}}},
+		// the sky: one real-time hour per in-game day, split by the day/night percents (summing past
+		// 100 keeps the higher and culls the lower; day wins ties). Weather rolls per-map goals from
+		// the weighted bands (raise a weight for more of that sky) and slides toward them by up to
+		// max_step_percent per sim tick, resting dwell_min..max seconds at each reached goal.
+		{"sky",
+		 {{"day_cycle_seconds", 3600.0},
+		  {"day_percent", 50.0},
+		  {"night_percent", 50.0},
+		  {"sim_tick_seconds", 5.0},
+		  {"max_step_percent", 2.0},
+		  {"dwell_min_seconds", 180.0},
+		  {"dwell_max_seconds", 600.0},
+		  {"clock_push_seconds", 2.0},
+		  {"checkpoint_seconds", 30.0},
+		  {"cloud_weights", {30.0, 30.0, 25.0, 15.0}},
+		  {"weather_weights", {45.0, 20.0, 18.0, 10.0, 7.0}}}},
 	};
 }
 
@@ -296,8 +313,14 @@ int run(int argc, char** argv)
 		ground.inventory_item_max = found->value("inventory_item_max", ground.inventory_item_max);
 	}
 
-	world_runtime runtime(player, gamedata, world, maps, creatures, items, combat, leveling, ground,
-	                      interserver_port, game_port, max_players);
+	// the server-owned sky: the global day-night clock + a weather sim per loaded map, resumed
+	// from gamedata.db so restarts (and crashes, via the periodic checkpoint) keep the same sky
+	const sky_config sky_settings = parse_sky_config(config.value("sky", nlohmann::json::object()));
+	sky_service sky(sky_settings, gamedata);
+	sky.load(maps.map_names());
+
+	world_runtime runtime(player, gamedata, world, maps, creatures, items, sky, combat, leveling,
+	                      ground, interserver_port, game_port, max_players);
 	const int code = runtime.run(run_seconds);
 
 	hb::shared::net::tcp_socket::shutdown();

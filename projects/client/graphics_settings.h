@@ -142,6 +142,9 @@ struct graphics_settings
 	// scaled up to the window (a softened look) versus the crisp default. The UI is unaffected. Some
 	// players prefer the softened look, so it is a real Graphics toggle.
 	bool antialiasing = false;
+	// the trees' gentle canopy sway. Purely cosmetic, but ambient motion can be annoying or
+	// disorienting for some players, so it is a real Graphics toggle; off = trees draw static.
+	bool tree_sway = true;
 	// user scale of the in-game action bar, applied at render time (the sanctioned draw-scale exception).
 	float action_bar_scale = default_action_bar_scale;
 	// user scale of the in-game dialog windows, applied at render time (the same draw-scale exception);

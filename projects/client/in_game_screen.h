@@ -7,9 +7,14 @@
 #include "graphics_settings.h"
 #include "inventory_dialog.h"
 #include "inventory_panel.h" // panel_item (the shared item-surface unit) + the static item tooltip
+#include "fireflies.h"
+#include "light_emitters.h"
+#include "map_environment.h"
+#include "weather.h"
 #include "minimap.h"
 #include "portrait.h"
 #include "screen.h"
+#include "light_source.h"
 #include "shadow.h"
 #include "tile_atlas.h"
 #include "tile_variant.h"
@@ -288,6 +293,21 @@ private:
 	// Debug tile tints: teleport tiles light blue, gameobject tiles light green, non-walkable tiles
 	// light red (low alpha, drawn on the ground beneath objects). Toggled with the 'h' key.
 	void draw_tile_tints(renderer& target);
+	// Debug world-light overlay, in-world half: the ray from the player toward the lamp's ground
+	// position, its marker when in view, and the player's own shadow direction. Settings Debug tab toggle.
+	void draw_light_overlay_world(renderer& target);
+	// Debug world-light overlay, readout half: the fixed text block (lamp map position, height + live
+	// wobble, bearing from the player, the player's shadow stretch/strength), below the perf overlay spot.
+	void draw_light_overlay_readout(renderer& target);
+	// Debug object-id labels: each streamed map object's display id on a dark plate at the
+	// bottom-right corner of its art bounds. Settings Debug tab toggle; drawn in the crisp UI layer.
+	// A middle-click while the overlay is on TARGETS the object under the cursor (outlined); with a
+	// target, the cursor's ART-LOCAL pixel position (the light_emitters.json authoring convention:
+	// pixels from the drawn frame's top-left) follows the mouse while it stays inside the bounds.
+	void draw_object_id_labels(renderer& target);
+	// The topmost streamed object whose art bounds contain the UI-logical point (draw order: greater
+	// tile y, then x, wins). 0 when the point hits no object.
+	[[nodiscard]] std::uint32_t object_at_cursor(int ui_x, int ui_y) const;
 
 	// the debug overlays (grid/path/tints/overview), the free-cam, run latch, and the camera/minimap zoom now
 	// live in game_settings (m_context.game), the single source of truth shared by the Settings Debug tab and
@@ -318,6 +338,12 @@ private:
 	bool m_open_allocate_on_enter = false; // HB_OPEN_ALLOCATE: auto-open the Level-Up window for capture
 	bool m_auto_equip_on_enter = false;
 	bool m_auto_equip_done = false;
+	// the object-ids overlay's middle-click target: the streamed object instance whose bounds are
+	// outlined and whose art-local pixels the cursor probe reads. 0 = none; cleared when it streams out.
+	std::uint32_t m_debug_target_object = 0;
+	// capture hook (HB_OBJECT_IDS=probe): auto-target the object nearest the player and read its art
+	// center, so the middle-click targeting flow can be screenshotted without a mouse
+	bool m_object_probe_demo = false;
 	double m_smoothed_render_seconds = 0.0; // exponential average of per-frame draw cost ("draw X ms")
 	std::size_t m_last_tiles_drawn = 0;
 
@@ -576,6 +602,87 @@ private:
 	// The single viewer: owns the world<->screen transform and the eased follow. It tracks the player
 	// by default; the debug free-cam detaches it (see m_free_cam).
 	camera m_camera;
+
+	// The world light (the map-anchored lamp every shadow projects from). Sized to the map on load;
+	// steered by the Debug-tab sliders today, a server day/night cycle later; wobble advanced in update().
+	light_source m_light;
+	// the current map's lighting environment (map_environments.json): indoor maps pin the light to
+	// plain noon, always-night maps to the moonlit dark; cycle maps follow the clock. Set on map load.
+	map_environment::map_light m_map_light = map_environment::map_light::cycle;
+	// The sky: clouds + rain + lightning (weather.h), SERVER-DRIVEN - world_clock and map_weather
+	// messages land in these targets and update() applies them each frame; cloud positions and drop
+	// timing stay client randomness. Sheltered maps (indoor/underground per map_environments.json)
+	// ignore the weather entirely. Until the first push the defaults hold (noon, clear).
+	weather_system m_weather;
+	double m_sky_time01 = light_default_time; // the server's world clock (t in the light model)
+	double m_sky_clouds01 = 0.0;              // the server's levels for THIS map
+	double m_sky_weather01 = 0.0;
+#ifdef DEF_CLAUDE_TESTING
+	// capture hooks: HB_LIGHT / HB_WEATHER pin the sky locally, overriding the server (headless
+	// screenshots need a posed sky; the Debug-tab steering controls are gone - the server owns it)
+	bool m_light_hook = false;
+	bool m_weather_hook = false;
+#endif
+	// the weather's ground probe: maps a view pixel to "is there walkable ground here?" - rain
+	// streaks, splashes, and lightning patches show over walkable tiles only
+	[[nodiscard]] ground_probe rain_ground_probe() const;
+	// the baked radial falloff for the player's night-vision pool (lazily built on the first night frame)
+	std::unique_ptr<texture> m_night_glow;
+	// the PREMULTIPLIED radial falloff (gradient in RGB, opaque alpha) the lamp floor pools draw with
+	// the lighten/max blend, so overlapping pools merge like bubbles instead of stacking hotter
+	std::unique_ptr<texture> m_pool_glow;
+	// the flame clock for object-mounted lights (lamp posts): drives the organic flicker
+	double m_flame_seconds = 0.0;
+
+	// One placed object light resolved to world space for the frame's shadow pass: a multi-headed post
+	// melts into ONE source (its emitters' centroid) so a caster never stacks near-identical shadows
+	// from heads a few pixels apart.
+	struct world_lamp
+	{
+		double world_x = 0.0;  // the light's ground point (beneath the emitters), world px
+		double ground_y = 0.0;
+		double altitude = 0.0; // emitter height above that ground point, px
+		double radius_x = 0.0; // the ambient pool's reach (the widest emitter's), px
+		double radius_y = 0.0;
+		double strength = 0.0; // shadow opacity at the post (brightness- and night-scaled)
+	};
+	std::vector<world_lamp> m_world_lamps; // rebuilt each frame before the world draws
+
+	// Static tile-mounted lights on this map (wall/torch art baked into blocking ground tiles),
+	// scanned once from the tile grid on map load - tiles never move or stream.
+	struct tile_lamp
+	{
+		const light_emitters::object_lights* lights = nullptr;
+		int tile_x = 0;
+		int tile_y = 0;
+	};
+	std::vector<tile_lamp> m_tile_lamps;
+
+	// Firefly glow positions the world pass gathers for the light layer (screen space, per frame).
+	struct firefly_glow
+	{
+		float x = 0.0f;
+		float y = 0.0f;
+		float brightness = 0.0f;
+	};
+	std::vector<firefly_glow> m_firefly_glows;
+
+	// Refreshes m_world_lamps from the streamed objects + the map's tile lamps (world-space).
+	void rebuild_world_lamps();
+
+	// Draws a tree with its canopy sway: horizontal bands sheared by a height-scaled wave, the
+	// trunk pinned at the base.
+	void draw_swaying_tree(renderer& target, sprite& sheet, std::size_t frame_index,
+	                       const hb::shared::pak::sprite_frame& frame, float art_left, float art_top,
+	                       double time, double phase);
+	// Draws one firefly (its 1px trail then the head) and records its glow for the light pass.
+	void draw_firefly(renderer& target, float art_left, float art_top, double tree_phase, int bug,
+	                  double time, const hb::shared::pak::sprite_frame& frame,
+	                  const fireflies::spot& head);
+
+	// The winning shadow projection at a world point: the celestial light (sun or moon) versus every
+	// lamp pool the point stands in - the strongest single light casts the one shadow.
+	[[nodiscard]] shadow_projection combined_projection_at(double world_x, double world_y) const;
 
 	// Real time of the previous render(), so the camera's eased follow is framerate-independent.
 	bool m_has_render_time = false;

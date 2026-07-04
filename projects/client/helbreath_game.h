@@ -71,7 +71,7 @@ private:
 	// PRELOADED at the loading screen. objects.pak is one global, map-independent file, so owning it here (not
 	// per in_game_screen) means entering a map / teleporting never re-decodes it.
 	sprite_collection m_object_sprites{"objects"};
-	shadow_caster m_object_shadows;
+	shadow_caster m_object_shadows{shadow_anchor::tile_left}; // objects anchor at their tile's left edge
 	// shared PLAYER compositor: its body/hair/underwear paks load once per process and survive
 	// screen transitions (exposed via screen_context as the abstract entity_renderer&)
 	std::optional<player_renderer> m_entities;

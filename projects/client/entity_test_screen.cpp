@@ -423,7 +423,8 @@ void entity_test_screen::render_detail(renderer& target)
 		const world_point center = entity_render_center(*m_subject, extra_seconds, tile_pixels);
 		const int sx = m_camera.to_screen_x(center.x);
 		const int sy = m_camera.to_screen_y(center.y);
-		m_renderer.draw_shadow(*m_subject, sx, sy, mode);
+		// no world/light exists here - inspect under the fixed historical projection
+		m_renderer.draw_shadow(*m_subject, sx, sy, mode, default_shadow_projection);
 		m_renderer.draw(*m_subject, sx, sy);
 
 		const hb::shared::game::entity_entry* entry = m_registry.entry_of(m_available[m_index]);
@@ -561,7 +562,7 @@ void entity_test_screen::render_gallery(renderer& target)
 		const int anchor_y = static_cast<int>(std::lround(foot_y / scale)) - fr.pivot_y - fr.height;
 		if (!m_doll && mode != shadow_mode::off)
 		{
-			cell.shadow.draw(target, mode, a, frame, anchor_x, anchor_y);
+			cell.shadow.draw(target, mode, a, frame, anchor_x, anchor_y, default_shadow_projection);
 		}
 		(*cell.sheets)[a].draw(target, frame, anchor_x, anchor_y);
 		target.set_render_scale(1.0f, 1.0f);

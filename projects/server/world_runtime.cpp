@@ -48,6 +48,10 @@ constexpr double cache_recheck_interval_seconds = 5.0;
 // stepping faster than humanly possible is rejected. (The original used a ~200 ms floor.)
 constexpr double min_move_interval_seconds = 0.18;
 
+// Divisor turning a "percent of max hunger" tuning value into an actual hunger-point cost/gain
+// (percent_of_max * max_hunger / 100). Shared by the eat-food gain and the regen hunger cost.
+constexpr double hunger_percent_divisor = 100.0;
+
 // Interest radius in tiles: an entity is streamed to a client while within this Chebyshev distance of
 // the client's own character. At the locked 1.25x zoom the visible view is 25x19 tiles (~13-tile
 // half-extent from the centered player), so 20 keeps entities known a comfortable margin before they
@@ -179,12 +183,12 @@ std::array<std::uint16_t, hb::shared::net::character_stat_count> to_wire_stats(c
 
 world_runtime::world_runtime(hb::shared::db::database& player, hb::shared::db::database& gamedata,
                              hb::shared::db::database& world, map_service& maps, creature_service& creatures,
-                             item_service& items, const combat_config& combat,
+                             item_service& items, sky_service& sky, const combat_config& combat,
                              const leveling_config& leveling, const ground_item_config& ground,
                              std::uint16_t interserver_port, std::uint16_t game_port,
                              std::size_t max_players)
 	: m_player(player), m_gamedata(gamedata), m_world(world), m_maps(maps), m_creatures(creatures),
-	  m_items(items), m_combat(combat), m_leveling(leveling), m_ground(ground),
+	  m_items(items), m_sky(sky), m_combat(combat), m_leveling(leveling), m_ground(ground),
 	  m_interserver_port(interserver_port), m_game_port(game_port), m_max_players(max_players)
 {
 	// the world-enter cache: the client hash-validates its loc_item/effect/map/creature copies against the
@@ -757,6 +761,16 @@ void world_runtime::service_clients(double now)
 				hb::shared::net::inventory_update inventory;
 				inventory.items = client->inventory;
 				client->conn.queue_message(inventory.serialize());
+				// the sky as it stands right now: the world clock + this map's weather, so the
+				// newcomer's first frame already lives under the correct light and rain
+				client->conn.queue_message(
+					hb::shared::net::world_clock{.time_scaled = m_sky.time_scaled()}.serialize());
+				hb::shared::net::map_weather weather;
+				weather.map_name = client->map_name;
+				const sky_service::sky_levels levels = m_sky.levels_of(client->map_name);
+				weather.clouds = levels.clouds;
+				weather.weather = levels.weather;
+				client->conn.queue_message(weather.serialize());
 			}
 			else
 			{
@@ -864,9 +878,12 @@ void world_runtime::handle_move(client_session& session, const hb::shared::net::
 	}
 
 	// accept: advance the authoritative tile/facing to the validated destination, confirm, and stream
-	// the step to every nearby client
+	// the step to every nearby client. A character out of stamina is FORCED TO WALK: an exhausted (0 SP)
+	// player can no longer run, so a requested run is downgraded to a walk here (authoritative). The client
+	// mirrors this rule in its prediction, so a 0-SP player predicts the walk and there is no run/walk mismatch.
+	const bool running = request.running != 0 && session.current_sp > 0;
 	session.entity.set_direction(request.direction);
-	session.entity.start_move(step_dir, request.running != 0);
+	session.entity.start_move(step_dir, running);
 	session.last_move_seconds = now;
 	// the player is "fully on" the destination tile only once this step's slide finishes. Creatures gate
 	// their strikes on this (no hitting a target that has merely committed to entering the tile).
@@ -879,8 +896,9 @@ void world_runtime::handle_move(client_session& session, const hb::shared::net::
 	broadcast_move(session);
 	// running spends stamina (fractional per tile, carried as a debt so 1-SP-per-2-tiles accumulates), and each
 	// SP actually spent nibbles hunger (again debt-carried). Both rates are worldserver.json-tunable. Walking is
-	// free. When either pool actually changes, stream the new stamina + hunger to the owner.
-	if (request.running != 0)
+	// free. When either pool actually changes, stream the new stamina + hunger to the owner. (A 0-SP request
+	// was already downgraded to a walk above, so this only fires when there is stamina to spend.)
+	if (running)
 	{
 		session.last_run_seconds = now; // pause SP regen while running (it resumes a short window after)
 		// only accrue debt while there is SP to actually spend, so it can never grow without bound at 0 SP (which
@@ -916,8 +934,8 @@ void world_runtime::handle_move(client_session& session, const hb::shared::net::
 	if (const auto teleport = m_maps.teleport_at(session.map_name, request.to_x, request.to_y))
 	{
 		const hb::shared::game::entity_action slide_action =
-			request.running != 0 ? hb::shared::game::entity_action::run
-			                     : hb::shared::game::entity_action::walk_peace;
+			running ? hb::shared::game::entity_action::run
+			        : hb::shared::game::entity_action::walk_peace;
 		session.teleport_pending = true;
 		session.pending_teleport = *teleport;
 		// the slide duration comes from the moving player's own timing table (the session entity is a
@@ -1283,6 +1301,13 @@ bool world_runtime::perform_warp(client_session& session, const map_teleport& te
 	warp.direction = static_cast<std::uint8_t>(spawn->direction);
 	warp.damage_allowed = m_maps.damage_allowed(session.map_name) ? 1 : 0;
 	session.conn.queue_message(warp.serialize());
+	// the destination's sky rides the same flush, so the arrival fades in under the right weather
+	hb::shared::net::map_weather weather;
+	weather.map_name = session.map_name;
+	const sky_service::sky_levels levels = m_sky.levels_of(session.map_name);
+	weather.clouds = levels.clouds;
+	weather.weather = levels.weather;
+	session.conn.queue_message(weather.serialize());
 
 	// Re-establish the new map's AOI and persist the new authoritative position immediately. announce_enter
 	// streams everything in range to the (effectively new) arrival: other players + npcs, AND the static
@@ -1706,7 +1731,7 @@ void world_runtime::apply_item_effect(client_session& session, const item_defini
 		// roll [value1, value2] as a PERCENT of max hunger and add it, clamped to the max, then stream the new
 		// hunger so the client's bar updates. Eating at full hunger restores 0 but still spends the food.
 		const int percent = m_roll.range(def.effect_value1, def.effect_value2);
-		const int gain = std::max(0, session.max_hunger * percent / 100);
+		const int gain = std::max(0, static_cast<int>(session.max_hunger * percent / hunger_percent_divisor));
 		session.hunger = std::min(session.max_hunger, session.hunger + gain);
 		send_player_vitals(session);
 		log::info("effect: character {} ate for +{}% ({}) -> hunger {}/{}", session.character_id, percent, gain,
@@ -3726,9 +3751,11 @@ bool world_runtime::regen_pool(double now, int& current, int max, const regen_co
 	}
 	last = now;
 	next = roll_interval();
-	if (current <= 0 || current >= max)
+	if (current >= max)
 	{
-		return false; // dead (respawn handles healing) or already full
+		return false; // already full. An EMPTY pool (0) still regenerates - recovering from exhaustion is the
+		              // whole point; the old "<= 0" guard here also froze a live player's emptied SP/MP at 0.
+		              // HP's only-when-alive rule lives at the call site (regen_players) via session.dead.
 	}
 	const int base_amount = m_roll.range(cfg.amount_min, cfg.amount_max);
 	const int amount =
@@ -3749,8 +3776,12 @@ void world_runtime::regen_players(double now)
 		}
 		const stat_block& s = session.stats;
 		// HP: VIT-driven amount + interval, Spirit also shortens the interval. Streams via entity_hp (which the
-		// client turns into the green heal float).
-		if (regen_pool(now, session.current_hp, session.max_hp, m_combat.regen_hp, session.last_hp_regen_seconds,
+		// client turns into the green heal float). A dead player is skipped here (revive restores full HP); HP is
+		// the only pool that guards on death, so the guard lives at this call site now that regen_pool refills
+		// empty pools. restored_any tracks whether ANY pool actually gained a point this tick (for the hunger cost).
+		bool restored_any = false;
+		if (!session.dead &&
+		    regen_pool(now, session.current_hp, session.max_hp, m_combat.regen_hp, session.last_hp_regen_seconds,
 		               session.next_hp_regen_seconds, s.vitality, s.spirit))
 		{
 			hb::shared::net::entity_hp hp;
@@ -3758,8 +3789,10 @@ void world_runtime::regen_players(double now)
 			hp.hp = session.current_hp;
 			hp.max_hp = session.max_hp;
 			session.conn.queue_message(hp.serialize());
+			restored_any = true;
 		}
-		// MP (MAG + Spirit) and SP (Spirit) stream via vitals_update. SP only regenerates while not running.
+		// MP (MAG + Spirit) and SP (Spirit) stream via vitals_update. SP only regenerates while not running; both
+		// now refill from 0 (an emptied pool must recover - the earlier "0 never regenerates" bug).
 		bool vitals_changed = regen_pool(now, session.current_mp, session.max_mp, m_combat.regen_mp,
 		                                 session.last_mp_regen_seconds, session.next_mp_regen_seconds, s.magic,
 		                                 s.spirit);
@@ -3767,6 +3800,21 @@ void world_runtime::regen_players(double now)
 		{
 			vitals_changed |= regen_pool(now, session.current_sp, session.max_sp, m_combat.regen_sp,
 			                             session.last_sp_regen_seconds, session.next_sp_regen_seconds, s.spirit, -1);
+		}
+		restored_any |= vitals_changed;
+		// hunger cost of recovery: any regen tick that actually restored at least one stat spends 1% of max hunger,
+		// charged ONCE for the tick (not per pool) - the gentlest reading of "recovering anything costs hunger",
+		// consistent with hunger being the fuel for all regen. Bounded at the 0 floor: regen still fires at empty
+		// hunger, it just cannot charge past the floor (the existing "hunger never goes negative" behavior stands).
+		if (restored_any && session.hunger > 0)
+		{
+			const int regen_hunger_cost =
+				static_cast<int>(session.max_hunger * m_combat.regen_hunger_percent / hunger_percent_divisor);
+			if (regen_hunger_cost > 0)
+			{
+				session.hunger = std::max(0, session.hunger - regen_hunger_cost);
+				vitals_changed = true; // hunger dropped -> stream it, even if only HP regenerated this tick
+			}
 		}
 		if (vitals_changed)
 		{
@@ -3867,6 +3915,43 @@ int world_runtime::run(double run_seconds)
 			m_last_cache_recheck_seconds = now;
 		}
 
+		// the sky: advance the day-night clock + every map's weather sim, then stream the results -
+		// the clock to everyone on its push cadence, weather only to the maps that actually moved
+		m_sky.update(now);
+		if (now - m_last_clock_push_seconds >= m_sky.clock_push_seconds())
+		{
+			const hb::shared::net::message clock =
+				hb::shared::net::world_clock{.time_scaled = m_sky.time_scaled()}.serialize();
+			for (client_session& session : m_clients)
+			{
+				if (session.entered)
+				{
+					session.conn.queue_message(clock);
+				}
+			}
+			m_last_clock_push_seconds = now;
+		}
+		for (const std::string& map_name : m_sky.consume_dirty())
+		{
+			hb::shared::net::map_weather weather;
+			weather.map_name = map_name;
+			const sky_service::sky_levels levels = m_sky.levels_of(map_name);
+			weather.clouds = levels.clouds;
+			weather.weather = levels.weather;
+			const hb::shared::net::message packed = weather.serialize();
+			for (client_session& session : m_clients)
+			{
+				if (session.entered && session.map_name == map_name)
+				{
+					session.conn.queue_message(packed);
+				}
+			}
+		}
+		if (m_sky.checkpoint_due(now))
+		{
+			m_sky.save(); // the periodic checkpoint IS the crash tolerance (no shutdown signal)
+		}
+
 		// fire teleports whose mover finished sliding on the 2ms POLL (not the 50ms sim tick): a teleport that
 		// is ready otherwise waited up to a full tick for the warp to land. Cheap (a timestamp check per
 		// session); the warp + AOI it queues flush in the service_clients pass immediately below.
@@ -3898,6 +3983,7 @@ int world_runtime::run(double run_seconds)
 	          m_peers.size());
 	save_all_players();   // flush every live player position on a clean shutdown
 	save_all_creatures(); // and the live creature population
+	m_sky.save();         // and the clock + per-map weather, so the sky resumes where it left off
 	m_clients.clear();
 	m_peers.clear();
 	m_game_listener.close();

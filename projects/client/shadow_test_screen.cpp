@@ -242,7 +242,9 @@ void shadow_test_screen::render_detail(renderer& target)
 		const int anchor_x = top_left_x - frame.pivot_x;
 		const int anchor_y = top_left_y - frame.pivot_y;
 
-		m_shadows.draw(target, mode, cell.sprite, cell.frame, anchor_x, anchor_y);
+		// no world/light exists here - inspect under the fixed historical projection
+		m_shadows.draw(target, mode, cell.sprite, cell.frame, anchor_x, anchor_y,
+		               default_shadow_projection);
 		m_objects[cell.sprite].draw(target, cell.frame, anchor_x, anchor_y);
 
 		body_font.draw_text_shadowed(
@@ -312,7 +314,8 @@ void shadow_test_screen::render_grid(renderer& target)
 		// with build_all_ids' filter, but keeps the two screens' shadow rule identical)
 		if (object_casts_shadow(display_id))
 		{
-			m_shadows.draw(target, mode, cell.sprite, cell.frame, anchor_x, anchor_y);
+			m_shadows.draw(target, mode, cell.sprite, cell.frame, anchor_x, anchor_y,
+			               default_shadow_projection);
 		}
 		m_objects[cell.sprite].draw(target, cell.frame, anchor_x, anchor_y);
 		target.set_render_scale(1.0f, 1.0f);

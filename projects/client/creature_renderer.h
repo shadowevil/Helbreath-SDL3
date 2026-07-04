@@ -31,7 +31,8 @@ public:
 
 	void draw(const hb::shared::game::entity& subject, int x, int y) override;
 	void draw_with_alpha(const hb::shared::game::entity& subject, int x, int y, std::uint8_t alpha) override;
-	void draw_shadow(const hb::shared::game::entity& subject, int x, int y, shadow_mode mode) override;
+	void draw_shadow(const hb::shared::game::entity& subject, int x, int y, shadow_mode mode,
+	                 const shadow_projection& projection) override;
 	void configure_entity(hb::shared::game::entity& subject) override;
 
 private:

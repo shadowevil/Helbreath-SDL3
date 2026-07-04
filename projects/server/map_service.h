@@ -102,6 +102,18 @@ public:
 
 	[[nodiscard]] std::size_t active_count() const { return m_active.size(); }
 
+	// The internal names of every loaded map - the per-map sky simulation seeds one state each.
+	[[nodiscard]] std::vector<std::string> map_names() const
+	{
+		std::vector<std::string> names;
+		names.reserve(m_active.size());
+		for (const auto& [name, entry] : m_active)
+		{
+			names.push_back(name);
+		}
+		return names;
+	}
+
 private:
 	struct loaded_map
 	{

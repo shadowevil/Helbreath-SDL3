@@ -80,6 +80,9 @@
     <ClCompile Include="item_hitmask.cpp" />
     <ClCompile Include="item_text.cpp" />
     <ClCompile Include="lang.cpp" />
+    <ClCompile Include="light_emitters.cpp" />
+    <ClCompile Include="map_environment.cpp" />
+    <ClCompile Include="weather.cpp" />
     <ClCompile Include="panel.cpp" />
     <ClCompile Include="fog_field.cpp" />
     <ClCompile Include="particle_system.cpp" />
@@ -153,7 +156,12 @@
     <ClInclude Include="item_hitmask.h" />
     <ClInclude Include="item_text.h" />
     <ClInclude Include="item_ui_constants.h" />
+    <ClInclude Include="fireflies.h" />
     <ClInclude Include="lang.h" />
+    <ClInclude Include="light_emitters.h" />
+    <ClInclude Include="map_environment.h" />
+    <ClInclude Include="object_tree_table.h" />
+    <ClInclude Include="weather.h" />
     <ClInclude Include="panel.h" />
     <ClInclude Include="fog_field.h" />
     <ClInclude Include="particle_system.h" />
@@ -178,6 +186,7 @@
     <ClInclude Include="graphics_settings.h" />
     <ClInclude Include="helbreath_game.h" />
     <ClInclude Include="in_game_screen.h" />
+    <ClInclude Include="light_source.h" />
     <ClInclude Include="loading_screen.h" />
     <ClInclude Include="login_screen.h" />
     <ClInclude Include="main_menu_screen.h" />

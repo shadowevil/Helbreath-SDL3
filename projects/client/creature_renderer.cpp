@@ -96,7 +96,8 @@ void creature_renderer::configure_entity(game::entity& subject)
 	subject.set_sheet_frame_counts(frames_per_direction);
 }
 
-void creature_renderer::draw_shadow(const game::entity& subject, int x, int y, shadow_mode mode)
+void creature_renderer::draw_shadow(const game::entity& subject, int x, int y, shadow_mode mode,
+                                    const shadow_projection& projection)
 {
 	if (mode == shadow_mode::off)
 	{
@@ -109,7 +110,7 @@ void creature_renderer::draw_shadow(const game::entity& subject, int x, int y, s
 	}
 	const std::size_t sheet = subject.action();
 	const std::size_t frame = subject.animation_frame();
-	art->shadow.draw(m_target, mode, sheet, frame, x, y);
+	art->shadow.draw(m_target, mode, sheet, frame, x, y, projection);
 }
 
 } // namespace hb::client

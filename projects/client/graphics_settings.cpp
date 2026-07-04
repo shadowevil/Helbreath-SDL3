@@ -121,6 +121,7 @@ graphics_settings load_graphics_settings(const std::filesystem::path& config_pat
 		settings.damage_numbers_sprite_font =
 			graphics.value("damage_numbers_sprite_font", settings.damage_numbers_sprite_font);
 		settings.antialiasing = graphics.value("antialiasing", settings.antialiasing);
+		settings.tree_sway = graphics.value("tree_sway", settings.tree_sway);
 		settings.action_bar_scale = graphics.value("action_bar_scale", settings.action_bar_scale);
 		settings.ui_scale = graphics.value("ui_scale", settings.ui_scale);
 		settings.cursor_scale = graphics.value("cursor_scale", settings.cursor_scale);
@@ -155,6 +156,7 @@ bool save_graphics_settings(const graphics_settings& settings, const std::filesy
 	graphics["shadow_mode"] = shadow_name(settings.shadow);
 	graphics["damage_numbers_sprite_font"] = settings.damage_numbers_sprite_font;
 	graphics["antialiasing"] = settings.antialiasing;
+	graphics["tree_sway"] = settings.tree_sway;
 	graphics["action_bar_scale"] = settings.action_bar_scale;
 	graphics["ui_scale"] = settings.ui_scale;
 	graphics["cursor_scale"] = settings.cursor_scale;

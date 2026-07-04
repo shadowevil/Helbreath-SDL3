@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphics_settings.h" // shadow_mode
+#include "shadow.h"            // shadow_projection
 
 #include "shared/game/entity.h"
 
@@ -90,9 +91,11 @@ public:
 		static_cast<void>(facing);
 	}
 
-	// Draws the entity's projected shadow at the same foot anchor, BEFORE the body. A no-op when the
-	// mode is off.
-	virtual void draw_shadow(const hb::shared::game::entity& subject, int x, int y, shadow_mode mode) = 0;
+	// Draws the entity's projected shadow at the same foot anchor, BEFORE the body, laid along the
+	// caller-computed per-caster projection (the caller owns the world light; the renderer only draws).
+	// A no-op when the mode is off or the projection strength is zero.
+	virtual void draw_shadow(const hb::shared::game::entity& subject, int x, int y, shadow_mode mode,
+	                         const shadow_projection& projection) = 0;
 
 	// Feeds the entity its art's REAL per-action frame counts so its animation clock indexes the right
 	// direction block (call once, right after constructing a streamed entity). The base no-ops: a
