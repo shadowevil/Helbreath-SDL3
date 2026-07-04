@@ -3,6 +3,7 @@
 #include "dialog.h"
 #include "inventory_panel.h"  // panel_item
 #include "item_drop_target.h" // the doll/equip box accepts a bag item dropped on it (-> equip)
+#include "item_hitmask.h"     // pixel-perfect equip-doll hit-testing
 #include "sprite_collection.h"
 #include "ui_controls.h" // scroll_view, dropdown
 
@@ -75,6 +76,12 @@ public:
 		int hand_damage_min = 1;
 		int hand_damage_max = 5;
 		int str_damage_bonus_bp = 1000;
+		// attack pacing + percentage-defense config (streamed at world-enter): attack_swing_ms is one full swing
+		// (drives Attack Speed + DPS); defense_k / defense_cap_pct drive the Damage Reduction % (the same formula
+		// the server uses: reduction = min(cap, defense / (defense + k))).
+		int attack_swing_ms = 600;
+		int defense_k = 60;
+		int defense_cap_pct = 80;
 	};
 	void set_stats(const sheet_stats& stats) { m_stats = stats; }
 	// opens the Level-Up allocate dialog. The owner (in_game_screen) wires this - it owns the connection the
@@ -145,6 +152,10 @@ private:
 
 	sprite_collection m_doll; // equip_doll_{male,female}.pak (body / underwear / hair masks)
 	int m_doll_sex = -1;
+	// pixel-perfect masks for the equip-atlas frames, so a click on the doll figure resolves to the piece whose
+	// OPAQUE art is under the cursor (the cape's body-cutout hole passes clicks through to the armor beneath),
+	// not just the front-most bounding box. Lazily loaded; mutable so the const hit-test can prime it.
+	mutable item_hitmask m_equip_masks;
 
 	hb::shared::game::appearance m_look{};
 	std::vector<panel_item> m_items;
@@ -152,6 +163,10 @@ private:
 	std::function<void(std::uint64_t)> m_on_equip; // a bag item dropped on the window equips it
 	std::function<void()> m_on_level_up;           // opens the allocate dialog (owner-wired)
 	bool m_level_up_hover = false;
+	// a slow brightness breathe for the Level-Up button while points are unspent: m_points_pulse rides 0..1 off
+	// the accumulating phase, driven in update() and read by render_page_footer.
+	double m_pulse_phase = 0.0;
+	double m_points_pulse = 0.0;
 
 	// live banner data (fed by the owner); falls back to the sample strings when unset
 	std::string m_char_name;

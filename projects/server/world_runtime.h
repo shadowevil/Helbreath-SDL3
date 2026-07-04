@@ -433,6 +433,9 @@ private:
 	// Revive a dead player: clear the dead flag, restore full hp, and warp to revive_destination (the faction-
 	// home town spawn), snapping + re-streaming there and refreshing the hp bar. Reuses the warp path.
 	void revive_player(client_session& session, double now);
+	// Recall a LIVE player to a random spawn point of their faction-home town (debug convenience, Escape). Reuses
+	// the warp path; hp/death are untouched. A no-op message for a dead player (they must revive first).
+	void recall_player(client_session& session);
 	// Retire creatures whose dying linger has elapsed: tell every observer that knows them they vanished and
 	// erase them from the live population. (Respawn on the spawn timer is a later slice.)
 	void reap_dead_creatures(double now);

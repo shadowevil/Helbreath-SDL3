@@ -11,6 +11,7 @@
 #include "sprite.h"
 #include "ui_colors.h"
 
+#include "shared/game/item.h" // sex_can_wear (red restriction line)
 #include "shared/game/pak.h"
 
 #include <algorithm>
@@ -65,6 +66,7 @@ constexpr color tooltip_divider_color{96, 90, 78, 255};   // the rule between th
 constexpr color tooltip_name_color{245, 245, 245, 255};   // white item name
 constexpr color tooltip_stat_color{200, 200, 205, 255};   // light grey item stats (type / material / equip)
 constexpr color tooltip_effect_color{150, 210, 150, 255}; // soft green use-effect line (reads as beneficial)
+constexpr color tooltip_restriction_color{224, 96, 84, 255}; // red: a restriction the current player VIOLATES
 constexpr color tooltip_desc_color{162, 162, 165, 255};   // readable grey description (dark but legible)
 
 float panel_scale(const screen_context& ctx)
@@ -314,8 +316,12 @@ void draw_item_tooltip(renderer& target, screen_context& ctx, const panel_item& 
 		}
 		if (has_gender)
 		{
+			// draw the restriction RED when the current player cannot wear it (a sex the player is not), so an
+			// un-equippable garment reads as blocked; normal stat color when the player matches (or sex unknown).
+			const bool blocked = ctx.wearer_sex >= 0 &&
+			                     !hb::shared::game::sex_can_wear(item.sex_restriction, ctx.wearer_sex);
 			stat_font.draw_text_scaled(target, gender_str, static_cast<float>(text_x), static_cast<float>(y),
-			                           tooltip_stat_scale, tooltip_stat_color);
+			                           tooltip_stat_scale, blocked ? tooltip_restriction_color : tooltip_stat_color);
 			y += stat_h;
 		}
 		if (has_effect)

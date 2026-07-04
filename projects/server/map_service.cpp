@@ -155,6 +155,12 @@ std::optional<spawn_point> map_service::resolve_spawn(std::string_view map_name,
 	return result;
 }
 
+std::vector<spawn_point> map_service::spawn_points_of(std::string_view map_name) const
+{
+	const auto found = m_active.find(map_name);
+	return found == m_active.end() ? std::vector<spawn_point>{} : found->second.initial_points;
+}
+
 void map_service::load_map_objects(loaded_map& entry, const std::string& name,
                                    hb::shared::db::database& world)
 {

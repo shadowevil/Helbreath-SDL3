@@ -251,6 +251,8 @@ void write_character_list(payload_writer& writer, const std::vector<character_su
 		writer.write_fixed_string(entry.name, character_name_size);
 		write_appearance(writer, entry.look);
 		writer.write_u16(entry.level);
+		write_worn(writer, entry.worn);
+		writer.write_string(entry.map_name);
 	}
 }
 
@@ -265,6 +267,8 @@ std::vector<character_summary> read_character_list(payload_reader& reader)
 		entry.name = reader.read_fixed_string(character_name_size);
 		read_appearance(reader, entry.look);
 		entry.level = reader.read_u16();
+		read_worn(reader, entry.worn);
+		entry.map_name = reader.read_string();
 		characters.push_back(std::move(entry));
 	}
 	return characters;
@@ -603,6 +607,8 @@ message world_enter_response::serialize() const
 	writer.write_u16(hand_damage_min);
 	writer.write_u16(hand_damage_max);
 	writer.write_u16(str_damage_bonus_bp);
+	writer.write_u16(defense_k);
+	writer.write_u16(defense_cap_pct);
 	writer.write_u8(faction);
 	writer.write_u8(engagement);
 	writer.write_i32(criminal_count);
@@ -647,6 +653,8 @@ std::optional<world_enter_response> world_enter_response::deserialize(const mess
 		response.hand_damage_min = reader.read_u16();
 		response.hand_damage_max = reader.read_u16();
 		response.str_damage_bonus_bp = reader.read_u16();
+		response.defense_k = reader.read_u16();
+		response.defense_cap_pct = reader.read_u16();
 		response.faction = reader.read_u8();
 		response.engagement = reader.read_u8();
 		response.criminal_count = reader.read_i32();
@@ -746,6 +754,22 @@ message revive_request::serialize() const
 std::optional<revive_request> revive_request::deserialize(const message& received)
 {
 	return read_message<revive_request>(received, [](payload_reader& reader, auto& request)
+	{
+		static_cast<void>(reader);
+		static_cast<void>(request);
+	});
+}
+
+message recall_request::serialize() const
+{
+	// no payload: the identity is the connection it arrives on
+	payload_writer writer(id);
+	return writer.take();
+}
+
+std::optional<recall_request> recall_request::deserialize(const message& received)
+{
+	return read_message<recall_request>(received, [](payload_reader& reader, auto& request)
 	{
 		static_cast<void>(reader);
 		static_cast<void>(request);

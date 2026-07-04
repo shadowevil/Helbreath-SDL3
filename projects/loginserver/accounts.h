@@ -28,7 +28,10 @@ struct enter_game_prep
 class account_service
 {
 public:
-	account_service(hb::shared::db::database& player_db, std::string pepper);
+	// world_db is read-only here (opened without migrations by app.cpp) and is used only to resolve a
+	// character's equipped item ids into display ids for the select-screen doll. It may be closed (world.db
+	// unavailable), in which case dolls simply carry no gear.
+	account_service(hb::shared::db::database& player_db, hb::shared::db::database& world_db, std::string pepper);
 
 	// Authorizes an enter-game request: re-authenticates the account and confirms it owns
 	// the named character, returning the account/character ids for the world preload. Does
@@ -65,6 +68,7 @@ private:
 	                         const hb::shared::net::character_create_request& request);
 
 	hb::shared::db::database& m_player_db;
+	hb::shared::db::database& m_world_db; // read-only: equipped item_id -> display_id/equip_position for dolls
 	std::string m_pepper;
 
 	// every request re-authenticates statelessly, but the stored-hash cost is

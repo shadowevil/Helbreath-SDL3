@@ -97,6 +97,9 @@ struct combat_derived
 	int defense = 0;
 	int damage_min = 0;
 	int damage_max = 0;
+	int damage_reduction_pct = 0; // min(cap, defense/(defense+k)) * 100 - mirrors the server's mitigation
+	double attack_speed = 0.0;    // full swings per second (1000 / attack_swing_ms)
+	double dps = 0.0;             // average damage x attack_speed
 };
 
 combat_derived compute_combat(const character_sheet_dialog::sheet_stats& s, std::span<const panel_item> items)
@@ -127,6 +130,14 @@ combat_derived compute_combat(const character_sheet_dialog::sheet_stats& s, std:
 		std::clamp(static_cast<double>(strength - s.stat_base) / span, 0.0, 1.0) * (s.str_damage_bonus_bp / 1000.0);
 	out.damage_min = static_cast<int>(std::lround(base_min * (1.0 + str_frac)));
 	out.damage_max = static_cast<int>(std::lround(base_max * (1.0 + str_frac)));
+	// percentage-defense mitigation, exactly as the server rolls it: reduction = min(cap, defense/(defense + k))
+	const double k = static_cast<double>(std::max(1, s.defense_k));
+	const double raw_reduction = static_cast<double>(out.defense) / (static_cast<double>(out.defense) + k);
+	out.damage_reduction_pct = std::min(s.defense_cap_pct, static_cast<int>(std::lround(raw_reduction * 100.0)));
+	// attack speed (full swings per second) + DPS (average damage across that cadence)
+	out.attack_speed = s.attack_swing_ms > 0 ? 1000.0 / static_cast<double>(s.attack_swing_ms) : 0.0;
+	const double avg_damage = (static_cast<double>(out.damage_min) + static_cast<double>(out.damage_max)) / 2.0;
+	out.dps = avg_damage * out.attack_speed;
 	return out;
 }
 
@@ -137,21 +148,26 @@ std::vector<stat_category> all_categories(const character_sheet_dialog::sheet_st
                                           std::span<const panel_item> items)
 {
 	const auto over = [](std::uint64_t a, std::uint64_t b) { return std::format("{} / {}", a, b); };
-	// the seven primary attributes in canonical order (str, vit, dex, int, mag, spi, agi)
-	constexpr const char* attribute_ids[] = {"charsheet.str", "charsheet.vit", "charsheet.dex", "charsheet.int",
-	                                         "charsheet.mag", "charsheet.spi", "charsheet.agi"};
+	// the seven primary attributes in canonical order (str, vit, dex, int, mag, spi, agi), shown with their FULL
+	// names in standard casing (reusing the character-creation labels) - there is room in the wider dialog.
+	constexpr const char* attribute_ids[] = {"charcreate.strength",     "charcreate.vitality",
+	                                         "charcreate.dexterity",    "charcreate.intelligence",
+	                                         "charcreate.magic",        "charcreate.spirit",
+	                                         "charcreate.agility"};
 	std::vector<stat_row> attribute_rows;
 	for (std::size_t i = 0; i < std::size(attribute_ids); ++i)
 	{
 		attribute_rows.push_back({lang::get(attribute_ids[i]), std::format("{}", s.attributes[i])});
 	}
-	attribute_rows.push_back({lang::get("charsheet.unspent"), std::format("{}", s.unspent_points)});
 	const combat_derived combat = compute_combat(s, items);
 	return {
 		{lang::get("charsheet.attributes"), std::move(attribute_rows)},
 		{lang::get("charsheet.combat"),
 		 {{lang::get("charsheet.damage"), std::format("{}-{}", combat.damage_min, combat.damage_max)},
-		  {lang::get("charsheet.defense"), std::format("{}", combat.defense)}}},
+		  {lang::get("charsheet.attack_speed"), std::format("{:.2f}/s", combat.attack_speed)},
+		  {lang::get("charsheet.dps"), std::format("{:.1f}", combat.dps)},
+		  {lang::get("charsheet.defense"), std::format("{}", combat.defense)},
+		  {lang::get("charsheet.damage_reduction"), std::format("{}%", combat.damage_reduction_pct)}}},
 		{lang::get("charsheet.general"),
 		 {{lang::get("charsheet.level"), std::format("{}", s.level)},
 		  {lang::get("charsheet.exp"),
@@ -183,13 +199,62 @@ void draw_stat_line(renderer& target, font& f, int left_x, int right_x, int y, s
 	f.draw_text_shadowed(target, value, right_x - f.measure_text(value), y, stat_value_color, status_shadow);
 }
 
+// the display name of an EMPTY equip slot (what goes there), shown as a hover tooltip. Keyed by equip_position;
+// the strings are the shared item.equip.* labels (Head, Body, Cape, One-Handed, ...).
+std::string_view slot_lang_id(int equip_position)
+{
+	using ep = game::equip_position;
+	switch (static_cast<ep>(equip_position))
+	{
+	case ep::head: return "item.equip.head";
+	case ep::body: return "item.equip.body";
+	case ep::arms: return "item.equip.arms";
+	case ep::pants: return "item.equip.pants";
+	case ep::leggings: return "item.equip.leggings";
+	case ep::neck: return "item.equip.neck";
+	case ep::back: return "item.equip.back";
+	case ep::right_hand: return "item.equip.right_hand";
+	case ep::two_hand: return "item.equip.two_hand";
+	case ep::left_hand: return "item.equip.left_hand";
+	case ep::right_finger: return "item.equip.right_finger";
+	case ep::left_finger: return "item.equip.left_finger";
+	default: return "item.equip.head";
+	}
+}
+
+constexpr color tooltip_fill{18, 16, 15, 235};
+constexpr color tooltip_border{120, 108, 88, 255};
+constexpr color tooltip_text{206, 198, 180, 255};
+
+// a small one-line tooltip box at the cursor (empty-slot label). Drawn unscaled at 1:1 like the item tooltip;
+// kept on-screen by flipping to the other side of the cursor near the right/bottom edges.
+void draw_label_tooltip(renderer& target, screen_context& ctx, std::string_view text)
+{
+	font& f = ctx.dialog_font_label;
+	constexpr int pad = 5;
+	const int tw = f.measure_text(text);
+	const int th = f.get_line_height();
+	const int bw = tw + 2 * pad;
+	const int bh = th + 2 * pad;
+	constexpr int ui_view_height = 480; // the UI view is always 480 tall (renderer: ui_width() x 480)
+	const int ui_w = target.ui_width();
+	int x = ctx.mouse_x + 14;
+	int y = ctx.mouse_y + 18;
+	if (x + bw > ui_w) x = ctx.mouse_x - bw - 6;
+	if (y + bh > ui_view_height) y = ctx.mouse_y - bh - 6;
+	const rect box{x, y, bw, bh};
+	target.fill_rect(box, tooltip_fill);
+	stroke_rect(target, box, tooltip_border);
+	f.draw_text_shadowed(target, text, box.x + pad, box.y + pad, tooltip_text, status_shadow);
+}
+
 } // namespace
 
 character_sheet_dialog::character_sheet_dialog()
 	: closable_dialog(dialog_id::character_sheet, std::string(lang::get("charsheet.title")), dialog_tier::normal),
 	  m_doll("sheet_doll")
 {
-	set_size(268, 392);
+	set_size(335, 392); // 25% wider than the original 268 so the stat columns + combat lines breathe
 }
 
 void character_sheet_dialog::set_items(std::span<const panel_item> items)
@@ -275,11 +340,14 @@ int character_sheet_dialog::equip_overlay_pos(const panel_item& item, int sex, i
 
 std::uint64_t character_sheet_dialog::doll_item_at(int local_x, int local_y, screen_context& ctx) const
 {
-	// the worn item whose on-doll overlay the point lands on - a bounding-box test against each equip frame,
-	// positioned exactly as draw_doll places it. The equipped pieces overlap on the body, so the FRONT-most
-	// (last-drawn) match wins; the equip slots give the pixel-precise per-item grab.
+	// the worn item whose on-doll art the point actually lands ON, tested PIXEL-PERFECT (with a small margin,
+	// like the inventory) against each equip frame's opaque silhouette. A bounding-box test let a piece with a
+	// large transparent frame - the cape, whose art bakes a body-shaped HOLE - swallow clicks meant for the
+	// armor showing through that hole; testing the real silhouette lets those pass to the piece underneath.
+	// The front-most (highest layer_order) OPAQUE hit wins.
+	constexpr int doll_hit_margin = 2; // matches the inventory's slight grab margin
+	m_equip_masks.ensure_loaded(ctx.asset_root / "sprites" / "item_atlases.pak", item_catalog::equip_atlas_sprite);
 	const int sex = m_look.sex % game::appearance_sex_count;
-	sprite& equip = ctx.item_atlases[item_catalog::equip_atlas_sprite];
 	std::uint64_t hit = 0;
 	int best_order = -1;
 	for (const panel_item& item : m_items)
@@ -291,19 +359,18 @@ std::uint64_t character_sheet_dialog::doll_item_at(int local_x, int local_y, scr
 		{
 			continue;
 		}
-		// sprite::draw places the content at (draw_pos + frame pivot), so the hit box must add the pivot too -
-		// equip frames carry large pivots, so without this the grab box sits tens of px off the drawn art.
-		const hb::shared::pak::sprite_frame f = equip.get_frame(static_cast<std::size_t>(frame));
-		const rect box{draw_x + f.pivot_x, draw_y + f.pivot_y, f.logical_width(), f.logical_height()};
-		if (box.contains(local_x, local_y))
+		// hit_test folds in the frame pivot exactly as sprite::draw does, so rel is the cursor relative to the
+		// piece's DRAW ORIGIN (draw_x/draw_y). A transparent spot (the cape's cutout) simply misses here.
+		if (!m_equip_masks.hit_test(frame, local_x - draw_x, local_y - draw_y, doll_hit_margin))
 		{
-			// pick the VISUALLY front-most piece: draw_doll draws by equip_layer_order, so the highest order is
-			// on top. >= keeps the later m_items entry on a tie, mirroring draw_doll's stable_sort tie order.
-			if (const int order = equip_layer_order(item.equip_position); order >= best_order)
-			{
-				best_order = order;
-				hit = item.guid;
-			}
+			continue;
+		}
+		// pick the VISUALLY front-most piece: draw_doll draws by equip_layer_order, so the highest order is on
+		// top. >= keeps the later m_items entry on a tie, mirroring draw_doll's stable_sort tie order.
+		if (const int order = equip_layer_order(item.equip_position); order >= best_order)
+		{
+			best_order = order;
+			hit = item.guid;
 		}
 	}
 	return hit;
@@ -554,7 +621,9 @@ void character_sheet_dialog::draw_slot(renderer& target, screen_context& ctx, co
 	const int scaled_w = std::max(1, static_cast<int>(std::lround(icon_w * scale)));
 	const int scaled_h = std::max(1, static_cast<int>(std::lround(icon_h * scale)));
 	const rect dest{cx - scaled_w / 2, cy - scaled_h / 2, scaled_w, scaled_h};
-	target.push_clip(cell);
+	// clip 1px INSIDE the slot border on every side, so a slightly-oversized icon is trimmed to the inner well
+	// and never bleeds onto the border line.
+	target.push_clip(rect{cell.x + 1, cell.y + 1, cell.width - 2, cell.height - 2});
 	icons.draw_scaled(target, static_cast<std::size_t>(frame), dest);
 	target.pop_clip();
 }
@@ -590,8 +659,8 @@ int character_sheet_dialog::page_content_height(int /*page*/) const
 
 namespace
 {
-constexpr int level_up_btn_w = 74; // kit_btn_l
-constexpr int level_up_btn_h = 17;
+constexpr int level_up_btn_w = 73; // kit_btn_l baked size (was a stale 74x17; the current bake is 73x19)
+constexpr int level_up_btn_h = 19;
 constexpr int footer_pad = 3; // tightened band around the Level-Up button
 
 // the Level-Up button, anchored bottom-right of the footer band
@@ -610,16 +679,21 @@ int character_sheet_dialog::page_footer_height(int /*page*/) const
 void character_sheet_dialog::render_page_footer(renderer& target, int /*page*/, const rect& footer,
                                                 screen_context& ctx)
 {
-	// a subtle separator above the band, the unspent-point count at the left, then the Level-Up button
+	// a subtle separator above the band, then the Level-Up button (the unspent-points count was removed - the
+	// pulsing Level-Up button IS the "you have points" signal now, see the brightness pulse below).
 	target.fill_rect(rect{footer.x, footer.y, footer.width, 1}, color{90, 78, 60, 180});
-	font& body = ctx.dialog_font_regular;
-	const int text_y = footer.y + (footer.height - body.get_line_height()) / 2;
-	const std::string points =
-		std::vformat(std::string(lang::get("charsheet.unspent_points")), std::make_format_args(m_stats.unspent_points));
-	body.draw_text_shadowed(target, points, footer.x + footer_pad, text_y, stat_label_color, status_shadow);
-	draw_kit_button(target, ctx.ui_widgets[ui_widgets::buttons], ctx.dialog_font_label,
-	                level_up_button_rect(footer), lang::get("charsheet.level_up"), ui_widgets::kit_btn_l_normal,
-	                m_level_up_hover, false);
+	const rect button = level_up_button_rect(footer);
+	draw_kit_button(target, ctx.ui_widgets[ui_widgets::buttons], ctx.dialog_font_label, button,
+	                lang::get("charsheet.level_up"), ui_widgets::kit_btn_l_normal, m_level_up_hover, false);
+	// when points are waiting to spend, pulse the button brightness (a gentle additive breathe) so it draws the
+	// eye without a separate badge. Re-draw the button's OWN art additively (not a flat rect) so the glow is
+	// exactly the button's shape + size. m_points_pulse is a 0..1 triangle driven in update().
+	if (m_stats.unspent_points > 0)
+	{
+		const auto glow = static_cast<std::uint8_t>(std::lround(130.0 * m_points_pulse));
+		ctx.ui_widgets[ui_widgets::buttons].draw_tinted_additive(target, ui_widgets::kit_btn_l_normal, button.x,
+		                                                         button.y, color{255, 232, 168, glow});
+	}
 }
 
 bool character_sheet_dialog::handle_page_footer_event(const event& incoming, int /*page*/, const rect& footer,
@@ -744,13 +818,18 @@ void character_sheet_dialog::render_unscaled_overlay(renderer& target, screen_co
 		inventory_panel::render_held_tooltip(target, ctx, m_items, m_drag_guid);
 		return;
 	}
-	// the equip slot under the cursor shows its item's tooltip...
+	// the equip slot under the cursor shows its item's tooltip; an EMPTY slot shows a label naming the slot.
 	if (m_hover_slot >= 0 && m_hover_slot < static_cast<int>(m_slot_rects.size()))
 	{
-		const panel_item* worn = equipped_in(m_slot_rects[static_cast<std::size_t>(m_hover_slot)].equip_position);
+		const int slot_pos = m_slot_rects[static_cast<std::size_t>(m_hover_slot)].equip_position;
+		const panel_item* worn = equipped_in(slot_pos);
 		if (worn != nullptr)
 		{
 			inventory_panel::render_item_tooltip(target, ctx, *worn);
+		}
+		else
+		{
+			draw_label_tooltip(target, ctx, lang::get(slot_lang_id(slot_pos)));
 		}
 		return;
 	}
@@ -933,6 +1012,10 @@ void character_sheet_dialog::update(double step_seconds)
 	{
 		m_double_click_timer = std::max(0.0, m_double_click_timer - step_seconds);
 	}
+	// gentle brightness "breathe" for the Level-Up button while points are unspent (~1.7s period, 0..1)
+	constexpr double pulse_speed = 3.6; // rad/s
+	m_pulse_phase += step_seconds * pulse_speed;
+	m_points_pulse = 0.5 + 0.5 * std::sin(m_pulse_phase);
 }
 
 } // namespace hb::client

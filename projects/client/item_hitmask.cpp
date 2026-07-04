@@ -21,7 +21,7 @@ constexpr int alpha_solid_threshold = 16;
 
 } // namespace
 
-bool item_hitmask::ensure_loaded(const std::filesystem::path& atlas_pak)
+bool item_hitmask::ensure_loaded(const std::filesystem::path& atlas_pak, std::size_t sprite_index)
 {
 	if (m_attempted)
 	{
@@ -31,13 +31,12 @@ bool item_hitmask::ensure_loaded(const std::filesystem::path& atlas_pak)
 	try
 	{
 		const hb::shared::pak::pak_file pak = hb::shared::pak::load(atlas_pak);
-		if (item_catalog::pack_atlas_sprite >= pak.sprites.size())
+		if (sprite_index >= pak.sprites.size())
 		{
-			log::warning("item_hitmask: {} has no pack sprite (slot {})", atlas_pak.string(),
-			             item_catalog::pack_atlas_sprite);
+			log::warning("item_hitmask: {} has no sprite at slot {}", atlas_pak.string(), sprite_index);
 			return false;
 		}
-		const hb::shared::pak::sprite& sheet = pak.sprites[item_catalog::pack_atlas_sprite];
+		const hb::shared::pak::sprite& sheet = pak.sprites[sprite_index];
 		int sheet_w = 0;
 		int sheet_h = 0;
 		int channels = 0;

@@ -377,13 +377,13 @@ private:
 	// per-tile no-damage pad, m_map.is_nodamage) forbids combat. The server is the authority that no-ops it.
 	bool m_map_damage_allowed = true;
 
-	// static map objects: the runtime art (objects.pak, loaded once). Placements arrive only from the
-	// server stream. Drawn through the camera with each object's pivot + alpha, depth-split by the player.
-	sprite_collection m_objects{"objects"};
-	// projected shadows for the object art (built lazily from the same objects.pak, indexed by the same
-	// (sheet, frame)). The shadow style is read from the live graphics settings each draw; flat ground
-	// decals are skipped (they cast no shadow).
-	shadow_caster m_object_shadows;
+	// static map objects: the runtime art (objects.pak) + its projected shadows now live SESSION-SCOPED in
+	// screen_context (m_context.object_sprites / object_shadows), preloaded once at the loading screen - so
+	// entering a map / teleporting never re-decodes the (global, map-independent) objects.pak. Placements arrive
+	// only from the server stream; drawn through the camera with each object's pivot + alpha, depth-split by
+	// the player. The shadow style is read from the live graphics settings each draw; flat ground decals cast
+	// none. load_map_objects() is a fallback that ensures the shared art is resident for boot paths that skip
+	// the loading screen (debug start screens).
 	// how long the on-screen "Shadows: <mode>" label stays up after the 'o' toggle (counts down to 0).
 	double m_shadow_label_seconds = 0.0;
 	// the player's vital pools + hunger, from the world-enter response (current updates as combat/regen
@@ -423,6 +423,11 @@ private:
 		int hand_damage_min = 1;
 		int hand_damage_max = 5;
 		int str_damage_bonus_bp = 1000;
+		// attack pacing + percentage-defense config (also server-streamed) the sheet's Combat view mirrors for
+		// Attack Speed / DPS and the Damage Reduction %.
+		int attack_swing_ms = 600;
+		int defense_k = 60;
+		int defense_cap_pct = 80;
 	};
 	stat_state m_stats;
 	// the Character sheet's two stat-column category selections, persisted here (the dialog is recreated each
@@ -499,6 +504,13 @@ private:
 	bool m_mouse_held = false;
 	bool m_right_held = false;
 	int m_hud_pressed_action = -1; // action-grid cell held down by the mouse (placeholder feedback), or -1
+	// a slow brightness breathe for the action-bar Character button while stat points are unspent (mirrors the
+	// sheet's Level-Up pulse). m_hud_pulse rides 0..1 off the accumulating phase, driven in update().
+	double m_hud_pulse_phase = 0.0;
+	double m_hud_pulse = 0.0;
+	// client-side cooldown so the Escape recall cannot be spammed (counts down in update()); a press is ignored
+	// while > 0.
+	double m_recall_cooldown_seconds = 0.0;
 	dialog_manager m_dialogs;       // in-game dialog windows (Settings, Character, and the inventory)
 	portrait_compositor m_portrait; // the character head portrait drawn inside the HUD portrait ring
 	// the player's bag contents, fed to the open inventory window each frame. Replaced wholesale from each
@@ -543,6 +555,9 @@ private:
 	void send_use_item(std::uint64_t guid);
 	// Ask the server to revive the dead player at their home-town spawn (no-op when not networked).
 	void send_revive_request();
+	// Ask the server to recall (warp) the live player to a random town spawn - the Escape debug convenience.
+	// Rate-limited by m_recall_cooldown_seconds so it cannot be spammed. No-op when not networked.
+	void send_recall_request();
 	// Submit a staged stat-point batch (per-stat deltas, canonical order) to the server (no-op when not
 	// networked). The server validates + recomputes vitals + persists and re-sends the authoritative stats.
 	void send_allocate_stats(const std::array<int, 7>& deltas);

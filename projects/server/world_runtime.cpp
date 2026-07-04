@@ -601,6 +601,9 @@ hb::shared::net::world_enter_response world_runtime::handle_world_enter(
 	response.hand_damage_max = static_cast<std::uint16_t>(std::max(0, m_combat.hand_damage_max));
 	response.str_damage_bonus_bp = static_cast<std::uint16_t>(
 		std::clamp(std::lround(m_combat.str_damage_bonus_max * 1000.0), 0L, 65535L));
+	response.defense_k = static_cast<std::uint16_t>(std::clamp(m_combat.defense_k, 0, 65535));
+	response.defense_cap_pct =
+		static_cast<std::uint16_t>(std::clamp(std::lround(m_combat.defense_cap * 100.0), 0L, 100L));
 	response.faction = static_cast<std::uint8_t>(session.entity.get_faction());
 	response.engagement = static_cast<std::uint8_t>(session.entity.get_engagement());
 	response.criminal_count = session.entity.get_criminal_count();
@@ -718,6 +721,15 @@ void world_runtime::service_clients(double now)
 					if (hb::shared::net::revive_request::deserialize(incoming) && client->dead)
 					{
 						revive_player(*client, now);
+					}
+				}
+				else if (id == hb::shared::net::message_id::recall_request)
+				{
+					// debug convenience (Escape): warp a LIVE player to a random town spawn. Not gated on death,
+					// hp untouched. A dead player must revive first (recall does not resurrect).
+					if (hb::shared::net::recall_request::deserialize(incoming) && !client->dead)
+					{
+						recall_player(*client);
 					}
 				}
 				else if (id == hb::shared::net::message_id::allocate_stats_request)
@@ -2893,6 +2905,30 @@ void world_runtime::revive_player(client_session& session, double now)
 	          home.dest_map);
 }
 
+void world_runtime::recall_player(client_session& session)
+{
+	// warp a LIVE player to a RANDOM spawn point of their faction-home town (a debug convenience bound to
+	// Escape). Reuses the warp path (map switch + AOI re-stream + persist); hp/death are untouched. If the town
+	// has more than one spawn point we pick one at random, else the single one (or the initial-point sentinel
+	// as a last resort when none are enumerable).
+	map_teleport dest = revive_destination(session); // the faction-home map, initial-point sentinel by default
+	const std::vector<spawn_point> points = m_maps.spawn_points_of(dest.dest_map);
+	if (!points.empty())
+	{
+		const int pick = m_roll.range(0, static_cast<int>(points.size()) - 1);
+		dest.dest_x = points[static_cast<std::size_t>(pick)].x;
+		dest.dest_y = points[static_cast<std::size_t>(pick)].y;
+	}
+	if (!perform_warp(session, dest))
+	{
+		log::error("recall: town spawn for player {} ('{}') did not resolve on '{}'", session.entity.id(),
+		           session.name, dest.dest_map);
+		return;
+	}
+	log::info("player {} ({}) recalled to a '{}' spawn ({},{})", session.entity.id(), session.name,
+	          dest.dest_map, dest.dest_x, dest.dest_y);
+}
+
 void world_runtime::reap_dead_creatures(double now)
 {
 	for (auto it = m_npcs.begin(); it != m_npcs.end();)
@@ -3816,7 +3852,6 @@ int world_runtime::run(double run_seconds)
 				respawn_creatures(now); // refill spawns toward their cap after kills (the dummy + monsters return)
 				m_last_respawn_seconds = now;
 			}
-			resolve_pending_teleports(now); // fire teleports whose mover finished sliding (warp + AOI flush below)
 			regen_players(now);             // slow base HP regen (entity_hp pushes flush in service_clients)
 			if (now - m_last_despawn_seconds >= ground_despawn_check_interval_seconds)
 			{
@@ -3831,6 +3866,11 @@ int world_runtime::run(double run_seconds)
 			recheck_cache(now); // force-push any cache resource whose world.db data changed (queued below)
 			m_last_cache_recheck_seconds = now;
 		}
+
+		// fire teleports whose mover finished sliding on the 2ms POLL (not the 50ms sim tick): a teleport that
+		// is ready otherwise waited up to a full tick for the warp to land. Cheap (a timestamp check per
+		// session); the warp + AOI it queues flush in the service_clients pass immediately below.
+		resolve_pending_teleports(now);
 
 		service_clients(now); // flush queued messages + read/dispatch incoming client packets, every iteration
 		if (now - m_last_world_save_seconds >= world_save_interval_seconds)

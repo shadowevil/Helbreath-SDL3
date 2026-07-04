@@ -74,6 +74,11 @@ public:
 
 	[[nodiscard]] const hb::shared::game::map_data* map_of(std::string_view map_name) const;
 
+	// Every stored initial spawn point of a loaded map, in point_index order (empty if the map is not
+	// active/loaded). The world server uses this to pick a RANDOM spawn (the debug recall), rolling the index
+	// with its own rng - map_service has no rng and its readers are const.
+	[[nodiscard]] std::vector<spawn_point> spawn_points_of(std::string_view map_name) const;
+
 	// Whether combat damage is permitted anywhere on this map (world.db maps.damage_allowed). Buildings /
 	// safe towns set it false; the wilderness and dungeons leave it true. An unknown/unloaded map reports
 	// true (no special restriction). Per-tile no-damage pads are a separate check (map_data::is_nodamage).

@@ -196,6 +196,19 @@ void sprite::draw_tinted_scaled(renderer& target, std::size_t frame_index, const
 	                          static_cast<float>(dest.width), static_cast<float>(dest.height), tint);
 }
 
+void sprite::draw_tinted_scaled_additive(renderer& target, std::size_t frame_index, const rect& dest,
+                                         const color& tint)
+{
+	const hb::shared::pak::sprite_frame* frame = resolve_frame(frame_index);
+	if (frame == nullptr || dest.width <= 0 || dest.height <= 0)
+	{
+		return;
+	}
+	const rect source{frame->x, frame->y, frame->width, frame->height};
+	target.draw_tinted_scaled_additive(*m_sheet, source, static_cast<float>(dest.x), static_cast<float>(dest.y),
+	                                   static_cast<float>(dest.width), static_cast<float>(dest.height), tint);
+}
+
 void sprite::draw_partial_width(renderer& target, std::size_t frame_index, int x, int y, int clip_width)
 {
 	const hb::shared::pak::sprite_frame* frame = resolve_frame(frame_index);

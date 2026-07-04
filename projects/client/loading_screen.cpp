@@ -5,9 +5,11 @@
 #include "lang.h"
 #include "main_menu_screen.h"
 #include "screen_manager.h"
+#include "shadow.h" // shadow_caster (preloaded object shadows)
 
 #include "shared/game/pak.h"
 #include "shared/game/version.h"
+#include "shared/util/log.h"
 
 #include <algorithm>
 #include <array>
@@ -37,8 +39,10 @@ constexpr int text_gap = 6; // gap between the "Loading..." line and the bar abo
 constexpr int bar_fill_offset_x = 26;
 constexpr int bar_fill_offset_y = 8;
 
-// demo: one full reveal stands in for real loading until the streamed-asset state machine arrives
-constexpr double demo_fill_seconds = 3.0;
+// the bar sweeps to full over this, THEN the one-shot bulk preload runs (blocking) and the screen advances.
+// It gives the loading UI a moment to draw before the blocking decode, so the screen never flashes black; the
+// real cost is the preload itself, not a fake timer (this replaced a hardcoded 3s "demo fill" wait).
+constexpr double bar_reveal_seconds = 0.4;
 
 constexpr color loading_text_color{236, 226, 206, 255};
 constexpr color loading_text_shadow{12, 10, 8, 255};
@@ -55,30 +59,41 @@ constexpr std::array<std::string_view, 4> loading_steps{
 
 void loading_screen::update(double step_seconds)
 {
-	// one-shot readiness check: the catalog was parsed at boot; here we verify everything it references
-	// is actually renderable (frame indices within the item atlas, model paks present) before play.
-	if (!m_assets_verified)
-	{
-		m_assets_verified = true;
-		const std::filesystem::path sprites = m_context.asset_root / "sprites";
-		m_assets_ready = item_catalog::verify(sprites / "item_atlases.pak", sprites / "items");
-	}
 	m_elapsed += step_seconds;
-
-	// demo: one full reveal stands in for real loading; the streamed-asset state machine replaces this
-	// when bulk assets arrive
-	if (!m_finished && m_elapsed >= demo_fill_seconds)
+	if (m_preloaded)
 	{
-		m_finished = true;
-		m_context.manager.set_screen<main_menu_screen>();
+		return; // the bulk load already ran and queued the screen change; nothing left to do
 	}
+	// let the bar animate (and the loading UI draw) briefly before the blocking bulk load, so the screen is
+	// visibly "loading" while the decode runs rather than flashing.
+	if (m_elapsed < bar_reveal_seconds)
+	{
+		return;
+	}
+	m_preloaded = true;
+
+	// ONE-SHOT bulk preload. (1) verify the item catalog is renderable (frame indices within the atlas, model
+	// paks present). (2) decode + GPU-upload the GLOBAL static-map object art (objects.pak sprites + their
+	// projected shadows) into the session-scoped collections, so the FIRST map enter and EVERY teleport skip
+	// that ~1s+ object decode - objects.pak is one map-independent file, loaded here exactly once per session.
+	const std::filesystem::path sprites = m_context.asset_root / "sprites";
+	m_assets_ready = item_catalog::verify(sprites / "item_atlases.pak", sprites / "items");
+	const std::filesystem::path objects_pak = sprites / "objects.pak";
+	if (!m_context.object_shadows.is_loaded())
+	{
+		static_cast<void>(m_context.object_sprites.load_pak(m_context.target, objects_pak));
+		static_cast<void>(m_context.object_shadows.load(objects_pak));
+	}
+	log::info("loading: preloaded object art (assets_ready={})", m_assets_ready);
+
+	m_context.manager.set_screen<main_menu_screen>();
 }
 
 void loading_screen::render(renderer& target)
 {
 	target.clear(background_color);
 
-	const float fraction = static_cast<float>(std::clamp(m_elapsed / demo_fill_seconds, 0.0, 1.0));
+	const float fraction = static_cast<float>(std::clamp(m_elapsed / bar_reveal_seconds, 0.0, 1.0));
 
 	// backdrop: the gate-menu background, then the bottom darkening flush to the screen bottom (behind
 	// the bar and the status text)

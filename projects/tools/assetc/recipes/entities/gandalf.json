@@ -4,7 +4,8 @@
     "sprites":  [
                     {
                         "name":  "stand",
-                        "colorkey":  "first_pixel",
+                        "colorkey":  [0, 255, 0],
+                        "colorkey_tolerance":  3,
                         "row_group":  8,
                         "frames":  [
                                        {

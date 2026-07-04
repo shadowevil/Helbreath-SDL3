@@ -65,6 +65,17 @@ constexpr int cape_over_body_rank(std::uint8_t facing)
 {
 	return cape_phase_for_facing(facing) == 1 ? 1000 : 55;
 }
+
+// the main-hand WEAPON's per-facing depth, a direct port of the original's _cDrawingOrder
+// ({0,1,0,0,0,0,0,1,1} indexed by direction 1-8). Per our facing 0-7 that is {1,0,0,0,0,0,1,1}: the weapon
+// draws BEHIND the body at N (0), W (6) and NW (7) - the far-hand side at those facings, where drawing it over
+// the body makes the blade "show through" - and over the body everywhere else. The shield / off-hand keeps its
+// fixed over-body rank (the original tracked it separately).
+constexpr bool weapon_behind_body(std::uint8_t facing)
+{
+	constexpr bool behind[game::direction_count] = {true, false, false, false, false, false, true, true};
+	return behind[facing % game::direction_count];
+}
 } // namespace
 
 player_renderer::player_renderer(renderer& target, const std::filesystem::path& asset_root)
@@ -146,6 +157,13 @@ bool is_cape(const equipped_visual& piece)
 {
 	return static_cast<game::equip_position>(piece.equip_position) == game::equip_position::back;
 }
+// the main-hand weapon (one-handed or two-handed); the off-hand / shield (left_hand) is NOT a weapon here - it
+// keeps its fixed over-body rank, matching the original's separate shield handling.
+bool is_weapon(const equipped_visual& piece)
+{
+	const auto pos = static_cast<game::equip_position>(piece.equip_position);
+	return pos == game::equip_position::right_hand || pos == game::equip_position::two_hand;
+}
 } // namespace
 
 // draws one worn piece's model sheet at the shared body pose; a no-op for a model with no pak or no art for
@@ -180,14 +198,20 @@ void player_renderer::draw_equipment_under_body(const game::appearance& look,
                                                 std::span<const equipped_visual> worn, std::uint8_t action_id,
                                                 std::size_t frame, int x, int y, std::uint8_t facing)
 {
-	if (worn.empty() || !cape_behind_body(facing))
+	if (worn.empty())
+	{
+		return;
+	}
+	const bool cape_under = cape_behind_body(facing);
+	const bool weapon_under = weapon_behind_body(facing);
+	if (!cape_under && !weapon_under)
 	{
 		return; // nothing hides behind the body at this facing
 	}
 	const std::size_t item_sprite = worn_item_sprite(look, action_id);
 	for (const equipped_visual& piece : worn)
 	{
-		if (is_cape(piece))
+		if ((is_cape(piece) && cape_under) || (is_weapon(piece) && weapon_under))
 		{
 			draw_worn_piece(piece, item_sprite, frame, x, y);
 		}
@@ -215,6 +239,10 @@ void player_renderer::draw_equipment(const game::appearance& look, std::span<con
 		if (is_cape(piece) && cape_behind_body(facing))
 		{
 			continue; // hidden behind the body for this facing - already drawn under
+		}
+		if (is_weapon(piece) && weapon_behind_body(facing))
+		{
+			continue; // weapon behind the body at N/W/NW - already drawn under
 		}
 		order.push_back(&piece);
 	}

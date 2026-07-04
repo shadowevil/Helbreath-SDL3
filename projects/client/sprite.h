@@ -56,6 +56,11 @@ public:
 	// semi-transparent panel fills and tinted, stretchable glow slices.
 	void draw_tinted_scaled(renderer& target, std::size_t frame_index, const rect& dest, const color& tint);
 
+	// Same as draw_tinted_scaled but ADDITIVELY blended - a stretched glow of the frame's own art (e.g. a
+	// pulsing button that brightens in its exact silhouette). tint.a scales intensity.
+	void draw_tinted_scaled_additive(renderer& target, std::size_t frame_index, const rect& dest,
+	                                 const color& tint);
+
 	// Draws only the leftmost clip_width pixels of the frame (the original's
 	// PutSpriteFastWidth - e.g. the loading progress bar).
 	void draw_partial_width(renderer& target, std::size_t frame_index, int x, int y, int clip_width);

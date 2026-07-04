@@ -245,9 +245,10 @@ constexpr double corpse_fade_seconds = 0.5;
 
 constexpr int view_width = 640;
 constexpr int view_height = 480;
-// teleport fade transition: fade to black, switch maps at full black, fade back in (<= 0.5s total)
-constexpr double warp_fade_out_seconds = 0.25;
-constexpr double warp_fade_in_seconds = 0.25;
+// teleport fade transition: fade to black, switch maps at full black, fade back in (0.20s total,
+// tuned down from 0.50 so teleports feel snappier - the map swap happens at full black either way)
+constexpr double warp_fade_out_seconds = 0.10;
+constexpr double warp_fade_in_seconds = 0.10;
 // foot anchor at the view center (the player owns the middle of the screen, as in game);
 // the sprite's pivots place the body upward from this point
 constexpr int character_anchor_x = 320;
@@ -766,6 +767,8 @@ std::string in_game_screen::localized_map_name() const
 void in_game_screen::apply_spawn(const hb::shared::net::world_enter_response& spawn)
 {
 	m_player.look() = spawn.look;
+	// publish the player's sex so the shared item tooltip can flag un-wearable (sex-locked) garments in red
+	m_context.wearer_sex = m_player.look().sex;
 	m_player.set_id(spawn.object_id);
 	m_player.set_direction(spawn.direction);
 	m_player.set_tile(static_cast<std::int16_t>(spawn.x), static_cast<std::int16_t>(spawn.y));
@@ -787,6 +790,9 @@ void in_game_screen::apply_spawn(const hb::shared::net::world_enter_response& sp
 	m_stats.hand_damage_min = static_cast<int>(spawn.hand_damage_min);
 	m_stats.hand_damage_max = static_cast<int>(spawn.hand_damage_max);
 	m_stats.str_damage_bonus_bp = static_cast<int>(spawn.str_damage_bonus_bp);
+	m_stats.attack_swing_ms = static_cast<int>(spawn.attack_swing_ms);
+	m_stats.defense_k = static_cast<int>(spawn.defense_k);
+	m_stats.defense_cap_pct = static_cast<int>(spawn.defense_cap_pct);
 	// time the player's swing animation + pacing to the server's authoritative swing speed, so the
 	// animation lasts exactly one swing and the client never swings faster than a hit can land
 	m_player.set_attack_swing_seconds(static_cast<double>(spawn.attack_swing_ms) / 1000.0);
@@ -884,7 +890,10 @@ void in_game_screen::apply_warp(const hb::shared::net::world_warp& warp)
 
 	m_player.set_tile(warp.x, warp.y);
 	m_player.set_direction(warp.direction);
-	m_player.start_action(game::entity_action::stand_peace);
+	// settle into the STANCE-AWARE stand pose (combat keeps combat), not a forced peace stand - otherwise a
+	// teleport dropped a held combat stance until the next move re-derived it. start_rest() picks stand_combat
+	// when the combat stance is toggled on, stand_peace otherwise.
+	m_player.start_rest();
 	// a warp is the resurrection for a dead player: clear the dead state and close the "You have died" window
 	// (the revive server-warps us home). A normal (non-death) teleport clears an already-false flag - harmless.
 	if (m_player_dead)
@@ -917,7 +926,7 @@ void in_game_screen::begin_warp(const hb::shared::net::world_warp& warp)
 	}
 	else
 	{
-		m_player.start_action(game::entity_action::stand_peace); // idle on the tile while the screen fades out
+		m_player.start_rest(); // idle on the tile while the screen fades out - stance-aware (combat keeps combat)
 	}
 	// start this warp's AOI buffer clean: a second (server-forced) warp arriving mid-fade restarts the fade
 	// here, and any AOI buffered for the abandoned destination must not bleed into the new one's replay.
@@ -1041,21 +1050,19 @@ std::size_t in_game_screen::draw_map(renderer& target)
 
 void in_game_screen::load_map_objects()
 {
-	// objects.pak holds the runtime object ART - one global file, (re)loaded so any streamed display_id can
-	// be drawn. Object PLACEMENTS are SERVER-OWNED: they arrive only as object_appeared streams (which fill
-	// m_map_objects), never loaded from client-side files. The .mapobj.json sidecars + object registry are
-	// server / asset-pipeline data, not client assets. The placement set is reset by the spawn/warp reset
-	// (apply_spawn / begin_warp), NOT here: this runs at the fade-out midpoint, AFTER the server has already
-	// streamed the new map's objects, so clearing here would wipe them.
-	const std::filesystem::path objects_pak = m_context.asset_root / "sprites" / "objects.pak";
-	static_cast<void>(m_objects.load_pak(m_context.target, objects_pak));
-	// the projected shadows read the same art (their own resident alpha copy), indexed by the same cell.
-	// objects.pak is one global file whose (sheet, frame) layout is map-independent and the shadow cache
-	// stays valid across maps, so this is loaded ONCE - re-decoding it on every warp would be wasted work.
-	if (!m_object_shadows.is_loaded())
+	// objects.pak is ONE GLOBAL, map-independent file (art for any streamed display_id) with a projected-shadow
+	// cache that stays valid across maps. It is PRELOADED once at the loading screen into the session-scoped
+	// object collections (screen_context), so on the normal boot path this is a no-op. It stays here as a
+	// FALLBACK for boot paths that skip the loading screen (debug start screens): if the art is not resident
+	// yet, decode + upload it once. Object PLACEMENTS are SERVER-OWNED - they arrive as object_appeared streams
+	// into m_map_objects, reset by the spawn/warp reset, never loaded here.
+	if (m_context.object_shadows.is_loaded())
 	{
-		static_cast<void>(m_object_shadows.load(objects_pak));
+		return;
 	}
+	const std::filesystem::path objects_pak = m_context.asset_root / "sprites" / "objects.pak";
+	static_cast<void>(m_context.object_sprites.load_pak(m_context.target, objects_pak));
+	static_cast<void>(m_context.object_shadows.load(objects_pak));
 }
 
 void in_game_screen::draw_world_sorted(renderer& target, double extra_seconds)
@@ -1190,9 +1197,9 @@ void in_game_screen::draw_world_sorted(renderer& target, double extra_seconds)
 			// the upright object's shadow (decals, building parts and flat walk-on structures cast none)
 			if (shadow != shadow_mode::off && object_casts_shadow(item.object->display_id))
 			{
-				m_object_shadows.draw(target, shadow, cell.sprite, cell.frame, anchor_x, anchor_y);
+				m_context.object_shadows.draw(target, shadow, cell.sprite, cell.frame, anchor_x, anchor_y);
 			}
-			m_objects[cell.sprite].draw(target, cell.frame, anchor_x, anchor_y);
+			m_context.object_sprites[cell.sprite].draw(target, cell.frame, anchor_x, anchor_y);
 		}
 		else
 		{
@@ -2969,6 +2976,18 @@ void in_game_screen::send_revive_request()
 	m_connection.queue(request.serialize());
 }
 
+void in_game_screen::send_recall_request()
+{
+	constexpr double recall_cooldown_seconds = 1.0; // rate-limit Escape so it cannot be spammed
+	if (!m_networked || m_recall_cooldown_seconds > 0.0)
+	{
+		return; // recall is a server warp; a local test has no server, and the cooldown blocks spam
+	}
+	m_recall_cooldown_seconds = recall_cooldown_seconds;
+	hb::shared::net::recall_request request;
+	m_connection.queue(request.serialize());
+}
+
 void in_game_screen::send_allocate_stats(const std::array<int, 7>& deltas)
 {
 	if (!m_networked)
@@ -3001,7 +3020,9 @@ void in_game_screen::handle_event(const event& incoming)
 	}
 	if (incoming.type == event_type::key_down && incoming.key == key_code::escape)
 	{
-		leave_to_menu();
+		// Escape no longer leaves the world (use the Settings window for that). As a debug convenience it now
+		// recalls the player to a random town spawn point.
+		send_recall_request();
 		return;
 	}
 	// Ctrl+R latches running on/off without holding shift (the original's run toggle). Like shift, it
@@ -3275,6 +3296,15 @@ void in_game_screen::handle_event(const event& incoming)
 void in_game_screen::update(double step_seconds)
 {
 	m_dialogs.update(step_seconds, m_context);
+	// gentle brightness "breathe" for the action-bar Character button while stat points are unspent (mirrors
+	// the Level-Up button pulse in the sheet); ~1.7s period, m_hud_pulse rides 0..1.
+	constexpr double pulse_speed = 3.6; // rad/s
+	m_hud_pulse_phase += step_seconds * pulse_speed;
+	m_hud_pulse = 0.5 + 0.5 * std::sin(m_hud_pulse_phase);
+	if (m_recall_cooldown_seconds > 0.0)
+	{
+		m_recall_cooldown_seconds = std::max(0.0, m_recall_cooldown_seconds - step_seconds);
+	}
 	// feed the open Character window the live appearance + equipped items each frame.
 	if (auto* sheet = m_dialogs.find_as<character_sheet_dialog>(dialog_id::character_sheet))
 	{
@@ -3304,6 +3334,9 @@ void in_game_screen::update(double step_seconds)
 		sheet_stats.hand_damage_min = m_stats.hand_damage_min;
 		sheet_stats.hand_damage_max = m_stats.hand_damage_max;
 		sheet_stats.str_damage_bonus_bp = m_stats.str_damage_bonus_bp;
+		sheet_stats.attack_swing_ms = m_stats.attack_swing_ms;
+		sheet_stats.defense_k = m_stats.defense_k;
+		sheet_stats.defense_cap_pct = m_stats.defense_cap_pct;
 		sheet->set_stats(sheet_stats);
 	}
 	// feed the open Level-Up window the live attributes + pool + cap each frame (staging is kept locally in the
@@ -4586,6 +4619,19 @@ void in_game_screen::render(renderer& target)
 				}
 				const rect cell = hud_action_cell_rect(hud, i);
 				blit(frame, cell.x, cell.y);
+			}
+			// pulse the Character button while stat points are unspent (mirrors the sheet's Level-Up pulse), so
+			// the player is nudged to spend them without a separate badge.
+			if (m_stats.unspent_points > 0)
+			{
+				const rect cchar = hud_action_cell_rect(hud, hud_character_cell);
+				const std::size_t char_frame =
+					    ui_widgets::hud_action_first + static_cast<std::size_t>(hud_character_cell);
+					const auto glow = static_cast<std::uint8_t>(std::lround(130.0 * m_hud_pulse));
+				// re-draw the button's OWN icon additively (not a flat rect) so the glow is exactly the button
+					// shape + size at any HUD scale, matching the sheet's Level-Up pulse.
+					hud.draw_tinted_scaled_additive(target, char_frame, hud_scale_rect(cchar),
+					                                color{255, 232, 168, glow});
 			}
 
 			// exp bar: the black background and the gloss are always drawn full; only the green fill

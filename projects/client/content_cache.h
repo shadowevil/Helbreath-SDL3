@@ -21,8 +21,12 @@ namespace hb::client
 // sites and the startup disk-load all agree on which resources belong to which phase.
 namespace cache_resources
 {
-inline constexpr std::array<hb::shared::net::cache_resource, 2> char_select = {
-	hb::shared::net::cache_resource::archetype_presets, hb::shared::net::cache_resource::loc_archetype};
+inline constexpr std::array<hb::shared::net::cache_resource, 3> char_select = {
+	hb::shared::net::cache_resource::archetype_presets, hb::shared::net::cache_resource::loc_archetype,
+	// loc_map too: the character-select cards resolve each character's map to its localized name, so the map-name
+	// strings must be delivered in the LOGIN phase (not only at world-enter). It stays in world_enter below as
+	// well, so a direct-to-world debug path still gets it (an UNCHANGED handshake when already cached at login).
+	hb::shared::net::cache_resource::loc_map};
 inline constexpr std::array<hb::shared::net::cache_resource, 6> world_enter = {
 	hb::shared::net::cache_resource::items, hb::shared::net::cache_resource::creatures,
 	hb::shared::net::cache_resource::loc_item, hb::shared::net::cache_resource::loc_effect,

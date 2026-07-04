@@ -22,11 +22,13 @@ namespace hb::client
 class entity_renderer;
 class screen_manager;
 class content_cache;
+class shadow_caster;
 struct game_settings;
 
 // Standard screen-fade timing (user rule, docs/decisions.md): every screen fades
-// quickly in and out unless the screen overrides its own durations.
-inline constexpr double standard_screen_fade_seconds = 0.25;
+// quickly in and out unless the screen overrides its own durations. 0.10 out + 0.10 in
+// = 0.20s per transition, tuned down from 0.25 to make map/menu transitions feel snappier.
+inline constexpr double standard_screen_fade_seconds = 0.10;
 
 // Fixed simulation tick the main loop runs at; rendering interpolates between ticks. Placeholder
 // cadence until the timing analysis pins the original's update rate (docs/analysis). One source of
@@ -42,6 +44,11 @@ struct screen_context
 	sprite_collection& ui_screens;
 	sprite_collection& ui_widgets;
 	sprite_collection& item_atlases; // item_atlases.pak (ground / pack / equip icon sheets) for item rendering
+	// the shared static-map object art (objects.pak sprite sheets + their projected shadows), owned by the game
+	// and PRELOADED once at the loading screen: objects.pak is one global, map-independent file, so entering a
+	// map or teleporting never has to decode it. The in-world screen draws map objects through these.
+	sprite_collection& object_sprites;
+	shadow_caster& object_shadows;
 	font& font_regular;
 	font& font_bold;
 	font& font_medieval; // the original's calligraphic sprite font (titles, names)
@@ -93,6 +100,10 @@ struct screen_context
 	// read it here instead of each mirroring mouse_move events
 	int mouse_x = 320;
 	int mouse_y = 240;
+	// the local player's sex (0 male, 1 female), set by the in-world screen once the character is known; -1 =
+	// unknown (menus / char select). The item tooltip uses it to flag a garment the player CANNOT wear (a sex
+	// mismatch, e.g. a skirt on a male) by drawing its restriction line in red.
+	int wearer_sex = -1;
 	// current keyboard modifier state, refreshed each frame by helbreath_game from the window poll.
 	// Screens read these for "held" inputs (e.g. hold-shift-to-run) that have no discrete key event.
 	bool shift_down = false;

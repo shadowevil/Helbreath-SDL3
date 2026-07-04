@@ -8,6 +8,7 @@
 #include "screen.h"
 #include "client_session.h"
 #include "screen_manager.h"
+#include "shadow.h"
 #include "sprite_collection.h"
 
 #include "shared/game/entity_registry.h"
@@ -66,6 +67,11 @@ private:
 	// the item icon sheets (item_atlases.pak: ground / pack / equip), shared via screen_context so the
 	// inventory panel (and later the paper doll / ground items) draw item icons from one loaded collection.
 	sprite_collection m_item_atlases;
+	// the static-map object art (objects.pak sprites + their projected shadows), shared via screen_context and
+	// PRELOADED at the loading screen. objects.pak is one global, map-independent file, so owning it here (not
+	// per in_game_screen) means entering a map / teleporting never re-decodes it.
+	sprite_collection m_object_sprites{"objects"};
+	shadow_caster m_object_shadows;
 	// shared PLAYER compositor: its body/hair/underwear paks load once per process and survive
 	// screen transitions (exposed via screen_context as the abstract entity_renderer&)
 	std::optional<player_renderer> m_entities;

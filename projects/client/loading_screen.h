@@ -30,9 +30,8 @@ public:
 
 private:
 	double m_elapsed = 0.0;
-	bool m_finished = false;
-	bool m_assets_verified = false; // the one-shot item-catalog readiness check has run
-	bool m_assets_ready = false;    // result of that check (logged; informational for now)
+	bool m_preloaded = false;    // the one-shot bulk preload (verify + object art) has run
+	bool m_assets_ready = false; // item-catalog readiness check result (logged; informational for now)
 };
 
 } // namespace hb::client

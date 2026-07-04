@@ -6,7 +6,9 @@
 #include "asset_ids.h"
 #include "autotest.h"
 #include "content_box.h"
+#include "content_cache.h" // content_localization::resolve (localized map name on the card)
 #include "entity_renderer.h"
+#include "item_catalog.h" // display_id -> on-character model (dressed slot doll)
 #include "lang.h"
 #include "login_screen.h"
 #include "main_menu_screen.h"
@@ -14,6 +16,7 @@
 #include "sprite.h"
 #include "ui_colors.h"
 
+#include "shared/game/localization.h" // ns_map / field_name (resolve the localized map name on the card)
 #include "shared/net/protocol.h"
 #include "shared/util/claude_testing.h"
 #include "shared/util/log.h"
@@ -103,6 +106,7 @@ constexpr std::uint8_t hover_glow_alpha = 60;   // just a hint of the selection 
 constexpr double double_click_seconds = 0.35;
 constexpr color name_color{255, 255, 255, 255};  // bold white character name
 constexpr color level_color{214, 198, 168, 255}; // softer level line
+constexpr color subtext_color{176, 168, 152, 255}; // gray/off-white subtext (level + map, smaller than the name)
 constexpr int title_gap = 2; // px the title plate sits above the grid panel's top edge (no overlap)
 
 // the on-screen rect of a grid entry (0..5, left-to-right top-to-bottom), 1px gaps between
@@ -262,6 +266,7 @@ void character_select_screen::rebuild_slot_dolls()
 		const rect entry = entry_rect(static_cast<int>(i));
 		m_slot_dolls.emplace_back(character, entry.x + entry_doll_dx, entry.y + entry_doll_dy);
 		const int level = summaries[i].level;
+		// already abbreviated ("Lv. N"); drawn in the smaller subtext font under the name, beside the map line
 		m_slot_levels.push_back(std::vformat(lang::get("charselect.level"), std::make_format_args(level)));
 	}
 }
@@ -893,22 +898,59 @@ void character_select_screen::render(renderer& target)
 		draw_select_glow(target, glow, entry_rect(m_selected_slot), alpha);
 	}
 
-	// the character cells: standing paper doll (south), bold white name, level below (empty slots blank)
+	// the character cells: standing paper doll (south) DRESSED in its worn gear, a big white name, then smaller
+	// gray level + map lines below it (empty slots blank).
 	font& name_font = m_context.font_bold;
+	font& sub_font = m_context.font_label; // the smaller face for the level + map subtext
 	const auto& characters = m_context.session.characters;
 	for (int i = 0; i < slot_count; ++i)
 	{
-		if (static_cast<std::size_t>(i) >= m_slot_dolls.size())
+		const std::size_t idx = static_cast<std::size_t>(i);
+		if (idx >= m_slot_dolls.size())
 		{
 			continue;
 		}
 		const rect entry = entry_rect(i);
-		m_slot_dolls[static_cast<std::size_t>(i)].render(m_context.entities);
-		name_font.draw_text_shadowed(target, characters[static_cast<std::size_t>(i)].name,
-		                             entry.x + entry_text_dx, entry.y + entry_name_dy, name_color,
+		// the dressed doll: resolve each worn piece's display_id to its on-character model, then layer it exactly
+		// as in-world - at this south facing the cape hides BEHIND the body (under pass), everything else over it.
+		auto& character = m_characters[idx];
+		const int doll_x = entry.x + entry_doll_dx;
+		const int doll_y = entry.y + entry_doll_dy;
+		std::vector<equipped_visual> worn;
+		for (const auto& piece : characters[idx].worn)
+		{
+			const item_catalog::item_display* display = item_catalog::get(piece.display_id);
+			if (display != nullptr && !display->model.empty())
+			{
+				worn.push_back(equipped_visual{display->model, piece.equip_position});
+			}
+		}
+		const auto action = static_cast<std::uint8_t>(character.action());
+		const std::size_t frame = character.animation_frame();
+		const std::uint8_t facing = character.facing();
+		m_context.entities.draw_equipment_under_body(character.look(), worn, action, frame, doll_x, doll_y, facing);
+		m_slot_dolls[idx].render(m_context.entities);
+		m_context.entities.draw_equipment(character.look(), worn, action, frame, doll_x, doll_y, facing);
+
+		// the card text: big white name, then the smaller gray level and map lines stacked under it. map_name is
+		// the RAW internal map id (shown as-is until a map-name cache reaches the login phase).
+		const int text_x = entry.x + entry_text_dx;
+		const int name_y = entry.y + entry_name_dy;
+		name_font.draw_text_shadowed(target, characters[idx].name, text_x, name_y, name_color,
 		                             ui_colors::text_shadow);
-		body.draw_text_shadowed(target, m_slot_levels[static_cast<std::size_t>(i)], entry.x + entry_text_dx,
-		                        entry.y + entry_level_dy, level_color, ui_colors::text_shadow);
+		const int level_y = name_y + name_font.get_line_height() + 1;
+		sub_font.draw_text_shadowed(target, m_slot_levels[idx], text_x, level_y, subtext_color,
+		                            ui_colors::text_shadow);
+		if (!characters[idx].map_name.empty())
+		{
+			const int map_y = level_y + sub_font.get_line_height();
+			// resolve the raw internal map id to its localized name via the content cache (loc_map, now delivered
+			// in the login phase); falls back to the raw id until it is cached, mirroring in-world's map label.
+			const std::string map_label = m_context.content.localization().resolve(
+				hb::shared::game::localization::ns_map, characters[idx].map_name,
+				hb::shared::game::localization::field_name, characters[idx].map_name);
+			sub_font.draw_text_shadowed(target, map_label, text_x, map_y, subtext_color, ui_colors::text_shadow);
+		}
 	}
 
 	// the account status panel (plain), below the grid - empty until the server sends notices

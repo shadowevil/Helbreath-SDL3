@@ -191,7 +191,13 @@ bool scroll_view::handle_event(const event& incoming)
 	switch (incoming.type)
 	{
 	case event_type::mouse_wheel:
-		// the owner only forwards the wheel to the hovered page; the display eases toward the new target
+		// only scroll when the cursor is over THIS viewport, so a multi-column / nested-panel owner routes the
+		// wheel to the panel the cursor hovers - the first scroll_view no longer swallows every wheel regardless
+		// of where the cursor is (fixes the Character sheet's second column not scrolling).
+		if (!m_viewport.contains(incoming.x, incoming.y))
+		{
+			return false;
+		}
 		set_target(m_scroll_target - incoming.wheel * wheel_step);
 		return true;
 	case event_type::mouse_button_down:

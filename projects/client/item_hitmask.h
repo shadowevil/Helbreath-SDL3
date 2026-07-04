@@ -1,5 +1,8 @@
 #pragma once
 
+#include "item_catalog.h" // pack_atlas_sprite (the default masked sprite)
+
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <vector>
@@ -7,18 +10,19 @@
 namespace hb::client
 {
 
-// Pixel-perfect hit-testing for inventory item ICONS (the pack sprite of item_atlases.pak) - the item
-// analog of creature_hitmask. The renderer keeps only GPU textures and discards the pixels, so this decodes
-// the pack sheet once (lazily, on first use) and keeps a CPU-side "solid?" bit per pixel per frame, so the
-// cursor can be tested against an item's ACTUAL silhouette (not a bounding box), with a margin. One instance
-// covers the whole pack atlas; masks are built for every pack frame on the single load.
+// Pixel-perfect hit-testing for item ICONS within item_atlases.pak - the item analog of creature_hitmask.
+// The renderer keeps only GPU textures and discards the pixels, so this decodes ONE chosen sprite of the atlas
+// (the pack icons by default, or the equip-doll frames for the character sheet) once, lazily, and keeps a
+// CPU-side "solid?" bit per pixel per frame, so the cursor can be tested against an item's ACTUAL silhouette
+// (not a bounding box), with a margin. One instance covers one atlas sprite; masks are built for every frame.
 class item_hitmask
 {
 public:
-	// Lazily decodes the pack sprite of item_atlases.pak and builds a per-frame alpha mask. Idempotent and
-	// cheap after the first call (it loads exactly once). Returns false (and stays unusable, so every
-	// hit_test misses) when the pak cannot be read. atlas_pak is the full path to item_atlases.pak.
-	bool ensure_loaded(const std::filesystem::path& atlas_pak);
+	// Lazily decodes `sprite_index` of item_atlases.pak and builds a per-frame alpha mask. Idempotent and cheap
+	// after the first call (it loads exactly once). Returns false (and stays unusable, so every hit_test misses)
+	// when the pak cannot be read. atlas_pak is the full path to item_atlases.pak.
+	bool ensure_loaded(const std::filesystem::path& atlas_pak,
+	                   std::size_t sprite_index = item_catalog::pack_atlas_sprite);
 
 	// The pack frame's draw pivot + atlas size (false when the frame index is unknown or nothing loaded).
 	// The caller uses these for a cheap broad-phase rect gate before the per-pixel test, and to clamp a drag.

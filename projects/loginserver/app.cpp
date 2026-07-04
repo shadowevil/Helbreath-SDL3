@@ -229,28 +229,32 @@ int run(int argc, char** argv)
 		return 1;
 	}
 
-	account_service accounts(player, pepper);
-
-	// the shared world.db, opened for the char-select cache: char-select is pre-world, so the login server is
-	// the only one that can serve the archetype_presets + loc_archetype resources the creation screen needs
+	// the shared world.db, opened for the char-select cache AND to resolve each character's equipped item ids
+	// into display ids for the dressed slot-doll: char-select is pre-world, so the login server is the only one
+	// that can serve the archetype_presets + loc_archetype resources the creation screen needs
 	// (docs/plans/cache-system.md). Opened WITHOUT a migrations dir: the WORLD server owns world.db migrations,
 	// so the login server must never be a second migrator (that raced the world server at startup - a fresh
 	// world.db that is not yet migrated simply yields an empty cache here, and the client keeps its built-ins).
-	// Optional - if it cannot be opened at all the cache serves nothing and login is unaffected.
+	// Optional - if it cannot be opened at all the cache serves nothing and dolls show no gear; login is fine.
 	hb::shared::db::database world_db;
 	const auto world_path = config.at("databases").value("world", std::string("data/world.db"));
 	if (!world_db.open(world_path, {}))
 	{
-		log::warning("world.db unavailable ({}) - char-select cache disabled (client uses its built-ins)",
+		log::warning("world.db unavailable ({}) - char-select cache + doll gear disabled (client uses built-ins)",
 		             world_path);
 	}
+
+	account_service accounts(player, world_db, pepper);
 
 	hb::shared::net::cache_service login_cache;
 	if (world_db.is_open())
 	{
-		const std::array<hb::shared::net::cache_resource, 2> owned = {
+		// loc_map is served in the LOGIN phase too (not only by the world server) so the character-select
+		// screen can show localized map names; the strings live in the same world.db localization table.
+		const std::array<hb::shared::net::cache_resource, 3> owned = {
 			hb::shared::net::cache_resource::archetype_presets,
-			hb::shared::net::cache_resource::loc_archetype};
+			hb::shared::net::cache_resource::loc_archetype,
+			hb::shared::net::cache_resource::loc_map};
 		const std::array<std::string, 1> locales = {std::string(hb::shared::net::cache_default_locale)};
 		if (!login_cache.load(world_db, owned, locales))
 		{

@@ -129,7 +129,8 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 	// cache_sync handshakes then fetch only what changed).
 	m_content_cache.emplace(asset_root / "cache");
 	m_content_cache->load(cache_resources::all);
-	m_screen_context.emplace(screen_context{m_ui_screens, m_ui_widgets, m_item_atlases, *m_font_regular,
+	m_screen_context.emplace(screen_context{m_ui_screens, m_ui_widgets, m_item_atlases, m_object_sprites,
+	                                        m_object_shadows, *m_font_regular,
 	                                        *m_font_bold, *m_font_medieval, *m_font_label, m_screen_manager,
 	                                        target, asset_root, m_session, *m_content_cache,
 	                                        [this]() { m_quit_requested = true; }, *m_entities,

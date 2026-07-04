@@ -89,8 +89,9 @@ bool proofs_equal(const std::array<std::uint8_t, 32>& first,
 
 } // namespace
 
-account_service::account_service(hb::shared::db::database& player_db, std::string pepper)
-	: m_player_db(player_db), m_pepper(std::move(pepper))
+account_service::account_service(hb::shared::db::database& player_db, hb::shared::db::database& world_db,
+                                 std::string pepper)
+	: m_player_db(player_db), m_world_db(world_db), m_pepper(std::move(pepper))
 {
 }
 
@@ -164,14 +165,18 @@ std::int64_t account_service::verify_credentials(const std::string& name,
 
 std::vector<hb::shared::net::character_summary> account_service::characters_of(std::int64_t account_id)
 {
+	// location=1 == item_location::equipped (projects/shared/game/item.h); kept as a local constant so the
+	// account layer needn't pull in the game enum.
+	constexpr std::int64_t location_equipped = 1;
 	std::vector<hb::shared::net::character_summary> characters;
 	const auto rows = m_player_db.select(
-		"characters", {"name", "sex", "skin", "hair_style", "hair_color", "underwear_color", "level"},
+		"characters", {"id", "name", "sex", "skin", "hair_style", "hair_color", "underwear_color", "level"},
 		{{"account_id", account_id}}, static_cast<int>(hb::shared::net::character_slot_count));
 	characters.reserve(rows.size());
 	for (const auto& row : rows)
 	{
 		hb::shared::net::character_summary entry;
+		const std::int64_t char_id = std::get<std::int64_t>(row.at("id"));
 		entry.name = std::get<std::string>(row.at("name"));
 		entry.look.sex = static_cast<std::uint8_t>(std::get<std::int64_t>(row.at("sex")));
 		entry.look.skin = static_cast<std::uint8_t>(std::get<std::int64_t>(row.at("skin")));
@@ -180,6 +185,37 @@ std::vector<hb::shared::net::character_summary> account_service::characters_of(s
 		entry.look.underwear_color =
 			static_cast<std::uint8_t>(std::get<std::int64_t>(row.at("underwear_color")));
 		entry.level = static_cast<std::uint16_t>(std::get<std::int64_t>(row.at("level")));
+
+		// the character's current map (raw internal name), from player.db character_position
+		for (const auto& pos :
+		     m_player_db.select("character_position", {"map_name"}, {{"character_id", char_id}}, 1))
+		{
+			entry.map_name = std::get<std::string>(pos.at("map_name"));
+		}
+
+		// equipped gear -> visual worn list for the dressed doll: player.db player_items (equipped) gives the
+		// item ids; world.db items resolves each to its display_id + equip_position (the client draws the model
+		// from the display id). Skipped when world.db is unavailable (dolls then simply carry no gear).
+		if (m_world_db.is_open())
+		{
+			const auto equipped = m_player_db.select(
+				"player_items", {"item_id"}, {{"character_id", char_id}, {"location", location_equipped}},
+				static_cast<int>(hb::shared::net::max_worn_items));
+			for (const auto& eq : equipped)
+			{
+				const std::int64_t item_id = std::get<std::int64_t>(eq.at("item_id"));
+				for (const auto& def :
+				     m_world_db.select("items", {"display_id", "equip_position"}, {{"id", item_id}}, 1))
+				{
+					hb::shared::net::worn_item piece;
+					piece.display_id = static_cast<std::uint16_t>(std::get<std::int64_t>(def.at("display_id")));
+					piece.equip_position =
+						static_cast<std::uint8_t>(std::get<std::int64_t>(def.at("equip_position")));
+					entry.worn.push_back(piece);
+				}
+			}
+		}
+
 		characters.push_back(std::move(entry));
 	}
 	return characters;

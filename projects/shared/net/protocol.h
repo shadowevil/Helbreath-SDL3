@@ -83,6 +83,7 @@ enum class message_id : std::uint16_t
 	// validates against the unspent pool + caps, recomputes vitals, persists, and re-sends the truth.
 	allocate_stats_request = 0x00B3, // client: apply this batch of per-stat point spends (from the unspent pool)
 	stats_updated = 0x00B4,          // server: authoritative stats + unspent points + recomputed vitals (allocate/level-up)
+	recall_request = 0x00B5,         // client: recall me to a random town spawn (debug convenience; live players)
 	// client cache (docs/plans/cache-system.md): the client hash-validates its locally cached copies of
 	// server-authored static content and pulls only what changed. Handshaken once per loading phase (login
 	// for char-select resources, world-enter for in-world resources); the server can also push a fresh copy
@@ -235,13 +236,29 @@ struct account_create_response
 // login and the character list
 //============================================================================
 
-// one character as the select screen needs it: name, the raw appearance bytes
-// (per protocol principles: plain values, no bit-packing), and level
+// One worn equipment piece of a player, enough to draw the on-character overlay: the display-catalog id
+// (which world model pak to draw) + the slot it occupies (the layer order). VISUAL gear only - never guids,
+// bag positions, or tooltip text. Rides on entity_appeared / entity_equipment_updated (other players in the
+// world) AND on character_summary (the select screen's own dolls).
+struct worn_item
+{
+	std::uint16_t display_id = 0;
+	std::uint8_t equip_position = 0; // hb::shared::game::equip_position (1..12; 0 = none)
+};
+// upper bound on the worn pieces carried in one message - one per equip_position slot, with headroom. The
+// count rides the wire as a u8; both the writer and reader clamp to this.
+inline constexpr std::size_t max_worn_items = 16;
+
+// one character as the select screen needs it: name, the raw appearance bytes (per protocol principles: plain
+// values, no bit-packing), level, its currently equipped gear (so the slot doll shows the character dressed),
+// and the RAW internal name of the map it is standing on (shown as-is until a map-name cache reaches login).
 struct character_summary
 {
 	std::string name; // <= character_name_size
 	hb::shared::game::appearance look{};
 	std::uint16_t level = 1;
+	std::vector<worn_item> worn;   // equipped pieces, for the dressed slot-doll
+	std::string map_name;          // raw internal map id the character last stood on (e.g. "aresden")
 };
 
 // A character-creation archetype preset (dev-authored in world.db archetype_presets): the internal name
@@ -521,6 +538,11 @@ struct world_enter_response
 	std::uint16_t hand_damage_min = 1;
 	std::uint16_t hand_damage_max = 5;
 	std::uint16_t str_damage_bonus_bp = 1000;
+	// percentage-defense mitigation config (worldserver.json): reduction = min(defense_cap, defense / (defense +
+	// defense_k)). The Character sheet mirrors it to show a Damage Reduction %. defense_cap_pct is the cap as a
+	// whole percent (80 = 80%). Streamed so the sheet never hardcodes the curve.
+	std::uint16_t defense_k = 60;
+	std::uint16_t defense_cap_pct = 80;
 	// the player's own identity (team + PvP state). The client uses these to compute the relationship to
 	// other entities (cursor/nameplate). Default traveler/civilian/innocent until factions are assignable.
 	std::uint8_t faction = 0;       // hb::shared::game::faction (0 = traveler)
@@ -617,6 +639,17 @@ struct revive_request
 
 	[[nodiscard]] message serialize() const;
 	[[nodiscard]] static std::optional<revive_request> deserialize(const message& received);
+};
+
+// Client -> server: recall the (live) player to a random spawn point of their faction-home town - a debug
+// convenience bound to Escape. No payload; unlike revive_request it is NOT gated on being dead and does not
+// touch HP, it only warps.
+struct recall_request
+{
+	static constexpr message_id id = message_id::recall_request;
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<recall_request> deserialize(const message& received);
 };
 
 // The client stages point spends in its Level-Up allocate dialog and submits the whole batch at once
@@ -816,18 +849,6 @@ enum class entity_kind : std::uint8_t
 	creature = 1,
 };
 
-// One worn equipment piece of an OTHER player, enough for an observing client to draw the on-character
-// overlay: the display-catalog id (which world model pak to draw) + the slot it occupies (the layer order).
-// This is the player's VISUAL gear only - never guids, bag positions, or tooltip text (that is the owner's
-// private inventory_update). It rides on entity_appeared (first sighting) and entity_equipment_updated (live).
-struct worn_item
-{
-	std::uint16_t display_id = 0;
-	std::uint8_t equip_position = 0; // hb::shared::game::equip_position (1..12; 0 = none)
-};
-// upper bound on the worn pieces carried in one message - one per equip_position slot, with headroom. The
-// count rides the wire as a u8; both the writer and reader clamp to this.
-inline constexpr std::size_t max_worn_items = 16;
 
 // A nearby OTHER entity, enough for the client to render and label it. Sent when the entity enters the
 // client's interest area (or the client just spawned near it). The client creates a remote entity from
