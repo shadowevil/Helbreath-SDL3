@@ -34,6 +34,7 @@ struct creature_template
 	bool is_aggressive = false;
 	int faction = 1;            // 1 neutral, 2 enemy, 3 Aresden, 4 Elvine (town guards)
 	bool invulnerable = false;  // shop/quest keepers: targetable for interaction, never damaged
+	bool interactable = false;  // clickable NPC: a click opens the dialogue interaction, never a swing
 	int move_delay_ms = 500;
 	int attack_delay_ms = 1000;
 	int regen_time = 5000;

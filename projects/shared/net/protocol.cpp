@@ -833,6 +833,123 @@ std::optional<stats_updated> stats_updated::deserialize(const message& received)
 }
 
 //============================================================================
+// NPC dialogue (docs/plans/npc-dialogue.md) - id-only conversation flow
+//============================================================================
+
+message npc_interact_request::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(npc_guid);
+	return writer.take();
+}
+
+std::optional<npc_interact_request> npc_interact_request::deserialize(const message& received)
+{
+	return read_message<npc_interact_request>(received, [](payload_reader& reader, auto& request)
+	{
+		request.npc_guid = reader.read_u32();
+	});
+}
+
+message npc_interact_open::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(npc_guid);
+	writer.write_u32(greeting_id);
+	return writer.take();
+}
+
+std::optional<npc_interact_open> npc_interact_open::deserialize(const message& received)
+{
+	return read_message<npc_interact_open>(received, [](payload_reader& reader, auto& open)
+	{
+		open.npc_guid = reader.read_u32();
+		open.greeting_id = reader.read_u32();
+	});
+}
+
+message npc_offering_request::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(npc_guid);
+	writer.write_u32(offering_id);
+	return writer.take();
+}
+
+std::optional<npc_offering_request> npc_offering_request::deserialize(const message& received)
+{
+	return read_message<npc_offering_request>(received, [](payload_reader& reader, auto& request)
+	{
+		request.npc_guid = reader.read_u32();
+		request.offering_id = reader.read_u32();
+	});
+}
+
+message npc_talk_state::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(npc_guid);
+	writer.write_u32(node_id);
+	return writer.take();
+}
+
+std::optional<npc_talk_state> npc_talk_state::deserialize(const message& received)
+{
+	return read_message<npc_talk_state>(received, [](payload_reader& reader, auto& state)
+	{
+		state.npc_guid = reader.read_u32();
+		state.node_id = reader.read_u32();
+	});
+}
+
+message npc_choice_request::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(npc_guid);
+	writer.write_u32(choice_id);
+	return writer.take();
+}
+
+std::optional<npc_choice_request> npc_choice_request::deserialize(const message& received)
+{
+	return read_message<npc_choice_request>(received, [](payload_reader& reader, auto& request)
+	{
+		request.npc_guid = reader.read_u32();
+		request.choice_id = reader.read_u32();
+	});
+}
+
+message npc_leave_request::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(npc_guid);
+	return writer.take();
+}
+
+std::optional<npc_leave_request> npc_leave_request::deserialize(const message& received)
+{
+	return read_message<npc_leave_request>(received, [](payload_reader& reader, auto& request)
+	{
+		request.npc_guid = reader.read_u32();
+	});
+}
+
+message npc_interact_end::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(npc_guid);
+	return writer.take();
+}
+
+std::optional<npc_interact_end> npc_interact_end::deserialize(const message& received)
+{
+	return read_message<npc_interact_end>(received, [](payload_reader& reader, auto& end)
+	{
+		end.npc_guid = reader.read_u32();
+	});
+}
+
+//============================================================================
 // client cache (docs/plans/cache-system.md)
 //============================================================================
 
@@ -1005,6 +1122,109 @@ std::vector<creature_cache_row> parse_creatures_blob(std::span<const std::uint8_
 		return {}; // corrupt blob -> no creature defs (creatures fall back to display_id-only resolution)
 	}
 	return rows;
+}
+
+std::vector<std::uint8_t> serialize_npc_dialogue_blob(const npc_dialogue_cache& data)
+{
+	payload_writer writer; // framing-free (hashed + stored, not a message)
+	// four row lists back to back, each u16-count-prefixed; the caller pre-sorts every list by id for a
+	// stable hash (the four tables are one consistent snapshot, so one blob carries them all)
+	const std::size_t offering_count = std::min(data.offerings.size(), max_cache_rows);
+	writer.write_u16(static_cast<std::uint16_t>(offering_count));
+	for (std::size_t i = 0; i < offering_count; ++i)
+	{
+		const npc_offering_row& row = data.offerings[i];
+		writer.write_u32(row.id);
+		writer.write_u16(row.creature_id);
+		writer.write_u8(row.kind);
+		writer.write_u32(row.ref_id);
+		writer.write_u16(row.sort_order);
+	}
+	const std::size_t greeting_count = std::min(data.greetings.size(), max_cache_rows);
+	writer.write_u16(static_cast<std::uint16_t>(greeting_count));
+	for (std::size_t i = 0; i < greeting_count; ++i)
+	{
+		const npc_greeting_row& row = data.greetings[i];
+		writer.write_u32(row.id);
+		writer.write_u16(row.creature_id);
+		writer.write_string(row.internal_name);
+	}
+	const std::size_t node_count = std::min(data.nodes.size(), max_cache_rows);
+	writer.write_u16(static_cast<std::uint16_t>(node_count));
+	for (std::size_t i = 0; i < node_count; ++i)
+	{
+		const npc_talk_node_row& row = data.nodes[i];
+		writer.write_u32(row.id);
+		writer.write_string(row.internal_name);
+	}
+	const std::size_t choice_count = std::min(data.choices.size(), max_cache_rows);
+	writer.write_u16(static_cast<std::uint16_t>(choice_count));
+	for (std::size_t i = 0; i < choice_count; ++i)
+	{
+		const npc_talk_choice_row& row = data.choices[i];
+		writer.write_u32(row.id);
+		writer.write_u32(row.node_id);
+		writer.write_string(row.internal_name);
+		writer.write_u8(row.action);
+		writer.write_u32(row.next_node_id);
+		writer.write_u16(row.sort_order);
+	}
+	return writer.take_bytes();
+}
+
+npc_dialogue_cache parse_npc_dialogue_blob(std::span<const std::uint8_t> bytes)
+{
+	npc_dialogue_cache data;
+	payload_reader reader(bytes);
+	const std::size_t offering_count = std::min<std::size_t>(reader.read_u16(), max_cache_rows);
+	data.offerings.reserve(offering_count);
+	for (std::size_t i = 0; i < offering_count; ++i)
+	{
+		npc_offering_row row;
+		row.id = reader.read_u32();
+		row.creature_id = reader.read_u16();
+		row.kind = reader.read_u8();
+		row.ref_id = reader.read_u32();
+		row.sort_order = reader.read_u16();
+		data.offerings.push_back(row);
+	}
+	const std::size_t greeting_count = std::min<std::size_t>(reader.read_u16(), max_cache_rows);
+	data.greetings.reserve(greeting_count);
+	for (std::size_t i = 0; i < greeting_count; ++i)
+	{
+		npc_greeting_row row;
+		row.id = reader.read_u32();
+		row.creature_id = reader.read_u16();
+		row.internal_name = reader.read_string();
+		data.greetings.push_back(std::move(row));
+	}
+	const std::size_t node_count = std::min<std::size_t>(reader.read_u16(), max_cache_rows);
+	data.nodes.reserve(node_count);
+	for (std::size_t i = 0; i < node_count; ++i)
+	{
+		npc_talk_node_row row;
+		row.id = reader.read_u32();
+		row.internal_name = reader.read_string();
+		data.nodes.push_back(std::move(row));
+	}
+	const std::size_t choice_count = std::min<std::size_t>(reader.read_u16(), max_cache_rows);
+	data.choices.reserve(choice_count);
+	for (std::size_t i = 0; i < choice_count; ++i)
+	{
+		npc_talk_choice_row row;
+		row.id = reader.read_u32();
+		row.node_id = reader.read_u32();
+		row.internal_name = reader.read_string();
+		row.action = reader.read_u8();
+		row.next_node_id = reader.read_u32();
+		row.sort_order = reader.read_u16();
+		data.choices.push_back(std::move(row));
+	}
+	if (!reader.is_valid())
+	{
+		return {}; // corrupt blob -> no dialogue (interactable NPCs simply have nothing to show yet)
+	}
+	return data;
 }
 
 message cache_sync_request::serialize() const

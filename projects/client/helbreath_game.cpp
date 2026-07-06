@@ -5,11 +5,6 @@
 #include "autotest.h"
 #include "character_create_screen.h"
 #include "character_select_screen.h"
-#include "character_sheet_test_screen.h" // self-guarded: empty outside DEF_CLAUDE_TESTING
-#include "character_test_screen.h" // self-guarded: empty outside DEF_CLAUDE_TESTING
-#include "entity_test_screen.h"     // self-guarded: empty outside DEF_CLAUDE_TESTING
-#include "object_gallery_screen.h" // self-guarded: empty outside DEF_CLAUDE_TESTING
-#include "shadow_test_screen.h"     // self-guarded: empty outside DEF_CLAUDE_TESTING
 #include "exit_screen.h"
 #include "in_game_screen.h"
 #include "item_catalog.h"
@@ -20,7 +15,6 @@
 #include "login_screen.h"
 #include "main_menu_screen.h"
 #include "settings_screen.h"
-#include "panel_test_screen.h"     // self-guarded: empty outside DEF_CLAUDE_TESTING
 #include "splash_screen.h"
 #include "sprite_font_tables.h"
 
@@ -166,10 +160,6 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 	{
 		m_screen_manager.set_screen<loading_screen>();
 	}
-	else if (debug_start_screen == "panel-test")
-	{
-		m_screen_manager.set_screen<panel_test_screen>();
-	}
 	else if (debug_start_screen == "account")
 	{
 		m_screen_manager.set_screen<account_create_screen>();
@@ -249,52 +239,6 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 				if (picked != hb::shared::game::holiday::none) test.season = picked;
 			}
 			m_screen_manager.set_screen<in_game_screen>(std::move(test));
-	}
-	else if (debug_start_screen == "test")
-	{
-		m_screen_manager.set_screen<character_test_screen>();
-	}
-	else if (debug_start_screen.starts_with("test:"))
-	{
-		m_screen_manager.set_screen<character_test_screen>(
-			std::string(debug_start_screen.substr(std::string_view("test:").size())));
-	}
-	else if (debug_start_screen == "charsheet-test")
-	{
-		m_screen_manager.set_screen<character_sheet_test_screen>();
-	}
-	else if (debug_start_screen.starts_with("charsheet-test:"))
-	{
-		// equip-dialog mockup chooser: charsheet-test:v<0-3>g<0/1>h<n>c<n>s<n>u<n>
-		m_screen_manager.set_screen<character_sheet_test_screen>(
-			std::string(debug_start_screen.substr(std::string_view("charsheet-test:").size())));
-	}
-	else if (debug_start_screen == "objects-test")
-	{
-		m_screen_manager.set_screen<object_gallery_screen>();
-	}
-	else if (debug_start_screen.starts_with("objects-test:"))
-	{
-		m_screen_manager.set_screen<object_gallery_screen>(
-			std::string(debug_start_screen.substr(std::string_view("objects-test:").size())));
-	}
-	else if (debug_start_screen == "shadow-test")
-	{
-		m_screen_manager.set_screen<shadow_test_screen>();
-	}
-	else if (debug_start_screen.starts_with("shadow-test:"))
-	{
-		m_screen_manager.set_screen<shadow_test_screen>(
-			std::string(debug_start_screen.substr(std::string_view("shadow-test:").size())));
-	}
-	else if (debug_start_screen == "entity-test")
-	{
-		m_screen_manager.set_screen<entity_test_screen>();
-	}
-	else if (debug_start_screen.starts_with("entity-test:"))
-	{
-		m_screen_manager.set_screen<entity_test_screen>(
-			std::string(debug_start_screen.substr(std::string_view("entity-test:").size())));
 	}
 	else
 	{

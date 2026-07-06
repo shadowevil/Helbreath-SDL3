@@ -27,15 +27,17 @@ inline constexpr std::array<hb::shared::net::cache_resource, 3> char_select = {
 	// strings must be delivered in the LOGIN phase (not only at world-enter). It stays in world_enter below as
 	// well, so a direct-to-world debug path still gets it (an UNCHANGED handshake when already cached at login).
 	hb::shared::net::cache_resource::loc_map};
-inline constexpr std::array<hb::shared::net::cache_resource, 6> world_enter = {
+inline constexpr std::array<hb::shared::net::cache_resource, 8> world_enter = {
 	hb::shared::net::cache_resource::items, hb::shared::net::cache_resource::creatures,
-	hb::shared::net::cache_resource::loc_item, hb::shared::net::cache_resource::loc_effect,
-	hb::shared::net::cache_resource::loc_map, hb::shared::net::cache_resource::loc_creature};
-inline constexpr std::array<hb::shared::net::cache_resource, 8> all = {
+	hb::shared::net::cache_resource::npc_dialogue, hb::shared::net::cache_resource::loc_item,
+	hb::shared::net::cache_resource::loc_effect, hb::shared::net::cache_resource::loc_map,
+	hb::shared::net::cache_resource::loc_creature, hb::shared::net::cache_resource::loc_dialogue};
+inline constexpr std::array<hb::shared::net::cache_resource, 10> all = {
 	hb::shared::net::cache_resource::archetype_presets, hb::shared::net::cache_resource::loc_archetype,
 	hb::shared::net::cache_resource::items, hb::shared::net::cache_resource::creatures,
-	hb::shared::net::cache_resource::loc_item, hb::shared::net::cache_resource::loc_effect,
-	hb::shared::net::cache_resource::loc_map, hb::shared::net::cache_resource::loc_creature};
+	hb::shared::net::cache_resource::npc_dialogue, hb::shared::net::cache_resource::loc_item,
+	hb::shared::net::cache_resource::loc_effect, hb::shared::net::cache_resource::loc_map,
+	hb::shared::net::cache_resource::loc_creature, hb::shared::net::cache_resource::loc_dialogue};
 } // namespace cache_resources
 
 // A flat key -> text table merged from the cache's loc_* resources (docs/plans/cache-system.md). resolve()
@@ -90,6 +92,10 @@ public:
 	bool apply(const hb::shared::net::cache_update& update);
 
 	[[nodiscard]] const content_localization& localization() const { return m_localization; }
+	// a monotonic counter bumped on every derived-view rebuild (handshake refresh / live push / disk load),
+	// so a per-frame consumer (the NPC bar) can re-resolve its strings only after the cache actually changed
+	// instead of every frame.
+	[[nodiscard]] std::uint64_t generation() const { return m_generation; }
 	[[nodiscard]] const std::vector<hb::shared::net::archetype_preset>& archetype_presets() const
 	{
 		return m_presets;
@@ -100,6 +106,17 @@ public:
 	[[nodiscard]] const hb::shared::net::item_cache_row* item_of(std::uint16_t item_id) const;
 	// the cached creature TEMPLATE for a template id (art display_id + internal name), or nullptr on a miss.
 	[[nodiscard]] const hb::shared::net::creature_cache_row* creature_of(std::uint16_t creature_id) const;
+	// NPC dialogue views (cache_resource::npc_dialogue): a creature's menu offerings (ordered for display;
+	// empty when it has none - the "is this NPC interactable" client signal), one greeting/node by id
+	// (nullptr on a miss), and a node's ordered choice buttons. The wire only carries ids
+	// (docs/plans/npc-dialogue.md); everything displayable resolves through these + loc_dialogue. The server
+	// ROLLS the greeting and sends its id, so the client only ever looks a greeting up by id.
+	[[nodiscard]] const std::vector<hb::shared::net::npc_offering_row>& offerings_of(
+		std::uint16_t creature_id) const;
+	[[nodiscard]] const hb::shared::net::npc_greeting_row* greeting_of(std::uint32_t greeting_id) const;
+	[[nodiscard]] const hb::shared::net::npc_talk_node_row* talk_node(std::uint32_t node_id) const;
+	[[nodiscard]] const std::vector<hb::shared::net::npc_talk_choice_row>& choices_of(
+		std::uint32_t node_id) const;
 
 private:
 	struct blob
@@ -120,6 +137,14 @@ private:
 	std::vector<hb::shared::net::archetype_preset> m_presets;
 	std::unordered_map<std::uint16_t, hb::shared::net::item_cache_row> m_items;        // by item id
 	std::unordered_map<std::uint16_t, hb::shared::net::creature_cache_row> m_creatures; // by template id
+	// NPC dialogue lookups, rebuilt from the npc_dialogue blob: offerings fanned out under their creature
+	// template id (sorted by sort_order for display), greetings/nodes by their own id, choices fanned out
+	// under their node id (sorted by sort_order).
+	std::unordered_map<std::uint16_t, std::vector<hb::shared::net::npc_offering_row>> m_npc_offerings;
+	std::unordered_map<std::uint32_t, hb::shared::net::npc_greeting_row> m_npc_greeting_by_id;
+	std::unordered_map<std::uint32_t, hb::shared::net::npc_talk_node_row> m_talk_nodes;
+	std::unordered_map<std::uint32_t, std::vector<hb::shared::net::npc_talk_choice_row>> m_talk_choices;
+	std::uint64_t m_generation = 0; // bumped on each rebuild_derived (see generation())
 };
 
 } // namespace hb::client

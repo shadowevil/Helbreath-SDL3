@@ -54,8 +54,6 @@
     <ClCompile Include="character_sheet_dialog.cpp" />
     <ClCompile Include="content_cache.cpp" />
     <ClCompile Include="portrait.cpp" />
-    <ClCompile Include="character_sheet_test_screen.cpp" />
-    <ClCompile Include="character_test_screen.cpp" />
     <ClCompile Include="bigmap_dialog.cpp" />
     <ClCompile Include="entering_dialog.cpp" />
     <ClCompile Include="content_box.cpp" />
@@ -63,13 +61,11 @@
     <ClCompile Include="drag_broker.cpp" />
     <ClCompile Include="drop_confirm_dialog.cpp" />
     <ClCompile Include="quantity_dialog.cpp" />
-    <ClCompile Include="object_gallery_screen.cpp" />
-    <ClCompile Include="panel_test_screen.cpp" />
+    <ClCompile Include="npc_dialogue_bar.cpp" />
     <ClCompile Include="clipboard.cpp" />
     <ClCompile Include="exit_screen.cpp" />
     <ClCompile Include="creature_hitmask.cpp" />
     <ClCompile Include="creature_renderer.cpp" />
-    <ClCompile Include="entity_test_screen.cpp" />
     <ClCompile Include="player_renderer.cpp" />
     <ClCompile Include="font.cpp" />
     <ClCompile Include="game_settings.cpp" />
@@ -100,7 +96,6 @@
     <ClCompile Include="sdl_renderer.cpp" />
     <ClCompile Include="server_request.cpp" />
     <ClCompile Include="shadow.cpp" />
-    <ClCompile Include="shadow_test_screen.cpp" />
     <ClCompile Include="splash_screen.cpp" />
     <ClCompile Include="sprite.cpp" />
     <ClCompile Include="revive_dialog.cpp" />
@@ -130,8 +125,6 @@
     <ClInclude Include="character_sheet_dialog.h" />
     <ClInclude Include="content_cache.h" />
     <ClInclude Include="portrait.h" />
-    <ClInclude Include="character_sheet_test_screen.h" />
-    <ClInclude Include="character_test_screen.h" />
     <ClInclude Include="bigmap_dialog.h" />
     <ClInclude Include="entering_dialog.h" />
     <ClInclude Include="content_box.h" />
@@ -142,8 +135,8 @@
     <ClInclude Include="drag_broker.h" />
     <ClInclude Include="drag_payload.h" />
     <ClInclude Include="item_drop_target.h" />
-    <ClInclude Include="panel_test_screen.h" />
-    <ClInclude Include="object_gallery_screen.h" />
+    <ClInclude Include="npc_dialogue_bar.h" />
+    <ClInclude Include="ui_typewriter.h" />
     <ClInclude Include="appearance_colors.h" />
     <ClInclude Include="asset_ids.h" />
     <ClInclude Include="autotest.h" />
@@ -178,7 +171,6 @@
     <ClInclude Include="creature_hitmask.h" />
     <ClInclude Include="creature_renderer.h" />
     <ClInclude Include="entity_renderer.h" />
-    <ClInclude Include="entity_test_screen.h" />
     <ClInclude Include="player_renderer.h" />
     <ClInclude Include="font.h" />
     <ClInclude Include="game.h" />
@@ -200,7 +192,6 @@
     <ClInclude Include="sdl_renderer.h" />
     <ClInclude Include="server_request.h" />
     <ClInclude Include="shadow.h" />
-    <ClInclude Include="shadow_test_screen.h" />
     <ClInclude Include="splash_screen.h" />
     <ClInclude Include="sprite.h" />
     <ClInclude Include="sprite_collection.h" />

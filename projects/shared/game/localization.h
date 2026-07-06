@@ -22,10 +22,14 @@ inline constexpr std::string_view ns_effect = "effect";
 inline constexpr std::string_view ns_archetype = "archetype";
 inline constexpr std::string_view ns_map = "map";
 inline constexpr std::string_view ns_creature = "creature";
+inline constexpr std::string_view ns_dialogue = "dialogue"; // NPC greetings / talk nodes / choice labels
 
 // fields (WHICH text within an entry)
 inline constexpr std::string_view field_name = "name";
 inline constexpr std::string_view field_description = "description";
+inline constexpr std::string_view field_body = "body";   // dialogue: a greeting's / talk node's spoken text
+inline constexpr std::string_view field_label = "label"; // dialogue: a talk choice's button caption
+inline constexpr std::string_view field_role = "role";   // creature: an NPC's title line (rides loc_creature)
 
 // Builds a localization key '<identifier>.<entity>.<field>'.
 [[nodiscard]] inline std::string key(std::string_view identifier, std::string_view entity,

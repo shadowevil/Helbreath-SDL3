@@ -10,7 +10,7 @@
     "warn_before_dropping": false
   },
   "graphics": {
-    "action_bar_scale": 0.8500000238418579,
+    "action_bar_scale": 1.0,
     "antialiasing": true,
     "aspect_mode": "stretch",
     "cursor_scale": 0.699999988079071,

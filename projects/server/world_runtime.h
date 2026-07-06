@@ -2,6 +2,7 @@
 
 #include "combat_config.h"
 #include "creature_service.h"
+#include "dialogue_service.h"
 #include "item_service.h"
 #include "leveling.h"
 #include "map_service.h"
@@ -52,9 +53,10 @@ class world_runtime
 public:
 	world_runtime(hb::shared::db::database& player, hb::shared::db::database& gamedata,
 	              hb::shared::db::database& world, map_service& maps, creature_service& creatures,
-	              item_service& items, sky_service& sky, const combat_config& combat,
-	              const leveling_config& leveling, const ground_item_config& ground,
-	              std::uint16_t interserver_port, std::uint16_t game_port, std::size_t max_players);
+	              item_service& items, dialogue_service& dialogue, sky_service& sky,
+	              const combat_config& combat, const leveling_config& leveling,
+	              const ground_item_config& ground, std::uint16_t interserver_port,
+	              std::uint16_t game_port, std::size_t max_players);
 
 	// Runs until run_seconds elapses (0 = run forever). Returns 0 on a clean exit, 1 if a
 	// listener could not be opened.
@@ -140,6 +142,12 @@ private:
 		// per-effect use cooldown: effect_id -> the earliest UTC epoch ms it may fire again. The cooldown is a
 		// property of the EFFECT (item_effects.cooldown_ms), so all items running the same effect share one gate.
 		std::unordered_map<int, std::int64_t> effect_cooldown_until;
+		// live NPC conversation (docs/plans/npc-dialogue.md) - transient, NEVER persisted: the creature guid
+		// the player is talking to (0 = none) and where the conversation stands (0 = the offering menu, else
+		// the current talk node id). One conversation at a time; auto-ended by movement out of range, combat,
+		// a warp, the NPC dying, or disconnect.
+		std::uint32_t talk_npc_guid = 0;
+		std::uint32_t talk_node_id = 0;
 	};
 
 	// A live item lying on a world tile (gamedata.db ground_items). A tile holds a stack ordered by z; the
@@ -441,6 +449,26 @@ private:
 	// erase them from the live population. (Respawn on the spawn timer is a later slice.)
 	void reap_dead_creatures(double now);
 
+	// --- NPC dialogue (docs/plans/npc-dialogue.md) ---
+	// Open an interaction: validate the target (a live, interactable creature on this map, relationship
+	// not enemy, within npc_interaction_range_tiles), roll a greeting, set the session's conversation to
+	// the offering menu, and reply npc_interact_open. Invalid requests are dropped silently (like combat).
+	void handle_npc_interact(client_session& session, const hb::shared::net::npc_interact_request& request);
+	// The player picked an offering button: only `talk` acts this slice (enter the tree at ref_id and
+	// reply npc_talk_state); shop/quest/repair rows are accepted-but-inert until their slices land.
+	void handle_npc_offering(client_session& session, const hb::shared::net::npc_offering_request& request);
+	// The player picked a choice in the current node: branch -> move to next_node_id + npc_talk_state;
+	// close -> end the conversation.
+	void handle_npc_choice(client_session& session, const hb::shared::net::npc_choice_request& request);
+	// End the session's conversation (if any): clear the state and, when notify is true, tell the client
+	// (npc_interact_end). notify=false only when the client is already gone (disconnect).
+	void end_npc_interaction(client_session& session, bool notify);
+	// Force-end every session's conversation with this creature (it died/despawned).
+	void end_npc_interactions_with(std::uint32_t npc_guid);
+	// Whether the session still stands within conversation range of its NPC; called after each accepted
+	// move so walking away ends the conversation like the plan demands.
+	void enforce_npc_interaction_range(client_session& session);
+
 	[[nodiscard]] std::size_t population() const;
 
 	// Force-push driver (docs/plans/cache-system.md, phase 4): re-read the world-enter cache resources from
@@ -457,6 +485,7 @@ private:
 	map_service& m_maps;
 	creature_service& m_creatures; // static creature templates + spawn definitions
 	item_service& m_items;         // static base item definitions (resolves item_id -> display_id at entry)
+	dialogue_service& m_dialogue;  // static NPC dialogue definitions (offerings / greetings / talk tree)
 	sky_service& m_sky;            // the server-owned day-night clock + per-map weather simulation
 	combat_config m_combat;        // tunable HP/MP/SP pool formulas, hand damage, regen, caps
 	leveling_config m_leveling;    // the exp-curve shape + the curve/reward multipliers

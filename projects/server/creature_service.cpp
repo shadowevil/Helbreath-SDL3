@@ -53,6 +53,7 @@ bool creature_service::load(hb::shared::db::database& world)
 		tmpl.is_aggressive = cell_int(row, "is_aggressive") != 0;
 		tmpl.faction = static_cast<int>(cell_int(row, "faction"));
 		tmpl.invulnerable = cell_int(row, "invulnerable") != 0;
+		tmpl.interactable = cell_int(row, "interactable") != 0;
 		tmpl.move_delay_ms = static_cast<int>(cell_int(row, "move_delay_ms"));
 		tmpl.attack_delay_ms = static_cast<int>(cell_int(row, "attack_delay_ms"));
 		tmpl.regen_time = static_cast<int>(cell_int(row, "regen_time"));

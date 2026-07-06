@@ -40,6 +40,7 @@ using hb::shared::db::cell_text;
 	case cache_resource::loc_effect: return "effect";
 	case cache_resource::loc_map: return "map";
 	case cache_resource::loc_creature: return "creature";
+	case cache_resource::loc_dialogue: return "dialogue";
 	case cache_resource::archetype_presets:
 	default: return {};
 	}
@@ -196,6 +197,63 @@ using hb::shared::db::cell_text;
 	return rows;
 }
 
+// the NPC dialogue structure the client cache carries (offerings + greetings + talk nodes + choices, one
+// consistent snapshot). Every list is sorted by id so the blob bytes - and thus the hash - are stable
+// across runs and machines. Display text is NOT here (it is the loc_dialogue slice); internal_name rides
+// so the client can build the 'dialogue.*' localization keys.
+[[nodiscard]] npc_dialogue_cache load_npc_dialogue(hb::shared::db::database& world)
+{
+	npc_dialogue_cache data;
+	for (const hb::shared::db::row& record :
+	     world.select("npc_offerings", {"id", "creature_id", "kind", "ref_id", "sort_order"}, {}))
+	{
+		npc_offering_row row;
+		row.id = static_cast<std::uint32_t>(cell_int(record, "id"));
+		row.creature_id = static_cast<std::uint16_t>(cell_int(record, "creature_id"));
+		row.kind = static_cast<std::uint8_t>(cell_int(record, "kind"));
+		row.ref_id = static_cast<std::uint32_t>(cell_int(record, "ref_id")); // NULL reads as 0 = none
+		row.sort_order = static_cast<std::uint16_t>(cell_int(record, "sort_order"));
+		data.offerings.push_back(row);
+	}
+	for (const hb::shared::db::row& record :
+	     world.select("npc_greetings", {"id", "creature_id", "internal_name"}, {}))
+	{
+		npc_greeting_row row;
+		row.id = static_cast<std::uint32_t>(cell_int(record, "id"));
+		row.creature_id = static_cast<std::uint16_t>(cell_int(record, "creature_id"));
+		row.internal_name = cell_text(record, "internal_name");
+		data.greetings.push_back(std::move(row));
+	}
+	for (const hb::shared::db::row& record : world.select("npc_talk_nodes", {"id", "internal_name"}, {}))
+	{
+		npc_talk_node_row row;
+		row.id = static_cast<std::uint32_t>(cell_int(record, "id"));
+		row.internal_name = cell_text(record, "internal_name");
+		data.nodes.push_back(std::move(row));
+	}
+	for (const hb::shared::db::row& record : world.select(
+	         "npc_talk_choices", {"id", "node_id", "internal_name", "action", "next_node_id", "sort_order"}, {}))
+	{
+		npc_talk_choice_row row;
+		row.id = static_cast<std::uint32_t>(cell_int(record, "id"));
+		row.node_id = static_cast<std::uint32_t>(cell_int(record, "node_id"));
+		row.internal_name = cell_text(record, "internal_name");
+		row.action = static_cast<std::uint8_t>(cell_int(record, "action"));
+		row.next_node_id = static_cast<std::uint32_t>(cell_int(record, "next_node_id")); // NULL reads as 0
+		row.sort_order = static_cast<std::uint16_t>(cell_int(record, "sort_order"));
+		data.choices.push_back(std::move(row));
+	}
+	std::sort(data.offerings.begin(), data.offerings.end(),
+	          [](const npc_offering_row& a, const npc_offering_row& b) { return a.id < b.id; });
+	std::sort(data.greetings.begin(), data.greetings.end(),
+	          [](const npc_greeting_row& a, const npc_greeting_row& b) { return a.id < b.id; });
+	std::sort(data.nodes.begin(), data.nodes.end(),
+	          [](const npc_talk_node_row& a, const npc_talk_node_row& b) { return a.id < b.id; });
+	std::sort(data.choices.begin(), data.choices.end(),
+	          [](const npc_talk_choice_row& a, const npc_talk_choice_row& b) { return a.id < b.id; });
+	return data;
+}
+
 // serialize one locale-free STRUCTURE resource to its canonical bytes (each has its own loader + codec).
 // Returns an empty blob for an unknown structure resource (never happens with the registered owned set).
 [[nodiscard]] std::vector<std::uint8_t> serialize_structure(hb::shared::db::database& world,
@@ -206,6 +264,7 @@ using hb::shared::db::cell_text;
 	case cache_resource::archetype_presets: return serialize_archetype_blob(load_archetype_presets(world));
 	case cache_resource::items: return serialize_items_blob(load_items(world));
 	case cache_resource::creatures: return serialize_creatures_blob(load_creatures(world));
+	case cache_resource::npc_dialogue: return serialize_npc_dialogue_blob(load_npc_dialogue(world));
 	default: return {};
 	}
 }

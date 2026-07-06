@@ -3,6 +3,7 @@
 #include "shared/util/hash.h"
 #include "shared/util/log.h"
 
+#include <algorithm>
 #include <format>
 #include <fstream>
 #include <iterator>
@@ -32,11 +33,13 @@ namespace net = hb::shared::net;
 	case net::cache_resource::archetype_presets: return "archetype_presets";
 	case net::cache_resource::items: return "items";
 	case net::cache_resource::creatures: return "creatures";
+	case net::cache_resource::npc_dialogue: return "npc_dialogue";
 	case net::cache_resource::loc_archetype: return "loc_archetype";
 	case net::cache_resource::loc_item: return "loc_item";
 	case net::cache_resource::loc_effect: return "loc_effect";
 	case net::cache_resource::loc_map: return "loc_map";
 	case net::cache_resource::loc_creature: return "loc_creature";
+	case net::cache_resource::loc_dialogue: return "loc_dialogue";
 	default: return "unknown";
 	}
 }
@@ -201,6 +204,8 @@ bool content_cache::apply(const net::cache_update& update)
 
 void content_cache::rebuild_derived()
 {
+	++m_generation; // let per-frame consumers detect a real change (see generation())
+
 	// merge every loc_* resource's rows into one localization table
 	std::vector<net::localization_row> rows;
 	for (const auto& [resource, held] : m_blobs)
@@ -246,6 +251,53 @@ void content_cache::rebuild_derived()
 			m_creatures.emplace(id, std::move(row));
 		}
 	}
+
+	// the NPC dialogue views: offerings fanned out under their creature id, greetings/nodes by id, choices
+	// under their node id. The blob rows arrive sorted by id; offerings/choices re-sort by their authored
+	// sort_order so the render order is the authoring order, not the id order.
+	m_npc_offerings.clear();
+	m_npc_greeting_by_id.clear();
+	m_talk_nodes.clear();
+	m_talk_choices.clear();
+	const auto dialogue = m_blobs.find(net::cache_resource::npc_dialogue);
+	if (dialogue != m_blobs.end())
+	{
+		net::npc_dialogue_cache parsed = net::parse_npc_dialogue_blob(dialogue->second.bytes);
+		for (net::npc_offering_row& row : parsed.offerings)
+		{
+			m_npc_offerings[row.creature_id].push_back(row);
+		}
+		for (auto& [creature_id, offerings] : m_npc_offerings)
+		{
+			std::sort(offerings.begin(), offerings.end(),
+			          [](const net::npc_offering_row& a, const net::npc_offering_row& b)
+			          { return a.sort_order < b.sort_order; });
+		}
+		for (net::npc_greeting_row& row : parsed.greetings)
+		{
+			m_npc_greeting_by_id.emplace(row.id, std::move(row));
+		}
+		for (net::npc_talk_node_row& row : parsed.nodes)
+		{
+			const std::uint32_t id = row.id;
+			m_talk_nodes.emplace(id, std::move(row));
+		}
+		for (net::npc_talk_choice_row& row : parsed.choices)
+		{
+			m_talk_choices[row.node_id].push_back(std::move(row));
+		}
+		for (auto& [node_id, choices] : m_talk_choices)
+		{
+			std::sort(choices.begin(), choices.end(),
+			          [](const net::npc_talk_choice_row& a, const net::npc_talk_choice_row& b)
+			          { return a.sort_order < b.sort_order; });
+		}
+		// the phase-verification breadcrumb: confirms the client PARSED the dialogue structure (not just
+		// stored its bytes) every time the derived views rebuild (startup load, handshake refresh, push).
+		hb::log::info("cache: npc dialogue parsed ({} offering(s), {} greeting(s), {} node(s), {} choice(s))",
+		              parsed.offerings.size(), parsed.greetings.size(), parsed.nodes.size(),
+		              parsed.choices.size());
+	}
 }
 
 const hb::shared::net::item_cache_row* content_cache::item_of(std::uint16_t item_id) const
@@ -258,6 +310,34 @@ const hb::shared::net::creature_cache_row* content_cache::creature_of(std::uint1
 {
 	const auto found = m_creatures.find(creature_id);
 	return found != m_creatures.end() ? &found->second : nullptr;
+}
+
+const std::vector<hb::shared::net::npc_offering_row>& content_cache::offerings_of(
+	std::uint16_t creature_id) const
+{
+	static const std::vector<hb::shared::net::npc_offering_row> none;
+	const auto found = m_npc_offerings.find(creature_id);
+	return found != m_npc_offerings.end() ? found->second : none;
+}
+
+const hb::shared::net::npc_greeting_row* content_cache::greeting_of(std::uint32_t greeting_id) const
+{
+	const auto found = m_npc_greeting_by_id.find(greeting_id);
+	return found != m_npc_greeting_by_id.end() ? &found->second : nullptr;
+}
+
+const hb::shared::net::npc_talk_node_row* content_cache::talk_node(std::uint32_t node_id) const
+{
+	const auto found = m_talk_nodes.find(node_id);
+	return found != m_talk_nodes.end() ? &found->second : nullptr;
+}
+
+const std::vector<hb::shared::net::npc_talk_choice_row>& content_cache::choices_of(
+	std::uint32_t node_id) const
+{
+	static const std::vector<hb::shared::net::npc_talk_choice_row> none;
+	const auto found = m_talk_choices.find(node_id);
+	return found != m_talk_choices.end() ? found->second : none;
 }
 
 } // namespace hb::client

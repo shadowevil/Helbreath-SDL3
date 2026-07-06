@@ -29,6 +29,7 @@
 #include "ui_effects.h" // make_glow (the player's night-vision pool)
 
 #include "shared/game/creature.h"
+#include "shared/game/dialogue.h"
 #include "shared/game/entity_registry.h"
 #include "shared/game/item.h"
 #include "shared/game/object_registry.h"
@@ -652,6 +653,12 @@ in_game_screen::in_game_screen(screen_context& context, std::string world_host,
 	register_dialogs();        // before any open() (load_world_map opens the minimap, capture hooks open more)
 	m_dialogs.open(dialog_id::entering); // the "entering the world" popup, shown until we spawn (or entry fails)
 	m_networked = true;        // connected play: predicted steps are validated by the world server
+	// the conversation bar's buttons route straight to the wire senders
+	m_npc_bar.on_offering = [this](std::uint32_t guid, std::uint32_t id)
+	{ send_npc_offering_request(guid, id); };
+	m_npc_bar.on_choice = [this](std::uint32_t guid, std::uint32_t id)
+	{ send_npc_choice_request(guid, id); };
+	m_npc_bar.on_leave = [this](std::uint32_t guid) { send_npc_leave_request(guid); };
 #ifdef DEF_CLAUDE_TESTING
 	m_auto_move_on_enter = m_context.auto_move_after_enter; // end-to-end move-protocol test hook
 	// floating-number capture hook (std::getenv is portable; MSVC's C4996 is a false alarm here)
@@ -665,6 +672,20 @@ in_game_screen::in_game_screen(screen_context& context, std::string world_host,
 	m_open_allocate_on_enter = std::getenv("HB_OPEN_ALLOCATE") != nullptr; // auto-open the Level-Up window
 #pragma warning(suppress : 4996)
 	m_auto_equip_on_enter = std::getenv("HB_AUTO_EQUIP") != nullptr; // equip the first bag item (equip-path test)
+	// npc-dialogue hook: approach + open the nearest interactable NPC without a mouse ("menu" stops at
+	// the greeting menu, "node" enters the talk tree, "tour" runs the full round trip incl. leave). An
+	// optional ",<seconds>" delays the interact so a capture lands at a chosen reveal beat.
+#pragma warning(suppress : 4996)
+	if (const char* npc_talk = std::getenv("HB_NPC_TALK"))
+	{
+		m_npc_talk_demo = npc_talk;
+		if (const std::size_t comma = m_npc_talk_demo.find(','); comma != std::string::npos)
+		{
+			m_npc_demo_delay_seconds = std::atof(m_npc_talk_demo.c_str() + comma + 1);
+			m_npc_talk_demo.resize(comma);
+		}
+		hb::log::info("npc talk hook: mode '{}' (delay {:.1f}s)", m_npc_talk_demo, m_npc_demo_delay_seconds);
+	}
 	// light capture hook: HB_LIGHT=<time>[,<wobble>[,overlay]] poses the day-night cycle (0.5 = noon,
 	// night at both ends - the Debug-tab slider's units) so headless screenshots can set the hour
 #pragma warning(suppress : 4996)
@@ -2134,6 +2155,10 @@ int in_game_screen::cursor_frame() const
 			{
 				return cursor_frame_sword;
 			}
+			if (npc_interactable(found->second))
+			{
+				return cursor_frame_actionable; // a talkable NPC: a click opens the conversation
+			}
 			if (sim.is_invulnerable())
 			{
 				return cursor_frame_actionable; // a keeper: interact, never attack
@@ -3033,6 +3058,7 @@ void in_game_screen::engage_target(const game::entity& target, bool allow_move)
 	{
 		return; // dead: cannot attack until revive
 	}
+	m_pending_interact_id = 0; // choosing a fight abandons any walk-to-talk intent
 	const std::uint32_t target_id = target.id();
 	const int reach = game::chebyshev_distance(m_player.tile_x(), m_player.tile_y(), target.tile_x(),
 	                                           target.tile_y());
@@ -3113,6 +3139,99 @@ void in_game_screen::engage_target(const game::entity& target, bool allow_move)
 		}
 		// right click (no allow_move) out of reach: nothing moves; the pending self-cancels next update
 	}
+}
+
+bool in_game_screen::npc_interactable(const remote_entity& remote) const
+{
+	if (!remote.is_creature || remote.dead || remote.creature_id == 0)
+	{
+		return false;
+	}
+	// "interactable" reaches the client as authored dialogue content: a creature template with offerings
+	// in the npc_dialogue cache is talkable (the server's creatures.interactable flag gates its side).
+	if (m_context.content.offerings_of(remote.creature_id).empty())
+	{
+		return false;
+	}
+	// never talk to a hostile - the same shared relationship verdict the server enforces
+	const game::relationship rel =
+		game::compute_relationship(identity_of(m_player, true), identity_of(*remote.sim, false));
+	return rel != game::relationship::enemy;
+}
+
+void in_game_screen::begin_npc_interact(const game::entity& target)
+{
+	if (m_player_dead)
+	{
+		return; // dead: no chatting until revive
+	}
+	// talking replaces any combat intent (the click chose conversation, not a swing) and is a ONE-SHOT
+	// action, so clear the held-mouse flags NOW: once the conversation bar opens it consumes every button
+	// event, so the normal mouse-up reset never runs - a still-armed held-follow would then drag the player
+	// toward the cursor the moment they move the mouse (the reported "stuck mouse button" after talking).
+	m_pending_attack_id = 0;
+	m_attack_target_id = 0;
+	m_left_held = false;  // not a held action-follow (update_held_left_action)
+	m_mouse_held = false; // not a held repath-to-cursor
+	const int reach = game::chebyshev_distance(m_player.tile_x(), m_player.tile_y(), target.tile_x(),
+	                                           target.tile_y());
+	if (reach <= game::npc_interaction_range_tiles)
+	{
+		m_pending_interact_id = 0;
+		send_npc_interact_request(target.id());
+		return;
+	}
+	// out of range: walk toward the NPC and let update() fire the request on arrival (the click-to-
+	// approach shape the queued attack uses)
+	m_pending_interact_id = target.id();
+	m_repath_timer_seconds = 0.0;
+	issue_move_to(target.tile_x(), target.tile_y());
+}
+
+void in_game_screen::send_npc_interact_request(std::uint32_t npc_guid)
+{
+	if (!m_networked)
+	{
+		return; // conversations are server-run; a local test has no server to answer
+	}
+	hb::shared::net::npc_interact_request request;
+	request.npc_guid = npc_guid;
+	m_connection.queue(request.serialize());
+}
+
+void in_game_screen::send_npc_offering_request(std::uint32_t npc_guid, std::uint32_t offering_id)
+{
+	if (!m_networked)
+	{
+		return;
+	}
+	hb::shared::net::npc_offering_request request;
+	request.npc_guid = npc_guid;
+	request.offering_id = offering_id;
+	m_connection.queue(request.serialize());
+}
+
+void in_game_screen::send_npc_choice_request(std::uint32_t npc_guid, std::uint32_t choice_id)
+{
+	if (!m_networked)
+	{
+		return;
+	}
+	hb::shared::net::npc_choice_request request;
+	request.npc_guid = npc_guid;
+	request.choice_id = choice_id;
+	m_connection.queue(request.serialize());
+}
+
+void in_game_screen::send_npc_leave_request(std::uint32_t npc_guid)
+{
+	if (!m_networked)
+	{
+		return;
+	}
+	hb::shared::net::npc_leave_request request;
+	request.npc_guid = npc_guid;
+	m_connection.queue(request.serialize());
 }
 
 void in_game_screen::reconcile_reject(int x, int y, std::uint8_t direction)
@@ -3734,6 +3853,7 @@ void in_game_screen::mark_local_player_dead()
 	m_right_held = false;
 	m_pickup_held = false;
 	m_pending_attack_id = 0;
+	m_pending_interact_id = 0; // a dying click-to-talk intent dies with us
 	m_attack_target_id = 0;
 	m_swing_busy_seconds = 0.0;
 	m_player_flinch_seconds = 0.0;
@@ -3804,6 +3924,14 @@ void in_game_screen::handle_event(const event& incoming)
 	// double-click equips reach us through its handlers (wired when it is opened), not a separate path.
 	if (m_dialogs.handle_event(incoming, m_context))
 	{
+		return;
+	}
+	if (incoming.type == event_type::key_down && incoming.key == key_code::escape && m_npc_bar.active())
+	{
+		// an open NPC conversation owns Escape: leave it (the recall convenience below stays untouched
+		// once the bar is closed)
+		send_npc_leave_request(m_npc_bar.npc_guid());
+		m_npc_bar.close();
 		return;
 	}
 	if (incoming.type == event_type::key_down && incoming.key == key_code::escape)
@@ -3995,6 +4123,13 @@ void in_game_screen::handle_event(const event& incoming)
 		}
 	}
 
+	// an open NPC conversation: the bar hit-tests its own buttons and CONSUMES every other world click
+	// (the world stays visible but not clickable), while the HUD - handled above - keeps working.
+	if (m_npc_bar.active() && m_npc_bar.handle_event(incoming))
+	{
+		return;
+	}
+
 	// a full-screen window (the big map) covers the play field: swallow world move/attack/face clicks while it
 	// is up (the action bar above still works - it is handled before this point). Closing it restores play.
 	if (m_dialogs.blocks_world_input())
@@ -4025,14 +4160,26 @@ void in_game_screen::handle_event(const event& incoming)
 		// clicking an ATTACKABLE creature targets it: a LEFT click may path to it (or dash with Shift),
 		// engaging it for the hold-to-attack repeat. Modifiers pick the type (Alt = critical, Shift = dash,
 		// else basic). A non-attackable creature (a neutral without Ctrl, or a keeper) is NOT a target - the
-		// click falls through to a walk toward it.
-		if (const game::entity* hit = creature_at_cursor(incoming.x, incoming.y); hit && attackable_target(*hit))
+		// click falls through to a talk (an interactable NPC) or a walk toward it.
+		if (const game::entity* hit = creature_at_cursor(incoming.x, incoming.y); hit != nullptr)
 		{
-			engage_target(*hit, true); // left click: movement (path + dash) allowed
-			return;                    // consume the click: do not also issue a generic move
+			if (attackable_target(*hit))
+			{
+				engage_target(*hit, true); // left click: movement (path + dash) allowed
+				return;                    // consume the click: do not also issue a generic move
+			}
+			// a non-attackable INTERACTABLE NPC routes the click to TALK: approach + open the
+			// conversation (docs/plans/npc-dialogue.md). Never falls through to a move.
+			const auto remote = m_remote_entities.find(hit->id());
+			if (remote != m_remote_entities.end() && npc_interactable(remote->second))
+			{
+				begin_npc_interact(*hit);
+				return;
+			}
 		}
-		m_pending_attack_id = 0;  // a plain ground click clears any queued attack
-		m_attack_target_id = 0;   // ...and disengages the hold-to-attack target
+		m_pending_attack_id = 0;   // a plain ground click clears any queued attack
+		m_attack_target_id = 0;    // ...and disengages the hold-to-attack target
+		m_pending_interact_id = 0; // ...and abandons a walk-to-talk intent (the player changed their mind)
 		const game::tile_coord target = tile_at_screen(incoming.x, incoming.y);
 		m_mouse_held = true;
 		m_repath_timer_seconds = 0.0;
@@ -4094,6 +4241,7 @@ void in_game_screen::handle_event(const event& incoming)
 void in_game_screen::update(double step_seconds)
 {
 	m_dialogs.update(step_seconds, m_context);
+	m_npc_bar.update(step_seconds); // typewriter reveal + caret clock + live localization refresh
 	// gentle brightness "breathe" for the action-bar Character button while stat points are unspent (mirrors
 	// the Level-Up button pulse in the sheet); ~1.7s period, m_hud_pulse rides 0..1.
 	constexpr double pulse_speed = 3.6; // rad/s
@@ -4418,6 +4566,71 @@ void in_game_screen::update(double step_seconds)
 			}
 		}
 	}
+
+	// fire a queued click-to-talk once the player has walked within conversation range: send the interact
+	// request and STOP walking (the player halts at speaking distance instead of crowding the NPC). The
+	// pending intent self-cancels when the NPC dies, streams out, or the walk ends still out of range.
+	if (m_pending_interact_id != 0)
+	{
+		const auto found = m_remote_entities.find(m_pending_interact_id);
+		if (found == m_remote_entities.end() || !npc_interactable(found->second))
+		{
+			m_pending_interact_id = 0; // target gone or no longer talkable
+		}
+		else
+		{
+			const int reach = game::chebyshev_distance(m_player.tile_x(), m_player.tile_y(),
+			                                           found->second.sim->tile_x(),
+			                                           found->second.sim->tile_y());
+			if (!m_player.is_moving())
+			{
+				if (reach <= game::npc_interaction_range_tiles)
+				{
+					m_path.clear();
+					m_path_index = 0;
+					m_has_move_goal = false;
+					send_npc_interact_request(m_pending_interact_id);
+					m_pending_interact_id = 0;
+				}
+				else if (m_path_index >= m_path.size() && !m_has_move_goal)
+				{
+					m_pending_interact_id = 0; // walked as close as possible but still out of range: give up
+				}
+			}
+		}
+	}
+
+#ifdef DEF_CLAUDE_TESTING
+	// npc-dialogue hook (HB_NPC_TALK): once entered, pick the nearest interactable NPC the server has
+	// streamed and open the conversation through the real click-to-talk path (approach included).
+	if (!m_npc_talk_demo.empty() && m_phase == phase::entered && m_npc_demo_target == 0 &&
+	    (m_npc_demo_delay_seconds -= step_seconds) <= 0.0)
+	{
+		const game::entity* nearest = nullptr;
+		int nearest_reach = std::numeric_limits<int>::max();
+		for (const auto& [object_id, remote] : m_remote_entities)
+		{
+			if (!npc_interactable(remote))
+			{
+				continue;
+			}
+			const int reach = game::chebyshev_distance(m_player.tile_x(), m_player.tile_y(),
+			                                           remote.sim->tile_x(), remote.sim->tile_y());
+			if (reach < nearest_reach)
+			{
+				nearest_reach = reach;
+				nearest = remote.sim.get();
+			}
+		}
+		if (nearest != nullptr)
+		{
+			m_npc_demo_target = nearest->id();
+			hb::log::info("npc talk hook: approaching npc {} ({} tile(s) away)", m_npc_demo_target,
+			              nearest_reach);
+			begin_npc_interact(*nearest);
+		}
+	}
+#endif
 
 	// hold-to-attack: while the left button stays down on an engaged creature, launch the next swing as soon
 	// as the player is settled, in reach, and no longer mid-swing - so holding produces a steady sequence at
@@ -5231,6 +5444,78 @@ void in_game_screen::poll_network()
 					              update->items.size(), m_owned_items.size(), m_equipped_items.size());
 				}
 			}
+			else if (id == hb::shared::net::message_id::npc_interact_open)
+			{
+				// an NPC interaction opened: the server rolled the greeting; everything displayable
+				// resolves from the dialogue cache by id (docs/plans/npc-dialogue.md)
+				if (const auto open = hb::shared::net::npc_interact_open::deserialize(incoming))
+				{
+					hb::log::info("npc talk: opened with npc {} (greeting {})", open->npc_guid,
+					              open->greeting_id);
+					// the bar needs the creature TEMPLATE id (its cache key) - read it off the streamed remote
+					if (const auto remote = m_remote_entities.find(open->npc_guid);
+					    remote != m_remote_entities.end())
+					{
+						m_npc_bar.open_menu(open->npc_guid, remote->second.creature_id, open->greeting_id);
+					}
+#ifdef DEF_CLAUDE_TESTING
+					// the tour/node hooks press the first offering button as soon as the menu opens
+					if (!m_npc_talk_demo.empty() && m_npc_talk_demo != "menu")
+					{
+						const auto remote = m_remote_entities.find(open->npc_guid);
+						if (remote != m_remote_entities.end())
+						{
+							const auto& offerings =
+								m_context.content.offerings_of(remote->second.creature_id);
+							if (!offerings.empty())
+							{
+								send_npc_offering_request(open->npc_guid, offerings.front().id);
+							}
+						}
+					}
+#endif
+				}
+			}
+			else if (id == hb::shared::net::message_id::npc_talk_state)
+			{
+				// the conversation moved to a talk node (tree entry or a branch)
+				if (const auto state = hb::shared::net::npc_talk_state::deserialize(incoming))
+				{
+					hb::log::info("npc talk: npc {} at node {}", state->npc_guid, state->node_id);
+					m_npc_bar.show_node(state->npc_guid, state->node_id);
+#ifdef DEF_CLAUDE_TESTING
+					// the tour hook picks the first choice once (root -> answer branch), then leaves
+					if (m_npc_talk_demo == "tour")
+					{
+						++m_npc_demo_talk_states;
+						if (m_npc_demo_talk_states == 1)
+						{
+							const auto& choices = m_context.content.choices_of(state->node_id);
+							if (!choices.empty())
+							{
+								send_npc_choice_request(state->npc_guid, choices.front().id);
+							}
+						}
+						else
+						{
+							send_npc_leave_request(state->npc_guid);
+						}
+					}
+#endif
+				}
+			}
+			else if (id == hb::shared::net::message_id::npc_interact_end)
+			{
+				// the conversation is over (leave acknowledged, a close choice, or a server force-end)
+				if (const auto end = hb::shared::net::npc_interact_end::deserialize(incoming))
+				{
+					hb::log::info("npc talk: ended with npc {}", end->npc_guid);
+					if (m_npc_bar.active() && m_npc_bar.npc_guid() == end->npc_guid)
+					{
+						m_npc_bar.close();
+					}
+				}
+			}
 #ifdef DEF_CLAUDE_TESTING
 			else if (id == hb::shared::net::message_id::creature_spawn_region)
 			{
@@ -5884,6 +6169,15 @@ void in_game_screen::render(renderer& target)
 					                     color{0, 0, 0, 255});
 				}
 			}
+		}
+
+		// the NPC conversation bar rides just ABOVE the HUD action bar (non-modal: the world stays
+		// visible behind it). Anchored to the SCALED bar top so it holds at any HUD scale and width.
+		if (m_npc_bar.active())
+		{
+			constexpr int npc_bar_hud_gap = 6; // breathing room between the panel and the action bar
+			const int hud_top = hud_scale_rect(hud_bar_rect()).y;
+			m_npc_bar.render(target, hud_top - npc_bar_hud_gap);
 		}
 
 		// modal dialogs (a confirm-revert) dim the screen and sit ON TOP of the HUD; the normal dialogs

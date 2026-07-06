@@ -280,5 +280,10 @@
   "charsheet.style1": { "enUS": "Anatomical Slots" },
   "charsheet.style2": { "enUS": "Centered + Accordion" },
   "charsheet.style3": { "enUS": "Grid Slots + Inline" },
-  "charsheet.help": { "enUS": "Left/Right variant   G sex   Esc menu" }
+  "charsheet.help": { "enUS": "Left/Right variant   G sex   Esc menu" },
+  "npc.action.buy": { "enUS": "Buy" },
+  "npc.action.sell": { "enUS": "Sell" },
+  "npc.action.chat": { "enUS": "Chat" },
+  "npc.action.talk": { "enUS": "Talk" },
+  "npc.action.leave": { "enUS": "Leave" }
 }

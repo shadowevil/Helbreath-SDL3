@@ -2,6 +2,7 @@
 
 #include "combat_config.h"
 #include "creature_service.h"
+#include "dialogue_service.h"
 #include "leveling.h"
 #include "map_service.h"
 #include "pending_entries.h"
@@ -266,6 +267,14 @@ int run(int argc, char** argv)
 	{
 		return 1;
 	}
+
+	// Load the NPC dialogue authoring tables (offerings / greetings / talk tree) - the server's
+	// validation copy of what the client receives through the content cache.
+	dialogue_service dialogue;
+	if (!dialogue.load(world))
+	{
+		return 1;
+	}
 	const auto spawn = maps.resolve_spawn(hb::shared::game::starting_map_name,
 	                                      hb::shared::game::position_use_initial_point,
 	                                      hb::shared::game::position_use_initial_point,
@@ -319,7 +328,7 @@ int run(int argc, char** argv)
 	sky_service sky(sky_settings, gamedata);
 	sky.load(maps.map_names());
 
-	world_runtime runtime(player, gamedata, world, maps, creatures, items, sky, combat, leveling,
+	world_runtime runtime(player, gamedata, world, maps, creatures, items, dialogue, sky, combat, leveling,
 	                      ground, interserver_port, game_port, max_players);
 	const int code = runtime.run(run_seconds);
 

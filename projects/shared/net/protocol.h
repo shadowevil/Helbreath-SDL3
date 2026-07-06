@@ -94,6 +94,16 @@ enum class message_id : std::uint16_t
 	// the server-owned sky (docs/decisions/shadows.md): the world clock and each map's weather
 	world_clock = 0x00D0, // server: the global day-night time (pushed on entry and every few seconds)
 	map_weather = 0x00D1, // server: a map's cloud/precipitation levels (on entry, warp, and change)
+	// NPC dialogue (docs/plans/npc-dialogue.md): thin id-only messages - the client already holds the
+	// whole talk tree + its localized text through the content cache, so the wire only moves WHERE the
+	// server-authoritative conversation stands. No display text ever rides here.
+	npc_interact_request = 0x00E0, // client: I clicked this interactable NPC (server validates + rolls a greeting)
+	npc_interact_open = 0x00E1,    // server: interaction open - show the offering menu with this rolled greeting
+	npc_offering_request = 0x00E2, // client: I picked this offering button (talk -> enter the talk tree)
+	npc_talk_state = 0x00E3,       // server: the conversation now stands at this talk node (entry and every branch)
+	npc_choice_request = 0x00E4,   // client: I picked this choice inside the current node
+	npc_leave_request = 0x00E5,    // client: I pressed Leave / Escape - end the conversation
+	npc_interact_end = 0x00E6,     // server: the conversation is over (leave, close action, or force-end)
 	// internal login <-> world server channel (never sent by clients)
 	preload_request = 0x0100,
 	preload_response = 0x0101,
@@ -721,6 +731,97 @@ struct stats_updated
 };
 
 //============================================================================
+// NPC dialogue (docs/plans/npc-dialogue.md)
+//============================================================================
+// Server-authoritative conversation flow, ids only: the tree structure + localized text are already on
+// the client via the content cache (cache_resource::npc_dialogue + loc_dialogue), so these messages
+// carry nothing but the NPC's guid and which greeting/node/offering/choice id the conversation is at.
+
+// Client -> server: open an interaction with this NPC (sent when the player clicks an interactable NPC
+// and is within npc_interaction_range_tiles; the server re-validates everything).
+struct npc_interact_request
+{
+	static constexpr message_id id = message_id::npc_interact_request;
+
+	std::uint32_t npc_guid = 0;
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<npc_interact_request> deserialize(const message& received);
+};
+
+// Server -> client: the interaction is open - show the offering menu with this server-rolled greeting.
+struct npc_interact_open
+{
+	static constexpr message_id id = message_id::npc_interact_open;
+
+	std::uint32_t npc_guid = 0;
+	std::uint32_t greeting_id = 0; // npc_greetings.id (the client resolves its text via the cache)
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<npc_interact_open> deserialize(const message& received);
+};
+
+// Client -> server: the player picked one of the NPC's offering buttons.
+struct npc_offering_request
+{
+	static constexpr message_id id = message_id::npc_offering_request;
+
+	std::uint32_t npc_guid = 0;
+	std::uint32_t offering_id = 0; // npc_offerings.id (must belong to this NPC)
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<npc_offering_request> deserialize(const message& received);
+};
+
+// Server -> client: the conversation now stands at this talk node (on entering the talk tree and on
+// every accepted branch).
+struct npc_talk_state
+{
+	static constexpr message_id id = message_id::npc_talk_state;
+
+	std::uint32_t npc_guid = 0;
+	std::uint32_t node_id = 0; // npc_talk_nodes.id
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<npc_talk_state> deserialize(const message& received);
+};
+
+// Client -> server: the player picked a choice inside the current talk node.
+struct npc_choice_request
+{
+	static constexpr message_id id = message_id::npc_choice_request;
+
+	std::uint32_t npc_guid = 0;
+	std::uint32_t choice_id = 0; // npc_talk_choices.id (must belong to the current node)
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<npc_choice_request> deserialize(const message& received);
+};
+
+// Client -> server: the player pressed Leave (or Escape) - end the conversation.
+struct npc_leave_request
+{
+	static constexpr message_id id = message_id::npc_leave_request;
+
+	std::uint32_t npc_guid = 0;
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<npc_leave_request> deserialize(const message& received);
+};
+
+// Server -> client: the conversation is over (an acknowledged leave, a close-action choice, or a server
+// force-end: the player moved out of range, entered combat, warped, or the NPC died).
+struct npc_interact_end
+{
+	static constexpr message_id id = message_id::npc_interact_end;
+
+	std::uint32_t npc_guid = 0;
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<npc_interact_end> deserialize(const message& received);
+};
+
+//============================================================================
 // client cache (docs/plans/cache-system.md)
 //============================================================================
 
@@ -742,11 +843,13 @@ enum class cache_resource : std::uint16_t
 	archetype_presets = 1, // structure: creation presets (code + seven stats) - char-select phase
 	items = 2,             // structure: item definitions (display + enum codes + effect) - world-enter phase
 	creatures = 3,         // structure: creature templates (display_id + internal_name) - world-enter phase
+	npc_dialogue = 4,      // structure: NPC offerings + greetings + talk tree - world-enter phase
 	loc_archetype = 10,    // strings: 'archetype.*' names - char-select phase
 	loc_item = 11,         // strings: 'item.*' names + descriptions - world-enter phase
 	loc_effect = 12,       // strings: 'effect.*' description templates - world-enter phase
 	loc_map = 13,          // strings: 'map.*' names - world-enter phase
-	loc_creature = 14,     // strings: 'creature.*' names - world-enter phase
+	loc_creature = 14,     // strings: 'creature.*' names + '.role' titles - world-enter phase
+	loc_dialogue = 15,     // strings: 'dialogue.*' bodies + labels - world-enter phase
 };
 
 // One item DEFINITION as the client cache carries it (cache_resource::items): everything the client needs to
@@ -789,6 +892,53 @@ struct creature_cache_row
 	std::string internal_name;    // template internal name (loc_creature key + raw fallback)
 };
 
+// The NPC dialogue STRUCTURE as the client cache carries it (cache_resource::npc_dialogue): everything
+// needed to render a conversation offline - the wire then only moves ids (docs/plans/npc-dialogue.md).
+// internal_name rides along so the client can build the 'dialogue.<internal_name>.body/.label'
+// localization keys (and fall back to the raw name, like every other server string). All display text
+// stays in the loc_dialogue slice; kind/action values are the shared/game/dialogue.h enums.
+struct npc_offering_row // one top-level button of an NPC's interaction menu
+{
+	std::uint32_t id = 0;
+	std::uint16_t creature_id = 0; // world.db creatures(id) - the template the offering belongs to
+	std::uint8_t kind = 0;         // offering_kind (1 talk, 2 shop, 3 quest, 4 repair)
+	std::uint32_t ref_id = 0;      // id into the kind's data (talk -> npc_talk_nodes.id); 0 = none
+	std::uint16_t sort_order = 0;
+};
+
+struct npc_greeting_row // one rollable opener (the server picks one id per interaction)
+{
+	std::uint32_t id = 0;
+	std::uint16_t creature_id = 0;
+	std::string internal_name; // keys 'dialogue.<internal_name>.body'
+};
+
+struct npc_talk_node_row // one conversation node (an offering's ref_id names the entry node)
+{
+	std::uint32_t id = 0;
+	std::string internal_name; // keys 'dialogue.<internal_name>.body'
+};
+
+struct npc_talk_choice_row // one button inside a node; chains to the next node
+{
+	std::uint32_t id = 0;
+	std::uint32_t node_id = 0;
+	std::string internal_name;    // keys 'dialogue.<internal_name>.label'
+	std::uint8_t action = 0;      // talk_action (0 branch, 1 close)
+	std::uint32_t next_node_id = 0; // branch target (0 = none)
+	std::uint16_t sort_order = 0;
+};
+
+// the four dialogue tables bundled as one structure resource (loaded + serialized together so the
+// blob - and thus its hash - is a single consistent snapshot of the talk content)
+struct npc_dialogue_cache
+{
+	std::vector<npc_offering_row> offerings;
+	std::vector<npc_greeting_row> greetings;
+	std::vector<npc_talk_node_row> nodes;
+	std::vector<npc_talk_choice_row> choices;
+};
+
 // one localization row as the cache carries it: the dotted key and its text for one locale. A loc_*
 // resource's canonical blob is these rows sorted by key (serialize_localization_blob below).
 struct localization_row
@@ -809,6 +959,8 @@ struct localization_row
 [[nodiscard]] std::vector<item_cache_row> parse_items_blob(std::span<const std::uint8_t> bytes);
 [[nodiscard]] std::vector<std::uint8_t> serialize_creatures_blob(const std::vector<creature_cache_row>& rows);
 [[nodiscard]] std::vector<creature_cache_row> parse_creatures_blob(std::span<const std::uint8_t> bytes);
+[[nodiscard]] std::vector<std::uint8_t> serialize_npc_dialogue_blob(const npc_dialogue_cache& data);
+[[nodiscard]] npc_dialogue_cache parse_npc_dialogue_blob(std::span<const std::uint8_t> bytes);
 
 // Client -> server: the hashes the client holds for a set of cache resources, plus the locale it wants
 // strings in. The server answers each with UNCHANGED or the fresh bytes. Sent once per loading phase

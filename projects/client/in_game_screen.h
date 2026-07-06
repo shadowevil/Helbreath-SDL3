@@ -10,6 +10,7 @@
 #include "fireflies.h"
 #include "light_emitters.h"
 #include "map_environment.h"
+#include "npc_dialogue_bar.h"
 #include "weather.h"
 #include "minimap.h"
 #include "portrait.h"
@@ -338,6 +339,16 @@ private:
 	bool m_open_allocate_on_enter = false; // HB_OPEN_ALLOCATE: auto-open the Level-Up window for capture
 	bool m_auto_equip_on_enter = false;
 	bool m_auto_equip_done = false;
+	// capture/round-trip hook (HB_NPC_TALK env var): after entering, approach the nearest interactable
+	// NPC (known from the dialogue cache) and open the interaction without a mouse. Modes: "menu" stops
+	// at the greeting + offering menu, "node" enters the talk tree and stays, "tour" drives the full
+	// wire round trip (interact -> open -> offering -> node -> branch -> leave) for log verification.
+	std::string m_npc_talk_demo;          // empty = hook off
+	std::uint32_t m_npc_demo_target = 0;  // the streamed npc guid being approached (0 = still looking)
+	int m_npc_demo_talk_states = 0;       // npc_talk_state messages seen (sequences the tour steps)
+	// optional "<mode>,<seconds>" delay before the interact fires, so a capture can land at a chosen
+	// beat (e.g. mid-typewriter) well after the load hitch's sim catch-up burst has settled
+	double m_npc_demo_delay_seconds = 0.0;
 	// the object-ids overlay's middle-click target: the streamed object instance whose bounds are
 	// outlined and whose art-local pixels the cursor probe reads. 0 = none; cleared when it streams out.
 	std::uint32_t m_debug_target_object = 0;
@@ -596,6 +607,27 @@ private:
 	// reach, predicts a dash lunge, or (when allow_move) walks/runs in and queues the swing. allow_move is
 	// true for a left click (may path / dash) and false for a right click (a stationary attack attempt).
 	void engage_target(const hb::shared::game::entity& target, bool allow_move);
+
+	// --- NPC dialogue (docs/plans/npc-dialogue.md) ---
+	// Whether this streamed remote is a talkable NPC for us: a live creature with dialogue offerings in
+	// the content cache and a non-hostile relationship. Drives the cursor, the click routing, and the
+	// approach - the server re-validates everything on the request.
+	[[nodiscard]] bool npc_interactable(const remote_entity& remote) const;
+	// Click-to-talk: within conversation range -> send npc_interact_request now; farther -> path toward
+	// the NPC and remember it (m_pending_interact_id), so update() fires the request on arrival - the
+	// same click-to-approach shape as the queued attack.
+	void begin_npc_interact(const hb::shared::game::entity& target);
+	// id-only request senders (no-ops when not networked, like every other send_*)
+	void send_npc_interact_request(std::uint32_t npc_guid);
+	void send_npc_offering_request(std::uint32_t npc_guid, std::uint32_t offering_id);
+	void send_npc_choice_request(std::uint32_t npc_guid, std::uint32_t choice_id);
+	void send_npc_leave_request(std::uint32_t npc_guid);
+	// queued click-to-talk: the interactable NPC we are walking toward (0 = none); update() sends the
+	// interact request once the player is settled within npc_interaction_range_tiles.
+	std::uint32_t m_pending_interact_id = 0;
+	// the conversation bar itself (non-modal, rides above the HUD action bar); driven by the
+	// npc_interact_open / npc_talk_state / npc_interact_end handlers in poll_network
+	npc_dialogue_bar m_npc_bar{m_context};
 	// Snaps to the server's authoritative tile/facing after a rejected step and stops the predicted move.
 	void reconcile_reject(int x, int y, std::uint8_t direction);
 

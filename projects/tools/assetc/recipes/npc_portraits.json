@@ -1,0 +1,21 @@
+{
+    "output_pak":  "assets/client/sprites/npc_portraits.pak",
+    "bake_density":  2,
+    "notes":  "the seven townsfolk conversation portraits, baked straight from the transparent-background composite renders in working/NPC Composite renders/. Sprite order is roster order (gail, gandalf, howard, kennedy, marta[shopkeeper art], tom, william); each npc is two sprites - the full-body figure at index*2 and a head crop at index*2+1 - so the test screen indexes by npc*2 / npc*2+1. Sources are authored RGBA with real alpha (no chroma key); the alpha-weighted resize downscales them cleanly. CROPS ARE THE FIGURE'S ACTUAL ALPHA BOUNDING BOX (tight), NOT (0,0)-anchored - an earlier pass anchored each body crop at the origin with roughly the figure's width/height, which slid the crop left, padded empty space on the left and SLICED 120-200px off the right of every figure (the book/arm/robe). Bodies crop to the alpha bbox and scale to a uniform ~460px footprint so they bottom-align together; faces crop a head+shoulders band CENTRED on the detected head and scale to ~128px. bake_density 2 keeps them crisp when the UI upsamples.",
+    "sprites":  [
+                    { "name": "gail_body",      "scale": 0.3435, "frames": [ { "source_image": "working/NPC Composite renders/gail.png",       "crop": [ 153, 33, 636, 1339 ] } ] },
+                    { "name": "gail_face",      "scale": 0.2813, "frames": [ { "source_image": "working/NPC Composite renders/gail.png",       "crop": [ 344, 20, 385, 455 ] } ] },
+                    { "name": "gandalf_body",   "scale": 0.3321, "frames": [ { "source_image": "working/NPC Composite renders/gandalf.png",    "crop": [ 118, 35, 870, 1385 ] } ] },
+                    { "name": "gandalf_face",   "scale": 0.2723, "frames": [ { "source_image": "working/NPC Composite renders/gandalf.png",    "crop": [ 287, 22, 516, 470 ] } ] },
+                    { "name": "howard_body",    "scale": 0.3533, "frames": [ { "source_image": "working/NPC Composite renders/howard.png",     "crop": [ 201, 32, 597, 1302 ] } ] },
+                    { "name": "howard_face",    "scale": 0.2896, "frames": [ { "source_image": "working/NPC Composite renders/howard.png",     "crop": [ 360, 19, 375, 442 ] } ] },
+                    { "name": "kennedy_body",   "scale": 0.3355, "frames": [ { "source_image": "working/NPC Composite renders/kennedy.png",    "crop": [ 194, 23, 585, 1371 ] } ] },
+                    { "name": "kennedy_face",   "scale": 0.2747, "frames": [ { "source_image": "working/NPC Composite renders/kennedy.png",    "crop": [ 336, 10, 346, 466 ] } ] },
+                    { "name": "marta_body",     "scale": 0.3654, "frames": [ { "source_image": "working/NPC Composite renders/shopkeeper.png", "crop": [ 200, 76, 571, 1259 ] } ] },
+                    { "name": "marta_face",     "scale": 0.2991, "frames": [ { "source_image": "working/NPC Composite renders/shopkeeper.png", "crop": [ 353, 64, 356, 428 ] } ] },
+                    { "name": "tom_body",       "scale": 0.3599, "frames": [ { "source_image": "working/NPC Composite renders/tom.png",        "crop": [ 122, 73, 726, 1278 ] } ] },
+                    { "name": "tom_face",       "scale": 0.2949, "frames": [ { "source_image": "working/NPC Composite renders/tom.png",        "crop": [ 366, 61, 389, 434 ] } ] },
+                    { "name": "william_body",   "scale": 0.3808, "frames": [ { "source_image": "working/NPC Composite renders/william.png",    "crop": [ 156, 115, 676, 1208 ] } ] },
+                    { "name": "william_face",   "scale": 0.3122, "frames": [ { "source_image": "working/NPC Composite renders/william.png",    "crop": [ 369, 103, 379, 410 ] } ] }
+                ]
+}

@@ -278,6 +278,44 @@ runtime extras may live there when genuinely required; all logic belongs in the 
   must. The 5 once-quarantined paks were restored to `original/` (quarantine log:
   `build/pakverify/pakerrors.log`); the 4 invalid-signature paks (`MHelm3`, `NWHelm2`,
   `NWHelm4`, `WFireBow`) remain genuine anomalies awaiting diagnosis, in place.
+- **NPC portrait composites (2026-07-04).** The hand-authored NPC renders (`working/NPC Composite
+  renders/*.png`) bake to `npc_portraits.pak` via a hand-written recipe
+  (`recipes/npc_portraits.json`), one sprite per framing: `<name>_body` (full figure, ~460px
+  footprint) and `<name>_face` (head-band crop, ~128px). The recipe consumes clean transparent-RGBA
+  composites straight, exactly like `ui_widgets.json`: per-frame `crop` (in source pixels), per-sprite
+  `scale` to the footprint, and recipe-level `bake_density: 2` for crispness. **CROP = the figure's
+  actual alpha bounding box** (body) or a **head+shoulders band CENTRED on the detected head** (face) -
+  NOT an origin-anchored box of roughly the figure's size. A 2026-07-05 fix corrected this: the first
+  pass anchored each body crop at (0,0) with about the figure's width/height, which slid the box left,
+  padded empty space on the left and SLICED 120-200px off the right of every figure (Gail's book,
+  Gandalf's robe, etc.); the faces were mis-centred the same way. Recompute crops from the source alpha
+  bbox (`Image.getbbox()` in the un-matte step), never hand-guess them. assetc's `resize_image` is alpha-weighted (premultiplied), so downscaling
+  transparent art never bleeds the matte colour into the edges; the fringe problem only exists for
+  OPAQUE chroma-key sources (assetc resizes before it keys). **SOURCE PREP (raw GPT render -> clean
+  transparent source) happens ONCE, off the recipe, and is NOT something assetc can do.** The raw
+  renders (archived in `working/NPC Composite renders/untouchedGPT/`) are opaque RGB on a NOISY
+  fuchsia background (~(240,4,232), varies per image) with anti-aliased edges - GPT ignored the
+  "no AA" ask. A plain colorkey leaves a pink fringe because the AA edge pixels are half-fuchsia; the
+  fix is an UN-MATTE: alpha from `s=(R+B)/2-G` (background ~230, figure <~50 - a clean gap), then
+  decontaminate every edge pixel by subtracting the known per-image background `F=(O-(1-a)*bg)/a` so
+  no fuchsia survives at any alpha. A hard alpha keeps the source AA-free (assetc re-AAs on
+  downscale), a 1px edge bleed + a strip of any pixel with magenta signature `min(R,B)-G > 45`
+  (measured: no legit figure colour exceeds it - even Gandalf's violet robe caps ~43) + a 1px trim
+  clears the last faint ring. The un-matte lives in a scratchpad script (`unmatte.py`); its OUTPUT -
+  the clean transparent PNGs in `working/NPC Composite renders/*.png` - is the authored source of
+  truth the recipe bakes (reproducible from the archived raws). This is source authoring (like
+  keying in Photoshop), NOT the prior drift of doing the recipe's OWN crop/scale in Python.
+  **Do NOT emit a `.manifest.json` sidecar** into the sprites folder (an earlier recipe did; removed
+  - no other recipe does). The face is a separate baked sprite (not a runtime crop of the body), per
+  "resize on the asset, not in code"; UI insets/medallions may draw-scale-DOWN it to fit a frame.
+  The pak is resolution-agnostic (design size is not stored), so the consumer's `load_pak` must pass
+  `render_density` = the recipe's `bake_density` (here 2.0) to recover each frame's footprint. Consumer:
+  the in-game `npc_dialogue_bar` (docs/plans/npc-dialogue.md) draws the NPC's `_face` HEADSHOT CONTAIN-fit
+  (the whole sprite fits inside its medallion, centred - never cover-cropped) in a content-box bar sized to
+  its text. (The dev `npc_dialog_test_screen` that first trialled three treatments - cinematic full-figure
+  / popup / bar - over the UI kit was RETIRED 2026-07-06 once the BAR shipped, along with the other
+  standalone dev preview screens; the `_body` full-figure sprite it used is now unused at runtime but stays
+  baked for a later full-figure treatment.)
 
 ## item system direction
 
@@ -739,6 +777,26 @@ OUT OF SCOPE for this slice (wire/DB left ready where noted): respec of committe
 concave anti-dump combat curves, gear stat-requirements, mastery, professions. FUTURE (needs the cache):
 per-stat descriptions as a subscript line under each stat in the allocate panel + Character sheet, delivered
 as server-authored cache content (not lang.json) so designers re-word without a client rebuild (see the plan).
+
+## npc dialogue, slice 1 (BUILT 2026-07-05, user-approved plan)
+
+Full design in `docs/plans/npc-dialogue.md`; this records the landed architecture. The 7 named town
+keepers carry a `creatures.interactable` flag (migration 0037; content seeded in 0038): clicking one
+approaches to within a shared 6-tile range (`shared/game/dialogue.h npc_interaction_range_tiles`) and
+opens a SERVER-OWNED conversation - a rolled greeting + offering buttons (only `talk` functional this
+slice), then a server-authored talk tree (root -> topic -> answer -> back). All display text is authored
+in world.db `localization` (`dialogue.*` bodies/labels + `creature.<name>.role`) and delivered through
+the content cache: new structure resource `npc_dialogue` (4) + localization slice `loc_dialogue` (15),
+both owned by the WORLD server. The wire moves ids only (0x00E0-0x00E6: interact/open/offering/
+talk-state/choice/leave/end); the client renders everything from its cache, so no display text ever
+rides gameplay messages. Conversation STATE is per-session and transient; the server force-ends it on
+walking out of range, combat (either direction), a warp, the NPC dying, or disconnect. The faction gate
+is a single named predicate: `relationship != enemy` (travelers can talk to neutral keepers). The client
+bar (`npc_dialogue_bar`) is the test screen's polished kit treatment ported (content_box panel, native-
+size kit buttons picked per label width, contain-fit face medallion), anchored above the HUD action bar
+at any scale/width, with a typewriter reveal (500ms hold, 60 cps, slow 1000ms caret) via the reusable
+`ui_typewriter` helper. Offering CATEGORY labels + Leave stay client chrome in lang.json (the per-NPC
+`npc.*` content entries moved server-side and were removed).
 
 ## open questions
 

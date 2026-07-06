@@ -1,5 +1,6 @@
 #include "world_runtime.h"
 
+#include "shared/game/dialogue.h"
 #include "shared/game/item.h"
 #include "shared/game/relationship.h"
 #include "shared/game/spawn.h"
@@ -183,21 +184,24 @@ std::array<std::uint16_t, hb::shared::net::character_stat_count> to_wire_stats(c
 
 world_runtime::world_runtime(hb::shared::db::database& player, hb::shared::db::database& gamedata,
                              hb::shared::db::database& world, map_service& maps, creature_service& creatures,
-                             item_service& items, sky_service& sky, const combat_config& combat,
-                             const leveling_config& leveling, const ground_item_config& ground,
-                             std::uint16_t interserver_port, std::uint16_t game_port,
-                             std::size_t max_players)
+                             item_service& items, dialogue_service& dialogue, sky_service& sky,
+                             const combat_config& combat, const leveling_config& leveling,
+                             const ground_item_config& ground, std::uint16_t interserver_port,
+                             std::uint16_t game_port, std::size_t max_players)
 	: m_player(player), m_gamedata(gamedata), m_world(world), m_maps(maps), m_creatures(creatures),
-	  m_items(items), m_sky(sky), m_combat(combat), m_leveling(leveling), m_ground(ground),
-	  m_interserver_port(interserver_port), m_game_port(game_port), m_max_players(max_players)
+	  m_items(items), m_dialogue(dialogue), m_sky(sky), m_combat(combat), m_leveling(leveling),
+	  m_ground(ground), m_interserver_port(interserver_port), m_game_port(game_port),
+	  m_max_players(max_players)
 {
-	// the world-enter cache: the client hash-validates its loc_item/effect/map/creature copies against the
-	// world server (docs/plans/cache-system.md). Served from the same world.db the item/map/creature
-	// definitions were loaded from; recheck_cache re-hashes it on a timer to force-push live edits.
-	const std::array<hb::shared::net::cache_resource, 6> cache_owned = {
+	// the world-enter cache: the client hash-validates its in-world copies (item/creature/npc-dialogue
+	// structure + their localization slices) against the world server (docs/plans/cache-system.md).
+	// Served from the same world.db the definitions were loaded from; recheck_cache re-hashes it on a
+	// timer to force-push live edits. NPCs are in-world content, so the WORLD server owns npc_dialogue.
+	const std::array<hb::shared::net::cache_resource, 8> cache_owned = {
 		hb::shared::net::cache_resource::items, hb::shared::net::cache_resource::creatures,
-		hb::shared::net::cache_resource::loc_item, hb::shared::net::cache_resource::loc_effect,
-		hb::shared::net::cache_resource::loc_map, hb::shared::net::cache_resource::loc_creature};
+		hb::shared::net::cache_resource::npc_dialogue, hb::shared::net::cache_resource::loc_item,
+		hb::shared::net::cache_resource::loc_effect, hb::shared::net::cache_resource::loc_map,
+		hb::shared::net::cache_resource::loc_creature, hb::shared::net::cache_resource::loc_dialogue};
 	const std::array<std::string, 1> cache_locales = {std::string(hb::shared::net::cache_default_locale)};
 	if (!m_cache.load(m_world, cache_owned, cache_locales))
 	{
@@ -744,6 +748,39 @@ void world_runtime::service_clients(double now)
 						handle_allocate_stats(*client, *req);
 					}
 				}
+				else if (id == hb::shared::net::message_id::npc_interact_request)
+				{
+					// the player clicked an interactable NPC: validate + roll a greeting + open the menu
+					if (const auto req = hb::shared::net::npc_interact_request::deserialize(incoming))
+					{
+						handle_npc_interact(*client, *req);
+					}
+				}
+				else if (id == hb::shared::net::message_id::npc_offering_request)
+				{
+					// the player picked an offering button (talk enters the talk tree)
+					if (const auto req = hb::shared::net::npc_offering_request::deserialize(incoming))
+					{
+						handle_npc_offering(*client, *req);
+					}
+				}
+				else if (id == hb::shared::net::message_id::npc_choice_request)
+				{
+					// the player picked a choice inside the current talk node (branch or close)
+					if (const auto req = hb::shared::net::npc_choice_request::deserialize(incoming))
+					{
+						handle_npc_choice(*client, *req);
+					}
+				}
+				else if (id == hb::shared::net::message_id::npc_leave_request)
+				{
+					// the player pressed Leave/Escape: end the conversation (acknowledged either way)
+					if (const auto req = hb::shared::net::npc_leave_request::deserialize(incoming);
+					    req.has_value() && client->talk_npc_guid != 0 && client->talk_npc_guid == req->npc_guid)
+					{
+						end_npc_interaction(*client, true);
+					}
+				}
 				continue;
 			}
 			// pre-entry: only a valid world-enter is accepted; anything else is ignored
@@ -894,6 +931,8 @@ void world_runtime::handle_move(client_session& session, const hb::shared::net::
 	log::debug("move ok: object {} seq {} -> ({},{})", session.entity.id(), request.sequence,
 	           request.to_x, request.to_y);
 	broadcast_move(session);
+	// walking away from a conversation partner ends the conversation once the step crosses the range
+	enforce_npc_interaction_range(session);
 	// running spends stamina (fractional per tile, carried as a debt so 1-SP-per-2-tiles accumulates), and each
 	// SP actually spent nibbles hunger (again debt-carried). Both rates are worldserver.json-tunable. Walking is
 	// free. When either pool actually changes, stream the new stamina + hunger to the owner. (A 0-SP request
@@ -1276,6 +1315,9 @@ bool world_runtime::perform_warp(client_session& session, const map_teleport& te
 	}
 
 	const std::string from_map = session.map_name;
+
+	// a warp is the hardest possible walk-away: end any open NPC conversation before leaving the map
+	end_npc_interaction(session, true);
 
 	// Drop the player from the OLD map's observers FIRST, while the session still names the old map.
 	announce_leave(session);
@@ -2371,6 +2413,9 @@ void world_runtime::handle_attack(client_session& session, const hb::shared::net
 		return; // a neutral/friendly target needs Ctrl; without it the swing is dropped
 	}
 
+	// dealing combat ends any open NPC conversation (the keeper stops talking to a brawler)
+	end_npc_interaction(session, true);
+
 	// resolve the swing position by attack type (server-authoritative; a forged/stale out-of-range request
 	// is dropped). NOTE: the original's skill-mastery requirement for dash/critical is nullified here - we
 	// have no skill system yet, so gating on it would disable them entirely.
@@ -2552,6 +2597,9 @@ void world_runtime::creature_attack(npc& subject, client_session& target, double
 		target.entity.tile_x() - subject.entity.tile_x(), target.entity.tile_y() - subject.entity.tile_y());
 	subject.entity.set_direction(static_cast<std::uint8_t>(face));
 
+	// taking combat ends any open NPC conversation (the chat closes the moment a monster connects)
+	end_npc_interaction(target, true);
+
 	// roll the creature's per-strike damage (its template range), then percentage mitigation by the player's
 	// total worn-armor defense (0 if unarmoured) - the same formula creatures use.
 	const int damage =
@@ -2682,6 +2730,8 @@ void world_runtime::kill_creature(npc& subject, double now)
 	subject.path_index = 0;
 	subject.moving_streamed = false;
 	subject.entity.start_action(hb::shared::game::creature_action::dying);
+	// a dead NPC stops mid-sentence: force-end every conversation held with it
+	end_npc_interactions_with(subject.entity.id());
 	log::debug("creature {} killed", subject.entity.id());
 }
 
@@ -2988,6 +3038,204 @@ void world_runtime::reap_dead_creatures(double now)
 		}
 		m_gamedata.remove("spawned_creatures", {{"guid", static_cast<std::int64_t>(id)}});
 		it = m_npcs.erase(it);
+	}
+}
+
+// --- NPC dialogue (docs/plans/npc-dialogue.md) ---
+
+namespace
+{
+
+// THE faction gate for talking to an NPC: anything except a hostile may be interacted with (friendly OR
+// neutral), so the default traveler faction can talk to the neutral town keepers. The single most likely
+// rule to be tuned (e.g. to strict same-faction) - flip it here and nowhere else.
+[[nodiscard]] bool npc_interaction_allowed(const hb::shared::game::player& player,
+                                           const hb::shared::game::entity& npc_entity)
+{
+	namespace game = hb::shared::game;
+	return game::compute_relationship(game::identity_of_player(player),
+	                                  game::identity_of_creature(npc_entity)) != game::relationship::enemy;
+}
+
+} // namespace
+
+void world_runtime::handle_npc_interact(client_session& session,
+                                        const hb::shared::net::npc_interact_request& request)
+{
+	namespace game = hb::shared::game;
+	if (session.dead)
+	{
+		return; // a corpse holds no conversations
+	}
+	npc* target = find_npc(request.npc_guid);
+	if (target == nullptr || target->dead || target->map_name != session.map_name)
+	{
+		return; // unknown, dying, or elsewhere: drop silently (like a stale attack request)
+	}
+	const creature_template* tmpl = m_creatures.template_of(target->creature_id);
+	if (tmpl == nullptr || !tmpl->interactable)
+	{
+		return; // not a talkable NPC
+	}
+	if (!npc_interaction_allowed(session.entity, target->entity))
+	{
+		return; // hostile: no chatting with the enemy
+	}
+	const int distance = game::chebyshev_distance(session.entity.tile_x(), session.entity.tile_y(),
+	                                              target->entity.tile_x(), target->entity.tile_y());
+	if (distance > game::npc_interaction_range_tiles)
+	{
+		return; // too far: the client approaches first, so this only drops forged/stale requests
+	}
+	const std::vector<npc_greeting>& greetings = m_dialogue.greetings_of(target->creature_id);
+	if (greetings.empty())
+	{
+		return; // interactable but nothing authored yet: nothing to show
+	}
+	// opening a new interaction implicitly abandons any previous one (one conversation at a time)
+	end_npc_interaction(session, true);
+	const npc_greeting& rolled =
+		greetings[static_cast<std::size_t>(m_roll.range(0, static_cast<int>(greetings.size()) - 1))];
+	session.talk_npc_guid = request.npc_guid;
+	session.talk_node_id = 0; // 0 = the offering menu
+	hb::shared::net::npc_interact_open open;
+	open.npc_guid = request.npc_guid;
+	open.greeting_id = static_cast<std::uint32_t>(rolled.id);
+	session.conn.queue_message(open.serialize());
+	log::info("npc talk: '{}' opened '{}' (guid {}), greeting '{}'", session.name, target->internal_name,
+	          request.npc_guid, rolled.internal_name);
+}
+
+void world_runtime::handle_npc_offering(client_session& session,
+                                        const hb::shared::net::npc_offering_request& request)
+{
+	namespace game = hb::shared::game;
+	if (session.talk_npc_guid == 0 || session.talk_npc_guid != request.npc_guid)
+	{
+		return; // no open conversation with that NPC
+	}
+	npc* target = find_npc(request.npc_guid);
+	if (target == nullptr || target->dead)
+	{
+		end_npc_interaction(session, true); // partner vanished under us
+		return;
+	}
+	// the offering must be one of THIS creature's rows (a forged id for another NPC is dropped)
+	const std::vector<npc_offering>& offerings = m_dialogue.offerings_of(target->creature_id);
+	const auto found = std::find_if(offerings.begin(), offerings.end(),
+	                                [&](const npc_offering& offering)
+	                                { return offering.id == static_cast<int>(request.offering_id); });
+	if (found == offerings.end())
+	{
+		return;
+	}
+	if (found->kind != static_cast<int>(game::offering_kind::talk))
+	{
+		return; // shop/quest/repair are later slices: accepted-but-inert rows
+	}
+	if (found->ref_id == 0 || m_dialogue.node_of(found->ref_id) == nullptr)
+	{
+		return; // a talk offering with no (valid) entry node: nothing to enter
+	}
+	session.talk_node_id = static_cast<std::uint32_t>(found->ref_id);
+	hb::shared::net::npc_talk_state state;
+	state.npc_guid = request.npc_guid;
+	state.node_id = session.talk_node_id;
+	session.conn.queue_message(state.serialize());
+	log::info("npc talk: '{}' entered talk node {} on '{}'", session.name, found->ref_id,
+	          target->internal_name);
+}
+
+void world_runtime::handle_npc_choice(client_session& session,
+                                      const hb::shared::net::npc_choice_request& request)
+{
+	namespace game = hb::shared::game;
+	if (session.talk_npc_guid == 0 || session.talk_npc_guid != request.npc_guid ||
+	    session.talk_node_id == 0)
+	{
+		return; // no open conversation, or still on the offering menu (choices live inside nodes)
+	}
+	// the choice must belong to the node the conversation actually stands at
+	const std::vector<npc_talk_choice>& choices = m_dialogue.choices_of(static_cast<int>(session.talk_node_id));
+	const auto found = std::find_if(choices.begin(), choices.end(),
+	                                [&](const npc_talk_choice& choice)
+	                                { return choice.id == static_cast<int>(request.choice_id); });
+	if (found == choices.end())
+	{
+		return;
+	}
+	switch (static_cast<game::talk_action>(found->action))
+	{
+	case game::talk_action::branch:
+	{
+		if (found->next_node_id == 0 || m_dialogue.node_of(found->next_node_id) == nullptr)
+		{
+			return; // a branch with no (valid) target: authoring hole, ignore the click
+		}
+		session.talk_node_id = static_cast<std::uint32_t>(found->next_node_id);
+		hb::shared::net::npc_talk_state state;
+		state.npc_guid = request.npc_guid;
+		state.node_id = session.talk_node_id;
+		session.conn.queue_message(state.serialize());
+		log::info("npc talk: '{}' chose '{}' -> node {}", session.name, found->internal_name,
+		          found->next_node_id);
+		break;
+	}
+	case game::talk_action::close:
+		log::info("npc talk: '{}' chose closing '{}'", session.name, found->internal_name);
+		end_npc_interaction(session, true);
+		break;
+	default:
+		break; // unknown action value (future authoring): ignore rather than guess
+	}
+}
+
+void world_runtime::end_npc_interaction(client_session& session, bool notify)
+{
+	if (session.talk_npc_guid == 0)
+	{
+		return;
+	}
+	if (notify)
+	{
+		hb::shared::net::npc_interact_end end;
+		end.npc_guid = session.talk_npc_guid;
+		session.conn.queue_message(end.serialize());
+	}
+	log::info("npc talk: '{}' ended conversation with guid {}", session.name, session.talk_npc_guid);
+	session.talk_npc_guid = 0;
+	session.talk_node_id = 0;
+}
+
+void world_runtime::end_npc_interactions_with(std::uint32_t npc_guid)
+{
+	for (client_session& client : m_clients)
+	{
+		if (client.entered && client.talk_npc_guid == npc_guid)
+		{
+			end_npc_interaction(client, true);
+		}
+	}
+}
+
+void world_runtime::enforce_npc_interaction_range(client_session& session)
+{
+	namespace game = hb::shared::game;
+	if (session.talk_npc_guid == 0)
+	{
+		return;
+	}
+	const npc* target = find_npc(session.talk_npc_guid);
+	if (target == nullptr || target->dead || target->map_name != session.map_name)
+	{
+		end_npc_interaction(session, true);
+		return;
+	}
+	const int distance = game::chebyshev_distance(session.entity.tile_x(), session.entity.tile_y(),
+	                                              target->entity.tile_x(), target->entity.tile_y());
+	if (distance > game::npc_interaction_range_tiles)
+	{
+		end_npc_interaction(session, true); // walked out of earshot
 	}
 }
 
