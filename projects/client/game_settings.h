@@ -93,6 +93,9 @@ struct game_settings
 	// whether to show a confirmation before dropping an item on the ground (the "Don't warn me before
 	// dropping items" Game-tab toggle stores its INVERSE: checked = warn_before_dropping false).
 	bool warn_before_dropping = true;
+	// whether the shop's sell confirmation is skipped ("Skip this dialog" ticked on a sell confirm);
+	// persisted like the drop warning so the choice survives the session.
+	bool shop_skip_sell_confirm = false;
 
 	// --- dev-only (DEF_CLAUDE_TESTING) view-state, session-only (never persisted to client.json) ---
 	// The Settings Debug tab and the keyboard shortcuts both drive these; the in-game screen reads them

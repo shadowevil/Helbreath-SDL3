@@ -284,6 +284,8 @@ void write_inventory_item(payload_writer& writer, const inventory_item& item)
 	writer.write_u16(static_cast<std::uint16_t>(item.pos_x));
 	writer.write_u16(static_cast<std::uint16_t>(item.pos_y));
 	writer.write_u8(item.pos_z);
+	writer.write_u16(item.current_durability);
+	writer.write_u16(item.max_durability);
 }
 
 void read_inventory_item(payload_reader& reader, inventory_item& item)
@@ -295,6 +297,39 @@ void read_inventory_item(payload_reader& reader, inventory_item& item)
 	item.pos_x = static_cast<std::int16_t>(reader.read_u16());
 	item.pos_y = static_cast<std::int16_t>(reader.read_u16());
 	item.pos_z = reader.read_u8();
+	item.current_durability = reader.read_u16();
+	item.max_durability = reader.read_u16();
+}
+
+// the buy-back pool list (shop_open and shop_state carry the identical shape)
+void write_shop_sold_rows(payload_writer& writer, const std::vector<shop_sold_row>& sold)
+{
+	const std::size_t count = std::min(sold.size(), max_shop_sold);
+	writer.write_u8(static_cast<std::uint8_t>(count));
+	for (std::size_t i = 0; i < count; ++i)
+	{
+		writer.write_u64(sold[i].buyback_id);
+		writer.write_u32(sold[i].item_id);
+		writer.write_u32(sold[i].quantity);
+		writer.write_i32(sold[i].sale_value);
+	}
+}
+
+std::vector<shop_sold_row> read_shop_sold_rows(payload_reader& reader)
+{
+	std::vector<shop_sold_row> sold;
+	const std::size_t count = std::min<std::size_t>(reader.read_u8(), max_shop_sold);
+	sold.reserve(count);
+	for (std::size_t i = 0; i < count; ++i)
+	{
+		shop_sold_row row;
+		row.buyback_id = reader.read_u64();
+		row.item_id = reader.read_u32();
+		row.quantity = reader.read_u32();
+		row.sale_value = reader.read_i32();
+		sold.push_back(row);
+	}
+	return sold;
 }
 
 } // namespace
@@ -950,6 +985,159 @@ std::optional<npc_interact_end> npc_interact_end::deserialize(const message& rec
 }
 
 //============================================================================
+// shops (docs/plans/shop-dialog.md) - ids + prices only; display data is cached
+//============================================================================
+
+message shop_open_request::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(npc_guid);
+	writer.write_u32(offering_id);
+	return writer.take();
+}
+
+std::optional<shop_open_request> shop_open_request::deserialize(const message& received)
+{
+	return read_message<shop_open_request>(received, [](payload_reader& reader, auto& request)
+	{
+		request.npc_guid = reader.read_u32();
+		request.offering_id = reader.read_u32();
+	});
+}
+
+message shop_open::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(npc_guid);
+	writer.write_u32(shop_id);
+	writer.write_u8(can_buy);
+	writer.write_u8(can_sell);
+	writer.write_u8(can_repair);
+	const std::size_t stock_count = std::min(stock.size(), max_shop_stock);
+	writer.write_u16(static_cast<std::uint16_t>(stock_count));
+	for (std::size_t i = 0; i < stock_count; ++i)
+	{
+		writer.write_u32(stock[i].item_id);
+		writer.write_i32(stock[i].buy_price);
+	}
+	write_shop_sold_rows(writer, sold);
+	return writer.take();
+}
+
+std::optional<shop_open> shop_open::deserialize(const message& received)
+{
+	return read_message<shop_open>(received, [](payload_reader& reader, auto& open)
+	{
+		open.npc_guid = reader.read_u32();
+		open.shop_id = reader.read_u32();
+		open.can_buy = reader.read_u8();
+		open.can_sell = reader.read_u8();
+		open.can_repair = reader.read_u8();
+		const std::size_t stock_count = std::min<std::size_t>(reader.read_u16(), max_shop_stock);
+		open.stock.reserve(stock_count);
+		for (std::size_t i = 0; i < stock_count; ++i)
+		{
+			shop_stock_row row;
+			row.item_id = reader.read_u32();
+			row.buy_price = reader.read_i32();
+			open.stock.push_back(row);
+		}
+		open.sold = read_shop_sold_rows(reader);
+	});
+}
+
+message shop_buy_request::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(npc_guid);
+	writer.write_u32(item_id);
+	writer.write_u32(quantity);
+	return writer.take();
+}
+
+std::optional<shop_buy_request> shop_buy_request::deserialize(const message& received)
+{
+	return read_message<shop_buy_request>(received, [](payload_reader& reader, auto& request)
+	{
+		request.npc_guid = reader.read_u32();
+		request.item_id = reader.read_u32();
+		request.quantity = reader.read_u32();
+	});
+}
+
+message shop_sell_request::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(npc_guid);
+	writer.write_u64(guid);
+	writer.write_u32(quantity);
+	return writer.take();
+}
+
+std::optional<shop_sell_request> shop_sell_request::deserialize(const message& received)
+{
+	return read_message<shop_sell_request>(received, [](payload_reader& reader, auto& request)
+	{
+		request.npc_guid = reader.read_u32();
+		request.guid = reader.read_u64();
+		request.quantity = reader.read_u32();
+	});
+}
+
+message shop_buyback_request::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(npc_guid);
+	writer.write_u64(buyback_id);
+	return writer.take();
+}
+
+std::optional<shop_buyback_request> shop_buyback_request::deserialize(const message& received)
+{
+	return read_message<shop_buyback_request>(received, [](payload_reader& reader, auto& request)
+	{
+		request.npc_guid = reader.read_u32();
+		request.buyback_id = reader.read_u64();
+	});
+}
+
+message shop_repair_request::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(npc_guid);
+	writer.write_u64(guid);
+	writer.write_u8(repair_all);
+	return writer.take();
+}
+
+std::optional<shop_repair_request> shop_repair_request::deserialize(const message& received)
+{
+	return read_message<shop_repair_request>(received, [](payload_reader& reader, auto& request)
+	{
+		request.npc_guid = reader.read_u32();
+		request.guid = reader.read_u64();
+		request.repair_all = reader.read_u8();
+	});
+}
+
+message shop_state::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(npc_guid);
+	write_shop_sold_rows(writer, sold);
+	return writer.take();
+}
+
+std::optional<shop_state> shop_state::deserialize(const message& received)
+{
+	return read_message<shop_state>(received, [](payload_reader& reader, auto& state)
+	{
+		state.npc_guid = reader.read_u32();
+		state.sold = read_shop_sold_rows(reader);
+	});
+}
+
+//============================================================================
 // client cache (docs/plans/cache-system.md)
 //============================================================================
 
@@ -1050,6 +1238,9 @@ std::vector<std::uint8_t> serialize_items_blob(const std::vector<item_cache_row>
 		writer.write_u16(row.damage_max);
 		writer.write_u16(row.defense);
 		writer.write_u8(row.sex_restriction);
+		writer.write_i32(row.sell_price);
+		writer.write_i32(row.buy_price);
+		writer.write_u16(row.max_durability);
 	}
 	return writer.take_bytes();
 }
@@ -1080,6 +1271,9 @@ std::vector<item_cache_row> parse_items_blob(std::span<const std::uint8_t> bytes
 		row.damage_max = reader.read_u16();
 		row.defense = reader.read_u16();
 		row.sex_restriction = reader.read_u8();
+		row.sell_price = reader.read_i32();
+		row.buy_price = reader.read_i32();
+		row.max_durability = reader.read_u16();
 		rows.push_back(std::move(row));
 	}
 	if (!reader.is_valid())

@@ -3,6 +3,7 @@
     "exp_format": "current_next",
     "fps": "fps",
     "ground_names": "hold",
+    "shop_skip_sell_confirm": true,
     "show_exp_value": true,
     "show_minimap": true,
     "show_stat_values": true,
@@ -21,7 +22,7 @@
     "shadow_mode": "crisp_soft",
     "tree_sway": true,
     "ui_scale": 1.0,
-    "vsync": true,
+    "vsync": false,
     "window_mode": "windowed"
   }
 }

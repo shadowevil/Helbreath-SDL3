@@ -6,6 +6,7 @@
 #include "leveling.h"
 #include "map_service.h"
 #include "pending_entries.h"
+#include "shop_service.h"
 #include "sky_service.h"
 #include "world_runtime.h"
 
@@ -275,6 +276,14 @@ int run(int argc, char** argv)
 	{
 		return 1;
 	}
+
+	// Load the shop authoring tables (capability flags + buyable listings); an NPC's Shop offering
+	// resolves into these at open time (docs/plans/shop-dialog.md).
+	shop_service shops;
+	if (!shops.load(world))
+	{
+		return 1;
+	}
 	const auto spawn = maps.resolve_spawn(hb::shared::game::starting_map_name,
 	                                      hb::shared::game::position_use_initial_point,
 	                                      hb::shared::game::position_use_initial_point,
@@ -328,8 +337,8 @@ int run(int argc, char** argv)
 	sky_service sky(sky_settings, gamedata);
 	sky.load(maps.map_names());
 
-	world_runtime runtime(player, gamedata, world, maps, creatures, items, dialogue, sky, combat, leveling,
-	                      ground, interserver_port, game_port, max_players);
+	world_runtime runtime(player, gamedata, world, maps, creatures, items, dialogue, shops, sky, combat,
+	                      leveling, ground, interserver_port, game_port, max_players);
 	const int code = runtime.run(run_seconds);
 
 	hb::shared::net::tcp_socket::shutdown();

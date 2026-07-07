@@ -19,11 +19,14 @@ struct screen_context;
 class quantity_dialog : public notification_dialog
 {
 public:
-	quantity_dialog(font& field_font, std::function<void(bool confirmed, int quantity)> on_result);
+	explicit quantity_dialog(font& field_font);
 
 	// prompt = the message line; max = the stack size (the picker's range is [1, max]); confirm_label = the OK
 	// button text (e.g. "Drop"). Resets the field to `max` (the whole stack).
 	void configure(std::string prompt, int max, std::string confirm_label);
+	// The completion callback, set per-open by the owner so ONE instance serves drop / sell / future transfers.
+	// Invoked (confirmed, amount) on OK/Enter and (false, 0) on Cancel.
+	void set_on_result(std::function<void(bool confirmed, int quantity)> on_result);
 
 	void on_open(screen_context& ctx) override;
 	void update(double step_seconds) override;

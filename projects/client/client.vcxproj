@@ -100,6 +100,9 @@
     <ClCompile Include="sprite.cpp" />
     <ClCompile Include="revive_dialog.cpp" />
     <ClCompile Include="settings_dialog.cpp" />
+    <ClCompile Include="shop_dialog.cpp" />
+    <ClCompile Include="shop_confirm_dialog.cpp" />
+    <ClCompile Include="shop_test_screen.cpp" />
     <ClCompile Include="stat_allocate_dialog.cpp" />
     <ClCompile Include="settings_screen.cpp" />
     <ClCompile Include="sprite_collection.cpp" />
@@ -161,6 +164,9 @@
     <ClInclude Include="text_box.h" />
     <ClInclude Include="revive_dialog.h" />
     <ClInclude Include="settings_dialog.h" />
+    <ClInclude Include="shop_dialog.h" />
+    <ClInclude Include="shop_confirm_dialog.h" />
+    <ClInclude Include="shop_test_screen.h" />
     <ClInclude Include="stat_allocate_dialog.h" />
     <ClInclude Include="settings_screen.h" />
     <ClInclude Include="ui_colors.h" />

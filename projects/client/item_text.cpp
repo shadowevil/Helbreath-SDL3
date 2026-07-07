@@ -245,6 +245,18 @@ std::string defense_line(int defense)
 	return text;
 }
 
+std::string durability_line(int current_durability, int max_durability)
+{
+	if (max_durability <= 0)
+	{
+		return {}; // indestructible (consumables/resources/currency) - the tooltip omits the line
+	}
+	std::string text = localized("item.tooltip.durability");
+	inject(text, "{cur}", std::to_string(current_durability));
+	inject(text, "{max}", std::to_string(max_durability));
+	return text;
+}
+
 std::string sex_restriction_line(int sex_restriction)
 {
 	switch (static_cast<hb::shared::game::sex_requirement>(sex_restriction))

@@ -254,11 +254,13 @@ void dialog::render(renderer& target, screen_context& ctx)
 	render_background(target, ctx); // phase 1: the panel (default content-box chrome, or the window's own art)
 
 	const int page = active_page();
+	const int header_h = page_header_height(page);
 	const int footer_h = page_footer_height(page);
+	const rect header_area{content_area.x, content_area.y, content_area.width, header_h};
 	const rect footer_area{content_area.x, content_area.y + content_area.height - footer_h, content_area.width,
 	                       footer_h};
-	const rect scroll_viewport{content_area.x, content_area.y, content_area.width,
-	                           content_area.height - footer_h};
+	const rect scroll_viewport{content_area.x, content_area.y + header_h, content_area.width,
+	                           content_area.height - header_h - footer_h};
 
 	scroll_view& sv = m_page_scroll[static_cast<std::size_t>(page)];
 	sv.set_viewport(scroll_viewport);
@@ -270,6 +272,10 @@ void dialog::render(renderer& target, screen_context& ctx)
 	render_contents(target, page, sv.content_rect(), ctx); // phase 2: the body
 	sv.end(target, kit);
 
+	if (header_h > 0)
+	{
+		render_page_header(target, page, header_area, ctx);
+	}
 	if (footer_h > 0)
 	{
 		render_page_footer(target, page, footer_area, ctx);
@@ -338,11 +344,13 @@ bool dialog::handle_event(const event& incoming_raw, screen_context& ctx)
 	rect content_area;
 	int tabs_top = 0;
 	compute_layout(ctx, content_area, tabs_top);
+	const int header_h = page_header_height(page);
 	const int footer_h = page_footer_height(page);
+	const rect header_area{content_area.x, content_area.y, content_area.width, header_h};
 	const rect footer_area{content_area.x, content_area.y + content_area.height - footer_h, content_area.width,
 	                       footer_h};
-	const rect scroll_viewport{content_area.x, content_area.y, content_area.width,
-	                           content_area.height - footer_h};
+	const rect scroll_viewport{content_area.x, content_area.y + header_h, content_area.width,
+	                           content_area.height - header_h - footer_h};
 	scroll_view& sv = m_page_scroll[static_cast<std::size_t>(page)];
 	sv.set_viewport(scroll_viewport);
 	sv.set_content_height(page_content_height(page));
@@ -353,10 +361,18 @@ bool dialog::handle_event(const event& incoming_raw, screen_context& ctx)
 		m_tabs.layout(m_panel.x + tab_left_inset, tabs_top, ctx.dialog_font_label, kit);
 	}
 
-	// an open popup (a dropdown list escaping the scroll viewport) gets first refusal
-	if (page_has_open_popup(page) && handle_page_event(incoming, page, ctx))
+	// an open popup (a dropdown list escaping the scroll viewport / dropping out of the header band) gets first
+	// refusal: the header's controls first (a filter dropdown), then the body's.
+	if (page_has_open_popup(page))
 	{
-		return true;
+		if (header_h > 0 && handle_page_header_event(incoming, page, header_area, ctx))
+		{
+			return true;
+		}
+		if (handle_page_event(incoming, page, ctx))
+		{
+			return true;
+		}
 	}
 
 	// The page's controls live in the SCROLLED content and are drawn clipped to `scroll_viewport` (the render
@@ -389,11 +405,23 @@ bool dialog::handle_event(const event& incoming_raw, screen_context& ctx)
 			m_close_state = content_box_close_rect(kit, m_panel).contains(incoming.x, incoming.y) ? 1 : 0;
 		}
 		m_tabs.handle_event(incoming);
-		// the footer band is opaque: don't hover the scrolled controls hidden behind it
-		if (!(footer_h > 0 && footer_area.contains(incoming.x, incoming.y)))
+		// the header + footer bands are opaque: don't hover the scrolled controls hidden behind them
+		if (!(footer_h > 0 && footer_area.contains(incoming.x, incoming.y)) &&
+		    !(header_h > 0 && header_area.contains(incoming.x, incoming.y)))
 		{
 			sv.handle_event(incoming);
 			handle_page_event(incoming, page, ctx);
+		}
+		else
+		{
+			// the cursor sits over an opaque band, so the body handler was skipped and its hover state would
+			// otherwise go stale (a tooltip stuck under the band). Drop it centrally - the band handlers below
+			// re-establish any hover they own (e.g. the shop's buy-back slot).
+			clear_hover();
+		}
+		if (header_h > 0)
+		{
+			handle_page_header_event(incoming, page, header_area, ctx);
 		}
 		if (footer_h > 0)
 		{
@@ -442,6 +470,11 @@ bool dialog::handle_event(const event& incoming_raw, screen_context& ctx)
 		{
 			return true;
 		}
+		if (header_h > 0 && header_area.contains(incoming.x, incoming.y))
+		{
+			handle_page_header_event(incoming, page, header_area, ctx);
+			return true; // the header band is opaque, like the footer
+		}
 		if (footer_h > 0 && footer_area.contains(incoming.x, incoming.y))
 		{
 			handle_page_footer_event(incoming, page, footer_area, ctx);
@@ -469,6 +502,11 @@ bool dialog::handle_event(const event& incoming_raw, screen_context& ctx)
 		return false;
 	}
 	case event_type::mouse_button_up:
+		if (header_h > 0 && header_area.contains(incoming.x, incoming.y))
+		{
+			handle_page_header_event(incoming, page, header_area, ctx);
+			return true;
+		}
 		if (footer_h > 0 && footer_area.contains(incoming.x, incoming.y))
 		{
 			return true; // block the release from the controls hidden behind the footer band
@@ -480,6 +518,10 @@ bool dialog::handle_event(const event& incoming_raw, screen_context& ctx)
 		return false;
 	case event_type::key_down:
 	case event_type::text_input:
+		if (header_h > 0 && handle_page_header_event(incoming, page, header_area, ctx))
+		{
+			return true;
+		}
 		return handle_page_event(incoming, page, ctx);
 	default:
 		return false;
@@ -532,6 +574,17 @@ void dialog::cancel_item_drag()
 bool dialog::item_drag_active() const
 {
 	return m_broker != nullptr && m_broker->active();
+}
+
+bool dialog::cursor_over_panel(screen_context& ctx) const
+{
+	int hx = ctx.mouse_x;
+	int hy = ctx.mouse_y;
+	if (const float scale = scales_with_ui_scale() ? dialog_ui_scale(ctx) : 1.0f; scale != 1.0f)
+	{
+		dialog_local_point(m_panel, scale, ctx.mouse_x, ctx.mouse_y, hx, hy);
+	}
+	return m_panel.contains(hx, hy);
 }
 
 // ------------------------------------------------------------- policy classes

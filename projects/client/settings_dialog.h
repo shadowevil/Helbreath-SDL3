@@ -104,6 +104,7 @@ private:
 	toggle m_show_minimap;
 	dropdown m_ground_names;    // how Alt reveals ground-item name labels (hold vs toggle)
 	toggle m_dont_warn_drop;   // "Don't warn me before dropping items" (stores the inverse of warn_before_dropping)
+	toggle m_dont_warn_sell;   // "Don't warn me before selling items" (mirrors shop_skip_sell_confirm directly)
 
 #ifdef DEF_CLAUDE_TESTING
 	// debug page (dev-only): the on-screen diagnostic toggles plus the view controls, mirroring the

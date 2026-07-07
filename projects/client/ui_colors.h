@@ -65,4 +65,8 @@ inline constexpr color dialog_bad{226, 130, 130, 255};
 // inventory bag, the Character paper-doll, and its equip slots all use this one tint so they stay in step.
 inline constexpr color item_hover_highlight{255, 238, 190, 95};
 
+// REMAKE: the red modulation a BROKEN item's icon draws with (0 durability of a positive max), so an
+// unusable item reads at a glance wherever items render (docs/plans/shop-dialog.md, phase 2a).
+inline constexpr color item_broken_tint{255, 96, 84, 255};
+
 } // namespace hb::client::ui_colors

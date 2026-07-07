@@ -23,6 +23,7 @@
 #include "portrait.h"
 #include "revive_dialog.h"
 #include "settings_dialog.h"
+#include "shop_dialog.h"
 #include "sprite.h"
 #include "stat_allocate_dialog.h"
 #include "tile_sheet_set.h"
@@ -34,6 +35,7 @@
 #include "shared/game/item.h"
 #include "shared/game/object_registry.h"
 #include "shared/game/relationship.h"
+#include "shared/game/shop.h" // the shared economy rules (the gold item id + the repair-cost formula)
 #include "shared/game/tile_registry.h"
 #include "shared/net/protocol.h"
 #include "shared/util/log.h"
@@ -653,9 +655,17 @@ in_game_screen::in_game_screen(screen_context& context, std::string world_host,
 	register_dialogs();        // before any open() (load_world_map opens the minimap, capture hooks open more)
 	m_dialogs.open(dialog_id::entering); // the "entering the world" popup, shown until we spawn (or entry fails)
 	m_networked = true;        // connected play: predicted steps are validated by the world server
-	// the conversation bar's buttons route straight to the wire senders
+	// the conversation bar's buttons route straight to the wire senders; a SHOP offering opens the shop
+	// instead of entering the talk tree (the kind resolves from the dialogue cache)
 	m_npc_bar.on_offering = [this](std::uint32_t guid, std::uint32_t id)
-	{ send_npc_offering_request(guid, id); };
+	{
+		if (offering_kind_of(guid, id) == game::offering_kind::shop)
+		{
+			send_shop_open_request(guid, id);
+			return;
+		}
+		send_npc_offering_request(guid, id);
+	};
 	m_npc_bar.on_choice = [this](std::uint32_t guid, std::uint32_t id)
 	{ send_npc_choice_request(guid, id); };
 	m_npc_bar.on_leave = [this](std::uint32_t guid) { send_npc_leave_request(guid); };
@@ -686,6 +696,22 @@ in_game_screen::in_game_screen(screen_context& context, std::string world_host,
 		}
 		hb::log::info("npc talk hook: mode '{}' (delay {:.1f}s)", m_npc_talk_demo, m_npc_demo_delay_seconds);
 	}
+	// shop round-trip hook: approach the named keeper, open its shop, run one action (see in_game_screen.h)
+#pragma warning(suppress : 4996)
+	if (const char* shop_demo = std::getenv("HB_SHOP"))
+	{
+		m_shop_demo_npc = shop_demo;
+		m_shop_demo_action = "open";
+		if (const std::size_t comma = m_shop_demo_npc.find(','); comma != std::string::npos)
+		{
+			m_shop_demo_action = m_shop_demo_npc.substr(comma + 1);
+			m_shop_demo_npc.resize(comma);
+		}
+		hb::log::info("shop hook: npc '{}' action '{}'", m_shop_demo_npc, m_shop_demo_action);
+	}
+	// combat hook: keep attacking the nearest attackable creature (durability-wear round trip)
+#pragma warning(suppress : 4996)
+	m_auto_attack = std::getenv("HB_ATTACK") != nullptr;
 	// light capture hook: HB_LIGHT=<time>[,<wobble>[,overlay]] poses the day-night cycle (0.5 = noon,
 	// night at both ends - the Debug-tab slider's units) so headless screenshots can set the hour
 #pragma warning(suppress : 4996)
@@ -1842,14 +1868,17 @@ void in_game_screen::register_dialogs()
 	                          { return std::make_unique<revive_dialog>([this]() { revive_character(); }); });
 	// the Level-Up window: opened from the Character sheet, submits a staged stat-point batch to the server.
 	m_dialogs.register_dialog(dialog_id::stat_allocate, [this]() { return make_stat_allocate_dialog(); });
+	// the Shop window: opened by the server's shop_open (docs/plans/shop-dialog.md); its tabs follow the
+	// shop's capability flags and every action routes back over the wire.
+	m_dialogs.register_dialog(dialog_id::shop, [this]() { return make_shop_dialog(); });
 	m_dialogs.register_dialog(dialog_id::entering, []() { return std::make_unique<entering_dialog>(); });
 	m_dialogs.register_dialog(dialog_id::drop_confirm, [this]()
 	                          { return std::make_unique<drop_confirm_dialog>(
 	                                [this](bool confirmed, bool dont_ask) { on_drop_confirm(confirmed, dont_ask); }); });
+	// one amount-picker instance serves every use (drop / sell / future transfers); each open sets its own
+	// result callback via set_on_result, so there is no need for a second registration or dialog_id.
 	m_dialogs.register_dialog(dialog_id::quantity, [this]()
-	                          { return std::make_unique<quantity_dialog>(
-	                                m_context.dialog_font_regular,
-	                                [this](bool confirmed, int quantity) { on_drop_quantity(confirmed, quantity); }); });
+	                          { return std::make_unique<quantity_dialog>(m_context.dialog_font_regular); });
 	// the world is the fallback drop target: a drop on no dialog lands on the player's tile (a future seam).
 	m_dialogs.broker().set_world_drop_handler(
 		[this](const drag_payload& payload) { return drop_item_on_player_tile(payload); });
@@ -1918,6 +1947,209 @@ std::unique_ptr<dialog> in_game_screen::make_stat_allocate_dialog()
 	return allocate;
 }
 
+std::unique_ptr<dialog> in_game_screen::make_shop_dialog()
+{
+	auto shop = std::make_unique<shop_dialog>(dialog_id::shop);
+	shop->set_wearer_sex(m_player.look().sex);
+	shop->set_skip_sell_confirm(m_context.game.shop_skip_sell_confirm);
+	// every action routes to a wire sender; the SERVER moves the money/items and answers with
+	// inventory_update (+ shop_state for the buy-back pool), so nothing here mutates the bag optimistically
+	shop->set_buy_handler([this](int stock_index, int quantity)
+	                      {
+		                      if (stock_index >= 0 && stock_index < static_cast<int>(m_shop_stock.size()))
+		                      {
+			                      send_shop_buy_request(m_shop_stock[static_cast<std::size_t>(stock_index)].item_id,
+			                                            quantity);
+		                      }
+	                      });
+	// selling a STACK opens the amount picker first (how many?); a single item sells at once. The shop's
+	// own sell-confirm (when not skipped) has already run by the time this terminal handler fires.
+	shop->set_sell_handler([this](std::uint64_t guid)
+	                       {
+		                       if (item_bag_quantity(guid) > 1)
+		                       {
+			                       open_sell_quantity(guid);
+			                       return;
+		                       }
+		                       send_shop_sell_request(guid, 1);
+	                       });
+	shop->set_buyback_handler([this](int sold_index)
+	                          {
+		                          if (sold_index >= 0 && sold_index < static_cast<int>(m_shop_sold.size()))
+		                          {
+			                          send_shop_buyback_request(
+				                          m_shop_sold[static_cast<std::size_t>(sold_index)].buyback_id);
+		                          }
+	                          });
+	shop->set_repair_handler([this](std::uint64_t guid) { send_shop_repair_request(guid, false); });
+	shop->set_repair_all_handler([this]() { send_shop_repair_request(0, true); });
+	// the sell confirm shows the real dropped item + what the shop pays for the whole stack (the server
+	// credits sell_price x quantity, so the display multiplies the same way)
+	shop->set_sell_item_resolver(
+		[this](std::uint64_t guid, panel_item& out, int& sale)
+		{
+			const panel_item* owned = find_owned_item_by_guid(guid);
+			if (owned == nullptr)
+			{
+				return false;
+			}
+			out = *owned;
+			sale = owned->sell_price * std::max(1, owned->quantity);
+			return true;
+		});
+	// the repair slot reads the live instance wear; sell_price rides on the panel_item so the dialog's
+	// shared-formula cost read-out is exactly what the server debits
+	shop->set_repair_resolver(
+		[this](std::uint64_t guid, panel_item& out, int& cur, int& max)
+		{
+			const panel_item* owned = find_owned_item_by_guid(guid);
+			if (owned == nullptr)
+			{
+				return false;
+			}
+			out = *owned;
+			cur = owned->current_durability;
+			max = owned->max_durability;
+			return true;
+		});
+	// the sell confirm's "skip this dialog" tick persists like the drop warning (client.json)
+	shop->set_skip_change_handler([this](bool skip)
+	                              {
+		                              m_context.game.shop_skip_sell_confirm = skip;
+		                              if (m_context.persist_game_settings)
+		                              {
+			                              m_context.persist_game_settings();
+		                              }
+	                              });
+	return shop;
+}
+
+hb::shared::game::offering_kind in_game_screen::offering_kind_of(std::uint32_t npc_guid,
+                                                                 std::uint32_t offering_id) const
+{
+	const auto remote = m_remote_entities.find(npc_guid);
+	if (remote != m_remote_entities.end())
+	{
+		for (const hb::shared::net::npc_offering_row& offering :
+		     m_context.content.offerings_of(remote->second.creature_id))
+		{
+			if (offering.id == offering_id)
+			{
+				return static_cast<game::offering_kind>(offering.kind);
+			}
+		}
+	}
+	return game::offering_kind::talk; // unresolvable: fall through to the talk path (server re-validates)
+}
+
+panel_item in_game_screen::make_shop_panel_item(std::uint32_t item_id, int quantity) const
+{
+	panel_item entry;
+	entry.item_id = static_cast<int>(item_id);
+	entry.quantity = std::max(1, quantity);
+	const hb::shared::net::item_cache_row* def = m_context.content.item_of(static_cast<std::uint16_t>(item_id));
+	if (def == nullptr)
+	{
+		// a cache miss (an item authored after the last sync): a placeholder icon rather than a crash -
+		// the same recovery the inventory stream uses
+		hb::log::warning("shop: item_id {} not in the items cache (placeholder ware)", item_id);
+		return entry;
+	}
+	entry.display_id = static_cast<int>(def->display_id);
+	entry.item_type = static_cast<int>(def->item_type);
+	entry.item_sub_type = static_cast<int>(def->item_sub_type);
+	entry.material_type = static_cast<int>(def->material_type);
+	entry.equip_position = static_cast<int>(def->equip_position);
+	entry.effect_id = static_cast<int>(def->effect_id);
+	entry.effect_type = static_cast<int>(def->effect_type);
+	entry.effect_value1 = def->effect_value1;
+	entry.effect_value2 = def->effect_value2;
+	entry.damage_min = static_cast<int>(def->damage_min);
+	entry.damage_max = static_cast<int>(def->damage_max);
+	entry.defense = static_cast<int>(def->defense);
+	entry.sex_restriction = static_cast<int>(def->sex_restriction);
+	entry.sell_price = def->sell_price;
+	// a shop ware displays whole: full durability of the definition's max (0/0 = indestructible)
+	entry.max_durability = static_cast<int>(def->max_durability);
+	entry.current_durability = static_cast<int>(def->max_durability);
+	entry.effect_name = def->effect_name;
+	entry.name = def->item_name; // the raw internal name doubles as the loc key (localized at render)
+	return entry;
+}
+
+void in_game_screen::refresh_shop_lists()
+{
+	auto* shop = m_dialogs.find_as<shop_dialog>(dialog_id::shop);
+	if (shop == nullptr)
+	{
+		return;
+	}
+	std::vector<shop_stock_entry> stock;
+	stock.reserve(m_shop_stock.size());
+	for (const hb::shared::net::shop_stock_row& row : m_shop_stock)
+	{
+		shop_stock_entry entry;
+		entry.item = make_shop_panel_item(row.item_id, 1);
+		entry.buy_price = row.buy_price;
+		stock.push_back(std::move(entry));
+	}
+	shop->set_stock(stock);
+	std::vector<shop_sold_entry> sold;
+	sold.reserve(m_shop_sold.size());
+	for (const hb::shared::net::shop_sold_row& row : m_shop_sold)
+	{
+		shop_sold_entry entry;
+		entry.item = make_shop_panel_item(row.item_id, static_cast<int>(row.quantity));
+		entry.sale_value = row.sale_value;
+		sold.push_back(std::move(entry));
+	}
+	shop->set_sold(sold);
+}
+
+void in_game_screen::refresh_shop_wallet()
+{
+	std::int64_t gold = 0;
+	std::int64_t repair_total = 0;
+	const auto tally = [&](const panel_item& item)
+	{
+		if (item.item_id == game::gold_item_id)
+		{
+			gold += item.quantity;
+		}
+		repair_total += game::shop_repair_cost(item.current_durability, item.max_durability, item.sell_price);
+	};
+	for (const panel_item& owned : m_owned_items)
+	{
+		tally(owned);
+	}
+	for (const panel_item& worn : m_equipped_items)
+	{
+		tally(worn);
+	}
+	constexpr std::int64_t display_cap = std::numeric_limits<int>::max();
+	m_player_gold = static_cast<int>(std::min(gold, display_cap));
+	m_repair_all_cost = static_cast<int>(std::min(repair_total, display_cap));
+}
+
+const panel_item* in_game_screen::find_owned_item_by_guid(std::uint64_t guid) const
+{
+	for (const panel_item& owned : m_owned_items)
+	{
+		if (owned.guid == guid)
+		{
+			return &owned;
+		}
+	}
+	for (const panel_item& worn : m_equipped_items)
+	{
+		if (worn.guid == guid)
+		{
+			return &worn;
+		}
+	}
+	return nullptr;
+}
+
 std::unique_ptr<dialog> in_game_screen::make_minimap_dialog()
 {
 	auto mm = std::make_unique<minimap_dialog>();
@@ -1980,6 +2212,7 @@ void in_game_screen::open_drop_quantity(std::uint64_t guid)
 	m_dialogs.open(dialog_id::quantity);
 	if (auto* picker = m_dialogs.find_as<quantity_dialog>(dialog_id::quantity))
 	{
+		picker->set_on_result([this](bool confirmed, int quantity) { on_drop_quantity(confirmed, quantity); });
 		picker->configure(std::string(lang::get("world.quantity_drop_prompt")), item_bag_quantity(guid),
 		                  std::string(lang::get("world.drop_confirm_yes")));
 	}
@@ -2047,6 +2280,27 @@ void in_game_screen::on_drop_quantity(bool confirmed, int quantity)
 		perform_drop(m_pending_drop_guid, quantity);
 	}
 	m_pending_drop_guid = 0;
+}
+
+void in_game_screen::open_sell_quantity(std::uint64_t guid)
+{
+	m_pending_sell_guid = guid;
+	m_dialogs.open(dialog_id::quantity);
+	if (auto* picker = m_dialogs.find_as<quantity_dialog>(dialog_id::quantity))
+	{
+		picker->set_on_result([this](bool confirmed, int quantity) { on_sell_quantity(confirmed, quantity); });
+		picker->configure(std::string(lang::get("shop.sell_quantity_prompt")), item_bag_quantity(guid),
+		                  std::string(lang::get("shop.sell_quantity_confirm")));
+	}
+}
+
+void in_game_screen::on_sell_quantity(bool confirmed, int quantity)
+{
+	if (confirmed && m_pending_sell_guid != 0 && quantity > 0)
+	{
+		send_shop_sell_request(m_pending_sell_guid, quantity);
+	}
+	m_pending_sell_guid = 0;
 }
 
 void in_game_screen::on_drop_confirm(bool confirmed, bool dont_ask_again)
@@ -2778,6 +3032,15 @@ void in_game_screen::send_equip(std::uint64_t guid)
 			return;
 		}
 	}
+	// broken gate: a 0-durability item is unusable until repaired (docs/plans/shop-dialog.md) - block it
+	// up front like the sex restriction; the server enforces the same rule as the backstop.
+	if (const panel_item* item = find_owned_item_by_guid(guid);
+	    item != nullptr && item->max_durability > 0 && item->current_durability == 0)
+	{
+		hb::log::info("equip blocked: item '{}' is broken (0/{} durability)", item->name, item->max_durability);
+		show_notice(hb::shared::net::notice_code::item_broken);
+		return;
+	}
 	hb::shared::net::equip_request request;
 	request.guid = guid;
 	m_connection.queue(request.serialize());
@@ -2799,6 +3062,14 @@ void in_game_screen::send_use_item(std::uint64_t guid)
 	if (m_player_dead || !m_networked)
 	{
 		return; // no using items while dead
+	}
+	// broken gate: a 0-durability item cannot be used until repaired (consumables are indestructible
+	// today, so this future-proofs a wearable-with-use); the server enforces the same rule.
+	if (const panel_item* item = find_owned_item_by_guid(guid);
+	    item != nullptr && item->max_durability > 0 && item->current_durability == 0)
+	{
+		show_notice(hb::shared::net::notice_code::item_broken);
+		return;
 	}
 	hb::shared::net::use_item_request request;
 	request.guid = guid;
@@ -3018,6 +3289,9 @@ void in_game_screen::show_notice(hb::shared::net::notice_code code)
 	case hb::shared::net::notice_code::too_far: id = "world.notice.too_far"; break;
 	case hb::shared::net::notice_code::item_gone: id = "world.notice.item_gone"; break;
 	case hb::shared::net::notice_code::on_cooldown: id = "world.notice.on_cooldown"; break;
+	case hb::shared::net::notice_code::item_broken: id = "world.notice.item_broken"; break;
+	case hb::shared::net::notice_code::cannot_afford: id = "world.notice.cannot_afford"; break;
+	case hb::shared::net::notice_code::not_sellable: id = "world.notice.not_sellable"; break;
 	case hb::shared::net::notice_code::none:
 	default: return; // nothing to show
 	}
@@ -3231,6 +3505,69 @@ void in_game_screen::send_npc_leave_request(std::uint32_t npc_guid)
 	}
 	hb::shared::net::npc_leave_request request;
 	request.npc_guid = npc_guid;
+	m_connection.queue(request.serialize());
+}
+
+void in_game_screen::send_shop_open_request(std::uint32_t npc_guid, std::uint32_t offering_id)
+{
+	if (!m_networked)
+	{
+		return; // shops are server-run; a local test has no server to answer
+	}
+	hb::shared::net::shop_open_request request;
+	request.npc_guid = npc_guid;
+	request.offering_id = offering_id;
+	m_connection.queue(request.serialize());
+}
+
+void in_game_screen::send_shop_buy_request(std::uint32_t item_id, int quantity)
+{
+	if (!m_networked || m_shop_npc_guid == 0)
+	{
+		return;
+	}
+	hb::shared::net::shop_buy_request request;
+	request.npc_guid = m_shop_npc_guid;
+	request.item_id = item_id;
+	request.quantity = static_cast<std::uint32_t>(std::clamp(quantity, 1, game::shop_max_buy_quantity));
+	m_connection.queue(request.serialize());
+}
+
+void in_game_screen::send_shop_sell_request(std::uint64_t guid, int quantity)
+{
+	if (!m_networked || m_shop_npc_guid == 0)
+	{
+		return;
+	}
+	hb::shared::net::shop_sell_request request;
+	request.npc_guid = m_shop_npc_guid;
+	request.guid = guid;
+	request.quantity = static_cast<std::uint32_t>(std::max(0, quantity)); // 0 = the whole stack
+	m_connection.queue(request.serialize());
+}
+
+void in_game_screen::send_shop_buyback_request(std::uint64_t buyback_id)
+{
+	if (!m_networked || m_shop_npc_guid == 0)
+	{
+		return;
+	}
+	hb::shared::net::shop_buyback_request request;
+	request.npc_guid = m_shop_npc_guid;
+	request.buyback_id = buyback_id;
+	m_connection.queue(request.serialize());
+}
+
+void in_game_screen::send_shop_repair_request(std::uint64_t guid, bool repair_all)
+{
+	if (!m_networked || m_shop_npc_guid == 0)
+	{
+		return;
+	}
+	hb::shared::net::shop_repair_request request;
+	request.npc_guid = m_shop_npc_guid;
+	request.guid = guid;
+	request.repair_all = repair_all ? 1 : 0;
 	m_connection.queue(request.serialize());
 }
 
@@ -4130,6 +4467,13 @@ void in_game_screen::handle_event(const event& incoming)
 		return;
 	}
 
+	// an open shop window locks the player in place until it is closed (like the conversation bar): swallow
+	// world move/attack/face clicks, while the shop window + HUD - handled above - keep working.
+	if (m_shop_npc_guid != 0)
+	{
+		return;
+	}
+
 	// a full-screen window (the big map) covers the play field: swallow world move/attack/face clicks while it
 	// is up (the action bar above still works - it is handled before this point). Closing it restores play.
 	if (m_dialogs.blocks_world_input())
@@ -4350,6 +4694,26 @@ void in_game_screen::update(double step_seconds)
 	{
 		inv->set_items(m_owned_items);
 		inv->set_wearer_sex(m_player.look().sex);
+	}
+	// feed the open Shop window the live wallet + read-outs each frame (the stock and buy-back lists are
+	// event-fed by shop_open / shop_state; affordability tints and the Repair-All total track the wallet).
+	if (auto* shop = m_dialogs.find_as<shop_dialog>(dialog_id::shop))
+	{
+		shop->set_wearer_sex(m_player.look().sex);
+		shop->set_gold(m_player_gold);
+		shop->set_repair_all_cost(m_repair_all_cost);
+		shop->set_skip_sell_confirm(m_context.game.shop_skip_sell_confirm);
+	}
+	else if (m_shop_npc_guid != 0)
+	{
+		// the USER closed the shop window (X / Escape / right-click): that leaves the keeper - the window
+		// replaced the conversation bar, so nothing else remains to end the interaction. The server's own
+		// end (range walk-off, npc_interact_end) clears m_shop_npc_guid before closing the window, so this
+		// only ever fires for a local close.
+		send_npc_leave_request(m_shop_npc_guid);
+		m_shop_npc_guid = 0;
+		m_shop_stock.clear();
+		m_shop_sold.clear();
 	}
 	// reconcile the minimap's open/closed state with the Game "Show minimap" setting (only ever shown when the
 	// map actually has minimap data). This is the single place the toggle takes effect, however it was flipped
@@ -4628,6 +4992,58 @@ void in_game_screen::update(double step_seconds)
 			hb::log::info("npc talk hook: approaching npc {} ({} tile(s) away)", m_npc_demo_target,
 			              nearest_reach);
 			begin_npc_interact(*nearest);
+		}
+	}
+	// shop hook (HB_SHOP): once entered, find the NAMED keeper among the streamed remotes and open the
+	// interaction through the real click-to-talk path; the shop offering is pressed on npc_interact_open.
+	if (!m_shop_demo_npc.empty() && m_phase == phase::entered && m_shop_demo_target == 0)
+	{
+		for (const auto& [object_id, remote] : m_remote_entities)
+		{
+			if (!npc_interactable(remote))
+			{
+				continue;
+			}
+			const hb::shared::net::creature_cache_row* creature =
+				m_context.content.creature_of(remote.creature_id);
+			if (creature == nullptr || creature->internal_name != m_shop_demo_npc)
+			{
+				continue;
+			}
+			m_shop_demo_target = remote.sim->id();
+			hb::log::info("shop hook: approaching '{}' (npc {})", m_shop_demo_npc, m_shop_demo_target);
+			begin_npc_interact(*remote.sim);
+			break;
+		}
+	}
+	// combat hook (HB_ATTACK): in combat stance, engage the nearest live attackable creature through the
+	// real click-to-attack path; the hold-to-attack repeat below keeps swinging, and a kill re-acquires.
+	if (m_auto_attack && m_phase == phase::entered && !m_player_dead && m_attack_target_id == 0 &&
+	    m_pending_attack_id == 0)
+	{
+		const game::entity* prey = nullptr;
+		int prey_reach = std::numeric_limits<int>::max();
+		for (const auto& [object_id, remote] : m_remote_entities)
+		{
+			if (!remote.is_creature || remote.dead || !attackable_target(*remote.sim))
+			{
+				continue;
+			}
+			const int reach = game::chebyshev_distance(m_player.tile_x(), m_player.tile_y(),
+			                                           remote.sim->tile_x(), remote.sim->tile_y());
+			if (reach < prey_reach)
+			{
+				prey_reach = reach;
+				prey = remote.sim.get();
+			}
+		}
+		if (prey != nullptr)
+		{
+			m_player.set_combat_stance(true); // peace swings deal no damage - wear needs landed hits
+			hb::log::info("attack hook: engaging creature {} ({} tile(s) away)", prey->id(), prey_reach);
+			engage_target(*prey, true);
+			m_attack_target_id = prey->id(); // arm the hold-repeat so swings continue at the cadence
+			m_attack_target_type = 0;
 		}
 	}
 #endif
@@ -5397,11 +5813,16 @@ void in_game_screen::poll_network()
 							m_context.content.item_of(static_cast<std::uint16_t>(owned.item_id));
 						panel_item entry;
 						entry.guid = owned.guid;
+						entry.item_id = static_cast<int>(owned.item_id);
 						entry.location = owned.location;
 						entry.pos_x = owned.pos_x;
 						entry.pos_y = owned.pos_y;
 						entry.pos_z = owned.pos_z;
 						entry.quantity = static_cast<int>(owned.quantity);
+						// per-instance wear rides the wire (docs/plans/shop-dialog.md): 0 of a positive max =
+						// broken (red icon, equip/use blocked, repairable at a blacksmith)
+						entry.current_durability = static_cast<int>(owned.current_durability);
+						entry.max_durability = static_cast<int>(owned.max_durability);
 						if (def != nullptr)
 						{
 							entry.display_id = static_cast<int>(def->display_id);
@@ -5417,6 +5838,7 @@ void in_game_screen::poll_network()
 							entry.damage_max = static_cast<int>(def->damage_max);
 							entry.defense = static_cast<int>(def->defense);
 							entry.sex_restriction = static_cast<int>(def->sex_restriction);
+							entry.sell_price = def->sell_price;
 							entry.effect_name = def->effect_name;
 							entry.name = def->item_name;
 						}
@@ -5442,6 +5864,13 @@ void in_game_screen::poll_network()
 					}
 					hb::log::info("inventory: received {} item(s) ({} in bag, {} equipped)",
 					              update->items.size(), m_owned_items.size(), m_equipped_items.size());
+					// gold and wear only ever change through a snapshot: refresh the shop wallet read-outs
+					// and re-resolve the repair slot so an open shop tracks the new truth
+					refresh_shop_wallet();
+					if (auto* shop = m_dialogs.find_as<shop_dialog>(dialog_id::shop))
+					{
+						shop->refresh_repair_slot();
+					}
 				}
 			}
 			else if (id == hb::shared::net::message_id::npc_interact_open)
@@ -5470,6 +5899,25 @@ void in_game_screen::poll_network()
 							if (!offerings.empty())
 							{
 								send_npc_offering_request(open->npc_guid, offerings.front().id);
+							}
+						}
+					}
+					// the shop hook presses the keeper's Shop offering as soon as the menu opens
+					if (!m_shop_demo_npc.empty() && open->npc_guid == m_shop_demo_target)
+					{
+						const auto remote = m_remote_entities.find(open->npc_guid);
+						if (remote != m_remote_entities.end())
+						{
+							for (const hb::shared::net::npc_offering_row& offering :
+							     m_context.content.offerings_of(remote->second.creature_id))
+							{
+								if (static_cast<game::offering_kind>(offering.kind) ==
+								    game::offering_kind::shop)
+								{
+									hb::log::info("shop hook: pressing shop offering {}", offering.id);
+									send_shop_open_request(open->npc_guid, offering.id);
+									break;
+								}
 							}
 						}
 					}
@@ -5513,6 +5961,89 @@ void in_game_screen::poll_network()
 					if (m_npc_bar.active() && m_npc_bar.npc_guid() == end->npc_guid)
 					{
 						m_npc_bar.close();
+					}
+					// an open shop lives inside the interaction: ending it closes the window too
+					if (m_shop_npc_guid == end->npc_guid)
+					{
+						m_shop_npc_guid = 0;
+						m_shop_stock.clear();
+						m_shop_sold.clear();
+						m_dialogs.close(dialog_id::shop);
+					}
+				}
+			}
+			else if (id == hb::shared::net::message_id::shop_open)
+			{
+				// the picked Shop offering was honoured: open the window with the shop's tabs, wares, and
+				// the character's buy-back pool (docs/plans/shop-dialog.md, phase 3)
+				if (const auto open = hb::shared::net::shop_open::deserialize(incoming))
+				{
+					m_shop_npc_guid = open->npc_guid;
+					m_shop_stock.assign(open->stock.begin(), open->stock.end());
+					m_shop_sold.assign(open->sold.begin(), open->sold.end());
+					// the window replaces the conversation bar (the bar's plate would cover the window's
+					// bottom tab strip); closing the window leaves the keeper, like the bar's Leave
+					if (m_npc_bar.active() && m_npc_bar.npc_guid() == open->npc_guid)
+					{
+						m_npc_bar.close();
+					}
+					if (!m_dialogs.is_open(dialog_id::shop))
+					{
+						m_dialogs.open(dialog_id::shop);
+					}
+					if (auto* shop = m_dialogs.find_as<shop_dialog>(dialog_id::shop))
+					{
+						shop->set_capabilities(open->can_buy != 0, open->can_sell != 0, open->can_repair != 0);
+					}
+					refresh_shop_lists();
+					hb::log::info("shop: opened shop {} at npc {} ({} ware(s), {} buy-back row(s))",
+					              open->shop_id, open->npc_guid, open->stock.size(), open->sold.size());
+#ifdef DEF_CLAUDE_TESTING
+					// the shop hook runs its one scripted action against the freshly-opened shop
+					if (!m_shop_demo_npc.empty() && open->npc_guid == m_shop_demo_target && !m_shop_demo_acted)
+					{
+						m_shop_demo_acted = true;
+						if (m_shop_demo_action == "buy" && !m_shop_stock.empty())
+						{
+							hb::log::info("shop hook: buying 1x item {}", m_shop_stock.front().item_id);
+							send_shop_buy_request(m_shop_stock.front().item_id, 1);
+						}
+						else if (m_shop_demo_action == "sell")
+						{
+							for (const panel_item& owned : m_owned_items)
+							{
+								if (owned.sell_price > 0 && owned.item_id != game::gold_item_id)
+								{
+									hb::log::info("shop hook: selling guid {} ('{}')", owned.guid, owned.name);
+									send_shop_sell_request(owned.guid, 0); // 0 = the whole stack (demo)
+									break;
+								}
+							}
+						}
+						else if (m_shop_demo_action == "buyback" && !m_shop_sold.empty())
+						{
+							hb::log::info("shop hook: buying back row {}", m_shop_sold.front().buyback_id);
+							send_shop_buyback_request(m_shop_sold.front().buyback_id);
+						}
+						else if (m_shop_demo_action == "repairall")
+						{
+							hb::log::info("shop hook: repairing all (total {})", m_repair_all_cost);
+							send_shop_repair_request(0, true);
+						}
+					}
+#endif
+				}
+			}
+			else if (id == hb::shared::net::message_id::shop_state)
+			{
+				// the buy-back pool changed (a sell / buy-back landed): adopt the new list; the item and
+				// gold moves themselves arrive on the accompanying inventory_update
+				if (const auto state = hb::shared::net::shop_state::deserialize(incoming))
+				{
+					if (m_shop_npc_guid == state->npc_guid)
+					{
+						m_shop_sold.assign(state->sold.begin(), state->sold.end());
+						refresh_shop_lists();
 					}
 				}
 			}

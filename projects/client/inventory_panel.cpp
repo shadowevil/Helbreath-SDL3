@@ -171,6 +171,9 @@ void draw_item_tooltip(renderer& target, screen_context& ctx, const panel_item& 
 	// the weapon-damage / armor-defense lines (empty for the wrong item type); shown in the stat section
 	const std::string damage_str = item_text::damage_line(item.damage_min, item.damage_max);
 	const std::string defense_str = item_text::defense_line(item.defense);
+	// the per-instance wear read-out (empty for an indestructible item); red when broken (0 durability)
+	const std::string durability_str = item_text::durability_line(item.current_durability, item.max_durability);
+	const bool item_broken = item.max_durability > 0 && item.current_durability == 0;
 	// the gender-restriction line for a sex-locked garment (empty when unrestricted); shown in the stat section
 	const std::string gender_str = item_text::sex_restriction_line(item.sex_restriction);
 	// the stack-size line (empty for a single); drawn right-aligned at the very bottom, below the description
@@ -200,9 +203,11 @@ void draw_item_tooltip(renderer& target, screen_context& ctx, const panel_item& 
 	const bool has_equip = !equip_str.empty();
 	const bool has_damage = !damage_str.empty();
 	const bool has_defense = !defense_str.empty();
+	const bool has_durability = !durability_str.empty();
 	const bool has_gender = !gender_str.empty();
 	const bool has_effect = !effect_str.empty();
-	const bool has_stats = has_stat_row || has_equip || has_damage || has_defense || has_gender || has_effect;
+	const bool has_stats =
+		has_stat_row || has_equip || has_damage || has_defense || has_durability || has_gender || has_effect;
 	const bool has_desc = !lines.empty();
 	const bool has_qty = !qty_str.empty();
 	if (!has_name && !has_stats && !has_desc && !has_qty)
@@ -223,6 +228,7 @@ void draw_item_tooltip(renderer& target, screen_context& ctx, const panel_item& 
 	const int effect_w = scaled_w(stat_font, effect_str, tooltip_stat_scale);
 	const int damage_w = scaled_w(stat_font, damage_str, tooltip_stat_scale);
 	const int defense_w = scaled_w(stat_font, defense_str, tooltip_stat_scale);
+	const int durability_w = scaled_w(stat_font, durability_str, tooltip_stat_scale);
 	const int gender_w = scaled_w(stat_font, gender_str, tooltip_stat_scale);
 	const int qty_w = scaled_w(stat_font, qty_str, tooltip_stat_scale);
 	int desc_w = 0;
@@ -230,9 +236,9 @@ void draw_item_tooltip(renderer& target, screen_context& ctx, const panel_item& 
 	{
 		desc_w = std::max(desc_w, scaled_w(body_font, line, tooltip_desc_scale));
 	}
-	const int content_w = std::min(
-		std::max({name_w, stat_row_w, equip_w, effect_w, damage_w, defense_w, gender_w, desc_w, qty_w}),
-		tooltip_max_content_width);
+	const int content_w = std::min(std::max({name_w, stat_row_w, equip_w, effect_w, damage_w, defense_w,
+	                                         durability_w, gender_w, desc_w, qty_w}),
+	                               tooltip_max_content_width);
 
 	const int name_h = scaled_h(name_font, tooltip_name_scale);
 	const int stat_h = scaled_h(stat_font, tooltip_stat_scale);
@@ -246,8 +252,8 @@ void draw_item_tooltip(renderer& target, screen_context& ctx, const panel_item& 
 	if (has_stats)
 	{
 		box_h += (has_name ? tooltip_section_gap : 0) + (has_stat_row ? stat_h : 0) + (has_equip ? stat_h : 0) +
-		         (has_damage ? stat_h : 0) + (has_defense ? stat_h : 0) + (has_gender ? stat_h : 0) +
-		         (has_effect ? stat_h : 0);
+		         (has_damage ? stat_h : 0) + (has_defense ? stat_h : 0) + (has_durability ? stat_h : 0) +
+		         (has_gender ? stat_h : 0) + (has_effect ? stat_h : 0);
 	}
 	if (has_desc)
 	{
@@ -312,6 +318,14 @@ void draw_item_tooltip(renderer& target, screen_context& ctx, const panel_item& 
 		{
 			stat_font.draw_text_scaled(target, defense_str, static_cast<float>(text_x), static_cast<float>(y),
 			                           tooltip_stat_scale, tooltip_stat_color);
+			y += stat_h;
+		}
+		if (has_durability)
+		{
+			// red when broken (0): the item is unusable until repaired at a blacksmith
+			stat_font.draw_text_scaled(target, durability_str, static_cast<float>(text_x), static_cast<float>(y),
+			                           tooltip_stat_scale,
+			                           item_broken ? tooltip_restriction_color : tooltip_stat_color);
 			y += stat_h;
 		}
 		if (has_gender)
@@ -528,7 +542,15 @@ void inventory_panel::render(renderer& target, screen_context& ctx, std::span<co
 			target.fill_rect(rect{x, y, missing_icon_size, missing_icon_size}, missing_icon_color);
 			continue;
 		}
-		pack_icons.draw(target, static_cast<std::size_t>(frame), x, y);
+		if (item.max_durability > 0 && item.current_durability == 0)
+		{
+			// broken: the icon reads red until a blacksmith repairs it (equip/use are blocked meanwhile)
+			pack_icons.draw_tinted(target, static_cast<std::size_t>(frame), x, y, ui_colors::item_broken_tint);
+		}
+		else
+		{
+			pack_icons.draw(target, static_cast<std::size_t>(frame), x, y);
+		}
 		if (active != 0 && item.guid == active)
 		{
 			pack_icons.draw_tinted_additive(target, static_cast<std::size_t>(frame), x, y, highlight_tint);

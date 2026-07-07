@@ -46,6 +46,13 @@ struct item_definition
 	int effect_value2 = 0;
 	int effect_type = 0;
 	int max_usage = 0;
+	// shop economics + durability (world.db, docs/plans/shop-dialog.md): what a shop pays the player for
+	// this item (0 = not sellable; also the repair-cost value basis), what the player pays a shop that
+	// stocks it (-1 = not buyable, 0 = free), and the full durability of a fresh instance (0 =
+	// indestructible - consumables/resources/currency never wear).
+	int sell_price = 100;
+	int buy_price = -1;
+	int max_durability = 0;
 	// localized text by locale (unified localization table): the display name (key 'item.<item_name>.name')
 	// and the description (key 'item.<item_name>.description'), per locale. Used by the eventual tooltip/
 	// inspect path; item_name is locale-free.

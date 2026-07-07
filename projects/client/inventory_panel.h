@@ -45,6 +45,16 @@ struct panel_item
 	int damage_max = 0;
 	int defense = 0; // defense for an armor/clothing item (0 otherwise); the tooltip shows "Defense: N"
 	int sex_restriction = 0; // sex_requirement enum (0 = any); gates equip + shows a "<sex> only" tooltip line
+	// the gameplay definition id (world.db items(id), from the items cache / the wire) - keys cache lookups
+	// (the gold wallet sum); 0 = unknown (a cache-miss placeholder)
+	int item_id = 0;
+	// per-instance durability (docs/plans/shop-dialog.md, phase 2a). 0/0 = indestructible (no read-out);
+	// 0 of a positive max = BROKEN: the icon reads red, equip/use is blocked up front, repair restores it.
+	int current_durability = 0;
+	int max_durability = 0;
+	// what a shop pays for ONE unit (items cache sell_price; 0 = not sellable). Carried on the item so the
+	// shop's sell/repair read-outs price from the same number the server charges with.
+	int sell_price = 0;
 	std::string name;        // tooltip title (raw internal item name)
 	std::string description; // tooltip body (raw interim placeholder)
 	// the effect's raw INTERNAL name from the wire (e.g. "heal"; empty = no effect). The tooltip shows this raw,

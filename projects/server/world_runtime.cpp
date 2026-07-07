@@ -3,6 +3,7 @@
 #include "shared/game/dialogue.h"
 #include "shared/game/item.h"
 #include "shared/game/relationship.h"
+#include "shared/game/shop.h"
 #include "shared/game/spawn.h"
 #include "shared/net/ports.h"
 #include "shared/net/timing.h"
@@ -127,6 +128,14 @@ constexpr std::uint8_t stance_peace = 0;
 // template's authored [experience_min, experience_max] band (the band's extremes ARE the hp/defense roll
 // extremes), so a tough roll pays more than a weak one of the same kind.
 constexpr double creature_defense_softness = 50.0;
+// durability wear (docs/plans/shop-dialog.md, phase 2a): points shaved off the attacker's equipped
+// weapon per LANDED hit, and off one random worn piece per hit TAKEN. Tunable; at the flat 1000
+// durability an item survives ~1000 combat events before it breaks and needs a blacksmith repair.
+constexpr int weapon_wear_per_hit = 1;
+constexpr int armor_wear_per_hit = 1;
+// a stored current_durability below zero (the migration default -1) means "not yet initialized": the
+// instance predates the durability column and enters play at its definition's full durability.
+constexpr int durability_uninitialized = -1;
 [[nodiscard]] bool known_contains(const std::vector<std::uint32_t>& ids, std::uint32_t id)
 {
 	return std::find(ids.begin(), ids.end(), id) != ids.end();
@@ -184,13 +193,13 @@ std::array<std::uint16_t, hb::shared::net::character_stat_count> to_wire_stats(c
 
 world_runtime::world_runtime(hb::shared::db::database& player, hb::shared::db::database& gamedata,
                              hb::shared::db::database& world, map_service& maps, creature_service& creatures,
-                             item_service& items, dialogue_service& dialogue, sky_service& sky,
-                             const combat_config& combat, const leveling_config& leveling,
+                             item_service& items, dialogue_service& dialogue, shop_service& shops,
+                             sky_service& sky, const combat_config& combat, const leveling_config& leveling,
                              const ground_item_config& ground, std::uint16_t interserver_port,
                              std::uint16_t game_port, std::size_t max_players)
 	: m_player(player), m_gamedata(gamedata), m_world(world), m_maps(maps), m_creatures(creatures),
-	  m_items(items), m_dialogue(dialogue), m_sky(sky), m_combat(combat), m_leveling(leveling),
-	  m_ground(ground), m_interserver_port(interserver_port), m_game_port(game_port),
+	  m_items(items), m_dialogue(dialogue), m_shops(shops), m_sky(sky), m_combat(combat),
+	  m_leveling(leveling), m_ground(ground), m_interserver_port(interserver_port), m_game_port(game_port),
 	  m_max_players(max_players)
 {
 	// the world-enter cache: the client hash-validates its in-world copies (item/creature/npc-dialogue
@@ -544,7 +553,8 @@ hb::shared::net::world_enter_response world_runtime::handle_world_enter(
 	// (0008_player_items.sql). Held in the session as the ready-to-send wire shape, sent right after entry.
 	session.inventory.clear();
 	for (const auto& item_row : m_player.select(
-	         "player_items", {"guid", "item_id", "quantity", "location", "pos_x", "pos_y", "pos_z"},
+	         "player_items",
+	         {"guid", "item_id", "quantity", "location", "pos_x", "pos_y", "pos_z", "current_durability"},
 	         {{"character_id", claimed->character_id}}))
 	{
 		const int item_id = static_cast<int>(as_int64(item_row.at("item_id")));
@@ -566,6 +576,19 @@ hb::shared::net::world_enter_response world_runtime::handle_world_enter(
 		item.pos_x = static_cast<std::int16_t>(as_int64(item_row.at("pos_x")));
 		item.pos_y = static_cast<std::int16_t>(as_int64(item_row.at("pos_y")));
 		item.pos_z = static_cast<std::uint8_t>(as_int64(item_row.at("pos_z")));
+		// durability: an uninitialized row (the migration default, pre-durability items) heals to the
+		// definition's max ONCE and is written back; anything else is clamped into [0, max]. Indestructible
+		// definitions (max 0) stay 0/0 - the client shows no durability for those.
+		int durability = static_cast<int>(as_int64(item_row.at("current_durability")));
+		if (durability <= durability_uninitialized)
+		{
+			durability = def->max_durability;
+			m_player.update("player_items", {{"current_durability", static_cast<std::int64_t>(durability)}},
+			                {{"guid", static_cast<std::int64_t>(item.guid)}});
+		}
+		durability = std::clamp(durability, 0, def->max_durability);
+		item.current_durability = static_cast<std::uint16_t>(durability);
+		item.max_durability = static_cast<std::uint16_t>(def->max_durability);
 		session.inventory.push_back(item);
 	}
 	log::info("inventory: character {} loaded {} item(s)", claimed->character_id, session.inventory.size());
@@ -779,6 +802,42 @@ void world_runtime::service_clients(double now)
 					    req.has_value() && client->talk_npc_guid != 0 && client->talk_npc_guid == req->npc_guid)
 					{
 						end_npc_interaction(*client, true);
+					}
+				}
+				else if (id == hb::shared::net::message_id::shop_open_request)
+				{
+					// the player picked a Shop offering inside an open NPC interaction
+					if (const auto req = hb::shared::net::shop_open_request::deserialize(incoming))
+					{
+						handle_shop_open(*client, *req);
+					}
+				}
+				else if (id == hb::shared::net::message_id::shop_buy_request)
+				{
+					if (const auto req = hb::shared::net::shop_buy_request::deserialize(incoming))
+					{
+						handle_shop_buy(*client, *req);
+					}
+				}
+				else if (id == hb::shared::net::message_id::shop_sell_request)
+				{
+					if (const auto req = hb::shared::net::shop_sell_request::deserialize(incoming))
+					{
+						handle_shop_sell(*client, *req);
+					}
+				}
+				else if (id == hb::shared::net::message_id::shop_buyback_request)
+				{
+					if (const auto req = hb::shared::net::shop_buyback_request::deserialize(incoming))
+					{
+						handle_shop_buyback(*client, *req);
+					}
+				}
+				else if (id == hb::shared::net::message_id::shop_repair_request)
+				{
+					if (const auto req = hb::shared::net::shop_repair_request::deserialize(incoming))
+					{
+						handle_shop_repair(*client, *req);
 					}
 				}
 				continue;
@@ -1635,6 +1694,15 @@ void world_runtime::handle_equip(client_session& session, const hb::shared::net:
 		             static_cast<int>(session.entity.look().sex));
 		return;
 	}
+	// broken gate (docs/plans/shop-dialog.md): a 0-durability item is unusable until repaired. The client
+	// blocks this up front too (durability rides the inventory snapshot); this is the authority backstop.
+	if (found->max_durability > 0 && found->current_durability == 0)
+	{
+		send_action_notice(session, hb::shared::net::notice_code::item_broken);
+		log::info("equip: character {} tried to equip broken item guid {} (rejected)", session.character_id,
+		          request.guid);
+		return;
+	}
 
 	const std::int64_t now = now_epoch_ms();
 	// a displaced piece returns to the bag at its PRESERVED slot: equipping only ever flips `location`, so the
@@ -1724,6 +1792,13 @@ void world_runtime::handle_use_item(client_session& session, const hb::shared::n
 	if (def == nullptr || def->effect_type != on_use || def->effect_id == no_effect)
 	{
 		// not a usable item (no on_use effect): the client should not have offered "use". Ignore silently.
+		return;
+	}
+	// broken gate: a 0-durability item cannot be used until repaired (consumables are indestructible today,
+	// so this guards the future destructible-usable item alongside the equip gate).
+	if (found->max_durability > 0 && found->current_durability == 0)
+	{
+		send_action_notice(session, hb::shared::net::notice_code::item_broken);
 		return;
 	}
 
@@ -1913,6 +1988,7 @@ void world_runtime::load_ground_items()
 		item.y = static_cast<int>(as_int64(row.at("y")));
 		item.z = static_cast<int>(as_int64(row.at("z")));
 		item.quantity = static_cast<int>(as_int64(row.at("quantity")));
+		item.current_durability = static_cast<int>(as_int64(row.at("current_durability")));
 		item.owner_id = as_int64(row.at("owner_id"));
 		item.dropped_at = as_int64(row.at("dropped_at"));
 		item.despawn_at = as_int64(row.at("despawn_at"));
@@ -1999,6 +2075,24 @@ void world_runtime::broadcast_ground_item_vanished(std::uint32_t instance_id)
 	}
 }
 
+void world_runtime::keep_or_remove_owned_stack(client_session& session,
+                                               std::vector<hb::shared::net::inventory_item>::iterator found,
+                                               int remaining, std::int64_t now)
+{
+	const std::int64_t guid = static_cast<std::int64_t>(found->guid);
+	if (remaining <= 0)
+	{
+		m_player.remove("player_items", {{"guid", guid}});
+		session.inventory.erase(found);
+	}
+	else
+	{
+		found->quantity = static_cast<std::uint32_t>(remaining);
+		m_player.update("player_items", {{"quantity", static_cast<std::int64_t>(remaining)}, {"last_updated", now}},
+		                {{"guid", guid}});
+	}
+}
+
 void world_runtime::handle_drop(client_session& session, const hb::shared::net::drop_item_request& request)
 {
 	if (session.dead)
@@ -2064,6 +2158,9 @@ void world_runtime::handle_drop(client_session& session, const hb::shared::net::
 	item.y = dy;
 	item.z = top_z + 1; // the new top of the tile's stack
 	item.quantity = drop_qty;
+	// wear travels with the dropped instance, so a broken item cannot be laundered back to full through
+	// the ground (a partial drop's remainder keeps the same wear - stacked items never wear anyway)
+	item.current_durability = static_cast<int>(found->current_durability);
 	item.owner_id = session.entity.id(); // owning OBJECT id (runtime): the client fades it for non-owners
 	item.dropped_at = now;
 	item.despawn_at = now + m_ground.lifetime_ms;
@@ -2078,24 +2175,13 @@ void world_runtime::handle_drop(client_session& session, const hb::shared::net::
 	                   {"y", static_cast<std::int64_t>(item.y)},
 	                   {"z", static_cast<std::int64_t>(item.z)},
 	                   {"quantity", static_cast<std::int64_t>(item.quantity)},
+	                   {"current_durability", static_cast<std::int64_t>(item.current_durability)},
 	                   {"owner_id", static_cast<std::int64_t>(item.owner_id)},
 	                   {"dropped_at", item.dropped_at},
 	                   {"despawn_at", item.despawn_at},
 	                   {"owner_protect_until", item.owner_protect_until}});
 	// split the source: a full drop removes the row + inventory entry; a partial drop keeps the remainder
-	if (drop_all)
-	{
-		m_player.remove("player_items", {{"guid", static_cast<std::int64_t>(request.guid)}});
-		session.inventory.erase(found);
-	}
-	else
-	{
-		const int remaining = quantity_local - drop_qty;
-		found->quantity = static_cast<std::uint32_t>(remaining);
-		m_player.update("player_items",
-		                {{"quantity", static_cast<std::int64_t>(remaining)}, {"last_updated", now}},
-		                {{"guid", static_cast<std::int64_t>(request.guid)}});
-	}
+	keep_or_remove_owned_stack(session, found, drop_all ? 0 : quantity_local - drop_qty, now);
 	const int placed_z = item.z;
 	m_ground_items.push_back(std::move(item));
 	send_inventory_snapshot(session); // the bag (and, if it was worn, the equipped set) lost the item
@@ -2204,6 +2290,12 @@ void world_runtime::handle_pickup(client_session& session, const hb::shared::net
 		}
 	}
 
+	// the picked instance's durability: unknown/legacy (-1) enters at the definition's full durability,
+	// anything else is restored exactly as it was dropped (a broken item stays broken)
+	const int pickup_durability = top->current_durability <= durability_uninitialized
+	                                  ? def->max_durability
+	                                  : std::clamp(top->current_durability, 0, def->max_durability);
+
 	// mint the leftover FIRST (the failure-prone op). land it in the MIDDLE of the bag, fanning successive
 	// pickups out in a small grid about the centre so they do not perfectly overlap.
 	std::int64_t new_guid = -1;
@@ -2233,6 +2325,7 @@ void world_runtime::handle_pickup(client_session& session, const hb::shared::net
 			 {"pos_x", static_cast<std::int64_t>(new_pos_x)},
 			 {"pos_y", static_cast<std::int64_t>(new_pos_y)},
 			 {"pos_z", static_cast<std::int64_t>(new_pos_z)},
+			 {"current_durability", static_cast<std::int64_t>(pickup_durability)},
 			 {"obtained_when", now},
 			 {"last_updated", now}});
 		if (new_guid < 0)
@@ -2273,6 +2366,8 @@ void world_runtime::handle_pickup(client_session& session, const hb::shared::net
 		bag_item.pos_x = static_cast<std::int16_t>(new_pos_x);
 		bag_item.pos_y = static_cast<std::int16_t>(new_pos_y);
 		bag_item.pos_z = static_cast<std::uint8_t>(new_pos_z);
+		bag_item.current_durability = static_cast<std::uint16_t>(pickup_durability);
+		bag_item.max_durability = static_cast<std::uint16_t>(def->max_durability);
 		session.inventory.push_back(bag_item);
 	}
 
@@ -2558,6 +2653,13 @@ void world_runtime::handle_attack(client_session& session, const hb::shared::net
 		}
 	}
 
+	if (!no_damage)
+	{
+		// a landed hit wears the attacker's equipped weapon (docs/plans/shop-dialog.md, phase 2a); at 0 it
+		// breaks and auto-unequips, so the NEXT swing is bare-handed until a blacksmith repairs it
+		apply_weapon_wear(session);
+	}
+
 	hb::shared::net::attack_event event;
 	event.attacker_id = session.entity.id();
 	event.target_id = target->entity.id();
@@ -2604,6 +2706,9 @@ void world_runtime::creature_attack(npc& subject, client_session& target, double
 	// total worn-armor defense (0 if unarmoured) - the same formula creatures use.
 	const int damage =
 		mitigated_damage(m_roll.range(subject.damage_min, subject.damage_max), player_defense(target));
+	// a hit taken wears one random worn piece (docs/plans/shop-dialog.md, phase 2a); a piece worn to 0
+	// breaks and auto-unequips, dropping its defense until it is repaired
+	apply_armor_wear(target);
 	target.current_hp -= damage;
 	const bool killed = target.current_hp <= 0;
 	if (killed)
@@ -3205,6 +3310,7 @@ void world_runtime::end_npc_interaction(client_session& session, bool notify)
 	log::info("npc talk: '{}' ended conversation with guid {}", session.name, session.talk_npc_guid);
 	session.talk_npc_guid = 0;
 	session.talk_node_id = 0;
+	session.shop_id = 0; // an open shop lives inside the interaction; ending it closes the shop too
 }
 
 void world_runtime::end_npc_interactions_with(std::uint32_t npc_guid)
@@ -3237,6 +3343,702 @@ void world_runtime::enforce_npc_interaction_range(client_session& session)
 	{
 		end_npc_interaction(session, true); // walked out of earshot
 	}
+}
+
+// --- shops (docs/plans/shop-dialog.md) ---
+
+const shop_definition* world_runtime::validate_shop_action(client_session& session, std::uint32_t npc_guid)
+{
+	namespace game = hb::shared::game;
+	if (session.dead || session.shop_id == 0 || session.talk_npc_guid == 0 ||
+	    session.talk_npc_guid != npc_guid)
+	{
+		return nullptr; // no shop open with that NPC (stale/forged request)
+	}
+	// re-validate the player still stands within interaction range of the shop's NPC on EVERY action
+	// (the move-driven auto-end already enforces this, but a request must never trust that race)
+	const npc* target = find_npc(session.talk_npc_guid);
+	if (target == nullptr || target->dead || target->map_name != session.map_name)
+	{
+		end_npc_interaction(session, true); // the shopkeeper vanished under us
+		return nullptr;
+	}
+	const int distance = game::chebyshev_distance(session.entity.tile_x(), session.entity.tile_y(),
+	                                              target->entity.tile_x(), target->entity.tile_y());
+	if (distance > game::npc_interaction_range_tiles)
+	{
+		end_npc_interaction(session, true); // walked out of trading range
+		return nullptr;
+	}
+	const shop_definition* shop = m_shops.shop_of(static_cast<int>(session.shop_id));
+	if (shop == nullptr)
+	{
+		// the shop definition disappeared (live authoring edit): close the whole interaction
+		end_npc_interaction(session, true);
+		return nullptr;
+	}
+	return shop;
+}
+
+void world_runtime::handle_shop_open(client_session& session,
+                                     const hb::shared::net::shop_open_request& request)
+{
+	namespace game = hb::shared::game;
+	// mirrors handle_npc_offering: a shop opens INSIDE an already-open interaction with that NPC
+	if (session.dead || session.talk_npc_guid == 0 || session.talk_npc_guid != request.npc_guid)
+	{
+		return;
+	}
+	npc* target = find_npc(request.npc_guid);
+	if (target == nullptr || target->dead)
+	{
+		end_npc_interaction(session, true); // partner vanished under us
+		return;
+	}
+	// the offering must be one of THIS creature's rows, and must actually be a shop offering
+	const std::vector<npc_offering>& offerings = m_dialogue.offerings_of(target->creature_id);
+	const auto found = std::find_if(offerings.begin(), offerings.end(),
+	                                [&](const npc_offering& offering)
+	                                { return offering.id == static_cast<int>(request.offering_id); });
+	if (found == offerings.end() || found->kind != static_cast<int>(game::offering_kind::shop))
+	{
+		return;
+	}
+	const shop_definition* shop = m_shops.shop_of(found->ref_id);
+	if (shop == nullptr)
+	{
+		log::warning("shop: offering {} on '{}' references unknown shop {} (ignored)", found->id,
+		             target->internal_name, found->ref_id);
+		return;
+	}
+
+	session.shop_id = static_cast<std::uint32_t>(shop->id);
+	session.talk_node_id = 0; // the shop replaces any talk node the conversation stood at
+
+	hb::shared::net::shop_open open;
+	open.npc_guid = request.npc_guid;
+	open.shop_id = static_cast<std::uint32_t>(shop->id);
+	open.can_buy = shop->can_buy ? 1 : 0;
+	open.can_sell = shop->can_sell ? 1 : 0;
+	open.can_repair = shop->can_repair ? 1 : 0;
+	for (const shop_item& listing : m_shops.items_of(shop->id))
+	{
+		if (open.stock.size() >= hb::shared::net::max_shop_stock)
+		{
+			break;
+		}
+		const item_definition* def = m_items.definition_of(listing.item_id);
+		if (def == nullptr || def->buy_price < 0)
+		{
+			continue; // unknown or unbuyable listing: never offered
+		}
+		hb::shared::net::shop_stock_row row;
+		row.item_id = static_cast<std::uint32_t>(listing.item_id);
+		row.buy_price = def->buy_price;
+		open.stock.push_back(row);
+	}
+	open.sold = load_buyback_rows(session);
+	session.conn.queue_message(open.serialize());
+	log::info("shop: '{}' opened '{}' (shop {}) at '{}' - {} ware(s), {} buy-back row(s)", session.name,
+	          shop->internal_name, shop->id, target->internal_name, open.stock.size(), open.sold.size());
+}
+
+std::vector<hb::shared::net::shop_sold_row> world_runtime::load_buyback_rows(const client_session& session)
+{
+	// the wrapper has no ORDER BY: read the character's rows whole and sort newest-first here (the pool
+	// is capped at a dozen rows, so this is trivially cheap)
+	struct pool_row
+	{
+		std::int64_t id = 0;
+		int item_id = 0;
+		int quantity = 1;
+		int sale_value = 0;
+		std::int64_t sold_at = 0;
+	};
+	std::vector<pool_row> rows;
+	for (const hb::shared::db::row& record :
+	     m_gamedata.select("buyback_history", {"id", "item_id", "quantity", "sale_value", "sold_at"},
+	                       {{"account_id", session.account_id}, {"character_id", session.character_id}}))
+	{
+		pool_row row;
+		row.id = as_int64(record.at("id"));
+		row.item_id = static_cast<int>(as_int64(record.at("item_id")));
+		row.quantity = static_cast<int>(as_int64(record.at("quantity")));
+		row.sale_value = static_cast<int>(as_int64(record.at("sale_value")));
+		row.sold_at = as_int64(record.at("sold_at"));
+		if (m_items.definition_of(row.item_id) == nullptr)
+		{
+			log::warning("shop: buy-back row {} references unknown item {} (not served)", row.id, row.item_id);
+			continue;
+		}
+		rows.push_back(row);
+	}
+	std::sort(rows.begin(), rows.end(),
+	          [](const pool_row& a, const pool_row& b)
+	          { return a.sold_at != b.sold_at ? a.sold_at > b.sold_at : a.id > b.id; });
+	if (rows.size() > static_cast<std::size_t>(hb::shared::game::shop_buyback_pool_max))
+	{
+		rows.resize(static_cast<std::size_t>(hb::shared::game::shop_buyback_pool_max));
+	}
+
+	std::vector<hb::shared::net::shop_sold_row> sold;
+	sold.reserve(rows.size());
+	for (const pool_row& row : rows)
+	{
+		hb::shared::net::shop_sold_row wire;
+		wire.buyback_id = static_cast<std::uint64_t>(row.id);
+		wire.item_id = static_cast<std::uint32_t>(row.item_id);
+		wire.quantity = static_cast<std::uint32_t>(std::max(1, row.quantity));
+		wire.sale_value = row.sale_value;
+		sold.push_back(wire);
+	}
+	return sold;
+}
+
+void world_runtime::send_shop_state(client_session& session)
+{
+	hb::shared::net::shop_state state;
+	state.npc_guid = session.talk_npc_guid;
+	state.sold = load_buyback_rows(session);
+	session.conn.queue_message(state.serialize());
+}
+
+void world_runtime::handle_shop_buy(client_session& session,
+                                    const hb::shared::net::shop_buy_request& request)
+{
+	namespace game = hb::shared::game;
+	const shop_definition* shop = validate_shop_action(session, request.npc_guid);
+	if (shop == nullptr || !shop->can_buy)
+	{
+		return;
+	}
+	const int quantity =
+		std::clamp(static_cast<int>(request.quantity), 1, game::shop_max_buy_quantity);
+	// the ware must be part of THIS shop's listing (a forged item_id for another shop's stock is dropped)
+	const std::vector<shop_item>& listings = m_shops.items_of(shop->id);
+	const bool stocked = std::any_of(listings.begin(), listings.end(),
+	                                 [&](const shop_item& listing)
+	                                 { return listing.item_id == static_cast<int>(request.item_id); });
+	const item_definition* def = m_items.definition_of(static_cast<int>(request.item_id));
+	if (!stocked || def == nullptr || def->buy_price < 0)
+	{
+		return; // not stocked here / not buyable
+	}
+	// bag room: stacks count in full (mirror the pickup cap; currency is never buyable so no exemption)
+	if (bag_item_load(session) + quantity > m_ground.inventory_item_max)
+	{
+		send_action_notice(session, hb::shared::net::notice_code::inventory_full);
+		return;
+	}
+	const std::int64_t cost = static_cast<std::int64_t>(def->buy_price) * quantity;
+	if (player_gold(session) < cost)
+	{
+		send_action_notice(session, hb::shared::net::notice_code::cannot_afford);
+		return;
+	}
+	// grant first, then charge for exactly what landed (a mint failure mid-grant is a db fault; the
+	// player is only ever charged for goods actually received)
+	const int granted = grant_item(session, *def, quantity, def->max_durability);
+	if (granted <= 0)
+	{
+		log::warning("shop: '{}' buy of {}x '{}' granted nothing (db fault?)", session.name, quantity,
+		             def->item_name);
+		return;
+	}
+	const std::int64_t charged = static_cast<std::int64_t>(def->buy_price) * granted;
+	spend_gold(session, charged);
+	send_inventory_snapshot(session);
+	log::info("shop audit: '{}' (character {}) BOUGHT {}x '{}' for {} gold at shop {}", session.name,
+	          session.character_id, granted, def->item_name, charged, shop->id);
+}
+
+void world_runtime::handle_shop_sell(client_session& session,
+                                     const hb::shared::net::shop_sell_request& request)
+{
+	namespace game = hb::shared::game;
+	const shop_definition* shop = validate_shop_action(session, request.npc_guid);
+	if (shop == nullptr || !shop->can_sell)
+	{
+		return;
+	}
+	const auto found = find_inventory_item(session, request.guid);
+	if (found == session.inventory.end() || found->location != location_inventory)
+	{
+		return; // not owned / not a bag item (the Sell tab only accepts bag drags)
+	}
+	const item_definition* def = m_items.definition_of(static_cast<int>(found->item_id));
+	if (def == nullptr)
+	{
+		return;
+	}
+	// currency can never be sold (selling gold for gold), and a worthless item has no sale (guard
+	// sell_price > 0 so nothing is ever "sold for nothing")
+	if (def->item_type == static_cast<int>(game::item_type::currency) || def->sell_price <= 0)
+	{
+		send_action_notice(session, hb::shared::net::notice_code::not_sellable);
+		return;
+	}
+
+	// capture what is being sold, then split the stack: the client's picked amount, clamped to the stack
+	// (0 or over = the whole stack, mirroring a drop). A partial sale keeps the remainder in the bag.
+	const int item_id = static_cast<int>(found->item_id);
+	const int stack = std::max(1, static_cast<int>(found->quantity));
+	const int durability = static_cast<int>(found->current_durability);
+	int quantity = static_cast<int>(request.quantity);
+	if (quantity <= 0 || quantity > stack)
+	{
+		quantity = stack;
+	}
+	const bool sell_all = quantity >= stack;
+	const std::int64_t credit = static_cast<std::int64_t>(def->sell_price) * quantity;
+	const std::int64_t now = now_epoch_ms();
+	keep_or_remove_owned_stack(session, found, sell_all ? 0 : stack - quantity, now);
+
+	// track the sale for buy-back while the pool has room; a sale past the cap still sells, it is just
+	// no longer recoverable (the client shows the pool full)
+	const std::size_t pool_size =
+		m_gamedata
+			.select("buyback_history", {"id"},
+	                {{"account_id", session.account_id}, {"character_id", session.character_id}})
+			.size();
+	const bool tracked = pool_size < static_cast<std::size_t>(game::shop_buyback_pool_max);
+	if (tracked)
+	{
+		m_gamedata.insert("buyback_history", {{"account_id", session.account_id},
+		                                      {"character_id", session.character_id},
+		                                      {"item_id", static_cast<std::int64_t>(item_id)},
+		                                      {"quantity", static_cast<std::int64_t>(quantity)},
+		                                      {"sale_value", credit},
+		                                      {"current_durability", static_cast<std::int64_t>(durability)},
+		                                      {"sold_at", now}});
+	}
+	grant_gold(session, credit);
+	send_inventory_snapshot(session);
+	send_shop_state(session);
+	log::info("shop audit: '{}' (character {}) SOLD {}x '{}' (guid {}) for {} gold at shop {}{}",
+	          session.name, session.character_id, quantity, def->item_name, request.guid, credit, shop->id,
+	          tracked ? "" : " [buy-back pool full - not tracked]");
+}
+
+void world_runtime::handle_shop_buyback(client_session& session,
+                                        const hb::shared::net::shop_buyback_request& request)
+{
+	const shop_definition* shop = validate_shop_action(session, request.npc_guid);
+	if (shop == nullptr)
+	{
+		return; // buy-back needs an open shop, but no specific capability (the pool is the character's)
+	}
+	const std::vector<hb::shared::db::row> rows = m_gamedata.select(
+		"buyback_history", {"account_id", "character_id", "item_id", "quantity", "sale_value", "current_durability"},
+		{{"id", static_cast<std::int64_t>(request.buyback_id)}}, 1);
+	if (rows.empty())
+	{
+		return; // already bought back / never tracked
+	}
+	const hb::shared::db::row& row = rows.front();
+	if (as_int64(row.at("account_id")) != session.account_id ||
+	    as_int64(row.at("character_id")) != session.character_id)
+	{
+		log::warning("shop: '{}' requested buy-back row {} belonging to another character (ignored)",
+		             session.name, request.buyback_id);
+		return;
+	}
+	const int item_id = static_cast<int>(as_int64(row.at("item_id")));
+	const int quantity = std::max(1, static_cast<int>(as_int64(row.at("quantity"))));
+	const int sale_value = static_cast<int>(as_int64(row.at("sale_value")));
+	const int durability = static_cast<int>(as_int64(row.at("current_durability")));
+	const item_definition* def = m_items.definition_of(item_id);
+	if (def == nullptr)
+	{
+		return; // the definition vanished (authoring edit); the row stays until it does not
+	}
+	const std::int64_t price = hb::shared::game::shop_buyback_price(sale_value);
+	if (player_gold(session) < price)
+	{
+		send_action_notice(session, hb::shared::net::notice_code::cannot_afford);
+		return;
+	}
+	if (bag_item_load(session) + quantity > m_ground.inventory_item_max)
+	{
+		send_action_notice(session, hb::shared::net::notice_code::inventory_full);
+		return;
+	}
+	const int restore_durability = durability <= durability_uninitialized
+	                                   ? def->max_durability
+	                                   : std::clamp(durability, 0, def->max_durability);
+	const int granted = grant_item(session, *def, quantity, restore_durability);
+	if (granted <= 0)
+	{
+		log::warning("shop: '{}' buy-back of row {} granted nothing (db fault?)", session.name,
+		             request.buyback_id);
+		return;
+	}
+	if (granted < quantity)
+	{
+		// a partial grant only happens on a db fault mid-mint; the goods that landed are kept and the row
+		// is consumed regardless (never resellable twice), logged loudly for the operator
+		log::error("shop: buy-back row {} granted {}/{} units (db fault)", request.buyback_id, granted,
+		           quantity);
+	}
+	spend_gold(session, price);
+	m_gamedata.remove("buyback_history", {{"id", static_cast<std::int64_t>(request.buyback_id)}});
+	send_inventory_snapshot(session);
+	send_shop_state(session);
+	log::info("shop audit: '{}' (character {}) BOUGHT BACK {}x '{}' for {} gold at shop {}", session.name,
+	          session.character_id, granted, def->item_name, price, shop->id);
+}
+
+void world_runtime::handle_shop_repair(client_session& session,
+                                       const hb::shared::net::shop_repair_request& request)
+{
+	namespace game = hb::shared::game;
+	const shop_definition* shop = validate_shop_action(session, request.npc_guid);
+	if (shop == nullptr || !shop->can_repair)
+	{
+		return; // only the blacksmith repairs (the client hides the tab elsewhere)
+	}
+	const std::int64_t now = now_epoch_ms();
+
+	// restore one item's durability in memory + player.db (the caller has validated + charged)
+	const auto restore = [&](hb::shared::net::inventory_item& item)
+	{
+		item.current_durability = item.max_durability;
+		m_player.update("player_items",
+		                {{"current_durability", static_cast<std::int64_t>(item.max_durability)},
+		                 {"last_updated", now}},
+		                {{"guid", static_cast<std::int64_t>(item.guid)}});
+	};
+	// the shared client/server cost of repairing one owned item (0 = whole/indestructible/worthless)
+	const auto cost_of = [&](const hb::shared::net::inventory_item& item) -> int
+	{
+		const item_definition* def = m_items.definition_of(static_cast<int>(item.item_id));
+		if (def == nullptr || item.location == static_cast<std::uint8_t>(game::item_location::storage))
+		{
+			return 0;
+		}
+		return game::shop_repair_cost(static_cast<int>(item.current_durability),
+		                              static_cast<int>(item.max_durability), def->sell_price);
+	};
+
+	if (request.repair_all != 0)
+	{
+		// repair-all: the summed cost over every damaged equipped + carried item, all-or-nothing
+		std::int64_t total = 0;
+		int damaged = 0;
+		for (const hb::shared::net::inventory_item& item : session.inventory)
+		{
+			const int cost = cost_of(item);
+			if (cost > 0)
+			{
+				total += cost;
+				++damaged;
+			}
+		}
+		if (damaged == 0 || total <= 0)
+		{
+			return; // nothing to repair
+		}
+		if (player_gold(session) < total)
+		{
+			send_action_notice(session, hb::shared::net::notice_code::cannot_afford);
+			return;
+		}
+		spend_gold(session, total);
+		for (hb::shared::net::inventory_item& item : session.inventory)
+		{
+			if (cost_of(item) > 0)
+			{
+				restore(item);
+			}
+		}
+		send_inventory_snapshot(session);
+		log::info("shop audit: '{}' (character {}) REPAIRED ALL ({} item(s)) for {} gold at shop {}",
+		          session.name, session.character_id, damaged, total, shop->id);
+		return;
+	}
+
+	const auto found = find_inventory_item(session, request.guid);
+	if (found == session.inventory.end())
+	{
+		return;
+	}
+	const int cost = cost_of(*found);
+	if (cost <= 0)
+	{
+		return; // whole, indestructible, or worthless: nothing to repair for nothing
+	}
+	if (player_gold(session) < cost)
+	{
+		send_action_notice(session, hb::shared::net::notice_code::cannot_afford);
+		return;
+	}
+	spend_gold(session, cost);
+	restore(*found);
+	send_inventory_snapshot(session);
+	log::info("shop audit: '{}' (character {}) REPAIRED item guid {} for {} gold at shop {}", session.name,
+	          session.character_id, request.guid, cost, shop->id);
+}
+
+// --- gold + inventory mutation helpers (shared by the shop handlers) ---
+
+std::int64_t world_runtime::player_gold(const client_session& session) const
+{
+	namespace game = hb::shared::game;
+	std::int64_t total = 0;
+	for (const hb::shared::net::inventory_item& item : session.inventory)
+	{
+		if (item.location != location_inventory)
+		{
+			continue;
+		}
+		const item_definition* def = m_items.definition_of(static_cast<int>(item.item_id));
+		if (def != nullptr && def->item_type == static_cast<int>(game::item_type::currency))
+		{
+			total += static_cast<std::int64_t>(item.quantity);
+		}
+	}
+	return total;
+}
+
+bool world_runtime::spend_gold(client_session& session, std::int64_t amount)
+{
+	namespace game = hb::shared::game;
+	if (amount <= 0)
+	{
+		return true; // nothing to charge (a free ware)
+	}
+	if (player_gold(session) < amount)
+	{
+		return false;
+	}
+	const std::int64_t now = now_epoch_ms();
+	std::int64_t remaining = amount;
+	std::vector<std::uint64_t> emptied;
+	for (hb::shared::net::inventory_item& item : session.inventory)
+	{
+		if (remaining <= 0)
+		{
+			break;
+		}
+		if (item.location != location_inventory)
+		{
+			continue;
+		}
+		const item_definition* def = m_items.definition_of(static_cast<int>(item.item_id));
+		if (def == nullptr || def->item_type != static_cast<int>(game::item_type::currency))
+		{
+			continue;
+		}
+		const std::int64_t take = std::min<std::int64_t>(remaining, static_cast<std::int64_t>(item.quantity));
+		remaining -= take;
+		const std::int64_t left = static_cast<std::int64_t>(item.quantity) - take;
+		if (left > 0)
+		{
+			item.quantity = static_cast<std::uint32_t>(left);
+			m_player.update("player_items", {{"quantity", left}, {"last_updated", now}},
+			                {{"guid", static_cast<std::int64_t>(item.guid)}});
+		}
+		else
+		{
+			emptied.push_back(item.guid);
+			m_player.remove("player_items", {{"guid", static_cast<std::int64_t>(item.guid)}});
+		}
+	}
+	for (const std::uint64_t guid : emptied)
+	{
+		std::erase_if(session.inventory,
+		              [&](const hb::shared::net::inventory_item& owned) { return owned.guid == guid; });
+	}
+	return remaining <= 0; // always true after the funds pre-check above
+}
+
+void world_runtime::grant_gold(client_session& session, std::int64_t amount)
+{
+	namespace game = hb::shared::game;
+	if (amount <= 0)
+	{
+		return;
+	}
+	const item_definition* def = m_items.definition_of(game::gold_item_id);
+	if (def == nullptr)
+	{
+		log::error("shop: gold item definition (id {}) missing - {} gold not granted", game::gold_item_id,
+		           amount);
+		return;
+	}
+	grant_item(session, *def, static_cast<int>(amount), 0); // currency never wears
+}
+
+int world_runtime::grant_item(client_session& session, const item_definition& def, int quantity,
+                              int durability)
+{
+	namespace game = hb::shared::game;
+	if (quantity <= 0)
+	{
+		return 0;
+	}
+	const std::int64_t now = now_epoch_ms();
+	// the same sane merge ceiling the pickup path uses for "unlimited" (max_stack < 0) items like gold
+	constexpr int unlimited_stack_cap = 1'000'000'000;
+	int remaining = quantity;
+
+	// top up existing bag stacks first (stackable definitions only), exactly like a pickup merge
+	if (def.max_stack != 1)
+	{
+		const int cap = def.max_stack < 0 ? unlimited_stack_cap : def.max_stack;
+		for (hb::shared::net::inventory_item& owned : session.inventory)
+		{
+			if (remaining <= 0)
+			{
+				break;
+			}
+			if (owned.location != location_inventory || static_cast<int>(owned.item_id) != def.id)
+			{
+				continue;
+			}
+			const int room = cap - static_cast<int>(owned.quantity);
+			if (room <= 0)
+			{
+				continue;
+			}
+			const int add = std::min(room, remaining);
+			owned.quantity = static_cast<std::uint32_t>(static_cast<int>(owned.quantity) + add);
+			m_player.update("player_items",
+			                {{"quantity", static_cast<std::int64_t>(owned.quantity)}, {"last_updated", now}},
+			                {{"guid", static_cast<std::int64_t>(owned.guid)}});
+			remaining -= add;
+		}
+	}
+
+	// mint what did not merge: one row for a stackable leftover, one row PER UNIT for non-stackables
+	// (each dagger is its own instance), fanned around the bag centre like a pickup
+	while (remaining > 0)
+	{
+		const int mint_quantity = def.max_stack != 1 ? remaining : 1;
+		const int slot_index = bag_item_count(session);
+		const int pos_x = inventory_center_x + ((slot_index % 5) - 2) * pickup_fan_step;
+		const int pos_y = inventory_center_y + ((slot_index / 5) - 2) * pickup_fan_step;
+		int pos_z = 1;
+		for (const hb::shared::net::inventory_item& it : session.inventory)
+		{
+			if (it.location == location_inventory)
+			{
+				pos_z = std::max(pos_z, static_cast<int>(it.pos_z) + 1);
+			}
+		}
+		pos_z = std::min(pos_z, 255);
+		const std::int64_t new_guid = m_player.insert(
+			"player_items",
+			{{"account_id", session.account_id},
+			 {"character_id", session.character_id},
+			 {"item_id", static_cast<std::int64_t>(def.id)},
+			 {"quantity", static_cast<std::int64_t>(mint_quantity)},
+			 {"location", static_cast<std::int64_t>(game::item_location::inventory)},
+			 {"pos_x", static_cast<std::int64_t>(pos_x)},
+			 {"pos_y", static_cast<std::int64_t>(pos_y)},
+			 {"pos_z", static_cast<std::int64_t>(pos_z)},
+			 {"current_durability", static_cast<std::int64_t>(std::clamp(durability, 0, def.max_durability))},
+			 {"obtained_when", now},
+			 {"last_updated", now}});
+		if (new_guid < 0)
+		{
+			log::warning("shop: could not mint a player_items row for '{}' (insert failed)", def.item_name);
+			break; // grant what landed so far
+		}
+		hb::shared::net::inventory_item bag_item;
+		bag_item.guid = static_cast<std::uint64_t>(new_guid);
+		bag_item.item_id = static_cast<std::uint32_t>(def.id);
+		bag_item.quantity = static_cast<std::uint32_t>(mint_quantity);
+		bag_item.location = location_inventory;
+		bag_item.pos_x = static_cast<std::int16_t>(pos_x);
+		bag_item.pos_y = static_cast<std::int16_t>(pos_y);
+		bag_item.pos_z = static_cast<std::uint8_t>(pos_z);
+		bag_item.current_durability =
+			static_cast<std::uint16_t>(std::clamp(durability, 0, def.max_durability));
+		bag_item.max_durability = static_cast<std::uint16_t>(def.max_durability);
+		session.inventory.push_back(bag_item);
+		remaining -= mint_quantity;
+	}
+	return quantity - remaining;
+}
+
+// --- durability wear (docs/plans/shop-dialog.md, phase 2a) ---
+
+void world_runtime::apply_weapon_wear(client_session& session)
+{
+	namespace game = hb::shared::game;
+	for (hb::shared::net::inventory_item& item : session.inventory)
+	{
+		if (item.location != location_equipped)
+		{
+			continue;
+		}
+		const item_definition* def = m_items.definition_of(static_cast<int>(item.item_id));
+		if (def != nullptr && def->item_type == static_cast<int>(game::item_type::weapon))
+		{
+			wear_item(session, item, weapon_wear_per_hit);
+			return; // one equipped weapon at most
+		}
+	}
+}
+
+void world_runtime::apply_armor_wear(client_session& session)
+{
+	namespace game = hb::shared::game;
+	// collect the worn DESTRUCTIBLE defensive pieces (armor/clothing) and wear one at random, so a full
+	// set spreads its damage instead of grinding one boot to dust
+	std::vector<hb::shared::net::inventory_item*> candidates;
+	for (hb::shared::net::inventory_item& item : session.inventory)
+	{
+		if (item.location != location_equipped || item.max_durability == 0 || item.current_durability == 0)
+		{
+			continue;
+		}
+		const item_definition* def = m_items.definition_of(static_cast<int>(item.item_id));
+		if (def != nullptr && (def->item_type == static_cast<int>(game::item_type::armor) ||
+		                       def->item_type == static_cast<int>(game::item_type::clothing)))
+		{
+			candidates.push_back(&item);
+		}
+	}
+	if (candidates.empty())
+	{
+		return;
+	}
+	const std::size_t pick =
+		static_cast<std::size_t>(m_roll.range(0, static_cast<int>(candidates.size()) - 1));
+	wear_item(session, *candidates[pick], armor_wear_per_hit);
+}
+
+void world_runtime::wear_item(client_session& session, hb::shared::net::inventory_item& item, int amount)
+{
+	if (item.max_durability == 0 || item.current_durability == 0 || amount <= 0)
+	{
+		return; // indestructible, or already broken (a broken item is never worn, but stay safe)
+	}
+	const int worn_to = std::max(0, static_cast<int>(item.current_durability) - amount);
+	item.current_durability = static_cast<std::uint16_t>(worn_to);
+	const std::int64_t now = now_epoch_ms();
+	m_player.update("player_items",
+	                {{"current_durability", static_cast<std::int64_t>(worn_to)}, {"last_updated", now}},
+	                {{"guid", static_cast<std::int64_t>(item.guid)}});
+	if (worn_to > 0)
+	{
+		// stream the new durability so the client's tooltip / repair displays stay live
+		send_inventory_snapshot(session);
+		return;
+	}
+	// BROKEN: the item unequips itself the moment it breaks and stays unusable until repaired (the
+	// equip/use gates refuse a 0-durability item). Location flips only - the bag spot is preserved.
+	item.location = location_inventory;
+	m_player.update("player_items",
+	                {{"location", static_cast<std::int64_t>(location_inventory)}, {"last_updated", now}},
+	                {{"guid", static_cast<std::int64_t>(item.guid)}});
+	send_action_notice(session, hb::shared::net::notice_code::item_broken);
+	send_inventory_snapshot(session);
+	broadcast_equipment_change(session); // observers drop the broken piece from the player's overlay
+	log::info("durability: character {} item guid {} BROKE (auto-unequipped)", session.character_id,
+	          item.guid);
 }
 
 world_runtime::client_session* world_runtime::nearest_player(const npc& subject, int radius)

@@ -41,6 +41,10 @@ namespace hb::client::item_text
 // the item has no defense (defense <= 0), which the tooltip omits.
 [[nodiscard]] std::string defense_line(int defense);
 
+// The per-instance durability line (lang.json "item.tooltip.durability" with {cur}/{max} injected), e.g.
+// "Durability: 940/1000". Empty for an indestructible item (max_durability <= 0), which the tooltip omits.
+[[nodiscard]] std::string durability_line(int current_durability, int max_durability);
+
 // The gender-restriction line for a sex-locked garment: "Female only" / "Male only" (lang.json
 // "item.tooltip.female_only" / "item.tooltip.male_only"). Empty for an unrestricted item (sex_requirement
 // enum code any), which the tooltip omits.

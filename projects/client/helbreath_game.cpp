@@ -15,6 +15,7 @@
 #include "login_screen.h"
 #include "main_menu_screen.h"
 #include "settings_screen.h"
+#include "shop_test_screen.h" // DEF_CLAUDE_TESTING dev harness (self-guarded)
 #include "splash_screen.h"
 #include "sprite_font_tables.h"
 
@@ -239,6 +240,16 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 				if (picked != hb::shared::game::holiday::none) test.season = picked;
 			}
 			m_screen_manager.set_screen<in_game_screen>(std::move(test));
+	}
+	else if (debug_start_screen == "shop-test")
+	{
+		// buy/sell shop dialog design harness: two shop windows (Buy + Sell) + an inventory drag source
+		m_screen_manager.set_screen<shop_test_screen>();
+	}
+	else if (debug_start_screen.starts_with("shop-test:"))
+	{
+		m_screen_manager.set_screen<shop_test_screen>(
+			std::string(debug_start_screen.substr(std::string_view("shop-test:").size())));
 	}
 	else
 	{

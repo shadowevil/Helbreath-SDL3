@@ -131,6 +131,7 @@ game_settings load_game_settings(const std::filesystem::path& config_path)
 		settings.ground_names = parse_ground_names_mode(
 			game.value("ground_names", ground_names_mode_name(settings.ground_names)), settings.ground_names);
 		settings.warn_before_dropping = game.value("warn_before_dropping", settings.warn_before_dropping);
+		settings.shop_skip_sell_confirm = game.value("shop_skip_sell_confirm", settings.shop_skip_sell_confirm);
 	}
 	catch (const std::exception& error)
 	{
@@ -168,6 +169,7 @@ bool save_game_settings(const game_settings& settings, const std::filesystem::pa
 	game["show_minimap"] = settings.show_minimap;
 	game["ground_names"] = ground_names_mode_name(settings.ground_names);
 	game["warn_before_dropping"] = settings.warn_before_dropping;
+	game["shop_skip_sell_confirm"] = settings.shop_skip_sell_confirm;
 	document["game"] = std::move(game);
 
 	std::ofstream file(config_path);

@@ -33,9 +33,8 @@ constexpr int gap_hint_buttons = 10;
 
 } // namespace
 
-quantity_dialog::quantity_dialog(font& field_font, std::function<void(bool, int)> on_result)
+quantity_dialog::quantity_dialog(font& field_font)
 	: notification_dialog(dialog_id::quantity, std::string(lang::get("world.quantity_title"))),
-	  m_on_result(std::move(on_result)),
 	  m_confirm_label(std::string(lang::get("world.drop_confirm_yes"))),
 	  m_field(rect{}, field_font, false, quantity_field_max_digits)
 {
@@ -51,6 +50,11 @@ void quantity_dialog::configure(std::string prompt, int max, std::string confirm
 	m_confirm_label = std::move(confirm_label);
 	m_max = std::max(1, max);
 	set_value(m_max); // default to the whole stack (a single Drop click drops it all; step down to split)
+}
+
+void quantity_dialog::set_on_result(std::function<void(bool, int)> on_result)
+{
+	m_on_result = std::move(on_result);
 }
 
 void quantity_dialog::on_open(screen_context& ctx)

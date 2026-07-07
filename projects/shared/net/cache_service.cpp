@@ -159,6 +159,9 @@ using hb::shared::db::cell_text;
 		row.damage_max = static_cast<std::uint16_t>(cell_int(record, "damage_max"));
 		row.defense = static_cast<std::uint16_t>(cell_int(record, "defense"));
 		row.sex_restriction = static_cast<std::uint8_t>(cell_int(record, "sex_restriction"));
+		row.sell_price = static_cast<std::int32_t>(cell_int(record, "sell_price"));
+		row.buy_price = static_cast<std::int32_t>(cell_int(record, "buy_price"));
+		row.max_durability = static_cast<std::uint16_t>(std::max<std::int64_t>(0, cell_int(record, "max_durability")));
 		// RULE (mirrors item_service): only armor or clothing carries defense; zero it on any other type so the
 		// client never shows / sums defense on a non-defensive item.
 		if (row.item_type != static_cast<std::uint16_t>(hb::shared::game::item_type::armor) &&

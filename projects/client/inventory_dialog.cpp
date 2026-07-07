@@ -128,7 +128,15 @@ void inventory_dialog::draw_pack_item(renderer& target, screen_context& ctx, con
 		return;
 	}
 	sprite& pack_icons = ctx.item_atlases[item_catalog::pack_atlas_sprite];
-	pack_icons.draw(target, static_cast<std::size_t>(frame), x, y);
+	if (item.max_durability > 0 && item.current_durability == 0)
+	{
+		// broken: the icon reads red until a blacksmith repairs it (equip/use are blocked meanwhile)
+		pack_icons.draw_tinted(target, static_cast<std::size_t>(frame), x, y, ui_colors::item_broken_tint);
+	}
+	else
+	{
+		pack_icons.draw(target, static_cast<std::size_t>(frame), x, y);
+	}
 	if (highlighted)
 	{
 		pack_icons.draw_tinted_additive(target, static_cast<std::size_t>(frame), x, y,

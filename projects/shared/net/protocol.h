@@ -104,6 +104,16 @@ enum class message_id : std::uint16_t
 	npc_choice_request = 0x00E4,   // client: I picked this choice inside the current node
 	npc_leave_request = 0x00E5,    // client: I pressed Leave / Escape - end the conversation
 	npc_interact_end = 0x00E6,     // server: the conversation is over (leave, close action, or force-end)
+	// shops (docs/plans/shop-dialog.md): opened from an NPC's Shop offering exactly like a talk. Ids-and-
+	// prices only - item display data resolves from the items cache; item + gold MOVES ride the existing
+	// inventory_update stream. The buy-back pool list is the one shop-specific payload.
+	shop_open_request = 0x00E7,    // client: I picked a Shop offering on this NPC - open its shop
+	shop_open = 0x00E8,            // server: the shop is open - capabilities + buyable stock + the buy-back pool
+	shop_buy_request = 0x00E9,     // client: buy N of this shop ware
+	shop_sell_request = 0x00EA,    // client: sell this owned bag item (guid)
+	shop_buyback_request = 0x00EB, // client: buy this buy-back pool row back
+	shop_repair_request = 0x00EC,  // client: repair one owned item (guid), or everything damaged (a flag)
+	shop_state = 0x00ED,           // server: the buy-back pool changed (after a sell / buy-back) - the new list
 	// internal login <-> world server channel (never sent by clients)
 	preload_request = 0x0100,
 	preload_response = 0x0101,
@@ -822,6 +832,137 @@ struct npc_interact_end
 };
 
 //============================================================================
+// shops (docs/plans/shop-dialog.md)
+//============================================================================
+// A shop opens from an NPC's Shop offering exactly like a talk does, inside the same interaction (the
+// same range/auto-end rules apply; npc_interact_end also closes an open shop). The wire carries ids +
+// prices only: the client resolves every display field from the items cache. Item and gold MOVES ride
+// the existing inventory_update snapshot; only the buy-back pool has its own refresh (shop_state).
+
+// upper bound on the buyable wares one shop_open carries (a u16 count; both sides clamp to it)
+inline constexpr std::size_t max_shop_stock = 64;
+// upper bound on the buy-back rows carried (a u8 count) - the pool itself is capped at
+// hb::shared::game::shop_buyback_pool_max (12), so this only guards a malformed payload.
+inline constexpr std::size_t max_shop_sold = 16;
+
+// one buyable ware of an open shop: which item, and the authoritative unit price the server will charge
+// (items.buy_price; 0 = free, never negative here - unbuyable rows are not sent).
+struct shop_stock_row
+{
+	std::uint32_t item_id = 0;
+	std::int32_t buy_price = 0;
+};
+
+// one row of the character's buy-back pool: the durable row id (gamedata.db buyback_history.id) the
+// client hands back in shop_buyback_request, what was sold, and what the shop paid (the buy-back charge
+// is the shared shop_buyback_price of it). Listed newest first.
+struct shop_sold_row
+{
+	std::uint64_t buyback_id = 0;
+	std::uint32_t item_id = 0;
+	std::uint32_t quantity = 1;
+	std::int32_t sale_value = 0;
+};
+
+// Client -> server: the player picked a Shop offering on this NPC - open that shop. Mirrors
+// npc_offering_request (the server validates the offering belongs to the NPC, is kind shop, and the
+// interaction is still open + in range); a separate message so the talk path stays talk-only.
+struct shop_open_request
+{
+	static constexpr message_id id = message_id::shop_open_request;
+
+	std::uint32_t npc_guid = 0;
+	std::uint32_t offering_id = 0; // npc_offerings.id (kind = shop; its ref_id names the shop)
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<shop_open_request> deserialize(const message& received);
+};
+
+// Server -> client: the shop is open - its capability flags (which tabs to show), the buyable stock,
+// and the character's current buy-back pool.
+struct shop_open
+{
+	static constexpr message_id id = message_id::shop_open;
+
+	std::uint32_t npc_guid = 0;
+	std::uint32_t shop_id = 0;
+	std::uint8_t can_buy = 0;
+	std::uint8_t can_sell = 0;
+	std::uint8_t can_repair = 0;
+	std::vector<shop_stock_row> stock; // <= max_shop_stock, in the shop's authored order
+	std::vector<shop_sold_row> sold;   // <= max_shop_sold, newest first
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<shop_open> deserialize(const message& received);
+};
+
+// Client -> server: buy `quantity` of a ware from the open shop. Carries the item id (not a list index)
+// so a concurrent stock edit can never buy the wrong item.
+struct shop_buy_request
+{
+	static constexpr message_id id = message_id::shop_buy_request;
+
+	std::uint32_t npc_guid = 0;
+	std::uint32_t item_id = 0;
+	std::uint32_t quantity = 1;
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<shop_buy_request> deserialize(const message& received);
+};
+
+// Client -> server: sell some (or all) of one owned bag item to the open shop.
+struct shop_sell_request
+{
+	static constexpr message_id id = message_id::shop_sell_request;
+
+	std::uint32_t npc_guid = 0;
+	std::uint64_t guid = 0;     // player.db player_items.guid of the item to sell
+	std::uint32_t quantity = 0; // how many of the stack to sell; 0 (or over the stack) = the whole stack
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<shop_sell_request> deserialize(const message& received);
+};
+
+// Client -> server: buy a buy-back pool row back (at the shared marked-up price).
+struct shop_buyback_request
+{
+	static constexpr message_id id = message_id::shop_buyback_request;
+
+	std::uint32_t npc_guid = 0;
+	std::uint64_t buyback_id = 0; // gamedata.db buyback_history.id (from shop_open / shop_state)
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<shop_buyback_request> deserialize(const message& received);
+};
+
+// Client -> server: repair one owned item (guid), or - with repair_all set - every damaged item the
+// character owns (guid ignored). Only a can_repair shop honours this.
+struct shop_repair_request
+{
+	static constexpr message_id id = message_id::shop_repair_request;
+
+	std::uint32_t npc_guid = 0;
+	std::uint64_t guid = 0;      // the item to repair (0 with repair_all)
+	std::uint8_t repair_all = 0; // 1 = repair everything damaged, charge the summed cost
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<shop_repair_request> deserialize(const message& received);
+};
+
+// Server -> client: the buy-back pool changed (a sell tracked a row, a buy-back consumed one) - here is
+// the new list. Gold + item changes ride the inventory_update that accompanies it.
+struct shop_state
+{
+	static constexpr message_id id = message_id::shop_state;
+
+	std::uint32_t npc_guid = 0;
+	std::vector<shop_sold_row> sold; // <= max_shop_sold, newest first
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<shop_state> deserialize(const message& received);
+};
+
+//============================================================================
 // client cache (docs/plans/cache-system.md)
 //============================================================================
 
@@ -879,6 +1020,12 @@ struct item_cache_row
 	                                  // shown in the tooltip + summed into the wearer's total defense on the sheet
 	std::uint8_t sex_restriction = 0; // sex_requirement enum (0 = any); the client blocks a wrong-sex equip and
 	                                  // shows a "<sex> only" line in the tooltip (the server also enforces it)
+	// shop economics (docs/plans/shop-dialog.md): what the shop pays for this item (0 = not sellable), what
+	// the player pays for it (-1 = not buyable, 0 = free), and the definition's full durability (0 =
+	// indestructible). The client prices stock/sold/repair displays from these; the server is the authority.
+	std::int32_t sell_price = 100;
+	std::int32_t buy_price = -1;
+	std::uint16_t max_durability = 0;
 };
 
 // One creature TEMPLATE as the client cache carries it (cache_resource::creatures): enough to resolve a
@@ -1293,6 +1440,9 @@ enum class notice_code : std::uint16_t
 	too_far = 4,          // pickup rejected: out of range
 	item_gone = 5,        // pickup rejected: the item is no longer there (already taken / despawned)
 	on_cooldown = 6,      // use rejected: the item's effect is still cooling down
+	item_broken = 7,      // equip/use rejected (or a worn piece just broke): 0 durability - repair it first
+	cannot_afford = 8,    // shop action rejected: not enough gold
+	not_sellable = 9,     // sell rejected: the item has no sale value (or is currency)
 };
 
 // Server -> client: a brief reason an action was rejected (drop onto a full tile, pickup with a full bag,
@@ -1326,6 +1476,12 @@ struct inventory_item
 	std::int16_t pos_x = 0;    // inventory-panel-relative position (free-floating layout)
 	std::int16_t pos_y = 0;
 	std::uint8_t pos_z = 1;    // draw layer (stacking order on the panel)
+	// per-instance durability (docs/plans/shop-dialog.md, phase 2a): combat wears it down, a shop repair
+	// restores it, 0 on a wearable = BROKEN (auto-unequipped; equip/use refused until repaired). The max is
+	// definitional but rides along so the client's durability read-outs need no cache join. 0/0 for an
+	// indestructible item - the client shows no durability for those.
+	std::uint16_t current_durability = 0;
+	std::uint16_t max_durability = 0;
 };
 
 // Server -> client: the full snapshot of a character's owned items. Sent once right after world entry, and

@@ -141,6 +141,16 @@ protected:
 	// snap to the nearest corner. m_panel already holds the dropped position.
 	virtual void on_window_drag_end() {}
 
+	// A fixed, NON-scrolling header band at the TOP of the content (below the title, above the scroll area) -
+	// a toolbar that stays put while the list scrolls (e.g. a search field + filter dropdowns). 0 = none. Like
+	// the footer it is opaque to clicks; unlike it the base ALSO routes keyboard here (for a text field) and,
+	// while page_has_open_popup() is set, routes popup events here first (for a header dropdown's dropped list).
+	[[nodiscard]] virtual int page_header_height(int /*page*/) const { return 0; }
+	virtual void render_page_header(renderer& /*target*/, int /*page*/, const rect& /*header*/,
+	                                screen_context& /*ctx*/) {}
+	virtual bool handle_page_header_event(const event& /*incoming*/, int /*page*/, const rect& /*header*/,
+	                                      screen_context& /*ctx*/) { return false; }
+
 	// A fixed, NON-scrolling footer band at the bottom of the content (above the tabs) for controls that
 	// must stay reachable while the settings scroll - e.g. the Settings Apply button. 0 = no footer.
 	[[nodiscard]] virtual int page_footer_height(int /*page*/) const { return 0; }
@@ -164,6 +174,10 @@ protected:
 	// source via cancel_drag(). Use this, not end_item_drag, when closing a window mid-drag.
 	void cancel_item_drag();
 	[[nodiscard]] bool item_drag_active() const; // the broker has a live drag (any source)
+	// Whether the cursor (ctx.mouse_x/y, raw UI space) currently sits over this window's panel, mapped through
+	// the UI scale. The broker does not notify a drop target while an item merely HOVERS over it, so a target
+	// uses this to light up (e.g. a "drop to sell" cue) during a live drag.
+	[[nodiscard]] bool cursor_over_panel(screen_context& ctx) const;
 
 	dialog_id m_id;
 	std::string m_title;

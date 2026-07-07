@@ -5,6 +5,7 @@
 #include "shared/game/localization.h"
 #include "shared/util/log.h"
 
+#include <algorithm>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -62,6 +63,9 @@ bool item_service::load(hb::shared::db::database& world)
 		def.effect_value2 = static_cast<int>(cell_int(row, "effect_value2"));
 		def.effect_type = static_cast<int>(cell_int(row, "effect_type"));
 		def.max_usage = static_cast<int>(cell_int(row, "max_usage"));
+		def.sell_price = static_cast<int>(cell_int(row, "sell_price"));
+		def.buy_price = static_cast<int>(cell_int(row, "buy_price"));
+		def.max_durability = std::max(0, static_cast<int>(cell_int(row, "max_durability")));
 		item_by_name.emplace(def.item_name, def.id);
 		m_definitions.emplace(def.id, std::move(def));
 	}

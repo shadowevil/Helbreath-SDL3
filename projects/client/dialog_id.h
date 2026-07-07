@@ -21,9 +21,13 @@ enum class dialog_id : std::uint8_t
 	settings_confirm,
 	entering,       // the connecting/entering-world popup (spawned modal, not registry-opened)
 	drop_confirm,   // "drop this item?" confirmation modal (Yes/No + don't-ask-again)
-	quantity,       // "how many?" amount picker modal (numeric field + -/+ steppers) for a stack drop/transfer
+	quantity,       // "how many?" amount picker modal (numeric field + -/+ steppers): drop / sell / transfer
 	revive,         // "You have died" window: a movable, non-closable prompt with the single Revive action
 	stat_allocate,  // the Level-Up window: stage stat-point spends from the unspent pool, then submit the batch
+	shop,           // the in-game Shop window (opened by the server's shop_open; tabs from the shop's capabilities)
+	shop_buy,       // dev harness: the shop window opened on its Buy tab (scrollable wares + the buy-back slot)
+	shop_sell,      // dev harness: the shop window opened on its Sell tab (drag a bag item in to sell)
+	shop_confirm,   // the shop's Yes/No confirm modal (sell / buy-back), spawned - never registry-opened
 };
 
 // A short stable name for logs / diagnostics only - NOT user-facing text (that lives in lang.json).
@@ -53,6 +57,14 @@ enum class dialog_id : std::uint8_t
 		return "revive";
 	case dialog_id::stat_allocate:
 		return "stat_allocate";
+	case dialog_id::shop:
+		return "shop";
+	case dialog_id::shop_buy:
+		return "shop_buy";
+	case dialog_id::shop_sell:
+		return "shop_sell";
+	case dialog_id::shop_confirm:
+		return "shop_confirm";
 	default:
 		return "unknown";
 	}

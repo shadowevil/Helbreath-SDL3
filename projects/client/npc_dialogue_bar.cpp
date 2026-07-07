@@ -200,14 +200,18 @@ void npc_dialogue_bar::refresh_content()
 	{
 		for (const hb::shared::net::npc_offering_row& offering : content.offerings_of(m_creature_id))
 		{
-			// only the talk offering is functional this slice; other kinds stay hidden until their
-			// slices (shop/quest/repair) land, rather than showing dead buttons
-			if (offering.kind != static_cast<std::uint8_t>(hb::shared::game::offering_kind::talk))
+			// talk and shop are the functional offering kinds; the rest (quest) stay hidden until their
+			// slices land, rather than showing dead buttons. (offering_kind::repair is retired - repair is
+			// a SHOP capability flag now, docs/plans/shop-dialog.md.)
+			const auto kind = static_cast<hb::shared::game::offering_kind>(offering.kind);
+			if (kind != hb::shared::game::offering_kind::talk && kind != hb::shared::game::offering_kind::shop)
 			{
 				continue;
 			}
 			bar_button button;
-			button.label = std::string(lang::get("npc.action.talk"));
+			button.label = std::string(lang::get(kind == hb::shared::game::offering_kind::shop
+			                                         ? "npc.action.shop"
+			                                         : "npc.action.talk"));
 			button.action = button_action::offering;
 			button.id = offering.id;
 			specs.push_back(std::move(button));

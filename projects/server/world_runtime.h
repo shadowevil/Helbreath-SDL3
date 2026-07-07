@@ -8,6 +8,7 @@
 #include "map_service.h"
 #include "npc.h"
 #include "pending_entries.h"
+#include "shop_service.h"
 #include "sky_service.h"
 
 #include "shared/db/database.h"
@@ -53,7 +54,7 @@ class world_runtime
 public:
 	world_runtime(hb::shared::db::database& player, hb::shared::db::database& gamedata,
 	              hb::shared::db::database& world, map_service& maps, creature_service& creatures,
-	              item_service& items, dialogue_service& dialogue, sky_service& sky,
+	              item_service& items, dialogue_service& dialogue, shop_service& shops, sky_service& sky,
 	              const combat_config& combat, const leveling_config& leveling,
 	              const ground_item_config& ground, std::uint16_t interserver_port,
 	              std::uint16_t game_port, std::size_t max_players);
@@ -148,6 +149,11 @@ private:
 		// a warp, the NPC dying, or disconnect.
 		std::uint32_t talk_npc_guid = 0;
 		std::uint32_t talk_node_id = 0;
+		// the shop the interaction has open (docs/plans/shop-dialog.md; 0 = none). Lives INSIDE the NPC
+		// interaction: opened from a Shop offering on talk_npc_guid, cleared whenever the interaction ends
+		// (leave, range break, combat, warp, NPC death, disconnect) - so every shop action is implicitly
+		// range-guarded by the same rules a conversation is.
+		std::uint32_t shop_id = 0;
 	};
 
 	// A live item lying on a world tile (gamedata.db ground_items). A tile holds a stack ordered by z; the
@@ -164,6 +170,7 @@ private:
 		int y = 0;
 		int z = 0;
 		int quantity = 1;
+		int current_durability = -1;   // the dropped instance's wear, restored on pickup (-1 = full/unknown)
 		std::int64_t owner_id = 0;            // owning character id (0 = free-for-all)
 		std::int64_t dropped_at = 0;          // UTC epoch ms
 		std::int64_t despawn_at = 0;          // UTC epoch ms (dropped_at + lifetime)
@@ -252,6 +259,12 @@ private:
 	// not own it. The single lookup every inventory handler (move / equip / unequip / use / drop) shares.
 	[[nodiscard]] std::vector<hb::shared::net::inventory_item>::iterator
 	find_inventory_item(client_session& session, std::uint64_t guid);
+	// Persist a stack split for the owned item at `found`: keep `remaining` of its units. remaining <= 0
+	// removes the player_items row and erases the session entry (invalidating `found`); otherwise it
+	// decrements the stack and updates the row. Shared by the drop + sell handlers (each clamps its own take).
+	void keep_or_remove_owned_stack(client_session& session,
+	                                std::vector<hb::shared::net::inventory_item>::iterator found, int remaining,
+	                                std::int64_t now);
 	// Persist a dragged item's new inventory-panel position: validate the guid is one this character owns
 	// (it must be in the session's loaded inventory), update its session copy + the player_items row. The
 	// position is free-floating layout, so the server stores it as given (the client keeps it in-bounds).
@@ -455,19 +468,71 @@ private:
 	// the offering menu, and reply npc_interact_open. Invalid requests are dropped silently (like combat).
 	void handle_npc_interact(client_session& session, const hb::shared::net::npc_interact_request& request);
 	// The player picked an offering button: only `talk` acts this slice (enter the tree at ref_id and
-	// reply npc_talk_state); shop/quest/repair rows are accepted-but-inert until their slices land.
+	// reply npc_talk_state); shop offerings arrive as shop_open_request instead (the client routes by
+	// kind); quest rows are accepted-but-inert until their slices land.
 	void handle_npc_offering(client_session& session, const hb::shared::net::npc_offering_request& request);
 	// The player picked a choice in the current node: branch -> move to next_node_id + npc_talk_state;
 	// close -> end the conversation.
 	void handle_npc_choice(client_session& session, const hb::shared::net::npc_choice_request& request);
-	// End the session's conversation (if any): clear the state and, when notify is true, tell the client
-	// (npc_interact_end). notify=false only when the client is already gone (disconnect).
+	// End the session's conversation (if any): clear the state - an open shop included - and, when notify
+	// is true, tell the client (npc_interact_end). notify=false only when the client is already gone.
 	void end_npc_interaction(client_session& session, bool notify);
 	// Force-end every session's conversation with this creature (it died/despawned).
 	void end_npc_interactions_with(std::uint32_t npc_guid);
 	// Whether the session still stands within conversation range of its NPC; called after each accepted
 	// move so walking away ends the conversation like the plan demands.
 	void enforce_npc_interaction_range(client_session& session);
+
+	// --- shops (docs/plans/shop-dialog.md) ---
+	// The player picked a Shop offering inside an open interaction: validate exactly like a talk offering
+	// (same NPC, offering owned by it, kind shop), resolve ref_id -> the shop, and reply shop_open with
+	// the capability flags + buyable stock + the character's buy-back pool. Sets session.shop_id.
+	void handle_shop_open(client_session& session, const hb::shared::net::shop_open_request& request);
+	// Buy N of a ware: the shop stocks it, it is buyable, the gold covers it, and the bag has room ->
+	// debit gold, grant the items at full durability, snapshot the inventory.
+	void handle_shop_buy(client_session& session, const hb::shared::net::shop_buy_request& request);
+	// Sell an owned bag item: sellable (sell_price > 0, never currency) -> remove it, credit the gold,
+	// track a buy-back row while the pool has room, audit-log, snapshot + shop_state.
+	void handle_shop_sell(client_session& session, const hb::shared::net::shop_sell_request& request);
+	// Buy a tracked sale back at the shared marked-up price: debit gold, re-grant the items, delete the
+	// row, snapshot + shop_state.
+	void handle_shop_buyback(client_session& session, const hb::shared::net::shop_buyback_request& request);
+	// Repair one damaged owned item (or, with repair_all, every damaged one) at the shared cost formula:
+	// the shop can_repair and the gold covers it -> restore durability, debit gold, snapshot.
+	void handle_shop_repair(client_session& session, const hb::shared::net::shop_repair_request& request);
+	// The shop every action must run against: the session has one open AND the player is still within
+	// interaction range of its NPC (re-validated per action, as the plan demands). nullptr otherwise.
+	[[nodiscard]] const shop_definition* validate_shop_action(client_session& session,
+	                                                          std::uint32_t npc_guid);
+	// The character's buy-back pool (newest first, capped at the shared pool max), as the wire rows.
+	[[nodiscard]] std::vector<hb::shared::net::shop_sold_row> load_buyback_rows(
+		const client_session& session);
+	// Queue a shop_state carrying the current buy-back pool (after a sell / buy-back changed it).
+	void send_shop_state(client_session& session);
+
+	// --- gold + inventory mutation helpers (shared by the shop handlers) ---
+	// The gold the character carries (the summed quantity of every currency stack in the bag).
+	[[nodiscard]] std::int64_t player_gold(const client_session& session) const;
+	// Remove `amount` gold from the character's bag stacks (largest first). False (and untouched) when
+	// the character cannot cover it.
+	bool spend_gold(client_session& session, std::int64_t amount);
+	// Add `amount` gold to the character's bag (merged into an existing stack, or minted).
+	void grant_gold(client_session& session, std::int64_t amount);
+	// Grant `quantity` of a definition into the bag at `durability` (merge stackables, mint the rest),
+	// fanning fresh rows around the bag centre like a pickup. Returns the count actually granted (0 when
+	// a mint failed); a partial grant still returns the landed count (the paid-for goods that fit are
+	// kept, and the caller charges for exactly that many).
+	int grant_item(client_session& session, const item_definition& def, int quantity, int durability);
+
+	// --- durability (docs/plans/shop-dialog.md, phase 2a) ---
+	// Wear one point off the attacker's equipped weapon after a landed hit (no-op bare-handed or on an
+	// indestructible weapon). Breaking it (0) auto-unequips it.
+	void apply_weapon_wear(client_session& session);
+	// Wear one point off ONE random worn destructible piece after the player takes a hit.
+	void apply_armor_wear(client_session& session);
+	// Shared wear core: decrement by `amount`, persist, and - at 0 - break the item (auto-unequip +
+	// notice + snapshot + observer re-skin).
+	void wear_item(client_session& session, hb::shared::net::inventory_item& item, int amount);
 
 	[[nodiscard]] std::size_t population() const;
 
@@ -486,6 +551,7 @@ private:
 	creature_service& m_creatures; // static creature templates + spawn definitions
 	item_service& m_items;         // static base item definitions (resolves item_id -> display_id at entry)
 	dialogue_service& m_dialogue;  // static NPC dialogue definitions (offerings / greetings / talk tree)
+	shop_service& m_shops;         // static shop definitions (capability flags + buyable listings)
 	sky_service& m_sky;            // the server-owned day-night clock + per-map weather simulation
 	combat_config m_combat;        // tunable HP/MP/SP pool formulas, hand damage, regen, caps
 	leveling_config m_leveling;    // the exp-curve shape + the curve/reward multipliers

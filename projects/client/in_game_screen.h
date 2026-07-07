@@ -21,6 +21,7 @@
 #include "tile_variant.h"
 #include "world_connection.h"
 
+#include "shared/game/dialogue.h" // offering_kind (the talk-vs-shop offering click routing)
 #include "shared/game/holiday.h"
 #include "shared/game/map_file.h"
 #include "shared/game/pathfinding.h"
@@ -214,6 +215,11 @@ private:
 	// The confirmation prompt for an owned item ("Drop <name>?"), or a generic prompt when the name is unknown.
 	[[nodiscard]] std::string drop_confirm_message(std::uint64_t guid) const;
 	std::uint64_t m_pending_drop_guid = 0; // the item awaiting the drop-confirm modal's decision (0 = none)
+	// Selling a stack reuses the same picker (its own callback): open it for the pending item, then on confirm
+	// send the sell request for `quantity`. A single item sells at once with no picker.
+	void open_sell_quantity(std::uint64_t guid);
+	void on_sell_quantity(bool confirmed, int quantity);
+	std::uint64_t m_pending_sell_guid = 0; // the stacked item awaiting the sell amount-picker's decision (0 = none)
 	// Draws the combat-feedback overlay (above the world): each creature's name label and the floating
 	// damage numbers. Drawn crisp in the UI layer, positioned from each creature's silhouette top.
 	void draw_entity_overlays(renderer& target, double extra_seconds);
@@ -349,6 +355,18 @@ private:
 	// optional "<mode>,<seconds>" delay before the interact fires, so a capture can land at a chosen
 	// beat (e.g. mid-typewriter) well after the load hitch's sim catch-up burst has settled
 	double m_npc_demo_delay_seconds = 0.0;
+	// shop round-trip hook (HB_SHOP=<npc_internal>[,<action>]): approach the named keeper, open the
+	// interaction, press its Shop offering, then run one action against the opened shop - "open" (default,
+	// just leaves the window up for capture), "buy" (first ware x1), "sell" (first sellable bag item),
+	// "buyback" (first pool row), "repairall". Exercises the full wire path without a mouse.
+	std::string m_shop_demo_npc;           // target creature internal name (empty = hook off)
+	std::string m_shop_demo_action;        // the one action to run once the shop opens
+	std::uint32_t m_shop_demo_target = 0;  // the streamed npc guid being approached (0 = still looking)
+	bool m_shop_demo_acted = false;        // the action fired (runs exactly once)
+	// combat hook (HB_ATTACK env var): in combat stance, keep engaging the nearest attackable creature
+	// (walk in, swing on the cadence, re-acquire after a kill) - exercises the durability-wear path
+	// (weapon wear per landed hit, armor wear per hit taken, the break + auto-unequip at 0) headlessly.
+	bool m_auto_attack = false;
 	// the object-ids overlay's middle-click target: the streamed object instance whose bounds are
 	// outlined and whose art-local pixels the cursor probe reads. 0 = none; cleared when it streams out.
 	std::uint32_t m_debug_target_object = 0;
@@ -628,6 +646,41 @@ private:
 	// the conversation bar itself (non-modal, rides above the HUD action bar); driven by the
 	// npc_interact_open / npc_talk_state / npc_interact_end handlers in poll_network
 	npc_dialogue_bar m_npc_bar{m_context};
+
+	// --- shop (docs/plans/shop-dialog.md, phase 3) ---
+	// The kind of one of an NPC's offerings, resolved from the dialogue cache (the bar reports only the
+	// offering id; the click router needs the kind to pick talk vs shop). talk when unresolvable - the
+	// server validates the real kind regardless.
+	[[nodiscard]] hb::shared::game::offering_kind offering_kind_of(std::uint32_t npc_guid,
+	                                                               std::uint32_t offering_id) const;
+	// Builds + wires the Shop window: every handler routes to a wire sender (the SERVER performs the
+	// money/item moves and answers with inventory_update / shop_state); the sell/repair resolvers read the
+	// live owned/equipped items, which carry per-instance durability and the cache sell price.
+	[[nodiscard]] std::unique_ptr<dialog> make_shop_dialog();
+	// One shop ware / buy-back row as a display item, resolved from the items cache (raw internal name -
+	// the shop surfaces localize at render exactly like the inventory tooltip).
+	[[nodiscard]] panel_item make_shop_panel_item(std::uint32_t item_id, int quantity) const;
+	// Re-feeds the open Shop window the stock + buy-back lists rebuilt from the last wire state (after
+	// shop_open / shop_state). A no-op while no shop window is open.
+	void refresh_shop_lists();
+	// Recomputes the gold-on-hand and the repair-all total from the current inventory view; called on each
+	// inventory snapshot (gold and wear only ever change through one).
+	void refresh_shop_wallet();
+	// The owned bag/equipped item with this guid, or nullptr - the sell/repair resolvers + the broken gate.
+	[[nodiscard]] const panel_item* find_owned_item_by_guid(std::uint64_t guid) const;
+	// wire senders (no-ops when not networked / no shop open, like every other send_*)
+	void send_shop_open_request(std::uint32_t npc_guid, std::uint32_t offering_id);
+	void send_shop_buy_request(std::uint32_t item_id, int quantity);
+	void send_shop_sell_request(std::uint64_t guid, int quantity); // quantity 0 = the whole stack
+
+	void send_shop_buyback_request(std::uint64_t buyback_id);
+	void send_shop_repair_request(std::uint64_t guid, bool repair_all);
+	std::uint32_t m_shop_npc_guid = 0; // the NPC whose shop is open (0 = none); every request carries it
+	std::vector<hb::shared::net::shop_stock_row> m_shop_stock; // the open shop's wares (card index -> item_id)
+	std::vector<hb::shared::net::shop_sold_row> m_shop_sold;   // the buy-back pool (card index -> buyback_id)
+	int m_player_gold = 0;     // summed bag gold stacks (the shop wallet read-out + affordability tints)
+	int m_repair_all_cost = 0; // summed shared repair cost over every damaged owned + equipped item
+
 	// Snaps to the server's authoritative tile/facing after a rejected step and stops the predicted move.
 	void reconcile_reject(int x, int y, std::uint8_t direction);
 

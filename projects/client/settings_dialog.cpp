@@ -200,6 +200,7 @@ settings_dialog::settings_dialog(screen_context& ctx)
 	m_ground_names.set_options({"While holding Alt", "Toggle with Alt"});
 	m_ground_names.set_selected(static_cast<int>(ctx.game.ground_names));
 	m_dont_warn_drop.set_value(!ctx.game.warn_before_dropping);
+	m_dont_warn_sell.set_value(ctx.game.shop_skip_sell_confirm);
 
 #ifdef DEF_CLAUDE_TESTING
 	m_debug_perf.set_value(ctx.game.debug_perf);
@@ -245,7 +246,8 @@ int settings_dialog::page_content_height(int page) const
 	{
 	case page_system: return row_pad + 6 * row_h;
 	case page_graphics: return row_pad + 10 * row_h + row_pad; // Apply lives in the footer (aspect folded in)
-	case page_game: return row_pad + 6 * row_h;  // stat-value, exp-value, FPS, Show-minimap, ground-names, drop-warn
+	// stat-value, exp-value, FPS, Show-minimap, ground-names, drop-warn, sell-warn
+	case page_game: return row_pad + 7 * row_h;
 	case page_debug: return row_pad + 12 * row_h; // 9 toggles + 3 dropdowns (the sky is server-owned)
 	default: return 0;
 	}
@@ -424,6 +426,9 @@ void settings_dialog::layout_game(const rect& area, int top_y)
 	// row 5: the "Don't warn me before dropping items" toggle (full-width clickable row for the long label)
 	m_dont_warn_drop.set_bounds(rect{area.x, y, area.width, row_h});
 	y += row_h;
+	// row 6: the "Don't warn me before selling items" toggle (same full-width row; un-tick re-enables the warning)
+	m_dont_warn_sell.set_bounds(rect{area.x, y, area.width, row_h});
+	y += row_h;
 }
 
 #ifdef DEF_CLAUDE_TESTING
@@ -558,6 +563,8 @@ void settings_dialog::render_contents(renderer& target, int page, const rect& ar
 		dropdown_label(m_ground_names, "Ground item names");
 		m_dont_warn_drop.set_value(!ctx.game.warn_before_dropping); // mirror live state (the drop-confirm modal flips it)
 		m_dont_warn_drop.render(target, kit, body, "Don't warn me before dropping items");
+		m_dont_warn_sell.set_value(ctx.game.shop_skip_sell_confirm); // mirror live state (the sell "Skip" tick flips it)
+		m_dont_warn_sell.render(target, kit, body, "Don't warn me before selling items");
 	}
 #ifdef DEF_CLAUDE_TESTING
 	else if (page == page_debug)
@@ -925,6 +932,15 @@ bool settings_dialog::handle_page_event(const event& incoming, int page, screen_
 			if (changed)
 			{
 				ctx.game.warn_before_dropping = !m_dont_warn_drop.value(); // checkbox = "don't warn"
+				persist();
+			}
+			return true;
+		}
+		if (m_dont_warn_sell.handle_event(incoming, changed))
+		{
+			if (changed)
+			{
+				ctx.game.shop_skip_sell_confirm = m_dont_warn_sell.value(); // checkbox = "don't warn" = skip
 				persist();
 			}
 			return true;
