@@ -1,6 +1,7 @@
 #pragma once
 
 #include "screen.h"
+#include "sound_settings.h" // sound_channel_count (the per-channel volume/mute control arrays)
 #include "ui_controls.h"
 
 #include "shared/util/claude_testing.h"
@@ -28,9 +29,11 @@ class texture;
 class settings_screen final : public screen
 {
 public:
-	// start_in_scale_preview opens the full-screen scale preview straight away - a DEF_CLAUDE_TESTING capture
-	// hook so the preview can be screenshotted unattended; it has no effect in release builds.
-	explicit settings_screen(screen_context& context, bool start_in_scale_preview = false);
+	// start_in_scale_preview opens the full-screen scale preview straight away; start_category opens on a
+	// named category ("sound"). Both are DEF_CLAUDE_TESTING capture hooks so pages can be screenshotted
+	// unattended; they have no effect in release builds.
+	explicit settings_screen(screen_context& context, bool start_in_scale_preview = false,
+	                         std::string_view start_category = {});
 
 	void handle_event(const event& incoming) override;
 	void update(double step_seconds) override;
@@ -44,6 +47,7 @@ private:
 	{
 		graphics,
 		game,
+		sound,
 		system,
 		debug
 	};
@@ -58,6 +62,11 @@ private:
 		slider* sld = nullptr;
 		int info_id = -1;            // >= 0 -> a System read-out (resolved live at render); else a control row
 		bool has_preview = false;   // draw a small "Preview" button after the control (the scale rows)
+		// an optional inline mute checkbox drawn at the row's LEFT, before the label (the sound rows:
+		// [mute] [label] [slider]); label_indent shifts the label past that checkbox column so the
+		// whole category reads as a grid (the master row indents without a checkbox).
+		toggle* mute = nullptr;
+		int label_indent = 0;
 	};
 
 	[[nodiscard]] std::vector<setting_row> category_rows(category cat);
@@ -75,6 +84,8 @@ private:
 	[[nodiscard]] bool any_popup_open(const std::vector<setting_row>& rows) const;
 	void apply_change(const setting_row& row); // push a changed control's value into settings + persist
 	void commit_display();                     // resolution + window-mode apply live together
+	// the sound channel a row's control belongs to (an index into the m_channel_* arrays), or -1
+	[[nodiscard]] int sound_channel_of(const setting_row& row) const;
 
 	void layout_current(); // position the selected category's controls (before render + events)
 	void render_content(renderer& target);
@@ -125,6 +136,13 @@ private:
 	dropdown m_exp_format;
 	dropdown m_fps;
 	toggle m_show_minimap;
+
+	// sound: a volume slider + mute checkbox per row (master's mute is the global gate; the four
+	// channel mutes are indexed by sound_channel) - mirrors the in-game Settings window's Sound tab
+	slider m_master_volume;
+	toggle m_master_mute;
+	slider m_channel_volume[sound_channel_count];
+	toggle m_channel_mute[sound_channel_count];
 
 #ifdef DEF_CLAUDE_TESTING
 	toggle m_debug_perf;

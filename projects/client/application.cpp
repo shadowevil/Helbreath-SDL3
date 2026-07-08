@@ -135,6 +135,10 @@ application_config parse_arguments(int argc, char** argv)
 				}
 			}
 		}
+		else if (argument == "--no-audio")
+		{
+			config.no_audio = true; // value-less flag: run the audio engine silent (no device init)
+		}
 		else if (argument == "--frames")
 		{
 			const char* raw = next_value();
@@ -195,11 +199,18 @@ int application::run()
 	// screens can toggle a graphics setting (e.g. camera zoom) and persist it without touching file IO
 	auto persist_settings = [this]() { save_graphics_settings(m_config.graphics, m_config.config_path); };
 	auto persist_game = [this]() { save_game_settings(m_config.game, m_config.config_path); };
+	auto persist_sound = [this]() { save_sound_settings(m_config.sound, m_config.config_path); };
 	// applies a live resolution / window-mode change to the real window (the app owns it); the loop below
 	// then notices the output-size change and re-applies presentation + re-bakes fonts.
 	auto apply_display = [this]() { m_window.apply_display(m_config.graphics); };
+#ifdef DEF_CLAUDE_TESTING
+	const bool disable_audio = m_config.no_audio;
+#else
+	constexpr bool disable_audio = false;
+#endif
 	if (!m_game.initialize(m_renderer, asset_root, boot_screen, m_config.graphics, std::move(persist_settings),
-	                       m_config.game, std::move(persist_game), std::move(apply_display)))
+	                       m_config.game, std::move(persist_game), std::move(apply_display), m_config.sound,
+	                       std::move(persist_sound), disable_audio))
 	{
 		log::error("game initialization failed");
 		return 1;

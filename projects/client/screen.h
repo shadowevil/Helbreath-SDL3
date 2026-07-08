@@ -23,7 +23,9 @@ class entity_renderer;
 class screen_manager;
 class content_cache;
 class shadow_caster;
+class sound_manager;
 struct game_settings;
+struct sound_settings;
 
 // Standard screen-fade timing (user rule, docs/decisions.md): every screen fades
 // quickly in and out unless the screen overrides its own durations. 0.10 out + 0.10 in
@@ -96,6 +98,16 @@ struct screen_context
 	// re-bakes the dialog fonts above for a new UI scale; the settings dialog calls this when ui_scale
 	// changes. May be empty (tests / non-game contexts).
 	std::function<void()> apply_ui_scale;
+	// the sound engine (channel mixer + OGG playback), owned by the game: screens trigger one-shots,
+	// loops, and music through it (ctx.audio.play("id") / play_loop / play_music). Safe everywhere -
+	// unknown ids and a device-less machine are silent no-ops.
+	sound_manager& audio;
+	// the live, mutable audio mixer settings (master + per-channel volumes/mutes) + the persist/apply
+	// pair mirroring the graphics/game callbacks: persist saves to client.json's "audio" section (the
+	// application owns the path); apply pushes the values into the sound engine live.
+	sound_settings& sound;
+	std::function<void()> persist_sound_settings;
+	std::function<void()> apply_audio_settings;
 	// the cursor position the game already tracks for its cursor draw; screens
 	// read it here instead of each mirroring mouse_move events
 	int mouse_x = 320;

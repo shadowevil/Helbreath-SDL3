@@ -1,14 +1,9 @@
-## Shops open for business - buy, sell, buy back, and repair at Marta's store and Tom's smithy
+## The game finds its voice - a main-menu ambiance and full sound controls
 
 **Added**
-- Marta and Tom now trade: a Shop button in their conversation opens a shop window with searchable wares and category filters that list only what the shop stocks, quantity steppers, and prices that read red when you cannot afford them.
-- Marta stocks supplies and clothing (potions, shirts, boots, capes, food and more) while Tom's smithy carries the dagger and wooden shield; food can be bought but never sold back.
-- Sell by dragging an item from your pack onto the Sell tab - a confirmation shows the item and its payout, selling a stack first asks how many, and a remembered "skip this dialog" option (re-enabled anytime from the Game settings tab) makes selling instant.
-- The shop keeps your last twelve sales for buy-back at a 15% markup, and the list survives server restarts.
-- Opening a shop holds you in place until you close it, the same as talking to a keeper.
-- Gear now wears down in combat - your weapon on every landed hit, a worn piece when you take one; at zero durability it breaks, takes itself off, reads red in your pack, and refuses to be worn or used until repaired.
-- Tom is the only blacksmith: drop an item on his Repair tab to restore it for a damage-scaled price, or use Repair All to fix everything you own at once.
-- Item tooltips now show durability, in red once the item is broken.
-- New on-screen notices explain refused actions: not enough gold, an unsellable item, or broken gear.
+- The game has sound: an ambiance track now plays on the main menu, and the audio engine behind it is ready for the effect, music, and interface sounds to come.
+- A new Sound page in Settings (both the in-game window and the menu screen) offers a master volume plus separate ambiance, effect, music, and interface sliders, each with its own mute box, and a Master mute that silences everything at once while keeping your per-channel settings for when you turn it back on; changes take effect while you listen and are remembered between sessions.
+- World sounds are positional like the 1999 game: they pan toward their side of the screen and fade with distance, going silent when far away.
+- Sound never blocks play: a computer with no audio device simply runs silent.
 
-Summary: Marta and Tom now run real shops - buying, selling with confirmation, a persistent buy-back list, and combat wear that breaks gear until Tom repairs it. (2026-07-06)
+Summary: The game gains its sound system - a main-menu ambiance today, full per-channel volume and mute controls, and positional world audio ready for the sounds to come. (2026-07-07)

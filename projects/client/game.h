@@ -13,6 +13,7 @@ namespace hb::client
 {
 
 struct game_settings;
+struct sound_settings;
 
 // Base interface for the game layer. The application layer drives it: events are routed
 // in, update() runs at the fixed simulation step (possibly several times per frame),
@@ -28,11 +29,14 @@ public:
 	// debug_start_screen (agent/test tooling) boots directly into a named screen;
 	// empty = the normal splash boot. settings is the live, mutable graphics settings (screens may
 	// flip e.g. the camera zoom); persist_settings saves them (the application owns the config path).
+	// sound/persist_sound mirror that pair for the audio mixer; disable_audio skips audio device
+	// init entirely (the --no-audio path) - the game then runs silent.
 	[[nodiscard]] virtual bool initialize(renderer& target, const std::filesystem::path& asset_root,
 	                                      std::string_view debug_start_screen, graphics_settings& settings,
 	                                      std::function<void()> persist_settings, game_settings& game,
 	                                      std::function<void()> persist_game,
-	                                      std::function<void()> apply_display) = 0;
+	                                      std::function<void()> apply_display, sound_settings& sound,
+	                                      std::function<void()> persist_sound, bool disable_audio) = 0;
 
 	virtual void handle_event(const event& incoming) = 0;
 	virtual void update(double step_seconds) = 0;

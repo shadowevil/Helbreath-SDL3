@@ -2,6 +2,7 @@
 #include "game_settings.h"
 #include "graphics_settings.h"
 #include "helbreath_game.h"
+#include "sound_settings.h"
 
 #include "shared/util/claude_testing.h"
 #include "shared/util/log.h"
@@ -23,6 +24,7 @@ int main(int argc, char** argv)
 		config.config_path = std::filesystem::current_path() / "client.json";
 		config.graphics = hb::client::load_graphics_settings(config.config_path);
 		config.game = hb::client::load_game_settings(config.config_path);
+		config.sound = hb::client::load_sound_settings(config.config_path);
 #ifdef DEF_CLAUDE_TESTING
 		if (config.forced_output_width > 0 && config.forced_output_height > 0)
 		{

@@ -70,6 +70,17 @@ constexpr std::array<float, 7> ui_scale_presets = {0.5f, 0.75f, 1.0f, 1.25f, 1.5
 constexpr std::array<float, 5> camera_zoom_presets = {1.0f, 1.25f, 1.5f, 1.75f, 2.0f};
 #endif
 
+// the volume sliders run the full 0..100% in 5% steps (mirrors the in-game Sound tab; the
+// volume_fraction / volume_percent mapping lives in sound_settings.h)
+constexpr float volume_slider_min = 0.0f;
+constexpr float volume_slider_max = 1.0f;
+constexpr float volume_slider_step = 0.05f;
+// per-channel label ids (lang.json), indexed by sound_channel
+constexpr std::array<std::string_view, sound_channel_count> channel_label_ids = {
+	"settings.sound_ambiance", "settings.sound_effect", "settings.sound_music", "settings.sound_ui"};
+// gap between the inline mute checkbox and the channel label (matches the toggle's own label gap)
+constexpr int checkbox_label_gap = 8;
+
 std::string resolution_label(int w, int h)
 {
 	const int g = std::max(1, std::gcd(w, h));
@@ -158,7 +169,8 @@ constexpr double glow_radius_jitter = 0.12;
 
 } // namespace
 
-settings_screen::settings_screen(screen_context& context, bool start_in_scale_preview)
+settings_screen::settings_screen(screen_context& context, bool start_in_scale_preview,
+                                 std::string_view start_category)
 	: screen(context)
 {
 	graphics_settings& g = m_context.graphics;
@@ -221,6 +233,17 @@ settings_screen::settings_screen(screen_context& context, bool start_in_scale_pr
 	m_fps.set_visible_count(8);
 	m_show_minimap.set_value(m_context.game.show_minimap);
 
+	// --- sound controls (mirror the in-game Sound tab) ---
+	m_master_volume.set_range(volume_slider_min, volume_slider_max, volume_slider_step);
+	m_master_volume.set_value(volume_fraction(m_context.sound.master_volume));
+	m_master_mute.set_value(m_context.sound.master_muted);
+	for (int channel = 0; channel < sound_channel_count; ++channel)
+	{
+		m_channel_volume[channel].set_range(volume_slider_min, volume_slider_max, volume_slider_step);
+		m_channel_volume[channel].set_value(volume_fraction(m_context.sound.channel_volume[channel]));
+		m_channel_mute[channel].set_value(m_context.sound.channel_muted[channel]);
+	}
+
 #ifdef DEF_CLAUDE_TESTING
 	m_debug_perf.set_value(m_context.game.debug_perf);
 	m_debug_grid.set_value(m_context.game.debug_grid);
@@ -244,10 +267,16 @@ settings_screen::settings_screen(screen_context& context, bool start_in_scale_pr
 	build_effects(out_w, out_h);
 
 #ifdef DEF_CLAUDE_TESTING
-	// capture hook: open straight into the scale preview (the track bars were synced to the live scales above)
+	// capture hooks: open straight into the scale preview (the track bars were synced to the live
+	// scales above) or onto a named category, so pages can be screenshotted unattended
 	m_preview_mode = start_in_scale_preview;
+	if (start_category == "sound")
+	{
+		m_selected = category::sound;
+	}
 #else
 	static_cast<void>(start_in_scale_preview);
+	static_cast<void>(start_category);
 #endif
 }
 
@@ -257,6 +286,7 @@ std::string_view settings_screen::category_label(category cat) const
 	{
 	case category::graphics: return "Graphics";
 	case category::game: return "Game";
+	case category::sound: return lang::get("settings.tab_sound");
 	case category::system: return "System";
 	case category::debug: return "Debug";
 	default: return "";
@@ -265,7 +295,7 @@ std::string_view settings_screen::category_label(category cat) const
 
 std::vector<settings_screen::category> settings_screen::active_categories() const
 {
-	std::vector<category> cats{category::graphics, category::game, category::system};
+	std::vector<category> cats{category::graphics, category::game, category::sound, category::system};
 #ifdef DEF_CLAUDE_TESTING
 	cats.push_back(category::debug);
 #endif
@@ -296,6 +326,24 @@ std::vector<settings_screen::setting_row> settings_screen::category_rows(categor
 		rows.push_back({"FPS read-out", nullptr, &m_fps, nullptr, -1});
 		rows.push_back({"Show minimap", &m_show_minimap, nullptr, nullptr, -1});
 		break;
+	case category::sound:
+	{
+		// [mute checkbox] [label] [slider] per row; every row (master included) carries a mute box in
+		// the leftmost column, so the whole page reads as one grid. Master's mute is the global gate.
+		const int mute_col = m_context.ui_widgets[ui_widgets::content_box]
+		                         .get_frame(ui_widgets::checkbox_box)
+		                         .logical_width() +
+		                     checkbox_label_gap;
+		rows.push_back({.label = lang::get("settings.sound_master"), .sld = &m_master_volume,
+		                .mute = &m_master_mute, .label_indent = mute_col});
+		for (int channel = 0; channel < sound_channel_count; ++channel)
+		{
+			rows.push_back({.label = lang::get(channel_label_ids[static_cast<std::size_t>(channel)]),
+			                .sld = &m_channel_volume[channel], .mute = &m_channel_mute[channel],
+			                .label_indent = mute_col});
+		}
+		break;
+	}
 	case category::system:
 		rows.push_back({"Local time", nullptr, nullptr, nullptr, info_local_time});
 		rows.push_back({"Server time", nullptr, nullptr, nullptr, info_server_time});
@@ -322,6 +370,18 @@ std::vector<settings_screen::setting_row> settings_screen::category_rows(categor
 		break;
 	}
 	return rows;
+}
+
+int settings_screen::sound_channel_of(const setting_row& row) const
+{
+	for (int channel = 0; channel < sound_channel_count; ++channel)
+	{
+		if (row.sld == &m_channel_volume[channel] || row.mute == &m_channel_mute[channel])
+		{
+			return channel;
+		}
+	}
+	return -1;
 }
 
 void settings_screen::commit_display()
@@ -365,6 +425,17 @@ void settings_screen::apply_change(const setting_row& row)
 		m_context.target.apply_settings(g);
 		persist_g();
 	};
+	const auto apply_sound = [&]() {
+		// live-apply into the mixer (playing voices adopt the new mix immediately), then persist
+		if (m_context.apply_audio_settings)
+		{
+			m_context.apply_audio_settings();
+		}
+		if (m_context.persist_sound_settings)
+		{
+			m_context.persist_sound_settings();
+		}
+	};
 
 	if (row.tog == &m_vsync) { g.vsync = m_vsync.value(); apply_graphics(); }
 	else if (row.tog == &m_antialiasing) { g.antialiasing = m_antialiasing.value(); apply_graphics(); }
@@ -400,6 +471,28 @@ void settings_screen::apply_change(const setting_row& row)
 	}
 	else if (row.drop == &m_fps) { gm.fps = static_cast<fps_display>(m_fps.selected()); persist_game(); }
 	else if (row.tog == &m_show_minimap) { gm.show_minimap = m_show_minimap.value(); persist_game(); }
+	else if (row.sld == &m_master_volume || row.mute == &m_master_mute)
+	{
+		// the master row hosts both its slider and the global-mute checkbox; applying both is
+		// idempotent, so whichever fired the settings end up matching the widgets
+		m_context.sound.master_volume = volume_percent(m_master_volume.value());
+		m_context.sound.master_muted = m_master_mute.value();
+		apply_sound();
+	}
+	else if (const int channel = sound_channel_of(row); channel >= 0)
+	{
+		// a channel row hosts both its slider and its inline mute; applying both is idempotent, so
+		// whichever control fired, the settings end up matching the widgets
+		if (row.sld != nullptr)
+		{
+			m_context.sound.channel_volume[channel] = volume_percent(row.sld->value());
+		}
+		if (row.mute != nullptr)
+		{
+			m_context.sound.channel_muted[channel] = row.mute->value();
+		}
+		apply_sound();
+	}
 #ifdef DEF_CLAUDE_TESTING
 	else if (row.tog == &m_debug_perf) { gm.debug_perf = m_debug_perf.value(); }
 	else if (row.tog == &m_debug_grid) { gm.debug_grid = m_debug_grid.value(); }
@@ -449,6 +542,11 @@ void settings_screen::layout_rows(const rect& area, const std::vector<setting_ro
 		{
 			row.sld->set_bounds(rect{area.x + label_col, control_y, cw, control_h});
 		}
+		if (row.mute != nullptr)
+		{
+			// the inline mute checkbox owns only its leading column, leaving the slider's hits alone
+			row.mute->set_bounds(rect{area.x, y, row.label_indent, row_h});
+		}
 		y += row_h;
 	}
 }
@@ -467,9 +565,13 @@ void settings_screen::render_rows(renderer& target, const rect& area, const std:
 		}
 		else if (row.drop != nullptr || row.sld != nullptr)
 		{
+			if (row.mute != nullptr)
+			{
+				row.mute->render(target, kit, body, {}); // the bare inline box; the label follows it
+			}
 			const int label_y = y + (row_h - body.get_line_height()) / 2;
-			body.draw_text_shadowed(target, row.label, area.x, label_y, ui_colors::gold_label,
-			                        ui_colors::text_shadow);
+			body.draw_text_shadowed(target, row.label, area.x + row.label_indent, label_y,
+			                        ui_colors::gold_label, ui_colors::text_shadow);
 			if (row.drop != nullptr)
 			{
 				row.drop->render_closed(target, kit, body);
@@ -558,6 +660,11 @@ bool settings_screen::route_rows(const event& incoming, const std::vector<settin
 	{
 		bool changed = false;
 		if (row.tog != nullptr && row.tog->handle_event(incoming, changed))
+		{
+			if (changed) apply_change(row);
+			return true;
+		}
+		if (row.mute != nullptr && row.mute->handle_event(incoming, changed))
 		{
 			if (changed) apply_change(row);
 			return true;

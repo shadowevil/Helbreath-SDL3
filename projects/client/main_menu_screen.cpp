@@ -79,6 +79,15 @@ main_menu_screen::main_menu_screen(screen_context& context)
 	int out_w = 0, out_h = 0;
 	m_context.target.get_output_size(out_w, out_h);
 	build_effects(out_w, out_h);
+
+	// the menu's looping ambiance bed, alive for exactly this screen's lifetime (RAII: construction
+	// is screen entry, destruction is exit - the stop below fades it out on any transition)
+	m_ambiance = m_context.audio.play_loop("main_menu_ambiance");
+}
+
+main_menu_screen::~main_menu_screen()
+{
+	m_context.audio.stop(m_ambiance);
 }
 
 void main_menu_screen::build_effects(int out_w, int out_h)
@@ -215,6 +224,9 @@ void main_menu_screen::handle_event(const event& incoming)
 
 void main_menu_screen::activate(std::size_t button)
 {
+	// the central UI-feedback seam: every widget/button activation plays the conventional ui_click
+	// (a harmless no-op until that asset is declared in sounds.json)
+	m_context.audio.play_ui_click();
 	switch (button)
 	{
 	case button_login:

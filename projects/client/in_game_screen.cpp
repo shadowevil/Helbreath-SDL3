@@ -24,6 +24,7 @@
 #include "revive_dialog.h"
 #include "settings_dialog.h"
 #include "shop_dialog.h"
+#include "sound_manager.h" // the positional-audio listener rides the camera center
 #include "sprite.h"
 #include "stat_allocate_dialog.h"
 #include "tile_sheet_set.h"
@@ -892,6 +893,16 @@ in_game_screen::in_game_screen(screen_context& context, local_test test)
 		m_dialogs.open(dialog_id::settings); // server-less screenshot of the Settings System-tab footer
 	}
 
+	if (test.mode == "settings_sound")
+	{
+		// server-less screenshot of the Settings Sound tab (volume sliders + per-channel mutes)
+		m_dialogs.open(dialog_id::settings);
+		if (auto* settings = m_dialogs.find_as<settings_dialog>(dialog_id::settings))
+		{
+			settings->select_tab(settings_dialog::page_sound);
+		}
+	}
+
 	if (test.mode == "death")
 	{
 		// server-less screenshot of the death flow: the dying pose + the movable "You have died" window
@@ -967,6 +978,13 @@ in_game_screen::in_game_screen(screen_context& context, local_test test)
 	              m_player.tile_x(), m_player.tile_y());
 }
 #endif
+
+in_game_screen::~in_game_screen()
+{
+	// leaving the world: positional sounds lose their reference point, so they play flat again
+	// (menus never trigger world audio; the next in-world screen re-seats the listener)
+	m_context.audio.clear_listener();
+}
 
 void in_game_screen::apply_camera_zoom(float zoom)
 {
@@ -4584,6 +4602,10 @@ void in_game_screen::handle_event(const event& incoming)
 
 void in_game_screen::update(double step_seconds)
 {
+	// the positional-audio listener rides the camera center (the followed local player), so world
+	// effect/ambiance sounds pan and attenuate exactly the way the 1999 client measured from its
+	// view center. One frame of camera ease lag is inaudible.
+	m_context.audio.set_listener(m_camera.center_x(), m_camera.center_y());
 	m_dialogs.update(step_seconds, m_context);
 	m_npc_bar.update(step_seconds); // typewriter reveal + caret clock + live localization refresh
 	// gentle brightness "breathe" for the action-bar Character button while stat points are unspent (mirrors

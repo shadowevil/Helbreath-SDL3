@@ -15,11 +15,13 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <ctime>
 #include <format>
 #include <numeric>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace hb::client
@@ -77,6 +79,25 @@ int nearest_index_int(const std::array<int, 6>& table, int value)
 
 // the UI-scale dropdown presets (the action-bar and cursor scales use sliders instead); 100% = native
 constexpr std::array<float, 7> ui_scale_presets = {0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f};
+
+// the volume sliders run the full 0..100% in 5% steps (the slider widget's readout shows value*100;
+// the volume_fraction / volume_percent mapping lives in sound_settings.h)
+constexpr float volume_slider_min = 0.0f;
+constexpr float volume_slider_max = 1.0f;
+constexpr float volume_slider_step = 0.05f;
+// per-channel label ids (lang.json), indexed by sound_channel
+constexpr std::array<std::string_view, sound_channel_count> channel_label_ids = {
+	"settings.sound_ambiance", "settings.sound_effect", "settings.sound_music", "settings.sound_ui"};
+// gap between the inline mute checkbox and the channel label (matches the toggle's own label gap)
+constexpr int checkbox_label_gap = 8;
+
+// the width of the sound rows' leading mute-checkbox column: box art + gap. Every sound-row label
+// (master included, though it has no checkbox) indents past it so the column reads as a grid.
+[[nodiscard]] int mute_column_width(screen_context& ctx)
+{
+	const auto box_frame = ctx.ui_widgets[ui_widgets::content_box].get_frame(ui_widgets::checkbox_box);
+	return box_frame.logical_width() + checkbox_label_gap;
+}
 
 #ifdef DEF_CLAUDE_TESTING
 // the dev Debug-tab camera-zoom dropdown presets (the quarter steps the 'z' key cycles through)
@@ -202,6 +223,18 @@ settings_dialog::settings_dialog(screen_context& ctx)
 	m_dont_warn_drop.set_value(!ctx.game.warn_before_dropping);
 	m_dont_warn_sell.set_value(ctx.game.shop_skip_sell_confirm);
 
+	// sound: a volume slider + mute checkbox per row (master's mute is the global gate), seeded from
+	// the live mixer settings
+	m_master_volume.set_range(volume_slider_min, volume_slider_max, volume_slider_step);
+	m_master_volume.set_value(volume_fraction(ctx.sound.master_volume));
+	m_master_mute.set_value(ctx.sound.master_muted);
+	for (int channel = 0; channel < sound_channel_count; ++channel)
+	{
+		m_channel_volume[channel].set_range(volume_slider_min, volume_slider_max, volume_slider_step);
+		m_channel_volume[channel].set_value(volume_fraction(ctx.sound.channel_volume[channel]));
+		m_channel_mute[channel].set_value(ctx.sound.channel_muted[channel]);
+	}
+
 #ifdef DEF_CLAUDE_TESTING
 	m_debug_perf.set_value(ctx.game.debug_perf);
 	m_debug_grid.set_value(ctx.game.debug_grid);
@@ -233,7 +266,7 @@ void settings_dialog::set_session_actions(std::function<void()> on_switch_charac
 
 std::vector<std::string> settings_dialog::tab_labels() const
 {
-	std::vector<std::string> labels = {"System", "Graphics", "Game"};
+	std::vector<std::string> labels = {"System", "Graphics", "Game", std::string(lang::get("settings.tab_sound"))};
 #ifdef DEF_CLAUDE_TESTING
 	labels.emplace_back("Debug"); // dev-only tab for the on-screen diagnostic overlays
 #endif
@@ -248,6 +281,8 @@ int settings_dialog::page_content_height(int page) const
 	case page_graphics: return row_pad + 10 * row_h + row_pad; // Apply lives in the footer (aspect folded in)
 	// stat-value, exp-value, FPS, Show-minimap, ground-names, drop-warn, sell-warn
 	case page_game: return row_pad + 7 * row_h;
+	// one row for the master slider + one [mute + label + slider] row per channel
+	case page_sound: return row_pad + (1 + sound_channel_count) * row_h;
 	case page_debug: return row_pad + 12 * row_h; // 9 toggles + 3 dropdowns (the sky is server-owned)
 	default: return 0;
 	}
@@ -294,6 +329,19 @@ void settings_dialog::apply_graphics_live(screen_context& ctx)
 	if (ctx.persist_graphics_settings)
 	{
 		ctx.persist_graphics_settings();
+	}
+}
+
+void settings_dialog::apply_sound_live(screen_context& ctx)
+{
+	// live-apply: currently-playing voices adopt the new mix immediately, then persist the choice
+	if (ctx.apply_audio_settings)
+	{
+		ctx.apply_audio_settings();
+	}
+	if (ctx.persist_sound_settings)
+	{
+		ctx.persist_sound_settings();
 	}
 }
 
@@ -431,6 +479,29 @@ void settings_dialog::layout_game(const rect& area, int top_y)
 	y += row_h;
 }
 
+void settings_dialog::layout_sound(const rect& area, int top_y, screen_context& ctx)
+{
+	// one row per entry: [mute checkbox] [label] [slider]. All sliders share the label_col column and
+	// every row (master included) carries a mute in the leftmost column, so everything aligns.
+	int y = top_y + row_pad;
+	const int mute_col = mute_column_width(ctx);
+	const int control_w = std::min(control_max_w, area.width - label_col);
+	const auto place_slider = [&](slider& control) {
+		control.set_bounds(rect{area.x + label_col, y + (row_h - control_h) / 2, control_w, control_h});
+	};
+	// the master row's mute is the GLOBAL gate, laid out in the same leftmost column as the channels
+	m_master_mute.set_bounds(rect{area.x, y, mute_col, row_h});
+	place_slider(m_master_volume);
+	y += row_h;
+	for (int channel = 0; channel < sound_channel_count; ++channel)
+	{
+		// the checkbox owns only its own column of the row, so the slider keeps its full hit area
+		m_channel_mute[channel].set_bounds(rect{area.x, y, mute_col, row_h});
+		place_slider(m_channel_volume[channel]);
+		y += row_h;
+	}
+}
+
 #ifdef DEF_CLAUDE_TESTING
 void settings_dialog::layout_debug(const rect& area, int top_y)
 {
@@ -470,6 +541,10 @@ void settings_dialog::layout_page(int page, const rect& area, int top_y, screen_
 	else if (page == page_game)
 	{
 		layout_game(area, top_y);
+	}
+	else if (page == page_sound)
+	{
+		layout_sound(area, top_y, ctx);
 	}
 #ifdef DEF_CLAUDE_TESTING
 	else if (page == page_debug)
@@ -565,6 +640,25 @@ void settings_dialog::render_contents(renderer& target, int page, const rect& ar
 		m_dont_warn_drop.render(target, kit, body, "Don't warn me before dropping items");
 		m_dont_warn_sell.set_value(ctx.game.shop_skip_sell_confirm); // mirror live state (the sell "Skip" tick flips it)
 		m_dont_warn_sell.render(target, kit, body, "Don't warn me before selling items");
+	}
+	else if (page == page_sound)
+	{
+		// [mute checkbox] [label] [slider] rows; every row carries a mute box (master's is the global
+		// gate), and the labels indent past the checkbox column so they + the sliders read as a grid
+		const int label_x = area.x + mute_column_width(ctx);
+		const auto volume_row = [&](slider& control, std::string_view label) {
+			const rect box = control.bounds();
+			const int label_y = box.y + (control_h - body.get_line_height()) / 2;
+			body.draw_text(target, label, label_x, label_y, ui_colors::gold_label);
+			control.render(target, kit, body);
+		};
+		m_master_mute.render(target, kit, body, {}); // the global-mute box; the Master label follows
+		volume_row(m_master_volume, lang::get("settings.sound_master"));
+		for (int channel = 0; channel < sound_channel_count; ++channel)
+		{
+			m_channel_mute[channel].render(target, kit, body, {}); // the bare box; the channel label follows
+			volume_row(m_channel_volume[channel], lang::get(channel_label_ids[channel]));
+		}
 	}
 #ifdef DEF_CLAUDE_TESTING
 	else if (page == page_debug)
@@ -944,6 +1038,51 @@ bool settings_dialog::handle_page_event(const event& incoming, int page, screen_
 				persist();
 			}
 			return true;
+		}
+		return false;
+	}
+	if (page == page_sound)
+	{
+		// every control live-applies to the mixer and persists on change (the plain live path - no
+		// staged Apply; a bad volume is trivially reversible, unlike a display-mode change)
+		if (m_master_volume.handle_event(incoming, changed))
+		{
+			if (changed)
+			{
+				ctx.sound.master_volume = volume_percent(m_master_volume.value());
+				apply_sound_live(ctx);
+			}
+			return true;
+		}
+		if (m_master_mute.handle_event(incoming, changed))
+		{
+			if (changed)
+			{
+				ctx.sound.master_muted = m_master_mute.value(); // the global mute gate
+				apply_sound_live(ctx);
+			}
+			return true;
+		}
+		for (int channel = 0; channel < sound_channel_count; ++channel)
+		{
+			if (m_channel_volume[channel].handle_event(incoming, changed))
+			{
+				if (changed)
+				{
+					ctx.sound.channel_volume[channel] = volume_percent(m_channel_volume[channel].value());
+					apply_sound_live(ctx);
+				}
+				return true;
+			}
+			if (m_channel_mute[channel].handle_event(incoming, changed))
+			{
+				if (changed)
+				{
+					ctx.sound.channel_muted[channel] = m_channel_mute[channel].value();
+					apply_sound_live(ctx);
+				}
+				return true;
+			}
 		}
 		return false;
 	}

@@ -1,7 +1,7 @@
 # helbreath remake — decisions & design directions
 
 Living ledger of every decision made for the ground-up remake. Updated as decisions land.
-Last updated: 2026-06-21.
+Last updated: 2026-07-07.
 
 A few large sections have been split into focused reference files under `docs/decisions/` to keep
 this ledger scannable; each leaves a one-paragraph summary here with a pointer. Update the decision
@@ -797,6 +797,38 @@ size kit buttons picked per label width, contain-fit face medallion), anchored a
 at any scale/width, with a typewriter reveal (500ms hold, 60 cps, slow 1000ms caret) via the reusable
 `ui_typewriter` helper. Offering CATEGORY labels + Leave stay client chrome in lang.json (the per-NPC
 `npc.*` content entries moved server-side and were removed).
+
+## sound system (BUILT 2026-07-07, user-approved design)
+
+Full design + the trigger-seam map in `docs/plans/sound-system.md`; this records the landed
+architecture. The client sound engine is `sound_manager` (owned by `helbreath_game`, exposed as
+`screen_context.audio`, pumped once per rendered frame on wall-clock time): miniaudio's `ma_engine`
+mixes; **OGG (Vorbis) is the one audio format**, decoded whole to PCM in RAM by stb_vorbis on first
+use (fully resident, like the 1999 WAVs; stb_vorbis compiles as its own C TU, miniaudio's
+implementation lives alone in `audio_impl.cpp`). **Four channels - ambiance / effect / music / ui -
+plus a master**: every sound declares its channel; effective gain = master-mute-gate * master *
+channel * channel-mute * per-sound gain * positional * fades, all recomputed live so settings
+changes are heard immediately. The **master mute is a GLOBAL gate** - when on it silences the whole
+mix regardless of the per-channel volumes/mutes (retained, just inaudible until it unmutes).
+Concurrency = ONE global **32-voice budget** with steal-quietest (loops protected; the 1999
+per-sound cap of 2 deliberately dropped) + per-sound `cooldown_ms`; optional round-robin
+`variations` + `pitch_jitter` per sound. **Positional audio ports the 1999 model** (PlaySound
+~Game.cpp:20881): listener = the camera center, Chebyshev tile distance, -2 dB per tile
+(10^(-d/10)), dropped at >= 10 tiles, pan 0.08/tile - `positional` defaults true on effect/ambiance
+and false on ui/music, per-sound overridable. **Everything is data**: `sounds.json` + `music.json`
+(lean track list) under `assets/client/data/` map symbolic ids -> files (ids assigned at load,
+item_catalog-style); undeclared ids and a device-less machine are safe NO-OPS, and `ma_engine` init
+failure runs the game silent (non-fatal, the 1999 behavior; `--no-audio` + `HB_AUDIO_SELFTEST`
+under DEF_CLAUDE_TESTING). **Settings**: `sound_settings` (master volume + global master mute, plus
+per-channel volume 0..100 + per-channel mute) persists to client.json's `"audio"` section via the
+same read-modify-write as graphics/game, wired through `screen_context` as the
+`persist_sound_settings` / `apply_audio_settings` pair; the Settings dialog gained a **Sound tab**
+and the front-end settings page a **Sound category** - every row (master included) reads
+[mute checkbox] [label] [volume slider], all aligned in one grid. **Music**: the player +
+crossfade (1.5 s) + `play_music(track_id)` API are live; per-map track selection is DEFERRED. First
+wired sounds: the looping **main-menu ambiance** (RAII on `main_menu_screen`, faded stop) and the
+central **ui_click seam** (`play_ui_click()`, asset pending). Deviations recorded in the plan doc:
+linear volume sliders (0 = silent), no per-sound cap, fades instead of hard cuts.
 
 ## open questions
 

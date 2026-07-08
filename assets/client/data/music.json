@@ -1,0 +1,7 @@
+{
+  // Music track manifest: a lean list the music player draws from (channel is implied "music",
+  // looping implied on; a track may still override any sounds.json field). Paths are relative to
+  // assets/client/music/. Which track plays per map is a later slice - the player + crossfade
+  // engine are live now via ctx.audio.play_music("<id>").
+  "tracks": []
+}

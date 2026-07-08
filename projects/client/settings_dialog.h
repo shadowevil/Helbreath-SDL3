@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dialog.h"
+#include "sound_settings.h" // sound_channel_count (the per-channel volume/mute control arrays)
 #include "ui_controls.h"
 
 #include <functional>
@@ -27,6 +28,16 @@ public:
 	// dialog) the System-tab footer with these buttons is not shown.
 	void set_session_actions(std::function<void()> on_switch_character, std::function<void()> on_logout);
 
+	// page indices, public so callers can open straight to a page via select_tab (like shop_dialog's)
+	enum page : int
+	{
+		page_system = 0,
+		page_graphics = 1,
+		page_game = 2,
+		page_sound = 3,
+		page_debug = 4, // dev-only (DEF_CLAUDE_TESTING); only present in the tab list in debug builds - KEEP LAST
+	};
+
 protected:
 	[[nodiscard]] std::vector<std::string> tab_labels() const override;
 	[[nodiscard]] int page_content_height(int page) const override;
@@ -41,14 +52,6 @@ protected:
 	                              screen_context& ctx) override;
 
 private:
-	enum page : int
-	{
-		page_system = 0,
-		page_graphics = 1,
-		page_game = 2,
-		page_debug = 3, // dev-only (DEF_CLAUDE_TESTING); only present in the tab list in debug builds
-	};
-
 	// When a dropdown's list is open it is drawn ON TOP of the page (and may open upward over the rows above
 	// it); route the event to the open dropdown EXCLUSIVELY so a control it overlaps can never steal the click.
 	// Returns true when a dropdown was open (the popup owns the event); false when none is open.
@@ -56,10 +59,12 @@ private:
 
 	void layout_graphics(const rect& area, int top_y);
 	void layout_game(const rect& area, int top_y);
+	void layout_sound(const rect& area, int top_y, screen_context& ctx);
 #ifdef DEF_CLAUDE_TESTING
 	void layout_debug(const rect& area, int top_y);
 #endif
 	void apply_graphics_live(screen_context& ctx); // push live values to the renderer + persist
+	void apply_sound_live(screen_context& ctx);    // push live values into the sound engine + persist
 	void commit_resolution(screen_context& ctx);   // apply the staged resolution / mode + open confirm-revert
 	void reset_display_controls(screen_context& ctx); // re-sync the resolution/mode dropdowns to ctx.graphics
 	// true when the resolution or window-mode dropdown differs from the committed value (Apply is pending)
@@ -105,6 +110,15 @@ private:
 	dropdown m_ground_names;    // how Alt reveals ground-item name labels (hold vs toggle)
 	toggle m_dont_warn_drop;   // "Don't warn me before dropping items" (stores the inverse of warn_before_dropping)
 	toggle m_dont_warn_sell;   // "Don't warn me before selling items" (mirrors shop_skip_sell_confirm directly)
+
+	// sound controls: every row is [mute checkbox] [label] [volume slider]. Master's mute is the
+	// GLOBAL gate (silences the whole mix); the four channel rows (ambiance / effect / music / ui,
+	// indexed by sound_channel) each carry their own. Every change applies live
+	// (ctx.apply_audio_settings) and persists to client.json's "audio".
+	slider m_master_volume;
+	toggle m_master_mute;
+	slider m_channel_volume[sound_channel_count];
+	toggle m_channel_mute[sound_channel_count];
 
 #ifdef DEF_CLAUDE_TESTING
 	// debug page (dev-only): the on-screen diagnostic toggles plus the view controls, mirroring the

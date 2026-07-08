@@ -16,12 +16,14 @@
 #include "main_menu_screen.h"
 #include "settings_screen.h"
 #include "shop_test_screen.h" // DEF_CLAUDE_TESTING dev harness (self-guarded)
+#include "sound_catalog.h"
 #include "splash_screen.h"
 #include "sprite_font_tables.h"
 
 #include "shared/util/claude_testing.h"
 #include "shared/util/log.h"
 
+#include <cstdlib>
 #include <utility>
 
 namespace hb::client
@@ -46,7 +48,9 @@ helbreath_game::helbreath_game()
 bool helbreath_game::initialize(renderer& target, const std::filesystem::path& asset_root,
                                 std::string_view debug_start_screen, graphics_settings& settings,
                                 std::function<void()> persist_settings, game_settings& game_cfg,
-                                std::function<void()> persist_game, std::function<void()> apply_display)
+                                std::function<void()> persist_game, std::function<void()> apply_display,
+                                sound_settings& sound_cfg, std::function<void()> persist_sound,
+                                bool disable_audio)
 {
 	// Bootstrap preload: fonts, the loading/splash screens and their widgets load
 	// first, synchronously, so something is on screen from the very first frame.
@@ -132,6 +136,22 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 	// cache_sync handshakes then fetch only what changed).
 	m_content_cache.emplace(asset_root / "cache");
 	m_content_cache->load(cache_resources::all);
+	// the sound engine + its data-driven manifests. Everything on this path is NON-FATAL: a failed
+	// device init runs silent (the 1999 behavior), and a missing/broken manifest just declares no
+	// sounds - the game must boot on a machine with no audio device at all.
+	m_sound_manager.emplace(asset_root, disable_audio);
+	static_cast<void>(sound_catalog::load(asset_root / "data" / "sounds.json",
+	                                      asset_root / "data" / "music.json"));
+	static_cast<void>(sound_catalog::verify(asset_root / "sounds", asset_root / "music"));
+	m_sound_manager->apply_settings(sound_cfg);
+#ifdef DEF_CLAUDE_TESTING
+	// headless audio probe: HB_AUDIO_SELFTEST=1 logs decode / mixer-math / persistence checks at boot
+#pragma warning(suppress : 4996) // std::getenv is portable; MSVC's C4996 is a false alarm here
+	if (std::getenv("HB_AUDIO_SELFTEST") != nullptr)
+	{
+		m_sound_manager->self_test();
+	}
+#endif
 	m_screen_context.emplace(screen_context{m_ui_screens, m_ui_widgets, m_item_atlases, m_object_sprites,
 	                                        m_object_shadows, *m_font_regular,
 	                                        *m_font_bold, *m_font_medieval, *m_font_label, m_screen_manager,
@@ -141,7 +161,9 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 	                                        settings, std::move(persist_settings),
 	                                        game_cfg, std::move(persist_game), std::move(apply_display),
 		                                        *m_dialog_font_regular, *m_dialog_font_bold,
-		                                        *m_dialog_font_label, [this]() { rebake_dialog_fonts(); }});
+		                                        *m_dialog_font_label, [this]() { rebake_dialog_fonts(); },
+		                                        *m_sound_manager, sound_cfg, std::move(persist_sound),
+		                                        [this, &sound_cfg]() { m_sound_manager->apply_settings(sound_cfg); }});
 	m_screen_manager.set_context(*m_screen_context);
 
 #ifdef DEF_CLAUDE_TESTING
@@ -173,6 +195,11 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 	else if (debug_start_screen == "settings:preview")
 	{
 		m_screen_manager.set_screen<settings_screen>(true); // open the scale preview for an unattended capture
+	}
+	else if (debug_start_screen == "settings:sound")
+	{
+		// open on the Sound category (unattended capture of the volume sliders + mutes)
+		m_screen_manager.set_screen<settings_screen>(false, "sound");
 	}
 #endif
 	else if (debug_start_screen.starts_with("account-test:"))
@@ -348,6 +375,14 @@ void helbreath_game::poll_network()
 
 void helbreath_game::render(renderer& target, double interpolation_alpha)
 {
+	// pump the audio engine once per rendered frame on real elapsed time: music crossfades, stop
+	// fades, positional pan/attenuation against the listener, and finished-voice reaping
+	if (m_sound_manager.has_value())
+	{
+		const auto now = std::chrono::steady_clock::now();
+		m_sound_manager->update(std::chrono::duration<double>(now - m_last_audio_pump).count());
+		m_last_audio_pump = now;
+	}
 	// publish the render-frame interpolation factor so screens can interpolate sub-tile motion
 	// smoothly between fixed sim steps (consumed by the in-world screen from Phase 2 on)
 	if (m_screen_context.has_value())

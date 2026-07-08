@@ -4,6 +4,7 @@
 #include "game_settings.h"
 #include "graphics_settings.h"
 #include "sdl_renderer.h"
+#include "sound_settings.h"
 #include "window.h"
 
 #include "shared/util/claude_testing.h"
@@ -37,10 +38,15 @@ struct application_config
 	graphics_settings graphics;
 	// gameplay/UI settings (stat-bar display, FPS read-outs). Loaded from client.json's "game" section.
 	game_settings game;
+	// audio mixer settings (master + per-channel volumes/mutes). Loaded from client.json's "audio" section.
+	sound_settings sound;
 	// path to client.json, retained so in-game setting changes (e.g. the camera-zoom toggle) persist.
 	std::filesystem::path config_path;
 #ifdef DEF_CLAUDE_TESTING
 	std::int64_t frame_limit = run_until_closed;
+	// "--no-audio": skip audio device init and run silent (agent/test tooling; headless machines
+	// without a device fall back to silent automatically even without it).
+	bool no_audio = false;
 	// "--screenshot <path>": save the final rendered frame as PNG (agent/test tooling).
 	std::filesystem::path screenshot_path;
 	// "--start-screen <name>": boot directly into a screen (agent/test tooling;

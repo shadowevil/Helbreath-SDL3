@@ -9,10 +9,12 @@
 #include "client_session.h"
 #include "screen_manager.h"
 #include "shadow.h"
+#include "sound_manager.h"
 #include "sprite_collection.h"
 
 #include "shared/game/entity_registry.h"
 
+#include <chrono>
 #include <memory>
 #include <optional>
 
@@ -30,7 +32,8 @@ public:
 	                              std::string_view debug_start_screen, graphics_settings& settings,
 	                              std::function<void()> persist_settings, game_settings& game,
 	                              std::function<void()> persist_game,
-	                              std::function<void()> apply_display) override;
+	                              std::function<void()> apply_display, sound_settings& sound,
+	                              std::function<void()> persist_sound, bool disable_audio) override;
 
 	void handle_event(const event& incoming) override;
 	void update(double step_seconds) override;
@@ -85,6 +88,12 @@ private:
 	// initialize() once asset_root is known (its files live under asset_root/"cache") and shared via
 	// screen_context; a std::optional because it needs that runtime path, like m_screen_context.
 	std::optional<content_cache> m_content_cache;
+	// the sound engine (channel mixer + OGG playback): constructed in initialize() once asset_root is
+	// known (like m_content_cache) and shared via screen_context.audio. Its device init is non-fatal.
+	std::optional<sound_manager> m_sound_manager;
+	// the last audio pump instant: render() feeds the engine real elapsed time (fades and positional
+	// tracking are wall-clock, independent of the fixed sim step and any capture-time stepping).
+	std::chrono::steady_clock::time_point m_last_audio_pump = std::chrono::steady_clock::now();
 	std::optional<screen_context> m_screen_context;
 	bool m_quit_requested = false;
 #ifdef DEF_CLAUDE_TESTING

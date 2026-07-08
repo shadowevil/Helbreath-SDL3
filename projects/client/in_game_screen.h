@@ -121,6 +121,9 @@ public:
 	in_game_screen(screen_context& context, local_test test);
 #endif
 
+	// leaving the world clears the positional-audio listener (menus play world sounds flat)
+	~in_game_screen() override;
+
 	void handle_event(const event& incoming) override;
 	void update(double step_seconds) override;
 	void poll_network() override; // per-frame: send the latency probe + pump/dispatch the world socket
