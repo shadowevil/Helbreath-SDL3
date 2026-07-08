@@ -3,35 +3,38 @@
 *.vcxproj.user
 *.user
 
-# Claude's pre-change backup sets (projects/tools/scripts/backup.ps1) - local safety
+# Claude's pre-change backup sets (src/tools/scripts/backup.ps1) - local safety
 # net until changes are verified and committed; never version these
 .backups/
 
 # Build output — fully regenerable, never committed
 build/
 
-# Runtime test-environment state (configs ARE tracked; logs/state are not)
-run/**/*.log
-run/**/logs/
-# server databases (data/ inside the single server folder)
-run/server/data/
-# build-time deploy of each side's assets into its run directory (regenerable, never tracked):
-# the client gets fonts/sprites/music/sounds + a data/ dir + its own maps copy; the server
-# gets db/ migrations + its own maps copy. Each side carries only its own data.
-run/*/fonts/
-run/*/sprites/
-run/*/minimaps/
-run/*/maps/
-run/*/music/
-run/*/sounds/
-run/*/db/
-run/*/data/
+# Claude's own scratch area under working/ (never versioned)
+working/.claude-working/
+
+# Self-contained runtime under bin/ (authored *.json configs ARE tracked; everything the build
+# regenerates is not). build/ is throw-away; each build's deploy pulls the freshly built exe +
+# runtime dlls out of it, plus the staged assets, into bin/<side>.
+bin/**/*.log
+bin/**/logs/
+bin/**/*.exe
+bin/**/*.dll
+bin/**/*.pid
+bin/client/cache/
+bin/client/remembered_account.txt
+# build-time deploy of each side's assets/data into its bin directory (regenerable, never
+# tracked): the client gets a data/ dir (the .hba archive set) + its own maps copy; the server
+# gets db/ migrations + its own maps copy + its databases (data/). Each side carries only its own.
+bin/*/data/
+bin/*/maps/
+bin/*/db/
 
 # Large reference binaries (tracking strategy — LFS vs untracked — not yet decided;
 # small reference files like item_sprite_metadata.json and pak_editor_settings/ ARE tracked)
 reference/png_sprites.7z
 reference/sprites_final/
 
-# NOTE: assets/ tracking strategy (Git LFS vs untracked) not yet decided. The pre-baked minimap LOD
-# paks under assets/client/sprites/minimaps/ ARE tracked (committed, per user decision); only the
-# run-side deploy copies are ignored (the run/*/ rules above).
+# NOTE: stage/ tracking strategy (Git LFS vs untracked) not yet decided. The source asset tree
+# now lives in stage/ as .hba archives (stage/client/data/*.hba, stage/server/db, stage/shared/
+# maps) and those ARE tracked; only the bin-side deploy copies are ignored (the bin/*/ rules above).

@@ -1,20 +1,20 @@
 Ground-up C++20/SDL3 remake of the 1999 Helbreath MMORPG. Orient yourself first:
 
 - CLAUDE.md - binding rules (git read-only; backup-before-edit; ASCII-only, snake_case, tabs/Allman; DEF_CLAUDE_TESTING gates all test hooks; one-living-entry changelog; all output via hb::log). Follow exactly.
-- docs/decisions.md - architecture/decisions ledger; the why behind everything.
-- docs/coding_standards.md - full standards.
+- design/decisions.md - architecture/decisions ledger; the why behind everything.
+- claude_docs/coding_standards.md - full standards.
 - changelog.md - the single living entry of pending (uncommitted) work.
-- docs/analysis/ - notes on the original 1999 source.
+- reference/analysis/ - notes on the original 1999 source.
 
 Hot files:
-- Server: projects/server/world_runtime.{h,cpp} (tick loop, movement, teleport, AOI streaming), map_service.*, npc.*
-- Client: projects/client/in_game_screen.{h,cpp} (the in-world screen), minimap.*, camera.*, tile_atlas.*, world_connection.*
-- Shared: projects/shared/game/{pak,map_file,player,pathfinding}.*, projects/shared/net/protocol.h, projects/shared/util/{log.h,claude_testing.h}
-- Tools: projects/tools/assetc/{main,map_convert}.cpp (pak/map/minimap pipeline)
-- Scripts: projects/tools/scripts/{dev_servers,backup,client_enter_verify}.ps1
+- Server: src/server/world_runtime.{h,cpp} (tick loop, movement, teleport, AOI streaming), map_service.*, npc.*
+- Client: src/client/in_game_screen.{h,cpp} (the in-world screen), minimap.*, camera.*, tile_atlas.*, world_connection.*
+- Shared: src/shared/game/{pak,map_file,player,pathfinding}.*, src/shared/net/protocol.h, src/shared/util/{log.h,claude_testing.h}
+- Tools: the asset pipeline is the .hba archive (library vendored at external/hba, workshop tool in its own repo); the retired pak pipeline (assetc/paktool/mapedit) lives in reference/historical.
+- Scripts: src/tools/scripts/{dev_servers,backup,client_enter_verify}.ps1
 
 Build: & "C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe" helbreath.slnx /p:Configuration=Debug /p:Platform=x64 /m /v:minimal /nologo -> build/bin/x64/debug/
-Dev servers: run projects/tools/scripts/dev_servers.ps1 (supervisor; redeploy = restart it).
+Dev servers: run src/tools/scripts/dev_servers.ps1 (supervisor; redeploy = restart it).
 Client takes --frames N for unattended runs.
 
 Read what you need, then tell me you're ready - don't echo this back.

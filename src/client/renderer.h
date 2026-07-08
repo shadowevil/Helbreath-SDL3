@@ -1,0 +1,252 @@
+#pragma once
+
+#include "shared/util/claude_testing.h"
+
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace hb::client
+{
+
+struct graphics_settings; // graphics_settings.h - applied via apply_settings()
+
+struct color
+{
+	std::uint8_t r = 0;
+	std::uint8_t g = 0;
+	std::uint8_t b = 0;
+	std::uint8_t a = 255;
+};
+
+struct rect
+{
+	int x = 0;
+	int y = 0;
+	int width = 0;
+	int height = 0;
+
+	// inclusive on all edges - matching the original's hit-box tests, which the
+	// screen hit rects are calibrated against
+	[[nodiscard]] constexpr bool contains(int point_x, int point_y) const
+	{
+		return point_x >= x && point_x <= x + width && point_y >= y && point_y <= y + height;
+	}
+};
+
+// Opaque GPU texture handle owned by whoever created it (RAII).
+class texture
+{
+public:
+	virtual ~texture() = default;
+};
+
+// Abstract rendering interface. The draw vocabulary grows as the rendering analysis
+// (reference/analysis/refined/rendering.md) maps original draw operations to SDL3
+// equivalents; game code only ever talks to this interface, never to SDL directly.
+class renderer
+{
+public:
+	virtual ~renderer() = default;
+
+	virtual void clear(const color& clear_color) = 0;
+	virtual void present() = 0;
+
+	// --- display scaling (upscale the 640x480 logical view to the window) ---
+	// Applies the graphics settings that affect presentation: vsync, the world magnify filter,
+	// and the logical-presentation mode/scale derived from the current output size. Call at
+	// startup and whenever the output size or these settings change. All game drawing stays in
+	// 640x480 logical coordinates; the renderer scales it to fill the window.
+	virtual void apply_settings(const graphics_settings& settings) = 0;
+
+	// Current output size in physical pixels (the window's drawable size). Changes on a
+	// fullscreen toggle or resolution change; the loop polls it to re-apply settings.
+	virtual void get_output_size(int& width, int& height) const = 0;
+
+	// The display's supported resolutions (deduped by width x height, ascending), for the resolution
+	// chooser - always includes the 640x480 logical minimum. Empty only if the platform query fails.
+	[[nodiscard]] virtual std::vector<std::pair<int, int>> supported_resolutions() const = 0;
+
+	// Output pixels per logical pixel on the vertical axis - the scale fonts bake at to stay
+	// crisp. 1.0 before any presentation is applied.
+	[[nodiscard]] virtual float logical_scale() const = 0;
+
+	// The active dialog push-scale (push_scale_about) and its pivot. Text needs these to snap glyphs to whole
+	// pixels in the FINAL presented space (presentation x this scale), so a scaled dialog does not smear text
+	// off the pixel grid. active_ui_scale() is 1.0 (pivot unused) when no push-scale scope is active.
+	[[nodiscard]] virtual float active_ui_scale() const = 0;
+	[[nodiscard]] virtual float active_ui_pivot_x() const = 0;
+	[[nodiscard]] virtual float active_ui_pivot_y() const = 0;
+
+	// The UI logical width for the current window. The UI logical view is 480 tall always, and this wide:
+	// the fixed 640 when the world is letterboxed (Borderless-letterbox), or the screen-aspect width (e.g.
+	// ~853 at 16:9) when the world fills - so the UI fills the window, anchored to its edges, scaled
+	// uniformly (never stretched). Screens position their chrome against this width instead of a fixed 640.
+	[[nodiscard]] virtual int ui_width() const = 0;
+
+	// Sets the per-screen UI fill mode: true = an in-game screen, the UI fills the window (ui_width spans the
+	// screen aspect); false = a menu/front-end screen, the UI keeps the classic 640 (4:3) centred view. The
+	// screen manager sets this from the active screen each frame; it is cheap when unchanged.
+	virtual void set_ui_fill(bool fill) = 0;
+
+	// Maps a point in window/output pixels into the UI logical space (mouse hit-testing under scaling).
+	// Clamped to the UI view (ui_width() x 480).
+	virtual void window_to_logical(int window_x, int window_y, int& logical_x, int& logical_y) const = 0;
+
+	// Re-projects a UI-logical point (640x480, as delivered to screens) into the WORLD-logical space,
+	// accounting for the world's own presentation. It is an identity unless the aspect is stretch - then the
+	// world fills the whole output while the UI stays letterboxed, so a world click has to be re-projected
+	// to land on the right tile. The world coordinate system itself is unchanged; only the mouse->world
+	// mapping adapts to the aspect.
+	virtual void map_ui_to_world(int ui_x, int ui_y, int& world_x, int& world_y) const = 0;
+
+	// Fills the ENTIRE output (including any letterbox bars) with a solid color, bypassing the
+	// logical view - for full-window overlays like the teleport fade. Alpha-blended.
+	virtual void fill_output(const color& fill) = 0;
+
+	// Full-window overlay scope: disables the logical presentation so draws between begin/end land in
+	// physical OUTPUT pixels and are never clipped to the 4:3 view. For the mouse cursor, which must
+	// track the mouse across the whole window - including widescreen's world-fill side strips that lie
+	// outside the 4:3 letterbox. Restore with end_overlay before any normal (logical) drawing resumes.
+	virtual void begin_overlay() = 0;
+	virtual void end_overlay() = 0;
+
+	// The output-pixel rect for the mouse cursor: the live mouse position (unclamped, so it reaches the
+	// side strips) with a logical_w x logical_h sprite scaled by user_scale and the UI's logical->output
+	// scale, so it keeps the same on-screen size as it has over the 4:3 view. Draw the cursor into this
+	// rect inside a begin_overlay/end_overlay scope. False if the mouse/output cannot be queried.
+	[[nodiscard]] virtual bool cursor_overlay_rect(int logical_w, int logical_h, float user_scale,
+	                                               rect& out) const = 0;
+
+	// --- world layer (sub-pixel smooth scrolling) ---
+	// Begins an off-screen world layer: subsequent draws are captured to an internal target sized to the
+	// view (plus a small margin). The world draws on the crisp integer grid; end_world_layer then
+	// composites it to the window shifted by a sub-pixel fraction, so ground/objects/entities scroll
+	// smoothly BETWEEN whole pixels at ANY refresh rate while staying pixel-perfect at a standstill. UI
+	// must be drawn AFTER end_world_layer, straight to the window (never inside the layer, or it softens).
+	virtual void begin_world_layer(int view_width, int view_height) = 0;
+	// Ends the world layer and composites it to the window shifted by (offset_x, offset_y) sub-pixels
+	// (each in [0,1), the camera's floored-away remainder); restores drawing to the window.
+	virtual void end_world_layer(float offset_x, float offset_y) = 0;
+
+	// Creates a static texture from tightly-packed RGBA8 pixels (alpha-blended). Nearest-neighbor sampled
+	// by default - this is a pixel-art game - but smooth=true selects LINEAR, for full-screen UI
+	// backgrounds drawn scale-to-fill so a higher-res source up/downscales smoothly instead of aliasing.
+	[[nodiscard]] virtual std::unique_ptr<texture> create_texture(const std::uint8_t* rgba_pixels,
+	                                                              int width, int height,
+	                                                              bool smooth = false) = 0;
+
+	// Blits a source rectangle of the texture 1:1 at the destination.
+	virtual void draw(const texture& source_texture, const rect& source, int dest_x, int dest_y) = 0;
+
+	// Blits a source rectangle into a destination rectangle, scaling (nearest-neighbor) to fit -
+	// the minimap draws its baked map this way at the current zoom.
+	virtual void draw_scaled(const texture& source_texture, const rect& source, const rect& dest) = 0;
+
+	// Blits a source rectangle into a destination rectangle, rotated `angle_degrees` CLOCKWISE about the
+	// destination's center (nearest-neighbor). For small rotating UI markers (the minimap facing arrow).
+	virtual void draw_rotated(const texture& source_texture, const rect& source, const rect& dest,
+	                          double angle_degrees) = 0;
+
+	// Same, modulated by a tint color (including alpha) - used for text and fades.
+	virtual void draw_tinted(const texture& source_texture, const rect& source, int dest_x, int dest_y,
+	                         const color& tint) = 0;
+
+	// Same as draw_tinted but ADDITIVELY blended (source added to the framebuffer) - for glow / motion
+	// effects like the dash afterimage trail, where overlapping copies brighten. tint.a scales intensity.
+	virtual void draw_tinted_additive(const texture& source_texture, const rect& source, int dest_x,
+	                                  int dest_y, const color& tint) = 0;
+
+	// Blits a source rectangle into a float destination rectangle (its own size), tinted. The
+	// font uses this to draw a native-resolution glyph atlas into a logical-sized rect so text
+	// stays 1:1 crisp under the logical-presentation magnify instead of being bitmap-upscaled.
+	// snap=true edge-snaps the destination to whole WINDOW pixels (the same seam-free rounding the 1:1
+	// blitters use) - for HD-baked sliced chrome whose dense atlas pieces sample into design-sized dests;
+	// default false keeps the smooth sub-pixel placement that text and stretched fills want.
+	virtual void draw_tinted_scaled(const texture& source_texture, const rect& source, float dest_x,
+	                                float dest_y, float dest_width, float dest_height,
+	                                const color& tint, bool snap = false) = 0;
+
+	// Same as draw_tinted_scaled but ADDITIVELY blended - for glowing scaled text (e.g. the vital-bar
+	// numbers drawn over the coloured bar). tint.a scales intensity.
+	virtual void draw_tinted_scaled_additive(const texture& source_texture, const rect& source, float dest_x,
+	                                         float dest_y, float dest_width, float dest_height,
+	                                         const color& tint, bool snap = false) = 0;
+
+	// Same but LIGHTEN-blended: each channel keeps the BRIGHTER of source and destination, so
+	// overlapping light pools in the light layer merge like bubbles instead of stacking hotter where
+	// they cross. The max operation ignores blend factors, so intensity rides the tint's RGB (the caller
+	// pre-scales it; tint.a is ignored) and the texture must carry its radial falloff in RGB, not alpha -
+	// draw the PREMULTIPLIED glow (make_glow_premultiplied) with this, never the additive one.
+	virtual void draw_tinted_scaled_max(const texture& source_texture, const rect& source, float dest_x,
+	                                    float dest_y, float dest_width, float dest_height,
+	                                    const color& tint) = 0;
+
+	// Blits a source rectangle onto an arbitrary 4-corner quad (corners in TL, TR, BR, BL order), tinted.
+	// The projected-shadow renderer draws its light-invariant baked silhouette as a sheared parallelogram
+	// with this - the light direction/length live in the corner positions, so a moving light source costs
+	// no texture rebuild. Corners are in the same logical space as every other primitive.
+	virtual void draw_quad(const texture& source_texture, const rect& source, const float (&corner_xs)[4],
+	                       const float (&corner_ys)[4], const color& tint) = 0;
+
+	// The world's ambient LIGHT LAYER (must nest inside begin/end_world_layer): begin redirects drawing
+	// to an offscreen light buffer cleared to `ambient` - the scene's global illumination (day = a near-
+	// white warm tint, night = the dark moonlit blue). Local light sources (torches, spells) ADD bright
+	// pools into the buffer between the two calls, punching holes in the night. end composites the buffer
+	// MULTIPLICATIVELY over the world layer (world * light), so a white ambient is an exact no-op and
+	// darkness preserves the scene's own contrast. The UI draws after end_world_layer, unaffected.
+	virtual void begin_light_layer(const color& ambient) = 0;
+	virtual void end_light_layer() = 0;
+
+	// A MERGE SCOPE inside the light layer: draws between the two calls land in a scratch buffer
+	// cleared to BLACK, and end composites the whole buffer back onto the light layer with ONE
+	// additive blit. Light pools drawn into the scratch with the lighten/max blend merge like bubbles
+	// (overlaps collapse to one shape instead of stacking), while the single final ADD keeps their
+	// falloff fading warmly into the ambient - a direct per-channel max against a COLORED ambient
+	// would instead hue-shift the falloff ring (red beats a blue-ish night ambient long before green
+	// and blue do). Not nestable; must balance inside begin/end_light_layer.
+	virtual void begin_light_merge() = 0;
+	virtual void end_light_merge() = 0;
+
+	// Alpha-blended filled rectangle - screen fades, dialog shading.
+	virtual void fill_rect(const rect& area, const color& fill) = 0;
+
+	// Scissor stack: drawing is clipped to the intersection-free top rect until popped
+	// (textbox overflow control). Push/pop must balance within a frame.
+	virtual void push_clip(const rect& area) = 0;
+	virtual void pop_clip() = 0;
+
+	// Circular clip scope: SDL has only a rectangular scissor, so to clip a round avatar (the HUD portrait
+	// ring, future party frames) to its disc this captures the draws between push/pop to an off-screen
+	// target, trims everything outside the circle inscribed in `bounds` (multiplying the captured alpha by a
+	// circle mask), then composites the rounded result back in place. `bounds` is in UI-logical coordinates,
+	// like push_clip. Not nestable; must balance within a frame. Falls back to a plain rectangular clip if
+	// the off-screen target cannot be created (the corners then show, but nothing is lost).
+	virtual void push_circle_clip(const rect& bounds) = 0;
+	virtual void pop_circle_clip() = 0;
+
+	// --- UI scale scope (scale a group of draws about a pivot) ---
+	// Scales every subsequent draw (position AND size) and clip rect about (pivot_x, pivot_y) by `scale`
+	// until the matching pop_scale. Used to render an in-game dialog window at the user's UI scale while it
+	// stays anchored on the pivot (its centre). Pivot is in 640x480 logical coordinates. Not nestable - one
+	// scope at a time; push/pop must balance within a frame like push_clip/pop_clip.
+	virtual void push_scale_about(float scale, int pivot_x, int pivot_y) = 0;
+	virtual void pop_scale() = 0;
+
+#ifdef DEF_CLAUDE_TESTING
+	// Saves the current frame to a PNG (agent/test tooling; see --screenshot).
+	virtual bool save_screenshot(const std::filesystem::path& output_path) = 0;
+
+	// Scales all subsequent drawing coordinates and sizes by (scale_x, scale_y) until reset to
+	// 1,1. Used by the debug whole-map overview to zoom the ground out to fit the window. Reset
+	// to 1,1 before drawing anything that must stay at native size (UI, cursor).
+	virtual void set_render_scale(float scale_x, float scale_y) = 0;
+#endif
+
+	[[nodiscard]] virtual std::string_view get_backend_name() const = 0;
+};
+
+} // namespace hb::client

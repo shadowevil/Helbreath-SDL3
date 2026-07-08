@@ -1,0 +1,214 @@
+#pragma once
+
+#include "client_session.h"
+#include "events.h"
+#include "font.h"
+#include "renderer.h"
+#include "sprite_collection.h"
+
+#include "shared/util/claude_testing.h" // DEF_CLAUDE_TESTING must be defined consistently for the struct
+
+#include <filesystem>
+#include <functional>
+
+namespace hb::shared::game
+{
+class entity_registry;
+}
+
+namespace hb::client
+{
+
+class asset_archives;
+class entity_renderer;
+class screen_manager;
+class content_cache;
+class shadow_caster;
+class sound_manager;
+struct game_settings;
+struct sound_settings;
+
+// Standard screen-fade timing (user rule, design/decisions.md): every screen fades
+// quickly in and out unless the screen overrides its own durations. 0.10 out + 0.10 in
+// = 0.20s per transition, tuned down from 0.25 to make map/menu transitions feel snappier.
+inline constexpr double standard_screen_fade_seconds = 0.10;
+
+// Fixed simulation tick the main loop runs at; rendering interpolates between ticks. Placeholder
+// cadence until the timing analysis pins the original's update rate (reference/analysis). One source of
+// truth shared by the loop (application.cpp) and the screens that sample sub-tick motion - a screen
+// turns the frame interpolation factor into seconds with interpolation_alpha * simulation_step_seconds.
+inline constexpr double simulation_hz = 60.0;
+inline constexpr double simulation_step_seconds = 1.0 / simulation_hz;
+
+// Everything a screen needs to live: shared assets plus the manager that owns it
+// (screens request their successor through the manager).
+struct screen_context
+{
+	sprite_collection& ui_screens;
+	sprite_collection& ui_widgets;
+	sprite_collection& item_atlases; // item_atlases.pak (ground / pack / equip icon sheets) for item rendering
+	// the shared static-map object art (objects.pak sprite sheets + their projected shadows), owned by the game
+	// and PRELOADED once at the loading screen: objects.pak is one global, map-independent file, so entering a
+	// map or teleporting never has to decode it. The in-world screen draws map objects through these.
+	sprite_collection& object_sprites;
+	shadow_caster& object_shadows;
+	font& font_regular;
+	font& font_bold;
+	font& font_medieval; // the original's calligraphic sprite font (titles, names)
+	font& font_label;    // the small (11px) tahoma for kit button labels - loaded once, not per screen
+	screen_manager& manager;
+	// screens that own additional art (world art) load it themselves
+	renderer& target;
+	std::filesystem::path asset_root;
+	// the mounted .hba asset set (data/*.hba): screens load their world art (tiles, minimap, map
+	// objects) from here instead of the loose .pak tree. Owned by the game; see asset_archives.
+	asset_archives& archives;
+	// the signed-in account and its character list, shared across screens
+	client_session& session;
+	// the hash-validated cache of server-authored static content (localization + archetype presets), owned by
+	// the game so it persists across screen transitions. Screens read localized text through
+	// content.localization().resolve(key, raw) and drive the per-phase cache_sync handshakes through it.
+	content_cache& content;
+	// asks the application to shut down cleanly (main menu exit, fatal screens)
+	std::function<void()> request_quit;
+	// the shared character compositor: owned by the game so body/hair/underwear
+	// paks load once per process, not once per screen transition
+	entity_renderer& entities;
+	// the shared CREATURE/NPC compositor (creature_renderer): resolves an entity's display_id to its
+	// sprites/entities/<name>.pak and lazily caches the art. Like `entities`, owned by the game so the
+	// paks load once. A screen draws remote creatures through this and players through `entities`.
+	entity_renderer& creatures;
+	// the entity registry (display_id -> art handle): a screen builds a remote creature with
+	// make_entity(registry, display_id) so it gets the right shared subclass. Owned by the game.
+	const hb::shared::game::entity_registry& entity_registry;
+	// the live, mutable graphics settings (a screen may flip e.g. the camera zoom) and a callback that
+	// persists them to client.json - the application owns the file path, so screens never touch file IO.
+	graphics_settings& graphics;
+	std::function<void()> persist_graphics_settings;
+	// the live, mutable gameplay/UI settings (stat-bar display, FPS read-outs) + a callback that persists
+	// them to client.json's "game" section, mirroring graphics above.
+	game_settings& game;
+	std::function<void()> persist_game_settings;
+	// re-applies the live display settings (window size / mode) from `graphics` to the actual window - the
+	// application owns the window, so a screen requests a resolution change through here. May be empty.
+	std::function<void()> apply_display_settings;
+	// crisp-at-UI-scale dialog fonts: the same faces as font_regular/bold/label, but RE-BAKED at the dialog
+	// UI scale's density so dialog text renders sharp when the dialog windows scale down (rather than a
+	// downscaled copy of the full-size atlas). Used by the dialog system only - the rest of the UI uses the
+	// fonts above. Logical metrics match the originals, so dialog layout is unchanged; only sharpness differs.
+	font& dialog_font_regular;
+	font& dialog_font_bold;
+	font& dialog_font_label;
+	// re-bakes the dialog fonts above for a new UI scale; the settings dialog calls this when ui_scale
+	// changes. May be empty (tests / non-game contexts).
+	std::function<void()> apply_ui_scale;
+	// the sound engine (channel mixer + OGG playback), owned by the game: screens trigger one-shots,
+	// loops, and music through it (ctx.audio.play("id") / play_loop / play_music). Safe everywhere -
+	// unknown ids and a device-less machine are silent no-ops.
+	sound_manager& audio;
+	// the live, mutable audio mixer settings (master + per-channel volumes/mutes) + the persist/apply
+	// pair mirroring the graphics/game callbacks: persist saves to client.json's "audio" section (the
+	// application owns the path); apply pushes the values into the sound engine live.
+	sound_settings& sound;
+	std::function<void()> persist_sound_settings;
+	std::function<void()> apply_audio_settings;
+	// the cursor position the game already tracks for its cursor draw; screens
+	// read it here instead of each mirroring mouse_move events
+	int mouse_x = 320;
+	int mouse_y = 240;
+	// the local player's sex (0 male, 1 female), set by the in-world screen once the character is known; -1 =
+	// unknown (menus / char select). The item tooltip uses it to flag a garment the player CANNOT wear (a sex
+	// mismatch, e.g. a skirt on a male) by drawing its restriction line in red.
+	int wearer_sex = -1;
+	// current keyboard modifier state, refreshed each frame by helbreath_game from the window poll.
+	// Screens read these for "held" inputs (e.g. hold-shift-to-run) that have no discrete key event.
+	bool shift_down = false;
+	bool ctrl_down = false;
+	bool alt_down = false; // held Alt: the critical-attack modifier (Alt + click a target)
+	// render-frame interpolation factor in [0,1): the fraction of a fixed sim step elapsed since the
+	// last update, set each frame by helbreath_game::render. Screens use it to interpolate sub-tile
+	// motion smoothly between sim steps (entity movement / camera). 0 until the world screen uses it.
+	double interpolation_alpha = 0.0;
+#ifdef DEF_CLAUDE_TESTING
+	// test hook (the "automove+" start-screen prefix): the in-world screen auto-walks a short path right
+	// after a networked spawn, so the move protocol can be exercised end-to-end without a human mouse.
+	bool auto_move_after_enter = false;
+#endif
+};
+
+// Base class for one game screen (splash, loading, main menu, login, ...). One screen
+// per .h/.cpp pair. Construction is screen entry, destruction is screen exit - own
+// your resources via RAII members.
+class screen
+{
+public:
+	explicit screen(screen_context& context)
+		: m_context(context)
+	{
+	}
+
+	virtual ~screen() = default;
+
+	screen(const screen&) = delete;
+	screen& operator=(const screen&) = delete;
+
+	virtual void handle_event(const event& incoming)
+	{
+		static_cast<void>(incoming);
+	}
+
+	virtual void update(double step_seconds) = 0;
+	virtual void render(renderer& target) = 0;
+
+	// Serviced once per rendered frame (decoupled from the fixed update step) so a networked screen can
+	// pump its socket at the full frame rate. Default no-op - only the in-world screen needs it.
+	virtual void poll_network() {}
+
+	// Standard quick fades by default; a screen that choreographs its own entrance or
+	// exit (like the splash) overrides these to 0.
+	[[nodiscard]] virtual double fade_in_duration() const
+	{
+		return standard_screen_fade_seconds;
+	}
+
+	[[nodiscard]] virtual double fade_out_duration() const
+	{
+		return standard_screen_fade_seconds;
+	}
+
+	// Interactive screens show the game cursor; passive ones (splash, loading)
+	// override to false.
+	[[nodiscard]] virtual bool shows_cursor() const
+	{
+		return true;
+	}
+
+	// Whether this screen's UI fills the window (true) or keeps the classic 640x480 (4:3) centred view
+	// (false). The in-game screen fills it (HUD/minimap anchored to the window edges); menus and the
+	// front-end keep the centred view. Drives the renderer's UI presentation (see set_ui_fill).
+	[[nodiscard]] virtual bool fills_ui() const
+	{
+		return false;
+	}
+
+	// Which cursor sprite frame to draw (ui_widgets::cursor). The default pointer is frame 0; the in-world
+	// screen overrides this to switch to the sword/friendly/actionable/hourglass frames per the hovered
+	// target's relationship and the input-lock state (see design/combat_design.md section 7).
+	[[nodiscard]] virtual int cursor_frame() const
+	{
+		return 0;
+	}
+
+	// Whether the current cursor frame should be anchored by its CENTRE on the mouse instead of its top-left.
+	// The pointer's hotspot is its top-left tip; a multi-frame animation whose frames differ in size (the
+	// grab hand) must centre-anchor so it does not jump between frames. Default: top-left (false).
+	[[nodiscard]] virtual bool cursor_centered() const
+	{
+		return false;
+	}
+
+protected:
+	screen_context& m_context;
+};
+
+} // namespace hb::client

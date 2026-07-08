@@ -1,0 +1,258 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>18.0</VCProjectVersion>
+    <ProjectGuid>{6C1E103B-D8E2-4044-B94C-BB6EA1D04C5E}</ProjectGuid>
+    <RootNamespace>client</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <PlatformToolset>v145</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Debug'">true</UseDebugLibraries>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Release'">false</UseDebugLibraries>
+    <WholeProgramOptimization Condition="'$(Configuration)'=='Release'">true</WholeProgramOptimization>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <Import Project="$(SolutionDir)src\props\common.props" />
+  <!-- External dependencies are opt-in. Uncomment as the systems that use them land: -->
+  <Import Project="$(SolutionDir)external\sdl3\sdl3.props" />
+  <Import Project="$(SolutionDir)external\stb\stb.props" />
+  <Import Project="$(SolutionDir)external\nlohmann_json\nlohmann_json.props" />
+  <Import Project="$(SolutionDir)external\miniaudio\miniaudio.props" />
+  <!-- hb::hba archive library, consumed as a prebuilt static lib + headers (source lives
+       in the separate hba-lib repo); links hba.lib + zstd.lib, bcrypt.lib auto-links. -->
+  <Import Project="$(SolutionDir)external\hba\hba.props" />
+  <PropertyGroup>
+    <LocalDebuggerWorkingDirectory>$(SolutionDir)bin\client\</LocalDebuggerWorkingDirectory>
+    <DebuggerFlavor>WindowsLocalDebugger</DebuggerFlavor>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(SolutionDir)src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <!-- shared/net uses winsock; link deps are declared here, never via #pragma comment. -->
+      <AdditionalDependencies>ws2_32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="account_create_screen.cpp" />
+    <ClCompile Include="application.cpp" />
+    <ClCompile Include="asset_archives.cpp" />
+    <!-- Audio: miniaudio implementation TU (isolated - large and slow to compile). -->
+    <ClCompile Include="audio_impl.cpp">
+      <WarningLevel>Level1</WarningLevel>
+      <SDLCheck>false</SDLCheck>
+      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <!-- Ogg Vorbis decoder: miniaudio has no vorbis backend, so stb_vorbis is compiled
+         as its own C TU and called through an extern "C" seam. Relaxed warnings per the
+         same third-party convention as external\sqlite\sqlite3.c. -->
+    <ClCompile Include="$(SolutionDir)external\stb\include\stb\stb_vorbis.c">
+      <WarningLevel>Level1</WarningLevel>
+      <SDLCheck>false</SDLCheck>
+      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="camera.cpp" />
+    <ClCompile Include="character_create_screen.cpp" />
+    <ClCompile Include="character_select_screen.cpp" />
+    <ClCompile Include="character_sheet_dialog.cpp" />
+    <ClCompile Include="content_cache.cpp" />
+    <ClCompile Include="portrait.cpp" />
+    <ClCompile Include="bigmap_dialog.cpp" />
+    <ClCompile Include="entering_dialog.cpp" />
+    <ClCompile Include="content_box.cpp" />
+    <ClCompile Include="dialog.cpp" />
+    <ClCompile Include="drag_broker.cpp" />
+    <ClCompile Include="drop_confirm_dialog.cpp" />
+    <ClCompile Include="quantity_dialog.cpp" />
+    <ClCompile Include="npc_dialogue_bar.cpp" />
+    <ClCompile Include="clipboard.cpp" />
+    <ClCompile Include="exit_screen.cpp" />
+    <ClCompile Include="creature_hitmask.cpp" />
+    <ClCompile Include="creature_renderer.cpp" />
+    <ClCompile Include="player_renderer.cpp" />
+    <ClCompile Include="font.cpp" />
+    <ClCompile Include="game_settings.cpp" />
+    <ClCompile Include="graphics_settings.cpp" />
+    <ClCompile Include="inventory_panel.cpp" />
+    <ClCompile Include="inventory_dialog.cpp" />
+    <ClCompile Include="item_catalog.cpp" />
+    <ClCompile Include="item_hitmask.cpp" />
+    <ClCompile Include="item_text.cpp" />
+    <ClCompile Include="lang.cpp" />
+    <ClCompile Include="light_emitters.cpp" />
+    <ClCompile Include="map_environment.cpp" />
+    <ClCompile Include="weather.cpp" />
+    <ClCompile Include="panel.cpp" />
+    <ClCompile Include="fog_field.cpp" />
+    <ClCompile Include="particle_system.cpp" />
+    <ClCompile Include="text_box.cpp" />
+    <ClCompile Include="helbreath_game.cpp" />
+    <ClCompile Include="in_game_screen.cpp" />
+    <ClCompile Include="loading_screen.cpp" />
+    <ClCompile Include="login_screen.cpp" />
+    <ClCompile Include="main.cpp" />
+    <ClCompile Include="main_menu_screen.cpp" />
+    <ClCompile Include="minimap.cpp" />
+    <ClCompile Include="minimap_dialog.cpp" />
+    <ClCompile Include="ogg_decode.cpp" />
+    <ClCompile Include="overlay.cpp" />
+    <ClCompile Include="screen_manager.cpp" />
+    <ClCompile Include="sdl_renderer.cpp" />
+    <ClCompile Include="server_request.cpp" />
+    <ClCompile Include="shadow.cpp" />
+    <ClCompile Include="splash_screen.cpp" />
+    <ClCompile Include="sprite.cpp" />
+    <ClCompile Include="revive_dialog.cpp" />
+    <ClCompile Include="settings_dialog.cpp" />
+    <ClCompile Include="shop_dialog.cpp" />
+    <ClCompile Include="shop_confirm_dialog.cpp" />
+    <ClCompile Include="shop_test_screen.cpp" />
+    <ClCompile Include="sound_catalog.cpp" />
+    <ClCompile Include="sound_manager.cpp" />
+    <ClCompile Include="sound_settings.cpp" />
+    <ClCompile Include="stat_allocate_dialog.cpp" />
+    <ClCompile Include="settings_screen.cpp" />
+    <ClCompile Include="sprite_collection.cpp" />
+    <ClCompile Include="tile_atlas.cpp" />
+    <ClCompile Include="ui_controls.cpp" />
+    <ClCompile Include="tile_sheet_set.cpp" />
+    <ClCompile Include="tile_variant.cpp" />
+    <ClCompile Include="world_connection.cpp" />
+    <ClCompile Include="stb_implementation.cpp">
+      <!-- third-party single-header implementations; relaxed warnings here, never via
+           in-source pragmas (coding standards) -->
+      <WarningLevel>Level1</WarningLevel>
+      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="window.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="account_create_screen.h" />
+    <ClInclude Include="application.h" />
+    <ClInclude Include="asset_archives.h" />
+    <ClInclude Include="camera.h" />
+    <ClInclude Include="character_create_screen.h" />
+    <ClInclude Include="character_select_screen.h" />
+    <ClInclude Include="character_sheet_dialog.h" />
+    <ClInclude Include="content_cache.h" />
+    <ClInclude Include="portrait.h" />
+    <ClInclude Include="bigmap_dialog.h" />
+    <ClInclude Include="entering_dialog.h" />
+    <ClInclude Include="content_box.h" />
+    <ClInclude Include="dialog.h" />
+    <ClInclude Include="drop_confirm_dialog.h" />
+    <ClInclude Include="quantity_dialog.h" />
+    <ClInclude Include="dialog_id.h" />
+    <ClInclude Include="drag_broker.h" />
+    <ClInclude Include="drag_payload.h" />
+    <ClInclude Include="item_drop_target.h" />
+    <ClInclude Include="npc_dialogue_bar.h" />
+    <ClInclude Include="ui_typewriter.h" />
+    <ClInclude Include="appearance_colors.h" />
+    <ClInclude Include="asset_ids.h" />
+    <ClInclude Include="autotest.h" />
+    <ClInclude Include="clipboard.h" />
+    <ClInclude Include="events.h" />
+    <ClInclude Include="exit_screen.h" />
+    <ClInclude Include="inventory_panel.h" />
+    <ClInclude Include="inventory_dialog.h" />
+    <ClInclude Include="item_catalog.h" />
+    <ClInclude Include="item_hitmask.h" />
+    <ClInclude Include="item_text.h" />
+    <ClInclude Include="item_ui_constants.h" />
+    <ClInclude Include="fireflies.h" />
+    <ClInclude Include="lang.h" />
+    <ClInclude Include="light_emitters.h" />
+    <ClInclude Include="map_environment.h" />
+    <ClInclude Include="object_tree_table.h" />
+    <ClInclude Include="weather.h" />
+    <ClInclude Include="panel.h" />
+    <ClInclude Include="fog_field.h" />
+    <ClInclude Include="particle_system.h" />
+    <ClInclude Include="text_box.h" />
+    <ClInclude Include="revive_dialog.h" />
+    <ClInclude Include="settings_dialog.h" />
+    <ClInclude Include="shop_dialog.h" />
+    <ClInclude Include="shop_confirm_dialog.h" />
+    <ClInclude Include="shop_test_screen.h" />
+    <ClInclude Include="stat_allocate_dialog.h" />
+    <ClInclude Include="settings_screen.h" />
+    <ClInclude Include="ui_colors.h" />
+    <ClInclude Include="ui_controls.h" />
+    <ClInclude Include="ui_effects.h" />
+    <ClInclude Include="client_session.h" />
+    <ClInclude Include="doll.h" />
+    <ClInclude Include="creature_hitmask.h" />
+    <ClInclude Include="creature_renderer.h" />
+    <ClInclude Include="entity_renderer.h" />
+    <ClInclude Include="player_renderer.h" />
+    <ClInclude Include="font.h" />
+    <ClInclude Include="game.h" />
+    <ClInclude Include="game_settings.h" />
+    <ClInclude Include="graphics_settings.h" />
+    <ClInclude Include="helbreath_game.h" />
+    <ClInclude Include="in_game_screen.h" />
+    <ClInclude Include="light_source.h" />
+    <ClInclude Include="loading_screen.h" />
+    <ClInclude Include="login_screen.h" />
+    <ClInclude Include="main_menu_screen.h" />
+    <ClInclude Include="minimap.h" />
+    <ClInclude Include="minimap_dialog.h" />
+    <ClInclude Include="object_shadow_table.h" />
+    <ClInclude Include="ogg_decode.h" />
+    <ClInclude Include="overlay.h" />
+    <ClInclude Include="renderer.h" />
+    <ClInclude Include="screen.h" />
+    <ClInclude Include="screen_manager.h" />
+    <ClInclude Include="sdl_renderer.h" />
+    <ClInclude Include="server_request.h" />
+    <ClInclude Include="shadow.h" />
+    <ClInclude Include="sound_catalog.h" />
+    <ClInclude Include="sound_manager.h" />
+    <ClInclude Include="sound_settings.h" />
+    <ClInclude Include="splash_screen.h" />
+    <ClInclude Include="sprite.h" />
+    <ClInclude Include="sprite_collection.h" />
+    <ClInclude Include="sprite_font_tables.h" />
+    <ClInclude Include="tile_atlas.h" />
+    <ClInclude Include="tile_sheet_set.h" />
+    <ClInclude Include="tile_variant.h" />
+    <ClInclude Include="window.h" />
+    <ClInclude Include="world_connection.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(SolutionDir)src\shared\shared.vcxproj">
+      <Project>{F47D4391-11D8-4A45-A270-10C1DF3E503C}</Project>
+    </ProjectReference>
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <!-- Deploy the client run folder (bin/client) after every build via the shared, idempotent
+       per-side deploy: client-private assets (the data/*.hba archive set) plus the client's OWN
+       copy of the shared .map files - and NOTHING else (no server db, no *.mapobj.json/
+       *.maptele.json sidecars, no registries). bin/client IS the client asset root; the client
+       and server share only compiled code, never a data tree. build/ is throw-away, so we also
+       pull the freshly built exe + runtime dlls out of it to keep bin/client self-contained. -->
+  <Target Name="DeployClientAssets" AfterTargets="Build">
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(SolutionDir)src\tools\scripts\deploy_assets.ps1&quot; -Side client -Dest &quot;$(SolutionDir)bin\client&quot;" />
+    <ItemGroup>
+      <ClientRuntimeDll Include="$(OutDir)*.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(SolutionDir)bin\client" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(ClientRuntimeDll)" DestinationFolder="$(SolutionDir)bin\client" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

@@ -1,0 +1,125 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>18.0</VCProjectVersion>
+    <ProjectGuid>{F47D4391-11D8-4A45-A270-10C1DF3E503C}</ProjectGuid>
+    <RootNamespace>shared</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <PlatformToolset>v145</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Debug'">true</UseDebugLibraries>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Release'">false</UseDebugLibraries>
+    <WholeProgramOptimization Condition="'$(Configuration)'=='Release'">true</WholeProgramOptimization>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <Import Project="$(SolutionDir)src\props\common.props" />
+  <Import Project="$(SolutionDir)external\nlohmann_json\nlohmann_json.props" />
+  <Import Project="$(SolutionDir)external\sqlite\sqlite.props" />
+  <Import Project="$(SolutionDir)external\stb\stb.props" />
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(SolutionDir)src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="db\database.cpp" />
+    <ClCompile Include="db\schemas.cpp" />
+    <ClCompile Include="game\entity.cpp" />
+    <ClCompile Include="game\entity_registry.cpp" />
+    <ClCompile Include="game\map_file.cpp" />
+    <ClCompile Include="game\map_repository.cpp" />
+    <ClCompile Include="game\object_registry.cpp" />
+    <ClCompile Include="game\pak.cpp" />
+    <ClCompile Include="game\pathfinding.cpp" />
+    <ClCompile Include="game\relationship.cpp" />
+    <ClCompile Include="game\tile_registry.cpp" />
+    <ClCompile Include="game\version.cpp" />
+    <ClCompile Include="util\compression.cpp">
+      <!-- compiles the stb single-header zlib codec (internal linkage); third-party
+           headers build at a relaxed warning level via this per-file setting, never
+           via in-source pragmas (coding standards) -->
+      <WarningLevel>Level1</WarningLevel>
+      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="net\cache_service.cpp" />
+    <ClCompile Include="net\connection.cpp" />
+    <ClCompile Include="net\protocol.cpp" />
+    <ClCompile Include="net\tcp_socket.cpp" />
+    <ClCompile Include="util\config.cpp" />
+    <ClCompile Include="util\log.cpp" />
+    <ClCompile Include="util\password.cpp">
+      <!-- password hashing is deliberately slow via its iteration count, not via
+           build flavor; unoptimized debug code turns the intended fraction of a
+           second into multiple seconds, so this one file stays optimized in every
+           configuration (debug runtime library unchanged - ABI stays consistent) -->
+      <Optimization Condition="'$(Configuration)'=='Debug'">MaxSpeed</Optimization>
+      <InlineFunctionExpansion Condition="'$(Configuration)'=='Debug'">AnySuitable</InlineFunctionExpansion>
+      <IntrinsicFunctions Condition="'$(Configuration)'=='Debug'">true</IntrinsicFunctions>
+      <BasicRuntimeChecks Condition="'$(Configuration)'=='Debug'">Default</BasicRuntimeChecks>
+      <SupportJustMyCode Condition="'$(Configuration)'=='Debug'">false</SupportJustMyCode>
+      <DebugInformationFormat Condition="'$(Configuration)'=='Debug'">ProgramDatabase</DebugInformationFormat>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)external\sqlite\sqlite3.c">
+      <!-- vendored third-party amalgamation; relaxed warnings here, never via
+           in-source pragmas (coding standards) -->
+      <WarningLevel>Level1</WarningLevel>
+      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="db\cell_readers.h" />
+    <ClInclude Include="db\database.h" />
+    <ClInclude Include="db\schemas.h" />
+    <ClInclude Include="game\amphis.h" />
+    <ClInclude Include="game\animation.h" />
+    <ClInclude Include="game\appearance.h" />
+    <ClInclude Include="game\creature.h" />
+    <ClInclude Include="game\dialogue.h" />
+    <ClInclude Include="game\direction.h" />
+    <ClInclude Include="game\entity.h" />
+    <ClInclude Include="game\entity_action.h" />
+    <ClInclude Include="game\entity_registry.h" />
+    <ClInclude Include="game\holiday.h" />
+    <ClInclude Include="game\item.h" />
+    <ClInclude Include="game\map_file.h" />
+    <ClInclude Include="game\map_repository.h" />
+    <ClInclude Include="game\object_registry.h" />
+    <ClInclude Include="game\pak.h" />
+    <ClInclude Include="game\pathfinding.h" />
+    <ClInclude Include="game\player.h" />
+    <ClInclude Include="game\relationship.h" />
+    <ClInclude Include="game\shop.h" />
+    <ClInclude Include="game\tile_registry.h" />
+    <ClInclude Include="game\spawn.h" />
+    <ClInclude Include="game\version.h" />
+    <ClInclude Include="net\cache_service.h" />
+    <ClInclude Include="net\connection.h" />
+    <ClInclude Include="net\message.h" />
+    <ClInclude Include="net\ports.h" />
+    <ClInclude Include="net\protocol.h" />
+    <ClInclude Include="net\tcp_socket.h" />
+    <ClInclude Include="net\timing.h" />
+    <ClInclude Include="util\claude_testing.h" />
+    <ClInclude Include="util\compression.h" />
+    <ClInclude Include="util\config.h" />
+    <ClInclude Include="util\hash.h" />
+    <ClInclude Include="util\log.h" />
+    <ClInclude Include="util\password.h" />
+    <ClInclude Include="util\rng.h" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

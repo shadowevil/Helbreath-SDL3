@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Opt-in: import this from a .vcxproj to consume the .hba archive library.
+     Include as: #include <hba/archive.h> (and codec.h / format.h / hash.h / byte_io.h).
+
+     hb::hba ships here as a PREBUILT static library plus headers - the source lives in
+     the separate hba-lib repository (staging/hba-lib), not in this game tree. This props
+     puts the headers on the include path AND links the vendored static libs: hba.lib and
+     its zstd dependency zstd.lib, picked per-configuration from lib\x64\<config>\.
+     bcrypt.lib links automatically via a #pragma comment(lib, ...) baked into hba.lib
+     (AES-256-GCM via Windows CNG), so it is not listed here. -->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(SolutionDir)external\hba\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <AdditionalLibraryDirectories>$(SolutionDir)external\hba\lib\x64\$(Configuration.ToLower());%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>hba.lib;zstd.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+</Project>

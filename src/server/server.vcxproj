@@ -1,0 +1,94 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>18.0</VCProjectVersion>
+    <ProjectGuid>{134BDB13-CDC4-4F70-BC1B-EE7458DC7126}</ProjectGuid>
+    <RootNamespace>server</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+    <!-- the game server ships as worldserver.exe; one server folder holds
+         loginserver.exe + worldserver.exe + their configs + data/ -->
+    <TargetName>worldserver</TargetName>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <PlatformToolset>v145</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Debug'">true</UseDebugLibraries>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Release'">false</UseDebugLibraries>
+    <WholeProgramOptimization Condition="'$(Configuration)'=='Release'">true</WholeProgramOptimization>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <Import Project="$(SolutionDir)src\props\common.props" />
+  <Import Project="$(SolutionDir)external\nlohmann_json\nlohmann_json.props" />
+  <PropertyGroup>
+    <LocalDebuggerWorkingDirectory>$(SolutionDir)bin\server\</LocalDebuggerWorkingDirectory>
+    <DebuggerFlavor>WindowsLocalDebugger</DebuggerFlavor>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(SolutionDir)src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <!-- shared/net uses winsock; link deps are declared here, never via #pragma comment. -->
+      <AdditionalDependencies>ws2_32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="app.cpp" />
+    <ClCompile Include="combat_config.cpp" />
+    <ClCompile Include="creature_service.cpp" />
+    <ClCompile Include="dialogue_service.cpp" />
+    <ClCompile Include="item_service.cpp" />
+    <ClCompile Include="leveling.cpp" />
+    <ClCompile Include="main.cpp" />
+    <ClCompile Include="map_service.cpp" />
+    <ClCompile Include="pending_entries.cpp" />
+    <ClCompile Include="shop_service.cpp" />
+    <ClCompile Include="sky_service.cpp" />
+    <ClCompile Include="world_runtime.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="app.h" />
+    <ClInclude Include="combat_config.h" />
+    <ClInclude Include="creature_service.h" />
+    <ClInclude Include="dialogue_service.h" />
+    <ClInclude Include="item_service.h" />
+    <ClInclude Include="leveling.h" />
+    <ClInclude Include="map_service.h" />
+    <ClInclude Include="npc.h" />
+    <ClInclude Include="pending_entries.h" />
+    <ClInclude Include="shop_service.h" />
+    <ClInclude Include="sky_service.h" />
+    <ClInclude Include="world_runtime.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(SolutionDir)src\shared\shared.vcxproj">
+      <Project>{F47D4391-11D8-4A45-A270-10C1DF3E503C}</Project>
+    </ProjectReference>
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <!-- Deploy the server run folder (bin/server) after every build via the shared, idempotent
+       per-side deploy: the server's db migrations (player/world/...) plus its OWN copy of the
+       shared .map files - and nothing client-side. Both servers run from bin/server and share
+       this db/ + maps/; assets_dir defaults to "." so they resolve from here. build/ is
+       throw-away, so we also pull the freshly built exe + runtime dlls into bin/server. -->
+  <Target Name="DeployServerAssets" AfterTargets="Build">
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(SolutionDir)src\tools\scripts\deploy_assets.ps1&quot; -Side server -Dest &quot;$(SolutionDir)bin\server&quot;" />
+    <ItemGroup>
+      <ServerRuntimeDll Include="$(OutDir)*.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(SolutionDir)bin\server" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(ServerRuntimeDll)" DestinationFolder="$(SolutionDir)bin\server" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

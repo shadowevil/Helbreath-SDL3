@@ -1,5 +1,0 @@
-[2026-06-14 14:04:45.484] [INFO] connected to 127.0.0.1:18100
-[2026-06-14 14:04:45.708] [INFO] probe: enter_game result=0 host=127.0.0.1 port=18201 ticket=1a5c71d41e997e09e9d5d53236bed15e
-[2026-06-14 14:04:45.708] [INFO] probe: HANDOFF OK - ticket 1a5c71d41e997e09e9d5d53236bed15e -> 127.0.0.1:18201
-[2026-06-14 14:04:45.709] [INFO] connected to 127.0.0.1:18201
-[2026-06-14 14:04:45.755] [INFO] probe: SPAWNED 'probehero' (object 3) at (142,37) on 'default' dir 2
