@@ -1,6 +1,6 @@
 #pragma once
 
-#include "shared/game/pak.h"
+#include "shared/game/sprite_sheet.h"
 
 #include "hba/archive.h"
 
@@ -19,7 +19,7 @@ namespace hb::client
 // meta. A gap/placeholder slot (a sprite the converter skipped) is left empty.
 struct loaded_sprite
 {
-	std::vector<hb::shared::pak::sprite_frame> frames; // empty for a gap slot
+	std::vector<hb::shared::sprite_sheet::sprite_frame> frames; // empty for a gap slot
 	std::vector<std::uint8_t> rgba;                    // sheet pixels, RGBA8 (empty for a gap)
 	int width = 0;
 	int height = 0;
@@ -52,7 +52,8 @@ public:
 	[[nodiscard]] std::vector<loaded_sprite> load_group(std::string_view prefix) const;
 
 	// Concatenates split groups "<base>1", "<base>2", ... preserving global sprite indices
-	// (mirrors pak::load_split for tiles). Falls back to load_group(base) when there is no "1".
+	// (the .hba equivalent of the original split-sheet tile sets). Falls back to load_group(base)
+	// when there is no "1".
 	[[nodiscard]] std::vector<loaded_sprite> load_split_group(std::string_view base) const;
 
 	// Raw bytes of a data entry (json / ttf / ogg), read on demand. Empty if absent.

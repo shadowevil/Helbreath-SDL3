@@ -38,7 +38,7 @@ struct tile_entry
 // frames (each sprite is one packed sheet, kept under the pak's frame cap). A tile_id resolves to
 // its (sprite, frame) cell by simple arithmetic - no extra table needed - so the client can decode
 // only the cells a given map uses straight into its per-map GPU atlas.
-inline constexpr std::uint16_t tiles_per_sheet = 1000; // must stay <= hb::shared::pak::max_frames
+inline constexpr std::uint16_t tiles_per_sheet = 1000; // must stay <= hb::shared::sprite_sheet::max_frames
 
 // Ground-tile side length in pixels: every runtime tile cell is 32x32 and the client renders tiles at this
 // native size. One name for the "why 32" so the tile renderers share it instead of each declaring their own.

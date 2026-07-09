@@ -49,7 +49,7 @@ bool tile_atlas::build(renderer& target, tile_sheet_set& sheets,
 		const int atlas_height = rows * tile_pixels;
 		std::vector<std::uint8_t> atlas(static_cast<std::size_t>(atlas_width) * atlas_height * rgba_bytes, 0);
 
-		std::vector<hb::shared::pak::sprite_frame> frames;
+		std::vector<hb::shared::sprite_sheet::sprite_frame> frames;
 		frames.reserve(static_cast<std::size_t>(count));
 
 		for (int slot = 0; slot < count; ++slot)
@@ -80,14 +80,14 @@ bool tile_atlas::build(renderer& target, tile_sheet_set& sheets,
 			{
 				return false; // decode failure already logged
 			}
-			const std::vector<hb::shared::pak::sprite_frame>& sheet_frames = source_sheets->frames_at(cell.sprite);
+			const std::vector<hb::shared::sprite_sheet::sprite_frame>& sheet_frames = source_sheets->frames_at(cell.sprite);
 			if (cell.frame >= sheet_frames.size())
 			{
 				hb::log::warning("tile atlas: tile_id {} maps to missing frame {} in sheet {}", id,
 				                 cell.frame, cell.sprite);
 				continue;
 			}
-			const hb::shared::pak::sprite_frame& frame = sheet_frames[cell.frame];
+			const hb::shared::sprite_sheet::sprite_frame& frame = sheet_frames[cell.frame];
 
 			const int dest_x = (slot % columns) * tile_pixels;
 			const int dest_y = (slot / columns) * tile_pixels;
@@ -101,7 +101,7 @@ bool tile_atlas::build(renderer& target, tile_sheet_set& sheets,
 			}
 
 			m_tile_to_frame[id] = frames.size();
-			frames.push_back(hb::shared::pak::sprite_frame{static_cast<std::uint16_t>(dest_x),
+			frames.push_back(hb::shared::sprite_sheet::sprite_frame{static_cast<std::uint16_t>(dest_x),
 			                                               static_cast<std::uint16_t>(dest_y), tile_pixels,
 			                                               tile_pixels, 0, 0});
 		}

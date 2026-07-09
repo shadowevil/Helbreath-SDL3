@@ -12,7 +12,7 @@
 #include "ui_colors.h"
 #include "ui_effects.h"
 
-#include "shared/game/pak.h"
+#include "shared/game/sprite_sheet.h"
 #include "shared/net/protocol.h"
 #include "shared/util/claude_testing.h"
 #include "shared/util/log.h"
@@ -148,7 +148,7 @@ login_screen::login_screen(screen_context& context, std::string autotest_spec)
 
 rect login_screen::button_rect(int index)
 {
-	const hb::shared::pak::sprite_frame f =
+	const hb::shared::sprite_sheet::sprite_frame f =
 		m_context.ui_widgets[ui_widgets::buttons].get_frame(ui_widgets::kit_btn_l_normal);
 	const int fw = f.logical_width();
 	const int total = 2 * fw + button_gap;
@@ -159,7 +159,7 @@ rect login_screen::button_rect(int index)
 
 rect login_screen::checkbox_rect()
 {
-	const hb::shared::pak::sprite_frame box =
+	const hb::shared::sprite_sheet::sprite_frame box =
 		m_context.ui_widgets[ui_widgets::checkbox].get_frame(ui_widgets::checkbox_box);
 	return rect{checkbox_x, checkbox_y, box.logical_width(), box.logical_height()};
 }
@@ -414,7 +414,7 @@ void login_screen::render(renderer& target)
 	{
 		build_effects(out_w, out_h);
 	}
-	const hb::shared::pak::sprite_frame bg = backdrop.get_frame(0);
+	const hb::shared::sprite_sheet::sprite_frame bg = backdrop.get_frame(0);
 	const cover_fit fit = compute_cover_fit(bg.width, bg.height, out_w, out_h);
 
 	target.begin_overlay();
@@ -471,7 +471,7 @@ void login_screen::render(renderer& target)
 	checkbox.draw(target, ui_widgets::checkbox_box, cb.x, cb.y);
 	if (m_remember)
 	{
-		const hb::shared::pak::sprite_frame chk = checkbox.get_frame(ui_widgets::checkbox_check);
+		const hb::shared::sprite_sheet::sprite_frame chk = checkbox.get_frame(ui_widgets::checkbox_check);
 		checkbox.draw(target, ui_widgets::checkbox_check, cb.x + (cb.width - chk.logical_width()) / 2,
 		              cb.y + (cb.height - chk.logical_height()) / 2);
 	}

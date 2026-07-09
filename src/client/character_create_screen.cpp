@@ -776,7 +776,7 @@ void character_create_screen::render(renderer& target)
 	// the equipment-panel portrait beside it, driven by the same appearance
 	{
 		const appearance::appearance_tints tints = appearance::tints_for(m_preview.look());
-		const hb::shared::pak::sprite_frame body_frame = m_panel_doll[0].get_frame(0);
+		const hb::shared::sprite_sheet::sprite_frame body_frame = m_panel_doll[0].get_frame(0);
 		const int base_x = panel_doll_center_x - body_frame.width / 2 - body_frame.pivot_x;
 		const int base_y = panel_doll_center_y - body_frame.height / 2 - body_frame.pivot_y;
 		m_panel_doll[0].draw_tinted(target, 0, base_x, base_y, tints.skin);

@@ -2,7 +2,7 @@
 
 #include "asset_archives.h"
 
-#include "shared/game/pak.h"
+#include "shared/game/sprite_sheet.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -40,7 +40,7 @@ public:
 	[[nodiscard]] std::size_t sprite_count() const { return m_sheets.size(); }
 
 	// The frame table of sheet `index` (the atlas packer reads a cell's frame rect from here).
-	[[nodiscard]] const std::vector<hb::shared::pak::sprite_frame>& frames_at(std::size_t index) const
+	[[nodiscard]] const std::vector<hb::shared::sprite_sheet::sprite_frame>& frames_at(std::size_t index) const
 	{
 		return m_sheets[index].frames;
 	}

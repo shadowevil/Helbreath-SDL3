@@ -62,14 +62,15 @@ constexpr std::uint32_t handle_index_bits = 8;
 constexpr std::uint32_t handle_index_mask = (1u << handle_index_bits) - 1;
 static_assert(voice_budget < static_cast<int>(handle_index_mask), "voice index must fit the handle");
 
+// Builds the opaque handle for slot `index` with its `generation` stamped above the index (index + 1
+// keeps 0 reserved as "no voice"). The inverse of the decode in impl::slot_for.
+[[nodiscard]] voice_handle make_handle(int index, std::uint32_t generation)
+{
+	return (generation << handle_index_bits) | static_cast<voice_handle>(index + 1);
+}
+
 // the conventional interface-feedback id every widget activation plays (see play_ui_click)
 constexpr std::string_view ui_click_sound_id = "ui_button_press";
-
-[[nodiscard]] float volume_percent_to_gain(int volume_percent)
-{
-	const int clamped = std::clamp(volume_percent, min_sound_volume, max_sound_volume);
-	return static_cast<float>(clamped) / static_cast<float>(max_sound_volume);
-}
 
 // linear gain for a positional source dist_tiles away; 0 past the audible cutoff (dropped, like
 // the original's -2000 mB skip).
@@ -207,8 +208,8 @@ struct sound_manager::impl
 	// effective volume + pan for a voice under the live settings, listener, and its stop fade
 	void compute_voice_mix(const voice_slot& slot, float& out_volume, float& out_pan) const
 	{
-		float gain = volume_percent_to_gain(settings.master_volume) *
-		             volume_percent_to_gain(settings.volume(slot.channel)) * slot.base_gain;
+		float gain = volume_fraction(settings.master_volume) *
+		             volume_fraction(settings.volume(slot.channel)) * slot.base_gain;
 		// master mute is the global gate: it silences the whole mix regardless of this channel's own
 		// volume/mute (which stay retained, just inaudible until master unmutes)
 		if (settings.master_muted || settings.muted(slot.channel))
@@ -248,8 +249,8 @@ struct sound_manager::impl
 
 	void refresh_music(music_slot& slot)
 	{
-		float gain = volume_percent_to_gain(settings.master_volume) *
-		             volume_percent_to_gain(settings.volume(sound_channel::music)) * slot.base_gain;
+		float gain = volume_fraction(settings.master_volume) *
+		             volume_fraction(settings.volume(sound_channel::music)) * slot.base_gain;
 		if (settings.master_muted || settings.muted(sound_channel::music))
 		{
 			gain = 0.0f;
@@ -279,6 +280,25 @@ struct sound_manager::impl
 	//-----------------------------------------------------------------------------
 	// voice lifecycle
 	//-----------------------------------------------------------------------------
+
+	// Resolves a voice_handle to its live slot, or nullptr when the handle is invalid (0 / out of range)
+	// or stale (the slot was released or stolen and bumped its generation). The shared validation behind
+	// fade_voice / voice_active / stop. The invalid handle 0 decodes to index -1, so it maps to nullptr too.
+	voice_slot* slot_for(voice_handle handle)
+	{
+		const int index = static_cast<int>(handle & handle_index_mask) - 1;
+		if (index < 0 || index >= voice_budget)
+		{
+			return nullptr;
+		}
+		voice_slot& slot = voices[static_cast<std::size_t>(index)];
+		const std::uint32_t generation = handle >> handle_index_bits;
+		if (!slot.in_use || slot.generation != generation)
+		{
+			return nullptr; // ended or stolen since the handle was issued
+		}
+		return &slot;
+	}
 
 	void release_voice(voice_slot& slot)
 	{
@@ -707,7 +727,7 @@ voice_handle sound_manager::play_loop(std::string_view sound_id, double world_x,
 		return invalid_voice_handle;
 	}
 	const impl::voice_slot& slot = m_impl->voices[static_cast<std::size_t>(index)];
-	return (slot.generation << handle_index_bits) | static_cast<voice_handle>(index + 1);
+	return make_handle(index, slot.generation);
 }
 
 voice_handle sound_manager::play_loop(std::string_view sound_id, double fade_in_seconds)
@@ -729,23 +749,13 @@ voice_handle sound_manager::play_loop(std::string_view sound_id, double fade_in_
 
 void sound_manager::fade_voice(voice_handle handle, float target, double seconds)
 {
-	if (handle == invalid_voice_handle)
+	impl::voice_slot* slot = m_impl->slot_for(handle);
+	if (slot == nullptr)
 	{
-		return;
+		return; // invalid or stale handle - harmless no-op
 	}
-	const int index = static_cast<int>(handle & handle_index_mask) - 1;
-	const std::uint32_t generation = handle >> handle_index_bits;
-	if (index < 0 || index >= voice_budget)
-	{
-		return;
-	}
-	impl::voice_slot& slot = m_impl->voices[static_cast<std::size_t>(index)];
-	if (!slot.in_use || slot.generation != generation)
-	{
-		return; // stale handle (ended or stolen) - harmless no-op
-	}
-	slot.fade_target = std::clamp(target, 0.0f, 1.0f);
-	slot.fade_seconds = seconds;
+	slot->fade_target = std::clamp(target, 0.0f, 1.0f);
+	slot->fade_seconds = seconds;
 }
 
 void sound_manager::fade_out_and_stop(voice_handle handle, double seconds)
@@ -767,18 +777,9 @@ double sound_manager::sound_length_seconds(std::string_view sound_id)
 
 bool sound_manager::voice_active(voice_handle handle) const
 {
-	if (handle == invalid_voice_handle)
-	{
-		return false;
-	}
-	const int index = static_cast<int>(handle & handle_index_mask) - 1;
-	const std::uint32_t generation = handle >> handle_index_bits;
-	if (index < 0 || index >= voice_budget)
-	{
-		return false;
-	}
-	const impl::voice_slot& slot = m_impl->voices[static_cast<std::size_t>(index)];
-	return slot.in_use && slot.generation == generation;
+	// m_impl is a pointer, so const on this method does not propagate to the slot it hands back;
+	// we only read it here (the non-const return is fine for the mutating stop / fade_voice callers).
+	return m_impl->slot_for(handle) != nullptr;
 }
 
 void sound_manager::play_ambiance_bed(std::string_view sound_id)
@@ -808,24 +809,14 @@ void sound_manager::play_ambiance_bed(std::string_view sound_id)
 
 void sound_manager::stop(voice_handle handle)
 {
-	if (handle == invalid_voice_handle)
+	impl::voice_slot* slot = m_impl->slot_for(handle);
+	if (slot == nullptr || slot->stopping)
 	{
-		return;
+		return; // invalid/stale handle, or already fading out - harmless
 	}
-	const int index = static_cast<int>(handle & handle_index_mask) - 1;
-	const std::uint32_t generation = handle >> handle_index_bits;
-	if (index < 0 || index >= voice_budget)
-	{
-		return;
-	}
-	impl::voice_slot& slot = m_impl->voices[static_cast<std::size_t>(index)];
-	if (!slot.in_use || slot.generation != generation || slot.stopping)
-	{
-		return; // stale handle (the voice ended or was stolen) - harmless
-	}
-	slot.stopping = true;
-	slot.stop_fade_remaining = voice_stop_fade_seconds;
-	log::debug("sound stop: {} (fading out)", slot.id);
+	slot->stopping = true;
+	slot->stop_fade_remaining = voice_stop_fade_seconds;
+	log::debug("sound stop: {} (fading out)", slot->id);
 }
 
 void sound_manager::play_music(std::string_view track_id)

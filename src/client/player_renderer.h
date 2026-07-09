@@ -69,6 +69,14 @@ private:
 	// draws one worn piece's model sheet at the shared body pose (no-op when it has no pak / no art here).
 	void draw_worn_piece(const equipped_visual& piece, std::size_t item_sprite, std::size_t frame, int x, int y);
 
+	// The body->underwear->hair character composite shared by draw() and draw_ghost(). `blit(sprite&,
+	// const color&)` paints one layer's sheet at the shared pose in that layer's appearance tint - draw()
+	// blends it normally, the ghost trail draws it additively at its fade alpha. Defined in the .cpp (only
+	// those two draws instantiate it).
+	template <typename blit_fn>
+	void draw_character_layers(sex_set& set, std::size_t action,
+	                           const hb::shared::game::appearance& look, const blit_fn& blit);
+
 	renderer& m_target;
 	const asset_archives& m_archives;
 	sex_set m_sets[2];

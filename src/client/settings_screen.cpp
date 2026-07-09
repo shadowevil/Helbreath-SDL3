@@ -15,7 +15,7 @@
 #include "ui_colors.h"
 #include "ui_effects.h"
 
-#include "shared/game/pak.h"
+#include "shared/game/sprite_sheet.h"
 #include "shared/util/log.h"
 
 #include <algorithm>
@@ -690,7 +690,7 @@ bool settings_screen::route_rows(const event& incoming, const std::vector<settin
 
 rect settings_screen::back_button_rect() const
 {
-	const hb::shared::pak::sprite_frame f =
+	const hb::shared::sprite_sheet::sprite_frame f =
 		m_context.ui_widgets[ui_widgets::buttons].get_frame(ui_widgets::kit_btn_l_normal);
 	const int ui_w = m_context.target.ui_width();
 	return rect{(ui_w - f.logical_width()) / 2, content_bottom + 16, f.logical_width(), f.logical_height()};
@@ -719,7 +719,7 @@ rect settings_screen::preview_btn_rect(const setting_row& row) const
 	{
 		return rect{0, 0, 0, 0};
 	}
-	const hb::shared::pak::sprite_frame f =
+	const hb::shared::sprite_sheet::sprite_frame f =
 		m_context.ui_widgets[ui_widgets::buttons].get_frame(ui_widgets::kit_btn_s_normal);
 	return rect{ctrl.x + ctrl.width + preview_btn_gap, ctrl.y + (ctrl.height - f.logical_height()) / 2,
 	            f.logical_width(), f.logical_height()};
@@ -740,7 +740,7 @@ rect settings_screen::preview_bar_rect() const
 {
 	const int ui_w = m_context.target.ui_width();
 	const float s = effective_action_bar_scale(m_context.graphics.action_bar_scale);
-	const hb::shared::pak::sprite_frame hud =
+	const hb::shared::sprite_sheet::sprite_frame hud =
 		m_context.ui_widgets[ui_widgets::hud].get_frame(ui_widgets::hud_background);
 	const int hw = hud.logical_width() > 0 ? hud.logical_width() : 640;
 	const int hh = hud.logical_height() > 0 ? hud.logical_height() : 82;
@@ -760,7 +760,7 @@ rect settings_screen::preview_dialog_rect() const
 
 rect settings_screen::preview_done_rect() const
 {
-	const hb::shared::pak::sprite_frame f =
+	const hb::shared::sprite_sheet::sprite_frame f =
 		m_context.ui_widgets[ui_widgets::buttons].get_frame(ui_widgets::kit_btn_l_normal);
 	const int ui_w = m_context.target.ui_width();
 	return rect{ui_w - side_margin - f.logical_width(), title_y + 2, f.logical_width(), f.logical_height()};
@@ -819,7 +819,7 @@ void settings_screen::render_preview(renderer& target)
 	const float bs = b.width / 640.0f; // HUD-local -> preview-bar scale (the HUD is authored 640 wide)
 	hud.draw_scaled(target, ui_widgets::hud_background, b);
 	const auto inset = [&](int local_x, int local_y, std::size_t frame) {
-		const hb::shared::pak::sprite_frame f = hud.get_frame(frame);
+		const hb::shared::sprite_sheet::sprite_frame f = hud.get_frame(frame);
 		hud.draw_scaled(target, frame,
 		                rect{b.x + static_cast<int>(local_x * bs), b.y + static_cast<int>(local_y * bs),
 		                     static_cast<int>(f.logical_width() * bs), static_cast<int>(f.logical_height() * bs)});
@@ -1035,7 +1035,7 @@ void settings_screen::render(renderer& target)
 	{
 		build_effects(out_w, out_h);
 	}
-	const hb::shared::pak::sprite_frame bg = backdrop.get_frame(0);
+	const hb::shared::sprite_sheet::sprite_frame bg = backdrop.get_frame(0);
 	const cover_fit fit = compute_cover_fit(bg.width, bg.height, out_w, out_h);
 
 	// lantern glows + dust + a dim veil all draw in OUTPUT space (full window), behind the UI

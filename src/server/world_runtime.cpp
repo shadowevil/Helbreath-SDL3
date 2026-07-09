@@ -527,9 +527,9 @@ hb::shared::net::world_enter_response world_runtime::handle_world_enter(
 	{
 		return stored < 0 ? maximum : std::min(static_cast<int>(stored), maximum);
 	};
-	session.max_hp = max_hp;
-	session.max_mp = max_mp;
-	session.max_sp = max_sp;
+	// session.stats was assigned above, so this derives the same maxes as the max_hp/mp/sp locals do; the
+	// locals stay the clamp ceiling for restore_pool just below.
+	recompute_max_pools(session);
 	session.current_hp = restore_pool(as_int64(row.at("cur_hp")), max_hp);
 	session.current_mp = restore_pool(as_int64(row.at("cur_mp")), max_mp);
 	session.current_sp = restore_pool(as_int64(row.at("cur_sp")), max_sp);
@@ -2864,6 +2864,13 @@ std::uint64_t world_runtime::creature_experience_award(const npc& subject, const
 	return static_cast<std::uint64_t>(std::max<long long>(1, award));
 }
 
+void world_runtime::recompute_max_pools(client_session& session)
+{
+	session.max_hp = m_combat.max_hp.evaluate(session.stats);
+	session.max_mp = m_combat.max_mp.evaluate(session.stats);
+	session.max_sp = m_combat.max_sp.evaluate(session.stats);
+}
+
 void world_runtime::grant_experience(client_session& session, std::uint64_t amount)
 {
 	const int old_level = session.stats.level;
@@ -2892,9 +2899,7 @@ void world_runtime::grant_experience(client_session& session, std::uint64_t amou
 	{
 		// the pool formulas carry a level term, so a new level raises the maxes; a level-up also full-heals
 		// (the original restores the pools on advance). current = max for all three.
-		session.max_hp = m_combat.max_hp.evaluate(session.stats);
-		session.max_mp = m_combat.max_mp.evaluate(session.stats);
-		session.max_sp = m_combat.max_sp.evaluate(session.stats);
+		recompute_max_pools(session);
 		session.current_hp = session.max_hp;
 		session.current_mp = session.max_mp;
 		session.current_sp = session.max_sp;
@@ -2995,9 +3000,7 @@ void world_runtime::handle_allocate_stats(client_session& session,
 		*targets[i] += request.deltas[i];
 	}
 	session.unspent_stat_points -= spent;
-	session.max_hp = m_combat.max_hp.evaluate(session.stats);
-	session.max_mp = m_combat.max_mp.evaluate(session.stats);
-	session.max_sp = m_combat.max_sp.evaluate(session.stats);
+	recompute_max_pools(session);
 	session.current_hp = std::min(session.current_hp, session.max_hp);
 	session.current_mp = std::min(session.current_mp, session.max_mp);
 	session.current_sp = std::min(session.current_sp, session.max_sp);

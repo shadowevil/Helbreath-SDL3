@@ -77,6 +77,13 @@ constexpr bool weapon_behind_body(std::uint8_t facing)
 	constexpr bool behind[game::direction_count] = {true, false, false, false, false, false, true, true};
 	return behind[facing % game::direction_count];
 }
+
+// The hair sheet slot for a look + action: hair sheets are laid out style-major, action-minor, so
+// style S at action A lives at S * entity_action_count + A. Named so both character-composite draws share it.
+std::size_t hair_slot(const game::appearance& look, std::size_t action)
+{
+	return (look.hair_style % game::appearance_hair_style_count) * game::entity_action_count + action;
+}
 } // namespace
 
 player_renderer::player_renderer(renderer& target, const asset_archives& archives)
@@ -117,6 +124,16 @@ void player_renderer::draw_shadow(const game::entity& subject, int x, int y, sha
 	set.body_shadow.draw(m_target, mode, action, frame, x, y, projection);
 }
 
+template <typename blit_fn>
+void player_renderer::draw_character_layers(sex_set& set, std::size_t action, const game::appearance& look,
+                                            const blit_fn& blit)
+{
+	const appearance::appearance_tints tints = appearance::tints_for(look);
+	blit(set.body[action], tints.skin);
+	blit(set.underwear[action], tints.underwear);
+	blit(set.hair[hair_slot(look, action)], tints.hair);
+}
+
 void player_renderer::draw(const game::entity& subject, int x, int y)
 {
 	const game::appearance& look = subject.look();
@@ -125,13 +142,8 @@ void player_renderer::draw(const game::entity& subject, int x, int y)
 
 	const auto action = static_cast<std::size_t>(subject.action());
 	const std::size_t frame = subject.animation_frame();
-	const appearance::appearance_tints tints = appearance::tints_for(look);
-
-	set.body[action].draw_tinted(m_target, frame, x, y, tints.skin);
-	set.underwear[action].draw_tinted(m_target, frame, x, y, tints.underwear);
-	const std::size_t hair_sprite =
-		(look.hair_style % game::appearance_hair_style_count) * game::entity_action_count + action;
-	set.hair[hair_sprite].draw_tinted(m_target, frame, x, y, tints.hair);
+	draw_character_layers(set, action, look, [&](sprite& layer, const color& tint)
+	                      { layer.draw_tinted(m_target, frame, x, y, tint); });
 }
 
 sprite_collection* player_renderer::equipment_pak(const std::string& model)
@@ -263,15 +275,11 @@ void player_renderer::draw_ghost(const game::appearance& look, std::uint8_t acti
 	ensure_loaded(look.sex);
 	sex_set& set = m_sets[look.sex % game::appearance_sex_count];
 	const auto action = static_cast<std::size_t>(action_id);
-	const appearance::appearance_tints tints = appearance::tints_for(look);
 	// draw the same layered character additively in its own colors, at `alpha` intensity, so overlapping
 	// trail copies brighten and the whole thing fades as alpha drops
-	const auto faded = [alpha](const color& c) { return color{c.r, c.g, c.b, alpha}; };
-	set.body[action].draw_tinted_additive(m_target, frame, x, y, faded(tints.skin));
-	set.underwear[action].draw_tinted_additive(m_target, frame, x, y, faded(tints.underwear));
-	const std::size_t hair_sprite =
-		(look.hair_style % game::appearance_hair_style_count) * game::entity_action_count + action;
-	set.hair[hair_sprite].draw_tinted_additive(m_target, frame, x, y, faded(tints.hair));
+	draw_character_layers(set, action, look, [&](sprite& layer, const color& tint)
+	                      { layer.draw_tinted_additive(m_target, frame, x, y,
+	                                                    color{tint.r, tint.g, tint.b, alpha}); });
 }
 
 } // namespace hb::client

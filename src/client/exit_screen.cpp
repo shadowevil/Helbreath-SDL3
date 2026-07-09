@@ -17,8 +17,6 @@ namespace
 {
 
 constexpr color background_color{0, 0, 0, 255};
-constexpr int view_width = 640;  // the 640x480 logical view (the HD backdrop scales to fill it)
-constexpr int view_height = 480;
 
 // a plain, semi-transparent darkened panel (no header / title / ornaments), matching
 // the create/select screens, auto-sized around the centered farewell text

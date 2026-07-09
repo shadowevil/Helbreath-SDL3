@@ -64,6 +64,19 @@ inline constexpr double weather_anchor_levels[weather_type_count] = {0.0, 0.3, 0
 // asks. Rain streaks, splashes, and lightning centers keep to walkable tiles (never rooftops).
 using ground_probe = std::function<bool(float world_x, float world_y)>;
 
+// One row of tuning per weather type: drop count/speed set the curtain's density, streak length its
+// look, ripple size and speck count the impact violence, gloom the sky darkening. Drizzle is barely
+// there; thunderstorm is a wall of water. (The anchor rows + interpolation live in weather.cpp.)
+struct weather_tuning
+{
+	int drop_count = 0;
+	float fall_speed = 0.0f;    // px/s of remaining-fall consumed (the wind shear adds the sideways part)
+	float streak_length = 0.0f; // px of visible streak per drop
+	float ripple_radius = 0.0f; // full-grown ripple radius, px
+	int speck_count = 0;        // splash specks per impact
+	double gloom = 0.0;         // how much this weather alone dims the ambient
+};
+
 class weather_system
 {
 public:
@@ -209,8 +222,15 @@ private:
 	};
 	[[nodiscard]] flash_state flash_now() const;
 
+	// The shared additive glow both lightning draws lay down (lazy-builds m_flat_glow, places it at the
+	// strike's world spot sized by the live radius); each caller supplies only its own peak-scaled alpha.
+	void draw_flash_glow(renderer& target, std::uint8_t alpha);
+
 	double m_clouds01 = 0.0;
 	double m_weather01 = 0.0;
+	// the interpolated tuning for the CURRENT m_weather01, recomputed only when the level changes
+	// (set_levels) instead of every update/splash/streak draw - identical value, computed once.
+	weather_tuning m_tuning{};
 	int m_view_width = 0;
 	int m_view_height = 0;
 	double m_view_left = 0.0; // the view's world-space top-left, refreshed every frame

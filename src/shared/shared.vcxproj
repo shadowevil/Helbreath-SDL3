@@ -43,7 +43,6 @@
     <ClCompile Include="game\map_file.cpp" />
     <ClCompile Include="game\map_repository.cpp" />
     <ClCompile Include="game\object_registry.cpp" />
-    <ClCompile Include="game\pak.cpp" />
     <ClCompile Include="game\pathfinding.cpp" />
     <ClCompile Include="game\relationship.cpp" />
     <ClCompile Include="game\tile_registry.cpp" />
@@ -98,7 +97,7 @@
     <ClInclude Include="game\map_file.h" />
     <ClInclude Include="game\map_repository.h" />
     <ClInclude Include="game\object_registry.h" />
-    <ClInclude Include="game\pak.h" />
+    <ClInclude Include="game\sprite_sheet.h" />
     <ClInclude Include="game\pathfinding.h" />
     <ClInclude Include="game\player.h" />
     <ClInclude Include="game\relationship.h" />

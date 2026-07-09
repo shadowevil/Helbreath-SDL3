@@ -11,18 +11,8 @@ namespace hb::client
 namespace
 {
 
-// One row of tuning per weather type: drop count/speed set the curtain's density, streak length its
-// look, ripple size and speck count the impact violence, gloom the sky darkening. Drizzle is barely
-// there; thunderstorm is a wall of water. (Indexed by weather_type.)
-struct weather_tuning
-{
-	int drop_count;
-	float fall_speed;    // px/s of remaining-fall consumed (the wind shear adds the sideways part)
-	float streak_length; // px of visible streak per drop
-	float ripple_radius; // full-grown ripple radius, px
-	int speck_count;     // splash specks per impact
-	double gloom;        // how much this weather alone dims the ambient
-};
+// The anchor tuning rows (weather_tuning lives in weather.h so it can be a cached member). Indexed by
+// weather_type; weather_tuning_at interpolates between them for the continuous in-between skies.
 constexpr weather_tuning weather_tunings[weather_type_count] = {
 	{0, 0.0f, 0.0f, 0.0f, 0, 0.0},        // none
 	{70, 340.0f, 6.0f, 8.0f, 1, 0.05},    // drizzle
@@ -207,11 +197,13 @@ void weather_system::set_levels(double clouds01, double weather01)
 		weather01 >= lightning_active_level && m_weather01 < lightning_active_level;
 	m_clouds01 = clouds01;
 	m_weather01 = weather01;
+	// cache the interpolated tuning for this level once; update/splash/streak-draw read the member
+	// instead of re-searching + re-lerping the anchor rows every frame (same value, computed here).
+	m_tuning = weather_tuning_at(m_weather01);
 	// the drop pool tracks the interpolated tuning; growth joins mid-air, shrink just truncates
 	// (the survivors keep falling), so a sliding level never visibly resets the rain
-	const weather_tuning tuning = weather_tuning_at(m_weather01);
 	const std::size_t old_count = m_drops.size();
-	m_drops.resize(static_cast<std::size_t>(tuning.drop_count));
+	m_drops.resize(static_cast<std::size_t>(m_tuning.drop_count));
 	for (std::size_t i = old_count; i < m_drops.size(); ++i)
 	{
 		reseed_drop(m_drops[i], true);
@@ -315,14 +307,13 @@ float weather_system::cloud_presence(const cloud& cluster) const
 
 void weather_system::splash(float world_x, float world_y)
 {
-	const weather_tuning tuning = weather_tuning_at(m_weather01);
 	ripple born;
 	born.x = world_x;
 	born.y = world_y;
 	born.max_radius =
-		tuning.ripple_radius * static_cast<float>(m_rng.range_real(0.7, 1.15)); // no two alike
+		m_tuning.ripple_radius * static_cast<float>(m_rng.range_real(0.7, 1.15)); // no two alike
 	m_ripples.push_back(born);
-	for (int i = 0; i < tuning.speck_count; ++i)
+	for (int i = 0; i < m_tuning.speck_count; ++i)
 	{
 		speck s;
 		s.x = world_x;
@@ -341,12 +332,11 @@ void weather_system::update(double step_seconds, const ground_probe& walkable)
 		return;
 	}
 	m_drift_seconds += step_seconds;
-	const weather_tuning tuning = weather_tuning_at(m_weather01);
 	// each drop closes on its own WORLD impact point (the map owns it; the camera just watches),
 	// splashes on walkable ground, and respawns over wherever the view is now
 	for (drop& d : m_drops)
 	{
-		d.height -= tuning.fall_speed * d.speed_scale * static_cast<float>(step_seconds);
+		d.height -= m_tuning.fall_speed * d.speed_scale * static_cast<float>(step_seconds);
 		if (d.height <= 0.0f)
 		{
 			if (walkable && walkable(d.impact_x, d.impact_y))
@@ -603,17 +593,17 @@ void weather_system::draw_falling_streak(renderer& target, std::size_t index) co
 	// the streak draws up-wind of its impact point by its remaining fall - a short slanted line
 	// sliding toward a FIXED world spot. Look is unchanged from the old draw_ground_weather loop;
 	// only WHEN it draws changed (the caller now interleaves it with the world by its impact tile).
-	const weather_tuning tuning = weather_tuning_at(m_weather01);
 	const drop& d = m_drops[index];
 	const float head_x = static_cast<float>(d.impact_x - m_view_left) + d.height * wind_shear;
 	const float head_y = static_cast<float>(d.impact_y - m_view_top) - d.height;
-	if (head_x < -tuning.streak_length || head_x > static_cast<float>(m_view_width) + tuning.streak_length
-	    || head_y < -tuning.streak_length
-	    || head_y > static_cast<float>(m_view_height) + tuning.streak_length)
+	if (head_x < -m_tuning.streak_length
+	    || head_x > static_cast<float>(m_view_width) + m_tuning.streak_length
+	    || head_y < -m_tuning.streak_length
+	    || head_y > static_cast<float>(m_view_height) + m_tuning.streak_length)
 	{
 		return; // off-view this frame (the same cull the ground-level loop applied)
 	}
-	const int steps = static_cast<int>(tuning.streak_length);
+	const int steps = static_cast<int>(m_tuning.streak_length);
 	for (int i = 0; i < steps; i += 2)
 	{
 		const float t = static_cast<float>(i);
@@ -663,7 +653,7 @@ weather_system::flash_state weather_system::flash_now() const
 	return state;
 }
 
-void weather_system::draw_lightning_light(renderer& target)
+void weather_system::draw_flash_glow(renderer& target, std::uint8_t alpha)
 {
 	const flash_state state = flash_now();
 	if (!state.active || state.radius_scale <= 0.0)
@@ -674,16 +664,26 @@ void weather_system::draw_lightning_light(renderer& target)
 	{
 		m_flat_glow = make_flat_glow(target, flat_glow_texture_size);
 	}
-	// white added INTO the light layer: the scene under the wash is genuinely lit - night ambient
-	// and cloud shadows wash out, the world brightens toward its own colors (the multiply ceiling)
-	const auto alpha = static_cast<std::uint8_t>(
-		std::clamp(lightning_light_alpha * state.brightness, 0.0, 255.0));
 	const rect glow_source{0, 0, flat_glow_texture_size, flat_glow_texture_size};
 	const float radius = m_flash_radius * static_cast<float>(state.radius_scale);
 	target.draw_tinted_scaled_additive(
 		*m_flat_glow, glow_source, static_cast<float>(m_flash_x - m_view_left) - radius,
 		static_cast<float>(m_flash_y - m_view_top) - radius * ripple_squash, radius * 2.0f,
 		radius * ripple_squash * 2.0f, color{255, 255, 255, alpha});
+}
+
+void weather_system::draw_lightning_light(renderer& target)
+{
+	const flash_state state = flash_now();
+	if (!state.active || state.radius_scale <= 0.0)
+	{
+		return;
+	}
+	// white added INTO the light layer: the scene under the wash is genuinely lit - night ambient
+	// and cloud shadows wash out, the world brightens toward its own colors (the multiply ceiling)
+	const auto alpha = static_cast<std::uint8_t>(
+		std::clamp(lightning_light_alpha * state.brightness, 0.0, 255.0));
+	draw_flash_glow(target, alpha);
 }
 
 void weather_system::draw_lightning_kicker(renderer& target)
@@ -697,18 +697,9 @@ void weather_system::draw_lightning_kicker(renderer& target)
 	{
 		return;
 	}
-	if (m_flat_glow == nullptr)
-	{
-		m_flat_glow = make_flat_glow(target, flat_glow_texture_size);
-	}
 	const auto alpha =
 		static_cast<std::uint8_t>(std::clamp(lightning_kicker_alpha * over * over, 0.0, 255.0));
-	const rect glow_source{0, 0, flat_glow_texture_size, flat_glow_texture_size};
-	const float radius = m_flash_radius * static_cast<float>(state.radius_scale);
-	target.draw_tinted_scaled_additive(
-		*m_flat_glow, glow_source, static_cast<float>(m_flash_x - m_view_left) - radius,
-		static_cast<float>(m_flash_y - m_view_top) - radius * ripple_squash, radius * 2.0f,
-		radius * ripple_squash * 2.0f, color{255, 255, 255, alpha});
+	draw_flash_glow(target, alpha);
 }
 
 double weather_system::ambient_gloom() const

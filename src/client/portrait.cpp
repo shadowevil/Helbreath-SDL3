@@ -67,14 +67,14 @@ void portrait_compositor::draw(renderer& target, screen_context& ctx, const rect
 	const int sex = look.sex % game::appearance_sex_count;
 	sprite_collection& doll = doll_for(ctx, sex);
 	const appearance::appearance_tints tints = appearance::tints_for(look);
-	const hb::shared::pak::sprite_frame body = doll[0].get_frame(0);
+	const hb::shared::sprite_sheet::sprite_frame body = doll[0].get_frame(0);
 	if (body.logical_width() == 0 || body.logical_height() == 0)
 	{
 		return;
 	}
 	const int hair = look.hair_style % game::appearance_hair_style_count;
-	const hb::shared::pak::sprite_frame underwear = doll[1].get_frame(0);
-	const hb::shared::pak::sprite_frame hair_frame = doll[2].get_frame(static_cast<std::size_t>(hair));
+	const hb::shared::sprite_sheet::sprite_frame underwear = doll[1].get_frame(0);
+	const hb::shared::sprite_sheet::sprite_frame hair_frame = doll[2].get_frame(static_cast<std::size_t>(hair));
 
 	// the head reference in doll-local space (a layer drawn at base 0 lands at its own pivot, so the body's
 	// top-left is body.pivot): the head centre sits at head_center_x across (right of the frame centre) and a
@@ -95,7 +95,7 @@ void portrait_compositor::draw(renderer& target, screen_context& ctx, const rect
 		return rect{lx, ly, static_cast<int>(std::lround(static_cast<float>(lw) * scale)),
 		            static_cast<int>(std::lround(static_cast<float>(lh) * scale))};
 	};
-	const auto place = [&](const hb::shared::pak::sprite_frame& f)
+	const auto place = [&](const hb::shared::sprite_sheet::sprite_frame& f)
 	{ return place_px(f.pivot_x, f.pivot_y, f.logical_width(), f.logical_height()); };
 
 	// composite one equip slot's worn piece(s), placed with the SAME per-slot doll anchor the Character
@@ -120,7 +120,7 @@ void portrait_compositor::draw(renderer& target, screen_context& ctx, const rect
 			{
 				continue;
 			}
-			const hb::shared::pak::sprite_frame ef = equip.get_frame(static_cast<std::size_t>(frame));
+			const hb::shared::sprite_sheet::sprite_frame ef = equip.get_frame(static_cast<std::size_t>(frame));
 			equip.draw_scaled(target, static_cast<std::size_t>(frame),
 			                  place_px(ef.pivot_x + off_x, ef.pivot_y + off_y, ef.logical_width(), ef.logical_height()));
 		}

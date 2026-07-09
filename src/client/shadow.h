@@ -3,7 +3,7 @@
 #include "graphics_settings.h" // shadow_mode
 #include "sprite.h"
 
-#include "shared/game/pak.h"
+#include "shared/game/sprite_sheet.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -78,15 +78,11 @@ class shadow_caster
 public:
 	explicit shadow_caster(shadow_anchor anchor = shadow_anchor::foot_center) : m_anchor(anchor) {}
 
-	// Decodes pak_path's sprites into resident CPU alpha masks (one per pak sprite). The sheet index here
-	// IS the pak sprite index - the same index the matching sprite_collection draws by - so the caller
-	// asks for a shadow by the same (sheet, frame) it draws the sprite by. Returns false (logged) on
-	// failure, leaving the caster unloaded (every draw then a safe no-op).
-	[[nodiscard]] bool load(const std::filesystem::path& pak_path);
-
-	// The .hba equivalent of load: builds the resident alpha masks from a mounted archive group
-	// ("<prefix>/NN"). The sheet index is the group's sprite index (gaps preserved as empty sheets), the
-	// same index the matching sprite_collection draws by. Returns false (logged) on an empty/absent group.
+	// Builds the resident CPU alpha masks (one per group sprite) from a mounted archive group
+	// ("<prefix>/NN"). The sheet index is the group's sprite index (gaps preserved as empty sheets) -
+	// the same index the matching sprite_collection draws by - so the caller asks for a shadow by the
+	// same (sheet, frame) it draws the sprite by. Returns false (logged) on an empty/absent group,
+	// leaving the caster unloaded (every draw then a safe no-op).
 	[[nodiscard]] bool load(const asset_archives& archives, std::string_view prefix);
 
 	// Draws the shadow for source (sheet, frame) at the caster's foot anchor (sx, sy) - the SAME (x, y)
@@ -108,7 +104,7 @@ private:
 		int width = 0;
 		int height = 0;
 		std::vector<std::uint8_t> alpha; // width*height, the sheet's alpha channel (0 = clear, 255 = solid)
-		std::vector<hb::shared::pak::sprite_frame> frames;
+		std::vector<hb::shared::sprite_sheet::sprite_frame> frames;
 	};
 
 	// The cached light-invariant bake: the band texture (its frame pivot = the image origin in anchor

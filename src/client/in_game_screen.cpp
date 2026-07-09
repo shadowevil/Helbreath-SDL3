@@ -333,6 +333,14 @@ constexpr int hud_portrait_disc_cy = 42;
 constexpr int hud_portrait_disc_r = 26;
 constexpr float hud_level_number_px = 11.0f; // the level digits centered on the medallion's dark face
 
+// HUD value-text shared across the HP/MP + exp read-outs (drawn additively as a soft highlight over the bar)
+constexpr float bar_number_px = 12.0f;                // HP/MP + exp value text height, in HUD-local pixels
+constexpr color bar_number_color{205, 220, 235, 255}; // a cool near-white glow under ADD blend
+constexpr int bar_number_right_margin = 4;            // gap from the HP/MP value to the bar's right end
+// the map-name band is the one non-additive HUD label: a flat draw under a 1px drop shadow
+constexpr color hud_number_shadow_color{0, 0, 0, 200};
+constexpr float hud_number_shadow_offset = 1.0f;
+
 [[nodiscard]] rect hud_bar_rect()
 {
 	return rect{hud_x, hud_y, hud_width, hud_height};
@@ -1440,7 +1448,7 @@ void in_game_screen::rebuild_world_lamps()
 			continue;
 		}
 		const game::object_sheet_cell cell = game::object_sheet_cell_of(object.display_id);
-		const hb::shared::pak::sprite_frame frame =
+		const hb::shared::sprite_sheet::sprite_frame frame =
 			m_context.object_sprites[cell.sprite].get_frame(cell.frame);
 		melt(*lights, object.tile_x * tile_pixels - object_anchor_offset + frame.pivot_x,
 		     object.tile_y * tile_pixels - object_anchor_offset + frame.pivot_y);
@@ -1464,7 +1472,7 @@ void in_game_screen::rebuild_world_lamps()
 }
 
 void in_game_screen::draw_swaying_tree(renderer& target, sprite& sheet, std::size_t frame_index,
-                                       const hb::shared::pak::sprite_frame& frame, float art_left,
+                                       const hb::shared::sprite_sheet::sprite_frame& frame, float art_left,
                                        float art_top, double time, double phase)
 {
 	// full-width bands, each blitted 1:1 at its own WHOLE-PIXEL offset: integer positions never
@@ -1487,7 +1495,7 @@ void in_game_screen::draw_swaying_tree(renderer& target, sprite& sheet, std::siz
 }
 
 void in_game_screen::draw_firefly(renderer& target, float art_left, float art_top, double tree_phase,
-                                  int bug, double time, const hb::shared::pak::sprite_frame& frame,
+                                  int bug, double time, const hb::shared::sprite_sheet::sprite_frame& frame,
                                   const fireflies::spot& head)
 {
 	// the bug's look blends between its day form (a faint dark mote) and its night form (the warm
@@ -1724,7 +1732,7 @@ void in_game_screen::draw_world_sorted(renderer& target, double extra_seconds)
 				const auto frame = static_cast<std::size_t>(view->ground_frame);
 				// centre the icon's content on the tile's centre. sprite::draw places the frame top-left at
 				// (anchor + pivot), so back the pivot and half the logical size out of the tile centre.
-				const hb::shared::pak::sprite_frame f = ground_icons.get_frame(frame);
+				const hb::shared::sprite_sheet::sprite_frame f = ground_icons.get_frame(frame);
 				const int tile_cx = origin_x + gi.tile_x * tile_pixels + tile_pixels / 2;
 				const int tile_cy = origin_y + gi.tile_y * tile_pixels + tile_pixels / 2;
 				const int anchor_x = tile_cx - f.pivot_x - f.logical_width() / 2;
@@ -1760,7 +1768,7 @@ void in_game_screen::draw_world_sorted(renderer& target, double extra_seconds)
 			{
 				// trees live: the canopy sways (trunk pinned) and fireflies circle the crown - the
 				// far half of each orbit draws UNDER the art here, the near half OVER it below
-				const hb::shared::pak::sprite_frame frame =
+				const hb::shared::sprite_sheet::sprite_frame frame =
 					m_context.object_sprites[cell.sprite].get_frame(cell.frame);
 				const double time = m_flame_seconds + extra_seconds;
 				const double tree_phase = item.object->tile_x * flame_phase_per_tile_x
@@ -2289,21 +2297,9 @@ void in_game_screen::open_drop_quantity(std::uint64_t guid)
 
 int in_game_screen::item_bag_quantity(std::uint64_t guid) const
 {
-	for (const panel_item& item : m_owned_items)
-	{
-		if (item.guid == guid)
-		{
-			return item.quantity;
-		}
-	}
-	for (const panel_item& item : m_equipped_items)
-	{
-		if (item.guid == guid)
-		{
-			return item.quantity; // equipped items never stack, but keep the lookup total
-		}
-	}
-	return 0;
+	// one owned-then-equipped scan (equipped items never stack, but the lookup still covers them)
+	const panel_item* item = find_owned_item_by_guid(guid);
+	return item != nullptr ? item->quantity : 0;
 }
 
 void in_game_screen::perform_drop(std::uint64_t guid, int quantity)
@@ -2403,23 +2399,12 @@ std::string in_game_screen::drop_confirm_message(std::uint64_t guid) const
 	namespace loc = hb::shared::game::localization;
 	// name the item in the prompt when we can, localized through the content cache (key 'item.<name>.name') so
 	// it matches the tooltip; the raw internal name is the key + the fallback. Else a generic prompt.
-	for (const panel_item& item : m_owned_items)
+	const panel_item* item = find_owned_item_by_guid(guid);
+	if (item != nullptr && !item->name.empty())
 	{
-		if (item.guid == guid && !item.name.empty())
-		{
-			std::string display =
-				m_context.content.localization().resolve(loc::ns_item, item.name, loc::field_name, item.name);
-			return std::vformat(lang::get("world.drop_confirm"), std::make_format_args(display));
-		}
-	}
-	for (const panel_item& item : m_equipped_items)
-	{
-		if (item.guid == guid && !item.name.empty())
-		{
-			std::string display =
-				m_context.content.localization().resolve(loc::ns_item, item.name, loc::field_name, item.name);
-			return std::vformat(lang::get("world.drop_confirm"), std::make_format_args(display));
-		}
+		std::string display =
+			m_context.content.localization().resolve(loc::ns_item, item->name, loc::field_name, item->name);
+		return std::vformat(lang::get("world.drop_confirm"), std::make_format_args(display));
 	}
 	return std::string(lang::get("world.drop_confirm_generic"));
 }
@@ -4005,7 +3990,7 @@ void in_game_screen::draw_object_id_labels(renderer& target)
 	for (const auto& [object_id, object] : m_map_objects)
 	{
 		const game::object_sheet_cell cell = game::object_sheet_cell_of(object.display_id);
-		const hb::shared::pak::sprite_frame frame =
+		const hb::shared::sprite_sheet::sprite_frame frame =
 			m_context.object_sprites[cell.sprite].get_frame(cell.frame);
 		const double art_left = object.tile_x * tile_pixels - object_anchor_offset + frame.pivot_x;
 		const double art_top = object.tile_y * tile_pixels - object_anchor_offset + frame.pivot_y;
@@ -4049,7 +4034,7 @@ void in_game_screen::draw_object_id_labels(renderer& target)
 	}
 	const auto& object = found->second;
 	const game::object_sheet_cell cell = game::object_sheet_cell_of(object.display_id);
-	const hb::shared::pak::sprite_frame frame =
+	const hb::shared::sprite_sheet::sprite_frame frame =
 		m_context.object_sprites[cell.sprite].get_frame(cell.frame);
 	const double art_left = object.tile_x * tile_pixels - object_anchor_offset + frame.pivot_x;
 	const double art_top = object.tile_y * tile_pixels - object_anchor_offset + frame.pivot_y;
@@ -4108,7 +4093,7 @@ std::uint32_t in_game_screen::object_at_cursor(int ui_x, int ui_y) const
 	for (const auto& [object_id, object] : m_map_objects)
 	{
 		const game::object_sheet_cell cell = game::object_sheet_cell_of(object.display_id);
-		const hb::shared::pak::sprite_frame frame =
+		const hb::shared::sprite_sheet::sprite_frame frame =
 			m_context.object_sprites[cell.sprite].get_frame(cell.frame);
 		const double art_left = object.tile_x * tile_pixels - object_anchor_offset + frame.pivot_x;
 		const double art_top = object.tile_y * tile_pixels - object_anchor_offset + frame.pivot_y;
@@ -4231,14 +4216,13 @@ in_game_screen::hud_transform in_game_screen::hud_bg_transform() const
 	return t;
 }
 
-rect in_game_screen::hud_scale_rect(const rect& r) const
+rect in_game_screen::hud_scale_rect(const hud_transform& t, const rect& r) const
 {
 	// Map a HUD-local rect INSIDE the background's on-screen rect, by the background's real scale. Snap by
 	// EDGE, not by size: round each edge's absolute position and take the size as the difference, so rects
 	// that share an authored edge still share a screen edge (a vertical fill's clip keeps a common bottom
 	// edge with its bar; adjacent pieces do not seam) - and, because the scale matches the background, a
 	// fill lands squarely in its baked groove at any action-bar scale.
-	const hud_transform t = hud_bg_transform();
 	const float left = t.origin_x + (static_cast<float>(r.x) - static_cast<float>(hud_x)) * t.scale_x;
 	const float top = t.origin_y + (static_cast<float>(r.y) - static_cast<float>(hud_y)) * t.scale_y;
 	const int x0 = static_cast<int>(std::lround(left));
@@ -4246,6 +4230,55 @@ rect in_game_screen::hud_scale_rect(const rect& r) const
 	const int x1 = static_cast<int>(std::lround(left + static_cast<float>(r.width) * t.scale_x));
 	const int y1 = static_cast<int>(std::lround(top + static_cast<float>(r.height) * t.scale_y));
 	return rect{x0, y0, std::max(1, x1 - x0), std::max(1, y1 - y0)};
+}
+
+rect in_game_screen::hud_scale_rect(const rect& r) const
+{
+	// one-off callers: recompute the frame-constant transform, then map through the overload
+	return hud_scale_rect(hud_bg_transform(), r);
+}
+
+void in_game_screen::draw_hud_number(renderer& target, const hud_transform& t, const rect& anchor,
+                                     hud_number_align align, std::string_view text, float px,
+                                     const color& tint, bool additive) const
+{
+	font& num_font = m_context.font_regular;
+	// size the glyphs so their pixel height is `px` HUD-local px (guard a zero-height font)
+	const float glyph_scale = num_font.get_pixel_height() > 0.0f ? px / num_font.get_pixel_height() : 1.0f;
+	const float hud_scale = effective_action_bar_scale(m_context.graphics.action_bar_scale);
+	const int text_w = static_cast<int>(std::lround(num_font.measure_text(text) * glyph_scale));
+	const int text_h = static_cast<int>(std::lround(num_font.get_line_height() * glyph_scale));
+	// place the text box inside the anchor per the alignment (each branch mirrors its call site's rounding)
+	int local_x = anchor.x + (anchor.width - text_w) / 2;
+	int local_y = anchor.y + (anchor.height - text_h) / 2;
+	switch (align)
+	{
+	case hud_number_align::right:
+		local_x = anchor.x + anchor.width - text_w; // hug the right end (vertical stays span-centred)
+		break;
+	case hud_number_align::badge_centred:
+		local_x = anchor.x + anchor.width / 2 - text_w / 2; // centre on the mid-point (rounds independently)
+		local_y = anchor.y + anchor.height / 2 - text_h / 2;
+		break;
+	case hud_number_align::centred:
+	default:
+		break; // the span-centre computed above
+	}
+	const rect on = hud_scale_rect(t, rect{local_x, local_y, text_w, text_h});
+	const float draw_scale = glyph_scale * hud_scale;
+	if (additive)
+	{
+		// a soft additive glow over the bar / medallion
+		num_font.draw_text_scaled_additive(target, text, static_cast<float>(on.x), static_cast<float>(on.y),
+		                                   draw_scale, tint);
+		return;
+	}
+	// a flat label with a 1px drop shadow (only the map-name band takes this path)
+	num_font.draw_text_scaled(target, text, static_cast<float>(on.x) + hud_number_shadow_offset,
+	                          static_cast<float>(on.y) + hud_number_shadow_offset, draw_scale,
+	                          hud_number_shadow_color);
+	num_font.draw_text_scaled(target, text, static_cast<float>(on.x), static_cast<float>(on.y), draw_scale,
+	                          tint);
 }
 
 void in_game_screen::hud_local_point(int screen_x, int screen_y, int& local_x, int& local_y) const
@@ -6322,7 +6355,7 @@ void in_game_screen::render(renderer& target)
 						continue;
 					}
 					const game::object_sheet_cell cell = game::object_sheet_cell_of(object.display_id);
-					const hb::shared::pak::sprite_frame frame =
+					const hb::shared::sprite_sheet::sprite_frame frame =
 						m_context.object_sprites[cell.sprite].get_frame(cell.frame);
 					// the art's top-left = tile anchor + the frame's own pivot; the emitter and the
 					// authored ambient-pool center are both art-local from there
@@ -6580,6 +6613,10 @@ void in_game_screen::render(renderer& target)
 		if (m_vitals.max_hp > 0)
 		{
 			sprite& hud = m_context.ui_widgets[ui_widgets::hud];
+			// the HUD background transform is frame-constant (it reads ui_width + action_bar_scale and does
+			// float/round work); compute it ONCE here and thread it through every hud_scale_rect in this block
+			// instead of recomputing it in each of the ~20-30 calls per frame.
+			const hud_transform t = hud_bg_transform();
 			// the action bar scales about its bottom-centre (graphics.action_bar_scale), so it stays
 			// centred. blit() draws a HUD frame into its scaled on-screen rect; clips scale the same way so
 			// the partial vital fills still line up. (HUD frames are pivot-0, so draw_scaled is exact.)
@@ -6587,15 +6624,15 @@ void in_game_screen::render(renderer& target)
 			{
 				const auto piece = hud.get_frame(frame);
 				hud.draw_scaled(target, frame,
-				                hud_scale_rect(rect{x, y, piece.logical_width(), piece.logical_height()}));
+				                hud_scale_rect(t, rect{x, y, piece.logical_width(), piece.logical_height()}));
 			};
 			blit(ui_widgets::hud_background, hud_x, hud_y);
 			blit(ui_widgets::hud_portrait_frame, hud_x + hud_portrait_x, hud_y + hud_portrait_y);
 			// the character's head portrait inside the ring (over the frame's dark disc, under the level badge)
 			m_portrait.draw(target, m_context,
-			                hud_scale_rect(rect{hud_x + hud_portrait_disc_cx - hud_portrait_disc_r,
-			                                    hud_y + hud_portrait_disc_cy - hud_portrait_disc_r,
-			                                    2 * hud_portrait_disc_r, 2 * hud_portrait_disc_r}),
+			                hud_scale_rect(t, rect{hud_x + hud_portrait_disc_cx - hud_portrait_disc_r,
+			                                       hud_y + hud_portrait_disc_cy - hud_portrait_disc_r,
+			                                       2 * hud_portrait_disc_r, 2 * hud_portrait_disc_r}),
 			                m_player.look(), m_equipped_items); // worn set -> portrait reflects equipment live
 			// the decorative scrollwork inset over the wooden middle (a translucent overlay)
 			blit(ui_widgets::hud_status_area, hud_x + hud_status_x, hud_y + hud_status_y);
@@ -6608,7 +6645,7 @@ void in_game_screen::render(renderer& target)
 				{
 					return;
 				}
-				target.push_clip(hud_scale_rect(rect{hud_x + hud_hp_x, hud_y + local_y, fw, hud_bar_h_h}));
+				target.push_clip(hud_scale_rect(t, rect{hud_x + hud_hp_x, hud_y + local_y, fw, hud_bar_h_h}));
 				blit(frame, hud_x + hud_hp_x, hud_y + local_y);
 				target.pop_clip();
 			};
@@ -6620,13 +6657,6 @@ void in_game_screen::render(renderer& target)
 			// slides. ~12px (scaled from the body font), re-seated through the same action-bar scale as the bars.
 			if (m_context.game.show_stat_values)
 			{
-				font& num_font = m_context.font_regular;
-				constexpr float bar_number_px = 12.0f;
-				constexpr int bar_number_right_margin = 4;
-				constexpr color bar_number_color{205, 220, 235, 255}; // a cool near-white glow under ADD blend
-				const float glyph_scale =
-					num_font.get_pixel_height() > 0.0f ? bar_number_px / num_font.get_pixel_height() : 1.0f;
-				const float hud_scale = effective_action_bar_scale(m_context.graphics.action_bar_scale);
 				const auto draw_bar_value = [&](int local_y, int current, int maximum)
 				{
 					if (maximum <= 0)
@@ -6634,14 +6664,10 @@ void in_game_screen::render(renderer& target)
 						return;
 					}
 					const std::string text = format_stat_value(current, maximum, m_context.game.stat_format);
-					const int text_w = static_cast<int>(std::lround(num_font.measure_text(text) * glyph_scale));
-					const int text_h = static_cast<int>(std::lround(num_font.get_line_height() * glyph_scale));
-					const int local_x = hud_x + hud_hp_x + hud_bar_h_w - bar_number_right_margin - text_w;
-					const int local_text_y = hud_y + local_y + (hud_bar_h_h - text_h) / 2;
-					const rect on = hud_scale_rect(rect{local_x, local_text_y, text_w, text_h});
-					num_font.draw_text_scaled_additive(target, text, static_cast<float>(on.x),
-					                                   static_cast<float>(on.y), glyph_scale * hud_scale,
-					                                   bar_number_color);
+					const rect anchor{hud_x + hud_hp_x, hud_y + local_y, hud_bar_h_w - bar_number_right_margin,
+					                  hud_bar_h_h};
+					draw_hud_number(target, t, anchor, hud_number_align::right, text, bar_number_px,
+					                bar_number_color, true);
 				};
 				draw_bar_value(hud_hp_y, m_vitals.hp, m_vitals.max_hp);
 				draw_bar_value(hud_mp_y, m_vitals.mp, m_vitals.max_mp);
@@ -6656,7 +6682,7 @@ void in_game_screen::render(renderer& target)
 					return;
 				}
 				target.push_clip(hud_scale_rect(
-					rect{hud_x + local_x, hud_y + hud_bar_v_y + (hud_bar_v_h - fh), hud_bar_v_w, fh}));
+					t, rect{hud_x + local_x, hud_y + hud_bar_v_y + (hud_bar_v_h - fh), hud_bar_v_w, fh}));
 				blit(frame, hud_x + local_x, hud_y + hud_bar_v_y);
 				target.pop_clip();
 			};
@@ -6696,7 +6722,7 @@ void in_game_screen::render(renderer& target)
 					const auto glow = static_cast<std::uint8_t>(std::lround(130.0 * m_hud_pulse));
 				// re-draw the button's OWN icon additively (not a flat rect) so the glow is exactly the button
 					// shape + size at any HUD scale, matching the sheet's Level-Up pulse.
-					hud.draw_tinted_scaled_additive(target, char_frame, hud_scale_rect(cchar),
+					hud.draw_tinted_scaled_additive(target, char_frame, hud_scale_rect(t, cchar),
 					                                color{255, 232, 168, glow});
 			}
 
@@ -6713,7 +6739,7 @@ void in_game_screen::render(renderer& target)
 			if (green_w > 0)
 			{
 				const int gh = static_cast<int>(hud.get_frame(ui_widgets::hud_exp_fill).logical_height());
-				target.push_clip(hud_scale_rect(rect{exp_left, layer_y, green_w, gh}));
+				target.push_clip(hud_scale_rect(t, rect{exp_left, layer_y, green_w, gh}));
 				blit(ui_widgets::hud_exp_fill, exp_left, layer_y);
 				target.pop_clip();
 			}
@@ -6724,23 +6750,12 @@ void in_game_screen::render(renderer& target)
 			// experience (percentage / next-level requirement / current over next) per the chosen format.
 			if (m_context.game.show_exp_value)
 			{
-				font& num_font = m_context.font_regular;
-				constexpr float bar_number_px = 12.0f;
-				constexpr color bar_number_color{205, 220, 235, 255}; // cool near-white glow under ADD blend
-				const float glyph_scale =
-					num_font.get_pixel_height() > 0.0f ? bar_number_px / num_font.get_pixel_height() : 1.0f;
-				const float hud_scale = effective_action_bar_scale(m_context.graphics.action_bar_scale);
 				const std::string text = format_exp_value(m_vitals.experience, m_vitals.experience_next,
 				                                          m_context.game.exp_format);
-				const int text_w = static_cast<int>(std::lround(num_font.measure_text(text) * glyph_scale));
-				const int text_h = static_cast<int>(std::lround(num_font.get_line_height() * glyph_scale));
 				const int gh = static_cast<int>(hud.get_frame(ui_widgets::hud_exp_fill).logical_height());
-				const int local_x = exp_left + (hud_exp_w - text_w) / 2;
-				const int local_text_y = layer_y + (gh - text_h) / 2; // center on the bar's midline
-				const rect on = hud_scale_rect(rect{local_x, local_text_y, text_w, text_h});
-				num_font.draw_text_scaled_additive(target, text, static_cast<float>(on.x),
-				                                   static_cast<float>(on.y), glyph_scale * hud_scale,
-				                                   bar_number_color);
+				const rect anchor{exp_left, layer_y, hud_exp_w, gh}; // centre on the bar's midline
+				draw_hud_number(target, t, anchor, hud_number_align::centred, text, bar_number_px,
+				                bar_number_color, true);
 			}
 
 			// level badge: the round medallion seated over the portrait disc's bottom-right, with the
@@ -6749,47 +6764,30 @@ void in_game_screen::render(renderer& target)
 			{
 				blit(ui_widgets::hud_level_holder, hud_x + hud_level_x, hud_y + hud_level_y);
 				const auto badge = hud.get_frame(ui_widgets::hud_level_holder);
-				font& num_font = m_context.font_regular;
 				constexpr color level_number_color{235, 225, 200, 255}; // warm near-white glow under ADD blend
-				const float glyph_scale = num_font.get_pixel_height() > 0.0f
-				    ? hud_level_number_px / num_font.get_pixel_height()
-				    : 1.0f;
-				const float hud_scale = effective_action_bar_scale(m_context.graphics.action_bar_scale);
 				const std::string text = std::format("{}", m_vitals.level);
-				const int text_w = static_cast<int>(std::lround(num_font.measure_text(text) * glyph_scale));
-				const int text_h = static_cast<int>(std::lround(num_font.get_line_height() * glyph_scale));
-				const int badge_cx = hud_x + hud_level_x + badge.logical_width() / 2;
-				const int badge_cy = hud_y + hud_level_y + badge.logical_height() / 2;
-				const rect on = hud_scale_rect(rect{badge_cx - text_w / 2, badge_cy - text_h / 2, text_w, text_h});
-				num_font.draw_text_scaled_additive(target, text, static_cast<float>(on.x),
-				                                   static_cast<float>(on.y), glyph_scale * hud_scale,
-				                                   level_number_color);
+				const rect anchor{hud_x + hud_level_x, hud_y + hud_level_y, badge.logical_width(),
+				                  badge.logical_height()};
+				draw_hud_number(target, t, anchor, hud_number_align::badge_centred, text, hud_level_number_px,
+				                level_number_color, true);
 			}
 
 			// map name + coordinates, centred in the action bar's decorative middle band (between the vital bars
 			// and the action-button grid) - moved here from the old top-of-screen overlay. Drawn HUD-scaled +
 			// shadowed so it reads over the wooden bar.
 			{
-				font& map_font = m_context.font_regular;
 				const std::string map_name = localized_map_name();
 				const int mtx = m_player.tile_x();
 				const int mty = m_player.tile_y();
 				const std::string map_loc = std::vformat(std::string(lang::get("world.location")),
 				                                         std::make_format_args(map_name, mtx, mty));
 				constexpr float map_px = 12.0f;
-				const float glyph_scale =
-					map_font.get_pixel_height() > 0.0f ? map_px / map_font.get_pixel_height() : 1.0f;
-				const float hud_scale = effective_action_bar_scale(m_context.graphics.action_bar_scale);
-				const int text_w = static_cast<int>(std::lround(map_font.measure_text(map_loc) * glyph_scale));
-				const int text_h = static_cast<int>(std::lround(map_font.get_line_height() * glyph_scale));
-				const int local_x = hud_x + hud_status_x + ((hud_stance_x - hud_status_x) - text_w) / 2;
-				const int local_y = hud_y + hud_status_y + (hud_stance_size - text_h) / 2;
-				const rect on = hud_scale_rect(rect{local_x, local_y, text_w, text_h});
-				map_font.draw_text_scaled(target, map_loc, static_cast<float>(on.x) + 1.0f,
-				                          static_cast<float>(on.y) + 1.0f, glyph_scale * hud_scale,
-				                          color{0, 0, 0, 200});
-				map_font.draw_text_scaled(target, map_loc, static_cast<float>(on.x), static_cast<float>(on.y),
-				                          glyph_scale * hud_scale, color{224, 214, 188, 255});
+				constexpr color map_text_color{224, 214, 188, 255}; // warm parchment label over the wooden bar
+				const rect anchor{hud_x + hud_status_x, hud_y + hud_status_y, hud_stance_x - hud_status_x,
+				                  hud_stance_size};
+				// non-additive: draw_hud_number lays its own 1px drop shadow under the flat label
+				draw_hud_number(target, t, anchor, hud_number_align::centred, map_loc, map_px, map_text_color,
+				                false);
 			}
 
 			// stamina / hunger hover tooltips: hovering either vertical bar shows its value (hunger as a

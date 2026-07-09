@@ -5,7 +5,7 @@
 #include "main_menu_screen.h"
 #include "screen_manager.h"
 
-#include "shared/game/pak.h"
+#include "shared/game/sprite_sheet.h"
 #include "shared/game/version.h"
 
 #include <algorithm>
@@ -21,7 +21,6 @@ namespace
 {
 
 constexpr color background_color{0, 0, 0, 255};
-constexpr int view_width = 640;
 constexpr int view_height = 480;
 
 // the bar is drawn at its ACTUAL pixel size (never scaled - it is the moving progress bar), centered
@@ -97,7 +96,7 @@ void loading_screen::render(renderer& target)
 	// it matches the widescreen backdrop rather than only darkening the centered 4:3 region
 	int out_w = 0, out_h = 0;
 	target.get_output_size(out_w, out_h);
-	const hb::shared::pak::sprite_frame darkening = backdrop.get_frame(ui_screens::menu_backdrop_darkening);
+	const hb::shared::sprite_sheet::sprite_frame darkening = backdrop.get_frame(ui_screens::menu_backdrop_darkening);
 	const int dark_h = static_cast<int>(static_cast<float>(darkening.logical_height())
 	                                        * (static_cast<float>(out_h) / static_cast<float>(view_height))
 	                                    + 0.5f);
@@ -108,7 +107,7 @@ void loading_screen::render(renderer& target)
 	// the loading bar at its true pixel size (never scaled), centered, a fixed margin off the bottom:
 	// the empty frame, then the width-clipped red fill, then the gloss on top
 	sprite& bar = m_context.ui_widgets[ui_widgets::loading_bar];
-	const hb::shared::pak::sprite_frame empty = bar.get_frame(ui_widgets::loading_bar_empty);
+	const hb::shared::sprite_sheet::sprite_frame empty = bar.get_frame(ui_widgets::loading_bar_empty);
 	const int bar_x = (target.ui_width() - empty.logical_width()) / 2; // centre on the window
 	const int bar_y = view_height - bar_bottom_margin - empty.logical_height();
 	bar.draw(target, ui_widgets::loading_bar_empty, bar_x, bar_y);
@@ -116,7 +115,7 @@ void loading_screen::render(renderer& target)
 	// the fill is cropped to its colored pixels (transparent padding trimmed in the recipe), so it is
 	// seated at the red well's offset inside the empty frame and width-clipped to progress - revealing
 	// red from its first pixel with no dead zone
-	const hb::shared::pak::sprite_frame fill = bar.get_frame(ui_widgets::loading_bar_fill);
+	const hb::shared::sprite_sheet::sprite_frame fill = bar.get_frame(ui_widgets::loading_bar_fill);
 	const int fill_width = static_cast<int>(static_cast<float>(fill.logical_width()) * fraction + 0.5f);
 	bar.draw_partial_width(target, ui_widgets::loading_bar_fill, bar_x + bar_fill_offset_x,
 	                       bar_y + bar_fill_offset_y, fill_width);

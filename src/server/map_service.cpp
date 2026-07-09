@@ -19,6 +19,21 @@ int as_int(const hb::shared::db::value& column)
 	return static_cast<int>(std::get<std::int64_t>(column));
 }
 
+// Chebyshev area-of-interest scan: copy every entry within `radius` tiles of (cx,cy) into `out`. The
+// element type carries its own x/y tile, so objects and teleports share one loop.
+template <class container>
+void within_radius(const container& entries, int cx, int cy, int radius,
+                   std::vector<typename container::value_type>& out)
+{
+	for (const auto& entry : entries)
+	{
+		if (hb::shared::game::chebyshev_distance(entry.x, entry.y, cx, cy) <= radius)
+		{
+			out.push_back(entry);
+		}
+	}
+}
+
 } // namespace
 
 bool map_service::load(const std::filesystem::path& maps_dir, hb::shared::db::database& world)
@@ -189,13 +204,7 @@ void map_service::objects_in_interest(std::string_view map_name, int cx, int cy,
 	{
 		return;
 	}
-	for (const map_object_instance& object : found->second.objects)
-	{
-		if (hb::shared::game::chebyshev_distance(object.x, object.y, cx, cy) <= radius)
-		{
-			out.push_back(object);
-		}
-	}
+	within_radius(found->second.objects, cx, cy, radius, out);
 }
 
 void map_service::load_map_teleports(loaded_map& entry, const std::string& name,
@@ -267,13 +276,7 @@ void map_service::teleports_in_interest(std::string_view map_name, int cx, int c
 	{
 		return;
 	}
-	for (const map_teleport& teleport : found->second.teleports)
-	{
-		if (hb::shared::game::chebyshev_distance(teleport.x, teleport.y, cx, cy) <= radius)
-		{
-			out.push_back(teleport);
-		}
-	}
+	within_radius(found->second.teleports, cx, cy, radius, out);
 }
 
 } // namespace hb::server

@@ -1,5 +1,7 @@
 #include "shop_service.h"
 
+#include "service_util.h"
+
 #include "shared/db/cell_readers.h"
 #include "shared/util/log.h"
 
@@ -52,11 +54,7 @@ bool shop_service::load(hb::shared::db::database& world)
 		m_items[listing.shop_id].push_back(listing);
 		++listing_count;
 	}
-	for (auto& [shop_id, items] : m_items)
-	{
-		std::sort(items.begin(), items.end(),
-		          [](const shop_item& a, const shop_item& b) { return a.sort_order < b.sort_order; });
-	}
+	sort_buckets_by_order(m_items, &shop_item::sort_order);
 
 	log::info("shops: loaded {} shop(s), {} listing(s)", m_shops.size(), listing_count);
 	return true;

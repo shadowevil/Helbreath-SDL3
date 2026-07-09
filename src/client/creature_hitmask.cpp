@@ -55,7 +55,7 @@ creature_hitmask::kind_masks& creature_hitmask::ensure_loaded(std::uint16_t disp
 
 		std::vector<frame_mask> frames;
 		frames.reserve(sheet.frames.size());
-		for (const hb::shared::pak::sprite_frame& frame : sheet.frames)
+		for (const hb::shared::sprite_sheet::sprite_frame& frame : sheet.frames)
 		{
 			frame_mask mask;
 			mask.width = frame.width;

@@ -17,12 +17,12 @@ namespace
 // sprite_frame::logical_width/height, pak.h): the frame's logical on-screen size, so HD art draws into
 // the same footprint as its 1x equivalent. A frame with design == atlas (every legacy / hd_scale-1
 // sprite) reports its atlas size and so takes the unchanged 1:1 path below.
-int design_w(const hb::shared::pak::sprite_frame& frame)
+int design_w(const hb::shared::sprite_sheet::sprite_frame& frame)
 {
 	return frame.logical_width();
 }
 
-int design_h(const hb::shared::pak::sprite_frame& frame)
+int design_h(const hb::shared::sprite_sheet::sprite_frame& frame)
 {
 	return frame.logical_height();
 }
@@ -30,12 +30,12 @@ int design_h(const hb::shared::pak::sprite_frame& frame)
 } // namespace
 
 sprite::sprite(std::string name, std::unique_ptr<texture> sheet,
-               std::vector<hb::shared::pak::sprite_frame> frames)
+               std::vector<hb::shared::sprite_sheet::sprite_frame> frames)
 	: m_name(std::move(name)), m_sheet(std::move(sheet)), m_frames(std::move(frames))
 {
 }
 
-const hb::shared::pak::sprite_frame* sprite::resolve_frame(std::size_t frame_index)
+const hb::shared::sprite_sheet::sprite_frame* sprite::resolve_frame(std::size_t frame_index)
 {
 	if (m_sheet == nullptr)
 	{
@@ -60,7 +60,7 @@ void sprite::draw(renderer& target, std::size_t frame_index, int x, int y)
 
 void sprite::draw_tinted(renderer& target, std::size_t frame_index, int x, int y, const color& tint)
 {
-	const hb::shared::pak::sprite_frame* frame = resolve_frame(frame_index);
+	const hb::shared::sprite_sheet::sprite_frame* frame = resolve_frame(frame_index);
 	if (frame == nullptr)
 	{
 		return;
@@ -82,7 +82,7 @@ void sprite::draw_tinted(renderer& target, std::size_t frame_index, int x, int y
 
 void sprite::draw_tinted_additive(renderer& target, std::size_t frame_index, int x, int y, const color& tint)
 {
-	const hb::shared::pak::sprite_frame* frame = resolve_frame(frame_index);
+	const hb::shared::sprite_sheet::sprite_frame* frame = resolve_frame(frame_index);
 	if (frame == nullptr)
 	{
 		return;
@@ -104,7 +104,7 @@ void sprite::draw_tinted_additive(renderer& target, std::size_t frame_index, int
 
 void sprite::draw_scaled(renderer& target, std::size_t frame_index, const rect& dest)
 {
-	const hb::shared::pak::sprite_frame* frame = resolve_frame(frame_index);
+	const hb::shared::sprite_sheet::sprite_frame* frame = resolve_frame(frame_index);
 	if (frame == nullptr)
 	{
 		return;
@@ -115,7 +115,7 @@ void sprite::draw_scaled(renderer& target, std::size_t frame_index, const rect& 
 
 void sprite::draw_screen_cover(renderer& target, std::size_t frame_index)
 {
-	const hb::shared::pak::sprite_frame* frame = resolve_frame(frame_index);
+	const hb::shared::sprite_sheet::sprite_frame* frame = resolve_frame(frame_index);
 	if (frame == nullptr || frame->width <= 0 || frame->height <= 0)
 	{
 		return;
@@ -138,7 +138,7 @@ void sprite::draw_screen_cover(renderer& target, std::size_t frame_index)
 
 void sprite::draw_tiled(renderer& target, std::size_t frame_index, const rect& dest)
 {
-	const hb::shared::pak::sprite_frame* frame = resolve_frame(frame_index);
+	const hb::shared::sprite_sheet::sprite_frame* frame = resolve_frame(frame_index);
 	if (frame == nullptr || dest.width <= 0 || dest.height <= 0 || frame->width <= 0 || frame->height <= 0)
 	{
 		return;
@@ -170,7 +170,7 @@ void sprite::draw_tiled(renderer& target, std::size_t frame_index, const rect& d
 void sprite::draw_rotated(renderer& target, std::size_t frame_index, int center_x, int center_y,
                           double angle_degrees)
 {
-	const hb::shared::pak::sprite_frame* frame = resolve_frame(frame_index);
+	const hb::shared::sprite_sheet::sprite_frame* frame = resolve_frame(frame_index);
 	if (frame == nullptr)
 	{
 		return;
@@ -186,7 +186,7 @@ void sprite::draw_rotated(renderer& target, std::size_t frame_index, int center_
 
 void sprite::draw_tinted_scaled(renderer& target, std::size_t frame_index, const rect& dest, const color& tint)
 {
-	const hb::shared::pak::sprite_frame* frame = resolve_frame(frame_index);
+	const hb::shared::sprite_sheet::sprite_frame* frame = resolve_frame(frame_index);
 	if (frame == nullptr || dest.width <= 0 || dest.height <= 0)
 	{
 		return;
@@ -199,7 +199,7 @@ void sprite::draw_tinted_scaled(renderer& target, std::size_t frame_index, const
 void sprite::draw_tinted_scaled_additive(renderer& target, std::size_t frame_index, const rect& dest,
                                          const color& tint)
 {
-	const hb::shared::pak::sprite_frame* frame = resolve_frame(frame_index);
+	const hb::shared::sprite_sheet::sprite_frame* frame = resolve_frame(frame_index);
 	if (frame == nullptr || dest.width <= 0 || dest.height <= 0)
 	{
 		return;
@@ -211,7 +211,7 @@ void sprite::draw_tinted_scaled_additive(renderer& target, std::size_t frame_ind
 
 void sprite::draw_partial_width(renderer& target, std::size_t frame_index, int x, int y, int clip_width)
 {
-	const hb::shared::pak::sprite_frame* frame = resolve_frame(frame_index);
+	const hb::shared::sprite_sheet::sprite_frame* frame = resolve_frame(frame_index);
 	if (frame == nullptr)
 	{
 		return;
@@ -241,7 +241,7 @@ void sprite::draw_partial_width(renderer& target, std::size_t frame_index, int x
 void sprite::draw_region_quad(renderer& target, std::size_t frame_index, const rect& region,
                               const float (&corner_xs)[4], const float (&corner_ys)[4], const color& tint)
 {
-	const hb::shared::pak::sprite_frame* frame = resolve_frame(frame_index);
+	const hb::shared::sprite_sheet::sprite_frame* frame = resolve_frame(frame_index);
 	if (frame == nullptr || region.width <= 0 || region.height <= 0)
 	{
 		return;
@@ -253,7 +253,7 @@ void sprite::draw_region_quad(renderer& target, std::size_t frame_index, const r
 void sprite::draw_region_tinted(renderer& target, std::size_t frame_index, const rect& region, int x, int y,
                                 const color& tint)
 {
-	const hb::shared::pak::sprite_frame* frame = resolve_frame(frame_index);
+	const hb::shared::sprite_sheet::sprite_frame* frame = resolve_frame(frame_index);
 	if (frame == nullptr || region.width <= 0 || region.height <= 0)
 	{
 		return;
@@ -262,7 +262,7 @@ void sprite::draw_region_tinted(renderer& target, std::size_t frame_index, const
 	target.draw_tinted(*m_sheet, source, x, y, tint);
 }
 
-hb::shared::pak::sprite_frame sprite::get_frame(std::size_t frame_index) const
+hb::shared::sprite_sheet::sprite_frame sprite::get_frame(std::size_t frame_index) const
 {
 	if (frame_index < m_frames.size())
 	{

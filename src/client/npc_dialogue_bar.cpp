@@ -294,7 +294,7 @@ void npc_dialogue_bar::rebuild_layout(renderer& target, int anchor_bottom)
 	int med_w = med_h;
 	if (m_portraits_loaded && face_slot >= 0)
 	{
-		const hb::shared::pak::sprite_frame face =
+		const hb::shared::sprite_sheet::sprite_frame face =
 			m_portraits[static_cast<std::size_t>(face_slot * 2 + 1)].get_frame(0);
 		med_w = static_cast<int>(std::lround(static_cast<float>(med_h) * face.logical_width()
 		                                     / face.logical_height()));
@@ -484,7 +484,7 @@ void npc_dialogue_bar::draw_portrait_contained(renderer& target, std::size_t spr
                                                const rect& dest)
 {
 	sprite& portrait = m_portraits[sprite_index];
-	const hb::shared::pak::sprite_frame frame = portrait.get_frame(0);
+	const hb::shared::sprite_sheet::sprite_frame frame = portrait.get_frame(0);
 	// contain-fit: scale by the more constraining axis so the WHOLE face fits inside dest, then centre
 	// it - nothing is ever cropped (the cover-crop alternative sliced heads off)
 	const float fit_x = static_cast<float>(dest.width) / static_cast<float>(frame.logical_width());

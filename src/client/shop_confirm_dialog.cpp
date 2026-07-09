@@ -4,6 +4,7 @@
 #include "sound_manager.h"
 #include "content_box.h" // draw_kit_button
 #include "lang.h"
+#include "panel.h" // draw_outline (the price-box border)
 #include "screen.h" // screen_context
 #include "shop_dialog.h" // draw_shop_item_icon / draw_gold_price / gold_price_width / shop_item_box
 #include "sprite.h"
@@ -29,14 +30,6 @@ constexpr int content_w = 210;
 constexpr color price_box_fill{24, 22, 20, 235};
 constexpr color price_box_border{116, 106, 88, 255};
 constexpr color name_color{224, 214, 190, 255};
-
-void stroke_rect(renderer& target, const rect& area, const color& line)
-{
-	target.fill_rect(rect{area.x, area.y, area.width, 1}, line);
-	target.fill_rect(rect{area.x, area.y + area.height - 1, area.width, 1}, line);
-	target.fill_rect(rect{area.x, area.y, 1, area.height}, line);
-	target.fill_rect(rect{area.x + area.width - 1, area.y, 1, area.height}, line);
-}
 
 } // namespace
 
@@ -112,13 +105,13 @@ void shop_confirm_dialog::render_contents(renderer& target, int /*page*/, const 
 	const int box_h = label.get_line_height() + 2 * price_pad;
 	const rect price_box{area.x + (area.width - box_w) / 2, price_y, box_w, box_h};
 	target.fill_rect(price_box, price_box_fill);
-	stroke_rect(target, price_box, price_box_border);
+	draw_outline(target, price_box, price_box_border);
 	draw_gold_price(target, ctx, price_box.x + price_pad, price_box.y + price_pad, m_spec.price);
 
 	if (m_spec.show_skip)
 	{
 		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
-		const hb::shared::pak::sprite_frame cb = kit.get_frame(ui_widgets::checkbox_box);
+		const hb::shared::sprite_sheet::sprite_frame cb = kit.get_frame(ui_widgets::checkbox_box);
 		const int cb_y = m_checkbox_rect.y + (m_checkbox_rect.height - cb.logical_height()) / 2;
 		kit.draw(target, ui_widgets::checkbox_box, m_checkbox_rect.x, cb_y);
 		if (m_skip)

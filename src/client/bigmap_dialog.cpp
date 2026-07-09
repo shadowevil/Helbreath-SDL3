@@ -6,7 +6,7 @@
 #include "sprite.h"
 #include "ui_colors.h"
 
-#include "shared/game/pak.h"
+#include "shared/game/sprite_sheet.h"
 
 #include <algorithm>
 #include <cmath>
@@ -52,7 +52,7 @@ bigmap_dialog::bigmap_dialog()
 void bigmap_dialog::on_open(screen_context& ctx)
 {
 	// size to the baked chrome + centre in the area above the action bar, BEFORE the first render (no flash).
-	const hb::shared::pak::sprite_frame panel =
+	const hb::shared::sprite_sheet::sprite_frame panel =
 		ctx.ui_widgets[ui_widgets::bigmap].get_frame(ui_widgets::bigmap_panel);
 	set_size(panel.logical_width(), panel.logical_height());
 	center_in(ctx.target.ui_width(), ui_view_height - action_bar_height);
@@ -61,7 +61,7 @@ void bigmap_dialog::on_open(screen_context& ctx)
 
 rect bigmap_dialog::open_area_rect(screen_context& ctx) const
 {
-	const hb::shared::pak::sprite_frame panel =
+	const hb::shared::sprite_sheet::sprite_frame panel =
 		ctx.ui_widgets[ui_widgets::bigmap].get_frame(ui_widgets::bigmap_panel);
 	const double to_logical = panel.logical_width() / static_cast<double>(source_panel_width);
 	return rect{m_panel.x + static_cast<int>(std::lround(open_area_source_x * to_logical)),
@@ -72,7 +72,7 @@ rect bigmap_dialog::open_area_rect(screen_context& ctx) const
 
 rect bigmap_dialog::close_button_rect(screen_context& ctx) const
 {
-	const hb::shared::pak::sprite_frame btn =
+	const hb::shared::sprite_sheet::sprite_frame btn =
 		ctx.ui_widgets[ui_widgets::bigmap].get_frame(ui_widgets::bigmap_close_normal);
 	const rect open = open_area_rect(ctx);
 	const int band = open.y - m_panel.y; // the top border thickness (the open area's top inset)
@@ -84,8 +84,8 @@ void bigmap_dialog::draw_header_banner(renderer& target, screen_context& ctx, co
 {
 	sprite& chrome = ctx.ui_widgets[ui_widgets::bigmap];
 	font& f = ctx.dialog_font_bold;
-	const hb::shared::pak::sprite_frame left = chrome.get_frame(ui_widgets::bigmap_header_left);
-	const hb::shared::pak::sprite_frame right = chrome.get_frame(ui_widgets::bigmap_header_right);
+	const hb::shared::sprite_sheet::sprite_frame left = chrome.get_frame(ui_widgets::bigmap_header_left);
+	const hb::shared::sprite_sheet::sprite_frame right = chrome.get_frame(ui_widgets::bigmap_header_right);
 	const int header_h = left.logical_height();
 	const int text_w = f.measure_text(text);
 	const int inner = text_w + banner_text_pad * 2; // the tiled mid spans the text + padding

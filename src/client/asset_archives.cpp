@@ -71,7 +71,7 @@ loaded_sprite asset_archives::decode_sprite(const hb::hba::archive& archive,
 	out.frames.reserve(sheet.frames.size());
 	for (const hb::hba::frame& f : sheet.frames)
 	{
-		hb::shared::pak::sprite_frame frame;
+		hb::shared::sprite_sheet::sprite_frame frame;
 		frame.x = f.x;
 		frame.y = f.y;
 		frame.width = f.w;

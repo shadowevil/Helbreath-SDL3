@@ -10,7 +10,7 @@
 #include "ui_colors.h"
 
 #include "shared/game/item.h"
-#include "shared/game/pak.h"
+#include "shared/game/sprite_sheet.h"
 #include "shared/util/claude_testing.h"
 
 #include <algorithm>
@@ -98,7 +98,7 @@ void inventory_dialog::on_open(screen_context& ctx)
 	// flash). After that the base owns the window position (dragging the whole chest moves m_panel), and the
 	// manager restores where the user last left it. Centre the LOGICAL panel: the base scales it about its own
 	// centre, so a centred logical panel stays centred on screen at any UI scale.
-	const hb::shared::pak::sprite_frame frame =
+	const hb::shared::sprite_sheet::sprite_frame frame =
 		ctx.ui_widgets[ui_widgets::inventory].get_frame(ui_widgets::inventory_background);
 	set_size(frame.logical_width(), frame.logical_height());
 	center_in(ctx.target.ui_width(), view_height);
@@ -147,7 +147,7 @@ void inventory_dialog::draw_pack_item(renderer& target, screen_context& ctx, con
 	// HD-bake on-screen size), falling back to the atlas rect when unset.
 	if (item.quantity > 1)
 	{
-		const hb::shared::pak::sprite_frame f = pack_icons.get_frame(static_cast<std::size_t>(frame));
+		const hb::shared::sprite_sheet::sprite_frame f = pack_icons.get_frame(static_cast<std::size_t>(frame));
 		const int icon_w = f.design_width != 0 ? f.design_width : f.width;
 		const int icon_h = f.design_height != 0 ? f.design_height : f.height;
 		const std::string count = item_text::grouped_number(item.quantity); // 100000 -> "100,000" (gold, big stacks)

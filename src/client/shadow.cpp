@@ -7,8 +7,6 @@
 #include "shared/game/tile_registry.h"
 #include "shared/util/log.h"
 
-#include <stb/stb_image.h>
-
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -69,52 +67,6 @@ bool object_casts_shadow(std::uint16_t display_id)
 	return object_casts_shadow_table[display_id];
 }
 
-bool shadow_caster::load(const std::filesystem::path& pak_path)
-{
-	try
-	{
-		const hb::shared::pak::pak_file pak = hb::shared::pak::load(pak_path);
-		m_sheets.clear();
-		m_sheets.reserve(pak.sprites.size());
-		for (const hb::shared::pak::sprite& source : pak.sprites)
-		{
-			alpha_sheet sheet;
-			sheet.frames = source.frames;
-
-			int width = 0;
-			int height = 0;
-			int channels = 0;
-			stbi_uc* pixels = stbi_load_from_memory(source.image_data.data(),
-			                                        static_cast<int>(source.image_data.size()), &width,
-			                                        &height, &channels, 4);
-			if (pixels == nullptr)
-			{
-				log::error("shadow caster: image decode failed for {}: {}", pak_path.string(),
-				           stbi_failure_reason());
-				m_sheets.clear();
-				return false;
-			}
-			sheet.width = width;
-			sheet.height = height;
-			sheet.alpha.resize(static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
-			for (std::size_t i = 0; i < sheet.alpha.size(); ++i)
-			{
-				sheet.alpha[i] = pixels[i * 4 + 3]; // keep only the alpha channel; the rest is discarded
-			}
-			stbi_image_free(pixels);
-			m_sheets.push_back(std::move(sheet));
-		}
-		log::info("shadow caster: loaded {} sheet(s) from {}", m_sheets.size(), pak_path.stem().string());
-		return true;
-	}
-	catch (const std::exception& error)
-	{
-		log::error("shadow caster: failed to load {}: {}", pak_path.string(), error.what());
-		m_sheets.clear();
-		return false;
-	}
-}
-
 bool shadow_caster::load(const asset_archives& archives, std::string_view prefix)
 {
 	const std::vector<loaded_sprite> sprites = archives.load_group(prefix);
@@ -149,7 +101,7 @@ shadow_caster::baked_shadow* shadow_caster::build(renderer& target, std::size_t 
                                                   std::size_t frame_index)
 {
 	const alpha_sheet& sheet = m_sheets[sheet_index];
-	const hb::shared::pak::sprite_frame& frame = sheet.frames[frame_index];
+	const hb::shared::sprite_sheet::sprite_frame& frame = sheet.frames[frame_index];
 	const int fw = frame.width;
 	const int fh = frame.height;
 	if (fw <= 0 || fh <= 0)
@@ -318,8 +270,8 @@ shadow_caster::baked_shadow* shadow_caster::build(renderer& target, std::size_t 
 	}
 
 	std::unique_ptr<texture> tex = target.create_texture(rgba.data(), img_w, img_h);
-	std::vector<hb::shared::pak::sprite_frame> shadow_frames;
-	shadow_frames.push_back(hb::shared::pak::sprite_frame{
+	std::vector<hb::shared::sprite_sheet::sprite_frame> shadow_frames;
+	shadow_frames.push_back(hb::shared::sprite_sheet::sprite_frame{
 		0, 0, static_cast<std::uint16_t>(img_w), static_cast<std::uint16_t>(img_h),
 		static_cast<std::int16_t>(origin_ox), static_cast<std::int16_t>(origin_oy)});
 	baked_shadow baked;
@@ -366,7 +318,7 @@ void shadow_caster::draw(renderer& target, shadow_mode mode, std::size_t sheet, 
 		return;
 	}
 
-	const hb::shared::pak::sprite_frame band = baked->image.get_frame(0);
+	const hb::shared::sprite_sheet::sprite_frame band = baked->image.get_frame(0);
 	const int image_w = band.width;
 	const int image_h = band.height;
 	const int origin_x = sx + band.pivot_x; // image pixel (0, 0) in screen space

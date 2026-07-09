@@ -5,7 +5,7 @@
 #include "sprite.h"
 #include "ui_colors.h"
 
-#include "shared/game/pak.h"
+#include "shared/game/sprite_sheet.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -169,7 +169,7 @@ void draw_content_box(renderer& target, sprite& box, const rect& area, const con
 	// bottom ornament: centered, mostly below the bottom edge, slightly overlapping up
 	if (style.bottom_ornament)
 	{
-		const hb::shared::pak::sprite_frame orn = box.get_frame(ui_widgets::cb_bottom);
+		const hb::shared::sprite_sheet::sprite_frame orn = box.get_frame(ui_widgets::cb_bottom);
 		const int ox = ax + (area.width - orn.logical_width()) / 2;
 		const int oy = ayb - bottom_ornament_lift;
 		box.draw(target, ui_widgets::cb_bottom, ox, oy);
@@ -302,7 +302,7 @@ void draw_content_box_header1_title(renderer& target, sprite& box, const rect& a
 	// the ornate header straddles above the panel top edge; centre the title in its UPPER parchment band (the
 	// lower part is gold scrollwork, so the full-frame centre sat too low), and shrink it to fit the band's
 	// width if it would overflow into the scrollwork caps. The band extents come from the baked art.
-	const hb::shared::pak::sprite_frame cap = box.get_frame(ui_widgets::cb_header1_left);
+	const hb::shared::sprite_sheet::sprite_frame cap = box.get_frame(ui_widgets::cb_header1_left);
 	const int header_h = cap.logical_height();
 	const int header_y = area.y - header_h + header1_drop;
 	const int band_cy = header_y + static_cast<int>(static_cast<float>(header_h) *

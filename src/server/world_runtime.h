@@ -429,6 +429,9 @@ private:
 	// band, then apply gained_factor. A tougher-rolled instance pays more within the band. Always >= 1.
 	[[nodiscard]] std::uint64_t creature_experience_award(const npc& subject,
 	                                                      const creature_template& tmpl) const;
+	// Re-derive the three max pools from the session's current stats (their formulas carry a level + stat
+	// term). Callers that change stats or level recompute here, then reconcile current pools themselves.
+	void recompute_max_pools(client_session& session);
 	// Award experience to a player: add it into the current level, then advance through every level the new
 	// total crosses (each crossing subtracts that level's requirement, so the remainder rolls into the next).
 	// A level gained recomputes the max pools (their formula has a level term) and full-heals. Always pushes

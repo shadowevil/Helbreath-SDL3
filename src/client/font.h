@@ -2,7 +2,7 @@
 
 #include "renderer.h"
 
-#include "shared/game/pak.h"
+#include "shared/game/sprite_sheet.h"
 
 #include <array>
 #include <filesystem>
@@ -38,15 +38,10 @@ public:
 	font(renderer& target, std::span<const std::uint8_t> ttf_bytes, std::string_view label,
 	     float pixel_height, float device_scale);
 
-	// Loads a sprite-font bank from a pak: frame i = character (first_char + i),
-	// advances from the original's table (frame width + 1 beyond it); characters
-	// without a frame (e.g. space) advance by default_advance.
-	font(renderer& target, const std::filesystem::path& pak_path, std::size_t sprite_index,
-	     int first_char, std::span<const std::uint8_t> advances, int default_advance);
-
-	// The .hba equivalent of the sprite-font constructor: loads the glyph bank from a mounted archive
-	// group ("<prefix>/NN") instead of a loose pak. The archive hands back a decoded RGBA sheet, so this
-	// skips the PNG decode. Same bank/glyph semantics as the pak constructor.
+	// Loads a sprite-font bank from a mounted archive group ("<prefix>/NN"): frame i = character
+	// (first_char + i), advances from the original's table (frame width + 1 beyond it); characters
+	// without a frame (e.g. space) advance by default_advance. The archive hands back a decoded RGBA
+	// sheet, so this skips the PNG decode.
 	font(renderer& target, const asset_archives& archives, std::string_view prefix, std::size_t sprite_index,
 	     int first_char, std::span<const std::uint8_t> advances, int default_advance);
 
@@ -143,7 +138,7 @@ private:
 	// and fills the glyph table from the bank's frames (frame i = character first_char + i). source_label
 	// is only used for the load-summary log line.
 	void init_sprite_font(renderer& target, const std::uint8_t* rgba, int width, int height,
-	                      std::span<const hb::shared::pak::sprite_frame> frames, int first_char,
+	                      std::span<const hb::shared::sprite_sheet::sprite_frame> frames, int first_char,
 	                      std::span<const std::uint8_t> advances, int default_advance,
 	                      std::string_view source_label);
 

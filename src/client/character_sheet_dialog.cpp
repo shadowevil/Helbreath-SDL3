@@ -7,6 +7,7 @@
 #include "item_catalog.h"
 #include "item_ui_constants.h"
 #include "lang.h"
+#include "panel.h" // draw_outline (the 1px box border)
 #include "screen.h"
 #include "sprite.h"
 #include "ui_colors.h"
@@ -185,14 +186,6 @@ int category_content_height(const stat_category& cat)
 	return static_cast<int>(cat.rows.size()) * stat_row_h + 8;
 }
 
-void stroke_rect(renderer& target, const rect& area, const color& line)
-{
-	target.fill_rect(rect{area.x, area.y, area.width, 1}, line);
-	target.fill_rect(rect{area.x, area.y + area.height - 1, area.width, 1}, line);
-	target.fill_rect(rect{area.x, area.y, 1, area.height}, line);
-	target.fill_rect(rect{area.x + area.width - 1, area.y, 1, area.height}, line);
-}
-
 void draw_stat_line(renderer& target, font& f, int left_x, int right_x, int y, std::string_view label,
                     std::string_view value)
 {
@@ -245,7 +238,7 @@ void draw_label_tooltip(renderer& target, screen_context& ctx, std::string_view 
 	if (y + bh > ui_view_height) y = ctx.mouse_y - bh - 6;
 	const rect box{x, y, bw, bh};
 	target.fill_rect(box, tooltip_fill);
-	stroke_rect(target, box, tooltip_border);
+	draw_outline(target, box, tooltip_border);
 	f.draw_text_shadowed(target, text, box.x + pad, box.y + pad, tooltip_text, status_shadow);
 }
 
@@ -418,7 +411,7 @@ void character_sheet_dialog::begin_equip_drag(std::uint64_t guid, screen_context
 	// centre the floating icon on the cursor (a worn item is not grabbed at a free-float offset like a bag item).
 	// The broker draws pack.draw(frame, cursor - grab), and draw adds the frame pivot, so the grab offset must
 	// include the pivot for the icon CENTRE (not its frame origin) to sit under the cursor.
-	const hb::shared::pak::sprite_frame f =
+	const hb::shared::sprite_sheet::sprite_frame f =
 		ctx.item_atlases[item_catalog::pack_atlas_sprite].get_frame(static_cast<std::size_t>(pack_frame));
 	begin_item_drag(payload, f.logical_width() / 2 + f.pivot_x, f.logical_height() / 2 + f.pivot_y);
 	m_drag_guid = guid;
@@ -455,7 +448,7 @@ character_sheet_dialog::doll_metrics character_sheet_dialog::draw_doll(renderer&
 {
 	const appearance::appearance_tints tints = appearance::tints_for(m_look);
 	const int sex = m_look.sex % game::appearance_sex_count;
-	const hb::shared::pak::sprite_frame body = m_doll[0].get_frame(0);
+	const hb::shared::sprite_sheet::sprite_frame body = m_doll[0].get_frame(0);
 	const int hair = m_look.hair_style % game::appearance_hair_style_count;
 
 	m_doll[0].draw_tinted(target, 0, anchor_x, anchor_y, tints.skin);
@@ -580,7 +573,7 @@ void character_sheet_dialog::draw_slot(renderer& target, screen_context& ctx, co
                                        int equip_position, bool weapon)
 {
 	target.fill_rect(cell, slot_fill);
-	stroke_rect(target, cell, weapon ? weapon_slot_border : slot_border);
+	draw_outline(target, cell, weapon ? weapon_slot_border : slot_border);
 	const panel_item* worn = equipped_in(equip_position);
 	if (worn == nullptr || worn->guid == m_drag_guid)
 	{
@@ -593,7 +586,7 @@ void character_sheet_dialog::draw_slot(renderer& target, screen_context& ctx, co
 		return;
 	}
 	sprite& icons = ctx.item_atlases[item_catalog::pack_atlas_sprite];
-	const hb::shared::pak::sprite_frame f = icons.get_frame(static_cast<std::size_t>(frame));
+	const hb::shared::sprite_sheet::sprite_frame f = icons.get_frame(static_cast<std::size_t>(frame));
 	const int cx = cell.x + cell.width / 2;
 	const int cy = cell.y + cell.height / 2;
 	const int icon_w = f.logical_width();
@@ -633,7 +626,7 @@ void character_sheet_dialog::draw_stat_column(renderer& target, screen_context& 
 {
 	const std::vector<stat_category> cats = all_categories(m_stats, m_items);
 	target.fill_rect(content_box, stat_box_fill);
-	stroke_rect(target, content_box, box_border);
+	draw_outline(target, content_box, box_border);
 	if (category_index < 0 || category_index >= static_cast<int>(cats.size()))
 	{
 		return;
@@ -729,7 +722,7 @@ void character_sheet_dialog::layout_page(int /*page*/, const rect& area, int /*t
 	m_equip_box.width = area.width - 4;
 	m_equip_box.y = content_top;
 
-	const hb::shared::pak::sprite_frame body = m_doll[0].get_frame(0);
+	const hb::shared::sprite_sheet::sprite_frame body = m_doll[0].get_frame(0);
 	const int center_x = m_equip_box.x + m_equip_box.width / 2;
 	m_doll_anchor_x = center_x - body.pivot_x - body.logical_width() / 2;
 	m_doll_anchor_y = (m_equip_box.y + box_inset) - body.pivot_y;
@@ -778,7 +771,7 @@ void character_sheet_dialog::render_contents(renderer& target, int /*page*/, con
 
 	// equipment box (doll + slots)
 	target.fill_rect(m_equip_box, box_fill);
-	stroke_rect(target, m_equip_box, box_border);
+	draw_outline(target, m_equip_box, box_border);
 	draw_doll(target, ctx, m_doll_anchor_x, m_doll_anchor_y);
 	for (std::size_t i = 0; i < m_slot_rects.size(); ++i)
 	{
@@ -792,7 +785,7 @@ void character_sheet_dialog::render_contents(renderer& target, int /*page*/, con
 
 	// stats box: two columns - a category dropdown over a scrolling content area each
 	target.fill_rect(m_stats_box, box_fill);
-	stroke_rect(target, m_stats_box, box_border);
+	draw_outline(target, m_stats_box, box_border);
 	draw_stat_column(target, ctx, m_stats_left, m_left_content, m_cat_left.selected());
 	draw_stat_column(target, ctx, m_stats_right, m_right_content, m_cat_right.selected());
 	sprite& kit = ctx.ui_widgets[ui_widgets::content_box];

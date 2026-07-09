@@ -3,7 +3,7 @@
 #include "asset_archives.h"
 #include "item_catalog.h"
 
-#include "shared/game/pak.h"
+#include "shared/game/sprite_sheet.h"
 #include "shared/util/log.h"
 
 #include <algorithm>
@@ -42,7 +42,7 @@ bool item_hitmask::ensure_loaded(const asset_archives& archives, std::string_vie
 		const int sheet_w = sheet.width;
 		const int sheet_h = sheet.height;
 		m_frames.reserve(sheet.frames.size());
-		for (const hb::shared::pak::sprite_frame& frame : sheet.frames)
+		for (const hb::shared::sprite_sheet::sprite_frame& frame : sheet.frames)
 		{
 			frame_mask mask;
 			mask.width = frame.width;

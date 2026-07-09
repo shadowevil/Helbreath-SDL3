@@ -11,7 +11,7 @@
 #include "settings_screen.h"
 #include "ui_effects.h"
 
-#include "shared/game/pak.h"
+#include "shared/game/sprite_sheet.h"
 #include "shared/util/log.h"
 
 #include <algorithm>
@@ -86,10 +86,6 @@ main_menu_screen::main_menu_screen(screen_context& context)
 	m_context.audio.play_ambiance_bed("main_menu_ambiance");
 }
 
-main_menu_screen::~main_menu_screen()
-{
-}
-
 void main_menu_screen::build_effects(int out_w, int out_h)
 {
 	// the dust and fog live in the full window (output pixels) so they fill the whole widescreen scene,
@@ -143,7 +139,7 @@ void main_menu_screen::build_effects(int out_w, int out_h)
 
 rect main_menu_screen::button_rect(std::size_t index)
 {
-	const hb::shared::pak::sprite_frame f =
+	const hb::shared::sprite_sheet::sprite_frame f =
 		m_context.ui_widgets[ui_widgets::buttons].get_frame(ui_widgets::kit_btn_l_normal);
 	const int fw = f.logical_width();
 	const int fh = f.logical_height();
@@ -278,7 +274,7 @@ void main_menu_screen::render(renderer& target)
 	{
 		build_effects(out_w, out_h);
 	}
-	const hb::shared::pak::sprite_frame bg = backdrop.get_frame(ui_screens::menu_backdrop_background);
+	const hb::shared::sprite_sheet::sprite_frame bg = backdrop.get_frame(ui_screens::menu_backdrop_background);
 	const cover_fit fit = compute_cover_fit(bg.width, bg.height, out_w, out_h);
 
 	// everything below draws in output space so it follows the widescreen scene rather than being pinned
@@ -315,7 +311,7 @@ void main_menu_screen::render(renderer& target)
 
 	// the bottom darkening, stretched across the FULL window width and dropped down by half its height
 	// (only its top half shows; the rest runs off the screen bottom) so it sits low behind the buttons
-	const hb::shared::pak::sprite_frame dark = backdrop.get_frame(ui_screens::menu_backdrop_darkening);
+	const hb::shared::sprite_sheet::sprite_frame dark = backdrop.get_frame(ui_screens::menu_backdrop_darkening);
 	const int dark_h = static_cast<int>(static_cast<float>(dark.logical_height())
 	                                        * (static_cast<float>(out_h) / static_cast<float>(view_height))
 	                                    + 0.5f);

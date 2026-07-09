@@ -39,6 +39,7 @@
 #include <deque>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -765,11 +766,11 @@ private:
 	// Draws a tree with its canopy sway: horizontal bands sheared by a height-scaled wave, the
 	// trunk pinned at the base.
 	void draw_swaying_tree(renderer& target, sprite& sheet, std::size_t frame_index,
-	                       const hb::shared::pak::sprite_frame& frame, float art_left, float art_top,
+	                       const hb::shared::sprite_sheet::sprite_frame& frame, float art_left, float art_top,
 	                       double time, double phase);
 	// Draws one firefly (its 1px trail then the head) and records its glow for the light pass.
 	void draw_firefly(renderer& target, float art_left, float art_top, double tree_phase, int bug,
-	                  double time, const hb::shared::pak::sprite_frame& frame,
+	                  double time, const hb::shared::sprite_sheet::sprite_frame& frame,
 	                  const fireflies::spot& head);
 
 	// The winning shadow projection at a world point: the celestial light (sun or moon) versus every
@@ -813,8 +814,27 @@ private:
 		float scale_y = 1.0f;
 	};
 	[[nodiscard]] hud_transform hud_bg_transform() const;
+	// Map a HUD-local rect to its on-screen rect. The transform is frame-constant, so the render path
+	// computes it ONCE and passes it to the overload; the plain wrapper recomputes it for one-off callers.
+	[[nodiscard]] rect hud_scale_rect(const hud_transform& t, const rect& r) const;
 	[[nodiscard]] rect hud_scale_rect(const rect& r) const;
 	void hud_local_point(int screen_x, int screen_y, int& local_x, int& local_y) const;
+
+	// how a HUD number sits within its anchor rect (chosen to reproduce each call site's exact rounding):
+	// right = hug the anchor's right edge, vertically span-centred (the HP/MP value); centred = span-centred
+	// on both axes ((width - text) / 2, the exp value + the map-name band); badge_centred = centred on the
+	// anchor's mid-point (width / 2 - text / 2, the level medallion), whose rounding differs by up to 1px.
+	enum class hud_number_align
+	{
+		right,
+		centred,
+		badge_centred
+	};
+	// Draw one HUD number/label (font_regular) sized so its pixel height is `px` HUD-local pixels, placed in
+	// `anchor` per `align`, mapped through the frame-constant transform `t`. additive = a soft glow over the
+	// bar / medallion; non-additive = a flat label with a 1px drop shadow (only the map-name band).
+	void draw_hud_number(renderer& target, const hud_transform& t, const rect& anchor, hud_number_align align,
+	                     std::string_view text, float px, const color& tint, bool additive) const;
 
 	minimap m_minimap;
 

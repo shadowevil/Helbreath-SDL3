@@ -332,6 +332,14 @@ sky_service::sky_levels sky_service::levels_of(std::string_view map_name) const
 		}
 		resolved = ref->second;
 	}
+	// pack a resolved map's drifting 0..1 levels into the 0..255 wire form (same for both branches below)
+	const auto to_levels = [](const map_sky& sky)
+	{
+		sky_levels levels;
+		levels.clouds = static_cast<std::uint8_t>(std::lround(sky.clouds.value * 255.0));
+		levels.weather = static_cast<std::uint8_t>(std::lround(sky.weather.value * 255.0));
+		return levels;
+	};
 	const auto found = m_maps.find(resolved);
 	if (found == m_maps.end())
 	{
@@ -341,15 +349,9 @@ sky_service::sky_levels sky_service::levels_of(std::string_view map_name) const
 		{
 			return {};
 		}
-		sky_levels levels;
-		levels.clouds = static_cast<std::uint8_t>(std::lround(self->second.clouds.value * 255.0));
-		levels.weather = static_cast<std::uint8_t>(std::lround(self->second.weather.value * 255.0));
-		return levels;
+		return to_levels(self->second);
 	}
-	sky_levels levels;
-	levels.clouds = static_cast<std::uint8_t>(std::lround(found->second.clouds.value * 255.0));
-	levels.weather = static_cast<std::uint8_t>(std::lround(found->second.weather.value * 255.0));
-	return levels;
+	return to_levels(found->second);
 }
 
 std::vector<std::string> sky_service::consume_dirty()

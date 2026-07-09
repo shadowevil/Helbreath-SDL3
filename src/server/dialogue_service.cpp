@@ -1,5 +1,7 @@
 #include "dialogue_service.h"
 
+#include "service_util.h"
+
 #include "shared/db/cell_readers.h"
 #include "shared/util/log.h"
 
@@ -36,11 +38,7 @@ bool dialogue_service::load(hb::shared::db::database& world)
 		m_offerings[offering.creature_id].push_back(offering);
 		++offering_count;
 	}
-	for (auto& [creature_id, offerings] : m_offerings)
-	{
-		std::sort(offerings.begin(), offerings.end(),
-		          [](const npc_offering& a, const npc_offering& b) { return a.sort_order < b.sort_order; });
-	}
+	sort_buckets_by_order(m_offerings, &npc_offering::sort_order);
 
 	std::size_t greeting_count = 0;
 	for (const hb::shared::db::row& row :
@@ -83,11 +81,7 @@ bool dialogue_service::load(hb::shared::db::database& world)
 		m_choices[choice.node_id].push_back(std::move(choice));
 		++choice_count;
 	}
-	for (auto& [node_id, choices] : m_choices)
-	{
-		std::sort(choices.begin(), choices.end(),
-		          [](const npc_talk_choice& a, const npc_talk_choice& b) { return a.sort_order < b.sort_order; });
-	}
+	sort_buckets_by_order(m_choices, &npc_talk_choice::sort_order);
 
 	log::info("dialogue: loaded {} offering(s), {} greeting(s), {} node(s), {} choice(s)", offering_count,
 	          greeting_count, m_nodes.size(), choice_count);

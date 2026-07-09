@@ -2,7 +2,7 @@
 
 #include "renderer.h"
 
-#include "shared/game/pak.h"
+#include "shared/game/sprite_sheet.h"
 
 #include <memory>
 #include <string>
@@ -23,7 +23,7 @@ class sprite
 public:
 	sprite() = default;
 	sprite(std::string name, std::unique_ptr<texture> sheet,
-	       std::vector<hb::shared::pak::sprite_frame> frames);
+	       std::vector<hb::shared::sprite_sheet::sprite_frame> frames);
 
 	void draw(renderer& target, std::size_t frame_index, int x, int y);
 	void draw_tinted(renderer& target, std::size_t frame_index, int x, int y, const color& tint);
@@ -87,16 +87,16 @@ public:
 	}
 
 	// Zero-sized frame when out of range.
-	[[nodiscard]] hb::shared::pak::sprite_frame get_frame(std::size_t frame_index) const;
+	[[nodiscard]] hb::shared::sprite_sheet::sprite_frame get_frame(std::size_t frame_index) const;
 
 private:
 	// Validates the frame index; reports (once per index) and returns nullptr when the
 	// sprite is empty or the index is out of range.
-	const hb::shared::pak::sprite_frame* resolve_frame(std::size_t frame_index);
+	const hb::shared::sprite_sheet::sprite_frame* resolve_frame(std::size_t frame_index);
 
 	std::string m_name = "(empty)";
 	std::unique_ptr<texture> m_sheet;
-	std::vector<hb::shared::pak::sprite_frame> m_frames;
+	std::vector<hb::shared::sprite_sheet::sprite_frame> m_frames;
 	std::unordered_set<std::size_t> m_reported_frames;
 };
 

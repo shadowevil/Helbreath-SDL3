@@ -44,7 +44,7 @@ struct object_entry
 // order, objects_per_sheet per sprite, a display_id resolves to its (sprite, frame) cell by the
 // same arithmetic the tiles use; the per-frame variable rect + pivot live in the pak frame
 // table. Kept smaller than the tile sheet (objects are larger) to bound per-sheet decode cost.
-inline constexpr std::uint16_t objects_per_sheet = 256; // must stay <= hb::shared::pak::max_frames
+inline constexpr std::uint16_t objects_per_sheet = 256; // must stay <= hb::shared::sprite_sheet::max_frames
 
 struct object_sheet_cell
 {

@@ -7,6 +7,7 @@
 #include "item_catalog.h"
 #include "item_text.h" // grouped_number / type_name / sub_type_name
 #include "lang.h"
+#include "panel.h" // draw_outline (card / box borders)
 #include "screen.h" // screen_context
 #include "shop_confirm_dialog.h"
 #include "sprite.h"
@@ -63,14 +64,6 @@ constexpr color drag_text_color{212, 200, 180, 205};  // dim "Sell Item" overlay
 constexpr color search_hint_color{120, 114, 100, 255};
 constexpr color durability_ok_color{176, 198, 150, 255}; // the durability read-out when not broken (broken = red)
 constexpr int repair_footer_h = 34;                      // the Repair All / Repair Item button band
-
-void stroke_rect(renderer& target, const rect& area, const color& line)
-{
-	target.fill_rect(rect{area.x, area.y, area.width, 1}, line);
-	target.fill_rect(rect{area.x, area.y + area.height - 1, area.width, 1}, line);
-	target.fill_rect(rect{area.x, area.y, 1, area.height}, line);
-	target.fill_rect(rect{area.x + area.width - 1, area.y, 1, area.height}, line);
-}
 
 // case-insensitive substring test for the live name search
 bool contains_ci(std::string_view hay, std::string_view need)
@@ -162,7 +155,7 @@ std::pair<int, int> gold_coin_dims(screen_context& ctx)
 	{
 		return {0, 0};
 	}
-	const hb::shared::pak::sprite_frame cf =
+	const hb::shared::sprite_sheet::sprite_frame cf =
 		ctx.item_atlases[item_catalog::pack_atlas_sprite].get_frame(static_cast<std::size_t>(frame));
 	const int iw = cf.logical_width();
 	const int ih = cf.logical_height();
@@ -242,7 +235,7 @@ void draw_shop_item_icon(renderer& target, screen_context& ctx, const rect& area
 		return;
 	}
 	sprite& icons = ctx.item_atlases[item_catalog::pack_atlas_sprite];
-	const hb::shared::pak::sprite_frame f = icons.get_frame(static_cast<std::size_t>(frame));
+	const hb::shared::sprite_sheet::sprite_frame f = icons.get_frame(static_cast<std::size_t>(frame));
 	const int iw = f.logical_width();
 	const int ih = f.logical_height();
 	if (iw <= 0 || ih <= 0)
@@ -660,7 +653,7 @@ void shop_dialog::render_card(renderer& target, screen_context& ctx, const rect&
                               std::string_view button_label, bool card_hovered)
 {
 	target.fill_rect(card, card_fill);
-	stroke_rect(target, card, card_hovered ? card_border_hover : card_border);
+	draw_outline(target, card, card_hovered ? card_border_hover : card_border);
 
 	const rect icon_area{card.x + card_pad, card.y + (card.height - icon_dim) / 2, icon_dim, icon_dim};
 	draw_shop_item_icon(target, ctx, icon_area, item, m_wearer_sex);
@@ -696,7 +689,7 @@ void shop_dialog::render_card(renderer& target, screen_context& ctx, const rect&
 		kit.draw_scaled(target, ui_widgets::step_minus_n, c.minus);
 		kit.draw_scaled(target, ui_widgets::step_plus_n, c.plus);
 		target.fill_rect(c.qty, qty_box_fill);
-		stroke_rect(target, c.qty, qty_box_border);
+		draw_outline(target, c.qty, qty_box_border);
 		small_font.draw_text_centered(target, std::to_string(quantity), c.qty.x, c.qty.width,
 		                              c.qty.y + (c.qty.height - small_font.get_line_height()) / 2, qty_text_color);
 	}
@@ -744,7 +737,7 @@ void shop_dialog::render_page_footer(renderer& target, int page, const rect& foo
 		return;
 	}
 	target.fill_rect(m_buyback_slot, card_fill);
-	stroke_rect(target, m_buyback_slot, card_border);
+	draw_outline(target, m_buyback_slot, card_border);
 	font& f = ctx.dialog_font_label;
 	f.draw_text_centered(target, lang::get("shop.no_item"), m_buyback_slot.x, m_buyback_slot.width,
 	                     m_buyback_slot.y + (m_buyback_slot.height - f.get_line_height()) / 2, hint_color);
@@ -827,7 +820,7 @@ void shop_dialog::render_contents(renderer& target, int page, const rect& area, 
 	{
 		const rect& box = m_repair_box;
 		target.fill_rect(box, card_fill);
-		stroke_rect(target, box, m_repair_hover ? card_border_hover : card_border);
+		draw_outline(target, box, m_repair_hover ? card_border_hover : card_border);
 		font& small_font = ctx.dialog_font_label;
 		if (m_repair_item.guid == 0)
 		{

@@ -20,7 +20,7 @@ class main_menu_screen final : public screen
 {
 public:
 	explicit main_menu_screen(screen_context& context);
-	~main_menu_screen() override;
+	~main_menu_screen() override = default;
 
 	void handle_event(const event& incoming) override;
 	void update(double step_seconds) override;

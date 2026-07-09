@@ -2,10 +2,9 @@
 
 #include "asset_archives.h"
 
-#include "shared/game/pak.h"
+#include "shared/game/sprite_sheet.h"
 #include "shared/util/log.h"
 
-#include <stb/stb_image.h>
 #include <stb/stb_truetype.h>
 
 #include <algorithm>
@@ -139,31 +138,6 @@ void font::bake_truetype(renderer& target, float pixel_height, float device_scal
 	           m_ttf_label, pixel_height, device_scale, m_line_height);
 }
 
-font::font(renderer& target, const std::filesystem::path& pak_path, std::size_t sprite_index,
-           int first_char, std::span<const std::uint8_t> advances, int default_advance)
-{
-	const hb::shared::pak::pak_file pak = hb::shared::pak::load(pak_path);
-	if (sprite_index >= pak.sprites.size())
-	{
-		throw std::runtime_error(std::format("sprite font: {} has no sprite {}", pak_path.string(),
-		                                     sprite_index));
-	}
-	const hb::shared::pak::sprite& bank = pak.sprites[sprite_index];
-
-	int width = 0, height = 0, channels = 0;
-	stbi_uc* decoded = stbi_load_from_memory(bank.image_data.data(),
-	                                         static_cast<int>(bank.image_data.size()), &width,
-	                                         &height, &channels, 4);
-	if (decoded == nullptr)
-	{
-		throw std::runtime_error(std::format("sprite font: sheet decode failed for {}[{}]: {}",
-		                                     pak_path.string(), sprite_index, stbi_failure_reason()));
-	}
-	init_sprite_font(target, decoded, width, height, bank.frames, first_char, advances, default_advance,
-	                 pak_path.filename().string());
-	stbi_image_free(decoded);
-}
-
 font::font(renderer& target, const asset_archives& archives, std::string_view prefix,
            std::size_t sprite_index, int first_char, std::span<const std::uint8_t> advances,
            int default_advance)
@@ -181,7 +155,7 @@ font::font(renderer& target, const asset_archives& archives, std::string_view pr
 }
 
 void font::init_sprite_font(renderer& target, const std::uint8_t* rgba, int width, int height,
-                            std::span<const hb::shared::pak::sprite_frame> frames, int first_char,
+                            std::span<const hb::shared::sprite_sheet::sprite_frame> frames, int first_char,
                             std::span<const std::uint8_t> advances, int default_advance,
                             std::string_view source_label)
 {
@@ -205,7 +179,7 @@ void font::init_sprite_font(renderer& target, const std::uint8_t* rgba, int widt
 		{
 			continue;
 		}
-		const hb::shared::pak::sprite_frame& frame = frames[i];
+		const hb::shared::sprite_sheet::sprite_frame& frame = frames[i];
 		destination->source = rect{frame.x, frame.y, frame.width, frame.height};
 		destination->x_offset = 0.0f;
 		destination->y_offset = 0.0f;
