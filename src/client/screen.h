@@ -10,6 +10,8 @@
 
 #include <filesystem>
 #include <functional>
+#include <string_view>
+#include <vector>
 
 namespace hb::shared::game
 {
@@ -39,6 +41,16 @@ inline constexpr double standard_screen_fade_seconds = 0.10;
 // turns the frame interpolation factor into seconds with interpolation_alpha * simulation_step_seconds.
 inline constexpr double simulation_hz = 60.0;
 inline constexpr double simulation_step_seconds = 1.0 / simulation_hz;
+
+// One phase of the loading-screen bulk asset load: a lang.json label id shown above the progress
+// bar while `run` (a blocking asset load) executes. The game builds the ordered list in
+// helbreath_game::initialize(); the loading screen runs it one phase per readable beat, stepping the
+// bar as each completes. This is why almost nothing loads before the splash - it all lives here.
+struct loading_stage
+{
+	std::string_view label_id; // lang.json key, e.g. "loading.step_sprites"
+	std::function<void()> run; // performs this phase's blocking load
+};
 
 // Everything a screen needs to live: shared assets plus the manager that owns it
 // (screens request their successor through the manager).
@@ -112,6 +124,11 @@ struct screen_context
 	sound_settings& sound;
 	std::function<void()> persist_sound_settings;
 	std::function<void()> apply_audio_settings;
+	// the ordered bulk-load phases the loading screen runs under its progress bar - built by the game in
+	// initialize() once the asset holders exist. Splash/loading essentials load up front; everything else
+	// (item catalog + atlases, static-map object art, data JSON, content cache, sound) loads here so it
+	// happens under the bar, not against a blank window before the splash. Empty in contexts with no load.
+	const std::vector<loading_stage>& loading_stages;
 	// the cursor position the game already tracks for its cursor draw; screens
 	// read it here instead of each mirroring mouse_move events
 	int mouse_x = 320;

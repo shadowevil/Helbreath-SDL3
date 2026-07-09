@@ -1,6 +1,7 @@
 #include "shop_dialog.h"
 
 #include "asset_ids.h"  // ui_widgets frames (kit buttons, +/- steppers)
+#include "sound_manager.h"
 #include "content_box.h" // draw_kit_button
 #include "content_cache.h" // the items cache (gold coin display id) + name localization at render
 #include "item_catalog.h"
@@ -749,7 +750,7 @@ void shop_dialog::render_page_footer(renderer& target, int page, const rect& foo
 	                     m_buyback_slot.y + (m_buyback_slot.height - f.get_line_height()) / 2, hint_color);
 }
 
-bool shop_dialog::handle_page_footer_event(const event& incoming, int page, const rect& footer, screen_context&)
+bool shop_dialog::handle_page_footer_event(const event& incoming, int page, const rect& footer, screen_context& ctx)
 {
 	if (page == page_repair)
 	{
@@ -758,6 +759,7 @@ bool shop_dialog::handle_page_footer_event(const event& incoming, int page, cons
 			const repair_buttons b = layout_repair_buttons(footer);
 			if (b.all.contains(incoming.x, incoming.y))
 			{
+				ctx.audio.play_ui_click();
 				if (m_on_repair_all)
 				{
 					m_on_repair_all();
@@ -766,6 +768,7 @@ bool shop_dialog::handle_page_footer_event(const event& incoming, int page, cons
 			}
 			if (b.one.contains(incoming.x, incoming.y) && m_repair_item.guid != 0)
 			{
+				ctx.audio.play_ui_click();
 				if (m_on_repair)
 				{
 					m_on_repair(m_repair_item.guid);
@@ -789,6 +792,7 @@ bool shop_dialog::handle_page_footer_event(const event& incoming, int page, cons
 	{
 		if (const card_controls c = layout_card_controls(m_buyback_slot, false); c.button.contains(incoming.x, incoming.y))
 		{
+			ctx.audio.play_ui_click();
 			open_buyback_confirm(0); // the front / latest sold item
 			return true;
 		}
@@ -895,7 +899,7 @@ void shop_dialog::render_contents(renderer& target, int page, const rect& area, 
 	}
 }
 
-bool shop_dialog::handle_page_event(const event& incoming, int page, screen_context&)
+bool shop_dialog::handle_page_event(const event& incoming, int page, screen_context& ctx)
 {
 	if (page == page_repair)
 	{
@@ -954,6 +958,7 @@ bool shop_dialog::handle_page_event(const event& incoming, int page, screen_cont
 			}
 			if (c.button.contains(incoming.x, incoming.y))
 			{
+				ctx.audio.play_ui_click();
 				if (m_on_buy)
 				{
 					m_on_buy(static_cast<int>(stock_idx), m_stock_qty[stock_idx]);
@@ -963,6 +968,7 @@ bool shop_dialog::handle_page_event(const event& incoming, int page, screen_cont
 		}
 		else if (c.button.contains(incoming.x, incoming.y))
 		{
+			ctx.audio.play_ui_click();
 			open_buyback_confirm(static_cast<int>(i)); // Sell is unfiltered: the card index IS the sold index
 			return true;
 		}

@@ -116,55 +116,19 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 	{
 		return false;
 	}
-	// the item display catalog (display_id -> per-sex atlas frames + model pak), required for any item
-	// rendering; the loading screen verifies frame/model readiness against the atlas before play
-	const std::vector<std::uint8_t> items_bytes = m_assets->read_data("data/items.json");
-	if (!item_catalog::load(items_bytes))
-	{
-		return false;
-	}
-	// the item icon sheets the catalog's frame indices index into (ground / pack / equip). NEAREST + density
-	// 1.0: the frames are baked at on-screen size (the catalog verifies them), drawn 1:1 like world art.
-	if (!m_item_atlases.load_group(target, *m_assets, "sprites/item_atlases", 0, false))
-	{
-		return false;
-	}
-	// object-mounted light sources (lamp posts) are data-driven; a missing/broken file is not fatal -
-	// the world simply has no object lights until it is fixed
-	const std::vector<std::uint8_t> light_bytes = m_assets->read_data("data/light_emitters.json");
-	static_cast<void>(light_emitters::load(light_bytes));
-	// per-map lighting environments (indoor = pinned noon, night = pinned dark) - same deal: a
-	// missing/broken file only means every map lives the full day-night cycle
-	const std::vector<std::uint8_t> env_bytes = m_assets->read_data("data/map_environments.json");
-	static_cast<void>(map_environment::load(env_bytes));
+	// The shared asset holders that screen_context hands out by reference are CONSTRUCTED here but not
+	// loaded: their data (item catalog + atlases, static-map object art, data JSON, content cache, sound)
+	// loads on the loading screen under the progress bar (see m_loading_stages below), not here against a
+	// blank window before the splash. The player/creature compositors load their art lazily on first draw;
+	// the entity registry stays empty until the loading screen fills it.
 
 	m_entities.emplace(target, *m_assets);
-	// the creature/npc art is registry-driven: load the display_id -> pak registry, then the compositor
-	// that resolves it. A missing registry is not fatal (creatures simply will not resolve their art).
-	// entity_registry lives in shared/; the JSON comes from the archive VFS (entity.hba).
-	static_cast<void>(m_entity_registry.load_from_bytes(m_assets->read_data("data/entity_registry.json")));
 	m_creatures.emplace(target, *m_assets, m_entity_registry);
-	// the content cache lives under asset_root/"cache"; load whatever a prior session persisted so the
-	// client already holds last session's localization + presets before it connects (the per-phase
-	// cache_sync handshakes then fetch only what changed).
 	m_content_cache.emplace(asset_root / "cache");
-	m_content_cache->load(cache_resources::all);
-	// the sound engine + its data-driven manifests. Everything on this path is NON-FATAL: a failed
-	// device init runs silent (the 1999 behavior), and a missing/broken manifest just declares no
-	// sounds - the game must boot on a machine with no audio device at all.
+	// the sound-engine device init is NON-FATAL (a device-less machine runs silent, the 1999 behavior); its
+	// manifests + catalog verify load later on the loading screen. Volumes apply now (catalog-independent).
 	m_sound_manager.emplace(*m_assets, disable_audio);
-	static_cast<void>(sound_catalog::load(m_assets->read_data("data/sounds.json"),
-	                                      m_assets->read_data("data/music.json")));
-	static_cast<void>(sound_catalog::verify(*m_assets));
 	m_sound_manager->apply_settings(sound_cfg);
-#ifdef DEF_CLAUDE_TESTING
-	// headless audio probe: HB_AUDIO_SELFTEST=1 logs decode / mixer-math / persistence checks at boot
-#pragma warning(suppress : 4996) // std::getenv is portable; MSVC's C4996 is a false alarm here
-	if (std::getenv("HB_AUDIO_SELFTEST") != nullptr)
-	{
-		m_sound_manager->self_test();
-	}
-#endif
 	m_screen_context.emplace(screen_context{m_ui_screens, m_ui_widgets, m_item_atlases, m_object_sprites,
 	                                        m_object_shadows, *m_font_regular,
 	                                        *m_font_bold, *m_font_medieval, *m_font_label, m_screen_manager,
@@ -176,8 +140,53 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 		                                        *m_dialog_font_regular, *m_dialog_font_bold,
 		                                        *m_dialog_font_label, [this]() { rebake_dialog_fonts(); },
 		                                        *m_sound_manager, sound_cfg, std::move(persist_sound),
-		                                        [this, &sound_cfg]() { m_sound_manager->apply_settings(sound_cfg); }});
+		                                        [this, &sound_cfg]() { m_sound_manager->apply_settings(sound_cfg); }, m_loading_stages});
 	m_screen_manager.set_context(*m_screen_context);
+
+	// The bulk asset load, split into labelled phases the loading screen runs one at a time under its
+	// progress bar (see loading_screen). Each phase is a lang.json category label + a blocking load that
+	// fills the (still-empty) asset holders constructed above. Splash/loading essentials already loaded
+	// in initialize() above; everything else waits until the loading screen so it runs under the bar.
+	m_loading_stages.clear();
+	m_loading_stages.push_back(loading_stage{"loading.step_data", [this]()
+	{
+		// data-driven JSON: item display catalog, object light sources, per-map lighting environments, the
+		// creature/npc display_id->pak registry, the sound/music manifests, and the persisted content cache
+		// (the prior session localization + archetype presets). All non-fatal except the item catalog itself.
+		static_cast<void>(item_catalog::load(m_assets->read_data("data/items.json")));
+		static_cast<void>(light_emitters::load(m_assets->read_data("data/light_emitters.json")));
+		static_cast<void>(map_environment::load(m_assets->read_data("data/map_environments.json")));
+		static_cast<void>(m_entity_registry.load_from_bytes(m_assets->read_data("data/entity_registry.json")));
+		static_cast<void>(sound_catalog::load(m_assets->read_data("data/sounds.json"), m_assets->read_data("data/music.json")));
+		m_content_cache->load(cache_resources::all);
+	}});
+	m_loading_stages.push_back(loading_stage{"loading.step_maps", [this, &target]()
+	{
+		// the GLOBAL static-map object art (objects.pak sprites + their projected shadows): one
+		// map-independent file, decoded once here so entering a map or teleporting never re-pays for it.
+		static_cast<void>(m_object_sprites.load_group(target, *m_assets, "sprites/objects"));
+		static_cast<void>(m_object_shadows.load(*m_assets, "sprites/objects"));
+	}});
+	m_loading_stages.push_back(loading_stage{"loading.step_sprites", [this, &target]()
+	{
+		// the item icon sheets (ground / pack / equip) the catalog frame indices index into.
+		static_cast<void>(m_item_atlases.load_group(target, *m_assets, "sprites/item_atlases", 0, false));
+	}});
+	m_loading_stages.push_back(loading_stage{"loading.step_ready", [this]()
+	{
+		// final readiness: the catalog frames + model paks resolve against the atlas, and the sound manifest
+		// declared ids exist in the archives.
+		const bool assets_ready = item_catalog::verify(*m_assets);
+		static_cast<void>(sound_catalog::verify(*m_assets));
+		log::info("loading: assets_ready={}", assets_ready);
+#ifdef DEF_CLAUDE_TESTING
+#pragma warning(suppress : 4996) // std::getenv is portable; MSVC C4996 is a false alarm here
+		if (std::getenv("HB_AUDIO_SELFTEST") != nullptr)
+		{
+			m_sound_manager->self_test();
+		}
+#endif
+	}});
 
 #ifdef DEF_CLAUDE_TESTING
 	// optional "automove+" prefix: the in-world screen auto-walks after a networked spawn (move-protocol
@@ -187,6 +196,17 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 		m_screen_context->auto_move_after_enter = true;
 		debug_start_screen.remove_prefix(std::string_view("automove+").size());
 	}
+	// Direct-jump test screens (below) bypass the splash -> loading flow that normally runs the bulk
+	// asset load, so run every phase synchronously here first - except when we are headed to the loading
+	// screen itself (it runs them) or booting normally (empty spec -> splash -> loading).
+	if (!debug_start_screen.empty() && debug_start_screen != "loading")
+	{
+		for (loading_stage& stage : m_loading_stages)
+		{
+			stage.run();
+		}
+	}
+
 	// agent/test tooling: boot straight into a named screen
 	if (debug_start_screen == "menu")
 	{

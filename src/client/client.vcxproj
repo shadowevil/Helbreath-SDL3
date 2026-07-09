@@ -50,6 +50,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="account_create_screen.cpp" />
+    <ClCompile Include="ambient_director.cpp" />
     <ClCompile Include="application.cpp" />
     <ClCompile Include="asset_archives.cpp" />
     <!-- Audio: miniaudio implementation TU (isolated - large and slow to compile). -->
@@ -143,6 +144,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="account_create_screen.h" />
+    <ClInclude Include="ambient_director.h" />
     <ClInclude Include="application.h" />
     <ClInclude Include="asset_archives.h" />
     <ClInclude Include="camera.h" />

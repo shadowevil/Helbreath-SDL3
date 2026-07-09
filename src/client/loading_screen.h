@@ -2,6 +2,8 @@
 
 #include "screen.h"
 
+#include <cstddef>
+
 namespace hb::client
 {
 
@@ -29,9 +31,9 @@ public:
 	}
 
 private:
-	double m_elapsed = 0.0;
-	bool m_preloaded = false;    // the one-shot bulk preload (verify + object art) has run
-	bool m_assets_ready = false; // item-catalog readiness check result (logged; informational for now)
+	std::size_t m_stage = 0;      // index of the next bulk-load phase to run (m_context.loading_stages)
+	bool m_first_frame = true;    // draw the first label + empty bar once before any blocking load runs
+	double m_label_seconds = 0.0; // how long the current phase's label has been on screen
 };
 
 } // namespace hb::client

@@ -2,6 +2,7 @@
 
 #include "appearance_colors.h"
 #include "asset_ids.h"
+#include "sound_manager.h"
 #include "autotest.h"
 #include "character_select_screen.h"
 #include "content_box.h"
@@ -473,6 +474,7 @@ void character_create_screen::handle_event(const event& incoming)
 	{
 		if (m_preset_rects[i].contains(x, y))
 		{
+			m_context.audio.play_ui_click();
 			apply_archetype(static_cast<int>(i));
 			return;
 		}
@@ -498,10 +500,12 @@ void character_create_screen::handle_event(const event& incoming)
 	{
 		if (x >= create_x && x <= create_x + button_width)
 		{
+			m_context.audio.play_ui_click();
 			on_create();
 		}
 		else if (x >= cancel_x && x <= cancel_x + button_width)
 		{
+			m_context.audio.play_ui_click();
 			on_cancel();
 		}
 	}

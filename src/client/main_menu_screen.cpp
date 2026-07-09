@@ -80,14 +80,14 @@ main_menu_screen::main_menu_screen(screen_context& context)
 	m_context.target.get_output_size(out_w, out_h);
 	build_effects(out_w, out_h);
 
-	// the menu's looping ambiance bed, alive for exactly this screen's lifetime (RAII: construction
-	// is screen entry, destruction is exit - the stop below fades it out on any transition)
-	m_ambiance = m_context.audio.play_loop("main_menu_ambiance");
+	// start the shared ambiance BED (owned by the sound manager, not this screen), so the menu music
+	// keeps playing seamlessly through login and character select and only ends on world entry. It is
+	// a no-op if the bed is already this track (e.g. navigating back to the menu), so it never restarts.
+	m_context.audio.play_ambiance_bed("main_menu_ambiance");
 }
 
 main_menu_screen::~main_menu_screen()
 {
-	m_context.audio.stop(m_ambiance);
 }
 
 void main_menu_screen::build_effects(int out_w, int out_h)

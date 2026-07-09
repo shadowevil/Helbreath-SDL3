@@ -1,6 +1,7 @@
 #include "quantity_dialog.h"
 
 #include "asset_ids.h"
+#include "sound_manager.h"
 #include "content_box.h" // draw_kit_button
 #include "lang.h"
 #include "renderer.h"
@@ -157,7 +158,7 @@ void quantity_dialog::set_value(int value)
 	m_field.set_value(std::to_string(value));
 }
 
-bool quantity_dialog::handle_page_event(const event& incoming, int /*page*/, screen_context& /*ctx*/)
+bool quantity_dialog::handle_page_event(const event& incoming, int /*page*/, screen_context& ctx)
 {
 	switch (incoming.type)
 	{
@@ -185,6 +186,7 @@ bool quantity_dialog::handle_page_event(const event& incoming, int /*page*/, scr
 		}
 		if (m_confirm_rect.contains(incoming.x, incoming.y))
 		{
+			ctx.audio.play_ui_click();
 			if (m_on_result)
 			{
 				m_on_result(true, current_value());
@@ -194,6 +196,7 @@ bool quantity_dialog::handle_page_event(const event& incoming, int /*page*/, scr
 		}
 		if (m_cancel_rect.contains(incoming.x, incoming.y))
 		{
+			ctx.audio.play_ui_click();
 			if (m_on_result)
 			{
 				m_on_result(false, 0);

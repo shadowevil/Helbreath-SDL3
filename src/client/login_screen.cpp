@@ -1,6 +1,7 @@
 #include "login_screen.h"
 
 #include "asset_ids.h"
+#include "sound_manager.h"
 #include "character_select_screen.h"
 #include "content_box.h"
 #include "content_cache.h"
@@ -210,10 +211,12 @@ void login_screen::handle_event(const event& incoming)
 		}
 		else if (button_rect(0).contains(incoming.x, incoming.y))
 		{
+			m_context.audio.play_ui_click();
 			on_connect();
 		}
 		else if (button_rect(1).contains(incoming.x, incoming.y))
 		{
+			m_context.audio.play_ui_click();
 			on_return();
 		}
 	}

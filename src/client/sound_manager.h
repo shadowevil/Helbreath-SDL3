@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <string>
 #include <string_view>
 
 namespace hb::client
@@ -57,7 +58,33 @@ public:
 	// invalid handle no-ops.
 	[[nodiscard]] voice_handle play_loop(std::string_view sound_id);
 	[[nodiscard]] voice_handle play_loop(std::string_view sound_id, double world_x, double world_y);
+	// Start a loop that fades UP from silence over fade_in_seconds (0 = snap to full). The director
+	// uses this for crossfades - pair it with fade_out_and_stop on the outgoing bed. Same steal/no-op
+	// rules as the plain play_loop.
+	[[nodiscard]] voice_handle play_loop(std::string_view sound_id, double fade_in_seconds);
 	void stop(voice_handle handle);
+
+	// Ramp a live voice's director fade multiplier toward target over seconds (0 = snap). This is the
+	// duck/crossfade control that layers ON TOP of the mix (master x channel x base_gain); a target of
+	// 1 restores full volume, a fractional target ducks it. Stale/invalid handles no-op.
+	void fade_voice(voice_handle handle, float target, double seconds);
+	// Fade a voice out to silence over seconds, then release it (the pump reaps it at zero). A gentler,
+	// arbitrary-length sibling of stop() for beds that must dissolve rather than cut. Stale handles no-op.
+	void fade_out_and_stop(voice_handle handle, double seconds);
+
+	// The decoded length of a cataloged clip in seconds (decode-on-demand, cached like playback);
+	// 0 when the id is unknown or fails to decode. The ambient director uses it to schedule rotation.
+	[[nodiscard]] double sound_length_seconds(std::string_view sound_id);
+	// True while the slot behind this handle is still playing this handle's generation (not yet reaped);
+	// false once a non-looping bed ends or the voice is released. Lets the director detect a finished bed.
+	[[nodiscard]] bool voice_active(voice_handle handle) const;
+
+	// The persistent ambiance BED: a single looping voice OWNED by the sound manager (not a screen),
+	// so it survives screen transitions. Requesting the id already playing is a no-op (it keeps playing
+	// seamlessly across the change); a different id swaps the bed (fade the old out, start the new);
+	// "" stops it. The front-end screens use it so the menu ambiance plays continuously from the main
+	// menu through login and character select, and the in-world screen requests "" to end it on entry.
+	void play_ambiance_bed(std::string_view sound_id);
 
 	// The music player: one looping track at a time, crossfading on change (replaying the current
 	// track is a no-op). Track ids come from music.json. Which track plays per map is a later slice;
@@ -89,7 +116,17 @@ public:
 #endif
 
 private:
+	// The ambiance bed loops with a CROSSFADE, not a hard seam: a crossfade before the current pass
+	// runs out, start a fresh pass of the same bed fading in and dissolve the old one out, so the loop
+	// point layers the tail over the head. Advanced each frame from update().
+	void advance_ambiance_bed(double frame_seconds);
+
 	struct impl;
+	// the persistent ambiance bed (see play_ambiance_bed): owned here so it survives screen changes.
+	voice_handle m_ambiance_bed = invalid_voice_handle;
+	std::string m_ambiance_bed_id;
+	double m_ambiance_bed_elapsed = 0.0; // seconds the current bed pass has played (loop-crossfade clock)
+	double m_ambiance_bed_length = 0.0;  // decoded length of the current bed (0 = unknown / none)
 	std::unique_ptr<impl> m_impl;
 };
 

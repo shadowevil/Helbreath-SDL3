@@ -1,6 +1,7 @@
 #include "shop_confirm_dialog.h"
 
 #include "asset_ids.h"  // ui_widgets frames (checkbox, buttons)
+#include "sound_manager.h"
 #include "content_box.h" // draw_kit_button
 #include "lang.h"
 #include "screen.h" // screen_context
@@ -136,7 +137,7 @@ void shop_confirm_dialog::render_contents(renderer& target, int /*page*/, const 
 	                m_no_hover, false);
 }
 
-bool shop_confirm_dialog::handle_page_event(const event& incoming, int /*page*/, screen_context& /*ctx*/)
+bool shop_confirm_dialog::handle_page_event(const event& incoming, int /*page*/, screen_context& ctx)
 {
 	if (incoming.type == event_type::mouse_move)
 	{
@@ -153,6 +154,7 @@ bool shop_confirm_dialog::handle_page_event(const event& incoming, int /*page*/,
 		}
 		if (m_yes_rect.contains(incoming.x, incoming.y))
 		{
+			ctx.audio.play_ui_click();
 			if (m_on_result)
 			{
 				m_on_result(true, m_skip);
@@ -162,6 +164,7 @@ bool shop_confirm_dialog::handle_page_event(const event& incoming, int /*page*/,
 		}
 		if (m_no_rect.contains(incoming.x, incoming.y))
 		{
+			ctx.audio.play_ui_click();
 			if (m_on_result)
 			{
 				m_on_result(false, false); // skip applies only to a confirmed sell, not a cancel

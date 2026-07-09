@@ -1,23 +1,19 @@
 #include "loading_screen.h"
 
 #include "asset_ids.h"
-#include "item_catalog.h"
 #include "lang.h"
 #include "main_menu_screen.h"
 #include "screen_manager.h"
-#include "shadow.h" // shadow_caster (preloaded object shadows)
 
 #include "shared/game/pak.h"
 #include "shared/game/version.h"
-#include "shared/util/log.h"
 
 #include <algorithm>
-#include <array>
 #include <cstddef>
-#include <filesystem>
 #include <format>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace hb::client
 {
@@ -39,10 +35,9 @@ constexpr int text_gap = 6; // gap between the "Loading..." line and the bar abo
 constexpr int bar_fill_offset_x = 26;
 constexpr int bar_fill_offset_y = 8;
 
-// the bar sweeps to full over this, THEN the one-shot bulk preload runs (blocking) and the screen advances.
-// It gives the loading UI a moment to draw before the blocking decode, so the screen never flashes black; the
-// real cost is the preload itself, not a fake timer (this replaced a hardcoded 3s "demo fill" wait).
-constexpr double bar_reveal_seconds = 0.4;
+// each phase's category label is held on screen for at least this long before its (blocking) load runs,
+// so a fast phase does not flash by unread; the label also stays up for the whole blocking load itself.
+constexpr double min_label_seconds = 0.15;
 
 constexpr color loading_text_color{236, 226, 206, 255};
 constexpr color loading_text_shadow{12, 10, 8, 255};
@@ -50,49 +45,48 @@ constexpr color version_color{140, 150, 165, 255};
 constexpr int version_x = 8;
 constexpr int version_y = 460;
 
-// the stepped status labels (lang ids), shown after "Loading... " as the bar fills; all user-facing
-// text lives in lang.json
-constexpr std::array<std::string_view, 4> loading_steps{
-	"loading.step_data", "loading.step_maps", "loading.step_sprites", "loading.step_ready"};
+// shown if there are no phases to run (a context that built no load list) so the bar still has a label
+constexpr std::string_view fallback_label = "loading.step_ready";
 
 } // namespace
 
 void loading_screen::update(double step_seconds)
 {
-	m_elapsed += step_seconds;
-	if (m_preloaded)
+	const std::vector<loading_stage>& stages = m_context.loading_stages;
+	if (m_stage >= stages.size())
 	{
-		return; // the bulk load already ran and queued the screen change; nothing left to do
+		return; // every phase has run; the switch to the main menu was already queued below
 	}
-	// let the bar animate (and the loading UI draw) briefly before the blocking bulk load, so the screen is
-	// visibly "loading" while the decode runs rather than flashing.
-	if (m_elapsed < bar_reveal_seconds)
+	// The label for the phase we are about to run is already on screen (drawn last frame). Present it for
+	// one frame first (so the screen is never blank during the load), then hold it a readable beat, then
+	// run that phase - a blocking load - so its label stays up for the whole freeze, and advance the bar.
+	if (m_first_frame)
+	{
+		m_first_frame = false;
+		return;
+	}
+	m_label_seconds += step_seconds;
+	if (m_label_seconds < min_label_seconds)
 	{
 		return;
 	}
-	m_preloaded = true;
-
-	// ONE-SHOT bulk preload. (1) verify the item catalog is renderable (frame indices within the atlas, model
-	// paks present). (2) decode + GPU-upload the GLOBAL static-map object art (objects.pak sprites + their
-	// projected shadows) into the session-scoped collections, so the FIRST map enter and EVERY teleport skip
-	// that ~1s+ object decode - objects.pak is one map-independent file, loaded here exactly once per session.
-	m_assets_ready = item_catalog::verify(m_context.archives);
-	if (!m_context.object_shadows.is_loaded())
+	stages[m_stage].run();
+	++m_stage;
+	m_label_seconds = 0.0;
+	if (m_stage >= stages.size())
 	{
-		static_cast<void>(
-			m_context.object_sprites.load_group(m_context.target, m_context.archives, "sprites/objects"));
-		static_cast<void>(m_context.object_shadows.load(m_context.archives, "sprites/objects"));
+		m_context.manager.set_screen<main_menu_screen>();
 	}
-	log::info("loading: preloaded object art (assets_ready={})", m_assets_ready);
-
-	m_context.manager.set_screen<main_menu_screen>();
 }
 
 void loading_screen::render(renderer& target)
 {
 	target.clear(background_color);
 
-	const float fraction = static_cast<float>(std::clamp(m_elapsed / bar_reveal_seconds, 0.0, 1.0));
+	// the bar fills by COMPLETED phases: 0 at the start, one notch per finished stage, full when done
+	const std::size_t total = m_context.loading_stages.size();
+	const float fraction =
+		total == 0 ? 1.0f : std::clamp(static_cast<float>(m_stage) / static_cast<float>(total), 0.0f, 1.0f);
 
 	// backdrop: the gate-menu background, then the bottom darkening flush to the screen bottom (behind
 	// the bar and the status text)
@@ -129,10 +123,11 @@ void loading_screen::render(renderer& target)
 
 	bar.draw(target, ui_widgets::loading_bar_gloss, bar_x, bar_y);
 
-	// "Loading... <step>" centered just above the bar; the prefix and every step label come from lang.json
-	const std::size_t step = std::min(static_cast<std::size_t>(fraction * static_cast<float>(loading_steps.size())),
-	                                  loading_steps.size() - 1);
-	const std::string status = std::format("{} {}", lang::get("loading.title"), lang::get(loading_steps[step]));
+	// "Loading... <category>" centered just above the bar: the current phase's category label (the phase
+	// about to run / running), or the last phase's label once every phase is done. All text from lang.json.
+	const std::size_t shown = total == 0 ? 0 : std::min(m_stage, total - 1);
+	const std::string_view label_id = total == 0 ? fallback_label : m_context.loading_stages[shown].label_id;
+	const std::string status = std::format("{} {}", lang::get("loading.title"), lang::get(label_id));
 	const int text_x = (target.ui_width() - m_context.font_regular.measure_text(status)) / 2; // centre on the window
 	const int text_y = bar_y - text_gap - m_context.font_regular.get_line_height();
 	m_context.font_regular.draw_text_shadowed(target, status, text_x, text_y, loading_text_color,

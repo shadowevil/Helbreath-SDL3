@@ -22,6 +22,8 @@
 
 #include <filesystem>
 #include <string>
+#include <unordered_map>
+#include <vector>
 
 namespace hb::server
 {
@@ -335,7 +337,21 @@ int run(int argc, char** argv)
 	// from gamedata.db so restarts (and crashes, via the periodic checkpoint) keep the same sky
 	const sky_config sky_settings = parse_sky_config(config.value("sky", nlohmann::json::object()));
 	sky_service sky(sky_settings, gamedata);
-	sky.load(maps.map_names());
+	// Derive each building's outdoor reference map from the teleport graph: a map whose teleports lead to
+	// exactly ONE distinct other map is a building (a single door out), and that map is its weather
+	// reference. Zero or 2+ distinct dests == an outdoor map that sims its own weather. sky_service resolves
+	// the chain transitively (building -> hall -> town) so a building hears its town's rain.
+	std::unordered_map<std::string, std::string> references;
+	for (const std::string& name : maps.map_names())
+	{
+		const std::vector<std::string> dests = maps.dest_maps_of(name);
+		if (dests.size() == 1)
+		{
+			references.emplace(name, dests.front());
+		}
+	}
+	log::info("sky: {} building map(s) inherit weather from a reference", references.size());
+	sky.load(maps.map_names(), references);
 
 	world_runtime runtime(player, gamedata, world, maps, creatures, items, dialogue, shops, sky, combat,
 	                      leveling, ground, interserver_port, game_port, max_players);

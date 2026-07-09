@@ -1,6 +1,7 @@
 #include "drop_confirm_dialog.h"
 
 #include "asset_ids.h"
+#include "sound_manager.h"
 #include "content_box.h" // draw_kit_button
 #include "lang.h"
 #include "renderer.h"
@@ -86,7 +87,7 @@ void drop_confirm_dialog::render_contents(renderer& target, int /*page*/, const 
 	                ui_widgets::kit_btn_l_normal, m_cancel_hover, false);
 }
 
-bool drop_confirm_dialog::handle_page_event(const event& incoming, int /*page*/, screen_context& /*ctx*/)
+bool drop_confirm_dialog::handle_page_event(const event& incoming, int /*page*/, screen_context& ctx)
 {
 	if (incoming.type == event_type::mouse_move)
 	{
@@ -103,6 +104,7 @@ bool drop_confirm_dialog::handle_page_event(const event& incoming, int /*page*/,
 		}
 		if (m_drop_rect.contains(incoming.x, incoming.y))
 		{
+			ctx.audio.play_ui_click();
 			if (m_on_result)
 			{
 				m_on_result(true, m_dont_ask);
@@ -112,6 +114,7 @@ bool drop_confirm_dialog::handle_page_event(const event& incoming, int /*page*/,
 		}
 		if (m_cancel_rect.contains(incoming.x, incoming.y))
 		{
+			ctx.audio.play_ui_click();
 			if (m_on_result)
 			{
 				m_on_result(false, false); // don't-ask-again applies only to a confirmed drop, not a cancel

@@ -45,8 +45,6 @@ private:
 	double m_elapsed = 0.0;   // drives the torch flicker
 	std::size_t m_focus = 0;  // sticky focus: 0 = Login, 1 = New Account, 2 = Settings, 3 = Exit
 	int m_pressed = -1;       // button index held down by the mouse, or -1
-	// the looping menu ambiance: started on screen entry, stopped (short fade) on exit via RAII
-	voice_handle m_ambiance = invalid_voice_handle;
 };
 
 } // namespace hb::client

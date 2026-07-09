@@ -1,0 +1,44 @@
+[2026-07-08 21:12:16.712] [INFO] Helbreath World Server 0.1.0-dev
+[2026-07-08 21:12:16.727] [INFO] default config written: worldserver.json
+[2026-07-08 21:12:16.731] [WARN] player.db: migrations directory not found: .\db\player (no migrations applied)
+[2026-07-08 21:12:16.732] [INFO] player.db: open (schema 0)
+[2026-07-08 21:12:16.735] [WARN] gamedata.db: migrations directory not found: .\db\gamedata (no migrations applied)
+[2026-07-08 21:12:16.736] [INFO] gamedata.db: open (schema 0)
+[2026-07-08 21:12:16.739] [WARN] world.db: migrations directory not found: .\db\world (no migrations applied)
+[2026-07-08 21:12:16.740] [INFO] world.db: open (schema 0)
+[2026-07-08 21:12:16.740] [WARN] map directory not found: .\maps
+[2026-07-08 21:12:16.741] [ERROR] world.db: prepare failed: no such table: maps
+[2026-07-08 21:12:16.741] [INFO] map service: 0 active map(s)
+[2026-07-08 21:12:16.741] [ERROR] world.db: prepare failed: no such table: creatures
+[2026-07-08 21:12:16.741] [ERROR] world.db: prepare failed: no such table: maps
+[2026-07-08 21:12:16.741] [ERROR] world.db: prepare failed: no such table: creature_spawns
+[2026-07-08 21:12:16.741] [ERROR] world.db: prepare failed: no such table: creature_spawn_members
+[2026-07-08 21:12:16.741] [INFO] creatures: loaded 0 template(s), 0 active spawn(s), 0 multi-spawn member(s)
+[2026-07-08 21:12:16.742] [ERROR] world.db: prepare failed: no such table: items
+[2026-07-08 21:12:16.742] [ERROR] world.db: prepare failed: no such table: item_effects
+[2026-07-08 21:12:16.742] [ERROR] world.db: prepare failed: no such table: localization
+[2026-07-08 21:12:16.742] [INFO] items: loaded 0 definition(s), 0 localized string(s); 0 effect(s), 0 effect string(s)
+[2026-07-08 21:12:16.742] [ERROR] world.db: prepare failed: no such table: npc_offerings
+[2026-07-08 21:12:16.742] [ERROR] world.db: prepare failed: no such table: npc_greetings
+[2026-07-08 21:12:16.743] [ERROR] world.db: prepare failed: no such table: npc_talk_nodes
+[2026-07-08 21:12:16.743] [ERROR] world.db: prepare failed: no such table: npc_talk_choices
+[2026-07-08 21:12:16.743] [INFO] dialogue: loaded 0 offering(s), 0 greeting(s), 0 node(s), 0 choice(s)
+[2026-07-08 21:12:16.743] [ERROR] world.db: prepare failed: no such table: shops
+[2026-07-08 21:12:16.743] [ERROR] world.db: prepare failed: no such table: shop_items
+[2026-07-08 21:12:16.743] [INFO] shops: loaded 0 shop(s), 0 listing(s)
+[2026-07-08 21:12:16.743] [WARN] spawn rejected: map 'default' is not active/loaded
+[2026-07-08 21:12:16.744] [WARN] starting map 'default' has no valid initial spawn
+[2026-07-08 21:12:16.744] [WARN] spawn rejected: map 'default' is not active/loaded
+[2026-07-08 21:12:16.744] [ERROR] self-test FAIL: initial-point spawn resolves
+[2026-07-08 21:12:16.744] [ERROR] self-test FAIL: starting map loaded
+[2026-07-08 21:12:16.744] [WARN] spawn rejected: map 'nosuchmap' is not active/loaded
+[2026-07-08 21:12:16.744] [INFO] self-test ok: unknown map rejected
+[2026-07-08 21:12:16.744] [WARN] spawn rejected: map 'default' is not active/loaded
+[2026-07-08 21:12:16.744] [INFO] self-test ok: out-of-bounds spawn rejected
+[2026-07-08 21:12:16.744] [INFO] self-test ok: two reservations held
+[2026-07-08 21:12:16.745] [INFO] self-test ok: re-reserve supersedes same account
+[2026-07-08 21:12:16.745] [INFO] self-test ok: claim is single-use
+[2026-07-08 21:12:16.745] [INFO] self-test ok: cancel frees a reservation
+[2026-07-08 21:12:16.745] [INFO] self-test ok: sweep keeps unexpired reservations
+[2026-07-08 21:12:16.745] [INFO] self-test ok: sweep drops expired reservations
+[2026-07-08 21:12:16.745] [INFO] world self-test FAILED

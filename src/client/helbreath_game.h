@@ -18,6 +18,7 @@
 #include <chrono>
 #include <memory>
 #include <optional>
+#include <vector>
 
 namespace hb::client
 {
@@ -99,6 +100,9 @@ private:
 	// the last audio pump instant: render() feeds the engine real elapsed time (fades and positional
 	// tracking are wall-clock, independent of the fixed sim step and any capture-time stepping).
 	std::chrono::steady_clock::time_point m_last_audio_pump = std::chrono::steady_clock::now();
+	// the ordered bulk-load phases (label + blocking load) the loading screen runs under its progress
+	// bar; built in initialize() after the asset holders exist. Handed to screens via screen_context.
+	std::vector<loading_stage> m_loading_stages;
 	std::optional<screen_context> m_screen_context;
 	bool m_quit_requested = false;
 #ifdef DEF_CLAUDE_TESTING

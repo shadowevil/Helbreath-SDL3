@@ -236,6 +236,29 @@ std::optional<map_teleport> map_service::teleport_at(std::string_view map_name, 
 	return std::nullopt;
 }
 
+std::vector<std::string> map_service::dest_maps_of(std::string_view map_name) const
+{
+	std::vector<std::string> dests;
+	const auto found = m_active.find(map_name);
+	if (found == m_active.end())
+	{
+		return dests;
+	}
+	for (const map_teleport& teleport : found->second.teleports)
+	{
+		// skip intra-map warps (dest == this map) - only exits to other maps count
+		if (teleport.dest_map == found->first)
+		{
+			continue;
+		}
+		if (std::find(dests.begin(), dests.end(), teleport.dest_map) == dests.end())
+		{
+			dests.push_back(teleport.dest_map);
+		}
+	}
+	return dests;
+}
+
 void map_service::teleports_in_interest(std::string_view map_name, int cx, int cy, int radius,
                                         std::vector<map_teleport>& out) const
 {

@@ -55,8 +55,12 @@ public:
 	sky_service(const sky_config& config, hb::shared::db::database& gamedata);
 
 	// Resumes the clock + every map's weather from gamedata.db (fresh defaults for new maps) and
-	// seeds a row per map. Call once at boot with the loaded map names.
-	void load(const std::vector<std::string>& map_names);
+	// seeds a row per map. Call once at boot with the loaded map names. `references` maps a building
+	// (indoor map with a single door out) to its outdoor reference map; the reported levels_of walks
+	// that chain so buildings inherit their town's weather (their own seeded row simply is not read).
+	// The default-empty arg keeps existing callers/tests compiling.
+	void load(const std::vector<std::string>& map_names,
+	          const std::unordered_map<std::string, std::string>& references = {});
 
 	// Advances the clock and, on its own sim cadence, every map's weather. now_seconds is the
 	// runtime's monotonic clock.
@@ -106,6 +110,8 @@ private:
 	double m_day_fraction = 0.5; // normalized day share of the cycle (the culling rule applied)
 	hb::shared::db::database& m_gamedata;
 	std::unordered_map<std::string, map_sky> m_maps;
+	// building map -> its outdoor reference map (see load); levels_of resolves this chain outward
+	std::unordered_map<std::string, std::string> m_references;
 	double m_time01 = 0.5; // noon until load() resumes the stored clock
 	double m_last_update_seconds = -1.0;
 	double m_last_sim_seconds = -1.0;

@@ -132,8 +132,10 @@ sky_service::sky_service(const sky_config& config, hb::shared::db::database& gam
 	m_day_fraction = day / 100.0;
 }
 
-void sky_service::load(const std::vector<std::string>& map_names)
+void sky_service::load(const std::vector<std::string>& map_names,
+                       const std::unordered_map<std::string, std::string>& references)
 {
+	m_references = references;
 	// resume the clock (a single row; id 1)
 	const auto clock_rows = m_gamedata.select("world_clock_state", {"time01"}, {{"id", std::int64_t{1}}});
 	if (!clock_rows.empty())
@@ -315,10 +317,34 @@ std::uint16_t sky_service::time_scaled() const
 
 sky_service::sky_levels sky_service::levels_of(std::string_view map_name) const
 {
-	const auto found = m_maps.find(std::string(map_name));
+	// Resolve the reference chain OUTWARD: a building inherits the weather of the first ancestor with no
+	// reference (a real outdoor map). Only the reported levels resolve - the weather SIM still runs on each
+	// map's own row (a building's row simply is not read here). Hop cap + visited guard stop any cycle; a
+	// map must never resolve to itself, so a cycle rests on the last valid hop.
+	constexpr int max_hops = 8;
+	std::string resolved(map_name);
+	for (int hop = 0; hop < max_hops; ++hop)
+	{
+		const auto ref = m_references.find(resolved);
+		if (ref == m_references.end() || ref->second == resolved)
+		{
+			break; // no reference (an outdoor map) or a self-reference: stop here
+		}
+		resolved = ref->second;
+	}
+	const auto found = m_maps.find(resolved);
 	if (found == m_maps.end())
 	{
-		return {};
+		// the resolved reference is not a seeded map: fall back to the original map's own row
+		const auto self = m_maps.find(std::string(map_name));
+		if (self == m_maps.end())
+		{
+			return {};
+		}
+		sky_levels levels;
+		levels.clouds = static_cast<std::uint8_t>(std::lround(self->second.clouds.value * 255.0));
+		levels.weather = static_cast<std::uint8_t>(std::lround(self->second.weather.value * 255.0));
+		return levels;
 	}
 	sky_levels levels;
 	levels.clouds = static_cast<std::uint8_t>(std::lround(found->second.clouds.value * 255.0));

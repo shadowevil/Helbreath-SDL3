@@ -38,3 +38,6 @@ reference/sprites_final/
 # NOTE: stage/ tracking strategy (Git LFS vs untracked) not yet decided. The source asset tree
 # now lives in stage/ as .hba archives (stage/client/data/*.hba, stage/server/db, stage/shared/
 # maps) and those ARE tracked; only the bin-side deploy copies are ignored (the bin/*/ rules above).
+
+# ffmpeg build-tool binary (WAV->OGG for the asset recipe pipeline); large + re-fetchable, never committed
+external/ffmpeg/

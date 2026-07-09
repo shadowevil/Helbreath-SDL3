@@ -94,6 +94,12 @@ public:
 	// not active). The world server calls this on every accepted step to detect a teleport.
 	[[nodiscard]] std::optional<map_teleport> teleport_at(std::string_view map_name, int x, int y) const;
 
+	// The DISTINCT destination maps this map's teleports lead to, EXCLUDING the map itself (a teleport
+	// whose dest == the source is an intra-map warp, not an exit). Empty if the map is unknown or has no
+	// teleports. Used to classify buildings for weather inheritance: exactly one distinct dest == a single
+	// door out (a building), whose dest is its outdoor reference map.
+	[[nodiscard]] std::vector<std::string> dest_maps_of(std::string_view map_name) const;
+
 	// Appends every teleport tile on map_name within Chebyshev `radius` tiles of (cx, cy) to `out` - the
 	// per-player teleport-tile AOI query (the client renders these, e.g. a debug tint). Linear scan, like
 	// objects_in_interest; teleport tiles are few per map.

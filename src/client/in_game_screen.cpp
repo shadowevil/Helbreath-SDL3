@@ -650,6 +650,7 @@ in_game_screen::in_game_screen(screen_context& context, std::string world_host,
 	  m_camera(view_width, view_height, character_anchor_x, character_anchor_y, tile_pixels),
 	  m_hitmask(context.archives, context.entity_registry)
 {
+	m_context.audio.play_ambiance_bed(""); // entering the world ends the shared menu ambiance bed
 	m_camera.follow(m_player); // the view tracks the local player by default
 	reset_session_view_state(); // a clean dev view-state + run latch for this enter
 	apply_camera_zoom(default_camera_zoom); // seat the hard-coded zoom (view size + radii); not a user setting
@@ -788,6 +789,7 @@ in_game_screen::in_game_screen(screen_context& context, local_test test)
 	  m_camera(view_width, view_height, character_anchor_x, character_anchor_y, tile_pixels),
 	  m_hitmask(context.archives, context.entity_registry)
 {
+	m_context.audio.play_ambiance_bed(""); // entering the world ends the shared menu ambiance bed
 	m_camera.follow(m_player); // the view tracks the spawned player by default
 	reset_session_view_state(); // a clean dev view-state + run latch for this enter (test modes set theirs below)
 	apply_camera_zoom(default_camera_zoom); // seat the hard-coded zoom (view size + radii); not a user setting
@@ -811,6 +813,26 @@ in_game_screen::in_game_screen(screen_context& context, local_test test)
 	// placeholder pools so the vital bars are visible in the server-less map/HUD test (incl. a partial exp bar)
 	m_vitals = {51, 72, 27, 27, 30, 30, 100, 100, 40, 100, 1};
 	m_phase = phase::entered;
+
+#ifdef DEF_CLAUDE_TESTING
+	// HB_VITALS=<hp>,<mp>,<sp>,<hunger> overrides the current vital pools (maxes stay at the placeholders
+	// above) so the HUD-bar fills can be posed empty / partial / full for alignment captures.
+#pragma warning(suppress : 4996)
+	if (const char* vitals_spec = std::getenv("HB_VITALS"))
+	{
+		int hp = m_vitals.hp;
+		int mp = m_vitals.mp;
+		int sp = m_vitals.sp;
+		int hunger = m_vitals.hunger;
+		if (sscanf_s(vitals_spec, "%d,%d,%d,%d", &hp, &mp, &sp, &hunger) >= 1)
+		{
+			m_vitals.hp = hp;
+			m_vitals.mp = mp;
+			m_vitals.sp = sp;
+			m_vitals.hunger = hunger;
+		}
+	}
+#endif
 
 	if (test.mode == "inventory")
 	{
@@ -984,6 +1006,8 @@ in_game_screen::~in_game_screen()
 	// leaving the world: positional sounds lose their reference point, so they play flat again
 	// (menus never trigger world audio; the next in-world screen re-seats the listener)
 	m_context.audio.clear_listener();
+	// fade the time-of-day ambiance bed out so it does not linger under the menu ambiance
+	m_ambient.stop(m_context.audio);
 }
 
 void in_game_screen::apply_camera_zoom(float zoom)
@@ -1571,11 +1595,13 @@ void in_game_screen::draw_world_sorted(renderer& target, double extra_seconds)
 	const int origin_y = m_camera.origin_y();
 	const int radius_squared = m_object_render_radius_tiles * m_object_render_radius_tiles;
 
-	// One renderable: an object OR an entity, keyed by its anchor TILE for depth. Greater tile_y
-	// (then greater tile_x) draws LAST = on top - the original's row-major (y then x) object order.
-	// On a tie an entity (tie = 1) draws after a same-tile object (tie = 0), so a character stands in
-	// front of a ground decal on its tile. Tall objects sort by their BASE tile, so a character one
-	// row below a tree correctly overdraws it.
+	// One renderable: an object, an entity, a ground item, OR a falling rain streak, keyed by its
+	// anchor TILE for depth. Greater tile_y (then greater tile_x) draws LAST = on top - the original's
+	// row-major (y then x) object order. On a tie an entity (tie = 1) draws after a same-tile object
+	// (tie = 0), so a character stands in front of a ground decal on its tile; a rain streak (tie = 2)
+	// draws in front of both on its impact tile - rain is the frontmost thing in the air on the tile
+	// it lands on. Tall objects sort by their BASE tile, so a character one row below a tree correctly
+	// overdraws it.
 	struct draw_item
 	{
 		int tile_y = 0;
@@ -1586,7 +1612,9 @@ void in_game_screen::draw_world_sorted(renderer& target, double extra_seconds)
 		bool is_creature = false; // entities only: pick creature_renderer vs player_renderer
 		double fade_elapsed = -1.0; // entities only: >= 0 = a fading corpse, drawn at decreasing alpha
 		const ground_item* ground = nullptr; // a ground item lying on a tile (tie 0, under entities)
+		int streak_index = -1; // >= 0 = a falling rain streak, drawn by the weather at this index
 	};
+	constexpr int streak_draw_tie = 2; // a streak draws after the object/entity on its impact tile
 	std::vector<draw_item> items;
 	items.reserve(m_map_objects.size() + m_remote_entities.size() + 1);
 
@@ -1644,6 +1672,26 @@ void in_game_screen::draw_world_sorted(renderer& target, double extra_seconds)
 		d.ground = gi;
 		items.push_back(d);
 	}
+	// falling rain streaks: each is keyed by the WORLD point it lands on, converted to that tile, so
+	// draw_falling_streak interleaves with the objects/entities above by depth (a drop in front of a
+	// prop draws over it, one behind is occluded). The ground splashes stay under everything, drawn
+	// already in draw_ground_splashes; only the airborne streaks join this sorted pass.
+	const std::size_t streak_count = m_weather.falling_streak_count();
+	for (std::size_t s = 0; s < streak_count; ++s)
+	{
+		float impact_world_x = 0.0f;
+		float impact_world_y = 0.0f;
+		if (!m_weather.falling_streak_impact(s, impact_world_x, impact_world_y))
+		{
+			continue;
+		}
+		draw_item d;
+		d.tile_y = static_cast<int>(std::floor(impact_world_y / tile_pixels));
+		d.tile_x = static_cast<int>(std::floor(impact_world_x / tile_pixels));
+		d.tie = streak_draw_tie;
+		d.streak_index = static_cast<int>(s);
+		items.push_back(d);
+	}
 
 	std::ranges::sort(items, [](const draw_item& a, const draw_item& b)
 	{
@@ -1657,7 +1705,13 @@ void in_game_screen::draw_world_sorted(renderer& target, double extra_seconds)
 	const shadow_mode shadow = m_context.graphics.shadow;
 	for (const draw_item& item : items)
 	{
-		if (item.ground != nullptr)
+		if (item.streak_index >= 0)
+		{
+			// a falling rain streak at its depth slot: the weather draws it (unchanged look), now
+			// interleaved with the world by the tile it lands on instead of all under the objects
+			m_weather.draw_falling_streak(target, static_cast<std::size_t>(item.streak_index));
+		}
+		else if (item.ground != nullptr)
 		{
 			// an item lying on the tile: its ground icon (item_atlases sprite 0), faded for non-owners during
 			// the owner-protection window. Anchored at the tile pixel; the frame's own pivot positions it.
@@ -4151,26 +4205,57 @@ void in_game_screen::draw_fps_counter(renderer& target)
 	}
 }
 
+in_game_screen::hud_transform in_game_screen::hud_bg_transform() const
+{
+	// The HUD's single hud_width x hud_height background frame mapped to its on-screen rect, scaled about
+	// the window's bottom-centre by the action-bar scale. Everything else on the HUD anchors INSIDE this
+	// rect (see hud_scale_rect) so it tracks the background's baked grooves instead of drifting off them.
+	const float s = effective_action_bar_scale(m_context.graphics.action_bar_scale);
+	const float cx = view_width / 2.0f;                                          // the bar is authored around the 640 centre...
+	const float win_cx = static_cast<float>(m_context.target.ui_width()) / 2.0f; // ...and re-centred on the
+	const float cy = static_cast<float>(view_height);                           // window's bottom-centre
+	const float bg_left = win_cx + (static_cast<float>(hud_x) - cx) * s;
+	const float bg_top = cy + (static_cast<float>(hud_y) - cy) * s;
+	// round the far edges too, then take the REAL scale as (rounded dest size / authored size): the
+	// background bitmap is drawn at exactly this size, so children sized by this same scale line up with
+	// its grooves. Using the ideal `s` instead drifts them a pixel apart at reduced scale.
+	const int bg_x0 = static_cast<int>(std::lround(bg_left));
+	const int bg_y0 = static_cast<int>(std::lround(bg_top));
+	const int bg_x1 = static_cast<int>(std::lround(bg_left + static_cast<float>(hud_width) * s));
+	const int bg_y1 = static_cast<int>(std::lround(bg_top + static_cast<float>(hud_height) * s));
+	hud_transform t;
+	t.origin_x = bg_x0;
+	t.origin_y = bg_y0;
+	t.scale_x = static_cast<float>(bg_x1 - bg_x0) / static_cast<float>(hud_width);
+	t.scale_y = static_cast<float>(bg_y1 - bg_y0) / static_cast<float>(hud_height);
+	return t;
+}
+
 rect in_game_screen::hud_scale_rect(const rect& r) const
 {
-	const float s = effective_action_bar_scale(m_context.graphics.action_bar_scale);
-	const float cx = view_width / 2.0f; // the bar is authored around the 640 centre...
-	const float win_cx = static_cast<float>(m_context.target.ui_width()) / 2.0f; // ...and re-centred on the
-	const float cy = static_cast<float>(view_height);                            // window's bottom-centre
-	return rect{static_cast<int>(std::lround(win_cx + (static_cast<float>(r.x) - cx) * s)),
-	            static_cast<int>(std::lround(cy + (static_cast<float>(r.y) - cy) * s)),
-	            std::max(1, static_cast<int>(std::lround(static_cast<float>(r.width) * s))),
-	            std::max(1, static_cast<int>(std::lround(static_cast<float>(r.height) * s)))};
+	// Map a HUD-local rect INSIDE the background's on-screen rect, by the background's real scale. Snap by
+	// EDGE, not by size: round each edge's absolute position and take the size as the difference, so rects
+	// that share an authored edge still share a screen edge (a vertical fill's clip keeps a common bottom
+	// edge with its bar; adjacent pieces do not seam) - and, because the scale matches the background, a
+	// fill lands squarely in its baked groove at any action-bar scale.
+	const hud_transform t = hud_bg_transform();
+	const float left = t.origin_x + (static_cast<float>(r.x) - static_cast<float>(hud_x)) * t.scale_x;
+	const float top = t.origin_y + (static_cast<float>(r.y) - static_cast<float>(hud_y)) * t.scale_y;
+	const int x0 = static_cast<int>(std::lround(left));
+	const int y0 = static_cast<int>(std::lround(top));
+	const int x1 = static_cast<int>(std::lround(left + static_cast<float>(r.width) * t.scale_x));
+	const int y1 = static_cast<int>(std::lround(top + static_cast<float>(r.height) * t.scale_y));
+	return rect{x0, y0, std::max(1, x1 - x0), std::max(1, y1 - y0)};
 }
 
 void in_game_screen::hud_local_point(int screen_x, int screen_y, int& local_x, int& local_y) const
 {
-	const float s = effective_action_bar_scale(m_context.graphics.action_bar_scale);
-	const float cx = view_width / 2.0f;
-	const float win_cx = static_cast<float>(m_context.target.ui_width()) / 2.0f;
-	const float cy = static_cast<float>(view_height);
-	local_x = static_cast<int>(std::lround(cx + (static_cast<float>(screen_x) - win_cx) / s));
-	local_y = static_cast<int>(std::lround(cy + (static_cast<float>(screen_y) - cy) / s));
+	// inverse of hud_scale_rect: screen point back into unscaled HUD-local space for hit-testing.
+	const hud_transform t = hud_bg_transform();
+	local_x = static_cast<int>(
+		std::lround(static_cast<float>(hud_x) + (static_cast<float>(screen_x) - t.origin_x) / t.scale_x));
+	local_y = static_cast<int>(
+		std::lround(static_cast<float>(hud_y) + (static_cast<float>(screen_y) - t.origin_y) / t.scale_y));
 }
 
 void in_game_screen::leave_to_menu()
@@ -4441,12 +4526,17 @@ void in_game_screen::handle_event(const event& incoming)
 				{
 					if (!m_player_dead) // a dead player cannot change stance until revive
 					{
+						m_context.audio.play_ui_click();
 						m_player.set_combat_stance(!m_player.is_combat_stance());
 					}
 				}
 				else
 				{
 					const int cell = hud_action_cell_at(m_context.ui_widgets[ui_widgets::hud], hud_px, hud_py);
+					if (cell >= 0)
+					{
+						m_context.audio.play_ui_click(); // every action-grid cell click clicks
+					}
 					if (cell == hud_settings_cell)
 					{
 						// the bottom-right action button is the ONLY way to open Settings (user rule)
@@ -4663,6 +4753,26 @@ void in_game_screen::update(double step_seconds)
 	m_weather.set_view_origin(m_camera.to_world_x(0), m_camera.to_world_y(0));
 	m_weather.set_day_strength(m_light.time_strength()); // warm day shadows, blue night ones
 	m_weather.update(step_seconds, rain_ground_probe());
+	// the in-world ambiance: the time-of-day nature bed rides the SAME server clock the light does
+	// (crossfading dawn/day/night, rotating variations; indoor / perpetual-night maps duck it low), and
+	// the rain / storm-rumble / thunderstrike weather layers ride the CURRENT map's precipitation. Driven
+	// AFTER m_weather.update so weather01 and the lightning flash are this frame's values; the listener is
+	// the camera center set at the top of update (the same point fed to audio.set_listener).
+	const weather_system::flash_light ambient_flash = m_weather.current_flash_light();
+	ambient_director::ambient_inputs ambient_in{};
+	ambient_in.sky_time01 = m_sky_time01;
+	// outdoor uses the visual/hook-able weather (shelter-zeroed, and the HB_WEATHER hook can override it for
+	// posed shots); indoor/underground uses the RAW server value (the building's reference weather the server
+	// now sends) so indoor rain hears the outside without showing rain particles indoors
+	ambient_in.weather01 = (m_map_light == map_environment::map_light::cycle) ? m_weather.weather01()
+	                                                                          : m_sky_weather01;
+	ambient_in.map_kind = m_map_light;
+	ambient_in.flash_active = ambient_flash.strength > 0.0; // a lit flash; a rising edge schedules a strike
+	ambient_in.flash_x = ambient_flash.world_x;
+	ambient_in.flash_y = ambient_flash.world_y;
+	ambient_in.listener_x = m_camera.center_x();
+	ambient_in.listener_y = m_camera.center_y();
+	m_ambient.update(step_seconds, ambient_in, m_context.audio);
 	if (m_recall_cooldown_seconds > 0.0)
 	{
 		m_recall_cooldown_seconds = std::max(0.0, m_recall_cooldown_seconds - step_seconds);
@@ -6149,11 +6259,13 @@ void in_game_screen::render(renderer& target)
 				draw_tile_tints(target); // teleport/object/non-walkable tints, on the ground beneath objects
 			}
 #endif
-			// the rain lives at TILE LEVEL: streaks and ground splashes draw over the bare ground
-			// but BEFORE the objects/entities below, so the world occludes the weather and the
-			// light layer shades it (dark rain at night, lamplit rain inside the pools)
+			// the rain's ground SPLASHES lie at TILE LEVEL: ripples and specks draw over the bare
+			// ground but BEFORE the objects/entities below, so the world occludes them and the light
+			// layer shades them. The falling STREAKS are NOT drawn here - draw_world_sorted below
+			// interleaves each one by its own impact tile, so a drop in front of a prop draws over
+			// it and one behind is occluded (set_view_origin stays current for that pass too).
 			m_weather.set_view_origin(m_camera.to_world_x(0), m_camera.to_world_y(0));
-			m_weather.draw_ground_weather(target);
+			m_weather.draw_ground_splashes(target);
 			// Objects, the player, and other entities all draw in ONE depth-sorted pass (by tile y, then
 			// x) so nearer-the-camera (greater y, then greater x) draws on top - the original's row-major
 			// object order. Each caster's projected shadow is drawn just before its own sprite (so it lands

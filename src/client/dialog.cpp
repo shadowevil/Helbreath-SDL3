@@ -1,6 +1,7 @@
 #include "dialog.h"
 
 #include "asset_ids.h"
+#include "sound_manager.h"
 #include "content_box.h"
 #include "font.h"
 #include "graphics_settings.h"
@@ -463,6 +464,7 @@ bool dialog::handle_event(const event& incoming_raw, screen_context& ctx)
 		}
 		if (can_close() && content_box_close_rect(kit, m_panel).contains(incoming.x, incoming.y))
 		{
+			ctx.audio.play_ui_click();
 			request_close();
 			return true;
 		}
@@ -1150,7 +1152,7 @@ void confirm_dialog::render_contents(renderer& target, int /*page*/, const rect&
 	                m_revert_hover, false);
 }
 
-bool confirm_dialog::handle_page_event(const event& incoming, int /*page*/, screen_context& /*ctx*/)
+bool confirm_dialog::handle_page_event(const event& incoming, int /*page*/, screen_context& ctx)
 {
 	if (incoming.type == event_type::mouse_move)
 	{
@@ -1162,6 +1164,7 @@ bool confirm_dialog::handle_page_event(const event& incoming, int /*page*/, scre
 	{
 		if (m_keep_rect.contains(incoming.x, incoming.y))
 		{
+			ctx.audio.play_ui_click();
 			if (m_on_keep)
 			{
 				m_on_keep();
@@ -1171,6 +1174,7 @@ bool confirm_dialog::handle_page_event(const event& incoming, int /*page*/, scre
 		}
 		if (m_revert_rect.contains(incoming.x, incoming.y))
 		{
+			ctx.audio.play_ui_click();
 			if (m_on_revert)
 			{
 				m_on_revert();

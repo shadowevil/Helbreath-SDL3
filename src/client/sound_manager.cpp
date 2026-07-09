@@ -36,6 +36,13 @@ constexpr double voice_stop_fade_seconds = 0.25;
 constexpr double music_crossfade_seconds = 1.5;
 constexpr int music_slot_count = 2; // current track + the one fading out
 
+// the persistent ambiance BED crossfades over this when swapping ids (>= 1s so the swap is inaudible).
+constexpr double ambiance_crossfade_seconds = 1.5;
+
+// a director fade ramp with 0 duration snaps in one frame; guard the divide against that (and against
+// a stalled frame producing a huge step) with this floor.
+constexpr double min_fade_seconds = 1.0e-4;
+
 // --- the 1999 positional model (reference/original/Client/Game.cpp CGame::PlaySound ~20881) ---
 // The original attenuated by -200 millibels (-2 dB) per tile of Chebyshev distance from the view
 // center, capped the distance at 10, and SKIPPED any sound past the -2000 mB cutoff - i.e. 10+
@@ -56,7 +63,7 @@ constexpr std::uint32_t handle_index_mask = (1u << handle_index_bits) - 1;
 static_assert(voice_budget < static_cast<int>(handle_index_mask), "voice index must fit the handle");
 
 // the conventional interface-feedback id every widget activation plays (see play_ui_click)
-constexpr std::string_view ui_click_sound_id = "ui_click";
+constexpr std::string_view ui_click_sound_id = "ui_button_press";
 
 [[nodiscard]] float volume_percent_to_gain(int volume_percent)
 {
@@ -105,6 +112,12 @@ struct sound_manager::impl
 		double world_y = 0.0;
 		sound_channel channel = sound_channel::effect;
 		float base_gain = 1.0f;            // the sound_def gain
+		// the director fade multiplier (crossfade in/out, weather duck): ramps from `fade` toward
+		// `fade_target` over `fade_seconds`, layered on top of the mix. Mirrors music_slot's crossfade.
+		// A target of 0 releases the voice once it reaches silence (fade_out_and_stop / crossfade-out).
+		float fade = 1.0f;
+		float fade_target = 1.0f;
+		double fade_seconds = 0.0;         // ramp duration for the current fade (0 = snap)
 		float pitch = 1.0f;
 		std::uint32_t generation = 0;      // bumped on release/steal to invalidate old handles
 		std::uint64_t started_at_ms = 0;   // steal-oldest tiebreak
@@ -216,6 +229,9 @@ struct sound_manager::impl
 		{
 			gain *= static_cast<float>(std::clamp(slot.stop_fade_remaining / voice_stop_fade_seconds, 0.0, 1.0));
 		}
+		// the director fade (crossfade / duck / gentle fade-out) layers on top of everything else; a
+		// voice can carry both a stop fade and a director fade (they simply multiply).
+		gain *= std::clamp(slot.fade, 0.0f, 1.0f);
 		out_volume = gain;
 		out_pan = pan;
 	}
@@ -413,6 +429,9 @@ struct sound_manager::impl
 		slot.positional = def.positional;
 		slot.stopping = false;
 		slot.stop_fade_remaining = 0.0;
+		slot.fade = 1.0f;         // default full; play_loop(fade_in) overrides to fade up from 0
+		slot.fade_target = 1.0f;
+		slot.fade_seconds = 0.0;
 		slot.world_x = world_x;
 		slot.world_y = world_y;
 		slot.channel = def.channel;
@@ -547,6 +566,25 @@ struct sound_manager::impl
 					continue;
 				}
 			}
+			// the director fade ramp (crossfade / duck / fade-out-and-stop): move `fade` toward its
+			// target linearly, then release the voice if it faded to silence on a zero target.
+			if (slot.fade != slot.fade_target)
+			{
+				const float fade_step = static_cast<float>(step / std::max(slot.fade_seconds, min_fade_seconds));
+				if (slot.fade < slot.fade_target)
+				{
+					slot.fade = std::min(slot.fade + fade_step, slot.fade_target);
+				}
+				else
+				{
+					slot.fade = std::max(slot.fade - fade_step, slot.fade_target);
+				}
+			}
+			if (slot.fade_target <= 0.0f && slot.fade <= 0.0f)
+			{
+				release_voice(slot); // a crossfade-out / fade_out_and_stop reached silence
+				continue;
+			}
 			// re-applies live volume/mute changes and tracks the moving listener (positional)
 			refresh_voice(slot);
 		}
@@ -612,7 +650,27 @@ sound_manager::~sound_manager() = default;
 
 void sound_manager::update(double frame_seconds)
 {
+	advance_ambiance_bed(frame_seconds);
 	m_impl->update(frame_seconds);
+}
+
+void sound_manager::advance_ambiance_bed(double frame_seconds)
+{
+	// Loop the persistent bed with a crossfade instead of ma_sound's hard seam: a crossfade before the
+	// current pass ends, start a fresh pass of the SAME bed fading in and dissolve the old one out, so
+	// the loop layers the tail over the head (the long front-end menu bed never clicks at its seam). A
+	// swap to a different bed / silence is play_ambiance_bed's own crossfade, not this.
+	if (m_ambiance_bed == invalid_voice_handle || m_ambiance_bed_id.empty() || m_ambiance_bed_length <= 0.0)
+	{
+		return;
+	}
+	m_ambiance_bed_elapsed += frame_seconds;
+	if (m_ambiance_bed_elapsed >= m_ambiance_bed_length - ambiance_crossfade_seconds)
+	{
+		fade_out_and_stop(m_ambiance_bed, ambiance_crossfade_seconds);
+		m_ambiance_bed = play_loop(m_ambiance_bed_id, ambiance_crossfade_seconds);
+		m_ambiance_bed_elapsed = 0.0;
+	}
 }
 
 void sound_manager::play(std::string_view sound_id)
@@ -650,6 +708,102 @@ voice_handle sound_manager::play_loop(std::string_view sound_id, double world_x,
 	}
 	const impl::voice_slot& slot = m_impl->voices[static_cast<std::size_t>(index)];
 	return (slot.generation << handle_index_bits) | static_cast<voice_handle>(index + 1);
+}
+
+voice_handle sound_manager::play_loop(std::string_view sound_id, double fade_in_seconds)
+{
+	const voice_handle handle = play_loop(sound_id);
+	if (handle == invalid_voice_handle)
+	{
+		return invalid_voice_handle;
+	}
+	// start silent and ramp up: the crossfade-in half of a bed swap.
+	const int index = static_cast<int>(handle & handle_index_mask) - 1;
+	impl::voice_slot& slot = m_impl->voices[static_cast<std::size_t>(index)];
+	slot.fade = 0.0f;
+	slot.fade_target = 1.0f;
+	slot.fade_seconds = fade_in_seconds;
+	m_impl->refresh_voice(slot); // apply the silent start this frame (no first-frame blip at full volume)
+	return handle;
+}
+
+void sound_manager::fade_voice(voice_handle handle, float target, double seconds)
+{
+	if (handle == invalid_voice_handle)
+	{
+		return;
+	}
+	const int index = static_cast<int>(handle & handle_index_mask) - 1;
+	const std::uint32_t generation = handle >> handle_index_bits;
+	if (index < 0 || index >= voice_budget)
+	{
+		return;
+	}
+	impl::voice_slot& slot = m_impl->voices[static_cast<std::size_t>(index)];
+	if (!slot.in_use || slot.generation != generation)
+	{
+		return; // stale handle (ended or stolen) - harmless no-op
+	}
+	slot.fade_target = std::clamp(target, 0.0f, 1.0f);
+	slot.fade_seconds = seconds;
+}
+
+void sound_manager::fade_out_and_stop(voice_handle handle, double seconds)
+{
+	// target 0: the pump releases the voice once the ramp reaches silence.
+	fade_voice(handle, 0.0f, seconds);
+}
+
+double sound_manager::sound_length_seconds(std::string_view sound_id)
+{
+	const sound_catalog::sound_def* def = sound_catalog::get(sound_id);
+	if (def == nullptr)
+	{
+		return 0.0;
+	}
+	const audio::pcm_clip* clip = m_impl->ensure_clip(def->path, def->channel);
+	return clip != nullptr ? clip->seconds() : 0.0;
+}
+
+bool sound_manager::voice_active(voice_handle handle) const
+{
+	if (handle == invalid_voice_handle)
+	{
+		return false;
+	}
+	const int index = static_cast<int>(handle & handle_index_mask) - 1;
+	const std::uint32_t generation = handle >> handle_index_bits;
+	if (index < 0 || index >= voice_budget)
+	{
+		return false;
+	}
+	const impl::voice_slot& slot = m_impl->voices[static_cast<std::size_t>(index)];
+	return slot.in_use && slot.generation == generation;
+}
+
+void sound_manager::play_ambiance_bed(std::string_view sound_id)
+{
+	// already playing this bed: let it continue seamlessly across the screen change (never restart it)
+	if (sound_id == m_ambiance_bed_id)
+	{
+		return;
+	}
+	if (m_ambiance_bed != invalid_voice_handle)
+	{
+		// a real crossfade: dissolve the old bed over the same window the new one fades in over, so
+		// the swap is inaudible (an empty new id is simply a fade-out to silence).
+		fade_out_and_stop(m_ambiance_bed, ambiance_crossfade_seconds);
+		m_ambiance_bed = invalid_voice_handle;
+	}
+	m_ambiance_bed_id = std::string(sound_id);
+	m_ambiance_bed_elapsed = 0.0;
+	m_ambiance_bed_length = 0.0;
+	if (!sound_id.empty())
+	{
+		// cache the length up front so advance_ambiance_bed knows when to fire the loop crossfade.
+		m_ambiance_bed_length = sound_length_seconds(sound_id);
+		m_ambiance_bed = play_loop(sound_id, ambiance_crossfade_seconds);
+	}
 }
 
 void sound_manager::stop(voice_handle handle)

@@ -89,10 +89,24 @@ public:
 
 	// Cloud shadows: lumpy drifting clusters drawn INTO the light layer (between begin/end).
 	void draw_cloud_shadows(renderer& target);
-	// Rain streaks + ground ripples/splash specks, drawn at TILE LEVEL: right after the ground
-	// tiles and BEFORE objects/entities, so the world draws over the rain (user spec - drops must
-	// not paint across players and props) and the light layer shades it like everything else.
-	void draw_ground_weather(renderer& target);
+	// Ground ripples + splash specks ONLY, drawn at TILE LEVEL right after the ground tiles and
+	// BEFORE objects/entities: they lie on the bare ground, so the whole world draws over them.
+	// The falling STREAKS are no longer drawn here - each one is now depth-sorted into the object
+	// pass by its own impact tile (see falling_streak_* below), so a drop in front of a prop draws
+	// over it and one behind is occluded (user spec). The light layer shades both the same way.
+	void draw_ground_splashes(renderer& target);
+
+	// The falling streaks, exposed for the world's depth-sorted pass. The caller queues one entry per
+	// streak keyed by its impact tile (falling_streak_impact) alongside the objects/entities, sorts
+	// the lot by tile, then calls draw_falling_streak in that order - so streaks interleave with the
+	// world by depth instead of all painting under it. set_view_origin() must be current first, like
+	// every world-anchored weather draw.
+	[[nodiscard]] std::size_t falling_streak_count() const { return m_drops.size(); }
+	// The WORLD impact point of streak `index` - the tile it falls onto, which is its sort key.
+	[[nodiscard]] bool falling_streak_impact(std::size_t index, float& world_x, float& world_y) const;
+	// Draws streak `index` exactly as it looked before (same slant, length, alpha, off-view cull) -
+	// only WHEN it draws (its z-order) has changed, not how it looks.
+	void draw_falling_streak(renderer& target, std::size_t index) const;
 	// The lightning strike is REAL LIGHT (user spec): the wash draws INTO the light layer (between
 	// begin/end, after the local lights), so it genuinely lights the scene - washing out the night
 	// ambient and the cloud shadows, brightening the world toward its own colors.

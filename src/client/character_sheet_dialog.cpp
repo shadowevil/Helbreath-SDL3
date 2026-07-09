@@ -2,6 +2,7 @@
 
 #include "appearance_colors.h"
 #include "asset_ids.h"
+#include "sound_manager.h"
 #include "content_box.h" // draw_kit_button (the Level-Up footer button)
 #include "item_catalog.h"
 #include "item_ui_constants.h"
@@ -696,7 +697,7 @@ void character_sheet_dialog::render_page_footer(renderer& target, int /*page*/, 
 }
 
 bool character_sheet_dialog::handle_page_footer_event(const event& incoming, int /*page*/, const rect& footer,
-                                                      screen_context& /*ctx*/)
+                                                      screen_context& ctx)
 {
 	const rect button = level_up_button_rect(footer);
 	if (incoming.type == event_type::mouse_move)
@@ -707,6 +708,7 @@ bool character_sheet_dialog::handle_page_footer_event(const event& incoming, int
 	if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left &&
 	    button.contains(incoming.x, incoming.y) && m_on_level_up)
 	{
+		ctx.audio.play_ui_click();
 		m_on_level_up();
 		return true;
 	}

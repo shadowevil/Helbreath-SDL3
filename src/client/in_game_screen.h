@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ambient_director.h"
 #include "camera.h"
 #include "creature_hitmask.h"
 #include "dialog.h"
@@ -705,6 +706,9 @@ private:
 	double m_sky_time01 = light_default_time; // the server's world clock (t in the light model)
 	double m_sky_clouds01 = 0.0;              // the server's levels for THIS map
 	double m_sky_weather01 = 0.0;
+	// the in-world time-of-day ambiance bed: crossfades dawn/day/night nature beds against m_sky_time01
+	// each frame (separate from the front-end menu bed the sound_manager owns).
+	ambient_director m_ambient;
 #ifdef DEF_CLAUDE_TESTING
 	// capture hooks: HB_LIGHT / HB_WEATHER pin the sky locally, overriding the server (headless
 	// screenshots need a posed sky; the Debug-tab steering controls are gone - the server owns it)
@@ -798,6 +802,17 @@ private:
 	// the action-bar scale (graphics.action_bar_scale) is applied at render time about the HUD's
 	// bottom-centre (the sanctioned draw-scale exception). hud_scale_rect maps a HUD rect to its scaled
 	// on-screen rect; hud_local_point maps a screen point back into unscaled HUD space for hit-testing.
+	// The whole HUD is one 640x82 background frame the GPU scales as a bitmap, with every bar / portrait
+	// / grid drawn ON it: children must scale by the background's REAL (rounded) on-screen size, not the
+	// ideal scale, or a child and the groove it sits in drift a pixel apart at reduced scale.
+	struct hud_transform
+	{
+		int origin_x = 0; // on-screen top-left of the background's dest rect
+		int origin_y = 0;
+		float scale_x = 1.0f; // the background's actual per-axis scale (dest size / 640 x 82)
+		float scale_y = 1.0f;
+	};
+	[[nodiscard]] hud_transform hud_bg_transform() const;
 	[[nodiscard]] rect hud_scale_rect(const rect& r) const;
 	void hud_local_point(int screen_x, int screen_y, int& local_x, int& local_y) const;
 

@@ -551,16 +551,15 @@ void weather_system::draw_cloud_shadows(renderer& target)
 	}
 }
 
-void weather_system::draw_ground_weather(renderer& target)
+void weather_system::draw_ground_splashes(renderer& target)
 {
-	const weather_tuning tuning = weather_tuning_at(m_weather01);
 	if (m_ripple_ring == nullptr)
 	{
 		m_ripple_ring = make_ring(target, ripple_texture_size);
 	}
 	const auto view_x = [&](float world_x) { return static_cast<float>(world_x - m_view_left); };
 	const auto view_y = [&](float world_y) { return static_cast<float>(world_y - m_view_top); };
-	// ripples first (they lie on the ground, under the falling streaks)
+	// ripples first (they lie flat on the ground, under the splash specks)
 	const rect ring_source{0, 0, ripple_texture_size, ripple_texture_size};
 	for (const ripple& r : m_ripples)
 	{
@@ -581,29 +580,49 @@ void weather_system::draw_ground_weather(renderer& target)
 		                      speck_size_pixels},
 		                 color{speck_color.r, speck_color.g, speck_color.b, alpha});
 	}
-	// the rain itself: each drop draws up-wind of its impact point by its remaining fall - a short
-	// slanted streak sliding toward a FIXED world spot (walkable ground only, so no rooftop rain)
-	for (const drop& d : m_drops)
+}
+
+bool weather_system::falling_streak_impact(std::size_t index, float& world_x, float& world_y) const
+{
+	if (index >= m_drops.size())
 	{
-		const float head_x = view_x(d.impact_x) + d.height * wind_shear;
-		const float head_y = view_y(d.impact_y) - d.height;
-		if (head_x < -tuning.streak_length || head_x > static_cast<float>(m_view_width) + tuning.streak_length
-		    || head_y < -tuning.streak_length
-		    || head_y > static_cast<float>(m_view_height) + tuning.streak_length)
-		{
-			continue;
-		}
-		const int steps = static_cast<int>(tuning.streak_length);
-		for (int i = 0; i < steps; i += 2)
-		{
-			const float t = static_cast<float>(i);
-			const auto alpha = static_cast<std::uint8_t>(
-				rain_streak_color.a - i * rain_streak_color.a / (steps > 0 ? steps : 1));
-			target.fill_rect(rect{static_cast<int>(std::lround(head_x + t * wind_shear)),
-			                      static_cast<int>(std::lround(head_y - t)), 1, 2},
-			                 color{rain_streak_color.r, rain_streak_color.g, rain_streak_color.b,
-			                       alpha});
-		}
+		return false;
+	}
+	const drop& d = m_drops[index];
+	world_x = d.impact_x;
+	world_y = d.impact_y;
+	return true;
+}
+
+void weather_system::draw_falling_streak(renderer& target, std::size_t index) const
+{
+	if (index >= m_drops.size())
+	{
+		return;
+	}
+	// the streak draws up-wind of its impact point by its remaining fall - a short slanted line
+	// sliding toward a FIXED world spot. Look is unchanged from the old draw_ground_weather loop;
+	// only WHEN it draws changed (the caller now interleaves it with the world by its impact tile).
+	const weather_tuning tuning = weather_tuning_at(m_weather01);
+	const drop& d = m_drops[index];
+	const float head_x = static_cast<float>(d.impact_x - m_view_left) + d.height * wind_shear;
+	const float head_y = static_cast<float>(d.impact_y - m_view_top) - d.height;
+	if (head_x < -tuning.streak_length || head_x > static_cast<float>(m_view_width) + tuning.streak_length
+	    || head_y < -tuning.streak_length
+	    || head_y > static_cast<float>(m_view_height) + tuning.streak_length)
+	{
+		return; // off-view this frame (the same cull the ground-level loop applied)
+	}
+	const int steps = static_cast<int>(tuning.streak_length);
+	for (int i = 0; i < steps; i += 2)
+	{
+		const float t = static_cast<float>(i);
+		const auto alpha = static_cast<std::uint8_t>(
+			rain_streak_color.a - i * rain_streak_color.a / (steps > 0 ? steps : 1));
+		target.fill_rect(rect{static_cast<int>(std::lround(head_x + t * wind_shear)),
+		                      static_cast<int>(std::lround(head_y - t)), 1, 2},
+		                 color{rain_streak_color.r, rain_streak_color.g, rain_streak_color.b,
+		                       alpha});
 	}
 }
 

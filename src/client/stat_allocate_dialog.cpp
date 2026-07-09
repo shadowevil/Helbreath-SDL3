@@ -1,6 +1,7 @@
 #include "stat_allocate_dialog.h"
 
 #include "asset_ids.h"
+#include "sound_manager.h"
 #include "content_box.h" // draw_kit_button
 #include "font.h"
 #include "lang.h"
@@ -286,6 +287,7 @@ bool stat_allocate_dialog::handle_page_event(const event& incoming, int /*page*/
 	}
 	if (left && m_apply_rect.contains(incoming.x, incoming.y))
 	{
+		ctx.audio.play_ui_click();
 		if (staged_total() > 0 && m_on_apply)
 		{
 			m_on_apply(m_staged);
@@ -295,6 +297,7 @@ bool stat_allocate_dialog::handle_page_event(const event& incoming, int /*page*/
 	}
 	if (left && m_reset_rect.contains(incoming.x, incoming.y))
 	{
+		ctx.audio.play_ui_click();
 		m_staged.fill(0);
 		return true;
 	}

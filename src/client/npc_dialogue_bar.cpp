@@ -1,6 +1,7 @@
 #include "npc_dialogue_bar.h"
 
 #include "asset_ids.h"
+#include "sound_manager.h"
 #include "content_box.h"
 #include "content_cache.h"
 #include "font.h"
@@ -418,6 +419,7 @@ bool npc_dialogue_bar::handle_event(const event& incoming)
 			return true; // pressed elsewhere, or dragged off the button before release
 		}
 		const bar_button& button = m_layout.buttons[static_cast<std::size_t>(released)];
+		m_context.audio.play_ui_click();
 		switch (button.action)
 		{
 		case button_action::offering:

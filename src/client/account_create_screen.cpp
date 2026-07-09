@@ -1,6 +1,7 @@
 #include "account_create_screen.h"
 
 #include "asset_ids.h"
+#include "sound_manager.h"
 #include "autotest.h"
 #include "content_box.h"
 #include "lang.h"
@@ -103,12 +104,15 @@ void account_create_screen::handle_event(const event& incoming)
 		switch (button_at(incoming.x, incoming.y))
 		{
 		case 0:
+			m_context.audio.play_ui_click();
 			on_create();
 			break;
 		case 1:
+			m_context.audio.play_ui_click();
 			on_clear();
 			break;
 		case 2:
+			m_context.audio.play_ui_click();
 			on_cancel();
 			break;
 		default:

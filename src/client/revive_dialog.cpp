@@ -1,6 +1,7 @@
 #include "revive_dialog.h"
 
 #include "asset_ids.h"
+#include "sound_manager.h"
 #include "content_box.h" // draw_kit_button
 #include "font.h"
 #include "lang.h"
@@ -72,7 +73,7 @@ void revive_dialog::render_contents(renderer& target, int /*page*/, const rect& 
 	                lang::get("world.revive"), ui_widgets::kit_btn_l_normal, m_revive_hover, false);
 }
 
-bool revive_dialog::handle_page_event(const event& incoming, int /*page*/, screen_context& /*ctx*/)
+bool revive_dialog::handle_page_event(const event& incoming, int /*page*/, screen_context& ctx)
 {
 	if (incoming.type == event_type::mouse_move)
 	{
@@ -82,6 +83,7 @@ bool revive_dialog::handle_page_event(const event& incoming, int /*page*/, scree
 	if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left &&
 	    m_revive_rect.contains(incoming.x, incoming.y))
 	{
+		ctx.audio.play_ui_click();
 		if (m_on_revive)
 		{
 			m_on_revive();

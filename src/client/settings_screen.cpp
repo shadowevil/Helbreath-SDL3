@@ -1,6 +1,7 @@
 #include "settings_screen.h"
 
 #include "asset_ids.h"
+#include "sound_manager.h"
 #include "content_box.h"
 #include "cover_fit.h"
 #include "font.h"
@@ -907,6 +908,7 @@ void settings_screen::handle_event(const event& incoming)
 		if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left &&
 		    preview_done_rect().contains(incoming.x, incoming.y))
 		{
+			m_context.audio.play_ui_click();
 			m_preview_mode = false;
 			return;
 		}
@@ -939,6 +941,7 @@ void settings_screen::handle_event(const event& incoming)
 		{
 			if (row.has_preview && preview_btn_rect(row).contains(incoming.x, incoming.y))
 			{
+				m_context.audio.play_ui_click();
 				m_preview_mode = true;
 				m_preview_bar.set_value(m_context.graphics.action_bar_scale); // sync the track bars to current
 				m_preview_ui.set_value(m_context.graphics.ui_scale);
@@ -956,6 +959,7 @@ void settings_screen::handle_event(const event& incoming)
 	{
 		if (back_button_rect().contains(incoming.x, incoming.y))
 		{
+			m_context.audio.play_ui_click();
 			go_back();
 			return;
 		}

@@ -1,18 +1,19 @@
-## A new archive format and workbench for packing the game's assets
+## Instant intro + a real loading screen, and UI buttons now click
 
 **Added**
-- A new asset archive format that bundles the game's art, data, sound, and fonts into a handful of compressed files that update quickly and load fast.
-- A visual workbench tool to manage those archives: browse the contents, view and adjust sprite frames, read and edit data files, preview fonts, play back sound with play/pause/stop and a seek bar, and extract images to PNG or WebP.
-- A one-step converter that packs the whole client asset set into the new format.
-- A combined Visual Studio solution that opens the archive format's C++ and C# projects together in one place.
-- Oversized archives now split into part files so no single file passes a size cap (99 MB by default); every part is required to open the set, and a missing or damaged part is reported instead of loading bad data.
+- UI buttons now play the original game's button-press click sound. It is wired across the menus, dialogs (and their close buttons), and the in-game action-bar and stance buttons. The sound is the 1999 client's own button click, converted to the game's audio format and added to the sound set.
+- The world now has living ambiance: a nature sound bed follows the in-game time of day, with separate dawn, daytime, and night beds that crossfade smoothly as the hours pass. Daytime and night each rotate between two variations so the loop never feels repetitive, and the short dawn track plays once at first light.
+- Weather is now audible: rain starts almost inaudible at the first few sprinkles and swells gradually into a full downpour as the rain turns heavy, a low storm rumble rolls in during thunderstorms (distant as a storm builds, loud when it is overhead), and each lightning flash is answered by a thunderclap that comes from the direction of the strike after a realistic delay - near bolts crack almost at once, far ones rumble late and faint. The time-of-day nature bed ducks quietly under the weather and returns when the skies clear.
 
 **Changed**
-- The game client now loads all of its art, text, and data from the new archive set instead of the old loose files: character sprites, monsters, tiles, maps' minimaps, item icons, town-keeper portraits, the paper-doll, the calligraphic title font, the on-screen text fonts, the creature name table, seasonal ground re-skins, all sound effects and music, and every data file (language, items, lighting, map settings). Every shipped asset now comes from the archives. The screens look pixel-identical to before and audio plays the same.
-- Housekeeping only, no gameplay change: retired the old asset-baking tools now that the archive format is in use, moved the archive format and its workbench out into their own standalone projects, and reorganized the top-level folders (source, staged assets, runtime, docs) into a cleaner layout. The game builds, looks, and plays exactly the same.
+- Almost all of the startup asset loading moved onto the loading screen (behind the progress bar). Before, the heavy loading ran on a blank window before the intro logo even appeared, holding it back; now only the few things the intro and loading screens actually need load first, so the intro appears right away.
+- The loading bar advances through clear, labelled stages as it works - "game data", "world maps", "sprites", and a final "almost ready" check - with the current category shown above the bar, instead of the bar filling on a fixed timer.
+- The main-menu ambiance now plays continuously across the front-end (main menu -> login -> character select) instead of cutting out between screens, and ends when you enter the world. It now loops with a crossfade, so the track never clicks at its loop seam.
+- Step inside a town building and you now hear the town's weather through the walls - if it is raining outside, you hear the rain indoors. Buildings used to brew their own separate, nonsensical weather; each indoor building now takes its weather from the outdoor town it opens onto. (No rain shows indoors - only the sound carries in.)
 
-**Docs**
-- Added design, format, conversion, and client-migration notes covering the new archive format and the plan to load it in the game.
-- Added a browsable HTML spec sheet for the archive format, with an annotated byte-layout map and a file-structure diagram.
+**Fixed**
+- The Tunic clothing item shows its on-character art again (its art was referenced with the wrong capitalization and no longer matched the artwork file).
+- Falling rain now layers correctly with the world: each raindrop is sorted by the tile it lands on, so a drop falling in front of a tree or building draws over it and one falling behind is hidden, instead of all the rain painting flatly under everything. Ground splashes still sit on the bare ground under the world.
+- The health, mana, stamina, and hunger bars now seat squarely in their slots on the action bar at any action-bar scale; when the bar was scaled down they used to drift off their grooves (a full bar leaving bare slot showing) from rounding. The whole HUD now scales as one piece so the fills track the background art.
 
-Summary: Groundwork for a modern asset pipeline - a new compressed archive format, a visual workbench to manage it, and a one-step converter for the game's assets, plus the written plan for loading them in the client. The client now reads its art and data straight from the new archives. (2026-07-08)
+Summary: The intro logo now shows immediately and the real loading happens on the loading screen, where the bar steps through labelled categories. UI buttons across the menus, dialogs, and the in-game action bar now play the classic button-click sound, and the world gains a time-of-day nature ambiance bed that crossfades through dawn, day, and night plus rain, storm rumble, and directional, delayed thunderclaps that track the weather - and indoor buildings now hear their town's weather through the walls. The Tunic clothing shows its model again. No other gameplay changes. (2026-07-08)

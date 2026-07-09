@@ -4,6 +4,7 @@
 #include "in_game_screen.h"
 
 #include "asset_ids.h"
+#include "sound_manager.h"
 #include "autotest.h"
 #include "content_box.h"
 #include "content_cache.h" // content_localization::resolve (localized map name on the card)
@@ -290,10 +291,12 @@ void character_select_screen::handle_event(const event& incoming)
 		{
 			if (inside_button(incoming.x, incoming.y, delete_yes_x, delete_buttons_y))
 			{
+				m_context.audio.play_ui_click();
 				send_delete(m_delete_name);
 			}
 			else if (inside_button(incoming.x, incoming.y, delete_no_x, delete_buttons_y))
 			{
+				m_context.audio.play_ui_click();
 				close_panel();
 			}
 		}
@@ -319,10 +322,12 @@ void character_select_screen::handle_event(const event& incoming)
 		{
 			if (inside_button(incoming.x, incoming.y, password_change_x, password_buttons_y))
 			{
+				m_context.audio.play_ui_click();
 				submit_password_form();
 			}
 			else if (inside_button(incoming.x, incoming.y, password_cancel_x, password_buttons_y))
 			{
+				m_context.audio.play_ui_click();
 				close_panel();
 			}
 		}
@@ -405,6 +410,7 @@ void character_select_screen::handle_event(const event& incoming)
 
 void character_select_screen::activate_button(int button)
 {
+	m_context.audio.play_ui_click();
 	switch (button)
 	{
 	case button_new_character:

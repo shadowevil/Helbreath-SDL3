@@ -1,0 +1,35 @@
+[2026-07-08 20:46:15.483] [INFO] opened stage/client/data/sound.hba (9 entries)
+[2026-07-08 20:46:17.042] [INFO] packed 'early_morning_ambiance': working/sound/needs_converted/early_morning_ambiance.mp3 -> sounds/early_morning_ambiance.ogg (1399589 bytes, to_ogg)
+[2026-07-08 20:46:17.043] [INFO] registered sound 'early_morning_ambiance'
+[2026-07-08 20:46:25.320] [INFO] packed 'daytime_ambiance_01': working/sound/needs_converted/daytime_ambiance_01.mp3 -> sounds/daytime_ambiance_01.ogg (10566845 bytes, to_ogg)
+[2026-07-08 20:46:25.320] [INFO] registered sound 'daytime_ambiance_01'
+[2026-07-08 20:46:26.757] [INFO] packed 'daytime_ambiance_02': working/sound/needs_converted/daytime_ambiance_02.mp3 -> sounds/daytime_ambiance_02.ogg (1383723 bytes, to_ogg)
+[2026-07-08 20:46:26.758] [INFO] registered sound 'daytime_ambiance_02'
+[2026-07-08 20:46:27.887] [INFO] packed 'night_ambiance_01': working/sound/needs_converted/night_ambiance_01.mp3 -> sounds/night_ambiance_01.ogg (1131413 bytes, to_ogg)
+[2026-07-08 20:46:27.887] [INFO] registered sound 'night_ambiance_01'
+[2026-07-08 20:46:29.013] [INFO] packed 'night_ambiance_02': working/sound/needs_converted/night_ambiance_02.mp3 -> sounds/night_ambiance_02.ogg (1145644 bytes, to_ogg)
+[2026-07-08 20:46:29.013] [INFO] registered sound 'night_ambiance_02'
+[2026-07-08 20:46:29.559] [INFO] packed 'rain_01': working/sound/needs_converted/rain_01.mp3 -> sounds/rain_01.ogg (570385 bytes, to_ogg)
+[2026-07-08 20:46:29.560] [INFO] registered sound 'rain_01'
+[2026-07-08 20:46:30.124] [INFO] packed 'rain_02': working/sound/needs_converted/rain_02.mp3 -> sounds/rain_02.ogg (587946 bytes, to_ogg)
+[2026-07-08 20:46:30.124] [INFO] registered sound 'rain_02'
+[2026-07-08 20:46:30.661] [INFO] packed 'rain_03': working/sound/needs_converted/rain_03.mp3 -> sounds/rain_03.ogg (573649 bytes, to_ogg)
+[2026-07-08 20:46:30.661] [INFO] registered sound 'rain_03'
+[2026-07-08 20:46:31.209] [INFO] packed 'rain_04': working/sound/needs_converted/rain_04.mp3 -> sounds/rain_04.ogg (589786 bytes, to_ogg)
+[2026-07-08 20:46:31.210] [INFO] registered sound 'rain_04'
+[2026-07-08 20:46:32.411] [INFO] packed 'rain_building_01': working/sound/needs_converted/rain_building_01.mp3 -> sounds/rain_building_01.ogg (1070093 bytes, to_ogg)
+[2026-07-08 20:46:32.412] [INFO] registered sound 'rain_building_01'
+[2026-07-08 20:46:36.593] [INFO] packed 'rain_building_02': working/sound/needs_converted/rain_building_02.mp3 -> sounds/rain_building_02.ogg (4041263 bytes, to_ogg)
+[2026-07-08 20:46:36.594] [INFO] registered sound 'rain_building_02'
+[2026-07-08 20:46:36.971] [INFO] packed 'thunder_rumble_ambiance_01': working/sound/needs_converted/thunder_rumble_ambiance_01.mp3 -> sounds/thunder_rumble_ambiance_01.ogg (297209 bytes, to_ogg)
+[2026-07-08 20:46:36.972] [INFO] registered sound 'thunder_rumble_ambiance_01'
+[2026-07-08 20:46:39.199] [INFO] packed 'thunder_rumble_ambiance_02': working/sound/needs_converted/thunder_rumble_ambiance_02.mp3 -> sounds/thunder_rumble_ambiance_02.ogg (1994115 bytes, to_ogg)
+[2026-07-08 20:46:39.200] [INFO] registered sound 'thunder_rumble_ambiance_02'
+[2026-07-08 20:46:39.797] [INFO] packed 'thunder_rumble_ambiance_03': working/sound/needs_converted/thunder_rumble_ambiance_03.mp3 -> sounds/thunder_rumble_ambiance_03.ogg (397775 bytes, to_ogg)
+[2026-07-08 20:46:39.797] [INFO] registered sound 'thunder_rumble_ambiance_03'
+[2026-07-08 20:46:40.015] [INFO] packed 'thunderstrike_01': working/sound/needs_converted/thunderstrike_01.mp3 -> sounds/thunderstrike_01.ogg (181761 bytes, to_ogg)
+[2026-07-08 20:46:40.015] [INFO] registered sound 'thunderstrike_01'
+[2026-07-08 20:46:40.152] [INFO] packed 'thunderstrike_02': working/sound/needs_converted/thunderstrike_02.mp3 -> sounds/thunderstrike_02.ogg (94987 bytes, to_ogg)
+[2026-07-08 20:46:40.152] [INFO] registered sound 'thunderstrike_02'
+[2026-07-08 20:46:40.153] [INFO] updated data/sounds.json (18 sound(s))
+[2026-07-08 20:46:40.262] [INFO] saved stage/client/data/sound.hba (20 entries)

@@ -1,6 +1,7 @@
 #include "settings_dialog.h"
 
 #include "asset_ids.h"
+#include "sound_manager.h"
 #include "content_box.h"
 #include "font.h"
 #include "game_settings.h"
@@ -1191,11 +1192,13 @@ bool settings_dialog::handle_page_footer_event(const event& incoming, int page, 
 		{
 			if (switch_rect.contains(incoming.x, incoming.y) && m_on_switch_character)
 			{
+				ctx.audio.play_ui_click();
 				m_on_switch_character();
 				return true;
 			}
 			if (logout_rect.contains(incoming.x, incoming.y) && m_on_logout)
 			{
+				ctx.audio.play_ui_click();
 				m_on_logout();
 				return true;
 			}
@@ -1215,6 +1218,7 @@ bool settings_dialog::handle_page_footer_event(const event& incoming, int page, 
 	if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left &&
 	    apply.contains(incoming.x, incoming.y))
 	{
+		ctx.audio.play_ui_click();
 		commit_resolution(ctx);
 		m_apply_hover = false;
 		return true;
