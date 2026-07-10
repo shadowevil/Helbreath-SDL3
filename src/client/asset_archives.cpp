@@ -13,7 +13,9 @@ namespace
 
 // The category archives, in mount order. All are file-backed and cheap to mount; the big split
 // minimaps archive costs only its directory until an entry is materialized.
-constexpr const char* category_names[] = {"general", "items", "entity", "tiles", "sound", "minimaps"};
+constexpr const char* category_names[] = {"general",  "items",  "entities",
+                                          "tiles",    "sounds", "minimaps",
+                                          "effects"}; // spell/combat effect sheets (effects.hba)
 
 // Parses a sprite group's numeric leaf ("00", "07", "100"); returns -1 when not a plain integer.
 [[nodiscard]] long parse_index(std::string_view text)
@@ -157,6 +159,20 @@ std::vector<loaded_sprite> asset_archives::load_split_group(std::string_view bas
 		return load_group(base); // single, un-split group
 	}
 	return result;
+}
+
+loaded_sprite asset_archives::load_sprite(std::string_view path) const
+{
+	// A single sprite sheet at an EXACT path (not a numbered group like load_group): effects.hba stores
+	// one sheet per effect at sprites/effects/<id>. First mount that has it wins.
+	for (const mounted_archive& mount : m_mounts)
+	{
+		if (const hb::hba::entry* item = mount.archive.find(path))
+		{
+			return decode_sprite(mount.archive, *item);
+		}
+	}
+	return {};
 }
 
 std::vector<std::uint8_t> asset_archives::read_data(std::string_view path) const

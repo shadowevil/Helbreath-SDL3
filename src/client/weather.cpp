@@ -379,11 +379,6 @@ void weather_system::update(double step_seconds, const ground_probe& walkable)
 			m_lightning_countdown_seconds =
 				m_rng.range_real(lightning_min_gap_seconds, lightning_max_gap_seconds);
 		}
-		// capture aid: with the strobe latched, a fresh strike begins the moment one ends
-		if (m_lightning_strobe && m_flash_age_seconds < 0.0)
-		{
-			begin_strike();
-		}
 	}
 }
 

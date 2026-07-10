@@ -1,0 +1,187 @@
+{
+  "pak": "Effect13",
+  "source_file": "Effect13.pak",
+  "sprite_count": 2,
+  "alpha": "straight (unassociated); black background removed then alpha = max(R,G,B)",
+  "blend_hint": "additive: SDL_BLENDMODE_ADD; over: SDL_BLENDMODE_BLEND",
+  "sprites": [
+    {
+      "index": 0,
+      "image": "Effect13_000.png",
+      "width": 1247,
+      "height": 381,
+      "frame_count": 10,
+      "frames": [
+        {
+          "x": 0,
+          "y": 0,
+          "width": 149,
+          "height": 208,
+          "pivot_x": -182,
+          "pivot_y": -217
+        },
+        {
+          "x": 149,
+          "y": 0,
+          "width": 149,
+          "height": 198,
+          "pivot_x": -170,
+          "pivot_y": -207
+        },
+        {
+          "x": 298,
+          "y": 0,
+          "width": 181,
+          "height": 166,
+          "pivot_x": -169,
+          "pivot_y": -170
+        },
+        {
+          "x": 479,
+          "y": 0,
+          "width": 220,
+          "height": 121,
+          "pivot_x": -169,
+          "pivot_y": -114
+        },
+        {
+          "x": 699,
+          "y": 0,
+          "width": 243,
+          "height": 144,
+          "pivot_x": -169,
+          "pivot_y": -96
+        },
+        {
+          "x": 0,
+          "y": 208,
+          "width": 249,
+          "height": 173,
+          "pivot_x": -169,
+          "pivot_y": -91
+        },
+        {
+          "x": 249,
+          "y": 208,
+          "width": 249,
+          "height": 136,
+          "pivot_x": -169,
+          "pivot_y": -84
+        },
+        {
+          "x": 498,
+          "y": 208,
+          "width": 250,
+          "height": 85,
+          "pivot_x": -169,
+          "pivot_y": -75
+        },
+        {
+          "x": 748,
+          "y": 208,
+          "width": 250,
+          "height": 131,
+          "pivot_x": -169,
+          "pivot_y": -84
+        },
+        {
+          "x": 998,
+          "y": 208,
+          "width": 249,
+          "height": 173,
+          "pivot_x": -169,
+          "pivot_y": -91
+        }
+      ]
+    },
+    {
+      "index": 1,
+      "image": "Effect13_001.png",
+      "width": 1261,
+      "height": 426,
+      "frame_count": 10,
+      "frames": [
+        {
+          "x": 0,
+          "y": 0,
+          "width": 149,
+          "height": 210,
+          "pivot_x": 34,
+          "pivot_y": -215
+        },
+        {
+          "x": 149,
+          "y": 0,
+          "width": 152,
+          "height": 198,
+          "pivot_x": 22,
+          "pivot_y": -204
+        },
+        {
+          "x": 301,
+          "y": 0,
+          "width": 185,
+          "height": 168,
+          "pivot_x": -11,
+          "pivot_y": -169
+        },
+        {
+          "x": 486,
+          "y": 0,
+          "width": 223,
+          "height": 120,
+          "pivot_x": -50,
+          "pivot_y": -113
+        },
+        {
+          "x": 709,
+          "y": 0,
+          "width": 246,
+          "height": 131,
+          "pivot_x": -73,
+          "pivot_y": -89
+        },
+        {
+          "x": 0,
+          "y": 210,
+          "width": 250,
+          "height": 173,
+          "pivot_x": -77,
+          "pivot_y": -87
+        },
+        {
+          "x": 250,
+          "y": 210,
+          "width": 253,
+          "height": 204,
+          "pivot_x": -77,
+          "pivot_y": -97
+        },
+        {
+          "x": 503,
+          "y": 210,
+          "width": 255,
+          "height": 216,
+          "pivot_x": -77,
+          "pivot_y": -104
+        },
+        {
+          "x": 758,
+          "y": 210,
+          "width": 253,
+          "height": 196,
+          "pivot_x": -77,
+          "pivot_y": -96
+        },
+        {
+          "x": 1011,
+          "y": 210,
+          "width": 250,
+          "height": 173,
+          "pivot_x": -77,
+          "pivot_y": -87
+        }
+      ]
+    }
+  ]
+}

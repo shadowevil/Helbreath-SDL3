@@ -190,9 +190,9 @@ Three layers, composed in a minimal entry point:
 - **application** (`src/client/application.*`) â€” composition root and sole owner of the
   main loop: window, renderer, event routing, the fixed-timestep accumulator (sim steps at a
   fixed rate, render once per frame with interpolation alpha, catch-up capped to avoid the
-  spiral of death). The per-frame network pump and the agent-harness command pump are intended
-  to live here; today the network connection is pumped from the in-world screen (to be lifted
-  into the loop).
+  spiral of death). The agent-harness command pump now lives here (the `agent_bridge` poll, once
+  per frame after render); the per-frame network pump is intended to as well, but today the network
+  connection is still pumped from the in-world screen (to be lifted into the loop).
 - **window** (`window.*`, `events.h`) â€” deliberately thin RAII wrapper over SDL3 (SDL *is*
   the platform abstraction; we do not abstract it twice). Translates SDL events into
   `hb::client::event` â€” nothing above this layer ever includes an SDL header. This
@@ -479,20 +479,32 @@ and a preloaded metadata file binding via display id. The remake improves on it:
 
 ## agent test harness
 
-Claude must be able to drive the running game for testing: render specific screens, script
-input, step frames deterministically, and screenshot the window. As built:
-- **Invisible to release builds**: every testing hook is wrapped in `DEF_CLAUDE_TESTING`
-  (`shared/util/claude_testing.h`), which auto-derives from `_DEBUG`. Debug builds carry the
-  harness; Release builds compile none of it. No separate build configuration is used â€” this is
-  the binding rule in `coding_standards.md` / `CLAUDE.md`.
-- **Driven in-process**, not over IPC: command-line flags parsed at startup (`--frames N`,
-  `--screenshot <path>`, `--start-screen <name>`, `--run-seconds N`, server `--self-test`), plus
-  declarative per-screen autotest specs (`autotest.h`) that script a target screen
-  (login / account / character-create / character-select / in-world), and the server-less
-  `ingame-test:<map>[,mode]` render path. There is no external CLI or IPC command server.
-- **Capabilities**: framebuffer screenshots to PNG; deterministic frame stepping; per-screen
-  input scripting; whole-flow orchestration via PowerShell verify scripts
-  (`src/tools/scripts/*.ps1`) that stand up isolated DBs and multiple processes.
+Claude drives the running CLIENT for testing EXCLUSIVELY through the MCP "agent bridge" (user rule,
+2026-07-10). The old batch/injection paths are gone - no `--frames`/`--screenshot` capture, no `HB_*`
+env hooks, no scripted `autotest.h` / `login-test:` / `ingame-test:` specs, and no client verify
+scripts. The bridge is the single client testing surface, so tests run against a real window the way a
+person would. As built:
+- **Invisible to release builds**: the bridge is wrapped in `DEF_CLAUDE_TESTING`
+  (`shared/util/claude_testing.h`, auto-derived from `_DEBUG`). Debug builds carry it; Release builds
+  compile none of it. No separate build configuration - the binding rule in `coding_standards.md` / `CLAUDE.md`.
+- **The agent bridge** (`src/client/agent_bridge.*`): a localhost TCP command channel (newline-delimited
+  JSON) pumped once per frame from the app loop (after render, before present), letting an out-of-process
+  MCP server (`src/tools/agent_mcp/`, stdlib Python, registered in the repo-root `.mcp.json`) drive and
+  inspect ONE running client - screenshot, inject input, read live state - without relaunching. On by
+  default in a debug run; disable with `--no-agent-bridge`, move it with `--agent-bridge-port N` (default
+  8791). Injected input uses the same `hb::client::event` vocabulary as real input, so it is
+  indistinguishable. `--start-screen <name>` still boots straight to a screen (login/menu/charselect/...)
+  so the bridge can drive from there.
+- **Capabilities**: framebuffer screenshots to PNG (`hb_screenshot`, auto-saved under `build/screenshots`);
+  live input injection (mouse move/click/wheel, keys, type/replace text) in either logical OR output-pixel
+  (screenshot) coordinates - the latter mapped by `output_to_logical`, correct under high-DPI where output
+  pixels != window points; live screen/state queries (`hb_get_state`) plus a coordinate probe (`hb_probe`:
+  resolve a point to its logical coord, world tile, any creature/HUD it hits, and the output-vs-window
+  sizes). The bridge drives the full game loop end to end - login, account / character creation, entering
+  the world, movement, and combat. Full guide: `claude_docs/agent_bridge_playbook.md`.
+- The **server** keeps its own in-process test entry points (`--run-seconds`, `--self-test` in
+  `server/app.cpp`) - a separate domain from the client bridge; the DB-warmup `--self-test` is a
+  documented workflow (see the verify scripts under `src/tools/scripts/`).
 - The **server** follows the same in-process pattern (`--run-seconds`, `--self-test` in
   `server/app.cpp`); richer test commands (spawn / teleport / give-item) extend the same
   flag/self-test mechanism.

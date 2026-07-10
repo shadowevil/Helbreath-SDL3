@@ -16,13 +16,10 @@ namespace hb::client
 // centered content-box panel with account/password fields, a "remember username" checkbox (persisted
 // in the client directory), and Login / Return buttons. Login walks the connection stages on the
 // overlay, then hands off to character selection.
-//
-// autotest_spec ("account,password" via --start-screen login-test:...) fills the fields and presses
-// Login automatically - the agent test path.
 class login_screen final : public screen
 {
 public:
-	explicit login_screen(screen_context& context, std::string autotest_spec = {});
+	explicit login_screen(screen_context& context);
 
 	void handle_event(const event& incoming) override;
 	void update(double step_seconds) override;
@@ -62,8 +59,6 @@ private:
 	double m_elapsed = 0.0;       // drives the lantern flicker and dust
 	bool m_remember = false;      // the remember-username checkbox state
 	std::string m_remembered_name; // the name currently saved to disk (empty = none)
-	std::string m_autotest_spec;
-	bool m_autotest_fired = false;
 };
 
 } // namespace hb::client

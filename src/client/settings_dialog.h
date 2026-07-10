@@ -136,8 +136,7 @@ private:
 	dropdown m_debug_zoom;
 	dropdown m_debug_minimap;
 	// the in-world light overlay readout toggle (the sun/shadow diagnostics). The sky itself is
-	// SERVER-owned now - the old time/wobble sliders and cloud/weather dropdowns are gone; headless
-	// captures pose the sky through the HB_LIGHT / HB_WEATHER hooks instead.
+	// SERVER-owned now - the old time/wobble sliders and cloud/weather dropdowns are gone.
 	toggle m_debug_light_overlay;
 #endif
 

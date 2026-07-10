@@ -87,9 +87,31 @@ def load_pak(path: Path):
     return sprites
 
 
-def bake_straight_alpha(image_bytes: bytes) -> Image.Image:
-    """Remove the black background into a straight (unassociated) alpha PNG."""
+def bake_straight_alpha(image_bytes: bytes, colorkey="black", tolerance: int = 16) -> Image.Image:
+    """Two-step background removal into a straight (unassociated) alpha PNG:
+
+    1. COLOR-KEY REMOVAL (first): clear the background colour to black. `colorkey` is:
+         - "black" (default, hard-coded): the usual case - step 2 already drops black, so this is a no-op.
+         - "auto" / "first": use the sprite's TOP-LEFT pixel as the key (the '<first pixel source>' case,
+           e.g. effect4's cyan-keyed ripple).
+         - (r, g, b): an explicit key colour.
+       Pixels within `tolerance` of a NON-black key are set to black so step 2 removes them - no coloured
+       background wash left behind.
+    2. STRAIGHT-ALPHA bake: alpha = max(R,G,B) (coverage), rgb = original / alpha (true colour), so it
+       blends losslessly in SDL_BLENDMODE_ADD (additive glow) or SDL_BLENDMODE_BLEND (alpha-over).
+    """
     rgb = np.asarray(Image.open(io.BytesIO(image_bytes)).convert("RGB"), dtype=np.float32)
+
+    # step 1: colour-key removal (usually black -> nothing to do; a non-black key is cleared to black)
+    if isinstance(colorkey, str):
+        key = rgb[0, 0].copy() if colorkey in ("auto", "first") else np.zeros(3, dtype=np.float32)
+    else:
+        key = np.asarray(colorkey, dtype=np.float32)
+    if float(key.max()) > 0.0:
+        dist = np.abs(rgb - key).max(axis=-1)               # per-pixel distance to the key colour
+        rgb[dist <= tolerance] = 0.0                        # clear the key to black
+
+    # step 2: straight-alpha bake (black background)
     max_channel = rgb.max(axis=-1)                          # coverage / brightness
     safe = np.where(max_channel > 0, max_channel, 1.0)      # avoid divide-by-zero on black
     straight = np.clip(np.round(rgb / safe[..., None] * 255.0), 0, 255)  # normalize to full brightness
@@ -98,17 +120,18 @@ def bake_straight_alpha(image_bytes: bytes) -> Image.Image:
     return Image.fromarray(rgba, "RGBA")
 
 
-def extract(pak_path: Path) -> Path:
+def extract(pak_path: Path, colorkey="black") -> Path:
     stem = pak_path.stem
     out_dir = pak_path.parent / f"{stem}_extracted"
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    key_note = "black" if colorkey == "black" else f"colour-key {colorkey}"
     sprites = load_pak(pak_path)
     manifest = {
         "pak": stem,
         "source_file": pak_path.name,
         "sprite_count": len(sprites),
-        "alpha": "straight (unassociated); alpha = max(R,G,B); background removed",
+        "alpha": f"straight (unassociated); {key_note} background removed then alpha = max(R,G,B)",
         "blend_hint": "additive: SDL_BLENDMODE_ADD; over: SDL_BLENDMODE_BLEND",
         "sprites": [],
     }
@@ -118,7 +141,7 @@ def extract(pak_path: Path) -> Path:
         if sprite is None:
             manifest["sprites"].append({"index": i, "empty": True, "frames": []})
             continue
-        image = bake_straight_alpha(sprite["image_bytes"])
+        image = bake_straight_alpha(sprite["image_bytes"], colorkey=colorkey)
         image_name = f"{stem}_{i:03}.png"
         image.save(out_dir / image_name)
         manifest["sprites"].append({
@@ -139,11 +162,32 @@ def extract(pak_path: Path) -> Path:
     return out_dir
 
 
+def parse_colorkey(value):
+    """--colorkey value -> "auto" (first pixel per sprite) or an (r,g,b) tuple."""
+    if value in ("auto", "first", "firstpixel"):
+        return "auto"
+    parts = value.split(",")
+    if len(parts) == 3:
+        return tuple(max(0, min(255, int(p))) for p in parts)
+    raise ValueError(f"--colorkey wants 'auto' or 'r,g,b', got '{value}'")
+
+
 def main(argv):
-    paths = [Path(a) for a in argv]
+    args = list(argv)
+    colorkey = "black"
+    if "--colorkey" in args:
+        j = args.index("--colorkey")
+        if j + 1 >= len(args):
+            print("  --colorkey needs a value: 'auto' or 'r,g,b'")
+            return 1
+        colorkey = parse_colorkey(args[j + 1])
+        del args[j:j + 2]
+
+    paths = [Path(a) for a in args]
     if not paths:
         print("Drag one or more .pak files onto extract_pak.bat, or run:")
-        print("  py extract_pak.py <file.pak> [<file2.pak> ...]")
+        print("  py extract_pak.py [--colorkey auto|r,g,b] <file.pak> [<file2.pak> ...]")
+        print("  (default background is black; --colorkey handles the odd non-black-keyed sprite)")
         return 1
 
     errors = 0
@@ -153,7 +197,7 @@ def main(argv):
             errors += 1
             continue
         try:
-            extract(path)
+            extract(path, colorkey=colorkey)
         except (PakError, OSError, ValueError) as exc:
             print(f"  ERROR on {path.name}: {exc}")
             errors += 1

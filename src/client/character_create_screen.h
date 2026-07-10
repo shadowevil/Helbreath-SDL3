@@ -23,13 +23,10 @@ namespace hb::client
 // creation points to distribute (still editable after picking an archetype), and
 // the live preview - a player entity walking in the porthole, turning to show
 // every direction, rendered exactly as it will appear in game.
-//
-// autotest_spec ("g<n>s<n>h<n>c<n>u<n>!<name>" via --start-screen charcreate:...)
-// presets the appearance, sets the name and presses Create automatically.
 class character_create_screen final : public screen
 {
 public:
-	explicit character_create_screen(screen_context& context, std::string autotest_spec = {});
+	explicit character_create_screen(screen_context& context);
 
 	void handle_event(const event& incoming) override;
 	void update(double step_seconds) override;
@@ -75,9 +72,6 @@ private:
 	std::vector<rect> m_preset_rects;
 
 	bool m_mouse_down = false; // left button held, so steppers/buttons can show a pressed state
-
-	std::string m_autotest_spec;
-	bool m_autotest_fired = false;
 };
 
 } // namespace hb::client

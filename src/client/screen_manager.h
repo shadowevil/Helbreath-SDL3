@@ -3,8 +3,15 @@
 #include "renderer.h"
 #include "screen.h"
 
+#include "shared/util/claude_testing.h"
+
 #include <memory>
 #include <utility>
+#ifdef DEF_CLAUDE_TESTING
+#include <string>
+#include <string_view>
+#include <typeinfo>
+#endif
 
 namespace hb::client
 {
@@ -66,6 +73,33 @@ public:
 	{
 		return m_current != nullptr && m_current->cursor_centered();
 	}
+
+#ifdef DEF_CLAUDE_TESTING
+	// Agent bridge: a short identifier for the active screen, so the external test harness can see which
+	// screen is up ("login_screen", "in_game_screen", ...). Derived from the concrete type (no per-screen
+	// bookkeeping); "none" when no screen is current. Debug/testing builds only.
+	[[nodiscard]] std::string current_screen_id() const
+	{
+		if (m_current == nullptr)
+		{
+			return "none";
+		}
+		// MSVC's typeid name is like "class hb::client::login_screen"; keep the leaf after the last "::"
+		std::string_view name = typeid(*m_current).name();
+		const std::size_t separator = name.rfind("::");
+		if (separator != std::string_view::npos)
+		{
+			name = name.substr(separator + 2);
+		}
+		return std::string(name);
+	}
+
+	// Agent bridge: forward a coordinate probe (see screen::agent_probe) to the active screen.
+	[[nodiscard]] std::string current_screen_probe(int logical_x, int logical_y)
+	{
+		return m_current != nullptr ? m_current->agent_probe(logical_x, logical_y) : std::string("{}");
+	}
+#endif
 
 private:
 	enum class fade_phase : std::uint8_t

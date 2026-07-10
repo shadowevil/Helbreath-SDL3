@@ -13,6 +13,8 @@
 #include "map_environment.h"
 #include "npc_dialogue_bar.h"
 #include "weather.h"
+#include "effect_player.h" // spell/combat effect playback (the spell-book preview)
+#include "spell_player.h"  // the data-driven magic layer (spells composed from effect blocks)
 #include "minimap.h"
 #include "portrait.h"
 #include "screen.h"
@@ -107,22 +109,6 @@ public:
 	in_game_screen(screen_context& context, std::string world_host, std::uint16_t world_port,
 	               std::string ticket, std::string character);
 
-#ifdef DEF_CLAUDE_TESTING
-	// Server-less client-side entry for rendering / perf tests: drops straight into <map_name> with no
-	// world connection, at (spawn_x, spawn_y) or the map center when either is < 0. mode: "observer" =
-	// debug whole-map overview (every tile), "full" / "2x2" / "1chunk" = that minimap zoom mode,
-	// "" = the default (2x2).
-	struct local_test
-	{
-		std::string map_name;
-		std::string mode;
-		int spawn_x = -1;
-		int spawn_y = -1;
-			hb::shared::game::holiday season = hb::shared::game::holiday::none; // verify a holiday overlay
-	};
-	in_game_screen(screen_context& context, local_test test);
-#endif
-
 	// leaving the world clears the positional-audio listener (menus play world sounds flat)
 	~in_game_screen() override;
 
@@ -137,6 +123,13 @@ public:
 	// The grab-hand frames are centre-anchored (their two sizes differ, so top-left anchoring would jump); the
 	// other frames keep the pointer's top-left tip anchor.
 	[[nodiscard]] bool cursor_centered() const override;
+
+#ifdef DEF_CLAUDE_TESTING
+	// Agent-bridge coordinate probe: report what is under a LOGICAL point - the world tile (via
+	// tile_at_screen), any attackable creature there, and the HUD hit-test - plus the player's tile and
+	// stance. Lets the external harness verify coordinate translation and aim clicks. Debug builds only.
+	[[nodiscard]] std::string agent_probe(int logical_x, int logical_y) override;
+#endif
 
 private:
 	// True when the cursor's tile holds a ground item - drives the animated grab-hand cursor.
@@ -325,59 +318,12 @@ private:
 	// live in game_settings (m_context.game), the single source of truth shared by the Settings Debug tab and
 	// the keyboard shortcuts; the screen reads them each frame. m_free_cam below mirrors the APPLIED detach
 	// state so the camera attach/detach side effect runs exactly once when the setting flips.
-	bool m_local_test = false; // server-less perf-test entry: no real character, skip the entity draw
-	bool m_local_player_visible = false; // server-less modes that DO have a real character to draw
-	// scripted autowalk: steps the player in a fixed direction to verify movement state + the slide
-	bool m_autowalk = false;
-	hb::shared::game::direction m_autowalk_dir = hb::shared::game::direction::east;
-	int m_autowalk_remaining = 0;
 	// debug free-cam APPLIED state: mirrors m_context.game.debug_free_cam so the camera detach/attach side
 	// effect (and the arrow-key pan gate) runs once when the setting flips ('c' key or the Debug tab)
 	bool m_free_cam = false;
-	// test hook (HB_AUTOMOVE env var): after a networked spawn, auto-path a short walk so the move
-	// protocol can be exercised end-to-end against the real server without a human at the mouse
-	bool m_auto_move_on_enter = false;
-	// capture hook (HB_DAMAGE_DEMO env var): periodically spawn a damage number on every visible creature
-	// so the floating-number feedback can be screenshotted without a human clicking
-	bool m_damage_demo = false;
-	double m_damage_demo_timer = 0.0;
-	// capture hook (HB_OPEN_INVENTORY env var): auto-open the inventory window on enter, so the bag (and the
-	// items the server streams into it) can be screenshotted on the networked path without a human clicking
-	bool m_open_inventory_on_enter = false;
-	// capture hooks: HB_OPEN_CHARSHEET auto-opens the Character window; HB_AUTO_EQUIP equips the first bag
-	// item once the snapshot arrives (exercises the equip request -> server -> resnapshot round-trip).
-	bool m_open_charsheet_on_enter = false;
-	bool m_open_allocate_on_enter = false; // HB_OPEN_ALLOCATE: auto-open the Level-Up window for capture
-	bool m_auto_equip_on_enter = false;
-	bool m_auto_equip_done = false;
-	// capture/round-trip hook (HB_NPC_TALK env var): after entering, approach the nearest interactable
-	// NPC (known from the dialogue cache) and open the interaction without a mouse. Modes: "menu" stops
-	// at the greeting + offering menu, "node" enters the talk tree and stays, "tour" drives the full
-	// wire round trip (interact -> open -> offering -> node -> branch -> leave) for log verification.
-	std::string m_npc_talk_demo;          // empty = hook off
-	std::uint32_t m_npc_demo_target = 0;  // the streamed npc guid being approached (0 = still looking)
-	int m_npc_demo_talk_states = 0;       // npc_talk_state messages seen (sequences the tour steps)
-	// optional "<mode>,<seconds>" delay before the interact fires, so a capture can land at a chosen
-	// beat (e.g. mid-typewriter) well after the load hitch's sim catch-up burst has settled
-	double m_npc_demo_delay_seconds = 0.0;
-	// shop round-trip hook (HB_SHOP=<npc_internal>[,<action>]): approach the named keeper, open the
-	// interaction, press its Shop offering, then run one action against the opened shop - "open" (default,
-	// just leaves the window up for capture), "buy" (first ware x1), "sell" (first sellable bag item),
-	// "buyback" (first pool row), "repairall". Exercises the full wire path without a mouse.
-	std::string m_shop_demo_npc;           // target creature internal name (empty = hook off)
-	std::string m_shop_demo_action;        // the one action to run once the shop opens
-	std::uint32_t m_shop_demo_target = 0;  // the streamed npc guid being approached (0 = still looking)
-	bool m_shop_demo_acted = false;        // the action fired (runs exactly once)
-	// combat hook (HB_ATTACK env var): in combat stance, keep engaging the nearest attackable creature
-	// (walk in, swing on the cadence, re-acquire after a kill) - exercises the durability-wear path
-	// (weapon wear per landed hit, armor wear per hit taken, the break + auto-unequip at 0) headlessly.
-	bool m_auto_attack = false;
 	// the object-ids overlay's middle-click target: the streamed object instance whose bounds are
 	// outlined and whose art-local pixels the cursor probe reads. 0 = none; cleared when it streams out.
 	std::uint32_t m_debug_target_object = 0;
-	// capture hook (HB_OBJECT_IDS=probe): auto-target the object nearest the player and read its art
-	// center, so the middle-click targeting flow can be screenshotted without a mouse
-	bool m_object_probe_demo = false;
 	double m_smoothed_render_seconds = 0.0; // exponential average of per-frame draw cost ("draw X ms")
 	std::size_t m_last_tiles_drawn = 0;
 
@@ -427,8 +373,7 @@ private:
 	// Seasonal tile re-skin: the active holiday (server-driven later; none by default, so the normal
 	// ground shows) selects which overlay re-skins the building-interior tiles. The overlay is loaded
 	// lazily into m_holiday_tiles when a holiday is active and reused across maps; m_loaded_holiday is
-	// the one currently in memory, so it only reloads when the active holiday changes. A debug entry can
-	// set the active holiday to verify a skin (see the local_test ctor).
+	// the one currently in memory, so it only reloads when the active holiday changes.
 	hb::shared::game::holiday m_active_holiday = hb::shared::game::holiday::none;
 	hb::shared::game::holiday m_loaded_holiday = hb::shared::game::holiday::none;
 	tile_variant m_holiday_tiles;
@@ -662,6 +607,7 @@ private:
 	// money/item moves and answers with inventory_update / shop_state); the sell/repair resolvers read the
 	// live owned/equipped items, which carry per-instance durability and the cache sell price.
 	[[nodiscard]] std::unique_ptr<dialog> make_shop_dialog();
+	[[nodiscard]] std::unique_ptr<dialog> make_spell_book_dialog(); // dev: the effect-preview list
 	// One shop ware / buy-back row as a display item, resolved from the items cache (raw internal name -
 	// the shop surfaces localize at render exactly like the inventory tooltip).
 	[[nodiscard]] panel_item make_shop_panel_item(std::uint32_t item_id, int quantity) const;
@@ -710,12 +656,17 @@ private:
 	// the in-world time-of-day ambiance bed: crossfades dawn/day/night nature beds against m_sky_time01
 	// each frame (separate from the front-end menu bed the sound_manager owns).
 	ambient_director m_ambient;
-#ifdef DEF_CLAUDE_TESTING
-	// capture hooks: HB_LIGHT / HB_WEATHER pin the sky locally, overriding the server (headless
-	// screenshots need a posed sky; the Debug-tab steering controls are gone - the server owns it)
-	bool m_light_hook = false;
-	bool m_weather_hook = false;
-#endif
+	// the baked spell/combat effects (effects.hba) + the spell-book preview harness: a selected effect is
+	// "armed" here, then the next world click plays it at that tile (design/effects.md).
+	effect_player m_effects;
+	std::string m_cast_effect_id; // the armed raw effect (empty = not casting one)
+	// the spell-book's blend override for the effect cast (nullopt = use the effect's JSON default_blend);
+	// the Additive/Alpha/None buttons set it, Default clears it.
+	std::optional<effect_player::blend_mode> m_cast_blend_override;
+	// the data-driven magic layer (data/spells.json), built from the effect blocks above. An armed spell
+	// (m_cast_spell_id) casts at the next world click - mutually exclusive with an armed effect.
+	spell_player m_spells{m_effects};
+	std::string m_cast_spell_id; // the armed spell display_id (empty = no spell armed)
 	// the weather's ground probe: maps a view pixel to "is there walkable ground here?" - rain
 	// streaks, splashes, and lightning patches show over walkable tiles only
 	[[nodiscard]] ground_probe rain_ground_probe() const;
@@ -740,6 +691,14 @@ private:
 		double strength = 0.0; // shadow opacity at the post (brightness- and night-scaled)
 	};
 	std::vector<world_lamp> m_world_lamps; // rebuilt each frame before the world draws
+
+	// Moving lights emitted by live effects + spell projectiles, gathered once per frame (in
+	// rebuild_world_lamps) and reused as both shadow sources (m_world_lamps) and glow pools (the light
+	// pass) - so effect lights ride the exact same paths as the placed lamps, no parallel machinery.
+	std::vector<effect_player::live_light> m_effect_lights;
+	// Scratch light defs the effect glows point at during the light pass (stable for the frame; reserved so
+	// push_back never reallocates under the live pointers).
+	std::vector<light_emitters::light_source_def> m_effect_light_defs;
 
 	// Static tile-mounted lights on this map (wall/torch art baked into blocking ground tiles),
 	// scanned once from the tile grid on map load - tiles never move or stream.

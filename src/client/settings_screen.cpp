@@ -170,8 +170,7 @@ constexpr double glow_radius_jitter = 0.12;
 
 } // namespace
 
-settings_screen::settings_screen(screen_context& context, bool start_in_scale_preview,
-                                 std::string_view start_category)
+settings_screen::settings_screen(screen_context& context)
 	: screen(context)
 {
 	graphics_settings& g = m_context.graphics;
@@ -266,19 +265,6 @@ settings_screen::settings_screen(screen_context& context, bool start_in_scale_pr
 	int out_w = 0, out_h = 0;
 	m_context.target.get_output_size(out_w, out_h);
 	build_effects(out_w, out_h);
-
-#ifdef DEF_CLAUDE_TESTING
-	// capture hooks: open straight into the scale preview (the track bars were synced to the live
-	// scales above) or onto a named category, so pages can be screenshotted unattended
-	m_preview_mode = start_in_scale_preview;
-	if (start_category == "sound")
-	{
-		m_selected = category::sound;
-	}
-#else
-	static_cast<void>(start_in_scale_preview);
-	static_cast<void>(start_category);
-#endif
 }
 
 std::string_view settings_screen::category_label(category cat) const

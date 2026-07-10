@@ -1,0 +1,778 @@
+{
+  "pak": "Effect8",
+  "source_file": "Effect8.pak",
+  "sprite_count": 9,
+  "alpha": "straight (unassociated); alpha = max(R,G,B); background removed",
+  "blend_hint": "additive: SDL_BLENDMODE_ADD; over: SDL_BLENDMODE_BLEND",
+  "sprites": [
+    {
+      "index": 0,
+      "image": "Effect8_000.png",
+      "width": 69,
+      "height": 38,
+      "frame_count": 12,
+      "frames": [
+        {
+          "x": 0,
+          "y": 0,
+          "width": 13,
+          "height": 19,
+          "pivot_x": -116,
+          "pivot_y": -175
+        },
+        {
+          "x": 13,
+          "y": 0,
+          "width": 13,
+          "height": 19,
+          "pivot_x": -116,
+          "pivot_y": -172
+        },
+        {
+          "x": 26,
+          "y": 0,
+          "width": 12,
+          "height": 18,
+          "pivot_x": -115,
+          "pivot_y": -165
+        },
+        {
+          "x": 38,
+          "y": 0,
+          "width": 11,
+          "height": 16,
+          "pivot_x": -115,
+          "pivot_y": -155
+        },
+        {
+          "x": 49,
+          "y": 0,
+          "width": 10,
+          "height": 16,
+          "pivot_x": -114,
+          "pivot_y": -148
+        },
+        {
+          "x": 59,
+          "y": 0,
+          "width": 10,
+          "height": 15,
+          "pivot_x": -114,
+          "pivot_y": -145
+        },
+        {
+          "x": 0,
+          "y": 19,
+          "width": 12,
+          "height": 19,
+          "pivot_x": -115,
+          "pivot_y": -175
+        },
+        {
+          "x": 12,
+          "y": 19,
+          "width": 12,
+          "height": 19,
+          "pivot_x": -115,
+          "pivot_y": -172
+        },
+        {
+          "x": 24,
+          "y": 19,
+          "width": 11,
+          "height": 17,
+          "pivot_x": -115,
+          "pivot_y": -164
+        },
+        {
+          "x": 35,
+          "y": 19,
+          "width": 11,
+          "height": 16,
+          "pivot_x": -115,
+          "pivot_y": -155
+        },
+        {
+          "x": 46,
+          "y": 19,
+          "width": 9,
+          "height": 15,
+          "pivot_x": -114,
+          "pivot_y": -148
+        },
+        {
+          "x": 55,
+          "y": 19,
+          "width": 9,
+          "height": 15,
+          "pivot_x": -114,
+          "pivot_y": -145
+        }
+      ]
+    },
+    {
+      "index": 1,
+      "image": "Effect8_001.png",
+      "width": 400,
+      "height": 282,
+      "frame_count": 11,
+      "frames": [
+        {
+          "x": 0,
+          "y": 0,
+          "width": 61,
+          "height": 134,
+          "pivot_x": -31,
+          "pivot_y": -118
+        },
+        {
+          "x": 61,
+          "y": 0,
+          "width": 61,
+          "height": 135,
+          "pivot_x": -31,
+          "pivot_y": -119
+        },
+        {
+          "x": 122,
+          "y": 0,
+          "width": 67,
+          "height": 137,
+          "pivot_x": -34,
+          "pivot_y": -120
+        },
+        {
+          "x": 189,
+          "y": 0,
+          "width": 69,
+          "height": 138,
+          "pivot_x": -35,
+          "pivot_y": -120
+        },
+        {
+          "x": 258,
+          "y": 0,
+          "width": 71,
+          "height": 138,
+          "pivot_x": -36,
+          "pivot_y": -120
+        },
+        {
+          "x": 329,
+          "y": 0,
+          "width": 71,
+          "height": 139,
+          "pivot_x": -36,
+          "pivot_y": -120
+        },
+        {
+          "x": 0,
+          "y": 139,
+          "width": 75,
+          "height": 140,
+          "pivot_x": -38,
+          "pivot_y": -120
+        },
+        {
+          "x": 75,
+          "y": 139,
+          "width": 77,
+          "height": 140,
+          "pivot_x": -39,
+          "pivot_y": -120
+        },
+        {
+          "x": 152,
+          "y": 139,
+          "width": 79,
+          "height": 142,
+          "pivot_x": -40,
+          "pivot_y": -121
+        },
+        {
+          "x": 231,
+          "y": 139,
+          "width": 83,
+          "height": 143,
+          "pivot_x": -42,
+          "pivot_y": -121
+        },
+        {
+          "x": 314,
+          "y": 139,
+          "width": 83,
+          "height": 137,
+          "pivot_x": -42,
+          "pivot_y": -116
+        }
+      ]
+    },
+    {
+      "index": 2,
+      "image": "Effect8_002.png",
+      "width": 356,
+      "height": 118,
+      "frame_count": 11,
+      "frames": [
+        {
+          "x": 0,
+          "y": 0,
+          "width": 53,
+          "height": 37,
+          "pivot_x": -27,
+          "pivot_y": -21
+        },
+        {
+          "x": 53,
+          "y": 0,
+          "width": 55,
+          "height": 39,
+          "pivot_x": -28,
+          "pivot_y": -22
+        },
+        {
+          "x": 108,
+          "y": 0,
+          "width": 57,
+          "height": 41,
+          "pivot_x": -29,
+          "pivot_y": -23
+        },
+        {
+          "x": 165,
+          "y": 0,
+          "width": 59,
+          "height": 39,
+          "pivot_x": -30,
+          "pivot_y": -22
+        },
+        {
+          "x": 224,
+          "y": 0,
+          "width": 61,
+          "height": 41,
+          "pivot_x": -31,
+          "pivot_y": -23
+        },
+        {
+          "x": 285,
+          "y": 0,
+          "width": 71,
+          "height": 69,
+          "pivot_x": -37,
+          "pivot_y": -37
+        },
+        {
+          "x": 0,
+          "y": 69,
+          "width": 65,
+          "height": 43,
+          "pivot_x": -33,
+          "pivot_y": -24
+        },
+        {
+          "x": 65,
+          "y": 69,
+          "width": 69,
+          "height": 45,
+          "pivot_x": -35,
+          "pivot_y": -25
+        },
+        {
+          "x": 134,
+          "y": 69,
+          "width": 73,
+          "height": 47,
+          "pivot_x": -37,
+          "pivot_y": -26
+        },
+        {
+          "x": 207,
+          "y": 69,
+          "width": 73,
+          "height": 49,
+          "pivot_x": -37,
+          "pivot_y": -27
+        },
+        {
+          "x": 280,
+          "y": 69,
+          "width": 75,
+          "height": 49,
+          "pivot_x": -38,
+          "pivot_y": -27
+        }
+      ]
+    },
+    {
+      "index": 3,
+      "image": "Effect8_003.png",
+      "width": 332,
+      "height": 173,
+      "frame_count": 11,
+      "frames": [
+        {
+          "x": 0,
+          "y": 0,
+          "width": 51,
+          "height": 28,
+          "pivot_x": -26,
+          "pivot_y": -29
+        },
+        {
+          "x": 51,
+          "y": 0,
+          "width": 53,
+          "height": 41,
+          "pivot_x": -27,
+          "pivot_y": -41
+        },
+        {
+          "x": 104,
+          "y": 0,
+          "width": 54,
+          "height": 49,
+          "pivot_x": -27,
+          "pivot_y": -50
+        },
+        {
+          "x": 158,
+          "y": 0,
+          "width": 57,
+          "height": 60,
+          "pivot_x": -29,
+          "pivot_y": -61
+        },
+        {
+          "x": 215,
+          "y": 0,
+          "width": 58,
+          "height": 66,
+          "pivot_x": -30,
+          "pivot_y": -67
+        },
+        {
+          "x": 273,
+          "y": 0,
+          "width": 59,
+          "height": 72,
+          "pivot_x": -30,
+          "pivot_y": -74
+        },
+        {
+          "x": 0,
+          "y": 72,
+          "width": 60,
+          "height": 79,
+          "pivot_x": -31,
+          "pivot_y": -80
+        },
+        {
+          "x": 60,
+          "y": 72,
+          "width": 61,
+          "height": 86,
+          "pivot_x": -31,
+          "pivot_y": -87
+        },
+        {
+          "x": 121,
+          "y": 72,
+          "width": 63,
+          "height": 93,
+          "pivot_x": -32,
+          "pivot_y": -94
+        },
+        {
+          "x": 184,
+          "y": 72,
+          "width": 65,
+          "height": 92,
+          "pivot_x": -33,
+          "pivot_y": -94
+        },
+        {
+          "x": 249,
+          "y": 72,
+          "width": 66,
+          "height": 101,
+          "pivot_x": -33,
+          "pivot_y": -101
+        }
+      ]
+    },
+    {
+      "index": 4,
+      "image": "Effect8_004.png",
+      "width": 396,
+      "height": 175,
+      "frame_count": 11,
+      "frames": [
+        {
+          "x": 0,
+          "y": 0,
+          "width": 64,
+          "height": 27,
+          "pivot_x": -32,
+          "pivot_y": -29
+        },
+        {
+          "x": 64,
+          "y": 0,
+          "width": 59,
+          "height": 37,
+          "pivot_x": -32,
+          "pivot_y": -39
+        },
+        {
+          "x": 123,
+          "y": 0,
+          "width": 65,
+          "height": 49,
+          "pivot_x": -34,
+          "pivot_y": -50
+        },
+        {
+          "x": 188,
+          "y": 0,
+          "width": 70,
+          "height": 58,
+          "pivot_x": -36,
+          "pivot_y": -60
+        },
+        {
+          "x": 258,
+          "y": 0,
+          "width": 65,
+          "height": 68,
+          "pivot_x": -34,
+          "pivot_y": -69
+        },
+        {
+          "x": 323,
+          "y": 0,
+          "width": 73,
+          "height": 74,
+          "pivot_x": -35,
+          "pivot_y": -76
+        },
+        {
+          "x": 0,
+          "y": 74,
+          "width": 68,
+          "height": 81,
+          "pivot_x": -34,
+          "pivot_y": -83
+        },
+        {
+          "x": 68,
+          "y": 74,
+          "width": 70,
+          "height": 88,
+          "pivot_x": -34,
+          "pivot_y": -90
+        },
+        {
+          "x": 138,
+          "y": 74,
+          "width": 95,
+          "height": 95,
+          "pivot_x": -47,
+          "pivot_y": -96
+        },
+        {
+          "x": 233,
+          "y": 74,
+          "width": 68,
+          "height": 94,
+          "pivot_x": -35,
+          "pivot_y": -96
+        },
+        {
+          "x": 301,
+          "y": 74,
+          "width": 68,
+          "height": 101,
+          "pivot_x": -36,
+          "pivot_y": -102
+        }
+      ]
+    },
+    {
+      "index": 5,
+      "image": "Effect8_005.png",
+      "width": 538,
+      "height": 194,
+      "frame_count": 12,
+      "frames": [
+        {
+          "x": 0,
+          "y": 0,
+          "width": 41,
+          "height": 73,
+          "pivot_x": -20,
+          "pivot_y": -64
+        },
+        {
+          "x": 41,
+          "y": 0,
+          "width": 48,
+          "height": 78,
+          "pivot_x": -25,
+          "pivot_y": -67
+        },
+        {
+          "x": 89,
+          "y": 0,
+          "width": 56,
+          "height": 81,
+          "pivot_x": -30,
+          "pivot_y": -68
+        },
+        {
+          "x": 145,
+          "y": 0,
+          "width": 63,
+          "height": 86,
+          "pivot_x": -34,
+          "pivot_y": -71
+        },
+        {
+          "x": 208,
+          "y": 0,
+          "width": 69,
+          "height": 87,
+          "pivot_x": -37,
+          "pivot_y": -72
+        },
+        {
+          "x": 277,
+          "y": 0,
+          "width": 71,
+          "height": 90,
+          "pivot_x": -38,
+          "pivot_y": -74
+        },
+        {
+          "x": 0,
+          "y": 90,
+          "width": 77,
+          "height": 92,
+          "pivot_x": -41,
+          "pivot_y": -75
+        },
+        {
+          "x": 77,
+          "y": 90,
+          "width": 83,
+          "height": 95,
+          "pivot_x": -44,
+          "pivot_y": -75
+        },
+        {
+          "x": 160,
+          "y": 90,
+          "width": 88,
+          "height": 96,
+          "pivot_x": -47,
+          "pivot_y": -74
+        },
+        {
+          "x": 248,
+          "y": 90,
+          "width": 93,
+          "height": 99,
+          "pivot_x": -50,
+          "pivot_y": -75
+        },
+        {
+          "x": 341,
+          "y": 90,
+          "width": 96,
+          "height": 101,
+          "pivot_x": -51,
+          "pivot_y": -76
+        },
+        {
+          "x": 437,
+          "y": 90,
+          "width": 101,
+          "height": 104,
+          "pivot_x": -52,
+          "pivot_y": -77
+        }
+      ]
+    },
+    {
+      "index": 6,
+      "image": "Effect8_006.png",
+      "width": 427,
+      "height": 194,
+      "frame_count": 12,
+      "frames": [
+        {
+          "x": 0,
+          "y": 0,
+          "width": 33,
+          "height": 73,
+          "pivot_x": -17,
+          "pivot_y": -64
+        },
+        {
+          "x": 33,
+          "y": 0,
+          "width": 38,
+          "height": 78,
+          "pivot_x": -19,
+          "pivot_y": -65
+        },
+        {
+          "x": 71,
+          "y": 0,
+          "width": 44,
+          "height": 82,
+          "pivot_x": -22,
+          "pivot_y": -68
+        },
+        {
+          "x": 115,
+          "y": 0,
+          "width": 52,
+          "height": 85,
+          "pivot_x": -26,
+          "pivot_y": -69
+        },
+        {
+          "x": 167,
+          "y": 0,
+          "width": 59,
+          "height": 88,
+          "pivot_x": -29,
+          "pivot_y": -70
+        },
+        {
+          "x": 226,
+          "y": 0,
+          "width": 62,
+          "height": 91,
+          "pivot_x": -31,
+          "pivot_y": -73
+        },
+        {
+          "x": 0,
+          "y": 91,
+          "width": 66,
+          "height": 94,
+          "pivot_x": -32,
+          "pivot_y": -74
+        },
+        {
+          "x": 66,
+          "y": 91,
+          "width": 66,
+          "height": 96,
+          "pivot_x": -32,
+          "pivot_y": -75
+        },
+        {
+          "x": 132,
+          "y": 91,
+          "width": 68,
+          "height": 97,
+          "pivot_x": -34,
+          "pivot_y": -76
+        },
+        {
+          "x": 200,
+          "y": 91,
+          "width": 73,
+          "height": 98,
+          "pivot_x": -37,
+          "pivot_y": -77
+        },
+        {
+          "x": 273,
+          "y": 91,
+          "width": 76,
+          "height": 100,
+          "pivot_x": -38,
+          "pivot_y": -76
+        },
+        {
+          "x": 349,
+          "y": 91,
+          "width": 78,
+          "height": 103,
+          "pivot_x": -40,
+          "pivot_y": -78
+        }
+      ]
+    },
+    {
+      "index": 7,
+      "image": "Effect8_007.png",
+      "width": 392,
+      "height": 261,
+      "frame_count": 3,
+      "frames": [
+        {
+          "x": 0,
+          "y": 0,
+          "width": 313,
+          "height": 78,
+          "pivot_x": -158,
+          "pivot_y": -38
+        },
+        {
+          "x": 0,
+          "y": 77,
+          "width": 355,
+          "height": 86,
+          "pivot_x": -177,
+          "pivot_y": -43
+        },
+        {
+          "x": 0,
+          "y": 164,
+          "width": 392,
+          "height": 95,
+          "pivot_x": -197,
+          "pivot_y": -48
+        }
+      ]
+    },
+    {
+      "index": 8,
+      "image": "Effect8_008.png",
+      "width": 392,
+      "height": 261,
+      "frame_count": 3,
+      "frames": [
+        {
+          "x": 0,
+          "y": 0,
+          "width": 313,
+          "height": 78,
+          "pivot_x": -158,
+          "pivot_y": -38
+        },
+        {
+          "x": 0,
+          "y": 77,
+          "width": 355,
+          "height": 86,
+          "pivot_x": -177,
+          "pivot_y": -43
+        },
+        {
+          "x": 0,
+          "y": 164,
+          "width": 392,
+          "height": 95,
+          "pivot_x": -197,
+          "pivot_y": -48
+        }
+      ]
+    }
+  ]
+}

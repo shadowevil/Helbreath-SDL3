@@ -2,7 +2,6 @@
 
 #include "account_create_screen.h"
 #include "asset_ids.h"
-#include "autotest.h"
 #include "character_create_screen.h"
 #include "character_select_screen.h"
 #include "exit_screen.h"
@@ -15,13 +14,16 @@
 #include "login_screen.h"
 #include "main_menu_screen.h"
 #include "settings_screen.h"
-#include "shop_test_screen.h" // DEF_CLAUDE_TESTING dev harness (self-guarded)
 #include "sound_catalog.h"
 #include "splash_screen.h"
 #include "sprite_font_tables.h"
 
 #include "shared/util/claude_testing.h"
 #include "shared/util/log.h"
+
+#ifdef DEF_CLAUDE_TESTING
+#include <nlohmann/json.hpp>
+#endif
 
 #include <cstdint>
 #include <cstdlib>
@@ -179,26 +181,12 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 		const bool assets_ready = item_catalog::verify(*m_assets);
 		static_cast<void>(sound_catalog::verify(*m_assets));
 		log::info("loading: assets_ready={}", assets_ready);
-#ifdef DEF_CLAUDE_TESTING
-#pragma warning(suppress : 4996) // std::getenv is portable; MSVC C4996 is a false alarm here
-		if (std::getenv("HB_AUDIO_SELFTEST") != nullptr)
-		{
-			m_sound_manager->self_test();
-		}
-#endif
 	}});
 
 #ifdef DEF_CLAUDE_TESTING
-	// optional "automove+" prefix: the in-world screen auto-walks after a networked spawn (move-protocol
-	// end-to-end test). Strip it here and flag the context; the rest of the spec boots as usual.
-	if (debug_start_screen.starts_with("automove+"))
-	{
-		m_screen_context->auto_move_after_enter = true;
-		debug_start_screen.remove_prefix(std::string_view("automove+").size());
-	}
-	// Direct-jump test screens (below) bypass the splash -> loading flow that normally runs the bulk
-	// asset load, so run every phase synchronously here first - except when we are headed to the loading
-	// screen itself (it runs them) or booting normally (empty spec -> splash -> loading).
+	// Boot straight into a named screen so the MCP bridge can drive from there. A direct boot bypasses the
+	// splash -> loading flow that normally runs the bulk asset load, so run every phase synchronously here
+	// first (except when headed to the loading screen itself, which runs them, or booting normally).
 	if (!debug_start_screen.empty() && debug_start_screen != "loading")
 	{
 		for (loading_stage& stage : m_loading_stages)
@@ -206,8 +194,6 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 			stage.run();
 		}
 	}
-
-	// agent/test tooling: boot straight into a named screen
 	if (debug_start_screen == "menu")
 	{
 		m_screen_manager.set_screen<main_menu_screen>();
@@ -224,23 +210,6 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 	{
 		m_screen_manager.set_screen<settings_screen>();
 	}
-#ifdef DEF_CLAUDE_TESTING
-	else if (debug_start_screen == "settings:preview")
-	{
-		m_screen_manager.set_screen<settings_screen>(true); // open the scale preview for an unattended capture
-	}
-	else if (debug_start_screen == "settings:sound")
-	{
-		// open on the Sound category (unattended capture of the volume sliders + mutes)
-		m_screen_manager.set_screen<settings_screen>(false, "sound");
-	}
-#endif
-	else if (debug_start_screen.starts_with("account-test:"))
-	{
-		// agent automation: fills the form and presses Create through the real flow
-		m_screen_manager.set_screen<account_create_screen>(
-			std::string(debug_start_screen.substr(std::string_view("account-test:").size())));
-	}
 	else if (debug_start_screen == "exit")
 	{
 		m_screen_manager.set_screen<exit_screen>();
@@ -249,67 +218,13 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 	{
 		m_screen_manager.set_screen<login_screen>();
 	}
-	else if (debug_start_screen.starts_with("login-test:"))
-	{
-		// agent automation: fills the login form and presses Connect
-		m_screen_manager.set_screen<login_screen>(
-			std::string(debug_start_screen.substr(std::string_view("login-test:").size())));
-	}
 	else if (debug_start_screen == "charselect")
 	{
 		m_screen_manager.set_screen<character_select_screen>();
 	}
-	else if (debug_start_screen.starts_with("charselect-test:"))
-	{
-		// agent automation: password change / character deletion ops
-		m_screen_manager.set_screen<character_select_screen>(
-			std::string(debug_start_screen.substr(std::string_view("charselect-test:").size())));
-	}
 	else if (debug_start_screen == "charcreate")
 	{
 		m_screen_manager.set_screen<character_create_screen>();
-	}
-	else if (debug_start_screen.starts_with("charcreate:"))
-	{
-		// agent automation: presets appearance/name and presses Create
-		m_screen_manager.set_screen<character_create_screen>(
-			std::string(debug_start_screen.substr(std::string_view("charcreate:").size())));
-	}
-	else if (debug_start_screen.starts_with("ingame-test:"))
-	{
-		// server-less map render / perf test: ingame-test:<map>[,<mode>[,<x>,<y>]]; a holiday tag
-		// (christmas/easter/halloween/carnival/day_of_dead, or "holiday" = christmas) anywhere selects that
-		// seasonal tile overlay (else the normal ground)
-		const std::string spec(debug_start_screen.substr(std::string_view("ingame-test:").size()));
-		const std::vector<std::string> parts = autotest::split_csv(spec);
-		in_game_screen::local_test test;
-		test.map_name = !parts.empty() ? parts[0] : std::string{};
-		test.mode = parts.size() > 1 ? parts[1] : std::string{};
-		if (parts.size() > 3 && !parts[2].empty() && !parts[3].empty())
-		{
-			test.spawn_x = std::stoi(parts[2]);
-			test.spawn_y = std::stoi(parts[3]);
-		}
-		for (const std::string& part : parts)
-			{
-				// a holiday tag (christmas/easter/halloween/carnival/day_of_dead) selects that overlay; the
-				// bare "holiday" token maps to christmas for back-compat
-				const hb::shared::game::holiday picked =
-					part == "holiday" ? hb::shared::game::holiday::christmas
-					                  : hb::shared::game::holiday_from_tag(part);
-				if (picked != hb::shared::game::holiday::none) test.season = picked;
-			}
-			m_screen_manager.set_screen<in_game_screen>(std::move(test));
-	}
-	else if (debug_start_screen == "shop-test")
-	{
-		// buy/sell shop dialog design harness: two shop windows (Buy + Sell) + an inventory drag source
-		m_screen_manager.set_screen<shop_test_screen>();
-	}
-	else if (debug_start_screen.starts_with("shop-test:"))
-	{
-		m_screen_manager.set_screen<shop_test_screen>(
-			std::string(debug_start_screen.substr(std::string_view("shop-test:").size())));
 	}
 	else
 	{
@@ -426,10 +341,7 @@ void helbreath_game::render(renderer& target, double interpolation_alpha)
 
 	// the game cursor draws above interactive screens (the OS cursor is hidden;
 	// passive screens like splash/loading opt out via shows_cursor)
-	bool draw_cursor = m_screen_manager.cursor_visible() && m_screen_context.has_value();
-#ifdef DEF_CLAUDE_TESTING
-	draw_cursor = draw_cursor && !m_capture_mode; // capture runs hide the cursor (see set_capture_mode)
-#endif
+	const bool draw_cursor = m_screen_manager.cursor_visible() && m_screen_context.has_value();
 	if (draw_cursor)
 	{
 		// the active screen picks the frame (default pointer elsewhere; sword/friendly/actionable/hourglass
@@ -470,5 +382,28 @@ void helbreath_game::render(renderer& target, double interpolation_alpha)
 		}
 	}
 }
+
+#ifdef DEF_CLAUDE_TESTING
+std::string helbreath_game::agent_state_json()
+{
+	// a compact snapshot the external MCP bridge reads via get_state: which screen is up, whether a
+	// fade transition is in flight, whether the cursor is shown, and the tracked logical mouse position
+	nlohmann::json state;
+	state["screen"] = m_screen_manager.current_screen_id();
+	state["transitioning"] = m_screen_manager.is_transitioning();
+	state["cursor_visible"] = m_screen_manager.cursor_visible();
+	if (m_screen_context.has_value())
+	{
+		state["mouse_x"] = m_screen_context->mouse_x;
+		state["mouse_y"] = m_screen_context->mouse_y;
+	}
+	return state.dump();
+}
+
+std::string helbreath_game::agent_probe(int logical_x, int logical_y)
+{
+	return m_screen_manager.current_screen_probe(logical_x, logical_y);
+}
+#endif
 
 } // namespace hb::client

@@ -7,6 +7,7 @@
 
 #include <filesystem>
 #include <functional>
+#include <string>
 #include <string_view>
 
 namespace hb::client
@@ -56,10 +57,19 @@ public:
 	virtual void on_display_changed(float logical_scale) { static_cast<void>(logical_scale); }
 
 #ifdef DEF_CLAUDE_TESTING
-	// Test/capture hook: set by the application for an automated --screenshot run. When capturing, the
-	// game suppresses the drawn cursor so captured frames are not cluttered by it (and so an inspector
-	// never mistakes the cursor for an entity). Default no-op.
-	virtual void set_capture_mode(bool capturing) { static_cast<void>(capturing); }
+	// Agent-bridge hook (agent_bridge.h): a JSON OBJECT (as a string) describing the live game state -
+	// active screen id, transition flag, cursor, tracked mouse. The external MCP server reads it through
+	// the bridge's get_state command to see what the client is doing. Default "{}".
+	[[nodiscard]] virtual std::string agent_state_json() { return "{}"; }
+
+	// Agent-bridge coordinate probe (agent_bridge.h probe_point command): forward a LOGICAL point to the
+	// active screen's agent_probe so the harness can verify translation and aim clicks. Default "{}".
+	[[nodiscard]] virtual std::string agent_probe(int logical_x, int logical_y)
+	{
+		static_cast<void>(logical_x);
+		static_cast<void>(logical_y);
+		return "{}";
+	}
 #endif
 
 	// Polled by the application each frame; true ends the run loop cleanly.

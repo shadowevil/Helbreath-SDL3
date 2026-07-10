@@ -24,6 +24,7 @@
 #include "revive_dialog.h"
 #include "settings_dialog.h"
 #include "shop_dialog.h"
+#include "spell_book_dialog.h"
 #include "sound_manager.h" // the positional-audio listener rides the camera center
 #include "sprite.h"
 #include "stat_allocate_dialog.h"
@@ -40,6 +41,10 @@
 #include "shared/game/tile_registry.h"
 #include "shared/net/protocol.h"
 #include "shared/util/log.h"
+
+#ifdef DEF_CLAUDE_TESTING
+#include <nlohmann/json.hpp>
+#endif
 
 #include <memory>
 
@@ -97,6 +102,13 @@ constexpr int cursor_frame_grab_1 = 1;      // grab hand, animation frame A (ove
 constexpr int cursor_frame_grab_2 = 2;      // grab hand, animation frame B
 constexpr int cursor_frame_sword = 3;       // attack an attackable target
 constexpr int cursor_frame_friendly = 4;    // a friendly ally (no attack)
+constexpr int cursor_frame_cast = 5;        // an armed spell-book effect (a click casts, not moves)
+
+// where a cast spawns on the caster: a nominal humanoid body height and the fraction up it a spell
+// launches from (the missile starts ~this far up the body, then descends to the target tile). Nominal for
+// now (the player); a per-caster height can replace it once creatures cast.
+constexpr int caster_body_height = 80;
+constexpr double cast_launch_fraction = 0.75;
 constexpr int cursor_frame_actionable = 6;  // an interactable keeper (shop/quest)
 constexpr int cursor_frame_hourglass = 8;   // input blocked (warps/transitions)
 // the grab hand flips between its two frames every this many seconds while hovering a ground item
@@ -313,7 +325,8 @@ constexpr int hud_grid_y = 22;
 constexpr int hud_grid_cols = 3; // the action grid; cell sizes/positions come from the sliced cell frames
 constexpr int hud_settings_cell = 5; // the bottom-right action cell opens the Settings window (user rule)
 constexpr int hud_inventory_cell = 1; // the (row 0, col 1) action cell toggles the inventory window
-constexpr int hud_character_cell = 0; // the (row 0, col 0) action cell opens the Character window
+constexpr int hud_character_cell = 0;  // the (row 0, col 0) action cell opens the Character window
+constexpr int hud_spellbook_cell = 2;  // the (row 0, col 2) action cell opens the spell-book (effect preview)
 constexpr int hud_grid_rows = 2;
 constexpr int hud_exp_x = 20; // nudged 1px left to sit centered in its groove
 constexpr int hud_exp_y = 71; // the bottom strip of the HUD background (raised 2px to seat in its groove)
@@ -679,97 +692,6 @@ in_game_screen::in_game_screen(screen_context& context, std::string world_host,
 	m_npc_bar.on_choice = [this](std::uint32_t guid, std::uint32_t id)
 	{ send_npc_choice_request(guid, id); };
 	m_npc_bar.on_leave = [this](std::uint32_t guid) { send_npc_leave_request(guid); };
-#ifdef DEF_CLAUDE_TESTING
-	m_auto_move_on_enter = m_context.auto_move_after_enter; // end-to-end move-protocol test hook
-	// floating-number capture hook (std::getenv is portable; MSVC's C4996 is a false alarm here)
-#pragma warning(suppress : 4996)
-	m_damage_demo = std::getenv("HB_DAMAGE_DEMO") != nullptr;
-#pragma warning(suppress : 4996)
-	m_open_inventory_on_enter = std::getenv("HB_OPEN_INVENTORY") != nullptr; // auto-open the bag for capture
-#pragma warning(suppress : 4996)
-	m_open_charsheet_on_enter = std::getenv("HB_OPEN_CHARSHEET") != nullptr; // auto-open the Character window
-#pragma warning(suppress : 4996)
-	m_open_allocate_on_enter = std::getenv("HB_OPEN_ALLOCATE") != nullptr; // auto-open the Level-Up window
-#pragma warning(suppress : 4996)
-	m_auto_equip_on_enter = std::getenv("HB_AUTO_EQUIP") != nullptr; // equip the first bag item (equip-path test)
-	// npc-dialogue hook: approach + open the nearest interactable NPC without a mouse ("menu" stops at
-	// the greeting menu, "node" enters the talk tree, "tour" runs the full round trip incl. leave). An
-	// optional ",<seconds>" delays the interact so a capture lands at a chosen reveal beat.
-#pragma warning(suppress : 4996)
-	if (const char* npc_talk = std::getenv("HB_NPC_TALK"))
-	{
-		m_npc_talk_demo = npc_talk;
-		if (const std::size_t comma = m_npc_talk_demo.find(','); comma != std::string::npos)
-		{
-			m_npc_demo_delay_seconds = std::atof(m_npc_talk_demo.c_str() + comma + 1);
-			m_npc_talk_demo.resize(comma);
-		}
-		hb::log::info("npc talk hook: mode '{}' (delay {:.1f}s)", m_npc_talk_demo, m_npc_demo_delay_seconds);
-	}
-	// shop round-trip hook: approach the named keeper, open its shop, run one action (see in_game_screen.h)
-#pragma warning(suppress : 4996)
-	if (const char* shop_demo = std::getenv("HB_SHOP"))
-	{
-		m_shop_demo_npc = shop_demo;
-		m_shop_demo_action = "open";
-		if (const std::size_t comma = m_shop_demo_npc.find(','); comma != std::string::npos)
-		{
-			m_shop_demo_action = m_shop_demo_npc.substr(comma + 1);
-			m_shop_demo_npc.resize(comma);
-		}
-		hb::log::info("shop hook: npc '{}' action '{}'", m_shop_demo_npc, m_shop_demo_action);
-	}
-	// combat hook: keep attacking the nearest attackable creature (durability-wear round trip)
-#pragma warning(suppress : 4996)
-	m_auto_attack = std::getenv("HB_ATTACK") != nullptr;
-	// light capture hook: HB_LIGHT=<time>[,<wobble>[,overlay]] poses the day-night cycle (0.5 = noon,
-	// night at both ends - the Debug-tab slider's units) so headless screenshots can set the hour
-#pragma warning(suppress : 4996)
-	if (const char* light_spec = std::getenv("HB_LIGHT"))
-	{
-		double time = m_context.game.debug_light_time;
-		double wobble = m_context.game.debug_light_wobble;
-		char overlay[16] = {};
-		const int parsed = sscanf_s(light_spec, "%lf,%lf,%15s", &time, &wobble, overlay,
-		                            static_cast<unsigned>(sizeof overlay));
-		if (parsed >= 1)
-		{
-			m_context.game.debug_light_time = time;
-			m_context.game.debug_light_wobble = wobble;
-			m_context.game.debug_light_overlay = overlay[0] != '\0';
-			m_light_hook = true; // the posed hour overrides the server clock for this capture
-			hb::log::info("light hook: time {:.2f} wobble {:.2f} overlay {}", time, wobble,
-			              m_context.game.debug_light_overlay);
-		}
-	}
-	// capture hook: label every streamed object with its display id; the value "probe" also targets
-	// the object nearest the player and reads its art-center pixels (the middle-click flow, headless)
-#pragma warning(suppress : 4996)
-	if (const char* object_ids = std::getenv("HB_OBJECT_IDS"))
-	{
-		m_context.game.debug_object_ids = true;
-		m_object_probe_demo = std::string_view(object_ids) == "probe";
-	}
-	// weather capture hook: HB_WEATHER=<clouds 0-3>,<weather 0-4>[,strobe] poses the sky (the
-	// Debug-tab dropdowns' indices); "strobe" chains lightning back-to-back so any frame lands in one
-#pragma warning(suppress : 4996)
-	if (const char* weather_spec = std::getenv("HB_WEATHER"))
-	{
-		int clouds = m_context.game.debug_cloud_density;
-		int weather = m_context.game.debug_weather;
-		char strobe[16] = {};
-		if (sscanf_s(weather_spec, "%d,%d,%15s", &clouds, &weather,
-		             strobe, static_cast<unsigned>(sizeof strobe)) >= 1)
-		{
-			m_context.game.debug_cloud_density = clouds;
-			m_context.game.debug_weather = weather;
-			m_weather.set_lightning_strobe(strobe[0] != '\0');
-			m_weather_hook = true; // the posed sky overrides the server weather for this capture
-			hb::log::info("weather hook: clouds {} weather {} strobe {}", clouds, weather,
-			              strobe[0] != '\0');
-		}
-	}
-#endif
 	if (!m_connection.begin(world_host, world_port))
 	{
 		mark_enter_failed();
@@ -790,224 +712,6 @@ in_game_screen::in_game_screen(screen_context& context, std::string world_host,
 	request.ticket = std::move(ticket);
 	m_connection.queue(request.serialize());
 }
-
-#ifdef DEF_CLAUDE_TESTING
-in_game_screen::in_game_screen(screen_context& context, local_test test)
-	: screen(context), m_local_test(true), m_character("observer"),
-	  m_camera(view_width, view_height, character_anchor_x, character_anchor_y, tile_pixels),
-	  m_hitmask(context.archives, context.entity_registry)
-{
-	m_context.audio.play_ambiance_bed(""); // entering the world ends the shared menu ambiance bed
-	m_camera.follow(m_player); // the view tracks the spawned player by default
-	reset_session_view_state(); // a clean dev view-state + run latch for this enter (test modes set theirs below)
-	apply_camera_zoom(default_camera_zoom); // seat the hard-coded zoom (view size + radii); not a user setting
-	register_dialogs(); // before any open() (incl. load_world_map's minimap + the local-test seeding below)
-	// no servers: load the named map locally, stand at its center, go straight to entered so the
-	// renderer / minimap can be measured on any map (load_world_map builds the atlas + loads the
-	// minimap's pre-baked LOD pyramid pak)
-	m_active_holiday = test.season; // select a holiday overlay for a verification capture
-	m_map_name = std::move(test.map_name);
-	load_world_map();
-	if (m_map.width > 0 && m_map.height > 0)
-	{
-		// spawn at the requested tile, or the map center when unspecified (negative)
-		const int spawn_x =
-			test.spawn_x >= 0 ? std::min(test.spawn_x, m_map.width - 1) : m_map.width / 2;
-		const int spawn_y =
-			test.spawn_y >= 0 ? std::min(test.spawn_y, m_map.height - 1) : m_map.height / 2;
-		m_player.set_tile(static_cast<std::int16_t>(spawn_x), static_cast<std::int16_t>(spawn_y));
-	}
-	m_player.start_action(game::entity_action::stand_peace);
-	// placeholder pools so the vital bars are visible in the server-less map/HUD test (incl. a partial exp bar)
-	m_vitals = {51, 72, 27, 27, 30, 30, 100, 100, 40, 100, 1};
-	m_phase = phase::entered;
-
-#ifdef DEF_CLAUDE_TESTING
-	// HB_VITALS=<hp>,<mp>,<sp>,<hunger> overrides the current vital pools (maxes stay at the placeholders
-	// above) so the HUD-bar fills can be posed empty / partial / full for alignment captures.
-#pragma warning(suppress : 4996)
-	if (const char* vitals_spec = std::getenv("HB_VITALS"))
-	{
-		int hp = m_vitals.hp;
-		int mp = m_vitals.mp;
-		int sp = m_vitals.sp;
-		int hunger = m_vitals.hunger;
-		if (sscanf_s(vitals_spec, "%d,%d,%d,%d", &hp, &mp, &sp, &hunger) >= 1)
-		{
-			m_vitals.hp = hp;
-			m_vitals.mp = mp;
-			m_vitals.sp = sp;
-			m_vitals.hunger = hunger;
-		}
-	}
-#endif
-
-	if (test.mode == "inventory")
-	{
-		// + a settings dialog first, then the inventory ON TOP (opened last = topmost), to confirm the HUD
-		// sits over both and the manager's z-order works for the ported inventory.
-		m_dialogs.open(dialog_id::settings);
-		// seed a couple of bag items so the ported inventory shows real icons (the local test has no server)
-		panel_item dagger;
-		dagger.guid = 1;
-		dagger.display_id = 1; // dirk
-		dagger.pos_x = 24;
-		dagger.pos_y = 24;
-		dagger.equip_position = 8;
-		dagger.name = "Dagger";
-		panel_item shield;
-		shield.guid = 2;
-		shield.display_id = 22; // woodshield
-		shield.pos_x = 70;
-		shield.pos_y = 24;
-		shield.equip_position = 7;
-		shield.name = "Wooden Shield";
-		m_owned_items = {dagger, shield};
-		m_dialogs.open(dialog_id::inventory);
-	}
-
-	if (test.mode == "bigmap")
-	{
-		m_dialogs.open(dialog_id::big_map); // server-less screenshot of the big-map dialog
-	}
-
-	if (test.mode == "trees")
-	{
-		// a seeded grove + a lamp post around the spawn: server-less verification of the tree canopy
-		// sway and the circling fireflies (placements are server-streamed, so the local test seeds
-		// its own - the same pattern the inventory mode uses for items)
-		const int center_x = m_player.tile_x();
-		const int center_y = m_player.tile_y();
-		constexpr std::uint16_t grove_trees[] = {20, 88, 212, 64};
-		constexpr int grove_offsets[][2] = {{-6, -2}, {3, -4}, {6, 3}, {-2, 4}};
-		std::uint32_t seeded_id = 1;
-		for (std::size_t i = 0; i < std::size(grove_trees); ++i)
-		{
-			m_map_objects[seeded_id++] = map_object{grove_trees[i], center_x + grove_offsets[i][0],
-			                                        center_y + grove_offsets[i][1]};
-		}
-		constexpr std::uint16_t glass_lamp_post = 1014;
-		m_map_objects[seeded_id] = map_object{glass_lamp_post, center_x, center_y + 2};
-		// the light + weather hooks work here too, so the grove can be captured at night / in rain
-#pragma warning(suppress : 4996)
-		if (const char* light_spec = std::getenv("HB_LIGHT"))
-		{
-			double time = m_context.game.debug_light_time;
-			double wobble = m_context.game.debug_light_wobble;
-			if (sscanf_s(light_spec, "%lf,%lf", &time, &wobble) >= 1)
-			{
-				m_context.game.debug_light_time = time;
-				m_context.game.debug_light_wobble = wobble;
-				m_light_hook = true;
-			}
-		}
-#pragma warning(suppress : 4996)
-		if (const char* weather_spec = std::getenv("HB_WEATHER"))
-		{
-			int clouds = m_context.game.debug_cloud_density;
-			int weather = m_context.game.debug_weather;
-			char strobe[16] = {};
-			if (sscanf_s(weather_spec, "%d,%d,%15s", &clouds, &weather, strobe,
-			             static_cast<unsigned>(sizeof strobe)) >= 1)
-			{
-				m_context.game.debug_cloud_density = clouds;
-				m_context.game.debug_weather = weather;
-				m_weather.set_lightning_strobe(strobe[0] != '\0');
-				m_weather_hook = true;
-			}
-		}
-	}
-
-	if (test.mode == "settings")
-	{
-		m_dialogs.open(dialog_id::settings); // server-less screenshot of the Settings System-tab footer
-	}
-
-	if (test.mode == "settings_sound")
-	{
-		// server-less screenshot of the Settings Sound tab (volume sliders + per-channel mutes)
-		m_dialogs.open(dialog_id::settings);
-		if (auto* settings = m_dialogs.find_as<settings_dialog>(dialog_id::settings))
-		{
-			settings->select_tab(settings_dialog::page_sound);
-		}
-	}
-
-	if (test.mode == "death")
-	{
-		// server-less screenshot of the death flow: the dying pose + the movable "You have died" window
-		m_local_player_visible = true;
-		mark_local_player_dead();
-	}
-
-	if (test.mode == "entering" || test.mode == "entering_failed")
-	{
-		// server-less screenshot of the "entering the world" popup (drawn over the loaded map here). The failed
-		// variant swaps in the failure notice the real connect path shows on a denied / dropped entry.
-		m_dialogs.open(dialog_id::entering);
-		if (test.mode == "entering_failed")
-		{
-			if (auto* entering = m_dialogs.find_as<entering_dialog>(dialog_id::entering))
-			{
-				entering->set_message(std::string(lang::get("world.enter_failed")));
-			}
-		}
-	}
-
-	if (test.mode == "observer")
-	{
-		m_context.game.debug_overview = true; // debug whole-map overview (every tile)
-	}
-	else if (test.mode == "full")
-	{
-		m_minimap.cycle_zoom(-2); // full zoom-out (whole map, marker rides to the player)
-		m_context.game.debug_minimap_zoom = static_cast<int>(m_minimap.zoom()); // keep the source of truth in step
-	}
-	else if (test.mode == "1chunk")
-	{
-		m_minimap.cycle_zoom(2); // max zoom-in (player-centered window)
-		m_context.game.debug_minimap_zoom = static_cast<int>(m_minimap.zoom()); // keep the source of truth in step
-	}
-	else if (test.mode == "autowalk" || test.mode == "autorun")
-	{
-		m_autowalk = true; // step east a dozen tiles to verify the move state + slide
-		m_autowalk_remaining = 12;
-		m_autowalk_dir = game::direction::east;
-		m_local_player_visible = true;
-		m_context.game.run_toggle = (test.mode == "autorun"); // autorun exercises the run cadence
-	}
-	else if (test.mode == "pathto")
-	{
-		m_local_player_visible = true;
-		// stand at the map center; the trailing x,y (if given) are the GOAL, else a diagonal offset.
-		// Pathfind to it and walk the route, exercising the A* + path-follow + debug path overlay.
-		const int center_x = m_map.width / 2;
-		const int center_y = m_map.height / 2;
-		m_player.set_tile(static_cast<std::int16_t>(center_x), static_cast<std::int16_t>(center_y));
-		const int goal_x = test.spawn_x >= 0 ? std::min(test.spawn_x, m_map.width - 1) : center_x + 22;
-		const int goal_y = test.spawn_y >= 0 ? std::min(test.spawn_y, m_map.height - 1) : center_y + 14;
-		issue_move_to(goal_x, goal_y);
-		hb::log::info("pathto: from ({},{}) to ({},{}) - {} step path", center_x, center_y, goal_x,
-		              goal_y, m_path.size());
-	}
-	// "2x2" and "" use the default (two_by_two)
-	// equipment-render check: HB_TEST_EQUIP=<display_id> wears that item on the local player (and makes the
-	// player visible), so the in-world equipment overlay can be captured without a server/inventory.
-#pragma warning(suppress : 4996)
-	if (const char* equip_id = std::getenv("HB_TEST_EQUIP"))
-	{
-		panel_item worn;
-		worn.guid = 1;
-		worn.display_id = std::atoi(equip_id);
-		worn.location = static_cast<int>(game::item_location::equipped);
-		worn.equip_position = static_cast<int>(game::equip_position::left_hand);
-		m_equipped_items.push_back(worn);
-		m_local_player_visible = true;
-	}
-	hb::log::info("in_game local test: map '{}' mode '{}' at ({},{})", m_map_name, test.mode,
-	              m_player.tile_x(), m_player.tile_y());
-}
-#endif
 
 in_game_screen::~in_game_screen()
 {
@@ -1125,54 +829,11 @@ void in_game_screen::apply_spawn(const hb::shared::net::world_enter_response& sp
 	// inventory_update the server sends right after this enter. It is NOT cleared on a warp (the server does
 	// not re-send it), so the bag persists across maps.
 	m_owned_items.clear();
-#ifdef DEF_CLAUDE_TESTING
-	if (m_open_inventory_on_enter && !m_dialogs.is_open(dialog_id::inventory))
-	{
-		m_dialogs.open(dialog_id::inventory); // capture hook: open the bag so the streamed items are visible
-	}
-	if (m_open_charsheet_on_enter && !m_dialogs.is_open(dialog_id::character_sheet))
-	{
-		m_dialogs.open(dialog_id::character_sheet);
-	}
-	if (m_open_allocate_on_enter && !m_dialogs.is_open(dialog_id::stat_allocate))
-	{
-		m_dialogs.open(dialog_id::stat_allocate); // capture hook: open the Level-Up window
-	}
-#pragma warning(suppress : 4996)
-	if (std::getenv("HB_TEST_ALLOCATE") != nullptr)
-	{
-		// round-trip hook: spend +2 STR / +1 VIT from the pool right after entering, so the server's
-		// allocate handler + stats_updated reply can be verified end-to-end (the sheet then shows the change).
-		send_allocate_stats({2, 1, 0, 0, 0, 0, 0});
-	}
-#pragma warning(suppress : 4996) // std::getenv is portable; MSVC's C4996 is a false alarm here
-	if (std::getenv("HB_OPEN_QUANTITY") != nullptr && !m_dialogs.is_open(dialog_id::quantity))
-	{
-		// capture hook: open the amount picker configured with a sample stack so a screenshot can inspect it
-		m_dialogs.open(dialog_id::quantity);
-		if (auto* picker = m_dialogs.find_as<quantity_dialog>(dialog_id::quantity))
-		{
-			picker->configure(std::string(lang::get("world.quantity_drop_prompt")), 30,
-			                  std::string(lang::get("world.drop_confirm_yes")));
-		}
-	}
-#endif
 	m_ground_items.clear();
 #ifdef DEF_CLAUDE_TESTING
 	m_creature_spawns.clear();
 #endif
 	load_world_map();
-
-#ifdef DEF_CLAUDE_TESTING
-	if (m_auto_move_on_enter && m_map_ready)
-	{
-		// path a short walk from the spawn so the predict -> request -> confirm loop runs against the
-		// real server (A* routes around anything blocked, so every step should be accepted)
-		constexpr int auto_move_tiles = 8;
-		issue_move_to(spawn.x + auto_move_tiles, spawn.y);
-		hb::log::info("auto-move on enter: {} step path queued", m_path.size());
-	}
-#endif
 }
 
 void in_game_screen::apply_warp(const hb::shared::net::world_warp& warp)
@@ -1403,6 +1064,11 @@ void in_game_screen::load_map_objects()
 void in_game_screen::rebuild_world_lamps()
 {
 	m_world_lamps.clear();
+	// gather the moving effect/spell lights once here (the light pass reuses m_effect_lights) - do it before
+	// the night gate so the glow pass always has them, even though their SHADOWS (below) only exist at night
+	m_effect_lights.clear();
+	m_effects.collect_lights(m_effect_lights);
+	m_spells.collect_lights(m_effect_lights);
 	// lamp shadows exist only when the night does - like every local light, they fade with the day
 	const double night = 1.0 - m_light.time_strength();
 	if (night <= 0.0)
@@ -1468,6 +1134,21 @@ void in_game_screen::rebuild_world_lamps()
 		}
 		// a tile's light positions are relative to its 32x32 cell's top-left (no pivot, no anchor)
 		melt(*lamp.lights, lamp.tile_x * tile_pixels, lamp.tile_y * tile_pixels);
+	}
+	// each moving effect light is a shadow source too: the SAME world_lamp path (so casters nearby cast away
+	// from it via combined_projection_at). Its altitude is the effect's elevation, raised to at least the
+	// pool-rim value so the cast dissolves exactly at the pool edge, like the placed lamps.
+	for (const effect_player::live_light& light : m_effect_lights)
+	{
+		if (light.intensity <= 0.0f || light.radius_x_tiles <= 0.0f)
+		{
+			continue;
+		}
+		const double radius_x = light.radius_x_tiles * tile_pixels;
+		const double radius_y = light.radius_y_tiles * tile_pixels;
+		const double altitude = std::max(light.altitude, radius_x / light_source::max_stretch);
+		m_world_lamps.push_back(world_lamp{light.emit_x, light.ground_y, altitude, radius_x, radius_y,
+		                                   lamp_shadow_opacity * light.intensity * night});
 	}
 }
 
@@ -1621,8 +1302,11 @@ void in_game_screen::draw_world_sorted(renderer& target, double extra_seconds)
 		double fade_elapsed = -1.0; // entities only: >= 0 = a fading corpse, drawn at decreasing alpha
 		const ground_item* ground = nullptr; // a ground item lying on a tile (tie 0, under entities)
 		int streak_index = -1; // >= 0 = a falling rain streak, drawn by the weather at this index
+		int effect_index = -1; // >= 0 = a live effect-preview instance (effect_player), in the air
+		int spell_index = -1;  // >= 0 = a live spell projectile/impact (spell_player), in the air
 	};
 	constexpr int streak_draw_tie = 2; // a streak draws after the object/entity on its impact tile
+	constexpr int air_draw_tie = 2;    // effects/projectiles are in the air over their tile (like a streak)
 	std::vector<draw_item> items;
 	items.reserve(m_map_objects.size() + m_remote_entities.size() + 1);
 
@@ -1643,15 +1327,7 @@ void in_game_screen::draw_world_sorted(renderer& target, double extra_seconds)
 		items.push_back({other.tile_y(), other.tile_x(), 1, nullptr, &other, remote.second.is_creature,
 		                 remote.second.fade_elapsed});
 	}
-	bool draw_player = true;
-#ifdef DEF_CLAUDE_TESTING
-	// the server-less perf modes (observer/full/...) have no real character to place in the order
-	draw_player = !m_local_test || m_local_player_visible;
-#endif
-	if (draw_player)
-	{
-		items.push_back({m_player.tile_y(), m_player.tile_x(), 1, nullptr, &m_player});
-	}
+	items.push_back({m_player.tile_y(), m_player.tile_x(), 1, nullptr, &m_player});
 	// ground items: only the TOP (highest z) item per tile is drawn; the rest are buried under it. tie 0
 	// (like a ground decal) so an entity (tie 1) on the same tile stands in front of it.
 	std::unordered_map<std::uint32_t, const ground_item*> ground_tops; // packed (x<<16|y) -> top item
@@ -1700,6 +1376,33 @@ void in_game_screen::draw_world_sorted(renderer& target, double extra_seconds)
 		d.streak_index = static_cast<int>(s);
 		items.push_back(d);
 	}
+	// live effect-preview instances and spell projectiles/impacts: each joins the sorted pass keyed by the
+	// tile under its current world point, so an effect is occluded by nearer objects and draws over farther
+	// ones (a bolt passes behind a tree one row ahead) instead of drawing as a flat overlay on top.
+	for (std::size_t e = 0; e < m_effects.world_sprite_count(); ++e)
+	{
+		double world_x = 0.0;
+		double world_y = 0.0;
+		m_effects.world_sprite_anchor(e, world_x, world_y);
+		draw_item d;
+		d.tile_y = static_cast<int>(std::floor(world_y / tile_pixels));
+		d.tile_x = static_cast<int>(std::floor(world_x / tile_pixels));
+		d.tie = air_draw_tie;
+		d.effect_index = static_cast<int>(e);
+		items.push_back(d);
+	}
+	for (std::size_t s = 0; s < m_spells.world_sprite_count(); ++s)
+	{
+		double world_x = 0.0;
+		double world_y = 0.0;
+		m_spells.world_sprite_anchor(s, world_x, world_y);
+		draw_item d;
+		d.tile_y = static_cast<int>(std::floor(world_y / tile_pixels));
+		d.tile_x = static_cast<int>(std::floor(world_x / tile_pixels));
+		d.tie = air_draw_tie;
+		d.spell_index = static_cast<int>(s);
+		items.push_back(d);
+	}
 
 	std::ranges::sort(items, [](const draw_item& a, const draw_item& b)
 	{
@@ -1713,7 +1416,34 @@ void in_game_screen::draw_world_sorted(renderer& target, double extra_seconds)
 	const shadow_mode shadow = m_context.graphics.shadow;
 	for (const draw_item& item : items)
 	{
-		if (item.streak_index >= 0)
+		if (item.effect_index >= 0)
+		{
+			// a live effect-preview instance at its depth slot: its drop shadow first (no-op unless it casts
+			// one), then the additive/alpha/none glow over the world
+			const auto effect = static_cast<std::size_t>(item.effect_index);
+			if (shadow != shadow_mode::off)
+			{
+				double gx = 0.0;
+				double gy = 0.0;
+				m_effects.world_sprite_anchor(effect, gx, gy);
+				m_effects.draw_world_shadow(effect, target, m_camera, combined_projection_at(gx, gy));
+			}
+			m_effects.draw_world_sprite(effect, target, m_camera);
+		}
+		else if (item.spell_index >= 0)
+		{
+			// a spell projectile in flight, or its impact burst: its drop shadow first, then the sprite
+			const auto spell = static_cast<std::size_t>(item.spell_index);
+			if (shadow != shadow_mode::off)
+			{
+				double gx = 0.0;
+				double gy = 0.0;
+				m_spells.world_sprite_anchor(spell, gx, gy);
+				m_spells.draw_world_shadow(spell, target, m_camera, combined_projection_at(gx, gy));
+			}
+			m_spells.draw_world_sprite(spell, target, m_camera);
+		}
+		else if (item.streak_index >= 0)
 		{
 			// a falling rain streak at its depth slot: the weather draws it (unchanged look), now
 			// interleaved with the world by the tile it lands on instead of all under the objects
@@ -1948,6 +1678,10 @@ void in_game_screen::register_dialogs()
 	// the Shop window: opened by the server's shop_open (design/plans/shop-dialog.md); its tabs follow the
 	// shop's capability flags and every action routes back over the wire.
 	m_dialogs.register_dialog(dialog_id::shop, [this]() { return make_shop_dialog(); });
+	m_dialogs.register_dialog(dialog_id::spell_book, [this]() { return make_spell_book_dialog(); });
+	m_effects.load(m_context.archives); // effects.hba -> the spell-book list + playback (dev preview)
+	m_spells.load(m_context.archives);  // data/spells.json (inside effects.hba) -> the Magic tab + casting
+	m_spells.preload(m_context.target, m_context.archives); // load the effects the spells compose, up front
 	m_dialogs.register_dialog(dialog_id::entering, []() { return std::make_unique<entering_dialog>(); });
 	m_dialogs.register_dialog(dialog_id::drop_confirm, [this]()
 	                          { return std::make_unique<drop_confirm_dialog>(
@@ -2022,6 +1756,39 @@ std::unique_ptr<dialog> in_game_screen::make_stat_allocate_dialog()
 	// Apply submits the staged per-stat batch; the server validates + recomputes + re-sends the truth (stats_updated).
 	allocate->set_apply_handler([this](const std::array<int, 7>& deltas) { send_allocate_stats(deltas); });
 	return allocate;
+}
+
+std::unique_ptr<dialog> in_game_screen::make_spell_book_dialog()
+{
+	// the Magic tab: the data-driven spells, shown by their raw name, armed by their display_id
+	std::vector<std::string> spell_ids;
+	std::vector<std::string> spell_names;
+	for (const spell_player::spell_entry& entry : m_spells.spells())
+	{
+		spell_ids.push_back(entry.id);
+		spell_names.push_back(entry.name);
+	}
+	// arming an effect and arming a spell are mutually exclusive (only one thing casts on the next click)
+	spell_book_callbacks callbacks;
+	callbacks.on_select_effect = [this](const std::string& effect_id)
+	{
+		m_cast_effect_id = effect_id;
+		m_cast_spell_id.clear();
+	};
+	callbacks.on_select_spell = [this](const std::string& spell_id)
+	{
+		m_cast_spell_id = spell_id;
+		m_cast_effect_id.clear();
+	};
+	callbacks.on_clear = [this]()
+	{
+		m_cast_effect_id.clear();
+		m_cast_spell_id.clear();
+	};
+	callbacks.on_set_blend = [this](std::optional<effect_player::blend_mode> blend)
+	{ m_cast_blend_override = blend; };
+	return std::make_unique<spell_book_dialog>(m_effects.ids(), std::move(spell_ids), std::move(spell_names),
+	                                           std::move(callbacks));
 }
 
 std::unique_ptr<dialog> in_game_screen::make_shop_dialog()
@@ -2443,6 +2210,11 @@ int in_game_screen::cursor_frame() const
 	{
 		return cursor_frame_default;
 	}
+	// an armed spell-book effect OR spell: show the casting cursor everywhere, so a click casts (not a move)
+	if (!m_cast_effect_id.empty() || !m_cast_spell_id.empty())
+	{
+		return cursor_frame_cast;
+	}
 	// over a creature: the frame follows the relationship (the same computation as the nameplate color)
 	if (m_hovered_creature_id != 0)
 	{
@@ -2601,20 +2373,6 @@ void in_game_screen::draw_entity_overlays(renderer& target, double extra_seconds
 	{
 		m_hovered_creature_id = hovered->id();
 	}
-#ifdef DEF_CLAUDE_TESTING
-	// capture hook: with no real cursor over a creature, target the first one so the name shows in a shot
-	if (m_damage_demo && m_hovered_creature_id == 0)
-	{
-		for (const auto& entry : m_remote_entities)
-		{
-			if (entry.second.is_creature)
-			{
-				m_hovered_creature_id = entry.first;
-				break;
-			}
-		}
-	}
-#endif
 
 	// nameplate of the entity under the cursor (the original's hover-to-see behaviour), two lines drawn just
 	// BELOW it: line 1 the NAME (white, red if a criminal player), line 2 the FACTION (Traveler / Neutral /
@@ -4002,23 +3760,6 @@ void in_game_screen::draw_object_id_labels(renderer& target)
 		draw_plated_text(text, x, y);
 	}
 
-	// capture hook: with no real mouse, target the object nearest the player so the probe shows
-	if (m_object_probe_demo && m_debug_target_object == 0)
-	{
-		int best_distance = 0;
-		for (const auto& [object_id, object] : m_map_objects)
-		{
-			const int offset_x = object.tile_x - m_player.tile_x();
-			const int offset_y = object.tile_y - m_player.tile_y();
-			const int distance = offset_x * offset_x + offset_y * offset_y;
-			if (m_debug_target_object == 0 || distance < best_distance)
-			{
-				m_debug_target_object = object_id;
-				best_distance = distance;
-			}
-		}
-	}
-
 	// the middle-click target: outline its art bounds, then probe the cursor's ART-LOCAL pixel
 	// position (the light_emitters.json authoring convention - pixels from the drawn frame's
 	// top-left), shown only while the cursor is actually inside the bounds
@@ -4053,16 +3794,8 @@ void in_game_screen::draw_object_id_labels(renderer& target)
 	m_context.target.map_ui_to_world(world_ui_x, world_ui_y, world_ui_x, world_ui_y);
 	double world_x = m_camera.to_world_x(static_cast<int>(std::lround(world_ui_x * zoom)));
 	double world_y = m_camera.to_world_y(static_cast<int>(std::lround(world_ui_y * zoom)));
-	float probe_anchor_x = static_cast<float>(m_context.mouse_x);
-	float probe_anchor_y = static_cast<float>(m_context.mouse_y);
-	if (m_object_probe_demo)
-	{
-		// capture hook: pretend the cursor rests on the art's center
-		world_x = art_left + frame.width / 2.0;
-		world_y = art_top + frame.height / 2.0;
-		probe_anchor_x = to_ui_x(world_x);
-		probe_anchor_y = to_ui_y(world_y);
-	}
+	const float probe_anchor_x = static_cast<float>(m_context.mouse_x);
+	const float probe_anchor_y = static_cast<float>(m_context.mouse_y);
 	const int art_x = static_cast<int>(std::floor(world_x - art_left));
 	const int art_y = static_cast<int>(std::floor(world_y - art_top));
 	if (art_x < 0 || art_x >= frame.width || art_y < 0 || art_y >= frame.height)
@@ -4588,6 +4321,11 @@ void in_game_screen::handle_event(const event& incoming)
 						// the (0,0) action button toggles the Character window (equipment + stats)
 						m_dialogs.toggle(dialog_id::character_sheet);
 					}
+					else if (cell == hud_spellbook_cell)
+					{
+						// the (0,2) action button opens the spell-book: the effect-preview list (design/effects.md)
+						m_dialogs.toggle(dialog_id::spell_book);
+					}
 					else
 					{
 						m_hud_pressed_action = cell;
@@ -4630,6 +4368,33 @@ void in_game_screen::handle_event(const event& incoming)
 	// left-click that reaches here is never on the minimap and always a world command.
 	if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left)
 	{
+		// spell-book casting CONSUMES the click - no move, no held-follow (m_left_held stays clear), so the
+		// character never budges while casting (user directive). A spell and a raw effect are mutually
+		// exclusive; the spell wins if somehow both are set.
+		if (!m_cast_spell_id.empty())
+		{
+			const game::tile_coord tile = tile_at_screen(incoming.x, incoming.y);
+			// the missile launches from the caster's tile toward the target; the facing is computed the same
+			// way the player turns (direction_to) - the server will broadcast it later.
+			const game::direction dir =
+				game::direction_to(m_player.tile_x(), m_player.tile_y(), tile.x, tile.y);
+			const double from_x = m_player.tile_x() * tile_pixels + tile_pixels / 2.0;
+			const double from_y = m_player.tile_y() * tile_pixels + tile_pixels / 2.0;
+			const double to_x = tile.x * tile_pixels + tile_pixels / 2.0;
+			const double to_y = tile.y * tile_pixels + tile_pixels / 2.0;
+			m_spells.cast(m_cast_spell_id, dir, from_x, from_y, to_x, to_y,
+			              cast_launch_fraction * caster_body_height);
+			return;
+		}
+		if (!m_cast_effect_id.empty())
+		{
+			const game::tile_coord tile = tile_at_screen(incoming.x, incoming.y);
+			const double world_x = tile.x * tile_pixels + tile_pixels / 2.0;
+			const double world_y = tile.y * tile_pixels + tile_pixels / 2.0;
+			m_effects.spawn(m_cast_effect_id, world_x, world_y, m_cast_blend_override, m_context.target,
+			                m_context.archives);
+			return;
+		}
 		m_left_held = true; // arm the held-action follow (update_held_left_action re-selects the mode by cursor)
 		// clicking your OWN character (sprite or foot tile) initiates a pickup, never a move - checked first
 		// so the click can never fall through to a walk command.
@@ -4735,8 +4500,7 @@ void in_game_screen::update(double step_seconds)
 	m_hud_pulse = 0.5 + 0.5 * std::sin(m_hud_pulse_phase);
 	// the world light: advance the smooth altitude wobble, then apply the SERVER's world clock
 	// (world_clock pushes land in m_sky_time01). Indoor maps pin to plain noon and always-night
-	// maps to the moonlit dark - exempt from the clock entirely; the HB_LIGHT capture hook (dev)
-	// overrides everything so headless screenshots can pose the hour.
+	// maps to the moonlit dark - exempt from the clock entirely.
 	m_light.advance(step_seconds);
 	m_flame_seconds += step_seconds; // the object-light flame flicker clock
 	if (m_map_light == map_environment::map_light::indoor)
@@ -4749,33 +4513,16 @@ void in_game_screen::update(double step_seconds)
 	}
 	else
 	{
-		double time = m_sky_time01;
-		double wobble = light_default_wobble;
-#ifdef DEF_CLAUDE_TESTING
-		if (m_light_hook)
-		{
-			time = m_context.game.debug_light_time;
-			wobble = m_context.game.debug_light_wobble;
-		}
-#endif
+		const double time = m_sky_time01;
+		const double wobble = light_default_wobble;
 		m_light.set_time_of_day(time, wobble);
 	}
 	// the weather: the server's per-map levels (map_weather pushes), with the same shelter rule -
-	// anywhere without a sky (indoor buildings, underground night maps) sees no clouds or rain -
-	// and the HB_WEATHER capture hook (dev) overriding for posed screenshots
+	// anywhere without a sky (indoor buildings, underground night maps) sees no clouds or rain
 	if (m_map_light == map_environment::map_light::cycle)
 	{
-		double clouds = m_sky_clouds01;
-		double weather = m_sky_weather01;
-#ifdef DEF_CLAUDE_TESTING
-		if (m_weather_hook)
-		{
-			clouds = level_of(static_cast<cloud_density>(
-				std::clamp(m_context.game.debug_cloud_density, 0, cloud_density_count - 1)));
-			weather = level_of(static_cast<weather_type>(
-				std::clamp(m_context.game.debug_weather, 0, weather_type_count - 1)));
-		}
-#endif
+		const double clouds = m_sky_clouds01;
+		const double weather = m_sky_weather01;
 		m_weather.set_levels(clouds, weather);
 	}
 	else
@@ -4794,9 +4541,9 @@ void in_game_screen::update(double step_seconds)
 	const weather_system::flash_light ambient_flash = m_weather.current_flash_light();
 	ambient_director::ambient_inputs ambient_in{};
 	ambient_in.sky_time01 = m_sky_time01;
-	// outdoor uses the visual/hook-able weather (shelter-zeroed, and the HB_WEATHER hook can override it for
-	// posed shots); indoor/underground uses the RAW server value (the building's reference weather the server
-	// now sends) so indoor rain hears the outside without showing rain particles indoors
+	// outdoor uses the visual weather (shelter-zeroed); indoor/underground uses the RAW server value (the
+	// building's reference weather the server now sends) so indoor rain hears the outside without showing
+	// rain particles indoors
 	ambient_in.weather01 = (m_map_light == map_environment::map_light::cycle) ? m_weather.weather01()
 	                                                                          : m_sky_weather01;
 	ambient_in.map_kind = m_map_light;
@@ -4806,6 +4553,8 @@ void in_game_screen::update(double step_seconds)
 	ambient_in.listener_x = m_camera.center_x();
 	ambient_in.listener_y = m_camera.center_y();
 	m_ambient.update(step_seconds, ambient_in, m_context.audio);
+	m_effects.update(step_seconds); // advance + retire any live effect-preview instances
+	m_spells.update(step_seconds);  // advance + retire any in-flight spell projectiles
 	if (m_recall_cooldown_seconds > 0.0)
 	{
 		m_recall_cooldown_seconds = std::max(0.0, m_recall_cooldown_seconds - step_seconds);
@@ -4898,14 +4647,6 @@ void in_game_screen::update(double step_seconds)
 		bm->set_facing(static_cast<int>(m_player.facing()));
 		bm->set_map_name(localized_map_name());
 	}
-#ifdef DEF_CLAUDE_TESTING
-	// equip-path test hook: once the bag snapshot has arrived, equip the first bag item (fires once)
-	if (m_auto_equip_on_enter && !m_auto_equip_done && m_networked && !m_owned_items.empty())
-	{
-		send_equip(m_owned_items.front().guid);
-		m_auto_equip_done = true;
-	}
-#endif
 	// the spawned player is a live entity: advance its animation clock so it idles like
 	// any other entity. (Movement/input and the camera arrive with the full game loop.)
 	m_player.advance(step_seconds);
@@ -5126,89 +4867,6 @@ void in_game_screen::update(double step_seconds)
 		}
 	}
 
-#ifdef DEF_CLAUDE_TESTING
-	// npc-dialogue hook (HB_NPC_TALK): once entered, pick the nearest interactable NPC the server has
-	// streamed and open the conversation through the real click-to-talk path (approach included).
-	if (!m_npc_talk_demo.empty() && m_phase == phase::entered && m_npc_demo_target == 0 &&
-	    (m_npc_demo_delay_seconds -= step_seconds) <= 0.0)
-	{
-		const game::entity* nearest = nullptr;
-		int nearest_reach = std::numeric_limits<int>::max();
-		for (const auto& [object_id, remote] : m_remote_entities)
-		{
-			if (!npc_interactable(remote))
-			{
-				continue;
-			}
-			const int reach = game::chebyshev_distance(m_player.tile_x(), m_player.tile_y(),
-			                                           remote.sim->tile_x(), remote.sim->tile_y());
-			if (reach < nearest_reach)
-			{
-				nearest_reach = reach;
-				nearest = remote.sim.get();
-			}
-		}
-		if (nearest != nullptr)
-		{
-			m_npc_demo_target = nearest->id();
-			hb::log::info("npc talk hook: approaching npc {} ({} tile(s) away)", m_npc_demo_target,
-			              nearest_reach);
-			begin_npc_interact(*nearest);
-		}
-	}
-	// shop hook (HB_SHOP): once entered, find the NAMED keeper among the streamed remotes and open the
-	// interaction through the real click-to-talk path; the shop offering is pressed on npc_interact_open.
-	if (!m_shop_demo_npc.empty() && m_phase == phase::entered && m_shop_demo_target == 0)
-	{
-		for (const auto& [object_id, remote] : m_remote_entities)
-		{
-			if (!npc_interactable(remote))
-			{
-				continue;
-			}
-			const hb::shared::net::creature_cache_row* creature =
-				m_context.content.creature_of(remote.creature_id);
-			if (creature == nullptr || creature->internal_name != m_shop_demo_npc)
-			{
-				continue;
-			}
-			m_shop_demo_target = remote.sim->id();
-			hb::log::info("shop hook: approaching '{}' (npc {})", m_shop_demo_npc, m_shop_demo_target);
-			begin_npc_interact(*remote.sim);
-			break;
-		}
-	}
-	// combat hook (HB_ATTACK): in combat stance, engage the nearest live attackable creature through the
-	// real click-to-attack path; the hold-to-attack repeat below keeps swinging, and a kill re-acquires.
-	if (m_auto_attack && m_phase == phase::entered && !m_player_dead && m_attack_target_id == 0 &&
-	    m_pending_attack_id == 0)
-	{
-		const game::entity* prey = nullptr;
-		int prey_reach = std::numeric_limits<int>::max();
-		for (const auto& [object_id, remote] : m_remote_entities)
-		{
-			if (!remote.is_creature || remote.dead || !attackable_target(*remote.sim))
-			{
-				continue;
-			}
-			const int reach = game::chebyshev_distance(m_player.tile_x(), m_player.tile_y(),
-			                                           remote.sim->tile_x(), remote.sim->tile_y());
-			if (reach < prey_reach)
-			{
-				prey_reach = reach;
-				prey = remote.sim.get();
-			}
-		}
-		if (prey != nullptr)
-		{
-			m_player.set_combat_stance(true); // peace swings deal no damage - wear needs landed hits
-			hb::log::info("attack hook: engaging creature {} ({} tile(s) away)", prey->id(), prey_reach);
-			engage_target(*prey, true);
-			m_attack_target_id = prey->id(); // arm the hold-repeat so swings continue at the cadence
-			m_attack_target_type = 0;
-		}
-	}
-#endif
 
 	// hold-to-attack: while the left button stays down on an engaged creature, launch the next swing as soon
 	// as the player is settled, in reach, and no longer mid-swing - so holding produces a steady sequence at
@@ -5291,30 +4949,6 @@ void in_game_screen::update(double step_seconds)
 		it = m_pending_impacts.erase(it);
 	}
 	update_damage_numbers(step_seconds); // age + retire the floating combat numbers
-#ifdef DEF_CLAUDE_TESTING
-	if (m_damage_demo)
-	{
-		constexpr double damage_demo_interval = 0.7;
-		m_damage_demo_timer += step_seconds;
-		if (m_damage_demo_timer >= damage_demo_interval)
-		{
-			m_damage_demo_timer = 0.0;
-			for (const auto& entry : m_remote_entities)
-			{
-				if (!entry.second.is_creature)
-				{
-					continue;
-				}
-				const game::entity& creature = *entry.second.sim;
-				const world_point foot = entity_render_center(creature, 0.0, tile_pixels);
-				const double head_y = foot.y + m_hitmask.silhouette_top(creature);
-				const int amount =
-					1 + static_cast<int>((creature.id() * 13 + m_damage_numbers.size() * 7) % 280);
-				spawn_damage_number(amount, foot.x, head_y);
-			}
-		}
-	}
-#endif
 	// count down the brief "Shadows: <mode>" label shown after the 'o' toggle
 	if (m_shadow_label_seconds > 0.0)
 	{
@@ -5372,33 +5006,6 @@ void in_game_screen::update(double step_seconds)
 			m_warp_fade = warp_fade::none;
 		}
 	}
-
-#ifdef DEF_CLAUDE_TESTING
-	// scripted autowalk: when the current step's slide has completed (or the player is at rest), kick
-	// off the next one-tile step. Verifies the move-state machine + (from Phase 2) the smooth slide.
-	if (m_autowalk && m_phase == phase::entered && m_warp_fade == warp_fade::none)
-	{
-		const bool step_done = !m_player.is_moving() || m_player.move_progress() >= 1.0;
-		if (step_done)
-		{
-			const game::tile_delta delta = game::direction_delta(m_autowalk_dir);
-			const int next_x = m_player.tile_x() + delta.dx;
-			const int next_y = m_player.tile_y() + delta.dy;
-			if (m_autowalk_remaining > 0 && m_map.in_bounds(next_x, next_y))
-			{
-				m_player.start_move(m_autowalk_dir, m_context.shift_down || m_context.game.run_toggle);
-				--m_autowalk_remaining;
-				hb::log::info("autowalk step -> tile ({},{})", m_player.tile_x(), m_player.tile_y());
-			}
-			else
-			{
-				m_autowalk = false;
-				m_player.start_action(game::entity_action::stand_peace);
-				hb::log::info("autowalk done at tile ({},{})", m_player.tile_x(), m_player.tile_y());
-			}
-		}
-	}
-#endif
 
 	// click-to-move: walk the planned path one tile per step, and while the button is held re-path
 	// toward the cursor each interval; right-hold keeps the facing aimed at the cursor (throttled).
@@ -5808,7 +5415,15 @@ void in_game_screen::poll_network()
 				{
 					if (xp->object_id == m_player.id())
 					{
-						m_vitals.level = static_cast<int>(xp->level);
+						const int new_level = static_cast<int>(xp->level);
+						if (m_vitals.level > 0 && new_level > m_vitals.level)
+						{
+							// the local player gained a level: play the one-shot level-up burst at their feet
+							const double px = m_player.tile_x() * tile_pixels + tile_pixels / 2.0;
+							const double py = m_player.tile_y() * tile_pixels + tile_pixels / 2.0;
+							m_effects.spawn_once("player_levelup", px, py, m_context.target, m_context.archives);
+						}
+						m_vitals.level = new_level;
 						m_vitals.experience = xp->experience;
 						m_vitals.experience_next = xp->experience_next;
 						m_vitals.hp = xp->hp;
@@ -6049,41 +5664,6 @@ void in_game_screen::poll_network()
 					{
 						m_npc_bar.open_menu(open->npc_guid, remote->second.creature_id, open->greeting_id);
 					}
-#ifdef DEF_CLAUDE_TESTING
-					// the tour/node hooks press the first offering button as soon as the menu opens
-					if (!m_npc_talk_demo.empty() && m_npc_talk_demo != "menu")
-					{
-						const auto remote = m_remote_entities.find(open->npc_guid);
-						if (remote != m_remote_entities.end())
-						{
-							const auto& offerings =
-								m_context.content.offerings_of(remote->second.creature_id);
-							if (!offerings.empty())
-							{
-								send_npc_offering_request(open->npc_guid, offerings.front().id);
-							}
-						}
-					}
-					// the shop hook presses the keeper's Shop offering as soon as the menu opens
-					if (!m_shop_demo_npc.empty() && open->npc_guid == m_shop_demo_target)
-					{
-						const auto remote = m_remote_entities.find(open->npc_guid);
-						if (remote != m_remote_entities.end())
-						{
-							for (const hb::shared::net::npc_offering_row& offering :
-							     m_context.content.offerings_of(remote->second.creature_id))
-							{
-								if (static_cast<game::offering_kind>(offering.kind) ==
-								    game::offering_kind::shop)
-								{
-									hb::log::info("shop hook: pressing shop offering {}", offering.id);
-									send_shop_open_request(open->npc_guid, offering.id);
-									break;
-								}
-							}
-						}
-					}
-#endif
 				}
 			}
 			else if (id == hb::shared::net::message_id::npc_talk_state)
@@ -6093,25 +5673,6 @@ void in_game_screen::poll_network()
 				{
 					hb::log::info("npc talk: npc {} at node {}", state->npc_guid, state->node_id);
 					m_npc_bar.show_node(state->npc_guid, state->node_id);
-#ifdef DEF_CLAUDE_TESTING
-					// the tour hook picks the first choice once (root -> answer branch), then leaves
-					if (m_npc_talk_demo == "tour")
-					{
-						++m_npc_demo_talk_states;
-						if (m_npc_demo_talk_states == 1)
-						{
-							const auto& choices = m_context.content.choices_of(state->node_id);
-							if (!choices.empty())
-							{
-								send_npc_choice_request(state->npc_guid, choices.front().id);
-							}
-						}
-						else
-						{
-							send_npc_leave_request(state->npc_guid);
-						}
-					}
-#endif
 				}
 			}
 			else if (id == hb::shared::net::message_id::npc_interact_end)
@@ -6160,40 +5721,6 @@ void in_game_screen::poll_network()
 					refresh_shop_lists();
 					hb::log::info("shop: opened shop {} at npc {} ({} ware(s), {} buy-back row(s))",
 					              open->shop_id, open->npc_guid, open->stock.size(), open->sold.size());
-#ifdef DEF_CLAUDE_TESTING
-					// the shop hook runs its one scripted action against the freshly-opened shop
-					if (!m_shop_demo_npc.empty() && open->npc_guid == m_shop_demo_target && !m_shop_demo_acted)
-					{
-						m_shop_demo_acted = true;
-						if (m_shop_demo_action == "buy" && !m_shop_stock.empty())
-						{
-							hb::log::info("shop hook: buying 1x item {}", m_shop_stock.front().item_id);
-							send_shop_buy_request(m_shop_stock.front().item_id, 1);
-						}
-						else if (m_shop_demo_action == "sell")
-						{
-							for (const panel_item& owned : m_owned_items)
-							{
-								if (owned.sell_price > 0 && owned.item_id != game::gold_item_id)
-								{
-									hb::log::info("shop hook: selling guid {} ('{}')", owned.guid, owned.name);
-									send_shop_sell_request(owned.guid, 0); // 0 = the whole stack (demo)
-									break;
-								}
-							}
-						}
-						else if (m_shop_demo_action == "buyback" && !m_shop_sold.empty())
-						{
-							hb::log::info("shop hook: buying back row {}", m_shop_sold.front().buyback_id);
-							send_shop_buyback_request(m_shop_sold.front().buyback_id);
-						}
-						else if (m_shop_demo_action == "repairall")
-						{
-							hb::log::info("shop hook: repairing all (total {})", m_repair_all_cost);
-							send_shop_repair_request(0, true);
-						}
-					}
-#endif
 				}
 			}
 			else if (id == hb::shared::net::message_id::shop_state)
@@ -6303,6 +5830,8 @@ void in_game_screen::render(renderer& target)
 			// x) so nearer-the-camera (greater y, then greater x) draws on top - the original's row-major
 			// object order. Each caster's projected shadow is drawn just before its own sprite (so it lands
 			// on the ground beneath it), reproducing the original's interleaved shadow-then-sprite order.
+			// effects + spell projectiles are depth-sorted INTO this pass (interleaved with objects/entities
+			// by their tile), so they occlude and are occluded correctly instead of drawing as a flat overlay.
 			draw_world_sorted(target, extra_seconds);
 			// the world's ambient light: full day multiplies by a faint warm tint (near no-op), night
 			// sinks the whole scene into the moonlit blue - world layer only, the UI above stays
@@ -6409,6 +5938,32 @@ void in_game_screen::render(renderer& target)
 						                     art_left + static_cast<float>(light.ambient_x),
 						                     art_top + static_cast<float>(light.ambient_y), flame});
 					}
+				}
+				// the moving effect/spell lights: turn each into a lamp_glow so the pool/halo/core passes
+				// below light them exactly like a placed lamp. Their defs live in m_effect_light_defs, reserved
+				// so the pointers stay valid; the emitter rides the effect's draw height, the pool sits on the
+				// ground below it.
+				m_effect_light_defs.clear();
+				m_effect_light_defs.reserve(m_effect_lights.size());
+				for (const effect_player::live_light& light : m_effect_lights)
+				{
+					if (light.intensity <= 0.0f)
+					{
+						continue;
+					}
+					light_emitters::light_source_def& def = m_effect_light_defs.emplace_back();
+					def.brightness = light.intensity;
+					def.tint = light.tint;
+					def.ambient_radius_x = static_cast<float>(light.radius_x_tiles * tile_pixels);
+					def.ambient_radius_y = static_cast<float>(light.radius_y_tiles * tile_pixels);
+					def.flicker = light.flicker;
+					const float emitter_x = static_cast<float>(m_camera.origin_x() + light.emit_x);
+					const float emitter_y = static_cast<float>(m_camera.origin_y() + light.emit_y);
+					const float pool_x = static_cast<float>(m_camera.origin_x() + light.emit_x);
+					const float pool_y = static_cast<float>(m_camera.origin_y() + light.ground_y);
+					const double flame =
+						1.0 + light.flicker * (flicker(m_flame_seconds, light.emit_x) * 2.0 - 1.0);
+					lit_lamps.push_back({&def, emitter_x, emitter_y, pool_x, pool_y, flame});
 				}
 			}
 			if (!lit_lamps.empty())
@@ -6866,5 +6421,40 @@ void in_game_screen::render(renderer& target)
 	// dialog renders here (render_over_hud is for modals, of which there are none on this screen).
 	m_dialogs.render_under_hud(target, m_context);
 }
+
+#ifdef DEF_CLAUDE_TESTING
+std::string in_game_screen::agent_probe(int logical_x, int logical_y)
+{
+	nlohmann::json probe;
+	probe["logical"] = {logical_x, logical_y};
+	probe["player_tile"] = {static_cast<int>(m_player.tile_x()), static_cast<int>(m_player.tile_y())};
+	probe["combat_stance"] = m_player.is_combat_stance();
+
+	// HUD hit-test first: a click on the bottom bar is consumed before any world command (see handle_event),
+	// so report whether this point lands on the bar and specifically on the stance toggle.
+	int hud_px = 0;
+	int hud_py = 0;
+	hud_local_point(logical_x, logical_y, hud_px, hud_py);
+	const bool on_hud = hud_bar_rect().contains(hud_px, hud_py);
+	probe["on_hud"] = on_hud;
+	if (on_hud)
+	{
+		probe["on_stance_button"] = hud_stance_rect().contains(hud_px, hud_py);
+	}
+	else
+	{
+		// the world tile the point resolves to (the same tile_at_screen a real click uses), plus any
+		// attackable creature whose silhouette it lands on - so the harness can aim a move/attack exactly.
+		const game::tile_coord tile = tile_at_screen(logical_x, logical_y);
+		probe["world_tile"] = {static_cast<int>(tile.x), static_cast<int>(tile.y)};
+		if (const game::entity* hit = creature_at_cursor(logical_x, logical_y); hit != nullptr)
+		{
+			probe["creature_id"] = hit->id();
+			probe["attackable"] = attackable_target(*hit);
+		}
+	}
+	return probe.dump();
+}
+#endif
 
 } // namespace hb::client

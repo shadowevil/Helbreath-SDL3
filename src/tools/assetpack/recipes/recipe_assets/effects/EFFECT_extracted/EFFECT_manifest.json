@@ -1,0 +1,1107 @@
+{
+  "pak": "EFFECT",
+  "source_file": "EFFECT.PAK",
+  "sprite_count": 10,
+  "alpha": "straight (unassociated); alpha = max(R,G,B); background removed",
+  "blend_hint": "additive: SDL_BLENDMODE_ADD; over: SDL_BLENDMODE_BLEND",
+  "sprites": [
+    {
+      "index": 0,
+      "image": "EFFECT_000.png",
+      "width": 258,
+      "height": 67,
+      "frame_count": 6,
+      "frames": [
+        {
+          "x": 0,
+          "y": 0,
+          "width": 24,
+          "height": 21,
+          "pivot_x": -12,
+          "pivot_y": -11
+        },
+        {
+          "x": 26,
+          "y": 3,
+          "width": 77,
+          "height": 59,
+          "pivot_x": -39,
+          "pivot_y": -29
+        },
+        {
+          "x": 105,
+          "y": 3,
+          "width": 37,
+          "height": 38,
+          "pivot_x": -18,
+          "pivot_y": -20
+        },
+        {
+          "x": 145,
+          "y": 2,
+          "width": 35,
+          "height": 36,
+          "pivot_x": -17,
+          "pivot_y": -17
+        },
+        {
+          "x": 183,
+          "y": 3,
+          "width": 32,
+          "height": 38,
+          "pivot_x": -15,
+          "pivot_y": -20
+        },
+        {
+          "x": 217,
+          "y": 1,
+          "width": 39,
+          "height": 37,
+          "pivot_x": -18,
+          "pivot_y": -20
+        }
+      ]
+    },
+    {
+      "index": 1,
+      "image": "EFFECT_001.png",
+      "width": 52,
+      "height": 42,
+      "frame_count": 4,
+      "frames": [
+        {
+          "x": 0,
+          "y": 0,
+          "width": 9,
+          "height": 26,
+          "pivot_x": -5,
+          "pivot_y": -4
+        },
+        {
+          "x": 9,
+          "y": 0,
+          "width": 13,
+          "height": 42,
+          "pivot_x": -8,
+          "pivot_y": -1
+        },
+        {
+          "x": 22,
+          "y": 0,
+          "width": 15,
+          "height": 35,
+          "pivot_x": -9,
+          "pivot_y": 7
+        },
+        {
+          "x": 37,
+          "y": 0,
+          "width": 15,
+          "height": 9,
+          "pivot_x": -9,
+          "pivot_y": 33
+        }
+      ]
+    },
+    {
+      "index": 2,
+      "image": "EFFECT_002.png",
+      "width": 96,
+      "height": 37,
+      "frame_count": 16,
+      "frames": [
+        {
+          "x": 0,
+          "y": 0,
+          "width": 17,
+          "height": 18,
+          "pivot_x": -9,
+          "pivot_y": -47
+        },
+        {
+          "x": 17,
+          "y": 0,
+          "width": 17,
+          "height": 16,
+          "pivot_x": -10,
+          "pivot_y": -58
+        },
+        {
+          "x": 34,
+          "y": 0,
+          "width": 17,
+          "height": 17,
+          "pivot_x": -8,
+          "pivot_y": -35
+        },
+        {
+          "x": 51,
+          "y": 0,
+          "width": 17,
+          "height": 19,
+          "pivot_x": -9,
+          "pivot_y": -17
+        },
+        {
+          "x": 68,
+          "y": 0,
+          "width": 7,
+          "height": 13,
+          "pivot_x": -4,
+          "pivot_y": -42
+        },
+        {
+          "x": 75,
+          "y": 0,
+          "width": 7,
+          "height": 7,
+          "pivot_x": -3,
+          "pivot_y": -54
+        },
+        {
+          "x": 82,
+          "y": 0,
+          "width": 7,
+          "height": 11,
+          "pivot_x": -5,
+          "pivot_y": -34
+        },
+        {
+          "x": 89,
+          "y": 0,
+          "width": 7,
+          "height": 13,
+          "pivot_x": -4,
+          "pivot_y": -12
+        },
+        {
+          "x": 0,
+          "y": 19,
+          "width": 17,
+          "height": 18,
+          "pivot_x": -9,
+          "pivot_y": -47
+        },
+        {
+          "x": 17,
+          "y": 19,
+          "width": 17,
+          "height": 16,
+          "pivot_x": -10,
+          "pivot_y": -58
+        },
+        {
+          "x": 34,
+          "y": 19,
+          "width": 17,
+          "height": 17,
+          "pivot_x": -8,
+          "pivot_y": -35
+        },
+        {
+          "x": 51,
+          "y": 19,
+          "width": 17,
+          "height": 18,
+          "pivot_x": -9,
+          "pivot_y": -17
+        },
+        {
+          "x": 68,
+          "y": 19,
+          "width": 7,
+          "height": 13,
+          "pivot_x": -4,
+          "pivot_y": -42
+        },
+        {
+          "x": 75,
+          "y": 19,
+          "width": 7,
+          "height": 7,
+          "pivot_x": -3,
+          "pivot_y": -54
+        },
+        {
+          "x": 82,
+          "y": 19,
+          "width": 7,
+          "height": 11,
+          "pivot_x": -5,
+          "pivot_y": -34
+        },
+        {
+          "x": 89,
+          "y": 19,
+          "width": 7,
+          "height": 13,
+          "pivot_x": -4,
+          "pivot_y": -12
+        }
+      ]
+    },
+    {
+      "index": 3,
+      "image": "EFFECT_003.png",
+      "width": 449,
+      "height": 194,
+      "frame_count": 12,
+      "frames": [
+        {
+          "x": 0,
+          "y": 0,
+          "width": 46,
+          "height": 44,
+          "pivot_x": -29,
+          "pivot_y": -31
+        },
+        {
+          "x": 46,
+          "y": 0,
+          "width": 70,
+          "height": 61,
+          "pivot_x": -42,
+          "pivot_y": -44
+        },
+        {
+          "x": 116,
+          "y": 0,
+          "width": 76,
+          "height": 79,
+          "pivot_x": -43,
+          "pivot_y": -58
+        },
+        {
+          "x": 192,
+          "y": 0,
+          "width": 78,
+          "height": 89,
+          "pivot_x": -43,
+          "pivot_y": -68
+        },
+        {
+          "x": 270,
+          "y": 0,
+          "width": 80,
+          "height": 93,
+          "pivot_x": -43,
+          "pivot_y": -72
+        },
+        {
+          "x": 350,
+          "y": 0,
+          "width": 81,
+          "height": 97,
+          "pivot_x": -43,
+          "pivot_y": -76
+        },
+        {
+          "x": 0,
+          "y": 97,
+          "width": 82,
+          "height": 97,
+          "pivot_x": -42,
+          "pivot_y": -76
+        },
+        {
+          "x": 82,
+          "y": 97,
+          "width": 83,
+          "height": 97,
+          "pivot_x": -42,
+          "pivot_y": -76
+        },
+        {
+          "x": 165,
+          "y": 97,
+          "width": 77,
+          "height": 97,
+          "pivot_x": -42,
+          "pivot_y": -76
+        },
+        {
+          "x": 242,
+          "y": 97,
+          "width": 76,
+          "height": 96,
+          "pivot_x": -41,
+          "pivot_y": -76
+        },
+        {
+          "x": 318,
+          "y": 97,
+          "width": 66,
+          "height": 95,
+          "pivot_x": -36,
+          "pivot_y": -77
+        },
+        {
+          "x": 384,
+          "y": 97,
+          "width": 65,
+          "height": 94,
+          "pivot_x": -36,
+          "pivot_y": -76
+        }
+      ]
+    },
+    {
+      "index": 4,
+      "image": "EFFECT_004.png",
+      "width": 608,
+      "height": 173,
+      "frame_count": 14,
+      "frames": [
+        {
+          "x": 0,
+          "y": 1,
+          "width": 72,
+          "height": 94,
+          "pivot_x": -34,
+          "pivot_y": -50
+        },
+        {
+          "x": 71,
+          "y": 1,
+          "width": 82,
+          "height": 107,
+          "pivot_x": -46,
+          "pivot_y": -57
+        },
+        {
+          "x": 153,
+          "y": 2,
+          "width": 69,
+          "height": 104,
+          "pivot_x": -33,
+          "pivot_y": -53
+        },
+        {
+          "x": 222,
+          "y": 0,
+          "width": 69,
+          "height": 91,
+          "pivot_x": -32,
+          "pivot_y": -51
+        },
+        {
+          "x": 291,
+          "y": 1,
+          "width": 74,
+          "height": 83,
+          "pivot_x": -37,
+          "pivot_y": -43
+        },
+        {
+          "x": 368,
+          "y": 4,
+          "width": 82,
+          "height": 89,
+          "pivot_x": -45,
+          "pivot_y": -45
+        },
+        {
+          "x": 454,
+          "y": 2,
+          "width": 75,
+          "height": 72,
+          "pivot_x": -36,
+          "pivot_y": -38
+        },
+        {
+          "x": 528,
+          "y": 3,
+          "width": 75,
+          "height": 72,
+          "pivot_x": -41,
+          "pivot_y": -34
+        },
+        {
+          "x": 1,
+          "y": 98,
+          "width": 64,
+          "height": 56,
+          "pivot_x": -33,
+          "pivot_y": -31
+        },
+        {
+          "x": 77,
+          "y": 108,
+          "width": 73,
+          "height": 62,
+          "pivot_x": -35,
+          "pivot_y": -32
+        },
+        {
+          "x": 149,
+          "y": 106,
+          "width": 61,
+          "height": 62,
+          "pivot_x": -29,
+          "pivot_y": -35
+        },
+        {
+          "x": 216,
+          "y": 97,
+          "width": 60,
+          "height": 54,
+          "pivot_x": -31,
+          "pivot_y": -29
+        },
+        {
+          "x": 288,
+          "y": 103,
+          "width": 44,
+          "height": 43,
+          "pivot_x": -22,
+          "pivot_y": -22
+        },
+        {
+          "x": 373,
+          "y": 104,
+          "width": 66,
+          "height": 49,
+          "pivot_x": -31,
+          "pivot_y": -23
+        }
+      ]
+    },
+    {
+      "index": 5,
+      "image": "EFFECT_005.png",
+      "width": 488,
+      "height": 50,
+      "frame_count": 32,
+      "frames": [
+        {
+          "x": 0,
+          "y": 0,
+          "width": 20,
+          "height": 22,
+          "pivot_x": -10,
+          "pivot_y": -12
+        },
+        {
+          "x": 22,
+          "y": 1,
+          "width": 19,
+          "height": 21,
+          "pivot_x": -8,
+          "pivot_y": -11
+        },
+        {
+          "x": 44,
+          "y": 1,
+          "width": 19,
+          "height": 23,
+          "pivot_x": -8,
+          "pivot_y": -10
+        },
+        {
+          "x": 64,
+          "y": 1,
+          "width": 19,
+          "height": 22,
+          "pivot_x": -8,
+          "pivot_y": -10
+        },
+        {
+          "x": 84,
+          "y": 1,
+          "width": 23,
+          "height": 22,
+          "pivot_x": -10,
+          "pivot_y": -11
+        },
+        {
+          "x": 108,
+          "y": 2,
+          "width": 23,
+          "height": 22,
+          "pivot_x": -11,
+          "pivot_y": -10
+        },
+        {
+          "x": 132,
+          "y": 3,
+          "width": 23,
+          "height": 22,
+          "pivot_x": -12,
+          "pivot_y": -9
+        },
+        {
+          "x": 157,
+          "y": 2,
+          "width": 22,
+          "height": 22,
+          "pivot_x": -11,
+          "pivot_y": -10
+        },
+        {
+          "x": 181,
+          "y": 3,
+          "width": 33,
+          "height": 18,
+          "pivot_x": -19,
+          "pivot_y": -8
+        },
+        {
+          "x": 217,
+          "y": 3,
+          "width": 28,
+          "height": 18,
+          "pivot_x": -17,
+          "pivot_y": -9
+        },
+        {
+          "x": 249,
+          "y": 3,
+          "width": 30,
+          "height": 18,
+          "pivot_x": -18,
+          "pivot_y": -8
+        },
+        {
+          "x": 281,
+          "y": 3,
+          "width": 30,
+          "height": 19,
+          "pivot_x": -19,
+          "pivot_y": -9
+        },
+        {
+          "x": 312,
+          "y": 3,
+          "width": 21,
+          "height": 21,
+          "pivot_x": -11,
+          "pivot_y": -11
+        },
+        {
+          "x": 335,
+          "y": 3,
+          "width": 23,
+          "height": 21,
+          "pivot_x": -12,
+          "pivot_y": -10
+        },
+        {
+          "x": 359,
+          "y": 3,
+          "width": 22,
+          "height": 19,
+          "pivot_x": -11,
+          "pivot_y": -8
+        },
+        {
+          "x": 382,
+          "y": 4,
+          "width": 21,
+          "height": 19,
+          "pivot_x": -11,
+          "pivot_y": -8
+        },
+        {
+          "x": 406,
+          "y": 3,
+          "width": 19,
+          "height": 22,
+          "pivot_x": -9,
+          "pivot_y": -11
+        },
+        {
+          "x": 427,
+          "y": 5,
+          "width": 17,
+          "height": 19,
+          "pivot_x": -9,
+          "pivot_y": -9
+        },
+        {
+          "x": 447,
+          "y": 4,
+          "width": 17,
+          "height": 19,
+          "pivot_x": -8,
+          "pivot_y": -9
+        },
+        {
+          "x": 467,
+          "y": 3,
+          "width": 17,
+          "height": 21,
+          "pivot_x": -8,
+          "pivot_y": -10
+        },
+        {
+          "x": 2,
+          "y": 25,
+          "width": 21,
+          "height": 21,
+          "pivot_x": -8,
+          "pivot_y": -11
+        },
+        {
+          "x": 26,
+          "y": 25,
+          "width": 21,
+          "height": 21,
+          "pivot_x": -9,
+          "pivot_y": -11
+        },
+        {
+          "x": 49,
+          "y": 25,
+          "width": 22,
+          "height": 21,
+          "pivot_x": -9,
+          "pivot_y": -12
+        },
+        {
+          "x": 72,
+          "y": 26,
+          "width": 22,
+          "height": 20,
+          "pivot_x": -8,
+          "pivot_y": -11
+        },
+        {
+          "x": 98,
+          "y": 28,
+          "width": 31,
+          "height": 18,
+          "pivot_x": -11,
+          "pivot_y": -8
+        },
+        {
+          "x": 132,
+          "y": 27,
+          "width": 27,
+          "height": 18,
+          "pivot_x": -11,
+          "pivot_y": -9
+        },
+        {
+          "x": 164,
+          "y": 27,
+          "width": 30,
+          "height": 18,
+          "pivot_x": -10,
+          "pivot_y": -8
+        },
+        {
+          "x": 198,
+          "y": 28,
+          "width": 30,
+          "height": 16,
+          "pivot_x": -11,
+          "pivot_y": -8
+        },
+        {
+          "x": 234,
+          "y": 26,
+          "width": 22,
+          "height": 20,
+          "pivot_x": -8,
+          "pivot_y": -9
+        },
+        {
+          "x": 257,
+          "y": 26,
+          "width": 23,
+          "height": 20,
+          "pivot_x": -8,
+          "pivot_y": -8
+        },
+        {
+          "x": 281,
+          "y": 25,
+          "width": 23,
+          "height": 21,
+          "pivot_x": -9,
+          "pivot_y": -9
+        },
+        {
+          "x": 307,
+          "y": 26,
+          "width": 20,
+          "height": 21,
+          "pivot_x": -7,
+          "pivot_y": -8
+        }
+      ]
+    },
+    {
+      "index": 6,
+      "image": "EFFECT_006.png",
+      "width": 572,
+      "height": 420,
+      "frame_count": 15,
+      "frames": [
+        {
+          "x": 2,
+          "y": 4,
+          "width": 47,
+          "height": 41,
+          "pivot_x": -23,
+          "pivot_y": -19
+        },
+        {
+          "x": 53,
+          "y": 4,
+          "width": 54,
+          "height": 46,
+          "pivot_x": -26,
+          "pivot_y": -20
+        },
+        {
+          "x": 111,
+          "y": 3,
+          "width": 67,
+          "height": 53,
+          "pivot_x": -38,
+          "pivot_y": -28
+        },
+        {
+          "x": 185,
+          "y": 3,
+          "width": 73,
+          "height": 63,
+          "pivot_x": -36,
+          "pivot_y": -32
+        },
+        {
+          "x": 262,
+          "y": 4,
+          "width": 91,
+          "height": 67,
+          "pivot_x": -44,
+          "pivot_y": -32
+        },
+        {
+          "x": 356,
+          "y": 3,
+          "width": 99,
+          "height": 75,
+          "pivot_x": -51,
+          "pivot_y": -37
+        },
+        {
+          "x": 462,
+          "y": 6,
+          "width": 109,
+          "height": 79,
+          "pivot_x": -56,
+          "pivot_y": -41
+        },
+        {
+          "x": 6,
+          "y": 62,
+          "width": 113,
+          "height": 85,
+          "pivot_x": -59,
+          "pivot_y": -43
+        },
+        {
+          "x": 122,
+          "y": 69,
+          "width": 130,
+          "height": 95,
+          "pivot_x": -67,
+          "pivot_y": -45
+        },
+        {
+          "x": 258,
+          "y": 78,
+          "width": 139,
+          "height": 98,
+          "pivot_x": -70,
+          "pivot_y": -48
+        },
+        {
+          "x": 402,
+          "y": 90,
+          "width": 149,
+          "height": 101,
+          "pivot_x": -77,
+          "pivot_y": -50
+        },
+        {
+          "x": 3,
+          "y": 164,
+          "width": 161,
+          "height": 108,
+          "pivot_x": -80,
+          "pivot_y": -52
+        },
+        {
+          "x": 165,
+          "y": 181,
+          "width": 181,
+          "height": 112,
+          "pivot_x": -95,
+          "pivot_y": -51
+        },
+        {
+          "x": 353,
+          "y": 197,
+          "width": 188,
+          "height": 116,
+          "pivot_x": -97,
+          "pivot_y": -53
+        },
+        {
+          "x": 4,
+          "y": 297,
+          "width": 200,
+          "height": 120,
+          "pivot_x": -104,
+          "pivot_y": -59
+        }
+      ]
+    },
+    {
+      "index": 7,
+      "image": "EFFECT_007.png",
+      "width": 244,
+      "height": 56,
+      "frame_count": 16,
+      "frames": [
+        {
+          "x": 3,
+          "y": 2,
+          "width": 5,
+          "height": 21,
+          "pivot_x": -2,
+          "pivot_y": -10
+        },
+        {
+          "x": 8,
+          "y": 2,
+          "width": 16,
+          "height": 21,
+          "pivot_x": -8,
+          "pivot_y": -9
+        },
+        {
+          "x": 27,
+          "y": 0,
+          "width": 28,
+          "height": 18,
+          "pivot_x": -13,
+          "pivot_y": -10
+        },
+        {
+          "x": 56,
+          "y": 0,
+          "width": 37,
+          "height": 13,
+          "pivot_x": -17,
+          "pivot_y": -6
+        },
+        {
+          "x": 94,
+          "y": 1,
+          "width": 40,
+          "height": 10,
+          "pivot_x": -19,
+          "pivot_y": -4
+        },
+        {
+          "x": 135,
+          "y": 3,
+          "width": 38,
+          "height": 12,
+          "pivot_x": -18,
+          "pivot_y": -5
+        },
+        {
+          "x": 174,
+          "y": 4,
+          "width": 29,
+          "height": 17,
+          "pivot_x": -14,
+          "pivot_y": -8
+        },
+        {
+          "x": 204,
+          "y": 4,
+          "width": 17,
+          "height": 19,
+          "pivot_x": -8,
+          "pivot_y": -10
+        },
+        {
+          "x": 221,
+          "y": 4,
+          "width": 6,
+          "height": 22,
+          "pivot_x": -2,
+          "pivot_y": -10
+        },
+        {
+          "x": 0,
+          "y": 23,
+          "width": 18,
+          "height": 22,
+          "pivot_x": -8,
+          "pivot_y": -11
+        },
+        {
+          "x": 19,
+          "y": 22,
+          "width": 29,
+          "height": 22,
+          "pivot_x": -13,
+          "pivot_y": -10
+        },
+        {
+          "x": 50,
+          "y": 25,
+          "width": 36,
+          "height": 11,
+          "pivot_x": -17,
+          "pivot_y": -5
+        },
+        {
+          "x": 88,
+          "y": 23,
+          "width": 40,
+          "height": 7,
+          "pivot_x": -20,
+          "pivot_y": -3
+        },
+        {
+          "x": 132,
+          "y": 25,
+          "width": 38,
+          "height": 11,
+          "pivot_x": -18,
+          "pivot_y": -4
+        },
+        {
+          "x": 171,
+          "y": 24,
+          "width": 30,
+          "height": 17,
+          "pivot_x": -14,
+          "pivot_y": -7
+        },
+        {
+          "x": 202,
+          "y": 25,
+          "width": 18,
+          "height": 20,
+          "pivot_x": -8,
+          "pivot_y": -10
+        }
+      ]
+    },
+    {
+      "index": 8,
+      "image": "EFFECT_008.png",
+      "width": 155,
+      "height": 67,
+      "frame_count": 3,
+      "frames": [
+        {
+          "x": 4,
+          "y": 3,
+          "width": 40,
+          "height": 41,
+          "pivot_x": -20,
+          "pivot_y": -19
+        },
+        {
+          "x": 46,
+          "y": 5,
+          "width": 50,
+          "height": 44,
+          "pivot_x": -24,
+          "pivot_y": -22
+        },
+        {
+          "x": 97,
+          "y": 6,
+          "width": 58,
+          "height": 61,
+          "pivot_x": -27,
+          "pivot_y": -31
+        }
+      ]
+    },
+    {
+      "index": 9,
+      "image": "EFFECT_009.png",
+      "width": 331,
+      "height": 108,
+      "frame_count": 8,
+      "frames": [
+        {
+          "x": 0,
+          "y": 1,
+          "width": 43,
+          "height": 88,
+          "pivot_x": -21,
+          "pivot_y": -73
+        },
+        {
+          "x": 44,
+          "y": 0,
+          "width": 41,
+          "height": 92,
+          "pivot_x": -20,
+          "pivot_y": -76
+        },
+        {
+          "x": 86,
+          "y": 0,
+          "width": 39,
+          "height": 92,
+          "pivot_x": -19,
+          "pivot_y": -77
+        },
+        {
+          "x": 126,
+          "y": 0,
+          "width": 37,
+          "height": 89,
+          "pivot_x": -18,
+          "pivot_y": -72
+        },
+        {
+          "x": 164,
+          "y": 1,
+          "width": 39,
+          "height": 90,
+          "pivot_x": -17,
+          "pivot_y": -71
+        },
+        {
+          "x": 204,
+          "y": 0,
+          "width": 42,
+          "height": 92,
+          "pivot_x": -20,
+          "pivot_y": -72
+        },
+        {
+          "x": 246,
+          "y": 1,
+          "width": 41,
+          "height": 89,
+          "pivot_x": -20,
+          "pivot_y": -71
+        },
+        {
+          "x": 288,
+          "y": 1,
+          "width": 43,
+          "height": 107,
+          "pivot_x": -21,
+          "pivot_y": -89
+        }
+      ]
+    }
+  ]
+}

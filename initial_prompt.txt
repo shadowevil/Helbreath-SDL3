@@ -5,6 +5,7 @@ Ground-up C++20/SDL3 remake of the 1999 Helbreath MMORPG. Orient yourself first:
 - claude_docs/coding_standards.md - full standards.
 - changelog.md - the single living entry of pending (uncommitted) work.
 - reference/analysis/ - notes on the original 1999 source.
+- MCP docs (read before driving anything over MCP): claude_docs/agent_bridge_playbook.md - drive the RUNNING debug client for testing (screenshots/input/state over the agent bridge); claude_docs/hba-workbench-mcp.md - drive the HBA Workbench app to inspect/edit .hba archives. Servers are registered in .mcp.json.
 
 Hot files:
 - Server: src/server/world_runtime.{h,cpp} (tick loop, movement, teleport, AOI streaming), map_service.*, npc.*

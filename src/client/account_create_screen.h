@@ -15,13 +15,10 @@ namespace hb::client
 // (username, password, confirm password, email) and the original's Create / Clear /
 // Cancel dialog buttons. Create talks to the login server; activity and the server's
 // response are presented through the modal overlay.
-//
-// autotest_spec ("name,password,email" via --start-screen account-test:...) fills the
-// fields and presses Create automatically - the agent test path through the REAL flow.
 class account_create_screen final : public screen
 {
 public:
-	explicit account_create_screen(screen_context& context, std::string autotest_spec = {});
+	explicit account_create_screen(screen_context& context);
 
 	void handle_event(const event& incoming) override;
 	void update(double step_seconds) override;
@@ -40,8 +37,6 @@ private:
 	text_box_group m_boxes;
 	overlay m_overlay;
 	server_request m_request;
-	std::string m_autotest_spec;
-	bool m_autotest_fired = false;
 };
 
 } // namespace hb::client

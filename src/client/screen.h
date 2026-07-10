@@ -10,6 +10,7 @@
 
 #include <filesystem>
 #include <functional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -146,11 +147,6 @@ struct screen_context
 	// last update, set each frame by helbreath_game::render. Screens use it to interpolate sub-tile
 	// motion smoothly between sim steps (entity movement / camera). 0 until the world screen uses it.
 	double interpolation_alpha = 0.0;
-#ifdef DEF_CLAUDE_TESTING
-	// test hook (the "automove+" start-screen prefix): the in-world screen auto-walks a short path right
-	// after a networked spawn, so the move protocol can be exercised end-to-end without a human mouse.
-	bool auto_move_after_enter = false;
-#endif
 };
 
 // Base class for one game screen (splash, loading, main menu, login, ...). One screen
@@ -223,6 +219,19 @@ public:
 	{
 		return false;
 	}
+
+#ifdef DEF_CLAUDE_TESTING
+	// Agent-bridge coordinate probe: given a LOGICAL point (already through window_to_logical), return a
+	// JSON object describing what is under it. Screen-specific - the in-world screen reports the world tile,
+	// any attackable creature, and HUD hit-tests - so the external harness can verify coordinate translation
+	// and aim clicks without guessing. Default: nothing to report. Debug/testing builds only.
+	[[nodiscard]] virtual std::string agent_probe(int logical_x, int logical_y)
+	{
+		static_cast<void>(logical_x);
+		static_cast<void>(logical_y);
+		return "{}";
+	}
+#endif
 
 protected:
 	screen_context& m_context;

@@ -21,16 +21,10 @@ namespace hb::client
 // buttons - Start, New Character, Delete Character, Change Password, Back.
 // Delete confirmation and password change open as panels above the page, using
 // the original's own dialog art (ND_GAME4 / the DialogText form layer).
-//
-// autotest_spec via --start-screen charselect-test:<op>,... :
-//   passwd,<account>,<old>,<new>     change the password through the real flow
-//   delete,<account>,<pw>,<name>     delete the character through the real flow
-//   show-passwd,<account>,<pw>       open the password panel (visual capture)
-//   show-delete,<account>,<pw>,<name> open the delete query (visual capture)
 class character_select_screen final : public screen
 {
 public:
-	explicit character_select_screen(screen_context& context, std::string autotest_spec = {});
+	explicit character_select_screen(screen_context& context);
 
 	void handle_event(const event& incoming) override;
 	void update(double step_seconds) override;
@@ -85,8 +79,6 @@ private:
 	int m_last_click_slot = -1;  // last slot clicked, for double-click (select + enter) detection
 	double m_last_click_at = -10.0;
 	int m_selected_slot = 0; // sticky like the original's focus
-	std::string m_autotest_spec;
-	bool m_autotest_fired = false;
 };
 
 } // namespace hb::client

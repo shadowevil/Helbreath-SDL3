@@ -4,7 +4,7 @@ Ground-up C++20 remake of the 1999 Helbreath MMORPG.
 
 - `src/` — all our MSBuild projects (shared, client, server, loginserver, tools) + `props/common.props`.
 - `design/` — living design docs: `decisions.md` (the decisions ledger - architecture, asset pipeline, fidelity strategy; update it when decisions land) plus `decisions/` deep-dives, `plans/`, `combat_design.md`, and `world-composition-trial.md`.
-- `claude_docs/` — stable working rules: `coding_standards.md` (full standards, incl. the UI-kit reuse rules §14 and window-resolution UI layout §15; summary below) and `changelog_format.md` (exact `changelog.md` entry format; summarized under git/backups below).
+- `claude_docs/` — stable working rules: `coding_standards.md` (full standards, incl. the UI-kit reuse rules §14 and window-resolution UI layout §15; summary below), `changelog_format.md` (exact `changelog.md` entry format; summarized under git/backups below), and `agent_bridge_playbook.md` (how to drive the RUNNING client via the MCP bridge for automated testing: launch, the coordinate model, and the full login / character-creation / movement / combat flow with its gotchas - read before driving the client).
 - `stage/` — the durable source asset tree the build deploys from (`client/data/*.hba`, `server/db`, `shared/maps`).
 - `bin/` — the self-contained runtime (`bin/client`, `bin/server`); each build deploys assets here and pulls the freshly built exe + dlls out of throw-away `build/`. Run the game from here.
 - `build/` — throw-away build output (obj + bin); fully regenerable, never committed.

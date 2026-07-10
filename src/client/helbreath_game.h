@@ -18,6 +18,7 @@
 #include <chrono>
 #include <memory>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace hb::client
@@ -44,7 +45,8 @@ public:
 	void set_input_modifiers(input_modifiers mods) override;
 	void on_display_changed(float logical_scale) override;
 #ifdef DEF_CLAUDE_TESTING
-	void set_capture_mode(bool capturing) override { m_capture_mode = capturing; }
+	[[nodiscard]] std::string agent_state_json() override;
+	[[nodiscard]] std::string agent_probe(int logical_x, int logical_y) override;
 #endif
 
 	[[nodiscard]] bool wants_quit() const override
@@ -105,9 +107,6 @@ private:
 	std::vector<loading_stage> m_loading_stages;
 	std::optional<screen_context> m_screen_context;
 	bool m_quit_requested = false;
-#ifdef DEF_CLAUDE_TESTING
-	bool m_capture_mode = false; // automated --screenshot run: suppress the drawn cursor
-#endif
 };
 
 } // namespace hb::client

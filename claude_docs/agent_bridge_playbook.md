@@ -1,0 +1,179 @@
+# Driving the game client via the MCP bridge (agent playbook)
+
+How to drive and inspect the **running** client for testing - screenshots, synthetic input, live
+state - without relaunching it per check. This captures the hard-won specifics (coordinate model,
+combat quirks, screen layouts, test fixtures) so you do not rediscover them.
+
+- **Tool reference** (schemas, install): `src/tools/agent_mcp/README.md`.
+- **Architecture / why**: `design/decisions.md` "agent test harness".
+- This file is the **operational playbook**: launch -> log in -> create a character -> play.
+
+---
+
+## 1. How it fits together
+
+```
+agent (MCP host)  <-- stdio JSON-RPC -->  agent_mcp.py  <-- localhost TCP 8791 -->  debug client
+                                          (src/tools/agent_mcp)                     (src/client/agent_bridge.*)
+```
+
+- The client half (`src/client/agent_bridge.*`) is compiled ONLY in debug builds (`DEF_CLAUDE_TESTING`)
+  and is **on by default** in a live debug run. Disable `--no-agent-bridge`; move port
+  `--agent-bridge-port N` (default 8791, env `HB_AGENT_PORT` for the server side).
+- Pumped once per frame after render / before present, so a screenshot grabs the just-drawn frame and
+  injected input flows through the exact same path as real input (`src/client/events.h`).
+
+## 2. Launch a client to drive
+
+1. Build debug: `& "C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe" helbreath.slnx /p:Configuration=Debug /p:Platform=x64 /m /v:minimal /nologo`
+2. Run it **from `bin/client`** (a real window), hidden if you like:
+   ```powershell
+   $env:SDL_VIDEODRIVER='offscreen'   # headless; omit to watch a real window
+   Start-Process -FilePath '.\client.exe' -ArgumentList '--start-screen','login' `
+     -WorkingDirectory (Resolve-Path '.\bin\client') -PassThru
+   ```
+   Launch from `bin/client` so the asset root + HUD scale are correct. `--start-screen <name>` boots
+   straight to a screen (`login`, `account`, `charselect`, `menu`, ...); omit for the normal splash.
+   The bridge is compiled ONLY into DEBUG builds, so the DEBUG client must be what's deployed.
+3. **Rebuilding while a client runs fails** the deploy copy (the exe is locked). Stop the client first.
+   Also: BOTH Debug and Release deploy to `bin/client` (last build wins), and Release has NO bridge - so
+   if you build Release, build Debug again afterward or `bin/client` will hold a bridgeless exe.
+4. Login / gameplay needs the **dev servers up** (`src/tools/scripts/dev_servers.ps1`).
+
+**MCP registration (both connectors).** Repo-root `.mcp.json` registers two project MCP servers:
+`helbreath-client` (this bridge; stdio `py -3 src/tools/agent_mcp/agent_mcp.py`) and `hba-workbench`
+(edit `.hba` archives live - http, bearer token; see `claude_docs/hba-workbench-mcp.md`). Their tools
+appear as `mcp__helbreath-client__hb_*` and the workbench tools. Key facts:
+- Tools load into the agent toolset **only at Claude Code session start** - after editing `.mcp.json`,
+  **restart** (and approve on first use). They do NOT show in the desktop app's "Connectors" settings pane
+  (that pane is for remote/OAuth connectors); project MCP servers surface as tools instead.
+- Each server only answers while its backing process runs: `helbreath-client` needs a **debug client** on
+  8791; `hba-workbench` needs the **Workbench app running, launched with `--mcp`**.
+- To exercise the client bridge WITHOUT the MCP host loaded, open a socket to `127.0.0.1:8791` and send
+  one JSON object per line (see section 8). (Direct-wire is a fallback, not the normal path - drive via
+  the `mcp__helbreath-client__*` tools once they are loaded.)
+
+## 3. The tools (11)
+
+`hb_ping`, `hb_get_state`, `hb_probe`, `hb_screenshot {name?}`, `hb_mouse_move {x,y,space?}`,
+`hb_click {x,y,space?,right?,shift?,ctrl?}`, `hb_key {name,shift?,ctrl?}`, `hb_text {value}`,
+`hb_set_text {value}`, `hb_wheel {x,y,space?,notches}`, `hb_wait {ms}`. Full schemas in the README.
+
+Highlights:
+- **`hb_screenshot`** auto-saves to `build/screenshots/` AND returns the PNG inline. Optional `name` stem.
+- **`hb_set_text`** clears then types - use it, not `hb_text`, for a field that may be prefilled.
+- **`hb_probe`** is your friend in-world (see next section).
+- `hb_key` names: `up down left right enter escape backspace delete home end tab` and letters
+  `a c g h m o p r s u v w x z` and `plus minus`. `tab` toggles combat stance in-world.
+
+## 4. Coordinates (READ THIS)
+
+Three spaces:
+- **window / output pixels** - what a screenshot shows (1920x1080 by default here).
+- **logical UI** - 480 tall; **640** wide for menus, **`ui_width` (~853 at 16:9)** in-world (it widens
+  to fill the window). Every `event.x/y` the game handles is in this space.
+- **world tile** - the map grid, e.g. `(138,37)`.
+
+The mouse tools take `space`:
+- **`space:"window"`** = the x,y are output pixels read off a screenshot; the bridge runs them through
+  the renderer's `window_to_logical` (identical to real input). **Use this in-world** - you click what
+  you see, and the logical width is not 640 there.
+- **default (logical)** = pass logical coords directly. Fine for menus (their logical space is a clean
+  640x480 - the known coordinates in section 6 are logical).
+
+Under `space:"window"` the coords are the pixel you measured off a **screenshot**, which is captured at
+the render OUTPUT resolution. The bridge maps them with `output_to_logical` (output size + logical
+presentation rect), so it is correct even under **high-DPI**: the window is created HIGH_PIXEL_DENSITY,
+so on a scaled display the screenshot is LARGER than the window's point size - always measure and click
+in screenshot pixels and it just works. (Real human mouse input uses a separate window-point path.)
+
+**`hb_probe {x,y,space}` verifies + aims.** It returns the resolved `logical` coord, the `output_size`
+vs `window_size` (the DPI factor - equal on a 1:1 display, output larger when scaled), `ui_width`, and
+in-world the `world_tile`, any attackable `creature_id`, the `player_tile`, `combat_stance`, and whether
+the point hits the HUD / stance button. Probe before clicking to confirm you are aimed at the right
+tile/creature (or the right button). Screen centre always maps to the player's own tile.
+
+**Camera is player-locked:** a fixed screen pixel maps to a DIFFERENT tile once the player moves. Do
+NOT reuse a screen coordinate across moves - re-`hb_probe` or re-screenshot each time. (Spamming a
+fixed pixel chases a scrolling target and walks past things.)
+
+## 5. End-to-end: log in -> world -> combat
+
+The verified sequence (menu-screen coords are logical; in-world uses `space:"window"`):
+
+1. **Login** (`--start-screen login`): the account field is prefilled with a remembered username, so
+   use `hb_set_text` to replace it. Click account field (320,234) -> `hb_set_text "<acct>"`; click
+   password (320,276) -> `hb_set_text "<pass>"`; `hb_key enter` (submits). Wait ~3 s; `hb_get_state`
+   should read `character_select_screen`. A bad credential shows "account name or password is
+   incorrect" - a real server round-trip.
+2. **(If no account)** create one via `--start-screen account`: fields at x-centre 460, y 156/204/252/290
+   (account / password / confirm / email); password must equal confirm; **Create** at (374,382). Then
+   log in with those creds.
+3. **Character create**: on char-select click **New Character** (196,447) -> `character_create_screen`.
+   Click the name field (245,117), `hb_text "<name>"` (3-10 letters/numbers). You MUST spend all stat
+   points - click an **archetype preset** (bottom band; e.g. Warrior ~205,438) to auto-fill them (the
+   hint turns green "Everything is set"). Click **Create** (434,438). A "character created" dialog
+   appears - click it (e.g. 320,240) to return to char-select.
+4. **Enter world**: click the character slot (slot 0 = 136,142) then **Start** (72,447). Wait ~5 s for
+   the login->world handoff + map load; `hb_get_state` -> `in_game_screen`.
+5. **Move**: left-click ground with `space:"window"`. Read position from the HUD ("Traveler Zone (x,y)")
+   or `hb_probe` `player_tile`. The camera scrolls; the player stays centred.
+6. **Combat**: press **Tab** to enter combat stance (the HUD stance button turns RED). Probe to find the
+   creature's on-screen hit-point (`creature_id` + `attackable:true`), then left-click it - the player
+   auto-paths into reach and swings, and green damage numbers pop over the target.
+
+## 6. Known-good coordinates (LOGICAL 640x480, menus)
+
+Derived from screen source; verify with `hb_probe`/screenshot if the UI changes.
+
+- **login_screen**: account field ~(320,234), password ~(320,276), Login button ~(274,343) or `Enter`;
+  Return ~(377,343) or `Escape`.
+- **character_select_screen**: character slot 0 ~(136,142) (grid is 3 cols x 2 rows); nav buttons row at
+  y=447: Start 72, New Character 196, Delete 320, Change Password 444, Log Out 568.
+- **character_create_screen**: name field ~(245,117); archetype presets in the form-panel bottom band
+  (order comes from server data - VERIFY visually, do not assume); Create ~(434,438), Cancel ~(524,438).
+- **account_create_screen**: fields x-centre 460, tops y 146/194/242/290 (account/password/confirm/email);
+  Create ~(374,382), Clear ~(460,382), Cancel ~(546,382).
+
+In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe`.
+
+## 7. Gotchas (the expensive discoveries)
+
+- **Peace vs combat stance.** Peace stance plays a BOW motion and deals ZERO damage; only combat stance
+  lands hits. Toggle with **Tab** (or the HUD stance button). Confirm via `hb_probe` `combat_stance`.
+- **Camera-locked coordinates.** See section 4 - re-probe between moves; do not reuse a screen pixel.
+- **Town vs monster maps.** The starting spawn (map 1, "Traveler Zone") is a safe town with NPCs and a
+  practice `dummy` at tile **(138,37)** (attackable, great for combat tests). Real monsters
+  (slime/orc/skeleton/...) spawn on OTHER maps (see `bin/server/data/world.db` `creature_spawns`).
+- **Prefilled login field** -> `hb_set_text` (not `hb_text`, which appends and a full field ignores).
+- **`hb_get_state` is shallow** (screen id, cursor, mouse). For world position / creatures / tiles use
+  `hb_probe`.
+- **Passwords are hashed** in `player.db` - you cannot recover an existing account's password. Make a
+  fresh account via the New Account page when you need known credentials.
+- **Screenshots are ~3.7 MB** full-window PNGs; prune `build/screenshots` when it grows (the 20 MB
+  hygiene rule is suspended during a shot-heavy session, but clean up after).
+- **HUD clicks are consumed** before world commands; a click just outside a button falls through to the
+  world (probe reports `on_hud` / `on_stance_button` so you can tell).
+
+## 8. Test fixtures + direct-wire check
+
+- **Login (created via the bridge, persists in `bin/server/data/player.db`):** account `botprobe` /
+  password `botpass1`, character `Botfighter` (warrior), spawns on the town map.
+- **Attack target:** the `dummy` at tile (138,37) near the town spawn.
+- **Server DBs:** `bin/server/data/{player,world,gamedata}.db` (SQLite; read with Python `sqlite3`).
+
+Drive the bridge directly (no MCP host), e.g. to smoke-test after a change:
+```python
+import json, socket
+s = socket.create_connection(("127.0.0.1", 8791), timeout=5); buf = b""
+def call(cmd, args=None, _id=[0]):
+    global buf; _id[0] += 1
+    s.sendall((json.dumps({"id": _id[0], "cmd": cmd, "args": args or {}}) + "\n").encode())
+    while b"\n" not in buf: buf += s.recv(65536)
+    line, _, buf = buf.partition(b"\n"); return json.loads(line)
+print(call("ping"))
+print(call("get_state"))
+print(call("probe_point", {"x": 960, "y": 540, "space": "window"}))
+```
+Client-side command names map to the tools (`probe_point` = `hb_probe`, `set_text` = `hb_set_text`,
+`mouse_move`/`click`/`wheel`/`key`/`text`/`screenshot`/`get_state`/`ping`).

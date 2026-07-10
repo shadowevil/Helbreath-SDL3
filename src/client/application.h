@@ -1,5 +1,6 @@
 #pragma once
 
+#include "agent_bridge.h" // gated internally by DEF_CLAUDE_TESTING
 #include "game.h"
 #include "game_settings.h"
 #include "graphics_settings.h"
@@ -22,9 +23,9 @@ constexpr int native_width = 640;
 constexpr int native_height = 480;
 
 #ifdef DEF_CLAUDE_TESTING
-// "--frames N": render N frames then exit cleanly. Lets tooling (and the agent test
-// harness) run the client unattended. Absent flag = run until closed.
-constexpr std::int64_t run_until_closed = -1;
+// Default port for the external-agent command bridge (agent_bridge). Debug-only; overridable
+// with --agent-bridge-port. Picked high and fixed so the out-of-process MCP server finds it.
+constexpr int default_agent_bridge_port = 8791;
 #endif
 
 struct application_config
@@ -43,19 +44,13 @@ struct application_config
 	// path to client.json, retained so in-game setting changes (e.g. the camera-zoom toggle) persist.
 	std::filesystem::path config_path;
 #ifdef DEF_CLAUDE_TESTING
-	std::int64_t frame_limit = run_until_closed;
-	// "--no-audio": skip audio device init and run silent (agent/test tooling; headless machines
-	// without a device fall back to silent automatically even without it).
-	bool no_audio = false;
-	// "--screenshot <path>": save the final rendered frame as PNG (agent/test tooling).
-	std::filesystem::path screenshot_path;
-	// "--start-screen <name>": boot directly into a screen (agent/test tooling;
-	// empty = normal splash boot).
+	// "--start-screen <name>": boot directly into a screen so the MCP bridge can drive from there
+	// (empty = normal splash boot).
 	std::string start_screen;
-	// "--resolution WxH": override the configured output resolution (agent/test tooling, e.g. to
-	// exercise a fractional magnify like 1920x1080); 0 = use the client.json value.
-	int forced_output_width = 0;
-	int forced_output_height = 0;
+	// the external-agent command bridge is ON by default in debug builds (user rule); "--no-agent-bridge"
+	// disables it, "--agent-bridge-port N" moves it off the default port.
+	bool agent_bridge_enabled = true;
+	int agent_bridge_port = default_agent_bridge_port;
 #endif
 };
 
@@ -77,6 +72,11 @@ private:
 	window m_window;
 	sdl_renderer m_renderer;
 	game& m_game;
+#ifdef DEF_CLAUDE_TESTING
+	// the external-agent command bridge, pumped once per frame after render (see run()); dormant
+	// unless start() opened its listener. Debug/testing builds only.
+	agent_bridge m_bridge;
+#endif
 };
 
 } // namespace hb::client

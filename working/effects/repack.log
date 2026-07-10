@@ -1,0 +1,21 @@
+[11:02:40.321] [INFO] CruEffect1: packed 9 sprite(s) from CruEffect1_manifest.json
+[11:02:40.356] [INFO] effect10: packed 2 sprite(s) from effect10_manifest.json
+[11:02:40.376] [INFO] effect11s: packed 1 sprite(s) from effect11s_manifest.json
+[11:02:40.534] [INFO] Effect11: packed 14 sprite(s) from Effect11_manifest.json
+[11:02:40.550] [INFO] Effect12: packed 4 sprite(s) from Effect12_manifest.json
+[11:02:40.590] [INFO] Effect13: packed 2 sprite(s) from Effect13_manifest.json
+[11:02:40.602] [INFO] EFFECT2: packed 3 sprite(s) from EFFECT2_manifest.json
+[11:02:40.650] [INFO] EFFECT3: packed 6 sprite(s) from EFFECT3_manifest.json
+[11:02:40.682] [INFO] effect4: packed 5 sprite(s) from effect4_manifest.json
+[11:02:40.765] [INFO] effect5: packed 8 sprite(s) from effect5_manifest.json
+[11:02:40.798] [INFO] effect6: packed 5 sprite(s) from effect6_manifest.json
+[11:02:40.843] [INFO] Effect7: packed 12 sprite(s) from Effect7_manifest.json
+[11:02:40.885] [INFO] Effect8: packed 9 sprite(s) from Effect8_manifest.json
+[11:02:40.954] [INFO] effect9: packed 22 sprite(s) from effect9_manifest.json
+[11:02:40.988] [INFO] EFFECT: packed 10 sprite(s) from EFFECT_manifest.json
+[11:02:41.355] [INFO] yseffect2: packed 8 sprite(s) from yseffect2_manifest.json
+[11:02:41.756] [INFO] yseffect3: packed 16 sprite(s) from yseffect3_manifest.json
+[11:02:41.807] [INFO] yseffect4: packed 7 sprite(s) from yseffect4_manifest.json
+[11:05:16.544] [INFO] packed 143 sprite(s) from 18 pak(s), 2313 total frames
+[11:05:16.544] [INFO] wrote stage/client/data/effects.hba (21077324 bytes) and stage/client/data/effects.json (27363 bytes)
+[11:05:17.782] [INFO] verify OK: reopened 143 entries; sample sprites/effects/crueffect1_000 = 578x293, 25 frames, 677416 RGBA bytes

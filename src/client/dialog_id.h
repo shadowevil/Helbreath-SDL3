@@ -28,6 +28,7 @@ enum class dialog_id : std::uint8_t
 	shop_buy,       // dev harness: the shop window opened on its Buy tab (scrollable wares + the buy-back slot)
 	shop_sell,      // dev harness: the shop window opened on its Sell tab (drag a bag item in to sell)
 	shop_confirm,   // the shop's Yes/No confirm modal (sell / buy-back), spawned - never registry-opened
+	spell_book,     // dev preview: a scrollable list of the baked effects; click one to arm + cast it (design/effects.md)
 };
 
 // A short stable name for logs / diagnostics only - NOT user-facing text (that lives in lang.json).
@@ -65,6 +66,8 @@ enum class dialog_id : std::uint8_t
 		return "shop_sell";
 	case dialog_id::shop_confirm:
 		return "shop_confirm";
+	case dialog_id::spell_book:
+		return "spell_book";
 	default:
 		return "unknown";
 	}

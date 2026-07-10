@@ -148,10 +148,6 @@ public:
 	[[nodiscard]] double clouds01() const { return m_clouds01; }
 	[[nodiscard]] double weather01() const { return m_weather01; }
 
-	// Capture aid: restart the lightning flash the moment it ends, so a headless screenshot lands
-	// inside one at any frame (the HB_WEATHER hook's "strobe" token; never set by gameplay).
-	void set_lightning_strobe(bool strobe) { m_lightning_strobe = strobe; }
-
 private:
 	struct drop
 	{
@@ -247,7 +243,6 @@ private:
 	float m_flash_x = 0.0f;                     // the strike's WORLD spot and ground reach
 	float m_flash_y = 0.0f;
 	float m_flash_radius = 0.0f;
-	bool m_lightning_strobe = false;
 	std::unique_ptr<texture> m_ripple_ring; // lazily built ring sprite (see make_ring)
 	std::unique_ptr<texture> m_flat_glow;   // plateau blob: the lightning wash AND the cloud puffs
 	hb::shared::util::rng m_rng;

@@ -41,7 +41,7 @@ struct sound_def
 [[nodiscard]] bool load(const std::filesystem::path& sounds_file, const std::filesystem::path& music_file);
 
 // The VFS equivalent: loads both manifests from in-memory JSON blobs read from the archive set
-// (sound.hba: data/sounds.json, data/music.json). Empty bytes are treated as a missing manifest
+// (sounds.hba: data/sounds.json, data/music.json). Empty bytes are treated as a missing manifest
 // (non-fatal, returns false). Same semantics as the path overload otherwise.
 [[nodiscard]] bool load(std::span<const std::uint8_t> sounds_bytes, std::span<const std::uint8_t> music_bytes);
 

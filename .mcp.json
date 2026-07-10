@@ -1,0 +1,14 @@
+{
+	"mcpServers": {
+		"helbreath-client": {
+			"command": "py",
+			"args": ["-3", "src/tools/agent_mcp/agent_mcp.py"],
+			"env": {}
+		},
+		"hba-workbench": {
+			"type": "http",
+			"url": "http://127.0.0.1:8787/mcp",
+			"headers": { "Authorization": "Bearer -XsX2zkQL3rCbZvtaDsPZRsTZeU_xUF7" }
+		}
+	}
+}

@@ -20,8 +20,13 @@ additive OR alpha-over - with no intensity loss and no black fringe.
 
 **Command line:**
 ```
-py extract_effect_pak.py <file.pak> [<file2.pak> ...]
+py extract_effect_pak.py [--colorkey auto|r,g,b] <file.pak> [<file2.pak> ...]
 ```
+
+The background is assumed **black** by default (hard-coded). For the odd sprite drawn on a NON-black
+colour key (e.g. effect4's cyan-keyed ripple), pass `--colorkey auto` to clear each sprite's TOP-LEFT
+key colour first, or `--colorkey r,g,b` for an explicit key. Colour-key removal always runs BEFORE the
+straight-alpha bake.
 
 Each pak `FOO.PAK` produces a folder `FOO_extracted/` next to it containing `FOO_000.png`,
 `FOO_001.png`, ... and `FOO_manifest.json`. Multiple paks can be processed in one drop; empty
@@ -69,7 +74,7 @@ In-engine (SDL3), the same PNG serves both blend modes losslessly:
 }
 ```
 
-Frame fields (per `src/shared/game/pak.h`):
+Frame fields:
 
 - `x`, `y` - top-left of the frame rectangle within the sprite sheet.
 - `width`, `height` - frame rectangle size.
@@ -94,7 +99,7 @@ Each folder holds the straight-alpha PNGs plus the manifest, exactly as a drag-a
 
 ## Format reference
 
-`.pak` on-disk layout (authoritative: `src/shared/game/pak.h`):
+`.pak` on-disk layout (parsed self-contained by this tool):
 
 ```
 [file header]   20 bytes  "<Pak file header>" + padding

@@ -50,6 +50,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="account_create_screen.cpp" />
+    <ClCompile Include="agent_bridge.cpp" />
     <ClCompile Include="ambient_director.cpp" />
     <ClCompile Include="application.cpp" />
     <ClCompile Include="asset_archives.cpp" />
@@ -98,6 +99,9 @@
     <ClCompile Include="light_emitters.cpp" />
     <ClCompile Include="map_environment.cpp" />
     <ClCompile Include="weather.cpp" />
+    <ClCompile Include="effect_player.cpp" />
+    <ClCompile Include="spell_player.cpp" />
+    <ClCompile Include="spell_book_dialog.cpp" />
     <ClCompile Include="panel.cpp" />
     <ClCompile Include="fog_field.cpp" />
     <ClCompile Include="particle_system.cpp" />
@@ -122,7 +126,6 @@
     <ClCompile Include="settings_dialog.cpp" />
     <ClCompile Include="shop_dialog.cpp" />
     <ClCompile Include="shop_confirm_dialog.cpp" />
-    <ClCompile Include="shop_test_screen.cpp" />
     <ClCompile Include="sound_catalog.cpp" />
     <ClCompile Include="sound_manager.cpp" />
     <ClCompile Include="sound_settings.cpp" />
@@ -144,6 +147,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="account_create_screen.h" />
+    <ClInclude Include="agent_bridge.h" />
     <ClInclude Include="ambient_director.h" />
     <ClInclude Include="application.h" />
     <ClInclude Include="asset_archives.h" />
@@ -167,7 +171,6 @@
     <ClInclude Include="ui_typewriter.h" />
     <ClInclude Include="appearance_colors.h" />
     <ClInclude Include="asset_ids.h" />
-    <ClInclude Include="autotest.h" />
     <ClInclude Include="clipboard.h" />
     <ClInclude Include="events.h" />
     <ClInclude Include="exit_screen.h" />
@@ -183,6 +186,9 @@
     <ClInclude Include="map_environment.h" />
     <ClInclude Include="object_tree_table.h" />
     <ClInclude Include="weather.h" />
+    <ClInclude Include="effect_player.h" />
+    <ClInclude Include="spell_player.h" />
+    <ClInclude Include="spell_book_dialog.h" />
     <ClInclude Include="panel.h" />
     <ClInclude Include="fog_field.h" />
     <ClInclude Include="particle_system.h" />
@@ -191,7 +197,6 @@
     <ClInclude Include="settings_dialog.h" />
     <ClInclude Include="shop_dialog.h" />
     <ClInclude Include="shop_confirm_dialog.h" />
-    <ClInclude Include="shop_test_screen.h" />
     <ClInclude Include="stat_allocate_dialog.h" />
     <ClInclude Include="settings_screen.h" />
     <ClInclude Include="ui_colors.h" />

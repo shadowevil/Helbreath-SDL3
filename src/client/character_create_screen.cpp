@@ -3,7 +3,6 @@
 #include "appearance_colors.h"
 #include "asset_ids.h"
 #include "sound_manager.h"
-#include "autotest.h"
 #include "character_select_screen.h"
 #include "content_box.h"
 #include "content_cache.h"
@@ -180,24 +179,18 @@ int band_at(int y, const int* tops, int count, int height)
 
 } // namespace
 
-character_create_screen::character_create_screen(screen_context& context, std::string autotest_spec)
+character_create_screen::character_create_screen(screen_context& context)
 	: screen(context),
 	  m_preview_doll(m_preview, preview_x, preview_y), m_panel_doll("doll"),
 	  m_name(name_rect, context.font_regular, false, name_max_length),
-	  m_overlay(context.font_regular, context.ui_widgets[ui_widgets::content_box]),
-	  m_autotest_spec(std::move(autotest_spec))
+	  m_overlay(context.font_regular, context.ui_widgets[ui_widgets::content_box])
 {
 
 	m_boxes.add(m_name);
 	// names are letters and digits only - rejected here at the keyboard so invalid
 	// characters (unicode included) never travel the wire; the server re-validates
 	m_name.set_alphanumeric_only(true);
-	// autotest runs keep the box inactive so live keystrokes (the developer typing
-	// while a headless capture grabs focus) can never leak into the name
-	if (m_autotest_spec.empty())
-	{
-		m_boxes.activate(0);
-	}
+	m_boxes.activate(0);
 
 	m_preview.start_action(game::entity_action::walk_peace);
 	m_preview.set_direction(4);
@@ -206,39 +199,6 @@ character_create_screen::character_create_screen(screen_context& context, std::s
 	build_presets();
 	layout_preset_buttons();
 
-#ifdef DEF_CLAUDE_TESTING
-	// "g1s2h3c4u5!Name@account:password" presets appearance, name and session
-	// credentials, then triggers Create (autotest)
-	std::string spec = m_autotest_spec;
-	const std::size_t bang = spec.find('!');
-	if (bang != std::string::npos)
-	{
-		std::string name_part = spec.substr(bang + 1);
-		spec = spec.substr(0, bang);
-		const std::size_t at = name_part.find('@');
-		if (at != std::string::npos)
-		{
-			const std::string credentials = name_part.substr(at + 1);
-			name_part = name_part.substr(0, at);
-			const std::size_t colon = credentials.find(':');
-			m_context.session.account = credentials.substr(0, colon);
-			m_context.session.password =
-				(colon != std::string::npos) ? credentials.substr(colon + 1) : "";
-		}
-		m_name.set_value(name_part);
-	}
-	const autotest::letter_target targets[] = {{'g', &m_gender},
-	                                           {'s', &m_skin},
-	                                           {'h', &m_hair_style},
-	                                           {'c', &m_hair_color},
-	                                           {'u', &m_underwear_color}};
-	autotest::parse_letter_spec(spec, targets);
-	m_gender %= game::appearance_sex_count;
-	m_skin %= game::appearance_skin_count;
-	m_hair_style %= game::appearance_hair_style_count;
-	m_hair_color %= game::appearance_hair_color_count;
-	m_underwear_color %= game::appearance_underwear_color_count;
-#endif
 	apply_preview_appearance();
 }
 
@@ -545,12 +505,6 @@ void character_create_screen::on_cancel()
 void character_create_screen::finish_request(std::string_view lang_id, bool success)
 {
 	m_request.finish();
-#ifdef DEF_CLAUDE_TESTING
-	if (!m_autotest_spec.empty())
-	{
-		log::info("charcreate autotest result: {} ({})", lang_id, success ? "success" : "failure");
-	}
-#endif
 	if (success)
 	{
 		m_overlay.show_message(lang::get("charcreate.title"), lang::get(lang_id),
@@ -574,28 +528,6 @@ void character_create_screen::update(double step_seconds)
 		m_turn_elapsed -= preview_turn_seconds;
 		m_preview.turn(1);
 	}
-
-#ifdef DEF_CLAUDE_TESTING
-	if (!m_autotest_fired && !m_autotest_spec.empty())
-	{
-		m_autotest_fired = true;
-		// the constructor already applied an archetype (a valid, fully-spent spread); spend any leftover
-		// points evenly as a safety net so Create always validates, then fire it
-		if (!m_name.get_value().empty())
-		{
-			int remaining = points_left();
-			for (int row = 0; remaining > 0; row = (row + 1) % stat_count)
-			{
-				if (m_stats[row] < stat_maximum)
-				{
-					++m_stats[row];
-					--remaining;
-				}
-			}
-			on_create();
-		}
-	}
-#endif
 
 	std::vector<hb::shared::net::message> received;
 	const server_request::status state = m_request.update(step_seconds, received);

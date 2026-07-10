@@ -1,6 +1,6 @@
 {
-  "description": "Front-end audio: UI sound effects lifted from the original 1999 Helbreath client (converted to OGG and packed into sound.hba) plus manifest-only tweaks to existing sounds. Run: assetpack src/tools/assetpack/recipes/ui_sounds.json (from the repo root).",
-  "target": "stage/client/data/sound.hba",
+  "description": "Front-end audio: UI sound effects lifted from the original 1999 Helbreath client (converted to OGG and packed into sounds.hba) plus manifest-only tweaks to existing sounds. Run: assetpack src/tools/assetpack/recipes/ui_sounds.json (from the repo root).",
+  "target": "stage/client/data/sounds.hba",
   "ffmpeg": "external/ffmpeg/ffmpeg.exe",
   "scratch": "build/assetpack",
   "entries": [

@@ -274,23 +274,6 @@ void inventory_dialog::cancel_drag()
 
 void inventory_dialog::render_unscaled_overlay(renderer& target, screen_context& ctx)
 {
-#ifdef DEF_CLAUDE_TESTING
-	// capture hook: HB_HOVER_ITEM forces the first bag item's tooltip (no real mouse), so a headless screenshot
-	// can inspect the tooltip (stats / effect line / description). Only when nothing is actually being dragged.
-#pragma warning(suppress : 4996) // std::getenv is portable; MSVC's C4996 is a false alarm here
-	if (m_drag_guid == 0 && !m_items.empty() && std::getenv("HB_HOVER_ITEM") != nullptr)
-	{
-		// anchor the tooltip at a fixed, fully-visible spot for the capture (the real path follows the cursor)
-		const int saved_mouse_x = ctx.mouse_x;
-		const int saved_mouse_y = ctx.mouse_y;
-		ctx.mouse_x = 40;
-		ctx.mouse_y = 120;
-		inventory_panel::render_held_tooltip(target, ctx, m_items, m_items.front().guid);
-		ctx.mouse_x = saved_mouse_x;
-		ctx.mouse_y = saved_mouse_y;
-		return;
-	}
-#endif
 	// the held item's tooltip, drawn at 1:1 by the manager (outside the panel scale) - the shared look.
 	inventory_panel::render_held_tooltip(target, ctx, m_items, m_drag_guid);
 }

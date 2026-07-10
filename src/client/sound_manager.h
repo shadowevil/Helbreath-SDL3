@@ -108,13 +108,6 @@ public:
 	// False when running silent (no device / init failure / --no-audio); play calls no-op.
 	[[nodiscard]] bool device_ready() const;
 
-#ifdef DEF_CLAUDE_TESTING
-	// Headless self-test (HB_AUDIO_SELFTEST=1): decodes every cataloged sound, reports formats,
-	// exercises the volume/mute/positional math, and round-trips the settings persistence to a
-	// scratch file - all observable through hb::log, no audio device required.
-	void self_test();
-#endif
-
 private:
 	// The ambiance bed loops with a CROSSFADE, not a hard seam: a crossfade before the current pass
 	// runs out, start a fresh pass of the same bed fading in and dissolve the old one out, so the loop

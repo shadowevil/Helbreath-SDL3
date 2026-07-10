@@ -1,0 +1,170 @@
+{
+  "pak": "player_levelup",
+  "source_file": "player_levelup.png",
+  "sprite_count": 1,
+  "alpha": "straight (unassociated); alpha = max(R,G,B); background removed",
+  "blend_hint": "additive: SDL_BLENDMODE_ADD",
+  "sprites": [
+    {
+      "index": 0,
+      "image": "player_levelup.png",
+      "width": 578,
+      "height": 139,
+      "frame_count": 19,
+      "frames": [
+        {
+          "x": 0,
+          "y": 0,
+          "width": 53,
+          "height": 53,
+          "pivot_x": -90,
+          "pivot_y": -112
+        },
+        {
+          "x": 53,
+          "y": 0,
+          "width": 53,
+          "height": 56,
+          "pivot_x": -91,
+          "pivot_y": -113
+        },
+        {
+          "x": 106,
+          "y": 0,
+          "width": 55,
+          "height": 60,
+          "pivot_x": -92,
+          "pivot_y": -117
+        },
+        {
+          "x": 161,
+          "y": 0,
+          "width": 59,
+          "height": 60,
+          "pivot_x": -94,
+          "pivot_y": -120
+        },
+        {
+          "x": 220,
+          "y": 0,
+          "width": 60,
+          "height": 67,
+          "pivot_x": -93,
+          "pivot_y": -126
+        },
+        {
+          "x": 280,
+          "y": 0,
+          "width": 60,
+          "height": 69,
+          "pivot_x": -95,
+          "pivot_y": -131
+        },
+        {
+          "x": 340,
+          "y": 0,
+          "width": 61,
+          "height": 72,
+          "pivot_x": -95,
+          "pivot_y": -135
+        },
+        {
+          "x": 401,
+          "y": 0,
+          "width": 60,
+          "height": 70,
+          "pivot_x": -93,
+          "pivot_y": -139
+        },
+        {
+          "x": 461,
+          "y": 0,
+          "width": 60,
+          "height": 67,
+          "pivot_x": -93,
+          "pivot_y": -137
+        },
+        {
+          "x": 521,
+          "y": 0,
+          "width": 57,
+          "height": 67,
+          "pivot_x": -91,
+          "pivot_y": -140
+        },
+        {
+          "x": 0,
+          "y": 72,
+          "width": 52,
+          "height": 67,
+          "pivot_x": -90,
+          "pivot_y": -141
+        },
+        {
+          "x": 52,
+          "y": 72,
+          "width": 52,
+          "height": 67,
+          "pivot_x": -89,
+          "pivot_y": -143
+        },
+        {
+          "x": 104,
+          "y": 72,
+          "width": 49,
+          "height": 60,
+          "pivot_x": -88,
+          "pivot_y": -138
+        },
+        {
+          "x": 153,
+          "y": 72,
+          "width": 42,
+          "height": 41,
+          "pivot_x": -88,
+          "pivot_y": -123
+        },
+        {
+          "x": 195,
+          "y": 72,
+          "width": 40,
+          "height": 41,
+          "pivot_x": -86,
+          "pivot_y": -125
+        },
+        {
+          "x": 235,
+          "y": 72,
+          "width": 38,
+          "height": 39,
+          "pivot_x": -84,
+          "pivot_y": -125
+        },
+        {
+          "x": 273,
+          "y": 72,
+          "width": 38,
+          "height": 38,
+          "pivot_x": -84,
+          "pivot_y": -125
+        },
+        {
+          "x": 311,
+          "y": 72,
+          "width": 35,
+          "height": 36,
+          "pivot_x": -84,
+          "pivot_y": -125
+        },
+        {
+          "x": 346,
+          "y": 72,
+          "width": 32,
+          "height": 34,
+          "pivot_x": -82,
+          "pivot_y": -125
+        }
+      ]
+    }
+  ]
+}

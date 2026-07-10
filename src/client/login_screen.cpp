@@ -115,14 +115,13 @@ void delete_remembered(const std::filesystem::path& root)
 
 } // namespace
 
-login_screen::login_screen(screen_context& context, std::string autotest_spec)
+login_screen::login_screen(screen_context& context)
 	: screen(context),
 	  m_account(rect{field_x, account_field_y, field_width, field_height}, context.font_regular, false,
 	            hb::shared::net::account_name_size),
 	  m_password(rect{field_x, password_field_y, field_width, field_height}, context.font_regular, true,
 	             hb::shared::net::account_password_size),
-	  m_overlay(context.font_regular, context.ui_widgets[ui_widgets::content_box]),
-	  m_autotest_spec(std::move(autotest_spec))
+	  m_overlay(context.font_regular, context.ui_widgets[ui_widgets::content_box])
 {
 	m_boxes.add(m_account);
 	m_boxes.add(m_password);
@@ -296,18 +295,6 @@ void login_screen::update(double step_seconds)
 		m_remembered_name.clear();
 		delete_remembered(m_context.asset_root);
 	}
-
-#ifdef DEF_CLAUDE_TESTING
-	// agent autotest: fill the fields and press Login through the real path
-	if (!m_autotest_spec.empty() && !m_autotest_fired)
-	{
-		m_autotest_fired = true;
-		const std::size_t comma = m_autotest_spec.find(',');
-		m_account.set_value(m_autotest_spec.substr(0, comma));
-		m_password.set_value((comma != std::string::npos) ? m_autotest_spec.substr(comma + 1) : "");
-		on_connect();
-	}
-#endif
 
 	// after a successful login: service the char-select cache handshake, then enter character select. A cache
 	// answer, a failure, or a timeout all fall through to enter_character_select (the on-disk copy / built-in

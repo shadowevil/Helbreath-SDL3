@@ -25,15 +25,6 @@ int main(int argc, char** argv)
 		config.graphics = hb::client::load_graphics_settings(config.config_path);
 		config.game = hb::client::load_game_settings(config.config_path);
 		config.sound = hb::client::load_sound_settings(config.config_path);
-#ifdef DEF_CLAUDE_TESTING
-		if (config.forced_output_width > 0 && config.forced_output_height > 0)
-		{
-			config.graphics.output_width = config.forced_output_width;
-			config.graphics.output_height = config.forced_output_height;
-			// run the override through the same clamp the config file gets (no sub-logical / absurd window)
-			hb::client::clamp_output_resolution(config.graphics.output_width, config.graphics.output_height);
-		}
-#endif
 		hb::client::helbreath_game game;
 		hb::client::application app(config, game);
 		return app.run();

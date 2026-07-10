@@ -51,6 +51,10 @@ public:
 	// prefix holds no entries.
 	[[nodiscard]] std::vector<loaded_sprite> load_group(std::string_view prefix) const;
 
+	// Loads ONE sheet at an exact entry path (effects.hba packs one sheet per effect at
+	// sprites/effects/<id>). Empty loaded_sprite when the path is absent.
+	[[nodiscard]] loaded_sprite load_sprite(std::string_view path) const;
+
 	// Concatenates split groups "<base>1", "<base>2", ... preserving global sprite indices
 	// (the .hba equivalent of the original split-sheet tile sets). Falls back to load_group(base)
 	// when there is no "1".

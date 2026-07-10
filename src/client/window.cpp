@@ -108,7 +108,13 @@ window::window(const std::string& title, const graphics_settings& settings)
 
 	// Fixed-size window at the configured resolution. No SDL_WINDOW_RESIZABLE: the size changes
 	// only through the resolution setting (user directive). Borderless fullscreen fills the desktop.
-	const SDL_WindowFlags flags = m_fullscreen ? SDL_WINDOW_FULLSCREEN : 0;
+	// HIGH_PIXEL_DENSITY: render at the display's true pixel density so a high-DPI / scaled desktop draws
+	// crisp at native pixels instead of the OS upscaling a low-res frame (blurry text + pixel art in
+	// windowed mode). The window's on-screen POINT size is unchanged; only the drawable/output PIXEL count
+	// grows (output px != window points), which the presentation, font baking and the agent bridge handle
+	// via the output size (see sdl_renderer::output_to_logical). Real mouse input stays in window points.
+	const SDL_WindowFlags flags =
+		SDL_WINDOW_HIGH_PIXEL_DENSITY | (m_fullscreen ? SDL_WINDOW_FULLSCREEN : 0);
 	m_window = SDL_CreateWindow(title.c_str(), settings.output_width, settings.output_height, flags);
 	if (m_window == nullptr)
 	{

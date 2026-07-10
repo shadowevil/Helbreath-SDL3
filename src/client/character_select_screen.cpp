@@ -5,7 +5,6 @@
 
 #include "asset_ids.h"
 #include "sound_manager.h"
-#include "autotest.h"
 #include "content_box.h"
 #include "content_cache.h" // content_localization::resolve (localized map name on the card)
 #include "entity_renderer.h"
@@ -233,13 +232,12 @@ bool inside_button(int x, int y, int button_x, int button_y)
 
 } // namespace
 
-character_select_screen::character_select_screen(screen_context& context, std::string autotest_spec)
+character_select_screen::character_select_screen(screen_context& context)
 	: screen(context),
 	  m_old_password(password_field_rects[0], context.font_regular, true, password_max),
 	  m_new_password(password_field_rects[1], context.font_regular, true, password_max),
 	  m_confirm_password(password_field_rects[2], context.font_regular, true, password_max),
-	  m_overlay(context.font_regular, context.ui_widgets[ui_widgets::content_box]),
-	  m_autotest_spec(std::move(autotest_spec))
+	  m_overlay(context.font_regular, context.ui_widgets[ui_widgets::content_box])
 {
 	m_password_boxes.add(m_old_password);
 	m_password_boxes.add(m_new_password);
@@ -549,12 +547,6 @@ void character_select_screen::send_enter_game()
 void character_select_screen::finish_request(std::string_view lang_id, bool success)
 {
 	m_request.finish();
-#ifdef DEF_CLAUDE_TESTING
-	if (!m_autotest_spec.empty())
-	{
-		log::info("charselect autotest result: {} ({})", lang_id, success ? "success" : "failure");
-	}
-#endif
 	if (success)
 	{
 		close_panel();
@@ -586,67 +578,6 @@ void character_select_screen::update(double step_seconds)
 	{
 		slot_doll.update(step_seconds); // advance the standing idle animation (no turning)
 	}
-
-#ifdef DEF_CLAUDE_TESTING
-	// agent autotest ops (see the class comment)
-	if (!m_autotest_spec.empty() && !m_autotest_fired)
-	{
-		m_autotest_fired = true;
-		const auto parts = autotest::split_csv(m_autotest_spec);
-		const std::string& op = parts[0];
-		if (parts.size() >= 3)
-		{
-			m_context.session.account = parts[1];
-			m_context.session.password = parts[2];
-		}
-		if (op == "passwd" && parts.size() >= 4)
-		{
-			send_password_change(m_context.session.password, parts[3]);
-		}
-		else if (op == "delete" && parts.size() >= 4)
-		{
-			send_delete(parts[3]);
-		}
-		else if (op == "show-passwd")
-		{
-			open_password_change();
-		}
-		else if (op == "show-delete" && parts.size() >= 4)
-		{
-			m_delete_name = parts[3];
-			m_mode = panel_mode::confirm_delete;
-		}
-		else if (op == "enter" && parts.size() >= 4)
-		{
-			// seed a slot for the named character, then enter the world through the real flow
-			hb::shared::net::character_summary summary;
-			summary.name = parts[3];
-			m_context.session.characters = {summary};
-			rebuild_slot_dolls();
-			m_selected_slot = 0;
-			send_enter_game();
-		}
-		else if (op == "demo")
-		{
-			// seed up to 6 demo characters with varied looks to exercise the grid (visual capture only)
-			const int n = parts.size() >= 2 ? std::clamp(std::stoi(parts[1]), 0, slot_count) : 4;
-			std::vector<hb::shared::net::character_summary> demo;
-			for (int i = 0; i < n; ++i)
-			{
-				hb::shared::net::character_summary entry;
-				entry.name = std::format("Hero{}", i + 1);
-				entry.level = static_cast<std::uint16_t>(1 + i * 9);
-				entry.look.sex = static_cast<std::uint8_t>(i % 2);
-				entry.look.hair_style = static_cast<std::uint8_t>(i % 8);
-				entry.look.hair_color = static_cast<std::uint8_t>((i * 3) % 16);
-				demo.push_back(entry);
-			}
-			m_context.session.characters = std::move(demo);
-			rebuild_slot_dolls();
-			m_selected_slot = 0;
-		}
-	}
-#endif
 
 	std::vector<hb::shared::net::message> received;
 	const server_request::status state = m_request.update(step_seconds, received);
@@ -719,13 +650,6 @@ void character_select_screen::update(double step_seconds)
 			if (response->result == result::ok)
 			{
 				m_request.finish();
-#ifdef DEF_CLAUDE_TESTING
-				if (!m_autotest_spec.empty())
-				{
-					log::info("charselect autotest result: enter ok ({}:{})", response->world_host,
-					          response->world_port);
-				}
-#endif
 				m_overlay.hide();
 				const std::string character =
 					m_context.session.characters[static_cast<std::size_t>(m_selected_slot)].name;

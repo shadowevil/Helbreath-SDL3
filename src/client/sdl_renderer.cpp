@@ -171,6 +171,16 @@ void sdl_renderer::get_output_size(int& width, int& height) const
 	height = h;
 }
 
+void sdl_renderer::get_window_size(int& width, int& height) const
+{
+	width = 0;
+	height = 0;
+	if (SDL_Window* win = SDL_GetRenderWindow(m_renderer); win != nullptr)
+	{
+		SDL_GetWindowSize(win, &width, &height); // points (screen coordinates), not pixels
+	}
+}
+
 std::vector<std::pair<int, int>> sdl_renderer::supported_resolutions() const
 {
 	std::vector<std::pair<int, int>> out;
@@ -227,6 +237,27 @@ void sdl_renderer::window_to_logical(int window_x, int window_y, int& logical_x,
 	// whole window (no 4:3 clamp) when the UI fills.
 	logical_x = std::clamp(static_cast<int>(std::lround(fx)), 0, m_ui_width - 1);
 	logical_y = std::clamp(static_cast<int>(std::lround(fy)), 0, m_logical_height - 1);
+}
+
+void sdl_renderer::output_to_logical(int output_x, int output_y, int& logical_x, int& logical_y) const
+{
+	// A screenshot is captured at the render OUTPUT resolution, so its pixels are output pixels, not window
+	// points. The on-output content rect (output pixels) is where the ui_width x logical_height view lands
+	// after presentation: it fills the output under STRETCH and centres a smaller rect under letterbox /
+	// integer scaling. Mapping through it turns a screenshot pixel into a logical point correctly under
+	// high-DPI (output px != window points) AND letterboxing - unlike window_to_logical, which takes window
+	// points and mis-scales a screenshot pixel whenever the two differ.
+	SDL_FRect content{};
+	if (!SDL_GetRenderLogicalPresentationRect(m_renderer, &content) || content.w <= 0.0f || content.h <= 0.0f)
+	{
+		int out_w = 0, out_h = 0;
+		SDL_GetRenderOutputSize(m_renderer, &out_w, &out_h);
+		content = SDL_FRect{0.0f, 0.0f, static_cast<float>(out_w), static_cast<float>(out_h)};
+	}
+	const float lx = (static_cast<float>(output_x) - content.x) / content.w * static_cast<float>(m_ui_width);
+	const float ly = (static_cast<float>(output_y) - content.y) / content.h * static_cast<float>(m_logical_height);
+	logical_x = std::clamp(static_cast<int>(std::lround(lx)), 0, m_ui_width - 1);
+	logical_y = std::clamp(static_cast<int>(std::lround(ly)), 0, m_logical_height - 1);
 }
 
 void sdl_renderer::map_ui_to_world(int ui_x, int ui_y, int& world_x, int& world_y) const

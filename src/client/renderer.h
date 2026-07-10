@@ -66,6 +66,11 @@ public:
 	// fullscreen toggle or resolution change; the loop polls it to re-apply settings.
 	virtual void get_output_size(int& width, int& height) const = 0;
 
+	// Current window size in POINTS (screen coordinates). Under high-DPI this is smaller than the output
+	// (pixel) size by the display's pixel density; equal on a 1:1 display. Exposed for the agent bridge's
+	// coordinate diagnostic so the output-vs-window relationship is observable. (0 if there is no window.)
+	virtual void get_window_size(int& width, int& height) const = 0;
+
 	// The display's supported resolutions (deduped by width x height, ascending), for the resolution
 	// chooser - always includes the 640x480 logical minimum. Empty only if the platform query fails.
 	[[nodiscard]] virtual std::vector<std::pair<int, int>> supported_resolutions() const = 0;
@@ -92,9 +97,17 @@ public:
 	// screen manager sets this from the active screen each frame; it is cheap when unchanged.
 	virtual void set_ui_fill(bool fill) = 0;
 
-	// Maps a point in window/output pixels into the UI logical space (mouse hit-testing under scaling).
+	// Maps a WINDOW-POINT position into the UI logical space (real mouse hit-testing under scaling).
 	// Clamped to the UI view (ui_width() x 480).
 	virtual void window_to_logical(int window_x, int window_y, int& logical_x, int& logical_y) const = 0;
+
+	// Maps an OUTPUT-PIXEL position into the UI logical space. A screenshot is captured at the render OUTPUT
+	// resolution, so a pixel read off a screenshot is an output pixel - NOT a window point. window_to_logical
+	// takes window points and is therefore wrong whenever output pixels != window points (high-DPI, display
+	// scaling, some fullscreen paths); this maps through the output size + logical presentation rect (both in
+	// output pixels), so it is correct in those cases and under letterboxing. Clamped to the UI view. The
+	// external agent bridge routes screenshot-derived clicks through this so they land where expected.
+	virtual void output_to_logical(int output_x, int output_y, int& logical_x, int& logical_y) const = 0;
 
 	// Re-projects a UI-logical point (640x480, as delivered to screens) into the WORLD-logical space,
 	// accounting for the world's own presentation. It is an identity unless the aspect is stretch - then the

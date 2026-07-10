@@ -2,7 +2,6 @@
 
 #include "asset_ids.h"
 #include "sound_manager.h"
-#include "autotest.h"
 #include "content_box.h"
 #include "lang.h"
 #include "main_menu_screen.h"
@@ -64,14 +63,13 @@ int button_at(int x, int y)
 
 } // namespace
 
-account_create_screen::account_create_screen(screen_context& context, std::string autotest_spec)
+account_create_screen::account_create_screen(screen_context& context)
 	: screen(context),
 	  m_username(rect{field_x, field_ys[0], field_width, field_height}, context.font_regular, false, username_max),
 	  m_password(rect{field_x, field_ys[1], field_width, field_height}, context.font_regular, true, password_max),
 	  m_confirm(rect{field_x, field_ys[2], field_width, field_height}, context.font_regular, true, password_max),
 	  m_email(rect{field_x, field_ys[3], field_width, field_height}, context.font_regular, false, email_max),
-	  m_overlay(context.font_regular, context.ui_widgets[ui_widgets::content_box]),
-	  m_autotest_spec(std::move(autotest_spec))
+	  m_overlay(context.font_regular, context.ui_widgets[ui_widgets::content_box])
 {
 	m_boxes.add(m_username);
 	m_boxes.add(m_password);
@@ -156,14 +154,6 @@ void account_create_screen::finish_request(std::string_view lang_id, bool succes
 {
 	m_request.finish();
 
-#ifdef DEF_CLAUDE_TESTING
-	// the autotest path reports through the log for the automation to verify
-	if (!m_autotest_spec.empty())
-	{
-		log::info("account autotest result: {} ({})", lang_id, success ? "success" : "failure");
-	}
-#endif
-
 	if (success)
 	{
 		m_overlay.show_message(lang::get("account.title"), lang::get(lang_id),
@@ -197,20 +187,6 @@ void account_create_screen::update(double step_seconds)
 {
 	m_boxes.update(step_seconds);
 	m_overlay.update(step_seconds);
-
-#ifdef DEF_CLAUDE_TESTING
-	// agent autotest: fill the fields and press Create through the real path
-	if (!m_autotest_spec.empty() && !m_autotest_fired)
-	{
-		m_autotest_fired = true;
-		const std::vector<std::string> parts = autotest::split_csv(m_autotest_spec);
-		m_username.set_value(!parts.empty() ? parts[0] : "");
-		m_password.set_value(parts.size() > 1 ? parts[1] : "");
-		m_confirm.set_value(parts.size() > 1 ? parts[1] : "");
-		m_email.set_value(parts.size() > 2 ? parts[2] : "");
-		on_create();
-	}
-#endif
 
 	std::vector<hb::shared::net::message> received;
 	const server_request::status state = m_request.update(step_seconds, received);

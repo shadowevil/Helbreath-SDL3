@@ -29,11 +29,7 @@ class texture;
 class settings_screen final : public screen
 {
 public:
-	// start_in_scale_preview opens the full-screen scale preview straight away; start_category opens on a
-	// named category ("sound"). Both are DEF_CLAUDE_TESTING capture hooks so pages can be screenshotted
-	// unattended; they have no effect in release builds.
-	explicit settings_screen(screen_context& context, bool start_in_scale_preview = false,
-	                         std::string_view start_category = {});
+	explicit settings_screen(screen_context& context);
 
 	void handle_event(const event& incoming) override;
 	void update(double step_seconds) override;

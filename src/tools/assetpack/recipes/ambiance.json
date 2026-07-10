@@ -1,6 +1,6 @@
 {
-  "description": "Ambient audio beds/layers converted from source MP3 (working/sound/needs_converted) and packed into sound.hba, driven by the client ambient director. Time-of-day beds (global clock), rain layer + storm rumble (per-map weather01), and positional thunderstrikes (lightning flashes). Run: assetpack src/tools/assetpack/recipes/ambiance.json (from the repo root).",
-  "target": "stage/client/data/sound.hba",
+  "description": "Ambient audio beds/layers converted from source MP3 (working/sound/needs_converted) and packed into sounds.hba, driven by the client ambient director. Time-of-day beds (global clock), rain layer + storm rumble (per-map weather01), and positional thunderstrikes (lightning flashes). Run: assetpack src/tools/assetpack/recipes/ambiance.json (from the repo root).",
+  "target": "stage/client/data/sounds.hba",
   "ffmpeg": "external/ffmpeg/ffmpeg.exe",
   "scratch": "build/assetpack",
   "entries": [

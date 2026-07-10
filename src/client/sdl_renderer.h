@@ -30,6 +30,7 @@ public:
 	void apply_settings(const graphics_settings& settings) override;
 	void set_ui_fill(bool fill) override;
 	void get_output_size(int& width, int& height) const override;
+	void get_window_size(int& width, int& height) const override;
 	[[nodiscard]] std::vector<std::pair<int, int>> supported_resolutions() const override;
 	[[nodiscard]] float logical_scale() const override;
 	[[nodiscard]] float active_ui_scale() const override { return m_ui_scale_active ? m_ui_scale : 1.0f; }
@@ -37,6 +38,7 @@ public:
 	[[nodiscard]] float active_ui_pivot_y() const override { return m_ui_pivot_y; }
 	[[nodiscard]] int ui_width() const override { return m_ui_width; }
 	void window_to_logical(int window_x, int window_y, int& logical_x, int& logical_y) const override;
+	void output_to_logical(int output_x, int output_y, int& logical_x, int& logical_y) const override;
 	void map_ui_to_world(int ui_x, int ui_y, int& world_x, int& world_y) const override;
 	void fill_output(const color& fill) override;
 	void begin_overlay() override;

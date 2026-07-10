@@ -28,6 +28,8 @@
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <Import Project="$(SolutionDir)src\props\common.props" />
   <Import Project="$(SolutionDir)external\nlohmann_json\nlohmann_json.props" />
+  <!-- stb single-header PNG decoder - the effect_sheets recipe path decodes source sheet PNGs. -->
+  <Import Project="$(SolutionDir)external\stb\stb.props" />
   <!-- hb::hba archive library, consumed as the vendored prebuilt static lib + headers (links
        hba.lib + zstd.lib) - the tool reads/writes .hba archives through it. -->
   <Import Project="$(SolutionDir)external\hba\hba.props" />
@@ -46,6 +48,12 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="main.cpp" />
+    <ClCompile Include="stb_implementation.cpp">
+      <!-- third-party single-header implementation; relaxed warnings here, never via
+           in-source pragmas (coding standards) -->
+      <WarningLevel>Level1</WarningLevel>
+      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="$(SolutionDir)src\shared\shared.vcxproj">

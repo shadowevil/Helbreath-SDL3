@@ -87,13 +87,6 @@ application_config parse_arguments(int argc, char** argv)
 			}
 		}
 #ifdef DEF_CLAUDE_TESTING
-		else if (argument == "--screenshot")
-		{
-			if (const char* value = next_value())
-			{
-				config.screenshot_path = value;
-			}
-		}
 		else if (argument == "--start-screen")
 		{
 			if (const char* value = next_value())
@@ -101,62 +94,25 @@ application_config parse_arguments(int argc, char** argv)
 				config.start_screen = value;
 			}
 		}
-		else if (argument == "--resolution")
+		else if (argument == "--no-agent-bridge")
 		{
-			// "WxH" - override the output resolution for a test run (e.g. 1920x1080 to hit a
-			// fractional magnify). Anything malformed warns and leaves the configured value.
+			config.agent_bridge_enabled = false; // value-less flag: skip the external-agent command bridge
+		}
+		else if (argument == "--agent-bridge-port")
+		{
 			if (const char* raw = next_value())
 			{
 				const std::string_view value{raw};
-				const std::size_t separator = value.find('x');
-				int width = 0;
-				int height = 0;
-				if (separator != std::string_view::npos)
+				int parsed = 0;
+				const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), parsed);
+				if (error == std::errc{} && end == value.data() + value.size() && parsed > 0 && parsed <= 65535)
 				{
-					const std::string_view w = value.substr(0, separator);
-					const std::string_view h = value.substr(separator + 1);
-					const auto width_ok = std::from_chars(w.data(), w.data() + w.size(), width);
-					const auto height_ok = std::from_chars(h.data(), h.data() + h.size(), height);
-					// require the WHOLE token to be consumed (reject "1920abcx1080" etc.), like --frames
-					if (width_ok.ec == std::errc{} && width_ok.ptr == w.data() + w.size()
-					    && height_ok.ec == std::errc{} && height_ok.ptr == h.data() + h.size()
-					    && width > 0 && height > 0)
-					{
-						config.forced_output_width = width;
-						config.forced_output_height = height;
-					}
-					else
-					{
-						log::warning("invalid --resolution value: {}", value);
-					}
+					config.agent_bridge_port = parsed;
 				}
 				else
 				{
-					log::warning("invalid --resolution value (expected WxH): {}", value);
+					log::warning("invalid --agent-bridge-port value: {}", value);
 				}
-			}
-		}
-		else if (argument == "--no-audio")
-		{
-			config.no_audio = true; // value-less flag: run the audio engine silent (no device init)
-		}
-		else if (argument == "--frames")
-		{
-			const char* raw = next_value();
-			if (raw == nullptr)
-			{
-				continue;
-			}
-			const std::string_view value{raw};
-			std::int64_t parsed = 0;
-			const auto [parse_end, parse_error] = std::from_chars(value.data(), value.data() + value.size(), parsed);
-			if (parse_error == std::errc{} && parse_end == value.data() + value.size() && parsed >= 0)
-			{
-				config.frame_limit = parsed;
-			}
-			else
-			{
-				log::warning("invalid --frames value: {}", value);
 			}
 		}
 #endif
@@ -204,22 +160,20 @@ int application::run()
 	// applies a live resolution / window-mode change to the real window (the app owns it); the loop below
 	// then notices the output-size change and re-applies presentation + re-bakes fonts.
 	auto apply_display = [this]() { m_window.apply_display(m_config.graphics); };
-#ifdef DEF_CLAUDE_TESTING
-	const bool disable_audio = m_config.no_audio;
-#else
-	constexpr bool disable_audio = false;
-#endif
 	if (!m_game.initialize(m_renderer, asset_root, boot_screen, m_config.graphics, std::move(persist_settings),
 	                       m_config.game, std::move(persist_game), std::move(apply_display), m_config.sound,
-	                       std::move(persist_sound), disable_audio))
+	                       std::move(persist_sound), false))
 	{
 		log::error("game initialization failed");
 		return 1;
 	}
 #ifdef DEF_CLAUDE_TESTING
-	// an automated --screenshot run captures frames for inspection: hide the cursor so it never
-	// clutters a capture or gets mistaken for an entity
-	m_game.set_capture_mode(!m_config.screenshot_path.empty());
+	// bring up the external-agent command bridge (the MCP server connects here): enabled by default in
+	// debug builds, disabled with --no-agent-bridge.
+	if (m_config.agent_bridge_enabled)
+	{
+		m_bridge.start(static_cast<std::uint16_t>(m_config.agent_bridge_port));
+	}
 #endif
 
 	std::vector<event> events;
@@ -276,20 +230,7 @@ int application::run()
 		}
 
 		const auto current_time = std::chrono::steady_clock::now();
-#ifdef DEF_CLAUDE_TESTING
-		if (m_config.frame_limit != run_until_closed)
-		{
-			// frame-limited runs are captures: advance exactly one 60Hz tick per
-			// rendered frame so results are deterministic regardless of vsync
-			// availability, machine load, or startup stalls
-			constexpr double capture_step_seconds = 1.0 / 60.0;
-			accumulator_seconds += capture_step_seconds;
-		}
-		else
-#endif
-		{
-			accumulator_seconds += std::chrono::duration<double>(current_time - previous_time).count();
-		}
+		accumulator_seconds += std::chrono::duration<double>(current_time - previous_time).count();
 		previous_time = current_time;
 
 		int updates_this_frame = 0;
@@ -318,43 +259,31 @@ int application::run()
 
 		++frames_rendered;
 #ifdef DEF_CLAUDE_TESTING
-		if (m_config.frame_limit != run_until_closed && frames_rendered >= m_config.frame_limit)
+		// pump the external-agent bridge here - after render, before present - so a screenshot command
+		// captures the frame just drawn, and any synthetic input it injects applies now (visible next frame).
+		if (m_bridge.is_listening())
 		{
-			running = false;
-			// capture before present, while the frame is still the render target
-			if (!m_config.screenshot_path.empty())
-			{
-				m_renderer.save_screenshot(m_config.screenshot_path);
-			}
+			m_bridge.poll(m_game, m_renderer);
 		}
 #endif
 		m_renderer.present();
 
 		// when vsync is on it paces the loop; when off, honor the fps cap (uncapped if 0).
-		// capture runs (frame-limited) always run flat out.
 		if (!m_config.graphics.vsync && m_config.graphics.fps_cap > 0)
 		{
-#ifdef DEF_CLAUDE_TESTING
-			const bool capturing = m_config.frame_limit != run_until_closed;
-#else
-			constexpr bool capturing = false;
-#endif
-			if (!capturing)
+			// advance the absolute grid by one frame and sleep to it; if we fell behind (a slow frame
+			// or a just-changed cap) resync to now so we never burst to catch up.
+			const auto target = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+				std::chrono::duration<double>(1.0 / m_config.graphics.fps_cap));
+			next_frame_deadline += target;
+			const auto now = std::chrono::steady_clock::now();
+			if (next_frame_deadline < now)
 			{
-				// advance the absolute grid by one frame and sleep to it; if we fell behind (a slow frame
-				// or a just-changed cap) resync to now so we never burst to catch up.
-				const auto target = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-					std::chrono::duration<double>(1.0 / m_config.graphics.fps_cap));
-				next_frame_deadline += target;
-				const auto now = std::chrono::steady_clock::now();
-				if (next_frame_deadline < now)
-				{
-					next_frame_deadline = now;
-				}
-				else
-				{
-					std::this_thread::sleep_until(next_frame_deadline);
-				}
+				next_frame_deadline = now;
+			}
+			else
+			{
+				std::this_thread::sleep_until(next_frame_deadline);
 			}
 		}
 	}
