@@ -8,6 +8,5 @@
   <Project Path="src/loginserver/loginserver.vcxproj" Id="1bbae180-404d-48e0-bd37-330e82d7c2e2" />
   <Folder Name="/tools/">
     <Project Path="src/tools/handoff_probe/handoff_probe.vcxproj" Id="a1b2c3d4-0001-4a5b-8c7d-100000000001" />
-    <Project Path="src/tools/assetpack/assetpack.vcxproj" Id="a1b2c3d4-0002-4a5b-8c7d-100000000002" />
   </Folder>
 </Solution>

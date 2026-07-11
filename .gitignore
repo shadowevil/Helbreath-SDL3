@@ -30,10 +30,11 @@ bin/*/data/
 bin/*/maps/
 bin/*/db/
 
-# Large reference binaries (tracking strategy — LFS vs untracked — not yet decided;
-# small reference files like item_sprite_metadata.json and pak_editor_settings/ ARE tracked)
-reference/png_sprites.7z
-reference/sprites_final/
+# Reference material - the frozen 1999 source, analysis docs, and retired tooling (incl. the
+# retired asset packer moved here 2026-07-10). Kept locally for long-term reference but no longer
+# version-controlled (user decision): the .hba archives under stage/ are the asset source of truth
+# now, so the pak-era pipeline is reference-only. Not traversed in git.
+reference/
 
 # NOTE: stage/ tracking strategy (Git LFS vs untracked) not yet decided. The source asset tree
 # now lives in stage/ as .hba archives (stage/client/data/*.hba, stage/server/db, stage/shared/
