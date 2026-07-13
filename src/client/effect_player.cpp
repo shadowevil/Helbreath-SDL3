@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 namespace hb::client
 {
@@ -22,6 +23,63 @@ constexpr double preview_seconds = 5.0;
 
 // The manifest packed inside effects.hba (data/effects.json) - one record per effect sheet.
 constexpr std::string_view manifest_path = "data/effects.json";
+
+// A follow_brightest_pixel light tracks the centre of a frame's bright CORE, not one stray hot pixel: the
+// brightness-weighted centroid of every pixel at or above this fraction of the frame's peak brightness.
+constexpr float bright_core_share = 0.80f;
+
+// Frame-local pixel position of a frame's bright core (see bright_core).
+struct core_point
+{
+	double x;
+	double y;
+};
+
+// The brightness-weighted centroid of frame `f`'s brightest cluster, in FRAME-LOCAL pixels. Brightness is
+// luminance folded with alpha (a transparent pixel emits no light). Falls back to the frame centre for a
+// frame with no lit pixels. Scanned once per frame at load, so the render-time lookup is a plain index.
+core_point bright_core(const std::vector<std::uint8_t>& rgba, int sheet_w,
+                       const hb::shared::sprite_sheet::sprite_frame& f)
+{
+	const auto lum_at = [&](int x, int y)
+	{
+		const std::size_t p = (static_cast<std::size_t>(f.y + y) * sheet_w + (f.x + x)) * 4;
+		const float alpha = rgba[p + 3] / 255.0f;
+		return (0.299f * rgba[p] + 0.587f * rgba[p + 1] + 0.114f * rgba[p + 2]) * alpha;
+	};
+	float peak = 0.0f;
+	for (int y = 0; y < f.height; ++y)
+	{
+		for (int x = 0; x < f.width; ++x)
+		{
+			peak = std::max(peak, lum_at(x, y));
+		}
+	}
+	if (peak <= 0.0f)
+	{
+		return {f.width / 2.0, f.height / 2.0}; // empty frame - ride the light on its centre
+	}
+	const float floor = peak * bright_core_share;
+	double weight = 0.0;
+	double sum_x = 0.0;
+	double sum_y = 0.0;
+	for (int y = 0; y < f.height; ++y)
+	{
+		for (int x = 0; x < f.width; ++x)
+		{
+			const float lum = lum_at(x, y);
+			if (lum < floor)
+			{
+				continue;
+			}
+			weight += lum;
+			sum_x += lum * x;
+			sum_y += lum * y;
+		}
+	}
+	return weight > 0.0 ? core_point{sum_x / weight, sum_y / weight}
+	                    : core_point{f.width / 2.0, f.height / 2.0};
+}
 
 } // namespace
 
@@ -58,6 +116,12 @@ bool effect_player::load(asset_archives& archives)
 		def.frame_ms = std::max(1.0, record.value("frame_ms", 70.0));
 		def.frames_per_direction = std::max(0, record.value("frames_per_direction", 0));
 		def.casts_shadow = record.value("shadow", false);
+		// optional sprite colour multiply (a green poison recolour of a shared sheet, no re-bake); white default
+		if (const auto tint = record.find("tint"); tint != record.end() && tint->is_array() && tint->size() >= 3)
+		{
+			def.tint = color{(*tint)[0].get<std::uint8_t>(), (*tint)[1].get<std::uint8_t>(),
+			                 (*tint)[2].get<std::uint8_t>(), 255};
+		}
 		if (record.contains("light")) // an elliptical ground pool the effect emits while it plays
 		{
 			const nlohmann::json& light = record.at("light");
@@ -66,6 +130,7 @@ bool effect_player::load(asset_archives& archives)
 			def.light.radius_y_tiles = light.value("radius_y", 2.0f);
 			def.light.intensity = light.value("intensity", 1.0f);
 			def.light.flicker = light.value("flicker", 0.0f);
+			def.light.follow_brightest_pixel = light.value("follow_brightest_pixel", false);
 			if (const auto tint = light.find("tint"); tint != light.end() && tint->is_array() && tint->size() >= 3)
 			{
 				def.light.tint = color{(*tint)[0].get<std::uint8_t>(), (*tint)[1].get<std::uint8_t>(),
@@ -100,6 +165,18 @@ const effect_player::loaded_effect* effect_player::ensure_loaded(const std::stri
 	loaded_effect art;
 	art.tex = target.create_texture(sheet.rgba.data(), sheet.width, sheet.height);
 	art.frames = sheet.frames;
+	art.tint = def.tint; // the sprite colour-mod applied on every draw of this effect
+	// a follow_brightest_pixel light needs each frame's bright-core offset; scan the pixels once here, only
+	// when the effect opts in - so most effects (and any big sheet that never follows) pay nothing.
+	if (def.light.enabled && def.light.follow_brightest_pixel)
+	{
+		art.brightest_offsets.reserve(sheet.frames.size());
+		for (const hb::shared::sprite_sheet::sprite_frame& f : sheet.frames)
+		{
+			const core_point core = bright_core(sheet.rgba, sheet.width, f);
+			art.brightest_offsets.push_back(frame_offset{f.pivot_x + core.x, f.pivot_y + core.y});
+		}
+	}
 	const auto [inserted, ok] = m_art.emplace(id, std::move(art));
 	return ok ? &inserted->second : nullptr;
 }
@@ -167,7 +244,8 @@ void effect_player::draw_one(renderer& target, const camera& view, const loaded_
 	{
 		return;
 	}
-	constexpr color full{255, 255, 255, 255};
+	// the effect's sprite colour-mod (white for almost every effect = unchanged; green for a poison recolour)
+	const color full{art.tint.r, art.tint.g, art.tint.b, 255};
 	const int total = static_cast<int>(art.frames.size());
 	const int index = std::clamp(frame_index, 0, total - 1);
 	const hb::shared::sprite_sheet::sprite_frame& f = art.frames[static_cast<std::size_t>(index)];
@@ -185,7 +263,8 @@ void effect_player::draw_one(renderer& target, const camera& view, const loaded_
 		break;
 	case blend_mode::none:
 	default:
-		target.draw(*art.tex, source, dest_x, dest_y); // as-is: the sheet's own RGBA, no change
+		// the sheet's own RGBA through the colour-mod (a white tint reproduces draw()'s as-is look exactly)
+		target.draw_tinted(*art.tex, source, dest_x, dest_y, full);
 		break;
 	}
 }
@@ -196,6 +275,18 @@ void effect_player::world_sprite_anchor(std::size_t index, double& world_x, doub
 	world_y = m_instances[index].world_y;
 }
 
+int effect_player::current_frame(const instance& live) const
+{
+	// play [frame_start, frame_start+frame_count) of the sheet. A split effect shares one sheet and only
+	// spans its own sub-range; a whole-sheet effect covers all frames. A one-shot plays through once and
+	// holds the last frame (it retires at the end); a preview loops.
+	const int total = static_cast<int>(live.art->frames.size());
+	const int start = std::clamp(live.def->frame_start, 0, total > 0 ? total - 1 : 0);
+	const int count = std::clamp(live.def->frame_count, 1, total - start);
+	const int elapsed_frames = static_cast<int>(live.elapsed * 1000.0 / live.def->frame_ms);
+	return start + (live.one_shot ? std::min(elapsed_frames, count - 1) : elapsed_frames % count);
+}
+
 void effect_player::draw_world_sprite(std::size_t index, renderer& target, const camera& view) const
 {
 	const instance& live = m_instances[index];
@@ -203,15 +294,7 @@ void effect_player::draw_world_sprite(std::size_t index, renderer& target, const
 	{
 		return;
 	}
-	const int total = static_cast<int>(live.art->frames.size());
-	// play [frame_start, frame_start+frame_count) of the sheet. A split effect shares one sheet and only
-	// spans its own sub-range; a whole-sheet effect covers all frames. A one-shot plays through once and
-	// holds the last frame (it retires at the end); a preview loops.
-	const int start = std::clamp(live.def->frame_start, 0, total > 0 ? total - 1 : 0);
-	const int count = std::clamp(live.def->frame_count, 1, total - start);
-	const int elapsed_frames = static_cast<int>(live.elapsed * 1000.0 / live.def->frame_ms);
-	const int frame = start + (live.one_shot ? std::min(elapsed_frames, count - 1) : elapsed_frames % count);
-	draw_one(target, view, *live.art, frame, live.world_x, live.world_y, live.blend);
+	draw_one(target, view, *live.art, current_frame(live), live.world_x, live.world_y, live.blend);
 }
 
 void effect_player::draw_world_shadow(std::size_t index, renderer& target, const camera& view,
@@ -306,6 +389,36 @@ const effect_player::light_spec& effect_player::light_of(std::string_view id) co
 	return it == m_defs.end() ? none : it->second.light;
 }
 
+bool effect_player::light_follow_offset(std::string_view id, int frame_index, double& dx, double& dy) const
+{
+	const auto it = m_art.find(std::string(id));
+	if (it == m_art.end() || it->second.brightest_offsets.empty())
+	{
+		return false; // not loaded, or this effect's light does not follow the core
+	}
+	const std::vector<frame_offset>& offsets = it->second.brightest_offsets;
+	const int last = static_cast<int>(offsets.size()) - 1;
+	const frame_offset& off = offsets[static_cast<std::size_t>(std::clamp(frame_index, 0, last))];
+	dx = off.x;
+	dy = off.y;
+	return true;
+}
+
+double effect_player::sprite_radius(std::string_view id) const
+{
+	const auto it = m_art.find(std::string(id));
+	if (it == m_art.end() || it->second.frames.empty())
+	{
+		return 0.0; // not preloaded - no yardstick, so the caller applies no scatter
+	}
+	int widest = 0;
+	for (const hb::shared::sprite_sheet::sprite_frame& f : it->second.frames)
+	{
+		widest = std::max(widest, static_cast<int>(f.width));
+	}
+	return widest / 2.0;
+}
+
 void effect_player::collect_lights(std::vector<live_light>& out) const
 {
 	for (const instance& live : m_instances)
@@ -315,8 +428,22 @@ void effect_player::collect_lights(std::vector<live_light>& out) const
 			continue;
 		}
 		const light_spec& spec = live.def->light;
-		// preview instances sit on the ground (no launch height): the emitter and the pool coincide
-		out.push_back(live_light{live.world_x, live.world_y, live.world_y, 0.0, spec.radius_x_tiles,
+		// by default a preview instance sits on the ground: emitter and pool coincide at the anchor. A
+		// follow_brightest_pixel light instead rides the current frame's bright core - the emitter tracks
+		// the hotspot (and lifts with it) while the pool stays on the ground directly below.
+		double emit_x = live.world_x;
+		double emit_y = live.world_y;
+		double altitude = 0.0;
+		double dx = 0.0;
+		double dy = 0.0;
+		if (spec.follow_brightest_pixel && live.art != nullptr
+		    && light_follow_offset(live.id, current_frame(live), dx, dy))
+		{
+			emit_x = live.world_x + dx;
+			emit_y = live.world_y + dy;
+			altitude = -dy; // dy is negative when the core sits above the anchor -> positive height
+		}
+		out.push_back(live_light{emit_x, emit_y, live.world_y, altitude, spec.radius_x_tiles,
 		                         spec.radius_y_tiles, spec.intensity, spec.tint, spec.flicker});
 	}
 }

@@ -48,6 +48,9 @@ public:
 		float intensity = 1.0f; // brightness multiplier (1.0 = the reference lamp look)
 		color tint{255, 255, 255, 255};
 		float flicker = 0.0f; // fraction of intensity the light wobbles (+/-); 0 = steady
+		// when true the emitter (and its pool) ride the CURRENT frame's brightest cluster instead of the
+		// fixed ground anchor - the light chases the effect's hotspot and lifts with it. Default: anchored.
+		bool follow_brightest_pixel = false;
 	};
 
 	// One live light in world space, gathered each frame for the light + shadow passes. emit_(x,y) is the
@@ -130,6 +133,15 @@ public:
 	// effect is not directional. A property of the EFFECT (not the spell): a directional projectile picks its
 	// frame window as dir * frames_per_direction + step.
 	[[nodiscard]] int frames_per_direction(std::string_view id) const;
+	// The anchor->bright-core offset (view px) for a follow_brightest_pixel light on `frame_index` of a
+	// PRELOADED effect - where the light rides relative to the effect's world anchor, tracking that frame's
+	// brightest cluster. False (dx/dy untouched) when the effect isn't loaded or its light does not follow.
+	// A spell reads this so its impact light chases the hotspot exactly like a standalone preview does.
+	[[nodiscard]] bool light_follow_offset(std::string_view id, int frame_index, double& dx, double& dy) const;
+	// Half the widest frame of a PRELOADED effect (its "sprite radius"), in view px - the yardstick a
+	// spell emitter's scatter is a fraction of, so a spread scales with the effect's own size. 0 when the
+	// effect is not loaded (the caller then applies no scatter).
+	[[nodiscard]] double sprite_radius(std::string_view id) const;
 	// Draw ONE absolute frame of a PRELOADED effect at a world position with a blend - the primitive a
 	// spell builds projectiles/impacts from. Silent no-op if the effect isn't loaded. frame_index is
 	// absolute into the sheet (a directional effect picks dir * frames_per_direction + step); it is clamped
@@ -149,7 +161,17 @@ private:
 		                                                 // spell-book can OVERRIDE it per cast for testing
 		int frames_per_direction = 0; // >0 = directional sheet (8 facings x this many); 0 = not directional
 		bool casts_shadow = false;    // draw a sun-directional drop shadow of the sprite (light effects don't)
+		color tint{255, 255, 255, 255}; // sprite colour MULTIPLY (white = unchanged) - e.g. a green poison recolour
+		                                // of a shared sheet, no re-bake; applied at draw as a texture colour-mod
 		light_spec light;             // the light it emits (light.enabled = false -> none)
+	};
+
+	// Anchor-relative draw offset (view px) of a frame's bright core, precomputed for a
+	// follow_brightest_pixel light so the per-frame render lookup is a plain index.
+	struct frame_offset
+	{
+		double x = 0.0;
+		double y = 0.0;
 	};
 
 	// The GPU texture + frame rects, built lazily on the first spawn of an effect and cached.
@@ -157,6 +179,8 @@ private:
 	{
 		std::unique_ptr<texture> tex;
 		std::vector<hb::shared::sprite_sheet::sprite_frame> frames;
+		std::vector<frame_offset> brightest_offsets; // per sheet frame; empty unless the light follows the core
+		color tint{255, 255, 255, 255};              // the def's sprite colour-mod, copied here for the draw
 	};
 
 	struct instance
@@ -178,6 +202,10 @@ private:
 	// preview instances and the spell primitive route through). frame_index is clamped into the sheet.
 	void draw_one(renderer& target, const camera& view, const loaded_effect& art, int frame_index,
 	              double world_x, double world_y, blend_mode blend) const;
+
+	// The absolute sheet frame a live instance shows right now (its loop position, or the held last frame
+	// for a one-shot). Shared by the sprite blit and the follow-the-core light so they never disagree.
+	[[nodiscard]] int current_frame(const instance& live) const;
 
 	std::unordered_map<std::string, effect_def> m_defs;
 	std::unordered_map<std::string, loaded_effect> m_art; // texture cache, keyed by effect id

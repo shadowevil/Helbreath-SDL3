@@ -484,6 +484,16 @@ constexpr float flame_halo_intensity = 1.5f;
 constexpr float flame_core_scale = 0.4f;   // core radii as a fraction of the halo radii
 constexpr float flame_core_whiten = 0.65f; // how far the tint slides toward pure white
 constexpr int flame_core_alpha = 235;
+// Spell/effect lights SHINE THROUGH cast shadows: an additive over-expose laid across the light's
+// whole pool, ON TOP of the composited (shadow-darkened) world. The light layer above only
+// MULTIPLIES, so a shadow is a fixed dark patch a bright blast could never wash out; this pass adds
+// brightness over it, scaled by the light's own intensity (a bright bolt blooms through, a gentle
+// heal only lifts it). Only the transient effect lights get it - steady lamps must never over-expose.
+constexpr float effect_shine_alpha = 60.0f;       // additive alpha at the pool centre PER unit of intensity
+constexpr float effect_shine_radius_scale = 0.9f; // fraction of the pool radius the wash spans
+// The wash CAPS at this intensity: a 3.0-intensity blast should bloom, not white out its whole pool -
+// the real shadow relief comes from the celestial dissolve in combined_projection_at, not raw additive.
+constexpr float effect_shine_intensity_cap = 1.5f;
 // A lamp's shadow strength right at the post (full night, brightness 1.0): clearly above the moon's
 // 0.35, so up close the flame owns the caster. It falls off quadratically toward the pool edge,
 // handing the caster back to the moon roughly two-thirds out.
@@ -504,6 +514,10 @@ struct lamp_glow
 	float pool_x; // the ambient pool's center (authored art-local, resolved to screen space)
 	float pool_y;
 	double flame;
+	// PLACED town lamps fade out with the day (lamp_night); a MAGIC effect light burns at any hour
+	// (1.0) - over sunlit ground its added pool just saturates away, but inside a tree or cloud
+	// shadow it visibly fills the darkness in, which is the whole point of a light-casting spell.
+	double night_scale;
 };
 
 // Whether a map object is a TREE (registry category, baked like the shadow table) - trees get the
@@ -1147,8 +1161,12 @@ void in_game_screen::rebuild_world_lamps()
 		const double radius_x = light.radius_x_tiles * tile_pixels;
 		const double radius_y = light.radius_y_tiles * tile_pixels;
 		const double altitude = std::max(light.altitude, radius_x / light_source::max_stretch);
+		// the shadow claim CAPS at lamp brightness: an over-bright effect light (a 3.0-intensity blast)
+		// must not blacken every caster in its pool - it re-aims their shadows at lamp darkness, while
+		// its extra brightness goes into the light passes instead (where it belongs)
+		const double shadow_brightness = std::min(1.0, static_cast<double>(light.intensity));
 		m_world_lamps.push_back(world_lamp{light.emit_x, light.ground_y, altitude, radius_x, radius_y,
-		                                   lamp_shadow_opacity * light.intensity * night});
+		                                   lamp_shadow_opacity * shadow_brightness * night});
 	}
 }
 
@@ -1221,6 +1239,29 @@ shadow_projection in_game_screen::combined_projection_at(double world_x, double 
 {
 	// the celestial candidate first (the light model picks sun vs moon internally)...
 	shadow_projection best = m_light.projection_at(world_x, world_y);
+	// ...DIMMED by every local light pool covering this caster: pooled light FILLS a celestial shadow
+	// in, so the moon's band dissolves inside a bright pool instead of cutting darkly across the glow
+	// (the user's tree-shadow-over-blast report). Each pool's fill is its normalized brightness times
+	// its quadratic falloff, and multiple pools compound the way light does. The pool's OWN claim below
+	// then takes the caster over near the center, so shadows swing away from the light as it dies.
+	double celestial_keep = 1.0;
+	for (const world_lamp& lamp : m_world_lamps)
+	{
+		if (lamp.radius_x <= 0.0 || lamp.radius_y <= 0.0)
+		{
+			continue;
+		}
+		const double distance = std::hypot((world_x - lamp.world_x) / lamp.radius_x,
+		                                   (world_y - lamp.ground_y) / lamp.radius_y);
+		if (distance >= 1.0)
+		{
+			continue;
+		}
+		const double fill = std::min(1.0, lamp.strength / lamp_shadow_opacity)
+		    * (1.0 - distance * distance);
+		celestial_keep *= 1.0 - std::clamp(fill, 0.0, 1.0);
+	}
+	best.strength *= static_cast<float>(celestial_keep);
 	// ...then every lamp pool the caster stands in. A lamp's claim falls off quadratically with the
 	// caster's normalized elliptical distance from its ground point (zero at the pool edge), so up
 	// close the flame owns the shadow and toward the rim the moon smoothly takes it back.
@@ -1411,36 +1452,73 @@ void in_game_screen::draw_world_sorted(renderer& target, double extra_seconds)
 		return a.tie < b.tie;
 	});
 
-	// the shadow style, read live so the 'o' toggle takes effect immediately. Each caster's shadow is
-	// drawn right before the caster itself (the original's order), so it lands under its own sprite.
+	// the shadow style, read live so the 'o' toggle takes effect immediately.
 	const shadow_mode shadow = m_context.graphics.shadow;
-	for (const draw_item& item : items)
+	// PASS 1 - the shadow field, as a GROUND DECAL layer under the whole world. The original drew each
+	// caster's shadow right before its own sprite, which let a nearer caster's band paint OVER an
+	// already-drawn effect - a tree's shadow cutting across a spell burst's glow (user report). Drawing
+	// every shadow first means sprites, effects, and their light always sit visually above the shadow
+	// field; the per-caster projection math is untouched, only the draw order moved.
+	if (shadow != shadow_mode::off)
 	{
-		if (item.effect_index >= 0)
+		for (const draw_item& item : items)
 		{
-			// a live effect-preview instance at its depth slot: its drop shadow first (no-op unless it casts
-			// one), then the additive/alpha/none glow over the world
-			const auto effect = static_cast<std::size_t>(item.effect_index);
-			if (shadow != shadow_mode::off)
+			if (item.effect_index >= 0)
 			{
+				const auto effect = static_cast<std::size_t>(item.effect_index);
 				double gx = 0.0;
 				double gy = 0.0;
 				m_effects.world_sprite_anchor(effect, gx, gy);
 				m_effects.draw_world_shadow(effect, target, m_camera, combined_projection_at(gx, gy));
 			}
-			m_effects.draw_world_sprite(effect, target, m_camera);
-		}
-		else if (item.spell_index >= 0)
-		{
-			// a spell projectile in flight, or its impact burst: its drop shadow first, then the sprite
-			const auto spell = static_cast<std::size_t>(item.spell_index);
-			if (shadow != shadow_mode::off)
+			else if (item.spell_index >= 0)
 			{
+				const auto spell = static_cast<std::size_t>(item.spell_index);
 				double gx = 0.0;
 				double gy = 0.0;
 				m_spells.world_sprite_anchor(spell, gx, gy);
 				m_spells.draw_world_shadow(spell, target, m_camera, combined_projection_at(gx, gy));
 			}
+			else if (item.object != nullptr)
+			{
+				// upright objects only (decals, building parts and flat walk-on structures cast none),
+				// laid along this object's own line to the world light (its tile center vs the lamp)
+				if (!object_casts_shadow(item.object->display_id))
+				{
+					continue;
+				}
+				const game::object_sheet_cell cell = game::object_sheet_cell_of(item.object->display_id);
+				const int anchor_x = origin_x + item.object->tile_x * tile_pixels - object_anchor_offset;
+				const int anchor_y = origin_y + item.object->tile_y * tile_pixels - object_anchor_offset;
+				const shadow_projection projection = combined_projection_at(
+					item.object->tile_x * tile_pixels + tile_pixels / 2,
+					item.object->tile_y * tile_pixels + tile_pixels / 2);
+				m_context.object_shadows.draw(target, shadow, cell.sprite, cell.frame, anchor_x, anchor_y,
+				                              projection);
+			}
+			else if (item.entity != nullptr)
+			{
+				const world_point center = entity_render_center(*item.entity, extra_seconds, tile_pixels);
+				entity_renderer& compositor = item.is_creature ? m_context.creatures : m_context.entities;
+				compositor.draw_shadow(*item.entity, m_camera.to_screen_x(center.x),
+				                       m_camera.to_screen_y(center.y), shadow,
+				                       combined_projection_at(center.x, center.y));
+			}
+		}
+	}
+	// PASS 2 - the world itself, in depth order, over the finished shadow field.
+	for (const draw_item& item : items)
+	{
+		if (item.effect_index >= 0)
+		{
+			// a live effect-preview instance at its depth slot: the additive/alpha/none glow over the world
+			const auto effect = static_cast<std::size_t>(item.effect_index);
+			m_effects.draw_world_sprite(effect, target, m_camera);
+		}
+		else if (item.spell_index >= 0)
+		{
+			// a spell projectile in flight, or its impact burst
+			const auto spell = static_cast<std::size_t>(item.spell_index);
 			m_spells.draw_world_sprite(spell, target, m_camera);
 		}
 		else if (item.streak_index >= 0)
@@ -1482,18 +1560,9 @@ void in_game_screen::draw_world_sorted(renderer& target, double extra_seconds)
 		{
 			const game::object_sheet_cell cell = game::object_sheet_cell_of(item.object->display_id);
 			// anchor like the original (tile screen pixel); the sprite's own per-frame pivot is added in draw
+			// (the object's ground shadow is already down - PASS 1 laid the whole shadow field first)
 			const int anchor_x = origin_x + item.object->tile_x * tile_pixels - object_anchor_offset;
 			const int anchor_y = origin_y + item.object->tile_y * tile_pixels - object_anchor_offset;
-			// the upright object's shadow (decals, building parts and flat walk-on structures cast none),
-			// laid along this object's own line to the world light (its tile center vs the lamp)
-			if (shadow != shadow_mode::off && object_casts_shadow(item.object->display_id))
-			{
-				const shadow_projection projection = combined_projection_at(
-					item.object->tile_x * tile_pixels + tile_pixels / 2,
-					item.object->tile_y * tile_pixels + tile_pixels / 2);
-				m_context.object_shadows.draw(target, shadow, cell.sprite, cell.frame, anchor_x, anchor_y,
-				                              projection);
-			}
 			if (object_is_tree(item.object->display_id))
 			{
 				// trees live: the canopy sways (trunk pinned) and fireflies circle the crown - the
@@ -1545,9 +1614,8 @@ void in_game_screen::draw_world_sorted(renderer& target, double extra_seconds)
 			const int screen_y = m_camera.to_screen_y(center.y);
 			// creatures composite from their entity pak (creature_renderer), players from the layered
 			// body/hair/equipment (player_renderer); both behind the abstract entity_renderer interface
+			// (the body shadow is already down - PASS 1 laid the whole shadow field first)
 			entity_renderer& compositor = item.is_creature ? m_context.creatures : m_context.entities;
-			compositor.draw_shadow(*item.entity, screen_x, screen_y, shadow,
-			                       combined_projection_at(center.x, center.y)); // under the body
 			// dash afterimage: draw the captured trail additively just UNDER the player, oldest faintest,
 			// so a fading glow follows the lunge in (then the solid player draws on top)
 			if (item.entity == &m_player && !m_ghost_trail.empty())
@@ -2656,6 +2724,10 @@ void in_game_screen::issue_move_to(int tile_x, int tile_y)
 	{
 		return; // locked during a teleport fade (covers click-to-move, which calls this directly)
 	}
+	if (m_cast_lock_seconds > 0.0)
+	{
+		return; // locked while a spell cast streams out (the caster must stand still for its cast_length)
+	}
 	// a move onto the tile we already stand on is a STOP, not a move: clear the goal + path so a held repath
 	// that lands on the player's own tile (after arriving under the cursor) settles cleanly instead of leaving a
 	// lingering empty-path goal that pins the walk pose. (Fixes the 1-tile "walk animation never ends".)
@@ -2695,6 +2767,11 @@ void in_game_screen::advance_along_path()
 	// staggered by a hit: no stepping while the flinch plays (the queued path resumes once it ends; the
 	// server also rejects moves during this window)
 	if (m_player_flinch_seconds > 0.0)
+	{
+		return;
+	}
+	// casting: no stepping while a spell cast streams out - the caster stays put for its cast_length
+	if (m_cast_lock_seconds > 0.0)
 	{
 		return;
 	}
@@ -4384,6 +4461,15 @@ void in_game_screen::handle_event(const event& incoming)
 			const double to_y = tile.y * tile_pixels + tile_pixels / 2.0;
 			m_spells.cast(m_cast_spell_id, dir, from_x, from_y, to_x, to_y,
 			              cast_launch_fraction * caster_body_height);
+			// a streamed cast holds the player still for its cast_length (0 for an instant/uniform spell): stop
+			// any current walk and lock movement until the volley finishes launching.
+			m_cast_lock_seconds = m_spells.cast_length(m_cast_spell_id);
+			if (m_cast_lock_seconds > 0.0)
+			{
+				m_has_move_goal = false;
+				m_path.clear();
+				m_path_index = 0;
+			}
 			return;
 		}
 		if (!m_cast_effect_id.empty())
@@ -4655,6 +4741,7 @@ void in_game_screen::update(double step_seconds)
 	// pose (unless movement has since taken over - advance_along_path owns the moving-action reset). A new
 	// swing cannot start until this clears (gated in engage_target / the queued + repeat fires below).
 	m_player_flinch_seconds = std::max(0.0, m_player_flinch_seconds - step_seconds); // stagger timer (move lock)
+	m_cast_lock_seconds = std::max(0.0, m_cast_lock_seconds - step_seconds); // spell cast hold (stationary lock)
 	m_pickup_cooldown_seconds = std::max(0.0, m_pickup_cooldown_seconds - step_seconds); // pickup anti-spam
 	m_notice_seconds = std::max(0.0, m_notice_seconds - step_seconds); // action-rejection notice fade-out
 	// while a button is held, the action FOLLOWS the cursor (re-selected each frame; the per-mode blocks below
@@ -5828,8 +5915,9 @@ void in_game_screen::render(renderer& target)
 			m_weather.draw_ground_splashes(target);
 			// Objects, the player, and other entities all draw in ONE depth-sorted pass (by tile y, then
 			// x) so nearer-the-camera (greater y, then greater x) draws on top - the original's row-major
-			// object order. Each caster's projected shadow is drawn just before its own sprite (so it lands
-			// on the ground beneath it), reproducing the original's interleaved shadow-then-sprite order.
+			// object order. Every caster's projected shadow lands FIRST as one ground-decal field (a
+			// deliberate departure from the original's interleaved shadow-then-sprite order: a nearer
+			// caster's band must never paint over a spell burst's glow), then the sprites draw over it.
 			// effects + spell projectiles are depth-sorted INTO this pass (interleaved with objects/entities
 			// by their tile), so they occlude and are occluded correctly instead of drawing as a flat overlay.
 			draw_world_sorted(target, extra_seconds);
@@ -5905,7 +5993,8 @@ void in_game_screen::render(renderer& target)
 						lit_lamps.push_back({&light, art_left + static_cast<float>(light.x),
 						                     art_top + static_cast<float>(light.y),
 						                     art_left + static_cast<float>(light.ambient_x),
-						                     art_top + static_cast<float>(light.ambient_y), flame});
+						                     art_top + static_cast<float>(light.ambient_y), flame,
+						                     lamp_night});
 					}
 				}
 				// tile-mounted lights (wall/torch art baked into blocking tiles): the map-load scan
@@ -5936,35 +6025,38 @@ void in_game_screen::render(renderer& target)
 						lit_lamps.push_back({&light, art_left + static_cast<float>(light.x),
 						                     art_top + static_cast<float>(light.y),
 						                     art_left + static_cast<float>(light.ambient_x),
-						                     art_top + static_cast<float>(light.ambient_y), flame});
+						                     art_top + static_cast<float>(light.ambient_y), flame,
+						                     lamp_night});
 					}
 				}
-				// the moving effect/spell lights: turn each into a lamp_glow so the pool/halo/core passes
-				// below light them exactly like a placed lamp. Their defs live in m_effect_light_defs, reserved
-				// so the pointers stay valid; the emitter rides the effect's draw height, the pool sits on the
-				// ground below it.
-				m_effect_light_defs.clear();
-				m_effect_light_defs.reserve(m_effect_lights.size());
-				for (const effect_player::live_light& light : m_effect_lights)
+			}
+			// the moving effect/spell lights: turn each into a lamp_glow so the pool/halo/core passes
+			// below light them exactly like a placed lamp - EXCEPT the day fade. A magic light burns at
+			// any hour (night_scale 1.0): over sunlit ground its added pool saturates away invisibly, but
+			// inside a tree or cloud shadow it visibly fills the darkness in. Their defs live in
+			// m_effect_light_defs, reserved so the pointers stay valid; the emitter rides the effect's
+			// draw height, the pool sits on the ground below it.
+			m_effect_light_defs.clear();
+			m_effect_light_defs.reserve(m_effect_lights.size());
+			for (const effect_player::live_light& light : m_effect_lights)
+			{
+				if (light.intensity <= 0.0f)
 				{
-					if (light.intensity <= 0.0f)
-					{
-						continue;
-					}
-					light_emitters::light_source_def& def = m_effect_light_defs.emplace_back();
-					def.brightness = light.intensity;
-					def.tint = light.tint;
-					def.ambient_radius_x = static_cast<float>(light.radius_x_tiles * tile_pixels);
-					def.ambient_radius_y = static_cast<float>(light.radius_y_tiles * tile_pixels);
-					def.flicker = light.flicker;
-					const float emitter_x = static_cast<float>(m_camera.origin_x() + light.emit_x);
-					const float emitter_y = static_cast<float>(m_camera.origin_y() + light.emit_y);
-					const float pool_x = static_cast<float>(m_camera.origin_x() + light.emit_x);
-					const float pool_y = static_cast<float>(m_camera.origin_y() + light.ground_y);
-					const double flame =
-						1.0 + light.flicker * (flicker(m_flame_seconds, light.emit_x) * 2.0 - 1.0);
-					lit_lamps.push_back({&def, emitter_x, emitter_y, pool_x, pool_y, flame});
+					continue;
 				}
+				light_emitters::light_source_def& def = m_effect_light_defs.emplace_back();
+				def.brightness = light.intensity;
+				def.tint = light.tint;
+				def.ambient_radius_x = static_cast<float>(light.radius_x_tiles * tile_pixels);
+				def.ambient_radius_y = static_cast<float>(light.radius_y_tiles * tile_pixels);
+				def.flicker = light.flicker;
+				const float emitter_x = static_cast<float>(m_camera.origin_x() + light.emit_x);
+				const float emitter_y = static_cast<float>(m_camera.origin_y() + light.emit_y);
+				const float pool_x = static_cast<float>(m_camera.origin_x() + light.emit_x);
+				const float pool_y = static_cast<float>(m_camera.origin_y() + light.ground_y);
+				const double flame =
+					1.0 + light.flicker * (flicker(m_flame_seconds, light.emit_x) * 2.0 - 1.0);
+				lit_lamps.push_back({&def, emitter_x, emitter_y, pool_x, pool_y, flame, 1.0});
 			}
 			if (!lit_lamps.empty())
 			{
@@ -5984,7 +6076,7 @@ void in_game_screen::render(renderer& target)
 				{
 					const light_emitters::light_source_def& light = *lamp.light;
 					const double intensity =
-						flame_floor_intensity * light.brightness * lamp.flame * lamp_night;
+						flame_floor_intensity * light.brightness * lamp.flame * lamp.night_scale;
 					const auto pool_channel = [&](std::uint8_t channel)
 					{
 						return static_cast<std::uint8_t>(
@@ -6006,7 +6098,7 @@ void in_game_screen::render(renderer& target)
 				{
 					const light_emitters::light_source_def& light = *lamp.light;
 					double halo_total = flame_halo_alpha * flame_halo_intensity * light.brightness
-					    * lamp.flame * lamp_night;
+					    * lamp.flame * lamp.night_scale;
 					while (halo_total > 0.5)
 					{
 						const std::uint8_t pass_alpha =
@@ -6043,9 +6135,9 @@ void in_game_screen::render(renderer& target)
 			target.end_light_layer();
 			// the flame cores: added OVER the composited world - the multiply layer above can only
 			// darken the art, so this is the one pass that can over-expose the glass head and put the
-			// flame visibly inside the lamp; it fades out with daylight like every night light
-			const double core_strength = 1.0 - m_light.time_strength();
-			if (core_strength > 0.0)
+			// flame visibly inside the lamp. A placed lamp's core fades out with daylight (its
+			// night_scale); a magic effect's core burns at any hour.
+			if (!lit_lamps.empty())
 			{
 				const auto whiten = [](std::uint8_t channel)
 				{
@@ -6058,13 +6150,51 @@ void in_game_screen::render(renderer& target)
 				{
 					const light_emitters::light_source_def& light = *lamp.light;
 					const std::uint8_t core_alpha = static_cast<std::uint8_t>(std::clamp<long>(
-						std::lround(flame_core_alpha * light.brightness * lamp.flame * core_strength), 0,
-						255));
+						std::lround(flame_core_alpha * light.brightness * lamp.flame * lamp.night_scale),
+						0, 255));
 					target.draw_tinted_scaled_additive(
 						*m_night_glow, rect{0, 0, night_glow_texture_size, night_glow_texture_size},
 						lamp.emitter_x - core_radius_x, lamp.emitter_y - core_radius_y,
 						core_radius_x * 2.0f, core_radius_y * 2.0f,
 						color{whiten(light.tint.r), whiten(light.tint.g), whiten(light.tint.b), core_alpha});
+				}
+			}
+			// spell/effect lights punch THROUGH cast shadows: an additive over-expose across each light's
+			// pool, on top of the already-composited (shadow-darkened) world. The multiply light layer above
+			// can only scale a shadow, never wash it out, so without this a bright blast would show the shadow
+			// as a dark band inside its own glow. Runs at ANY hour (a magic light is not a town lamp - by day
+			// it fills sun/tree/cloud shadows in; over already-bright ground it just saturates), scaled by the
+			// light's live intensity so the wash dies with the burst; lamps are excluded (steady town lights
+			// must not over-expose their whole footprint).
+			if (m_night_glow != nullptr)
+			{
+				const rect shine_source{0, 0, night_glow_texture_size, night_glow_texture_size};
+				for (const effect_player::live_light& light : m_effect_lights)
+				{
+					if (light.intensity <= 0.0f || light.radius_x_tiles <= 0.0f)
+					{
+						continue;
+					}
+					const double flame =
+						1.0 + light.flicker * (flicker(m_flame_seconds, light.emit_x) * 2.0 - 1.0);
+					const auto shine_alpha = static_cast<std::uint8_t>(std::clamp<long>(
+						std::lround(effect_shine_alpha * std::min(light.intensity, effect_shine_intensity_cap)
+						            * flame),
+						0, 255));
+					if (shine_alpha == 0)
+					{
+						continue;
+					}
+					const float radius_x =
+						static_cast<float>(light.radius_x_tiles * tile_pixels) * effect_shine_radius_scale;
+					const float radius_y =
+						static_cast<float>(light.radius_y_tiles * tile_pixels) * effect_shine_radius_scale;
+					const float pool_x = static_cast<float>(m_camera.origin_x() + light.emit_x);
+					const float pool_y = static_cast<float>(m_camera.origin_y() + light.ground_y);
+					target.draw_tinted_scaled_additive(
+						*m_night_glow, shine_source, pool_x - radius_x, pool_y - radius_y,
+						radius_x * 2.0f, radius_y * 2.0f,
+						color{light.tint.r, light.tint.g, light.tint.b, shine_alpha});
 				}
 			}
 			// the lightning's over-expose kicker: alive only through the bright phase, on top of the

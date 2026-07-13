@@ -840,6 +840,10 @@ private:
 	// hit-flinch: while > 0 the player is staggered by a hit - the hit animation plays and movement is
 	// blocked (the server also rejects moves). Attacks are blocked via m_swing_busy_seconds (set alongside).
 	double m_player_flinch_seconds = 0.0;
+	// spell cast hold: while > 0 the caster must stand still (a streamed volley locks them for its cast_length,
+	// derived from the spell's jitter). Movement is blocked (issue_move_to + advance_along_path); counts down in
+	// update(). 0 = free to move. An instant (uniform) cast sets 0, so it never locks.
+	double m_cast_lock_seconds = 0.0;
 	// dead: killed and awaiting a player-triggered revive. The dying animation plays out (one-shot, holds its
 	// final frame) and the player is immovable + cannot act until the Settings "Revive" button warps them home
 	// (cleared in apply_warp). Detected from the killing attack_event, backed by an hp<=0 update.

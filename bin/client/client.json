@@ -1,7 +1,7 @@
 {
   "audio": {
     "ambiance_muted": false,
-    "ambiance_volume": 100,
+    "ambiance_volume": 30,
     "effect_muted": false,
     "effect_volume": 100,
     "master_muted": false,
@@ -24,7 +24,7 @@
   },
   "graphics": {
     "action_bar_scale": 1.0,
-    "antialiasing": true,
+    "antialiasing": false,
     "aspect_mode": "stretch",
     "cursor_scale": 0.699999988079071,
     "damage_numbers_sprite_font": true,
@@ -34,7 +34,7 @@
     "shadow_mode": "crisp_soft",
     "tree_sway": true,
     "ui_scale": 1.0,
-    "vsync": false,
+    "vsync": true,
     "window_mode": "windowed"
   }
 }

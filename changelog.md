@@ -1,10 +1,35 @@
-## Retire the asset-build tool - the game's asset archives are now the source of truth
+## Spell effects: thirteen new spells, a layered spell engine, and lighting/shadow polish
 
-**Changed**
-- The game's art, sound, and effect archives are now edited directly and kept as the source of truth, instead of being rebuilt from source recipes by a separate build tool. Everyday asset work happens in the archive editor rather than by re-running a packer.
+**Added**
+- A new "Create Food" spell in the spell book's Magic tab. For now it is a visualization only - casting it plays a burst of sparkling stars on the target spot; later it will produce a random piece of food.
+- A new "Heal" spell in the Magic tab, also a visualization for now - casting it plays a rising golden heal glow on the target spot.
+- A new "Energy Bolt" spell - a heavier Magic Missile: the same flying bolt, but its impact plays a bigger, fast explosion on the target (a trimmed, high-speed version of the bolt blast) instead of Magic Missile's quick early flash.
+- A new "Fire Ball" spell - a flaming bolt that streams a fiery red-orange light as it flies in whatever direction it is thrown, then erupts in an upward burst of flame where it lands.
+- A new "Mass Magic Volley" spell - a barrage of magic missiles (each wrapped in a blue glow) that fan out and rain down across an area around the target, each bursting where it lands. While the volley streams out the caster stands still (a short channel).
+- Both the Create Food and Heal spells now cast a soft golden-white light that pools on the ground where they land (and lifts with the heal glow as it rises).
+- Effect lights can now be set to follow the brightest part of the effect as it animates, so the glow tracks the moving hotspot instead of sitting at a fixed spot - enabled for the Create Food and Heal lights.
+- Four more spells in the Magic tab (all impact-only, no flying bolt): Stamina Drain, Recall (a green/gold energy wash), Defense Shield (a cyan shield burst), and Celebrating Light - a spray of sparkling fountains that burst high above the character's head like fireworks.
+- Spells can now combine several effects in one cast and control each individually, with a mode for how they are chosen when several are listed (all together, the first only, cycling in order, or random). Used by Celebrating Light's twin fountains.
+- Each effect in a spell can spawn multiple scattered copies around the target (the scatter scales with the effect's own size) and can be placed at a set height above the ground.
+- Every spell light now follows the brightest part of its effect (previously only Create Food and Heal did) - so the magic missile / energy bolt / level-up glows track their cores too.
+- Four more spells in the Magic tab: Great Heal (a copy of Heal), Possession (Create Food's sparkling star burst, but playing only its later frames as the stars settle), Poison (that same Possession burst recoloured a toxic poison-green with a matching green glow), and Great Stamina Recovery (the stamina-restore effect, now with its own green glow).
+- Effects can now carry a colour tint that recolours the sprite as it draws - a single colour multiply over a shared effect's frames (no re-baked art), used to turn the Possession star burst green for Poison.
+- A spell can now fire an area barrage: its volley scatters each shot to its own spot in a target area (a tile radius, or a width x height rectangle), missile and impact together, so shots fan out and each lands in its own place - and each missile turns to face the way it is actually thrown.
+- A volley's timing is now a named setting (all-at-once, or small / medium / large jitter) that streams the shots out over a growing window; the bigger the jitter, the longer the cast, and the caster is held still for that whole cast (an instant cast never locks them).
+- A flying projectile can now carry overlay layers - extra effects that ride along with it (like the blue glow on the Mass Magic Volley missiles), each animating its own frames.
 
-**Removed**
-- The asset-build tool (the "asset packer") and its recipes were retired to the project's reference material - kept for the record, not deleted, and no longer part of building the game.
-- The reference material tree (the frozen 1999 source and retired tooling) is now kept locally only, no longer version-controlled.
+**Fixed**
+- The level-up effect no longer wobbles side to side on a few frames - the glow stays centered over the character for the whole burst.
+- The level-up burst now rises properly: the flame ignites at the feet, lifts off smoothly, and the final sparkles float clear above the character's head instead of stalling at chest height.
+- The healing effect now rises up over the target as it plays, drifting from the feet up toward the head, instead of hovering pinned in one spot.
+- Spell lights now shine THROUGH the shadows they cast at night: a bright blast washes the cast shadows out of its own glow (a bloom scaled to the light's strength), instead of the shadow showing as a dark patch overlaying the light.
+- Magic lights are no longer treated like town lamps that switch off with the day: a spell's glow now burns at any hour, so it visibly fills in tree shadows and cloud shadows instead of feeling muted under them (over already-sunlit ground it simply washes out naturally).
+- A very bright spell no longer makes the shadows around it DARKER: an over-bright blast used to slam every nearby shadow to near-black; its shadow-casting strength is now capped at lamp level while the extra brightness goes into its light instead.
+- Cast shadows now lay down as one ground layer beneath everything, so a tree's shadow can never paint OVER a spell burst or its glow - effects and characters always sit visually above the shadow field.
+- Moon and sun shadows now dissolve inside a light's pool: where a spell (or lamp) brightly lights the ground, the celestial shadow band fades away there instead of cutting darkly across the glow, and the light's own away-pointing shadow takes over near the center.
+- The spell glow's punch-through bloom is capped so a very bright blast lights the ground without washing it out to pure white.
+- The steam effect now behaves like real steam: it puffs up from a source fixed at the ground (no more bobbing in place), grows into a column, then the last frames lift off and drift up into the sky to dissipate, instead of fading out down at the source.
+- The great defense shield's seal no longer wobbles: its bright core is now locked in place frame to frame (down from a few pixels of drift) while the light rays rise above it freely.
+- The stamina recover and drain effects are now positioned correctly (they had no positioning at all before): recover rises from the bottom upward, drain falls from the top downward - mirror images - and both stay centered without shifting side to side.
 
-Summary: The separate asset-build tool was retired; the game's asset archives are now edited and versioned directly as the source of truth, with the old build pipeline preserved as reference. (2026-07-10)
+Summary: Added thirteen placeholder spells (Create Food, Heal, Great Heal, Energy Bolt, Fire Ball, Mass Magic Volley, Possession, Poison, Stamina Drain, Great Stamina Recovery, Recall, Defense Shield, and Celebrating Light) and grew the spell engine so a cast can layer several effects - each individually controlled, optionally scattered around the target, placed high overhead, recoloured with a sprite tint, fired as an area barrage that fans shots across a target zone, or streamed over a timed channel that holds the caster still - with projectiles able to carry glowing overlays and their lights following the brightest part of each effect. Also fixed several effect animations (level-up, heal, steam, the defense-shield seal, stamina drain/recover) and reworked how spell light interacts with shadows so it shines through tree, cloud, and cast shadows instead of being muted or overlaid. (2026-07-12)
