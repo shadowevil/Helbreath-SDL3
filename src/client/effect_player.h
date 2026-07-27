@@ -10,6 +10,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <span>
 #include <vector>
 
 namespace hb::client
@@ -67,6 +68,17 @@ public:
 		float intensity = 0.0f;
 		color tint{255, 255, 255, 255};
 		float flicker = 0.0f;
+	};
+
+	// One named span of an effect's frames - an ignition, a sustained burn, a die-down. Stages are INERT
+	// metadata: nothing plays them unless a spell explicitly selects them by id, so an effect that grows
+	// stages still plays exactly as it did. `repeat` marks the span a spell can hold for a duration.
+	struct stage_def
+	{
+		std::string id;
+		int frame_start = 0;   // absolute into the SHEET, like every other frame index here
+		int frame_count = 1;
+		bool repeat = false;
 	};
 
 	// Load data/effects.json from the archives (one record per effect). False if the manifest is absent.
@@ -128,6 +140,16 @@ public:
 	// Per-frame delay (ms) and default blend of an effect (from effects.json) - a spell reads these to time
 	// and blend the effect blocks it drives. Safe defaults (70ms / additive) for an unknown id.
 	[[nodiscard]] double frame_ms(std::string_view id) const;
+	// The named stage spans of an effect, or an empty span when it has none / is unknown. Read ONCE at
+	// spell load to resolve a playback plan - never per frame (every lookup here allocates a string).
+	[[nodiscard]] std::span<const stage_def> stages_of(std::string_view id) const;
+	// Whether only one of this effect may occupy a tile (see effect_def::one_per_tile). Read at spell
+	// load and cached on the layer - never per spawn.
+	[[nodiscard]] bool one_per_tile(std::string_view id) const;
+	// The effect's own frame window, for a layer that authors neither `frames` nor a usable stage list.
+	// Falling back to this makes a stage-resolution failure play the whole effect once rather than a
+	// single frame, which is what a bare `frames` default of 1 would otherwise give.
+	void window_of(std::string_view id, int& frame_start, int& frame_count) const;
 	[[nodiscard]] blend_mode default_blend(std::string_view id) const;
 	// Frames per facing for a DIRECTIONAL effect (a missile sheet is 8 facings x this many frames); 0 = the
 	// effect is not directional. A property of the EFFECT (not the spell): a directional projectile picks its
@@ -145,9 +167,11 @@ public:
 	// Draw ONE absolute frame of a PRELOADED effect at a world position with a blend - the primitive a
 	// spell builds projectiles/impacts from. Silent no-op if the effect isn't loaded. frame_index is
 	// absolute into the sheet (a directional effect picks dir * frames_per_direction + step); it is clamped
-	// into range.
+	// into range. tint_override replaces the effect's own sprite colour-mod (a spell layer's per-spell
+	// tint over a shared effect; nullopt = the effect's own).
 	void draw_frame(renderer& target, const camera& view, std::string_view id, int frame_index,
-	                double world_x, double world_y, blend_mode blend) const;
+	                double world_x, double world_y, blend_mode blend,
+	                const std::optional<color>& tint_override = {}) const;
 
 private:
 	struct effect_def
@@ -164,6 +188,12 @@ private:
 		color tint{255, 255, 255, 255}; // sprite colour MULTIPLY (white = unchanged) - e.g. a green poison recolour
 		                                // of a shared sheet, no re-bake; applied at draw as a texture colour-mod
 		light_spec light;             // the light it emits (light.enabled = false -> none)
+		std::vector<stage_def> stages; // empty = unstaged (the overwhelming majority)
+		// Only ONE of this effect may burn on a tile: a cast landing where one already plays refreshes
+		// it rather than stacking a second. For a sustained ground effect (a fire) two on one tile is
+		// physically one fire, and stacking doubles the light as well as the sprite. Off by default,
+		// because a momentary burst SHOULD stack - two explosions on a tile read as two hits.
+		bool one_per_tile = false;
 	};
 
 	// Anchor-relative draw offset (view px) of a frame's bright core, precomputed for a
@@ -200,8 +230,10 @@ private:
 
 	// Draw a single frame of a loaded effect at a world position with a blend (the shared blit both the
 	// preview instances and the spell primitive route through). frame_index is clamped into the sheet.
+	// tint_override replaces the def's sprite colour-mod for this draw (nullopt = the def's own).
 	void draw_one(renderer& target, const camera& view, const loaded_effect& art, int frame_index,
-	              double world_x, double world_y, blend_mode blend) const;
+	              double world_x, double world_y, blend_mode blend,
+	              const std::optional<color>& tint_override = {}) const;
 
 	// The absolute sheet frame a live instance shows right now (its loop position, or the held last frame
 	// for a one-shot). Shared by the sprite blit and the follow-the-core light so they never disagree.

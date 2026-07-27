@@ -47,6 +47,66 @@ namespace hb::client
 	return target.create_texture(pixels.data(), size, size);
 }
 
+// A BEAM strip: alpha depends only on the distance from the horizontal centre line - solid along the
+// middle, falling smoothly to nothing at the top and bottom edges. Stretched onto a quad whose long
+// axis follows a bolt segment and whose short axis is the beam width, it gives a soft-edged glowing
+// beam at any angle. Built SMOOTH (linear) because it is stretched far past its own size - a nearest
+// sample would band the falloff into hard stripes.
+// The shared body of both strips: white pixels whose alpha depends ONLY on the distance from the
+// horizontal centre line (0 on the line, 1 at either edge), with `falloff` turning that distance into
+// an alpha. Only the falloff differs between a beam and its glow, so only the falloff is written twice.
+template <typename falloff_fn>
+[[nodiscard]] inline std::unique_ptr<texture> make_strip(renderer& target, int size, falloff_fn falloff)
+{
+	std::vector<std::uint8_t> pixels(static_cast<std::size_t>(size) * static_cast<std::size_t>(size) * 4, 0);
+	const double center = (size - 1) / 2.0;
+	for (int y = 0; y < size; ++y)
+	{
+		const double d = std::min(1.0, std::abs(y - center) / center);
+		const auto alpha = static_cast<std::uint8_t>(falloff(d) * 255.0 + 0.5);
+		for (int x = 0; x < size; ++x)
+		{
+			const std::size_t i =
+				(static_cast<std::size_t>(y) * static_cast<std::size_t>(size) + static_cast<std::size_t>(x)) * 4;
+			pixels[i + 0] = 255;
+			pixels[i + 1] = 255;
+			pixels[i + 2] = 255;
+			pixels[i + 3] = alpha;
+		}
+	}
+	return target.create_texture(pixels.data(), size, size, true);
+}
+
+[[nodiscard]] inline std::unique_ptr<texture> make_beam(renderer& target, int size)
+{
+	// squared falloff keeps a bright core with soft shoulders
+	return make_strip(target, size, [](double d) { return (1.0 - d) * (1.0 - d); });
+}
+
+// A BEAM GLOW strip: shaped like make_beam - alpha varying only with the distance from the horizontal
+// centre line - but with a bell falloff (flat through the middle, shoulders reaching zero with zero
+// slope) in place of the beam's peak. Stretched along a bolt this is the LIT AIR around the channel
+// rather than the channel itself, so a run of quads down a jagged path reads as one continuous glow
+// instead of a row of slabs: the beam's linear-ish edge leaves a faint hard line down each side once
+// it is widened this far. SMOOTH, for the same reason make_beam is.
+[[nodiscard]] inline std::unique_ptr<texture> make_beam_glow(renderer& target, int size)
+{
+	// A LOW-TAILED falloff, not a bell - because what matters here is the shape AFTER saturation.
+	//
+	// The ribbon is drawn additively and overdriven: an authored path_light above 1 spends itself as
+	// repeated full-alpha passes, so the middle clips to white and the visible edge is wherever the
+	// accumulated value stops clipping. A bell is still falling steeply at that point, which reads as a
+	// hard rim. What softens the rim is a long, low tail - so the profile spends its width on the
+	// roll-off rather than on the core.
+	//
+	// (1 - d)^2 measured against the alternatives at two passes: the solid core reaches 0.29 of the
+	// half-width and the gradient runs from there to 0.90 - a ramp half again wider than the (1 - d^2)^2
+	// bell it replaces, whose gradient spanned only 0.54 to 0.95. Widening the core INSTEAD (a flat
+	// plateau) makes it worse, not better: it pushes the clip boundary out and compresses the ramp.
+	// Slope is zero at d = 1, so the strip still meets its own edge without a cut.
+	return make_strip(target, size, [](double d) { return (1.0 - d) * (1.0 - d); });
+}
+
 // A PLATEAU glow: full alpha across most of the disc with one smooth roll-off at the rim - an even
 // wash of light rather than a hot point (the radial cubic glow reads as a bright burst; lightning
 // wants uniform coverage that simply ends softly).

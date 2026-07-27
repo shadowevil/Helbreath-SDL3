@@ -205,6 +205,13 @@ public:
 	virtual void draw_quad(const texture& source_texture, const rect& source, const float (&corner_xs)[4],
 	                       const float (&corner_ys)[4], const color& tint) = 0;
 
+	// The same quad blended ADDITIVELY - what a light-emitting shape at an arbitrary angle needs (a
+	// lightning channel). Alpha-blending such a shape can never out-run the background, so at night it
+	// reads as washed-out grey; adding lets overlapping passes accumulate and blow the core to white.
+	virtual void draw_quad_additive(const texture& source_texture, const rect& source,
+	                                const float (&corner_xs)[4], const float (&corner_ys)[4],
+	                                const color& tint) = 0;
+
 	// The world's ambient LIGHT LAYER (must nest inside begin/end_world_layer): begin redirects drawing
 	// to an offscreen light buffer cleared to `ambient` - the scene's global illumination (day = a near-
 	// white warm tint, night = the dark moonlit blue). Local light sources (torches, spells) ADD bright

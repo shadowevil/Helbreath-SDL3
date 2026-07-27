@@ -74,6 +74,8 @@ public:
 	                            const color& tint) override;
 	void draw_quad(const texture& source_texture, const rect& source, const float (&corner_xs)[4],
 	               const float (&corner_ys)[4], const color& tint) override;
+	void draw_quad_additive(const texture& source_texture, const rect& source, const float (&corner_xs)[4],
+	                        const float (&corner_ys)[4], const color& tint) override;
 	void fill_rect(const rect& area, const color& fill) override;
 	void push_clip(const rect& area) override;
 	void pop_clip() override;
@@ -100,6 +102,11 @@ private:
 	// snap=false scales smoothly (text + the panel fill - per-element snapping would wobble glyph baselines
 	// and advances). Applied by every draw primitive and the clip rect so a whole dialog renders scaled.
 	void apply_ui_scale(float& x, float& y, float& w, float& h, bool snap = true) const;
+
+	// Shared body of both quad draws; `additive` picks the blend for this draw only. A member (not a
+	// free function) because it needs apply_ui_scale.
+	void render_quad(const texture& source_texture, const rect& source, const float (&corner_xs)[4],
+	                 const float (&corner_ys)[4], const color& tint, bool additive);
 
 	// (re)computes m_ui_width for the current output, aspect, and fill mode, and applies the UI presentation
 	void apply_ui_present();

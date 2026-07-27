@@ -1,9 +1,11 @@
 #pragma once
 
+#include "camera.h"        // world_point (a bolt's path is a list of them)
 #include "effect_player.h" // blend_mode + the baked effect blocks the spells compose
 
 #include "shared/game/direction.h" // the 8-way facing (same one the player turns by)
 
+#include <cstdint>
 #include <optional>
 #include <random>
 #include <string>
@@ -56,9 +58,9 @@ public:
 	void cast(std::string_view spell_id, hb::shared::game::direction dir, double from_x, double from_y,
 	          double to_x, double to_y, double launch_height);
 
-	// Seconds the caster must stand still for `spell_id` - its cast time, derived from the volley jitter
-	// (uniform = 0, instant). The in-game screen locks the player's movement this long after the cast. 0 for
-	// an unknown id.
+	// Seconds the caster must stand still for `spell_id`: its authored `cast_seconds` when set, else
+	// derived from how long its jitter chain streams for (no jitter = 0, instant). The in-game screen
+	// locks the player's movement this long after the cast. 0 for an unknown id.
 	[[nodiscard]] double cast_length(std::string_view spell_id) const;
 
 	void update(double step_seconds);
@@ -69,6 +71,9 @@ public:
 	// draws over farther ones. `anchor` gives an instance's CURRENT GROUND world point (its depth tile).
 	[[nodiscard]] std::size_t world_sprite_count() const { return m_live.size(); }
 	void world_sprite_anchor(std::size_t index, double& world_x, double& world_y) const;
+	// The authored layer index of a live instance - the world pass's tie-break so a multi-layer impact
+	// draws in the order spells.json lists, whatever order the instances happen to sit in m_live.
+	[[nodiscard]] int world_sprite_order(std::size_t index) const;
 	void draw_world_sprite(std::size_t index, renderer& target, const camera& view) const;
 	// Draw an instance's drop shadow under `projection`: its ground silhouette offset by the live flight
 	// elevation. No-op unless the effect casts a shadow (a light-emitting effect makes light, not a shadow).
@@ -80,6 +85,19 @@ public:
 	// in-game screen gathers these plus the preview effects' lights into the light pass.
 	void collect_lights(std::vector<effect_player::live_light>& out) const;
 
+	// Drop the channels gathered last frame. The world pass records each bolt as it draws it and the
+	// light pass lays the glow, so this belongs at the top of the WORLD draw: the render loop draws
+	// frames between fixed simulation steps, which makes update() the wrong place to clear from.
+	void clear_bolt_glows() { m_bolt_glows.clear(); }
+	// The channel glow of every bolt drawn this frame: one wide soft ribbon along each bolt's OWN jagged
+	// path. Call between begin/end_light_layer - this is the channel's real light on the scene. It
+	// replaces a chain of point lights up the path, which beaded into one fixed-size halo per node.
+	void draw_bolt_light(renderer& target, const camera& view) const;
+	// The same ribbon, dimmer, added OVER the composited world: the multiply light layer can only scale
+	// a cast shadow, never wash it out, so this is the pass that lights a shadow the bolt crosses - and
+	// the only one that shows by day, when a near-white ambient leaves the light layer nothing to lift.
+	void draw_bolt_kicker(renderer& target, const camera& view) const;
+
 private:
 	// A random spread applied to an emitter's spawn points, as a FRACTION of the effect's own sprite radius
 	// (so it scales with the sprite). Elliptical (2:1) so the spread lands ACROSS the isometric ground.
@@ -90,38 +108,136 @@ private:
 		double max_fraction = 0.0; // outer radius; e.g. 2.0 = out to double the sprite radius
 	};
 
-	// How a VOLLEY's `count` shots are spread over TIME - and, since a streamed cast holds the caster in
-	// place, this also sets the spell's cast_length. `uniform` launches every shot at once (instant cast);
-	// the jitter levels give each shot a random delay within a window that grows with the level, so the
-	// missiles stream out one after another over a longer, slower cast the player must stand through.
-	enum class jitter_mode
+	// How a set of timed items is spread over TIME. Used at TWO levels: on a spell it staggers the
+	// VOLLEY's `count` shots; on an emitter (emitter_position) it staggers that layer's instances, so a
+	// firework's fountains go off one after another instead of together. Authored as either
+	//   0.25                 - an EVEN step: item k fires at k * step (rhythmic, deterministic)
+	//   {"min": a, "max": b} - RANDOM: each item draws its own delay in [a, b] (organic)
+	// Either way the FIRST item fires at the window's start (0, or an authored min), so a cast always
+	// begins the instant it is cast rather than waiting out a random draw.
+	// Timing is deliberately separate from the caster's movement lock - see spell_def::cast_seconds.
+	struct jitter_spec
 	{
-		uniform,       // all shots at once - instant, no stationary hold
-		small_jitter,  // a short, snappy stream
-		medium_jitter, // a moderate stream
-		large_jitter,  // a long, drawn-out stream
+		bool enabled = false;
+		bool even = false;  // true = fixed `step` per item; false = a random draw in [min, max]
+		double step = 0.0;  // even mode: the gap between consecutive items
+		double min = 0.0;   // random mode: window start
+		double max = 0.0;   // random mode: window end
+
+		// The delay of item `index` (rng only consumed in random mode).
+		[[nodiscard]] double delay_of(int index, std::mt19937& rng) const;
+		// The LONGEST delay `count` items can take - the basis of the derived cast lock.
+		[[nodiscard]] double span(int count) const;
 	};
 
-	// A volley-wide spread of the TARGET: each of the spell's `count` shots aims at its OWN random ground
-	// point in a `radius`-tile disk OR a `width` x `height`-tile rectangle around the aim spot (on the floor).
-	// A shot's projectile and its impact share that point, so the missiles fan out and each one bursts where
-	// it lands - an area barrage (a Mass volley). Distinct from an emitter's scatter_spec, which spreads the
-	// instances of ONE shot in place. Shape: width+height (both > 0) selects a rectangle; else radius a disk.
+	// A volley-wide re-aim of the TARGET: each of the spell's `count` shots gets its OWN ground point.
+	// A shot's projectile and its impact share that point, so the missiles fan out and each one bursts
+	// where it lands - an area barrage (a Mass volley). Distinct from an emitter's scatter_spec, which
+	// spreads the instances of ONE shot in place, and from emitter_position::tiles, which patterns an
+	// impact around a single aim point WITHOUT re-aiming the missile that caused it.
+	//
+	// Shape, in priority order: a `tiles` pattern (deterministic), else width+height (a rectangle), else
+	// radius (a disk). The random shapes suit a barrage whose footprint the player is not meant to learn;
+	// the tile pattern suits one they are - a three-bolt fan lands on exactly three tiles, every cast.
 	struct spread_spec
 	{
 		bool enabled = false;
 		double radius_tiles = 0.0; // disk radius (tiles) - used when width/height are 0
 		double width_tiles = 0.0;  // rectangle width in tiles (x); > 0 with height selects a rectangle
 		double height_tiles = 0.0; // rectangle depth in tiles (y, floor-squashed like the disk case)
+		// Whole-tile aim points, one per shot: shot k takes entry k (wrapping). Read in facing space when
+		// `facing_space` is set, exactly like emitter_position::tiles - so [[0,-1],[0,0],[0,1]] is a line
+		// of three ACROSS the cast direction whichever way the caster faces.
+		std::vector<std::pair<int, int>> tiles;
+		bool facing_space = false;
+	};
+
+	// One end of a beam: which of the cast's two known points it hangs off, plus a pixel offset. BOTH
+	// ends are always authored, so the same bolt serves a sky strike (target + a large negative y) and
+	// a bolt thrown from the hands (caster + a small lift). Screen +y is DOWN, so "up" is negative.
+	enum class beam_anchor
+	{
+		caster, // where the cast came from
+		target, // the aimed point
+	};
+	struct beam_end
+	{
+		beam_anchor anchor = beam_anchor::target;
+		double offset_x = 0.0;
+		double offset_y = 0.0;
+	};
+
+	// A PROCEDURAL lightning bolt - geometry, not a sprite sheet, because it must re-shape every flicker
+	// and span an arbitrary distance. The path is a midpoint-displacement walk from `from` to `to`
+	// (recursively split each span and push the midpoint sideways by a halving amount), redrawn on a new
+	// random shape every flicker step and fading out over the whole life. Each segment draws as a few
+	// stacked quads: a wide dim glow under a thin bright core.
+	struct beam_spec
+	{
+		bool enabled = false;
+		beam_end from;
+		beam_end to;
+		int splits = 5;             // subdivision levels; the path gets 2^splits segments
+		// px the FIRST midpoint may wander sideways, scaled by roughness at each finer level. Named
+		// `wander` and not `jitter` because it is a DISTANCE - the jitter elsewhere in this schema is a
+		// time (jitter_ms), and a schema-wide edit once conflated the two and silently flattened a bolt.
+		double wander = 18.0;
+		double roughness = 0.62;    // how much wander each finer level keeps (0.5 = smooth ribbon,
+		                            // higher = the sharp small kinks a real bolt has)
+		int forks = 0;              // extra branches that peel off the path and die out early
+		double core_width = 2.0;    // px width of the bright core
+		double glow_width = 11.0;   // px width of the soft outer glow
+		color core{235, 240, 255, 255};
+		color glow{90, 90, 220, 255};
+		// what the channel becomes where the return stroke has passed: the cold blue burns out to this
+		// (near-white) and the channel swells, so the surge reads as heat racing up rather than just a
+		// brightness step
+		color hot{255, 255, 255, 255};
+		double hot_mix = 1.0;        // how far a lit segment shifts from its cold colour toward `hot`
+		double hot_width_gain = 1.5; // width multiplier where the channel is lit
+		// A strike runs in four phases, mirroring how real lightning reads:
+		//   LEADER  - the channel gropes downward, re-rolling its shape every flicker and drawn dim
+		//   SURGE   - contact: the return stroke races back UP the channel from the impact, the shape
+		//             LOCKS (no more re-rolling) and everything the front has passed snaps to full
+		//   HOLD    - the whole solidified channel burns at peak
+		//   FADE    - it dies away, shape still frozen
+		double flicker_seconds = 0.012; // one leader shape's dwell before it re-rolls
+		int flashes = 5;                // leader shapes; flicker * flashes = the leader phase
+		double leader_alpha = 0.5;      // how dim the groping leader is against the peak
+		double surge_seconds = 0.045;   // the return stroke's climb up the channel
+		double hold_seconds = 0.05;     // the solid channel at full brightness
+		double fade_seconds = 0.22;     // the die-away
+		double peak_light = 4.0;        // light intensity at the surge/hold peak
+		double path_light = 1.0;        // brightness of the glow the CHANNEL throws - a ribbon of light
+		                                // laid along the path (0 = it lights only where it earths)
 	};
 
 	// Where a layer's instances spawn around the origin: explicit offset points, a total instance count
-	// (cycling the offsets), and an optional random scatter added to each.
+	// (cycling the offsets), an optional random scatter added to each, and an optional jitter that
+	// spreads them over TIME (so a firework's fountains fire one after another, not all at once).
 	struct emitter_position
 	{
 		std::vector<std::pair<double, double>> offsets{{0.0, 0.0}}; // [x, y] px anchors from the origin
 		int count = 0;                                             // total instances; 0 = one per offset
+		// Land the instances on whole TILES relative to the aim point, as an explicit ordered pattern of
+		// [dx, dy] tile steps - e.g. {{0,0},{0,-1},{1,0},{0,1},{-1,0}} is the aimed tile plus N/E/S/W.
+		// Instance k takes entry k (wrapping), so the pattern is FULLY DETERMINISTIC: a player can learn
+		// exactly which tiles a spell covers, and the server can mirror the same list when it owns the
+		// damage. Empty = off (free pixel offsets). Composes with `scatter`, which then jitters each
+		// instance WITHIN its tile. Distinct from spread_spec, which re-aims whole SHOTS.
+		std::vector<std::pair<int, int>> tiles;
+		// When true the tile pattern is read in FACING space instead of world space: each [a, b] means
+		// a steps forward plus b steps right of the cast direction, so one authored pattern rotates with
+		// the aim. A wall is then [0,-2]..[0,+2] - a line across the caster's facing, whichever way they
+		// face. World space (the default) is right for a pattern that must not rotate, like a square
+		// block: rotating that 45 degrees would turn it into a diamond.
+		//
+		// The facing used is the same cardinal-biased one right-click turning uses, so a wall lies square
+		// to the direction the player's own body snaps to under that cursor. NOTE this governs `tiles`
+		// only - the pixel `offsets` above stay world-locked.
+		bool facing_space = false;
 		scatter_spec scatter;
+		jitter_spec jitter; // per-instance start delay; shifts the WHOLE instance (projectile + impact)
 	};
 
 	// When a projectile/impact holds MULTIPLE layers, how a cast picks which one(s) fire:
@@ -140,6 +256,17 @@ private:
 	};
 
 	// One effect layer of a spell's projectile or impact - a full, individually-controlled effect block.
+	// One resolved step of a layer's playback: an absolute frame window and how long it runs for. A
+	// repeating step holds its window on a loop for `seconds`; a plain one plays it once, so its seconds
+	// are just frames x frame_ms. Built at load - see effect_layer::plan.
+	struct playback_stage
+	{
+		int frame_start = 0;
+		int frame_count = 1;
+		bool repeat = false;
+		double seconds = 0.0;
+	};
+
 	struct effect_layer
 	{
 		std::string effect;                             // the baked effect id (empty = an invisible timing layer)
@@ -147,13 +274,33 @@ private:
 		int frames = 1;                                 // impact: window length; projectile: uses the sheet's own
 		                                                // directional frames, so this is unused there
 		std::optional<double> frame_ms;                 // animation-speed override (nullopt = the effect's own)
+		// `frame_ms` resolved against the effect at LOAD. Four consumers read the per-frame delay every
+		// frame, and the catalogue lookup behind it builds a std::string to hash - the same cost `plan`
+		// and `one_per_tile` are cached here to avoid.
+		double frame_ms_resolved = 70.0;
 		std::optional<effect_player::blend_mode> blend; // draw-blend override (nullopt = effect default)
+		std::optional<color> tint;                      // sprite colour-mod override (nullopt = the effect's own);
+		                                                // the light keeps its own light_tint override below
 		double spawn_height = 0.0;                       // px the effect is lifted off the ground (0 = on it).
 		                                                // A projectile layer >0 overrides the cast launch height.
 		bool repeat = true;                             // projectile: loop the anim vs play-once-then-hold
 		emitter_position position;                       // how many instances spawn, and where
 		std::optional<color> light_tint;                 // spell override of the effect light's tint
 		std::optional<float> light_intensity;            // spell override of the effect light's intensity
+		beam_spec beam; // when enabled the layer draws a procedural bolt INSTEAD of `effect`'s sprite
+		// Cached from the EFFECT (effects.json), not authored per spell - see effect_player::one_per_tile.
+		// It has to be the effect's property: instances are matched by effect, so two spells sharing one
+		// effect must agree, or "which spell cast it second" would decide whether they stack.
+		bool one_per_tile = false;
+
+		// The layer's playback, resolved ONCE at load from the effect's named stages plus this layer's
+		// authored selection. Empty = unstaged: the layer plays frame_start/frames straight through, which
+		// is what every existing spell does and what the code did before stages existed.
+		//
+		// Resolving here rather than per frame matters twice over: every catalogue lookup allocates a
+		// string, and four consumers read this each frame - so a live lookup would allocate four times per
+		// instance per frame AND let those consumers disagree if any one of them resolved differently.
+		std::vector<playback_stage> plan;
 	};
 
 	// A projectile's or impact's layers plus how a cast selects among them (see layer_mode). A single
@@ -173,7 +320,12 @@ private:
 		double speed_tiles = 9.0;      // MOVEMENT speed (tiles/sec): projectiles cross the gap at this, and
 		                               // impacts wait this long to fire (flight = distance / speed).
 		int count = 1;                 // volley: how many shots the cast fires
-		jitter_mode jitter = jitter_mode::uniform; // how those shots spread over time (and the cast_length)
+		jitter_spec jitter;            // how those shots spread over TIME (absent = all at once)
+		// Seconds the caster is rooted. ABSENT = derived from the longest jitter chain, so a streamed
+		// volley holds the caster through it by default; SET overrides that outright - 0 frees the caster
+		// entirely (a celebratory spell you can cast on the move), and a larger value is the seam a
+		// channelled spell will use to hold the caster past its own visuals.
+		std::optional<double> cast_seconds;
 		spread_spec spread;            // area barrage: scatter each shot's TARGET (empty = single aim point)
 		layer_group projectile;        // flying layers (empty = no projectile)
 		layer_group impact;            // burst layers played at the target on arrival
@@ -197,14 +349,64 @@ private:
 		double flight_seconds = 0.0; // projectile travel time; also the impact's wait-before-play
 		double start_delay = 0.0;    // volley stagger (seconds after the cast this instance begins)
 		double elapsed = 0.0;        // seconds since the CAST
+		std::uint32_t seed = 0;      // per-instance shape seed (a beam re-rolls from seed ^ flicker step)
+		int layer_order = 0;         // this layer's index in its authored group; the world pass's tie-break
+		// How much of its light this instance contributes, when a layer spawns SEVERAL close together.
+		// Of the four passes a light feeds, only the floor pool is max-merged; the halo, core and shine
+		// are plain additive with an overdrive loop, so co-located emitters stack and wash out. Placed
+		// lamps already avoid this by melting a multi-headed post into one source; a tile pattern cannot
+		// melt (each fire must light its OWN tile), so it thins each contribution instead.
+		double light_scale = 1.0;
 	};
 
-	// The total on-screen play time of one impact instance's window (one pass, at its resolved frame rate).
-	[[nodiscard]] double impact_seconds(const effect_layer& layer) const;
+	// --- one description of an impact layer's playback, used by EVERY consumer -----------------------
+	// Retirement, the sprite draw, the shadow draw and the light pass each used to re-derive "how long
+	// does this run" and "which frame is it on" from their own arithmetic. That only agreed because a
+	// window was always exactly one linear pass; anything else (a looping stage) would have them
+	// disagree, and the failure mode is an instance retired mid-draw or drawn past its end. These three
+	// are now the single source of truth - do not re-derive playback anywhere else.
+	//
+	// The layer's total on-screen play time.
+	[[nodiscard]] double layer_total_seconds(const effect_layer& layer) const;
+	// The absolute sheet frame this layer shows at `life` seconds, or nullopt once it has finished.
+	[[nodiscard]] std::optional<int> layer_frame_at(const effect_layer& layer, double life) const;
+	// How brightly the layer's light burns at `life` seconds, 1.0 down to 0.0 as its window ends.
+	[[nodiscard]] double layer_light_fade(const effect_layer& layer, double life) const;
+	// The layer's repeating stage, if it has one: where that stage begins in the plan and how long one
+	// loop of it lasts. False when nothing repeats (or the cycle is degenerate). Shared by the two
+	// places that need it - reading an instance's loop phase, and restoring that phase on a refresh -
+	// so the two can never disagree about where the loop starts.
+	[[nodiscard]] bool repeating_cycle(const effect_layer& layer, double& stage_start, double& cycle) const;
+	// How far into its repeating stage's current cycle an instance at `life` sits.
+	[[nodiscard]] double burn_cycle_offset(const effect_layer& layer, double life) const;
+	// For a one_per_tile layer: if this effect is already burning on that tile, hand it to THIS layer
+	// with a full life again and report true, so the caller spawns nothing. The tile's fire belongs to
+	// whoever placed it last - it adopts that spell's duration and look - but resumes at the same point
+	// in its loop, so it does not visibly restart.
+	[[nodiscard]] bool refresh_tile_instance(const effect_layer& layer, int layer_order, double world_x,
+	                                        double world_y, double light_scale);
+	// Resolve one [a, b] whole-tile step to a ground-pixel offset. World space (facing_space false) takes
+	// the step as-is; facing space reads it as `a` steps FORWARD plus `b` steps RIGHT of `dir`. Shared by
+	// the emitter pattern (which places an impact around one aim point) and the volley spread (which
+	// re-aims whole shots), so the two can never drift apart on what "two tiles right" means.
+	static void tile_step_offset(const std::pair<int, int>& step, hb::shared::game::direction dir,
+	                             bool facing_space, double& off_x, double& off_y);
 	// A layer's per-frame delay (ms): its own override if set, else the effect's frame_ms.
 	[[nodiscard]] double resolved_frame_ms(const effect_layer& layer) const;
-	// The time window (seconds) a jitter level spreads a volley's shots over - and the spell's cast_length.
-	[[nodiscard]] static double jitter_window(jitter_mode mode);
+	// Whether a layer produces anything at all. An empty `effect` is usually a pure timing layer, but a
+	// beam draws geometry rather than a sprite, so it spawns on an empty effect too.
+	[[nodiscard]] static bool layer_spawns(const effect_layer& layer);
+	// How many instances a layer's emitter produces: one per authored anchor, or one per TILE when a
+	// pattern is given, unless `count` overrides - capped at max_emitter_instances.
+	//
+	// Shared deliberately. The spawn path and the derived cast lock both need this number, and when they
+	// each carried their own copy the two drifted: the lock's copy missed the cap and treated a beam-only
+	// layer as spawning nothing, so a mistyped count over-rooted the caster and a bolt's jitter never
+	// reached the lock at all.
+	[[nodiscard]] static int layer_instance_count(const effect_layer& layer);
+	// The longest the whole cast streams for: the volley's jitter span plus the widest emitter jitter span
+	// any of its layers adds on top. This is what cast_length falls back to when cast_seconds is absent.
+	[[nodiscard]] static double jitter_total_span(const spell_def& def);
 	// The absolute sheet frame a flying projectile LAYER shows at `life` seconds: a directional sheet walks
 	// its dir block; a plain (non-directional) layer animates its frame_start/frames window, so a glow overlay
 	// can ride the missile. Loops unless the layer is play-once (then it holds the last frame).
@@ -213,17 +415,70 @@ private:
 	// layer index chosen ONCE for the whole cast (order / random_cast); `random` re-rolls each shot.
 	[[nodiscard]] std::vector<const effect_layer*> active_layers(const layer_group& group, int shot_index,
 	                                                             int cast_pick) const;
+	// --- procedural bolts -------------------------------------------------------------------------
+	// The shared beam strip, built on first use (it needs a renderer, so not in the constructor).
+	void ensure_beam_texture(renderer& target) const;
+	// Resolves one authored beam end to a world point for this instance.
+	[[nodiscard]] static world_point beam_point(const beam_end& end, const live_fx& fx);
+	// Builds one flicker's path from a to b by midpoint displacement: split every span, push each new
+	// midpoint sideways by a halving amount. Appends the points (a first, b last) to `out`.
+	static void build_bolt_path(std::vector<world_point>& out, world_point a, world_point b, int splits,
+	                            double jitter, double roughness, std::mt19937& rng);
+	// Draws one polyline as stacked quads (wide dim glow, then thin bright core). `lit_fraction` is how
+	// much of the path, measured from its END (the impact), the return stroke has already brightened -
+	// 1 lights the whole channel, 0 leaves it all at the dim leader level.
+	void draw_bolt_path(renderer& target, const camera& view, const std::vector<world_point>& path,
+	                    const beam_spec& spec, double alpha, double lit_fraction) const;
+	// A strike's phase readout at `life` seconds: how bright it is, how much of the channel the return
+	// stroke has lit, and whether the shape has locked (contact made).
+	struct beam_phase
+	{
+		bool alive = false;
+		bool locked = false;    // the return stroke has connected: stop re-rolling the shape
+		double alpha = 0.0;     // 0..1 brightness of the channel
+		double lit_fraction = 0.0;
+		int shape_step = 0;     // which leader shape to draw (ignored once locked)
+	};
+	[[nodiscard]] static beam_phase beam_phase_at(const beam_spec& spec, double life);
+	[[nodiscard]] static double beam_total_seconds(const beam_spec& spec);
+	// The whole bolt for one live instance at `life` seconds: the main path plus its forks.
+	void draw_beam(const live_fx& fx, renderer& target, const camera& view, double life) const;
+	// One polyline the world pass drew this frame - the main channel or a single fork - kept for the
+	// LIGHT pass. That pass runs after the whole world draw, and rebuilding the shape there would mean
+	// re-seeding the generator a second time outside the draw: a glow free to disagree with the bolt it
+	// is meant to hug. Recording what was actually drawn cannot drift.
+	struct bolt_glow
+	{
+		const beam_spec* spec = nullptr; // colours + authored path_light; lives in m_defs, stable all frame
+		std::vector<world_point> path;   // WORLD px, exactly the points that were drawn
+		double alpha = 0.0;              // the channel alpha this polyline was drawn at
+		double lit_fraction = 0.0;       // how much of it, from the END, the return stroke has lit
+	};
+	// The wide falloff strip the glow ribbon stretches, built on first use (it needs a renderer).
+	void ensure_beam_glow_texture(renderer& target) const;
+	// One additive ribbon per gathered channel, at `peak_alpha` (its strength for path_light 1 on a fully
+	// lit channel). Both public glow passes below are this same draw at different strengths.
+	void draw_bolt_ribbon(renderer& target, const camera& view, double peak_alpha) const;
+
 	// Spawn one layer's emitter instances (its position offsets x count, each + scatter) into m_live, as
 	// projectile or impact, timed by start_delay + flight.
-	void spawn_layer_instances(const effect_layer& layer, bool is_projectile, hb::shared::game::direction dir,
+	void spawn_layer_instances(const effect_layer& layer, int layer_order, bool is_projectile,
+	                           hb::shared::game::direction dir,
 	                           double from_x, double from_y, double to_x, double to_y, double flight,
 	                           double start_delay, double cast_launch_height);
 
 	effect_player& m_effects;
+	mutable std::unique_ptr<texture> m_beam_texture;      // the shared beam strip, built on first bolt
+	mutable std::unique_ptr<texture> m_beam_glow_texture; // the wide strip the glow ribbon rides
+	mutable std::vector<bolt_glow> m_bolt_glows;          // this frame's channels: world pass -> light pass
 	std::unordered_map<std::string, spell_def> m_defs;
 	std::vector<spell_entry> m_list; // authored order, for the spell book Magic tab
 	std::vector<live_fx> m_live;
-	mutable std::mt19937 m_rng{0x5ca77e7u}; // emitter scatter (cosmetic, per-cast; fixed seed = reproducible)
+	// Shared by every random draw a cast makes: emitter scatter, volley target spread, random/random_cast
+	// layer picks, and both jitter levels. All cosmetic. The fixed seed makes a SESSION reproducible, but
+	// consumption is data-dependent - authoring a new random draw into one spell shifts every later draw,
+	// so other spells' scatter and layer picks move too.
+	mutable std::mt19937 m_rng{0x5ca77e7u};
 };
 
 } // namespace hb::client

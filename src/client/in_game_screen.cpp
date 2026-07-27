@@ -104,6 +104,15 @@ constexpr int cursor_frame_sword = 3;       // attack an attackable target
 constexpr int cursor_frame_friendly = 4;    // a friendly ally (no attack)
 constexpr int cursor_frame_cast = 5;        // an armed spell-book effect (a click casts, not moves)
 
+// what a running step kicks up, played straight through the effect player (no spell involved): dust on
+// dry ground, a water splash once it is raining. Offset this far to alternating sides so successive
+// puffs read as left/right footfalls. The wet threshold sits below the drizzle anchor (0.3) so any
+// visible rain counts; weather01 is already shelter-zeroed, so indoor/underground maps stay dry.
+constexpr std::string_view run_dust_effect = "footprint_dry";
+constexpr std::string_view run_splash_effect = "footprint_rain";
+constexpr double run_dust_foot_offset = 4.0;
+constexpr double run_wet_ground_threshold = 0.15;
+
 // where a cast spawns on the caster: a nominal humanoid body height and the fraction up it a spell
 // launches from (the missile starts ~this far up the body, then descends to the target tile). Nominal for
 // now (the player); a per-caster height can replace it once creatures cast.
@@ -870,6 +879,12 @@ void in_game_screen::apply_warp(const hb::shared::net::world_warp& warp)
 	// across the teleport and float over the destination when it fades in - the swap must reveal a clean scene.
 	m_damage_numbers.clear();
 	m_pending_impacts.clear();
+	// Same reasoning for live spell/effect instances: they are anchored to ABSOLUTE world pixels on the
+	// map being left, and they light the scene and claim casters' shadows while they run. A short burst
+	// hid this (the longest is about a second, inside the warp fade), but a sustained effect would keep
+	// burning at the old map's coordinates for the rest of its life after the swap.
+	m_spells.clear();
+	m_effects.clear();
 #ifdef DEF_CLAUDE_TESTING
 	m_creature_spawns.clear();
 #endif
@@ -1319,6 +1334,7 @@ shadow_projection in_game_screen::combined_projection_at(double world_x, double 
 void in_game_screen::draw_world_sorted(renderer& target, double extra_seconds)
 {
 	m_firefly_glows.clear(); // regathered by every tree drawn this frame (the light pass reads it)
+	m_spells.clear_bolt_glows(); // same seam: refilled by every bolt drawn below, read by the light pass
 	const int player_x = m_player.tile_x();
 	const int player_y = m_player.tile_y();
 	const int origin_x = m_camera.origin_x();
@@ -1345,6 +1361,12 @@ void in_game_screen::draw_world_sorted(renderer& target, double extra_seconds)
 		int streak_index = -1; // >= 0 = a falling rain streak, drawn by the weather at this index
 		int effect_index = -1; // >= 0 = a live effect-preview instance (effect_player), in the air
 		int spell_index = -1;  // >= 0 = a live spell projectile/impact (spell_player), in the air
+		// Tie-break for co-located spell layers: the authored layer index, so a multi-layer impact draws
+		// in the order spells.json lists it. Sort stability alone is NOT enough - a volley pushes
+		// shot-major (shot0-L0, shot0-L1, shot1-L0, ...) so layers interleave by shot, and a one_per_tile
+		// refresh reuses an existing slot while its siblings append, leaving the refreshed layer at an
+		// older index than layers authored before it.
+		int layer_order = 0;
 	};
 	constexpr int streak_draw_tie = 2; // a streak draws after the object/entity on its impact tile
 	constexpr int air_draw_tie = 2;    // effects/projectiles are in the air over their tile (like a streak)
@@ -1442,14 +1464,22 @@ void in_game_screen::draw_world_sorted(renderer& target, double extra_seconds)
 		d.tile_x = static_cast<int>(std::floor(world_x / tile_pixels));
 		d.tie = air_draw_tie;
 		d.spell_index = static_cast<int>(s);
+		d.layer_order = m_spells.world_sprite_order(s);
 		items.push_back(d);
 	}
 
-	std::ranges::sort(items, [](const draw_item& a, const draw_item& b)
+	// layer_order is an EXPLICIT key, not a reliance on sort stability. Co-located spell layers share
+	// tile_y/tile_x/tie, and with mixed blends their order is visible - an opaque layer swapping above and
+	// below its additive siblings flickers (the four-layer worm-bite found this). Push order alone does
+	// not encode it: a volley pushes shot-major, so layers interleave by shot, and a one_per_tile refresh
+	// reuses an existing slot while its siblings append. Sorting on the authored index fixes both.
+	// Still stable, so equal-order items (everything that is not a spell layer) keep their gather order.
+	std::ranges::stable_sort(items, [](const draw_item& a, const draw_item& b)
 	{
 		if (a.tile_y != b.tile_y) return a.tile_y < b.tile_y;
 		if (a.tile_x != b.tile_x) return a.tile_x < b.tile_x;
-		return a.tie < b.tie;
+		if (a.tie != b.tie) return a.tie < b.tie;
+		return a.layer_order < b.layer_order;
 	});
 
 	// the shadow style, read live so the 'o' toggle takes effect immediately.
@@ -1747,7 +1777,12 @@ void in_game_screen::register_dialogs()
 	// shop's capability flags and every action routes back over the wire.
 	m_dialogs.register_dialog(dialog_id::shop, [this]() { return make_shop_dialog(); });
 	m_dialogs.register_dialog(dialog_id::spell_book, [this]() { return make_spell_book_dialog(); });
-	m_effects.load(m_context.archives); // effects.hba -> the spell-book list + playback (dev preview)
+	// effects.hba -> the spell-book list + playback (dev preview). A failure here empties the whole
+	// catalogue and every spell silently draws nothing, so say so rather than leaving it to be guessed.
+	if (!m_effects.load(m_context.archives))
+	{
+		log::error("effect catalogue failed to load - magic will not draw");
+	}
 	m_spells.load(m_context.archives);  // data/spells.json (inside effects.hba) -> the Magic tab + casting
 	m_spells.preload(m_context.target, m_context.archives); // load the effects the spells compose, up front
 	m_dialogs.register_dialog(dialog_id::entering, []() { return std::make_unique<entering_dialog>(); });
@@ -2836,6 +2871,22 @@ void in_game_screen::advance_along_path()
 	const bool running = (m_context.shift_down || m_context.game.run_toggle) &&
 	                     (!m_networked || m_vitals.sp > 0);
 	m_player.start_move(dir, running); // predict immediately (optimistic)
+	if (running)
+	{
+		// a run kicks dust off the tile being LEFT (the foot pushing off), one puff per step; walking
+		// raises none - the 1999 client drew this sprite only for a run or a tremor
+		// (reference/original/Client/Game.cpp:5787, "Traces de pas ou Tremor"). The puff alternates a few
+		// px to either side so consecutive steps read as left/right footfalls instead of one dead-centre
+		// trail; the offset matches the run sheet's own planted foot, which alternates about +/-4 px.
+		m_run_dust_left_foot = !m_run_dust_left_foot;
+		const double foot = m_run_dust_left_foot ? -run_dust_foot_offset : run_dust_foot_offset;
+		const std::string_view kicked = m_weather.weather01() > run_wet_ground_threshold
+		                                    ? run_splash_effect  // wet ground splashes instead
+		                                    : run_dust_effect;
+		m_effects.spawn_once(kicked, from_x * tile_pixels + tile_pixels / 2.0 + foot,
+		                     from_y * tile_pixels + tile_pixels / 2.0, m_context.target,
+		                     m_context.archives);
+	}
 	++m_path_index;
 	if (m_networked)
 	{
@@ -4461,8 +4512,8 @@ void in_game_screen::handle_event(const event& incoming)
 			const double to_y = tile.y * tile_pixels + tile_pixels / 2.0;
 			m_spells.cast(m_cast_spell_id, dir, from_x, from_y, to_x, to_y,
 			              cast_launch_fraction * caster_body_height);
-			// a streamed cast holds the player still for its cast_length (0 for an instant/uniform spell): stop
-			// any current walk and lock movement until the volley finishes launching.
+			// a streamed cast holds the player still for its cast_length (0 for an instant spell, or one that
+			// authors cast_seconds 0): stop any current walk and lock movement until it finishes launching.
 			m_cast_lock_seconds = m_spells.cast_length(m_cast_spell_id);
 			if (m_cast_lock_seconds > 0.0)
 			{
@@ -6129,6 +6180,10 @@ void in_game_screen::render(renderer& target)
 						      alpha});
 				}
 			}
+			// each bolt's channel glow: a ribbon of light laid along its OWN jagged path, INSIDE the
+			// layer so the whole channel lifts the night ambient at once. This replaces a chain of
+			// point lights up the path, which beaded into one fixed-size halo per node.
+			m_spells.draw_bolt_light(target, m_camera);
 			// the lightning wash is REAL LIGHT: added into the layer so the strike genuinely lights
 			// the scene (night ambient and cloud shadows wash out under it)
 			m_weather.draw_lightning_light(target);
@@ -6197,6 +6252,11 @@ void in_game_screen::render(renderer& target)
 						color{light.tint.r, light.tint.g, light.tint.b, shine_alpha});
 				}
 			}
+			// the same channel ribbon over the composited world: the multiply layer above can only
+			// scale a cast shadow, so this is the pass that puts the bolt's light INSIDE a shadow it
+			// crosses - and the only one that shows by day, when a near-white ambient leaves the light
+			// layer nothing to lift
+			m_spells.draw_bolt_kicker(target, m_camera);
 			// the lightning's over-expose kicker: alive only through the bright phase, on top of the
 			// lit world - the multiply ceiling cannot white-out, so this small additive pass does
 			m_weather.draw_lightning_kicker(target);

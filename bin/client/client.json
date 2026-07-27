@@ -24,7 +24,7 @@
   },
   "graphics": {
     "action_bar_scale": 1.0,
-    "antialiasing": false,
+    "antialiasing": true,
     "aspect_mode": "stretch",
     "cursor_scale": 0.699999988079071,
     "damage_numbers_sprite_font": true,

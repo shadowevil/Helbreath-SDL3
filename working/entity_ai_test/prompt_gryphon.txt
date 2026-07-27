@@ -1,0 +1,70 @@
+Gryphon - standing idle, facing N (back view), 8 frames.
+Attach "art reference image.png" with this prompt.
+
+================================================================================
+
+Using the attached sprite sheet's art style, generate a gryphon.
+
+CONFIG
+  Creature : gryphon - eagle head, feathered neck and wings, eagle foreclaws, lion
+             hindquarters, tufted lion tail
+  Facing   : N (seen from BEHIND)
+  Action   : stand
+  Frames   : 8
+  Motion   : chest and shoulders rise and settle 2 px; head turns slowly left-to-right
+             and back across the cycle, 2-3 px of travel; tail tip drifts 1-2 px. All
+             four feet stay planted and completely motionless.
+  Loop     : seamless loop
+  Height   : 3 tiles (~96 px)
+  Output   : one sheet, uniform cells
+
+POSE & FACING
+The WHOLE figure commits to N - head, body, limbs and tail together. This is a BACK
+view: you see the back of the head and the back of the neck, and NO face, beak profile
+or eye except as the head turns slightly within its 2-3 px sweep. Do not turn the head
+to a side profile while the body faces away, and do not fall back on a stock side-on
+pose.
+Every weight-bearing limb rests ON the contact line and reads as planted and load-
+bearing - no limb floating in space, none cut off mid-air, none hovering above the
+ground. From behind, the lion hind legs carry the weight and read clearly; the eagle
+foreclaws are partly occluded by the body and must still meet the same ground line, not
+hang at the sides. The stance is balanced and symmetric.
+
+ANIMATION
+Produce exactly 8 frames of a standing idle: chest and shoulders rise and settle, the
+head sweeps left-to-right and back, the tail tip drifts. The loop is seamless - frame 8
+must lead back into frame 1 with no jump - so ease the motion in and out rather than
+stepping it linearly: rise over frames 1-4 and settle over 5-8.
+Motion must be LEGIBLE: every part named in Motion changes by at least 1 whole pixel
+between consecutive frames, and no two consecutive frames are identical. At this scale
+motion is whole pixels - 1-3 px of travel, never a sub-pixel shimmer.
+Parts NOT named in Motion - the feet above all - stay pixel-identical between frames:
+no drift, jitter or silhouette wobble. Canvas, framing and the ground contact point stay
+FIXED across all frames.
+
+GEOMETRY / CAMERA
+The ground plane is 2:1 isometric (a ground square reads as a diamond twice as wide as
+tall, ~30 deg elevation) - but CHARACTERS ARE NOT DRAWN AT THAT ANGLE. Draw the figure
+as a near-orthographic elevation with only a slight downward tilt (~15-25 deg): a side
+view is a flat profile, and a front view shows the face straight on with almost no
+scalp or shoulder-top visible. No bird's-eye view, and no vertical foreshortening of
+the figure.
+Scale: the world is a 32 px tile grid - that is the yardstick. Calibration point: a
+human stands 56 px tall (~1.75 tiles) and ~25 px wide. Size the gryphon to about 3
+tiles (~96 px) tall against that yardstick, and let the frame be whatever it needs to
+be.
+Anchor: the ground contact point is the horizontal centre of the stance at the contact
+line. Art may extend a few px below it (feet, the tail tuft). Report it per frame.
+
+STYLE / OUTPUT
+Match the attached sprites: limited palette, hard pixel edges, chunky readable forms,
+dithering rather than smooth gradients. Key light from the LOWER-RIGHT. Do NOT paint a
+drop shadow or ground contact shadow - the engine casts its own from the silhouette.
+Background: flat pure magenta #FF00FF, used nowhere in the gryphon's palette, with NO
+anti-aliasing or soft blending against it - every edge pixel is either creature or key
+colour, so the background keys out cleanly.
+If working larger than the target, work at an INTEGER multiple of it and downscale so
+the result lands on exact pixels; the delivered art must have hard edges with no
+anti-aliased fringe.
+Output one sheet: uniform cells in play order, each gryphon at the SAME position within
+its cell, so frames can be cut mechanically.

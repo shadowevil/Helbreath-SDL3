@@ -709,7 +709,22 @@ void sdl_renderer::draw_tinted_scaled_max(const texture& source_texture, const r
 void sdl_renderer::draw_quad(const texture& source_texture, const rect& source,
                              const float (&corner_xs)[4], const float (&corner_ys)[4], const color& tint)
 {
+	render_quad(source_texture, source, corner_xs, corner_ys, tint, false);
+}
+
+void sdl_renderer::draw_quad_additive(const texture& source_texture, const rect& source,
+                                      const float (&corner_xs)[4], const float (&corner_ys)[4],
+                                      const color& tint)
+{
+	render_quad(source_texture, source, corner_xs, corner_ys, tint, true);
+}
+
+void sdl_renderer::render_quad(const texture& source_texture, const rect& source,
+                               const float (&corner_xs)[4], const float (&corner_ys)[4],
+                               const color& tint, bool additive)
+{
 	SDL_Texture* native = to_sdl(source_texture).get_native();
+	SDL_SetTextureBlendMode(native, additive ? SDL_BLENDMODE_ADD : SDL_BLENDMODE_BLEND);
 	// SDL_RenderGeometry ignores the texture color/alpha mods - modulation rides per-vertex instead
 	float texture_w = 0.0f;
 	float texture_h = 0.0f;
@@ -741,6 +756,7 @@ void sdl_renderer::draw_quad(const texture& source_texture, const rect& source,
 	}
 	constexpr int quad_indices[6] = {0, 1, 2, 0, 2, 3};
 	SDL_RenderGeometry(m_renderer, native, vertices, 4, quad_indices, 6);
+	SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
 }
 
 void sdl_renderer::fill_rect(const rect& area, const color& fill)

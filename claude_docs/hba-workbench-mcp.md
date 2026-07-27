@@ -105,8 +105,10 @@ string }` (failures set the MCP `isError` flag); `screenshot` returns image bloc
 | `select_frame` | `index` | Select a frame of the current spritesheet. |
 | `set_theme` | `mode` | `System` / `Light` / `Dark`. |
 | `set_backdrop` | `mode` | Viewer backdrop `Dark` / `Light` / `Grey`. |
-| `view_animation` | `backdrop?`, `speedMs?`, `play?`, `guides?` | Open the animation preview for the current sheet. |
-| `animation_control` | `action`, `frame?`, `speedMs?` | `play`/`pause`/`close`/`next`/`prev`/`first`/`last`/`goto`(+`frame`)/`guides_on`/`guides_off`. Stepping pauses playback and reports the current frame. |
+| `get_selection` | — | Frame indices currently multi-selected on the canvas. |
+| `export_frames_json` | `destFile`, `path?` | Write a sheet's whole frame table to a JSON file (bulk-edit externally, then re-import). |
+| `view_animation` | `backdrop?`, `speedMs?`, `play?`, `guides?`, `onion?` | Open the animation preview for the current sheet. `guides` = pixel grid + anchor crosshair; `onion` = the previous frame faint underneath (shows motion + pivot drift). |
+| `animation_control` | `action`, `frame?`, `speedMs?` | `play`/`pause`/`close`/`next`/`prev`/`first`/`last`/`goto`(+`frame`)/`guides_on`/`guides_off`/`onion_on`/`onion_off`. Stepping pauses playback and reports the current frame. |
 
 ### Full — mutate content (marks the archive dirty; save is explicit)
 | Tool | Args | Purpose |
@@ -114,13 +116,26 @@ string }` (failures set the MCP `isError` flag); `screenshot` returns image bloc
 | `add_frame` | `x`,`y`,`w`,`h`,`pivotX?`,`pivotY?` | Add a frame to the current sheet. |
 | `update_frame` | `index`,`x?`,`y?`,`w?`,`h?`,`pivotX?`,`pivotY?` | Change fields of a frame (omitted = unchanged). |
 | `remove_frame` | `index` | Remove a frame. |
+| `move_frame` | `index`, `to`, `path?` | Reorder a frame within the sheet. |
+| `combine_frames` | `indices?`, `path?` | Merge frames into their bounding-box union (pivot resets to 0,0); no `indices` = the current multi-selection. |
+| `select_frames` | `indices` | Set the canvas multi-selection (pairs with `combine_frames`). |
+| `delete_all_frames` | `path?` | Drop every frame rect (pixels kept). |
 | `center_pivot` | `index?` | Snap a frame's pivot to its centre. |
+| `center_all_pivots` | `path?` | Snap EVERY frame's pivot to its centre. **Destroys authored animation alignment** — see §5. |
+| `auto_rectangle` | `path?` | Detect frame rects from pixels (8-connected blobs, overlaps merged, reading order). Additive on an existing sheet; promotes a plain image to a sheet. |
+| `arrange_frames` | `tight?`,`columns?`,`spacing?`,`margin?`,`maxWidth?`,`maxHeight?`,`path?` | Repack a sheet's pixels + frame table (shelf-pack or grid). |
+| `import_frames_json` | `sourceFilePath`, `path?` | Replace a whole frame table from JSON — **the bulk-edit path** (pair with `export_frames_json`). |
+| `replace_frame` | `index`, `sourceFilePath`, `path?` | Replace one frame's pixels (image must match the frame's exact w/h). |
+| `extract_frame` | `index`, `destFile`, `format?`, `path?` | Export a single frame's pixels. |
+| `undo` / `redo` | — | Undo/redo the last edit to the entry on screen (per-entry history). |
 | `set_entry_text` | `path`, `text` | Replace a data/json entry's text. |
 | `add_file` | `entryPath`, `sourceFilePath`, `archive?` | Add a file from disk (overwrites existing path). |
 | `replace_entry` | `path`, `sourceFilePath` | Replace content in place (images decode to RGBA + update dims). |
 | `rename_entry` | `oldPath`, `newPath` | Rename/move an entry or a folder prefix. |
 | `delete_entry` | `path` | Delete an entry or a whole folder prefix. |
-| `save_archive` | `archive?` | Write to disk (the real, slow zstd save). |
+| `save_archive` | `archive?` | **Durable** write: returns only after the bytes are flushed and atomically swapped, and reports each file's path, size, and a **sha256 re-read from disk** as proof. Dirty clears only on success. |
+| `reload_archive` | `archive?`, `force?` | Re-open from disk, replacing the in-memory copy (validates trailer + content hashes). |
+| `quit` | `force?` | Graceful exit — **the only sanctioned way for automation to close the app**. Refuses mid-save, and on unsaved changes unless `force`. |
 | `extract_entry` | `path`, `destFile`, `format?` | Export one entry (images re-encoded png/webp; else raw). |
 | `extract_all` | `destDir`, `archive?` | Export the whole archive to a folder. |
 | `set_setting` | `key`, `value` | `autoSave`(bool), `compressionLevel`(1-22), `extractImageFormat`(png/webp), `backdrop`. |
@@ -136,12 +151,67 @@ string }` (failures set the MCP `isError` flag); `screenshot` returns image bloc
 3. **Screenshot to confirm.** Use `screenshot` (including spawned windows like `animation`) to verify a
    visual result. Step frames one at a time with `animation_control goto`/`next` for precise inspection.
 4. **Edit → save.** Mutations only change memory + mark the archive dirty; call `save_archive` to
-   persist. `get_state` shows `dirty` per archive.
+   persist. `get_state` shows `dirty` per archive, and the save reply proves the disk (§5).
+
+### Aligning a multi-frame effect animation
+
+A frame's pivot is its **motion path**, not decoration: the client blits at `anchor + pivot`, so the
+pivots alone decide whether a sheet reads as a rising column or a blob pulsing in place. The recipe
+that worked (energy_ball_3, 2026-07-25):
+
+1. **Read the intent from the 1999 pak.** Find the source sprite in
+   `reference/historical/projects/assetpack/recipes/effects.json` (`{"src": "effect5_002", "id":
+   "energy_ball_3"}` = `effect5.pak` sprite 2), then read its frame table: per-frame
+   `sx, sy, szx, szy, pvx, pvy` at `start + 104 + i*12`, where `start` is the int at `24 + N*8` and
+   the frame count is the int at `start + 100` (`reference/analysis/refined/asset-formats.md` §1).
+   Same pivot convention as ours, so those pivots are directly usable as the reference motion.
+2. **Solve it numerically, not by eye.** `export_frames_json`, then compute the pivots in a script -
+   e.g. ride each frame's CENTRE up a straight line between the original's first and last centre
+   heights, so the rise has no stutter (`pivotY = centre - h/2`, `pivotX = -w/2` to hold the column).
+   Simulate the result against a `caster_body_height` (80px) reference before committing; the client
+   math is just `dest = anchor + pivot`, so a simple compositing script predicts it exactly.
+3. **Apply in bulk** with `import_frames_json` (one call for the whole table), never frame-by-frame.
+4. **Confirm in the tool**: `view_animation` with `guides:true` (anchor crosshair) and `onion:true`,
+   then `animation_control goto` the first and last frames - frame 0 should sit at the crosshair and
+   the last frame well above it.
 
 ---
 
 ## 5. Notes & gotchas
 
+- **Saves are atomic and self-proving (fixed 2026-07-25).** `save_archive` returns only once the bytes
+  are flushed and atomically swapped over the old file, and its reply carries each file's size and a
+  **sha256 re-read from disk** - compare that to your own hash of the file and the save is verified in
+  one call. A crash mid-save leaves the complete old or complete new file, never a torn one. (History:
+  before this fix a save could be silently lost by killing the app right after it returned ok; the old
+  workaround of `close_archive` + `open_archive` to prove the disk is no longer needed, though
+  `reload_archive` still does it in one step.)
+- **Keep ONE archive open; close the others as soon as you are done with them** (binding working
+  rule). `save_archive` with no `archive` argument saves the ACTIVE archive, which is not necessarily
+  the one you just edited: with two archives open, a save landed on the wrong file (2026-07-25 - the
+  edits stayed unsaved in memory while an untouched 96 MB archive was rewritten). Two habits prevent
+  it: `close_archive` the moment an archive is no longer needed, and always pass `archive` explicitly
+  to `save_archive`. `get_state` lists what is open and which are dirty - check it before saving.
+- **Never `taskkill` the app - use the `quit` tool.** It refuses mid-save and on unsaved changes
+  (unless `force`), which is exactly the protection a hard kill bypasses.
+- **`extract_entry` / `get_frames` read the app's MEMORY, not the disk.** That is what you want while
+  editing, but it means they confirm an edit was *applied*, not that it was *saved*; the save proof is
+  the sha256 above.
+- **Pivots ARE a multi-frame effect's motion path** (the client blits at `anchor + pivot`), so any
+  bulk pivot operation replaces the animation, not just an offset. `center_all_pivots` on an already
+  authored sheet flattens its motion to a blob pulsing in place - reach for it only on a sheet whose
+  pivots were never authored. Nothing is lost by an accident here: edits are in-memory, `undo` has
+  per-entry history, and only `save_archive` touches the file.
+- **Reading a sheet's pivot state** (as of 2026-07-25: 117 unauthored / 30 authored / 1 fixed here):
+  the assetpack bake **strips every pivot to 0,0** and leaves them to be hand-authored per effect
+  afterwards (`reference/historical/projects/assetpack/main.cpp:221-224` and the recipe's own
+  description), so **all-zero = never authored yet** - that is the backlog, not a bug, and in practice
+  an effect gets its pivots authored when it is first brought into a spell. All-`(-w/2, -h/2)` instead
+  means someone centred it (a reasonable first pass, but it encodes no motion); `energy_ball_3` was
+  the only sheet in that state.
+  The 1999 pak's own per-frame pivots are the reference for authoring: same `anchor + pivot` convention
+  (`dX = sX + pvx`, `reference/original/Client/Sprite.cpp:105`), so they can be read straight out of
+  `reference/original/Helbreath/SPRITES/<pak>.pak` and used as the reference motion path.
 - **Local only.** The server binds `127.0.0.1` and requires the bearer token on every request. Nothing
   is sent off-machine.
 - **JSON path escaping.** Tool args are JSON — pass paths with **forward slashes** (`C:/dir/x.hba`) or

@@ -525,6 +525,8 @@ private:
 	std::vector<panel_item> m_equipped_items;
 	// running: effective run = holding shift (m_context.shift_down) OR the latched toggle (Ctrl+R, stored in
 	// m_context.game.run_toggle). Read only when a step STARTS (at a tile boundary), so it never flips mid-slide.
+	// flips each running step so the kicked-up dust alternates sides (left/right footfall)
+	bool m_run_dust_left_foot = false;
 	double m_repath_timer_seconds = 0.0;
 	double m_facing_timer_seconds = 0.0;
 
@@ -840,9 +842,10 @@ private:
 	// hit-flinch: while > 0 the player is staggered by a hit - the hit animation plays and movement is
 	// blocked (the server also rejects moves). Attacks are blocked via m_swing_busy_seconds (set alongside).
 	double m_player_flinch_seconds = 0.0;
-	// spell cast hold: while > 0 the caster must stand still (a streamed volley locks them for its cast_length,
-	// derived from the spell's jitter). Movement is blocked (issue_move_to + advance_along_path); counts down in
-	// update(). 0 = free to move. An instant (uniform) cast sets 0, so it never locks.
+	// spell cast hold: while > 0 the caster must stand still. The hold is the spell's authored cast_seconds
+	// when it sets one, else derived from how long its jitter chain streams for. Movement is blocked
+	// (issue_move_to + advance_along_path); counts down in update(). 0 = free to move - either an unjittered
+	// instant spell, or one that authors cast_seconds 0 to stay castable on the move.
 	double m_cast_lock_seconds = 0.0;
 	// dead: killed and awaiting a player-triggered revive. The dying animation plays out (one-shot, holds its
 	// final frame) and the player is immovable + cannot act until the Settings "Revive" button warps them home

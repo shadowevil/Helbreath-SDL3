@@ -94,7 +94,9 @@ bool effect_player::load(asset_archives& archives)
 	nlohmann::json doc;
 	try
 	{
-		doc = nlohmann::json::parse(bytes);
+		// ignore_comments, matching spells.json - the catalogue is hand-authored and wants explaining.
+		// Without this a single // in the manifest fails the WHOLE parse, and every effect goes missing.
+		doc = nlohmann::json::parse(bytes, nullptr, true, true);
 	}
 	catch (const nlohmann::json::exception& error)
 	{
@@ -137,10 +139,85 @@ bool effect_player::load(asset_archives& archives)
 				                       (*tint)[2].get<std::uint8_t>(), 255};
 			}
 		}
+		if (const auto opt = record.find("one_per_tile"); opt != record.end() && opt->is_boolean())
+		{
+			def.one_per_tile = opt->get<bool>();
+		}
+		// Optional named stages. Every read is type-guarded rather than using value(): this manifest will
+		// eventually be refreshed from the server's content cache, and nlohmann throws on a type mismatch
+		// - which would escape load() and take the client down instead of skipping one bad record.
+		if (const auto stages = record.find("stages"); stages != record.end() && stages->is_array())
+		{
+			for (const nlohmann::json& entry : *stages)
+			{
+				if (!entry.is_object())
+				{
+					continue;
+				}
+				stage_def stage;
+				if (const auto id_it = entry.find("id"); id_it != entry.end() && id_it->is_string())
+				{
+					stage.id = id_it->get<std::string>();
+				}
+				if (stage.id.empty())
+				{
+					log::warning("effect '{}' has a stage with no id - skipped", id);
+					continue;
+				}
+				if (const auto it = entry.find("frame_start"); it != entry.end() && it->is_number())
+				{
+					stage.frame_start = std::max(0, it->get<int>());
+				}
+				if (const auto it = entry.find("frames"); it != entry.end() && it->is_number())
+				{
+					stage.frame_count = std::max(1, it->get<int>());
+				}
+				if (const auto it = entry.find("repeat"); it != entry.end() && it->is_boolean())
+				{
+					stage.repeat = it->get<bool>();
+				}
+				def.stages.push_back(std::move(stage));
+			}
+		}
 		const std::string blend_name = record.value("blend", std::string("add"));
 		def.default_blend = blend_name == "none"    ? blend_mode::none
 		                    : blend_name == "blend" ? blend_mode::alpha
 		                                            : blend_mode::additive;
+		// Authoring diagnostics, run ONCE here rather than per spawn. None is fatal: a mis-authored effect
+		// should degrade visibly and say why, not refuse to load.
+		//
+		// Overlapping stages are the expensive slip - an ignite ending on the frame a burn starts plays it
+		// twice on entry and again every cycle, a stutter that is easy to see and hard to trace back.
+		// GAPS are deliberately not flagged; skipping a frame can be intentional.
+		for (std::size_t a = 0; a < def.stages.size(); ++a)
+		{
+			const stage_def& first = def.stages[a];
+			// a range past the sheet would otherwise be absorbed silently by the draw's clamp - and the
+			// clamp is to the whole SHEET, so on a shared sheet it would draw a NEIGHBOURING effect
+			if (first.frame_start < def.frame_start
+			    || first.frame_start + first.frame_count > def.frame_start + def.frame_count)
+			{
+				log::warning("effect '{}' stage '{}' runs outside the effect's own frames", id, first.id);
+			}
+			for (std::size_t b = a + 1; b < def.stages.size(); ++b)
+			{
+				const stage_def& second = def.stages[b];
+				if (first.frame_start < second.frame_start + second.frame_count
+				    && second.frame_start < first.frame_start + first.frame_count)
+				{
+					log::warning("effect '{}' has overlapping stage frames - needs a second look", id);
+					a = def.stages.size(); // one warning per effect is enough to send someone looking
+					break;
+				}
+			}
+		}
+		// A light source does not occlude light: fire brightens the ground under it rather than darkening
+		// it. The combination is almost always a mistake, so say so.
+		if (def.light.enabled && def.casts_shadow)
+		{
+			log::warning("effect '{}' both emits light and casts a shadow - a light source should not "
+			             "occlude light", id);
+		}
 		m_ids.push_back(id);
 		m_defs.emplace(id, std::move(def));
 	}
@@ -238,14 +315,17 @@ void effect_player::update(double step_seconds)
 }
 
 void effect_player::draw_one(renderer& target, const camera& view, const loaded_effect& art, int frame_index,
-                             double world_x, double world_y, blend_mode blend) const
+                             double world_x, double world_y, blend_mode blend,
+                             const std::optional<color>& tint_override) const
 {
 	if (art.tex == nullptr || art.frames.empty())
 	{
 		return;
 	}
-	// the effect's sprite colour-mod (white for almost every effect = unchanged; green for a poison recolour)
-	const color full{art.tint.r, art.tint.g, art.tint.b, 255};
+	// the sprite colour-mod: a caller's per-draw override, else the effect's own (white for almost every
+	// effect = unchanged; green for a poison recolour)
+	const color base = tint_override.value_or(art.tint);
+	const color full{base.r, base.g, base.b, 255};
 	const int total = static_cast<int>(art.frames.size());
 	const int index = std::clamp(frame_index, 0, total - 1);
 	const hb::shared::sprite_sheet::sprite_frame& f = art.frames[static_cast<std::size_t>(index)];
@@ -364,6 +444,29 @@ double effect_player::frame_ms(std::string_view id) const
 	return it == m_defs.end() ? 70.0 : it->second.frame_ms;
 }
 
+std::span<const effect_player::stage_def> effect_player::stages_of(std::string_view id) const
+{
+	const auto it = m_defs.find(std::string(id));
+	return it == m_defs.end() ? std::span<const stage_def>{} : std::span<const stage_def>{it->second.stages};
+}
+
+bool effect_player::one_per_tile(std::string_view id) const
+{
+	const auto it = m_defs.find(std::string(id));
+	return it != m_defs.end() && it->second.one_per_tile;
+}
+
+void effect_player::window_of(std::string_view id, int& frame_start, int& frame_count) const
+{
+	const auto it = m_defs.find(std::string(id));
+	if (it == m_defs.end())
+	{
+		return; // unknown effect: leave the caller's own defaults alone
+	}
+	frame_start = it->second.frame_start;
+	frame_count = it->second.frame_count;
+}
+
 effect_player::blend_mode effect_player::default_blend(std::string_view id) const
 {
 	const auto it = m_defs.find(std::string(id));
@@ -449,14 +552,15 @@ void effect_player::collect_lights(std::vector<live_light>& out) const
 }
 
 void effect_player::draw_frame(renderer& target, const camera& view, std::string_view id, int frame_index,
-                               double world_x, double world_y, blend_mode blend) const
+                               double world_x, double world_y, blend_mode blend,
+                               const std::optional<color>& tint_override) const
 {
 	const auto it = m_art.find(std::string(id));
 	if (it == m_art.end())
 	{
 		return; // not preloaded - the spell must preload the effects it composes
 	}
-	draw_one(target, view, it->second, frame_index, world_x, world_y, blend);
+	draw_one(target, view, it->second, frame_index, world_x, world_y, blend, tint_override);
 }
 
 } // namespace hb::client

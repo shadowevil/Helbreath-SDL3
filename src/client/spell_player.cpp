@@ -3,6 +3,7 @@
 #include "asset_archives.h"
 #include "camera.h"
 #include "renderer.h"
+#include "ui_effects.h" // make_beam (the bolt's soft-edged strip)
 
 #include "shared/game/tile_registry.h" // tile_pixels
 #include "shared/util/log.h"
@@ -27,11 +28,249 @@ constexpr std::string_view manifest_path = "data/spells.json";
 constexpr double min_flight_seconds = 0.05; // a same-tile cast still shows a brief travel
 constexpr double ground_ellipse_squash = 0.5; // scatter y-range vs x-range: 2:1 so it lands on the floor
 
-// The seconds a jitter level spreads a volley's `count` shots over (each shot launches at a random time in
-// [0, window]) - also the spell's cast_length, the stationary hold. Named levels, not a raw authored number.
-constexpr double jitter_window_small = 0.30;
-constexpr double jitter_window_medium = 0.70;
-constexpr double jitter_window_large = 1.30;
+// --- procedural bolts ---
+constexpr int beam_texture_size = 16;      // the beam strip's own size; it is stretched far past this
+constexpr int max_bolt_splits = 7;         // 2^7 = 128 segments, well past what reads at this scale
+constexpr int max_bolt_forks = 6;
+constexpr double glow_pass_alpha = 0.45;   // the wide outer pass against the core's full strength
+constexpr double fork_alpha = 0.6;         // branches are dimmer than the main channel
+constexpr double fork_reach = 0.45;        // how far down the remaining drop a branch gets
+constexpr double fork_spread = 60.0;       // px a branch may wander sideways from straight down
+constexpr std::uint32_t locked_shape_salt = 0x10c1eu; // the frozen post-contact shape's seed mix
+constexpr float beam_light_radius_tiles = 6.0f;       // the strike's light pool where it earths
+
+// --- the channel glow: a ribbon of light laid along the bolt's own path ---------------------------
+constexpr int beam_glow_texture_size = 64;    // the wide falloff strip; stretched far past this
+constexpr double beam_glow_width_gain = 5.0;  // ribbon width as a multiple of the channel's glow_width
+constexpr double max_beam_glow_width = 200.0; // glow_width is authored unbounded; this ribbon is 5x it
+// A short branch must not get a ribbon wider than it is long - that is a discrete blob of light, the
+// very artefact this replaces, just moved to the fork tips. Wide bolts keep the gain; short ones scale.
+constexpr double max_beam_glow_width_per_length = 0.4;
+// The path is thinned before it is stretched: a mitred strip folds in on itself where a turn is
+// tighter than its own half-width, and the overlap double-brightens. Kept well under the half-width so
+// the ribbon still tracks the bolt's kinks - thinning to the half-width itself straightens it out.
+constexpr double beam_glow_min_step_per_width = 0.3;
+constexpr double beam_glow_end_stub_fraction = 0.5; // a stub last segment folds into the one before it
+constexpr double min_mitre_length = 0.001;          // below this the two joint normals cancel (a hairpin)
+// The return stroke's front is a GRADIENT across this fraction of the path, not a hard segment edge.
+// The channel gets away with a hard edge (6px segments inside an 11px glow); at ribbon scale the same
+// step is a bright band marching down the screen in chunks.
+constexpr double beam_glow_surge_ramp = 0.12;
+constexpr double beam_glow_taper_segments = 2.0; // ends fade over this many segments, so none is cut square
+constexpr double beam_glow_light_alpha = 200.0;  // in the light layer at path_light 1: the channel's light
+constexpr double beam_glow_kicker_alpha = 60.0;  // over the composited world: light inside a crossed shadow
+constexpr double min_light_pass_alpha = 0.5;     // a pass under half a step rounds away to nothing
+constexpr double max_beam_path_light = 8.0;      // ceiling on the overdrive (a typo must not cost 1000s of quads)
+
+// Blend two colours; t = 0 is `from`, 1 is `to`. Alpha rides `from` - the callers here carry alpha
+// separately (as a light intensity or a per-segment fade) and only ever want the hue mixed.
+color mix_color(const color& from, const color& to, double t)
+{
+	const auto channel = [t](std::uint8_t a, std::uint8_t b)
+	{
+		return static_cast<std::uint8_t>(std::clamp(a + (b - a) * t, 0.0, 255.0));
+	};
+	return color{channel(from.r, to.r), channel(from.g, to.g), channel(from.b, to.b), from.a};
+}
+
+// One vertex of the glow ribbon's spine: where the channel passes on SCREEN, the unit normal its two
+// strip edges hang off there, and how far along the ORIGINAL path it sits.
+struct ribbon_vertex
+{
+	double x = 0.0;
+	double y = 0.0;
+	double normal_x = 0.0;
+	double normal_y = 0.0;
+	double along = 0.0; // 0 at the path's start, 1 at its end - survives the thinning below
+};
+
+// The unit perpendicular of the (ax, ay)->(bx, by) segment (screen +y is down), plus the segment's own
+// length so a caller that needs both does not take the square root twice. Zero normal for a zero-length
+// segment; the caller decides whether that is a skip or a harmless zero.
+double segment_normal(double ax, double ay, double bx, double by, double& normal_x, double& normal_y)
+{
+	const double dx = bx - ax;
+	const double dy = by - ay;
+	const double len = std::sqrt(dx * dx + dy * dy);
+	normal_x = len > 0.0 ? -dy / len : 0.0;
+	normal_y = len > 0.0 ? dx / len : 0.0;
+	return len;
+}
+
+// The same, for two ribbon vertices.
+double segment_normal(const ribbon_vertex& a, const ribbon_vertex& b, double& normal_x, double& normal_y)
+{
+	return segment_normal(a.x, a.y, b.x, b.y, normal_x, normal_y);
+}
+
+// Read an authored tile pattern: `tiles` as [[dx, dy], ...] plus the `space` it is read in ("facing"
+// rotates it with the cast; "world", the default, is absolute). Two schema keys carry this same shape -
+// an emitter's pattern around one aim point, and a volley's per-shot aim pattern - and they already
+// share tile_step_offset for interpretation, so they share the reader too.
+void parse_tile_pattern(const nlohmann::json& block, std::vector<std::pair<int, int>>& tiles,
+                        bool& facing_space)
+{
+	if (const auto ts = block.find("tiles"); ts != block.end() && ts->is_array())
+	{
+		for (const nlohmann::json& step : *ts)
+		{
+			if (step.is_array() && step.size() >= 2)
+			{
+				tiles.emplace_back(step[0].get<int>(), step[1].get<int>());
+			}
+		}
+	}
+	if (const auto space = block.find("space"); space != block.end() && space->is_string())
+	{
+		facing_space = space->get<std::string>() == "facing";
+	}
+}
+
+// Read an authored [r, g, b] colour. Left unchanged when the key is absent or malformed, so every
+// caller can seed `out` with its own default first. One reader, because the copies of this that grew
+// across the spell and effect loaders had already drifted on how they narrow an out-of-range channel.
+void parse_rgb(const nlohmann::json& block, const char* key, color& out)
+{
+	const auto c = block.find(key);
+	if (c == block.end() || !c->is_array() || c->size() < 3)
+	{
+		return;
+	}
+	const auto channel = [](const nlohmann::json& value)
+	{ return static_cast<std::uint8_t>(std::clamp(value.get<int>(), 0, 255)); };
+	out = color{channel((*c)[0]), channel((*c)[1]), channel((*c)[2]), 255};
+}
+
+// Turns a drawn channel into the glow ribbon's spine: the path in SCREEN px, thinned so no two vertices
+// sit closer than `min_step`, each carrying the normal its two strip edges hang off.
+//
+// That normal is the AVERAGE of the two adjacent segments' normals - a mitre join - which is what makes
+// consecutive quads share their corner points exactly: no wedge gap outside a bend, no double-bright
+// overlap inside one, so the strip reads as a single unbroken glow rather than a row of slabs. The
+// mitre is deliberately NOT length-compensated (the usual 1/cos of the half angle): that spikes at
+// sharp turns, and a soft glow narrowing slightly through a bend is invisible.
+//
+// Screen coords are computed ONCE per vertex, so the two quads meeting at a joint get identical corners.
+void build_glow_ribbon(std::vector<ribbon_vertex>& out, const std::vector<world_point>& path,
+                       const camera& view, double min_step)
+{
+	out.clear();
+	if (path.size() < 2)
+	{
+		return;
+	}
+	const double last_index = static_cast<double>(path.size() - 1);
+	const auto to_vertex = [&view, last_index](const world_point& point, std::size_t index)
+	{
+		ribbon_vertex vertex;
+		vertex.x = static_cast<double>(view.to_screen_x(point.x));
+		vertex.y = static_cast<double>(view.to_screen_y(point.y));
+		vertex.along = static_cast<double>(index) / last_index;
+		return vertex;
+	};
+	const auto beyond = [&out](const ribbon_vertex& candidate, double limit)
+	{
+		const double dx = candidate.x - out.back().x;
+		const double dy = candidate.y - out.back().y;
+		return dx * dx + dy * dy >= limit * limit;
+	};
+	out.push_back(to_vertex(path.front(), 0));
+	for (std::size_t i = 1; i + 1 < path.size(); ++i)
+	{
+		const ribbon_vertex candidate = to_vertex(path[i], i);
+		if (beyond(candidate, min_step))
+		{
+			out.push_back(candidate);
+		}
+	}
+	const ribbon_vertex tail = to_vertex(path.back(), path.size() - 1);
+	if (out.size() > 1 && !beyond(tail, min_step * beam_glow_end_stub_fraction))
+	{
+		out.back() = tail; // a stub final segment would put a sharp mitre right where the bolt earths
+	}
+	else
+	{
+		out.push_back(tail);
+	}
+	for (std::size_t i = 0; i < out.size(); ++i)
+	{
+		double back_x = 0.0;
+		double back_y = 0.0;
+		double ahead_x = 0.0;
+		double ahead_y = 0.0;
+		const bool has_back = i > 0;
+		if (has_back)
+		{
+			segment_normal(out[i - 1], out[i], back_x, back_y);
+		}
+		if (i + 1 < out.size())
+		{
+			segment_normal(out[i], out[i + 1], ahead_x, ahead_y);
+		}
+		double nx = back_x + ahead_x;
+		double ny = back_y + ahead_y;
+		double len = std::sqrt(nx * nx + ny * ny);
+		if (len <= min_mitre_length)
+		{
+			// a hairpin: the two normals cancel, so their average says nothing - keep one side's
+			nx = has_back ? back_x : ahead_x;
+			ny = has_back ? back_y : ahead_y;
+			len = std::sqrt(nx * nx + ny * ny);
+		}
+		if (len <= min_mitre_length)
+		{
+			continue; // degenerate neighbours: leave it flat, its quads collapse harmlessly
+		}
+		out[i].normal_x = nx / len;
+		out[i].normal_y = ny / len;
+	}
+}
+
+// Total on-screen length of a drawn path, for sizing its ribbon against what it actually spans.
+double path_screen_length(const std::vector<world_point>& path, const camera& view)
+{
+	double total = 0.0;
+	for (std::size_t i = 0; i + 1 < path.size(); ++i)
+	{
+		total += std::hypot(view.to_screen_x(path[i + 1].x) - view.to_screen_x(path[i].x),
+		                    view.to_screen_y(path[i + 1].y) - view.to_screen_y(path[i].y));
+	}
+	return total;
+}
+
+// Ceiling on how many instances one layer may spawn. An authored `count` has no upper bound, and each
+// instance costs a live entry, a draw, a shadow and a light source every frame - so a mistyped count is
+// a frame-rate cliff rather than a visual oddity.
+constexpr int max_emitter_instances = 64;
+
+// The 8-way facing enum is clockwise, so a quarter turn (90 degrees) is two of its steps.
+constexpr int facing_count = 8;
+constexpr int facing_quarter_turn_steps = 2;
+
+// Ceiling on how long a spell may hold a repeating stage. This value will eventually arrive from the
+// server's content cache rather than being authored here, so it is data the client did not write and
+// cannot trust; a minute is well past any plausible spell (the 1999 fire spells ran 30 seconds).
+constexpr double max_stage_duration_ms = 60000.0;
+
+// EVERY authored time is milliseconds, and says so in its key name (`_ms`). Frame timing was already in
+// ms, so the old mix of seconds and ms meant remembering which was which per key; the suffix removes the
+// guess. Internally these still become seconds at parse, because the simulation runs in seconds.
+constexpr double ms_per_second = 1000.0;
+
+// Ceiling on an authored jitter, so a typo cannot strand instances far past the end of the cast, where
+// they would sit invisible for most of a minute.
+constexpr double max_jitter_ms = 30000.0;
+
+// Ceiling on an authored cast time. This one drives the movement LOCK, so an over-long value would root
+// the player with no way out - a tighter bound than the jitter ceiling is warranted.
+constexpr double max_cast_ms = 10000.0;
+
+// Bounds on a bolt's phases, in ms. A leader flicker must be non-zero (it divides the leader phase).
+constexpr double min_beam_flicker_ms = 1.0;
+constexpr double max_beam_flicker_ms = 1000.0;
+constexpr double max_beam_surge_ms = 2000.0;
+constexpr double max_beam_hold_ms = 2000.0;
+constexpr double max_beam_fade_ms = 4000.0;
 
 // An OPTIONAL per-block blend override: "add" | "alpha" | "none". Absent/unknown -> nullopt (the effect's
 // own default blend is used). Mirrors the effects.json blend vocabulary ("blend" == alpha).
@@ -66,10 +305,11 @@ void parse_light_override(const nlohmann::json& block, std::optional<color>& tin
 	{
 		return;
 	}
-	if (const auto t = light->find("tint"); t != light->end() && t->is_array() && t->size() >= 3)
+	if (light->contains("tint"))
 	{
-		tint = color{static_cast<std::uint8_t>((*t)[0].get<int>()), static_cast<std::uint8_t>((*t)[1].get<int>()),
-		             static_cast<std::uint8_t>((*t)[2].get<int>()), 255};
+		color read{255, 255, 255, 255};
+		parse_rgb(*light, "tint", read);
+		tint = read;
 	}
 	if (light->contains("intensity"))
 	{
@@ -78,6 +318,65 @@ void parse_light_override(const nlohmann::json& block, std::optional<color>& tin
 }
 
 } // namespace
+
+double spell_player::jitter_spec::delay_of(int index, std::mt19937& rng) const
+{
+	if (!enabled || index < 0)
+	{
+		return 0.0;
+	}
+	if (even)
+	{
+		return step * index; // deterministic: item 0 fires immediately, each next one a step later
+	}
+	// the FIRST item always fires at the window's start, so a cast visibly begins the moment it is cast
+	// instead of waiting out a random draw; the rest spread over the window. An authored min > 0 is a
+	// deliberate lead-in and is still honoured here.
+	if (index == 0)
+	{
+		return min;
+	}
+	return std::uniform_real_distribution<double>(min, max)(rng);
+}
+
+double spell_player::jitter_spec::span(int count) const
+{
+	if (!enabled || count <= 0)
+	{
+		return 0.0;
+	}
+	if (even)
+	{
+		return step * (count - 1); // the LAST item sets the span (a lone item fires at 0)
+	}
+	// random: any item beyond the first may draw the top of the window, but item 0 is pinned to `min`,
+	// so a lone item never reaches `max` - reporting `max` there would over-lock the caster
+	return count <= 1 ? min : max;
+}
+
+double spell_player::jitter_total_span(const spell_def& def)
+{
+	// The widest emitter jitter any layer that CAN FIRE adds on top of the volley's own stagger. Only
+	// layers a cast may actually reach count: 'single' always plays layers[0] alone, every other mode can
+	// reach any layer (so the widest is the right bound), and an empty-effect layer spawns nothing at all.
+	double widest_emitter = 0.0;
+	for (const layer_group* group : {&def.projectile, &def.impact})
+	{
+		const std::size_t reachable = group->mode == layer_mode::single
+		                                  ? std::min<std::size_t>(1, group->layers.size())
+		                                  : group->layers.size();
+		for (std::size_t i = 0; i < reachable; ++i)
+		{
+			const effect_layer& layer = group->layers[i];
+			if (!layer_spawns(layer))
+			{
+				continue; // spawn_layer_instances skips these, so their jitter never plays
+			}
+			widest_emitter = std::max(widest_emitter, layer.position.jitter.span(layer_instance_count(layer)));
+		}
+	}
+	return def.jitter.span(def.count) + widest_emitter;
+}
 
 bool spell_player::load(asset_archives& archives)
 {
@@ -107,7 +406,35 @@ bool spell_player::load(asset_archives& archives)
 		if (name == "random_cast") return layer_mode::random_cast;
 		return layer_mode::all;
 	};
-	const auto parse_position = [](const nlohmann::json& block, emitter_position& pos)
+	// An OPTIONAL time-spread: a bare number is an EVEN step (item k at k * step), an object {min, max} is
+	// a RANDOM draw per item. Absent / malformed / non-positive leaves it disabled (every item at once).
+	const auto parse_jitter = [](const nlohmann::json& block, const char* key)
+	{
+		jitter_spec spec;
+		const auto it = block.find(key);
+		if (it == block.end())
+		{
+			return spec;
+		}
+		// authored in ms, held in seconds (the sim's unit)
+		if (it->is_number())
+		{
+			spec.step = std::clamp(it->get<double>(), 0.0, max_jitter_ms) / ms_per_second;
+			spec.even = true;
+			spec.enabled = spec.step > 0.0;
+			return spec;
+		}
+		if (it->is_object())
+		{
+			const double min_ms = std::clamp(it->value("min", 0.0), 0.0, max_jitter_ms);
+			spec.min = min_ms / ms_per_second;
+			spec.max = std::clamp(it->value("max", 0.0), min_ms, max_jitter_ms) / ms_per_second;
+			spec.even = false;
+			spec.enabled = spec.max > 0.0;
+		}
+		return spec;
+	};
+	const auto parse_position = [&parse_jitter](const nlohmann::json& block, emitter_position& pos)
 	{
 		// legacy single "spawn_offset": [x, y] -> one anchor
 		if (const auto off = block.find("spawn_offset");
@@ -142,6 +469,178 @@ bool spell_player::load(asset_archives& archives)
 			pos.scatter.min_fraction = std::max(0.0, s->value("min", 0.0));
 			pos.scatter.max_fraction = std::max(pos.scatter.min_fraction, s->value("max", 0.0));
 		}
+		// an explicit, deterministic tile pattern: [[dx, dy], ...] in whole tiles from the aim point
+		parse_tile_pattern(*p, pos.tiles, pos.facing_space);
+		if (pos.facing_space && pos.offsets.size() > 1)
+		{
+			// the basis rotates `tiles` only, so mixing in several pixel anchors gives a half-rotated
+			// pattern: the tiles swing with the facing while the anchors stay put
+			log::warning("an emitter mixes facing-space tiles with explicit pixel offsets - only the tiles "
+			             "rotate with the cast");
+		}
+		pos.jitter = parse_jitter(*p, "jitter_ms"); // spreads this emitter's instances over time
+	};
+	// An OPTIONAL procedural bolt on this layer. Both ends are always authored - each names the anchor
+	// it hangs off ("caster" or "target") plus a pixel offset - so one shape serves a sky strike and a
+	// bolt thrown from the hands.
+	const auto parse_beam = [](const nlohmann::json& block, beam_spec& spec)
+	{
+		const auto b = block.find("beam");
+		if (b == block.end() || !b->is_object())
+		{
+			return;
+		}
+		const auto read_end = [](const nlohmann::json& block2, const char* key, beam_end& end)
+		{
+			const auto e = block2.find(key);
+			if (e == block2.end() || !e->is_object())
+			{
+				return;
+			}
+			end.anchor = e->value("anchor", std::string("target")) == "caster" ? beam_anchor::caster
+			                                                                   : beam_anchor::target;
+			if (const auto off = e->find("offset"); off != e->end() && off->is_array() && off->size() >= 2)
+			{
+				end.offset_x = (*off)[0].get<double>();
+				end.offset_y = (*off)[1].get<double>();
+			}
+		};
+		read_end(*b, "from", spec.from);
+		read_end(*b, "to", spec.to);
+		spec.splits = std::clamp(b->value("splits", spec.splits), 1, max_bolt_splits);
+		spec.wander = std::max(0.0, b->value("wander", spec.wander));
+		spec.roughness = std::clamp(b->value("roughness", spec.roughness), 0.3, 0.9);
+		spec.forks = std::clamp(b->value("forks", spec.forks), 0, max_bolt_forks);
+		spec.core_width = std::max(0.5, b->value("core_width", spec.core_width));
+		spec.glow_width = std::max(0.5, b->value("glow_width", spec.glow_width));
+		spec.flicker_seconds = std::clamp(b->value("flicker_ms", spec.flicker_seconds * ms_per_second),
+		                                  min_beam_flicker_ms, max_beam_flicker_ms) / ms_per_second;
+		spec.flashes = std::clamp(b->value("flashes", spec.flashes), 1, 60);
+		spec.leader_alpha = std::clamp(b->value("leader_alpha", spec.leader_alpha), 0.0, 1.0);
+		spec.surge_seconds = std::clamp(b->value("surge_ms", spec.surge_seconds * ms_per_second), 0.0,
+		                                max_beam_surge_ms) / ms_per_second;
+		spec.hold_seconds = std::clamp(b->value("hold_ms", spec.hold_seconds * ms_per_second), 0.0,
+		                               max_beam_hold_ms) / ms_per_second;
+		spec.fade_seconds = std::clamp(b->value("fade_ms", spec.fade_seconds * ms_per_second), 0.0,
+		                               max_beam_fade_ms) / ms_per_second;
+		spec.peak_light = std::max(0.0, b->value("peak_light", spec.peak_light));
+		spec.path_light = std::clamp(b->value("path_light", spec.path_light), 0.0, max_beam_path_light);
+		parse_rgb(*b, "core", spec.core);
+		parse_rgb(*b, "glow", spec.glow);
+		parse_rgb(*b, "hot", spec.hot);
+		spec.hot_mix = std::clamp(b->value("hot_mix", spec.hot_mix), 0.0, 1.0);
+		spec.hot_width_gain = std::clamp(b->value("hot_width_gain", spec.hot_width_gain), 1.0, 4.0);
+		spec.enabled = true;
+	};
+	// Which spell is being parsed, for diagnostics - parse_layer runs a couple of lambdas deep and the
+	// warnings below are useless without it.
+	std::string current_spell;
+	// Turn a layer's authored stage SELECTION into a resolved playback plan. The effect publishes named
+	// stages; the spell says which it wants, in what order, and how long to hold the repeating one. An
+	// absent selection leaves the plan empty, which every consumer reads as "play this layer the way it
+	// always has" - that is what keeps the existing catalogue untouched.
+	const auto resolve_plan = [&](const nlohmann::json& block, effect_layer& layer, bool is_projectile)
+	{
+		const auto selection = block.find("stages");
+		if (selection == block.end())
+		{
+			return;
+		}
+		if (!selection->is_array() || layer.effect.empty())
+		{
+			log::warning("spell '{}' has a malformed stage selection - ignored", current_spell);
+			return;
+		}
+		// A projectile's frames come from its own directional/looped model and its life is the flight
+		// time, so stages there would parse and then quietly do nothing. Likewise a beam runs its own
+		// phases. Say so rather than leaving the author wondering.
+		if (is_projectile || layer.beam.enabled)
+		{
+			log::warning("spell '{}' declares stages on a {} layer - stages are impact-only, ignored",
+			             current_spell, is_projectile ? "projectile" : "beam");
+			return;
+		}
+		const std::span<const effect_player::stage_def> published = m_effects.stages_of(layer.effect);
+		if (published.empty())
+		{
+			log::warning("spell '{}' selects stages but effect '{}' publishes none - ignored", current_spell,
+			             layer.effect);
+			return;
+		}
+		const double frame_ms = layer.frame_ms_resolved; // already resolved against the effect by parse_layer
+		bool held_one = false;
+		for (const nlohmann::json& entry : *selection)
+		{
+			// a bare string selects a stage as-is; an object carries its parameters
+			std::string wanted;
+			double duration_ms = 0.0;
+			bool has_duration = false;
+			if (entry.is_string())
+			{
+				wanted = entry.get<std::string>();
+			}
+			else if (entry.is_object())
+			{
+				if (const auto it = entry.find("id"); it != entry.end() && it->is_string())
+				{
+					wanted = it->get<std::string>();
+				}
+				if (const auto it = entry.find("duration_ms"); it != entry.end() && it->is_number())
+				{
+					duration_ms = std::clamp(it->get<double>(), 0.0, max_stage_duration_ms);
+					has_duration = true;
+				}
+			}
+			const auto found = std::find_if(published.begin(), published.end(),
+			                                [&wanted](const effect_player::stage_def& s)
+			                                { return s.id == wanted; });
+			if (found == published.end())
+			{
+				log::warning("spell '{}' selects stage '{}', which effect '{}' does not publish - skipped",
+				             current_spell, wanted, layer.effect);
+				continue;
+			}
+			playback_stage stage;
+			stage.frame_start = found->frame_start;
+			stage.frame_count = found->frame_count;
+			// only the FIRST repeating stage is held: a second would be a competing sequencer, and the
+			// layer list already exists for composing several things
+			stage.repeat = found->repeat && !held_one;
+			if (found->repeat && held_one)
+			{
+				log::warning("spell '{}' holds more than one repeating stage of '{}' - only the first is "
+				             "held, '{}' plays once",
+				             current_spell, layer.effect, wanted);
+			}
+			if (stage.repeat)
+			{
+				held_one = true;
+				// Round the hold UP to whole cycles so the closing stage always takes over from the top of
+				// a loop rather than part-way through a frame, and so the time-based total can never
+				// disagree with the frame-based walk.
+				const double cycle = stage.frame_count * frame_ms;
+				const double cycles = cycle > 0.0 ? std::ceil(duration_ms / cycle) : 0.0;
+				stage.seconds = cycles * cycle / 1000.0;
+			}
+			else
+			{
+				stage.seconds = stage.frame_count * frame_ms / 1000.0;
+				if (has_duration)
+				{
+					log::debug("spell '{}' gives stage '{}' a duration, but it does not repeat - ignored",
+					           current_spell, wanted);
+				}
+			}
+			layer.plan.push_back(stage);
+		}
+		if (layer.plan.empty())
+		{
+			log::warning("spell '{}' resolved no usable stages for '{}' - it plays the whole effect once",
+			             current_spell, layer.effect);
+			// fall back to the EFFECT's own window, not the layer's `frames` default of 1, so the failure
+			// is "plays the whole thing" rather than a single frame that reads as broken art
+			m_effects.window_of(layer.effect, layer.frame_start, layer.frames);
+		}
 	};
 	const auto parse_layer = [&](const nlohmann::json& block, bool is_projectile)
 	{
@@ -154,7 +653,20 @@ bool spell_player::load(asset_archives& archives)
 			layer.frame_ms = std::max(1.0, block.at("frame_ms").get<double>());
 		}
 		layer.blend = parse_blend(block);
+		if (block.contains("tint"))
+		{
+			color tint{255, 255, 255, 255};
+			parse_rgb(block, "tint", tint);
+			layer.tint = tint;
+		}
 		layer.spawn_height = std::max(0.0, block.value("spawn_height", 0.0));
+		// Properties of the EFFECT, not of this spell - cached here so the spawn and per-frame paths do
+		// not have to look them up (every catalogue lookup allocates a string to hash). Branch rather
+		// than value_or: its argument is eager, so value_or would pay for the lookup even when the layer
+		// authored its own override. See effect_layer::one_per_tile and effect_layer::frame_ms_resolved.
+		layer.one_per_tile = m_effects.one_per_tile(layer.effect);
+		layer.frame_ms_resolved =
+			layer.frame_ms.has_value() ? *layer.frame_ms : m_effects.frame_ms(layer.effect);
 		if (is_projectile && block.contains("repeat")) // accept true/false, or 1/0 for forgiveness
 		{
 			const nlohmann::json& repeat = block.at("repeat");
@@ -162,6 +674,8 @@ bool spell_player::load(asset_archives& archives)
 		}
 		parse_position(block, layer.position);
 		parse_light_override(block, layer.light_tint, layer.light_intensity);
+		parse_beam(block, layer.beam);
+		resolve_plan(block, layer, is_projectile);
 		return layer;
 	};
 	const auto parse_group = [&](const nlohmann::json& value, bool is_projectile)
@@ -197,6 +711,7 @@ bool spell_player::load(asset_archives& archives)
 		{
 			continue;
 		}
+		current_spell = def.id; // parse_layer reads this for its diagnostics
 		def.name = record.value("name", def.id);
 		// flight/volley config is spell-level; for the older schema it lived on the projectile object, so
 		// fall back to reading it there when the spell-level key is absent.
@@ -206,12 +721,14 @@ bool spell_player::load(asset_archives& archives)
 		def.speed_tiles = std::max(0.1, record.value("speed_tiles", proj_obj ? proj.value("speed_tiles", 9.0)
 		                                                                      : 9.0));
 		def.count = std::max(1, record.value("count", proj_obj ? proj.value("count", 1) : 1));
-		// volley timing: uniform (all at once) or a jitter level that streams the shots (and sets cast_length)
-		const std::string jitter_name = record.value("jitter_mode", std::string("uniform"));
-		def.jitter = jitter_name == "small_jitter"    ? jitter_mode::small_jitter
-		             : jitter_name == "medium_jitter" ? jitter_mode::medium_jitter
-		             : jitter_name == "large_jitter"  ? jitter_mode::large_jitter
-		                                              : jitter_mode::uniform;
+		// volley timing: absent = every shot at once; a step or {min,max} streams them out
+		def.jitter = parse_jitter(record, "jitter_ms");
+		// guarded like parse_jitter: a non-numeric value would throw out of load() (only the parse itself
+		// is caught), and an unclamped one would root the caster for minutes
+		if (const auto cs = record.find("cast_ms"); cs != record.end() && cs->is_number())
+		{
+			def.cast_seconds = std::clamp(cs->get<double>(), 0.0, max_cast_ms) / ms_per_second;
+		}
 		// area barrage: each of the volley's `count` shots aims at its own scattered ground point
 		if (const auto sp = record.find("spread"); sp != record.end() && sp->is_object())
 		{
@@ -219,6 +736,20 @@ bool spell_player::load(asset_archives& archives)
 			def.spread.radius_tiles = std::max(0.0, sp->value("radius", 0.0));
 			def.spread.width_tiles = std::max(0.0, sp->value("width", 0.0));
 			def.spread.height_tiles = std::max(0.0, sp->value("height", 0.0));
+			// an explicit per-shot aim pattern, in the same [[dx, dy]] form an emitter's tiles take
+			parse_tile_pattern(*sp, def.spread.tiles, def.spread.facing_space);
+			if (def.spread.facing_space && def.spread.tiles.empty())
+			{
+				log::warning("spell '{}' asks for a facing-space spread but authors no tiles - the random "
+				             "shapes are world-space, so the facing is ignored",
+				             def.id);
+			}
+			// one shot per aim tile unless the spell states otherwise - the same rule an emitter pattern
+			// follows, so a pattern covers itself without also having to restate its own length in `count`
+			if (!def.spread.tiles.empty() && !record.contains("count"))
+			{
+				def.count = static_cast<int>(def.spread.tiles.size());
+			}
 		}
 		if (record.contains("projectile"))
 		{
@@ -256,34 +787,458 @@ void spell_player::preload(renderer& target, asset_archives& archives)
 
 double spell_player::resolved_frame_ms(const effect_layer& layer) const
 {
-	return layer.frame_ms.value_or(m_effects.frame_ms(layer.effect));
+	return layer.frame_ms_resolved;
 }
 
-double spell_player::impact_seconds(const effect_layer& layer) const
+double spell_player::layer_total_seconds(const effect_layer& layer) const
 {
-	return layer.frames * resolved_frame_ms(layer) / 1000.0; // one pass through the window
-}
-
-double spell_player::jitter_window(jitter_mode mode)
-{
-	switch (mode)
+	if (layer.beam.enabled)
 	{
-	case jitter_mode::small_jitter:
-		return jitter_window_small;
-	case jitter_mode::medium_jitter:
-		return jitter_window_medium;
-	case jitter_mode::large_jitter:
-		return jitter_window_large;
-	case jitter_mode::uniform:
-	default:
-		return 0.0; // all at once - an instant cast, no stationary hold
+		return beam_total_seconds(layer.beam); // a bolt lives for its own four phases, not a frame window
+	}
+	if (layer.plan.empty())
+	{
+		return layer.frames * resolved_frame_ms(layer) / 1000.0; // one pass through the window
+	}
+	double total = 0.0;
+	for (const playback_stage& stage : layer.plan)
+	{
+		total += stage.seconds;
+	}
+	return total;
+}
+
+std::optional<int> spell_player::layer_frame_at(const effect_layer& layer, double life) const
+{
+	if (life < 0.0)
+	{
+		return std::nullopt; // not begun (its start_delay has not elapsed)
+	}
+	const double frame_ms = resolved_frame_ms(layer);
+	if (layer.plan.empty())
+	{
+		const int step = static_cast<int>(life * 1000.0 / frame_ms);
+		if (step >= layer.frames)
+		{
+			return std::nullopt; // finished - retired this frame by update
+		}
+		return layer.frame_start + step;
+	}
+	// walk the plan in order; `into` is how far this stage has got when we land inside one
+	double into = life;
+	for (const playback_stage& stage : layer.plan)
+	{
+		if (into >= stage.seconds)
+		{
+			into -= stage.seconds;
+			continue;
+		}
+		const int step = static_cast<int>(into * 1000.0 / frame_ms);
+		// a repeating stage cycles its window; a plain one runs it once (and cannot overrun, since its
+		// length IS its frame count - the clamp is belt and braces against a rounding edge)
+		const int offset = stage.repeat ? step % std::max(1, stage.frame_count)
+		                                : std::min(step, stage.frame_count - 1);
+		return stage.frame_start + offset;
+	}
+	return std::nullopt; // past the end of the plan
+}
+
+bool spell_player::repeating_cycle(const effect_layer& layer, double& stage_start, double& cycle) const
+{
+	stage_start = 0.0;
+	cycle = 0.0;
+	for (const playback_stage& stage : layer.plan)
+	{
+		if (stage.repeat)
+		{
+			cycle = stage.frame_count * resolved_frame_ms(layer) / ms_per_second;
+			return cycle > 0.0;
+		}
+		stage_start += stage.seconds;
+	}
+	return false;
+}
+
+double spell_player::burn_cycle_offset(const effect_layer& layer, double life) const
+{
+	// How far into the repeating stage's CURRENT cycle `life` sits. Measured against whichever layer is
+	// driving the instance, so it survives being handed to a different spell's layer.
+	double stage_start = 0.0;
+	double cycle = 0.0;
+	if (!repeating_cycle(layer, stage_start, cycle) || life <= stage_start)
+	{
+		return 0.0;
+	}
+	return std::fmod(life - stage_start, cycle);
+}
+
+bool spell_player::refresh_tile_instance(const effect_layer& layer, int layer_order, double world_x,
+                                         double world_y, double light_scale)
+{
+	const auto tile_of = [](double v) { return static_cast<int>(std::floor(v / tile_pixels)); };
+	const int tile_x = tile_of(world_x);
+	const int tile_y = tile_of(world_y);
+	for (live_fx& fx : m_live)
+	{
+		// matched on the EFFECT, not the layer, so a Fire Wall landing across a Fire Pillar finds it -
+		// what shares a tile is the fire itself, whichever spell laid it
+		if (fx.is_projectile || fx.layer == nullptr || fx.layer->effect != layer.effect)
+		{
+			continue;
+		}
+		if (tile_of(fx.to_x + fx.off_x) != tile_x || tile_of(fx.to_y + fx.off_y) != tile_y)
+		{
+			continue;
+		}
+		// Where the burning flame currently sits inside its loop, measured against the layer that lit it.
+		const double life = fx.elapsed - fx.start_delay;
+		const double was_into = life < 0.0 ? 0.0 : burn_cycle_offset(*fx.layer, life);
+		// The tile's fire now belongs to whoever placed it LAST: re-point the instance at the new
+		// layer so it takes that spell's duration, tint and light, exactly as if it had lit it. A fire
+		// is one object per tile, so a second cast re-ignites the one there rather than adding to it.
+		fx.layer = &layer;
+		fx.layer_order = layer_order; // it now draws in the NEW spell's authored order too
+		fx.light_scale = light_scale;
+		fx.start_delay = 0.0; // it is already alight; its life restarts from now
+		// Resume at the SAME point in the loop rather than from zero. Rewinding to zero would replay the
+		// ignition, so a topped-up fire would visibly shrink and re-grow - the opposite of what
+		// refreshing should look like.
+		double stage_start = 0.0;
+		double cycle = 0.0;
+		fx.elapsed = repeating_cycle(layer, stage_start, cycle) ? stage_start + std::fmod(was_into, cycle)
+		                                                        : 0.0; // no repeat: play it again from the top
+		return true;
+	}
+	return false;
+}
+
+double spell_player::layer_light_fade(const effect_layer& layer, double life) const
+{
+	const double total = layer_total_seconds(layer);
+	if (total <= 0.0)
+	{
+		return 0.0;
+	}
+	if (layer.plan.empty())
+	{
+		return std::clamp(1.0 - life / total, 0.0, 1.0); // a burst dims across its whole short life
+	}
+	// A staged effect burns at FULL strength until its closing stage, then fades out across that. Fading
+	// over the summed life instead would have a 30-second fire at half light 15 seconds in, while its
+	// sprite is still drawing the burn frames at full brightness.
+	const double tail = layer.plan.back().seconds;
+	const double steady = total - tail;
+	if (life < steady || tail <= 0.0)
+	{
+		return 1.0;
+	}
+	return std::clamp(1.0 - (life - steady) / tail, 0.0, 1.0);
+}
+
+void spell_player::ensure_beam_texture(renderer& target) const
+{
+	if (m_beam_texture == nullptr)
+	{
+		m_beam_texture = make_beam(target, beam_texture_size);
+	}
+}
+
+world_point spell_player::beam_point(const beam_end& end, const live_fx& fx)
+{
+	// The target end carries the instance's emitter offset, as every other draw path does; the caster end
+	// does not, because that offset describes where the burst lands, not where the caster stands. Without
+	// this a patterned emitter would fan its sprites across the tiles while stacking every bolt on one spot.
+	const bool from_caster = end.anchor == beam_anchor::caster;
+	// the caster end is the launch point (from_x/from_y); a projectile never mutates it, so there is no
+	// second copy of it to fall out of step
+	return world_point{(from_caster ? fx.from_x : fx.to_x + fx.off_x) + end.offset_x,
+	                   (from_caster ? fx.from_y : fx.to_y + fx.off_y) + end.offset_y};
+}
+
+double spell_player::beam_total_seconds(const beam_spec& spec)
+{
+	return spec.flicker_seconds * spec.flashes + spec.surge_seconds + spec.hold_seconds
+	       + spec.fade_seconds;
+}
+
+spell_player::beam_phase spell_player::beam_phase_at(const beam_spec& spec, double life)
+{
+	beam_phase out;
+	const double leader = spec.flicker_seconds * spec.flashes;
+	if (life < 0.0 || life >= beam_total_seconds(spec))
+	{
+		return out;
+	}
+	out.alive = true;
+	if (life < leader)
+	{
+		// groping downward: a fresh shape every flicker, dim, nothing lit yet
+		out.alpha = spec.leader_alpha;
+		out.shape_step = static_cast<int>(life / std::max(0.001, spec.flicker_seconds));
+		return out;
+	}
+	out.locked = true; // contact - the shape freezes for the rest of the strike
+	const double after = life - leader;
+	if (after < spec.surge_seconds)
+	{
+		// the return stroke climbs the channel; brightness rises with how much of it is lit
+		out.lit_fraction = after / std::max(0.001, spec.surge_seconds);
+		out.alpha = spec.leader_alpha + (1.0 - spec.leader_alpha) * out.lit_fraction;
+		return out;
+	}
+	out.lit_fraction = 1.0;
+	const double held = after - spec.surge_seconds;
+	if (held < spec.hold_seconds)
+	{
+		out.alpha = 1.0; // solid, at peak
+		return out;
+	}
+	const double fading = (held - spec.hold_seconds) / std::max(0.001, spec.fade_seconds);
+	out.alpha = std::max(0.0, 1.0 - fading);
+	return out;
+}
+
+void spell_player::build_bolt_path(std::vector<world_point>& out, world_point a, world_point b,
+                                   int splits, double jitter, double roughness, std::mt19937& rng)
+{
+	out.clear();
+	out.push_back(a);
+	out.push_back(b);
+	std::uniform_real_distribution<double> sway(-1.0, 1.0);
+	double amount = jitter;
+	for (int level = 0; level < std::clamp(splits, 1, max_bolt_splits); ++level)
+	{
+		std::vector<world_point> next;
+		next.reserve(out.size() * 2);
+		for (std::size_t i = 0; i + 1 < out.size(); ++i)
+		{
+			const world_point p0 = out[i];
+			const world_point p1 = out[i + 1];
+			// push the midpoint along the PERPENDICULAR, so the channel wanders without doubling back
+			double nx = 0.0;
+			double ny = 0.0;
+			segment_normal(p0.x, p0.y, p1.x, p1.y, nx, ny);
+			const double push = sway(rng) * amount;
+			next.push_back(p0);
+			next.push_back(world_point{(p0.x + p1.x) * 0.5 + nx * push, (p0.y + p1.y) * 0.5 + ny * push});
+		}
+		next.push_back(out.back());
+		out.swap(next);
+		// each finer level wanders less far. At exactly 0.5 the fine detail vanishes and the channel
+		// reads as a smooth ribbon; holding more (roughness > 0.5) keeps the small kinks a real bolt has.
+		amount *= roughness;
+	}
+}
+
+void spell_player::draw_bolt_path(renderer& target, const camera& view,
+                                  const std::vector<world_point>& path, const beam_spec& spec,
+                                  double alpha, double lit_fraction) const
+{
+	if (m_beam_texture == nullptr || path.size() < 2)
+	{
+		return;
+	}
+	// Hand the finished channel to the LIGHT pass, which runs after the whole world draw. Recorded HERE
+	// - the one place every polyline passes through, main channel and forks alike - so the glow can
+	// never disagree with what was drawn. `spec` lives in m_defs, which outlasts the frame.
+	if (spec.path_light > 0.0)
+	{
+		m_bolt_glows.push_back(bolt_glow{&spec, path, alpha, lit_fraction});
+	}
+	const rect source{0, 0, beam_texture_size, beam_texture_size};
+	const std::size_t segments = path.size() - 1;
+	// the return stroke lights the channel from its END (the impact) backwards
+	const std::size_t lit_from =
+		static_cast<std::size_t>((1.0 - std::clamp(lit_fraction, 0.0, 1.0)) * segments);
+	for (int pass = 0; pass < 2; ++pass)
+	{
+		const bool core = pass == 1;
+		const double base_width = (core ? spec.core_width : spec.glow_width);
+		const color& cold = core ? spec.core : spec.glow;
+		for (std::size_t i = 0; i < segments; ++i)
+		{
+			// segments the surge has reached burn hotter, whiter and wider; the rest stay the cold,
+			// dim leader
+			const bool lit = i >= lit_from;
+			const double heat = lit ? std::clamp(spec.hot_mix, 0.0, 1.0) : 0.0;
+			const double seg_alpha = lit ? alpha : alpha * spec.leader_alpha;
+			const double a = seg_alpha * (core ? 1.0 : glow_pass_alpha);
+			if (a <= 0.004)
+			{
+				continue;
+			}
+			const double width = base_width * (lit ? spec.hot_width_gain : 1.0);
+			const color hue = mix_color(cold, spec.hot, heat);
+			// ADDITIVE: a channel of light has to out-run the ground it is drawn over. Alpha-blended it
+			// can never exceed the backdrop, so at night it reads as dull grey (the first cut did).
+			const double x0 = view.to_screen_x(path[i].x);
+			const double y0 = view.to_screen_y(path[i].y);
+			const double x1 = view.to_screen_x(path[i + 1].x);
+			const double y1 = view.to_screen_y(path[i + 1].y);
+			double unit_x = 0.0;
+			double unit_y = 0.0;
+			if (segment_normal(x0, y0, x1, y1, unit_x, unit_y) <= 0.0)
+			{
+				continue;
+			}
+			const double nx = unit_x * width * 0.5; // half-width, perpendicular
+			const double ny = unit_y * width * 0.5;
+			const float xs[4] = {static_cast<float>(x0 - nx), static_cast<float>(x1 - nx),
+			                     static_cast<float>(x1 + nx), static_cast<float>(x0 + nx)};
+			const float ys[4] = {static_cast<float>(y0 - ny), static_cast<float>(y1 - ny),
+			                     static_cast<float>(y1 + ny), static_cast<float>(y0 + ny)};
+			const color tint{hue.r, hue.g, hue.b, static_cast<std::uint8_t>(std::clamp(a, 0.0, 1.0) * 255.0)};
+			target.draw_quad_additive(*m_beam_texture, source, xs, ys, tint);
+		}
+	}
+}
+
+void spell_player::draw_beam(const live_fx& fx, renderer& target, const camera& view, double life) const
+{
+	const beam_spec& spec = fx.layer->beam;
+	const beam_phase phase = beam_phase_at(spec, life);
+	if (!phase.alive || phase.alpha <= 0.0)
+	{
+		return;
+	}
+	ensure_beam_texture(target);
+	// the shape re-rolls each leader flicker, then LOCKS on contact - so the surge, hold and fade all
+	// burn the same channel instead of strobing a new one
+	const std::uint32_t shape_seed =
+		fx.seed ^ (phase.locked ? locked_shape_salt : static_cast<std::uint32_t>(phase.shape_step) * 2654435761u);
+	std::mt19937 rng(shape_seed);
+	std::vector<world_point> path;
+	const world_point a = beam_point(spec.from, fx);
+	const world_point b = beam_point(spec.to, fx);
+	build_bolt_path(path, a, b, spec.splits, spec.wander, spec.roughness, rng);
+	draw_bolt_path(target, view, path, spec, phase.alpha, phase.lit_fraction);
+
+	// forks: branches that peel off a point on the channel and die out short of the ground
+	std::uniform_real_distribution<double> unit01(0.0, 1.0);
+	std::vector<world_point> branch;
+	for (int f = 0; f < std::clamp(spec.forks, 0, max_bolt_forks); ++f)
+	{
+		const std::size_t at = static_cast<std::size_t>(unit01(rng) * (path.size() - 2)) + 1;
+		const world_point root = path[at];
+		// head off at an angle, covering a fraction of the remaining drop
+		const double remain_x = b.x - root.x;
+		const double remain_y = b.y - root.y;
+		const double spread = (unit01(rng) * 2.0 - 1.0) * fork_spread;
+		const world_point tip{root.x + remain_x * fork_reach + spread, root.y + remain_y * fork_reach};
+		build_bolt_path(branch, root, tip, spec.splits - 2, spec.wander * 0.5, spec.roughness, rng);
+		draw_bolt_path(target, view, branch, spec, phase.alpha * fork_alpha, phase.lit_fraction);
+	}
+}
+
+void spell_player::ensure_beam_glow_texture(renderer& target) const
+{
+	if (m_beam_glow_texture == nullptr)
+	{
+		m_beam_glow_texture = make_beam_glow(target, beam_glow_texture_size);
+	}
+}
+
+void spell_player::draw_bolt_light(renderer& target, const camera& view) const
+{
+	draw_bolt_ribbon(target, view, beam_glow_light_alpha);
+}
+
+void spell_player::draw_bolt_kicker(renderer& target, const camera& view) const
+{
+	draw_bolt_ribbon(target, view, beam_glow_kicker_alpha);
+}
+
+void spell_player::draw_bolt_ribbon(renderer& target, const camera& view, double peak_alpha) const
+{
+	if (m_bolt_glows.empty())
+	{
+		return;
+	}
+	ensure_beam_glow_texture(target);
+	const rect source{0, 0, beam_glow_texture_size, beam_glow_texture_size};
+	std::vector<ribbon_vertex> spine; // reused across the bolts of this pass
+	for (const bolt_glow& glow : m_bolt_glows)
+	{
+		if (glow.spec == nullptr || glow.alpha <= 0.0)
+		{
+			continue;
+		}
+		const beam_spec& spec = *glow.spec;
+		// the lit air around a channel is far wider than the channel: glow_width says how fat the bolt
+		// is, and the light it throws scales with that - but never wider than the run it lights, or a
+		// short fork becomes a blob of light bigger than the branch that cast it
+		const double length = path_screen_length(glow.path, view);
+		const double width = std::min({spec.glow_width * beam_glow_width_gain, max_beam_glow_width,
+		                               length * max_beam_glow_width_per_length});
+		if (width <= 0.0)
+		{
+			continue;
+		}
+		build_glow_ribbon(spine, glow.path, view, width * beam_glow_min_step_per_width);
+		if (spine.size() < 2)
+		{
+			continue;
+		}
+		const double half_width = width * 0.5;
+		const std::size_t segments = spine.size() - 1;
+		// the same front the channel draws by: the return stroke lights it from the END (the impact)
+		// back up, but as a gradient - see beam_glow_surge_ramp
+		const double unlit_ahead = 1.0 - std::clamp(glow.lit_fraction, 0.0, 1.0);
+		for (std::size_t i = 0; i < segments; ++i)
+		{
+			const ribbon_vertex& a = spine[i];
+			const ribbon_vertex& b = spine[i + 1];
+			const double along = (a.along + b.along) * 0.5; // measured on the ORIGINAL path, not the thinned one
+			const double heat_t = std::clamp((along - unlit_ahead) / beam_glow_surge_ramp, 0.0, 1.0);
+			const double heat = std::clamp(spec.hot_mix, 0.0, 1.0) * heat_t;
+			// every free end fades out rather than stopping square: a hard-cut ribbon leaves a bright
+			// straight edge hanging in the air, which each fork tip would otherwise show
+			const double from_start = static_cast<double>(i) + 0.5;
+			const double from_end = static_cast<double>(segments - i) - 0.5;
+			const double taper =
+				std::clamp(std::min(from_start, from_end) / beam_glow_taper_segments, 0.0, 1.0);
+			const double seg_alpha =
+				glow.alpha * taper * (spec.leader_alpha + (1.0 - spec.leader_alpha) * heat_t);
+			const color hue = mix_color(spec.glow, spec.hot, heat);
+			// ONE width the whole length - widening the lit part the way the channel does would break the
+			// shared corners at the surge front and show as a notch
+			const float xs[4] = {static_cast<float>(a.x - a.normal_x * half_width),
+			                     static_cast<float>(b.x - b.normal_x * half_width),
+			                     static_cast<float>(b.x + b.normal_x * half_width),
+			                     static_cast<float>(a.x + a.normal_x * half_width)};
+			const float ys[4] = {static_cast<float>(a.y - a.normal_y * half_width),
+			                     static_cast<float>(b.y - b.normal_y * half_width),
+			                     static_cast<float>(b.y + b.normal_y * half_width),
+			                     static_cast<float>(a.y + a.normal_y * half_width)};
+			// overdriven like the lamp halos: an authored path_light past 1 spends itself as repeated
+			// full-alpha passes, so a hotter channel lights a WIDER swath instead of clipping at one
+			double total = peak_alpha * spec.path_light * seg_alpha;
+			while (total > min_light_pass_alpha)
+			{
+				const auto pass_alpha = static_cast<std::uint8_t>(std::clamp<long>(std::lround(total), 0, 255));
+				target.draw_quad_additive(*m_beam_glow_texture, source, xs, ys,
+				                          color{hue.r, hue.g, hue.b, pass_alpha});
+				total -= 255.0;
+			}
+		}
 	}
 }
 
 double spell_player::cast_length(std::string_view spell_id) const
 {
 	const auto it = m_defs.find(std::string(spell_id));
-	return it == m_defs.end() ? 0.0 : jitter_window(it->second.jitter);
+	if (it == m_defs.end())
+	{
+		return 0.0;
+	}
+	// an authored cast time wins outright (0 = free to move while it plays); otherwise the caster stands
+	// through however long the cast streams for. Branch rather than value_or: its argument is eager, so
+	// value_or would run the whole layer walk even when the override makes it dead.
+	if (it->second.cast_seconds)
+	{
+		return *it->second.cast_seconds;
+	}
+	return jitter_total_span(it->second);
 }
 
 int spell_player::projectile_frame(const effect_layer& layer, int dir, double life) const
@@ -335,24 +1290,75 @@ std::vector<const spell_player::effect_layer*> spell_player::active_layers(const
 	}
 }
 
-void spell_player::spawn_layer_instances(const effect_layer& layer, bool is_projectile,
+bool spell_player::layer_spawns(const effect_layer& layer)
+{
+	return !layer.effect.empty() || layer.beam.enabled;
+}
+
+int spell_player::layer_instance_count(const effect_layer& layer)
+{
+	// one per authored anchor - or per TILE when a tile pattern is given, so a pattern covers itself
+	// exactly without also having to state its own length in `count`
+	const std::size_t anchors = std::max<std::size_t>(1, layer.position.offsets.size());
+	const int pattern = static_cast<int>(std::max(anchors, layer.position.tiles.size()));
+	return std::min(layer.position.count > 0 ? layer.position.count : pattern, max_emitter_instances);
+}
+
+void spell_player::tile_step_offset(const std::pair<int, int>& step, hb::shared::game::direction dir,
+                                    bool facing_space, double& off_x, double& off_y)
+{
+	int tile_dx = step.first;
+	int tile_dy = step.second;
+	if (facing_space)
+	{
+		// a = forward, b = right of the cast. "Right" is the facing turned a quarter circle, which in an
+		// 8-way clockwise enum is simply two steps on - and that reproduces the 1999 wall table exactly,
+		// so a line across the facing lands on the tiles the original used.
+		using hb::shared::game::direction;
+		const auto quarter_turn = static_cast<direction>(
+			(static_cast<int>(dir) + facing_quarter_turn_steps) % facing_count);
+		const hb::shared::game::tile_delta forward = hb::shared::game::direction_delta(dir);
+		const hb::shared::game::tile_delta right = hb::shared::game::direction_delta(quarter_turn);
+		tile_dx = step.first * forward.dx + step.second * right.dx;
+		tile_dy = step.first * forward.dy + step.second * right.dy;
+	}
+	off_x = tile_dx * tile_pixels;
+	off_y = tile_dy * tile_pixels;
+}
+
+void spell_player::spawn_layer_instances(const effect_layer& layer, int layer_order, bool is_projectile,
                                          hb::shared::game::direction dir, double from_x, double from_y,
                                          double to_x, double to_y, double flight, double start_delay,
                                          double cast_launch_height)
 {
-	if (layer.effect.empty())
+	if (!layer_spawns(layer))
 	{
 		return; // an empty layer is a no-op (an absent projectile is just a travel timer for the impact)
 	}
 	const double radius = layer.position.scatter.enabled ? m_effects.sprite_radius(layer.effect) : 0.0;
 	const std::size_t anchors = std::max<std::size_t>(1, layer.position.offsets.size());
-	const int instances = layer.position.count > 0 ? layer.position.count : static_cast<int>(anchors);
+	const std::vector<std::pair<int, int>>& tiles = layer.position.tiles;
+	const int instances = layer_instance_count(layer);
+	// Incoherent sources sum as the square root of their count, so thinning by sqrt keeps a patterned
+	// layer's overlap in the same range as a single emitter's without making one tile of a nine-tile
+	// field nine times dimmer than the same effect cast alone.
+	const double light_scale = 1.0 / std::sqrt(static_cast<double>(std::max(1, instances)));
 	std::uniform_real_distribution<double> unit(0.0, 1.0);
 	for (int k = 0; k < instances; ++k)
 	{
 		const std::pair<double, double>& anchor = layer.position.offsets[static_cast<std::size_t>(k) % anchors];
 		double off_x = anchor.first;
 		double off_y = anchor.second;
+		if (!tiles.empty())
+		{
+			// walk the authored pattern in order, so the covered tiles are identical on every cast
+			const std::pair<int, int>& step = tiles[static_cast<std::size_t>(k) % tiles.size()];
+			double tile_x = 0.0;
+			double tile_y = 0.0;
+			tile_step_offset(step, dir, layer.position.facing_space, tile_x, tile_y);
+			off_x += tile_x;
+			off_y += tile_y;
+		}
 		if (layer.position.scatter.enabled && radius > 0.0)
 		{
 			// an area-uniform point in the elliptical annulus [min, max] * radius (2:1, on the ground)
@@ -362,6 +1368,12 @@ void spell_player::spawn_layer_instances(const effect_layer& layer, bool is_proj
 			const double angle = unit(m_rng) * 2.0 * std::numbers::pi;
 			off_x += r * std::cos(angle);
 			off_y += r * std::sin(angle) * ground_ellipse_squash;
+		}
+		// a sustained ground effect is one per tile: top the burning one up rather than laying a second
+		if (layer.one_per_tile && !is_projectile
+		    && refresh_tile_instance(layer, layer_order, to_x + off_x, to_y + off_y, light_scale))
+		{
+			continue;
 		}
 		live_fx fx;
 		fx.layer = &layer;
@@ -373,12 +1385,20 @@ void spell_player::spawn_layer_instances(const effect_layer& layer, bool is_proj
 		fx.to_y = to_y;
 		fx.off_x = off_x;
 		fx.off_y = off_y;
+		fx.light_scale = light_scale;
 		// a projectile lifts by its spawn_height (or the cast default) and tapers to the ground; an impact
 		// holds a constant lift (e.g. a firework high overhead)
 		fx.elevation = layer.spawn_height > 0.0 ? layer.spawn_height
 		                                        : (is_projectile ? cast_launch_height : 0.0);
 		fx.flight_seconds = flight;
-		fx.start_delay = start_delay;
+		fx.layer_order = layer_order; // the world pass's tie-break for co-located layers
+		fx.seed = m_rng();            // this instance's own bolt shape
+		// this layer's emitter jitter staggers ITS OWN instances - so a firework's fountains go off one
+		// after another. It does NOT reach across groups: the projectile and impact groups are spawned by
+		// separate calls that each read their own layer, so a stagger authored on a projectile does not
+		// carry to the burst it causes. An impact meant to trail its missile must author a matching jitter
+		// itself, and in EVEN mode (random would re-draw and desync the pair).
+		fx.start_delay = start_delay + layer.position.jitter.delay_of(k, m_rng);
 		fx.elapsed = 0.0;
 		m_live.push_back(fx);
 	}
@@ -418,14 +1438,27 @@ void spell_player::cast(std::string_view spell_id, hb::shared::game::direction d
 	std::uniform_real_distribution<double> unit(0.0, 1.0);
 	for (int i = 0; i < def.count; ++i)
 	{
-		// a spread volley aims each shot at its OWN random ground point (a disk of `radius` tiles, or a
-		// `width` x `height` rectangle) around the target; the shot's projectile and impact share it, so the
-		// missiles fan out and each bursts where it lands. A plain spell keeps the single aim point.
+		// a spread volley aims each shot at its OWN ground point - an authored tile of the pattern, or a
+		// random point in a disk of `radius` tiles / a `width` x `height` rectangle around the target. The
+		// shot's projectile and impact share it, so the missiles fan out and each bursts where it lands.
+		// A plain spell keeps the single aim point.
 		double shot_to_x = to_x;
 		double shot_to_y = to_y;
 		if (def.spread.enabled)
 		{
-			if (def.spread.width_tiles > 0.0 && def.spread.height_tiles > 0.0)
+			if (!def.spread.tiles.empty())
+			{
+				// deterministic: shot k always lands on entry k, so the footprint is learnable. The pattern
+				// resolves against the CAST direction, not this shot's own - a fan must stay a fan.
+				const std::pair<int, int>& step =
+					def.spread.tiles[static_cast<std::size_t>(i) % def.spread.tiles.size()];
+				double tile_x = 0.0;
+				double tile_y = 0.0;
+				tile_step_offset(step, dir, def.spread.facing_space, tile_x, tile_y);
+				shot_to_x += tile_x;
+				shot_to_y += tile_y;
+			}
+			else if (def.spread.width_tiles > 0.0 && def.spread.height_tiles > 0.0)
 			{
 				const double half_w = 0.5 * def.spread.width_tiles * tile_pixels;
 				const double half_h = 0.5 * def.spread.height_tiles * tile_pixels * ground_ellipse_squash;
@@ -449,20 +1482,22 @@ void spell_player::cast(std::string_view spell_id, hb::shared::game::direction d
 			                                                    static_cast<int>(shot_to_x),
 			                                                    static_cast<int>(shot_to_y))
 			                   : dir;
-		// timing: uniform fires every shot at once; a jitter level gives each shot a random delay within its
-		// window so the missiles stream out one after another (that window is also the spell's cast_length).
-		const double window = jitter_window(def.jitter);
-		const double delay = window > 0.0 ? unit(m_rng) * window : 0.0;
+		// timing: no jitter fires every shot at once; a step or {min,max} streams them out one after another
+		const double delay = def.jitter.delay_of(i, m_rng);
+		// active_layers hands back pointers INTO the group, so the pointer offset is the authored index -
+		// which the world pass uses to draw a multi-layer impact in the order spells.json lists it.
 		for (const effect_layer* layer : active_layers(def.projectile, i, proj_pick))
 		{
-			spawn_layer_instances(*layer, true, shot_dir, from_x, from_y, shot_to_x, shot_to_y, shot_flight,
-			                      delay, launch_height);
+			const int order = static_cast<int>(layer - def.projectile.layers.data());
+			spawn_layer_instances(*layer, order, true, shot_dir, from_x, from_y, shot_to_x, shot_to_y,
+			                      shot_flight, delay, launch_height);
 		}
 		// the impact waits out the flight before it plays (a same-tile cast still shows the brief travel)
 		for (const effect_layer* layer : active_layers(def.impact, i, impact_pick))
 		{
-			spawn_layer_instances(*layer, false, shot_dir, from_x, from_y, shot_to_x, shot_to_y, shot_flight,
-			                      delay + shot_flight, launch_height);
+			const int order = static_cast<int>(layer - def.impact.layers.data());
+			spawn_layer_instances(*layer, order, false, shot_dir, from_x, from_y, shot_to_x, shot_to_y,
+			                      shot_flight, delay + shot_flight, launch_height);
 		}
 	}
 }
@@ -480,9 +1515,14 @@ void spell_player::update(double step_seconds)
 			return true;
 		}
 		const double life = fx.elapsed - fx.start_delay;
-		const double lifetime = fx.is_projectile ? fx.flight_seconds : impact_seconds(*fx.layer);
+		const double lifetime = fx.is_projectile ? fx.flight_seconds : layer_total_seconds(*fx.layer);
 		return life >= lifetime;
 	});
+}
+
+int spell_player::world_sprite_order(std::size_t index) const
+{
+	return m_live[index].layer_order;
 }
 
 void spell_player::world_sprite_anchor(std::size_t index, double& world_x, double& world_y) const
@@ -506,7 +1546,7 @@ void spell_player::world_sprite_anchor(std::size_t index, double& world_x, doubl
 void spell_player::draw_world_sprite(std::size_t index, renderer& target, const camera& view) const
 {
 	const live_fx& fx = m_live[index];
-	if (fx.layer == nullptr || fx.layer->effect.empty())
+	if (fx.layer == nullptr)
 	{
 		return;
 	}
@@ -514,6 +1554,15 @@ void spell_player::draw_world_sprite(std::size_t index, renderer& target, const 
 	if (life < 0.0)
 	{
 		return; // queued behind the flight / an earlier volley shot; not begun yet
+	}
+	if (fx.layer->beam.enabled)
+	{
+		draw_beam(fx, target, view, life); // a procedural bolt, not a sprite
+		return;
+	}
+	if (fx.layer->effect.empty())
+	{
+		return;
 	}
 	const effect_layer& layer = *fx.layer;
 	const effect_player::blend_mode blend = layer.blend.value_or(m_effects.default_blend(layer.effect));
@@ -529,19 +1578,18 @@ void spell_player::draw_world_sprite(std::size_t index, renderer& target, const 
 		const double gy = fx.from_y + (fx.to_y - fx.from_y) * t + fx.off_y * taper;
 		const double elev = fx.elevation * taper; // launch height tapers to the ground at the target
 		m_effects.draw_frame(target, view, layer.effect, projectile_frame(layer, fx.dir, life), gx, gy - elev,
-		                     blend);
+		                     blend, layer.tint);
 	}
 	else
 	{
-		const double step = life * 1000.0 / resolved_frame_ms(layer);
-		const int frame_step = static_cast<int>(step);
-		if (frame_step >= layer.frames)
+		const std::optional<int> frame = layer_frame_at(layer, life);
+		if (!frame)
 		{
 			return; // burst finished (retired this frame by update)
 		}
 		// the impact plays at its emitter offset from the target, lifted by its spawn_height (0 = ground)
-		m_effects.draw_frame(target, view, layer.effect, layer.frame_start + frame_step, fx.to_x + fx.off_x,
-		                     fx.to_y + fx.off_y - fx.elevation, blend);
+		m_effects.draw_frame(target, view, layer.effect, *frame, fx.to_x + fx.off_x,
+		                     fx.to_y + fx.off_y - fx.elevation, blend, layer.tint);
 	}
 }
 
@@ -573,13 +1621,13 @@ void spell_player::draw_world_shadow(std::size_t index, renderer& target, const 
 	}
 	else
 	{
-		const int frame_step = static_cast<int>(life * 1000.0 / resolved_frame_ms(layer));
-		if (frame_step >= layer.frames)
+		const std::optional<int> frame = layer_frame_at(layer, life);
+		if (!frame)
 		{
 			return;
 		}
-		m_effects.draw_effect_shadow(layer.effect, layer.frame_start + frame_step, fx.to_x + fx.off_x,
-		                             fx.to_y + fx.off_y, fx.elevation, target, view, projection);
+		m_effects.draw_effect_shadow(layer.effect, *frame, fx.to_x + fx.off_x, fx.to_y + fx.off_y,
+		                             fx.elevation, target, view, projection);
 	}
 }
 
@@ -610,7 +1658,7 @@ void spell_player::collect_lights(std::vector<effect_player::live_light>& out) c
 
 	for (const live_fx& fx : m_live)
 	{
-		if (fx.layer == nullptr || fx.layer->effect.empty())
+		if (fx.layer == nullptr)
 		{
 			continue;
 		}
@@ -619,6 +1667,30 @@ void spell_player::collect_lights(std::vector<effect_player::live_light>& out) c
 		if (life < 0.0)
 		{
 			continue; // not begun yet
+		}
+		if (layer.beam.enabled)
+		{
+			// a bolt lights the scene from where it EARTHS, and peaks with the return stroke rather
+			// than at first contact - the groping leader barely lights anything. The CHANNEL's own glow
+			// is NOT a light source: it is a ribbon drawn along the real path in the light pass (see
+			// draw_bolt_light), because a chain of point lights beads into one fixed-size halo per node.
+			const beam_phase phase = beam_phase_at(layer.beam, life);
+			if (phase.alive && phase.alpha > 0.0)
+			{
+				const world_point ground = beam_point(layer.beam.to, fx);
+				effect_player::light_spec spec;
+				spec.enabled = true;
+				spec.radius_x_tiles = beam_light_radius_tiles;
+				spec.radius_y_tiles = beam_light_radius_tiles * ground_ellipse_squash;
+				spec.intensity = static_cast<float>(layer.beam.peak_light);
+				spec.tint = layer.beam.core;
+				emit(spec, layer.light_tint, layer.light_intensity, ground.x, ground.y, 0.0, phase.alpha);
+			}
+			continue;
+		}
+		if (layer.effect.empty())
+		{
+			continue;
 		}
 		if (fx.is_projectile)
 		{
@@ -638,12 +1710,15 @@ void spell_player::collect_lights(std::vector<effect_player::live_light>& out) c
 				gx += dx;
 				lift += -dy;
 			}
-			emit(m_effects.light_of(layer.effect), layer.light_tint, layer.light_intensity, gx, gy, lift, 1.0);
+			emit(m_effects.light_of(layer.effect), layer.light_tint, layer.light_intensity, gx, gy, lift,
+			     fx.light_scale);
 		}
 		else
 		{
-			const double duration = impact_seconds(layer);
-			if (life >= duration)
+			// the SAME frame the sprite is drawing this instant - deriving it separately here let the
+			// light ride a different frame than the art it belongs to
+			const std::optional<int> frame = layer_frame_at(layer, life);
+			if (!frame)
 			{
 				continue;
 			}
@@ -653,14 +1728,13 @@ void spell_player::collect_lights(std::vector<effect_player::live_light>& out) c
 			double lift = fx.elevation;
 			double dx = 0.0;
 			double dy = 0.0;
-			const int frame = layer.frame_start + static_cast<int>(life * 1000.0 / resolved_frame_ms(layer));
-			if (m_effects.light_follow_offset(layer.effect, frame, dx, dy))
+			if (m_effects.light_follow_offset(layer.effect, *frame, dx, dy))
 			{
 				ground_x += dx;
 				lift += -dy; // dy is negative when the core sits above the anchor -> more lift
 			}
 			emit(m_effects.light_of(layer.effect), layer.light_tint, layer.light_intensity, ground_x,
-			     fx.to_y + fx.off_y, lift, 1.0 - life / duration);
+			     fx.to_y + fx.off_y, lift, layer_light_fade(layer, life) * fx.light_scale);
 		}
 	}
 }

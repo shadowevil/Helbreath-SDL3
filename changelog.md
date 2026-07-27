@@ -1,35 +1,47 @@
-## Spell effects: thirteen new spells, a layered spell engine, and lighting/shadow polish
-
-**Added**
-- A new "Create Food" spell in the spell book's Magic tab. For now it is a visualization only - casting it plays a burst of sparkling stars on the target spot; later it will produce a random piece of food.
-- A new "Heal" spell in the Magic tab, also a visualization for now - casting it plays a rising golden heal glow on the target spot.
-- A new "Energy Bolt" spell - a heavier Magic Missile: the same flying bolt, but its impact plays a bigger, fast explosion on the target (a trimmed, high-speed version of the bolt blast) instead of Magic Missile's quick early flash.
-- A new "Fire Ball" spell - a flaming bolt that streams a fiery red-orange light as it flies in whatever direction it is thrown, then erupts in an upward burst of flame where it lands.
-- A new "Mass Magic Volley" spell - a barrage of magic missiles (each wrapped in a blue glow) that fan out and rain down across an area around the target, each bursting where it lands. While the volley streams out the caster stands still (a short channel).
-- Both the Create Food and Heal spells now cast a soft golden-white light that pools on the ground where they land (and lifts with the heal glow as it rises).
-- Effect lights can now be set to follow the brightest part of the effect as it animates, so the glow tracks the moving hotspot instead of sitting at a fixed spot - enabled for the Create Food and Heal lights.
-- Four more spells in the Magic tab (all impact-only, no flying bolt): Stamina Drain, Recall (a green/gold energy wash), Defense Shield (a cyan shield burst), and Celebrating Light - a spray of sparkling fountains that burst high above the character's head like fireworks.
-- Spells can now combine several effects in one cast and control each individually, with a mode for how they are chosen when several are listed (all together, the first only, cycling in order, or random). Used by Celebrating Light's twin fountains.
-- Each effect in a spell can spawn multiple scattered copies around the target (the scatter scales with the effect's own size) and can be placed at a set height above the ground.
-- Every spell light now follows the brightest part of its effect (previously only Create Food and Heal did) - so the magic missile / energy bolt / level-up glows track their cores too.
-- Four more spells in the Magic tab: Great Heal (a copy of Heal), Possession (Create Food's sparkling star burst, but playing only its later frames as the stars settle), Poison (that same Possession burst recoloured a toxic poison-green with a matching green glow), and Great Stamina Recovery (the stamina-restore effect, now with its own green glow).
-- Effects can now carry a colour tint that recolours the sprite as it draws - a single colour multiply over a shared effect's frames (no re-baked art), used to turn the Possession star burst green for Poison.
-- A spell can now fire an area barrage: its volley scatters each shot to its own spot in a target area (a tile radius, or a width x height rectangle), missile and impact together, so shots fan out and each lands in its own place - and each missile turns to face the way it is actually thrown.
-- A volley's timing is now a named setting (all-at-once, or small / medium / large jitter) that streams the shots out over a growing window; the bigger the jitter, the longer the cast, and the caster is held still for that whole cast (an instant cast never locks them).
-- A flying projectile can now carry overlay layers - extra effects that ride along with it (like the blue glow on the Mass Magic Volley missiles), each animating its own frames.
+## Thirty-three new spells, two staged effects, and an effect-alignment pass
 
 **Fixed**
-- The level-up effect no longer wobbles side to side on a few frames - the glow stays centered over the character for the whole burst.
-- The level-up burst now rises properly: the flame ignites at the feet, lifts off smoothly, and the final sparkles float clear above the character's head instead of stalling at chest height.
-- The healing effect now rises up over the target as it plays, drifting from the feet up toward the head, instead of hovering pinned in one spot.
-- Spell lights now shine THROUGH the shadows they cast at night: a bright blast washes the cast shadows out of its own glow (a bloom scaled to the light's strength), instead of the shadow showing as a dark patch overlaying the light.
-- Magic lights are no longer treated like town lamps that switch off with the day: a spell's glow now burns at any hour, so it visibly fills in tree shadows and cloud shadows instead of feeling muted under them (over already-sunlit ground it simply washes out naturally).
-- A very bright spell no longer makes the shadows around it DARKER: an over-bright blast used to slam every nearby shadow to near-black; its shadow-casting strength is now capped at lamp level while the extra brightness goes into its light instead.
-- Cast shadows now lay down as one ground layer beneath everything, so a tree's shadow can never paint OVER a spell burst or its glow - effects and characters always sit visually above the shadow field.
-- Moon and sun shadows now dissolve inside a light's pool: where a spell (or lamp) brightly lights the ground, the celestial shadow band fades away there instead of cutting darkly across the glow, and the light's own away-pointing shadow takes over near the center.
-- The spell glow's punch-through bloom is capped so a very bright blast lights the ground without washing it out to pure white.
-- The steam effect now behaves like real steam: it puffs up from a source fixed at the ground (no more bobbing in place), grows into a column, then the last frames lift off and drift up into the sky to dissipate, instead of fading out down at the source.
-- The great defense shield's seal no longer wobbles: its bright core is now locked in place frame to frame (down from a few pixels of drift) while the light rays rise above it freely.
-- The stamina recover and drain effects are now positioned correctly (they had no positioning at all before): recover rises from the bottom upward, drain falls from the top downward - mirror images - and both stay centered without shifting side to side.
+- Nine spell effects were drawing off their mark. Earth spikes slid sideways instead of erupting from the ground, the armour-break burst and the dispel ring sat down and to the right of the tile they were cast on, and the shield and protection bubbles hung beside the caster rather than around them. Each now sits where it belongs, with the original game's own frame-by-frame motion restored rather than flattened to a fixed point.
+- The Defense Shield and Great Defense Shield stars spin in place on the ground at the caster's feet, growing outward with their rays climbing. Defense Shield also lost the glow it was casting, which had been washing out the star underneath it so badly the shape could not be made out at all.
+- A spell that stacks several effects on one tile no longer flickers. Their draw order was being decided arbitrarily each frame, so a solid layer kept jumping above and below the glows around it.
+- The rising wind vortex effect now actually rises: it starts as a wisp at the caster's feet, spirals up the body, and finishes above the head, instead of pulsing in place on the ground.
+- Spell effects no longer follow you through a teleport - they used to keep playing, and lighting the scene, on the map you had just left.
+- A spell that lands on several tiles at once no longer washes the area out: its lights now share the glow between them instead of each burning at full strength on top of the others.
 
-Summary: Added thirteen placeholder spells (Create Food, Heal, Great Heal, Energy Bolt, Fire Ball, Mass Magic Volley, Possession, Poison, Stamina Drain, Great Stamina Recovery, Recall, Defense Shield, and Celebrating Light) and grew the spell engine so a cast can layer several effects - each individually controlled, optionally scattered around the target, placed high overhead, recoloured with a sprite tint, fired as an area barrage that fans shots across a target zone, or streamed over a timed channel that holds the caster still - with projectiles able to carry glowing overlays and their lights following the brightest part of each effect. Also fixed several effect animations (level-up, heal, steam, the defense-shield seal, stamina drain/recover) and reworked how spell light interacts with shadows so it shines through tree, cloud, and cast shadows instead of being muted or overlaid. (2026-07-12)
+**Added**
+- Stamina Recovery, a lower tier of Great Stamina Recovery with the same green sparkle burst - matching the original game, where both tiers shared one visual.
+- Protection From Arrows: a ring of light, washed lightly green, that throws a strong green glow across the scene.
+- Hold Person and Paralyze: a rising vortex of binding energy at the target, icy blue for the weaker tier and violet for the stronger - two tiers of one effect, as in the original.
+- Fire Strike: a single fireball that bursts into five blasts on landing - one on the tile you aimed at and one on each tile north, east, south and west of it, rolling out a fraction of a second apart.
+- Lightning Arrow: a fast train of four magic missiles that streak out in a connected line and land as one bolt burst.
+- Tremor: fourteen puffs of dust burst from the ground across a wide patch around the target, as in the original.
+- Lightning: a forked bolt called down from the heavens. It gropes downward in flickering steps, and the instant it touches the ground a surge races back up the channel, freezing it at blinding white before it fades - the way a real strike reads. The bolt lights the world around it the whole way down - one continuous glow that follows the bolt's own jagged shape, rather than a string of oval blobs up its length - and leaves a quick burst of sparks where it earths.
+- Cure, Detect Invisibility, Summon Creature, Invisibility and Protection From Magic - each reusing an existing effect, recolored where it needs to read differently.
+- Spells can now recolor a shared effect's artwork per spell, so one effect can serve several spells in different colors.
+- Running now kicks up little puffs of dust behind you, alternating side to side like footfalls - and water splashes instead once it is raining. Walking raises none, and indoors stays dry.
+- Fire Pillar, Fire Wall and Fire Field: a new flame that catches, burns for thirty seconds, then dies down to embers - the first effect in the game with a real beginning, middle and end rather than a single burst. Fire Pillar lights one tile, Fire Wall lays a line of five across the way you are facing, and Fire Field covers a three-by-three block.
+- A fire wall now catches along its length rather than all at once, and burns out in the same order it lit.
+- Casting fire onto a tile that is already burning re-lights that fire for its full duration instead of stacking a second one on top - so overlapping walls and pillars stay one flame per tile, at one flame's brightness.
+- Effects can now be authored with named stages - an opening, a middle that repeats for as long as the spell lasts, and a closing - so future spells can hold a pose instead of playing once and stopping.
+- Nineteen more spells joined the book: Confuse Language, Confusion, Mass Confusion, Scan, Berserk, Great Defense Shield, Absolute Magic Protection, Cancellation, Earthworm Strike, Armor Break, Mass Poison, Poison Cloud, Cloud Kill, Triple Energy Bolt, Mass Fire-Strike, Mass Lightning Arrow, Mass Magic Missile, Lightning Bolt and Lightning Strike.
+- Poison Cloud and Cloud Kill lay a three-by-three bank of green fog that gathers, hangs, then thins away - the second effect with a real beginning, middle and end. Like fire, one cloud to a tile: casting over a standing cloud re-seeds it rather than doubling it up.
+- Lightning Bolt is thrown from the caster's own hands rather than called down from the sky, and Lightning Strike drops six of them around the target, one after another.
+- A spell can now send each of its shots to an exact tile, so Triple Energy Bolt and Mass Fire-Strike fan three shots across the way you are facing, and Mass Magic Missile puts one missile on every tile of a three-by-three block.
+- Armor Break draws two effects at once - a burst over the target and streaks climbing off the ground beneath it.
+- Earthworm Strike stacks four effects on the target tile, the way the original built its burrowing worm: the erupting spikes, a ring of sparks rising off them, and a doubled slashing arc.
+
+**Changed**
+- Celebrating Light's fireworks now go off one after another instead of all at once, and can be cast on the move.
+- Spell timing is now authored directly - a spell says how far apart its shots or bursts land, and separately how long the caster is rooted - replacing the four fixed presets that tied the two together.
+- A spell can now place its bursts on an exact pattern of tiles, so players can learn precisely which ground a spell covers.
+- The fireball blast is twice as quick.
+- The energy-ball ring and the wind vortex now glow additively; the vortex casts a faint light that climbs with it, subtle enough to only show after dark.
+
+**Removed**
+- Stray files at the project root left over from an earlier stray server run.
+
+**Docs**
+- The effect catalog now records that the original game drew plain and Great Stamina Recovery with the same effect.
+- The archive-tool guide covers its new editing and save features, plus a recipe for aligning an effect's animation.
+
+Summary: Thirty-three spells joined the book, most of them reusing existing effect art recolored per spell, and a batch of effects that had been drawing off their tile were realigned against the original game's own artwork. Fire and the new poison clouds are the first effects with a real beginning, middle and end, and spell timing and coverage are now authored directly instead of chosen from fixed presets. (2026-07-26)
