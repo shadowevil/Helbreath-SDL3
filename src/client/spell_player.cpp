@@ -126,6 +126,19 @@ void parse_tile_pattern(const nlohmann::json& block, std::vector<std::pair<int, 
 	}
 }
 
+// An area-uniform random point in an elliptical ring on the GROUND - 2:1, so a spread lands ACROSS
+// the isometric floor rather than reading as a circle. Radii in PIXELS; pass 0 for the inner one to
+// fill a disk. Three places wanted this (an emitter's scatter, a volley's disk spread, and a path
+// spread with nowhere to run), and each was free to apply the floor squash differently.
+void ground_ring_offset(std::mt19937& rng, double inner, double outer, double& dx, double& dy)
+{
+	std::uniform_real_distribution<double> unit(0.0, 1.0);
+	const double r = std::sqrt(unit(rng) * (outer * outer - inner * inner) + inner * inner);
+	const double angle = unit(rng) * 2.0 * std::numbers::pi;
+	dx = r * std::cos(angle);
+	dy = r * std::sin(angle) * ground_ellipse_squash;
+}
+
 // Read an authored [r, g, b] colour. Left unchanged when the key is absent or malformed, so every
 // caller can seed `out` with its own default first. One reader, because the copies of this that grew
 // across the spell and effect loaders had already drifted on how they narrow an out-of-range channel.
@@ -264,6 +277,21 @@ constexpr double max_jitter_ms = 30000.0;
 // Ceiling on an authored cast time. This one drives the movement LOCK, so an over-long value would root
 // the player with no way out - a tighter bound than the jitter ceiling is warranted.
 constexpr double max_cast_ms = 10000.0;
+
+// Ceiling on how long an impact may spend falling to the ground. A fall is a lead-in to the effect
+// actually playing, so an over-long one reads as a hang rather than a drop.
+constexpr double max_fall_ms = 5000.0;
+
+// The shortest a path RUN may be, so a cast at the caster's own feet still lays a line of instances
+// out the way they face rather than stacking every one on a single spot.
+constexpr double min_path_run_tiles = 1.0;
+
+// A path spread lays impacts down the whole cast, and the impact is what will carry damage - so the
+// near end of the band stands off from the caster rather than dropping on their own tile.
+constexpr double self_standoff_tiles = 2.0;
+// ...unless the cast was AIMED this close, in which case the player has chosen to stand in it and the
+// band runs the whole way as authored.
+constexpr double self_risk_radius_tiles = 3.0;
 
 // Bounds on a bolt's phases, in ms. A leader flicker must be non-zero (it divides the leader phase).
 constexpr double min_beam_flicker_ms = 1.0;
@@ -471,6 +499,14 @@ bool spell_player::load(asset_archives& archives)
 		}
 		// an explicit, deterministic tile pattern: [[dx, dy], ...] in whole tiles from the aim point
 		parse_tile_pattern(*p, pos.tiles, pos.facing_space);
+		// ...or an even run from the caster to the target, spanning whatever distance the cast covers
+		pos.along_path = p->value("along_path", false);
+		pos.start_tiles = std::max(0.0, p->value("start_tiles", 0.0)); // how far out the run begins
+		if (pos.along_path && !pos.tiles.empty())
+		{
+			log::warning("an emitter asks for both a tile pattern and a path run - the path wins");
+			pos.tiles.clear();
+		}
 		if (pos.facing_space && pos.offsets.size() > 1)
 		{
 			// the basis rotates `tiles` only, so mixing in several pixel anchors gives a half-rotated
@@ -497,8 +533,8 @@ bool spell_player::load(asset_archives& archives)
 			{
 				return;
 			}
-			end.anchor = e->value("anchor", std::string("target")) == "caster" ? beam_anchor::caster
-			                                                                   : beam_anchor::target;
+			end.anchor = e->value("anchor", std::string("target")) == "caster" ? cast_anchor::caster
+			                                                                   : cast_anchor::target;
 			if (const auto off = e->find("offset"); off != e->end() && off->is_array() && off->size() >= 2)
 			{
 				end.offset_x = (*off)[0].get<double>();
@@ -660,6 +696,30 @@ bool spell_player::load(asset_archives& archives)
 			layer.tint = tint;
 		}
 		layer.spawn_height = std::max(0.0, block.value("spawn_height", 0.0));
+		// authored to FALL from that height, on its own clock, instead of tapering across the flight
+		layer.fall_seconds = std::clamp(block.value("fall_ms", 0.0), 0.0, max_fall_ms) / ms_per_second;
+		// where a projectile STARTS - the caster, or directly over the point it is going to land on
+		if (const auto sp = block.find("spawn_point"); sp != block.end() && sp->is_string())
+		{
+			const bool overhead = sp->get<std::string>() == "target";
+			// left at `caster` on an impact rather than stored and then ignored, so no reader ever has
+			// to remember that the value is meaningless there
+			if (overhead && !is_projectile)
+			{
+				log::warning("spell '{}' sets a spawn point on an impact layer - an impact already plays "
+				             "at the target, so it is ignored",
+				             current_spell);
+			}
+			else if (overhead)
+			{
+				layer.spawn_from = cast_anchor::target;
+			}
+		}
+		if (layer.fall_seconds > 0.0 && layer.spawn_height <= 0.0)
+		{
+			log::warning("spell '{}' authors a fall with no spawn_height - there is no height to fall from",
+			             current_spell);
+		}
 		// Properties of the EFFECT, not of this spell - cached here so the spawn and per-frame paths do
 		// not have to look them up (every catalogue lookup allocates a string to hash). Branch rather
 		// than value_or: its argument is eager, so value_or would pay for the lookup even when the layer
@@ -733,6 +793,9 @@ bool spell_player::load(asset_archives& archives)
 		if (const auto sp = record.find("spread"); sp != record.end() && sp->is_object())
 		{
 			def.spread.enabled = sp->value("enabled", true); // presence turns it on unless explicitly false
+			// a band down the whole cast line rather than a cluster at its end; the value is the band's
+			// WIDTH, which is what its `radius` / `width` / `height` siblings each name too
+			def.spread.path_width_tiles = std::max(0.0, sp->value("path_width", 0.0));
 			def.spread.radius_tiles = std::max(0.0, sp->value("radius", 0.0));
 			def.spread.width_tiles = std::max(0.0, sp->value("width", 0.0));
 			def.spread.height_tiles = std::max(0.0, sp->value("height", 0.0));
@@ -796,16 +859,54 @@ double spell_player::layer_total_seconds(const effect_layer& layer) const
 	{
 		return beam_total_seconds(layer.beam); // a bolt lives for its own four phases, not a frame window
 	}
+	double total = 0.0;
 	if (layer.plan.empty())
 	{
-		return layer.frames * resolved_frame_ms(layer) / 1000.0; // one pass through the window
+		total = layer.frames * resolved_frame_ms(layer) / ms_per_second;
 	}
-	double total = 0.0;
-	for (const playback_stage& stage : layer.plan)
+	else
 	{
-		total += stage.seconds;
+		for (const playback_stage& stage : layer.plan)
+		{
+			total += stage.seconds;
+		}
 	}
-	return total;
+	// A falling impact lives at least as long as its drop: an instance whose window ends in mid-air
+	// would otherwise be retired before it ever reached the ground.
+	return std::max(total, layer.fall_seconds);
+}
+
+double spell_player::flight_fraction(const live_fx& fx, double life)
+{
+	if (fx.flight_seconds <= 0.0)
+	{
+		return 1.0; // nothing to be part-way through
+	}
+	return std::clamp(life / fx.flight_seconds, 0.0, 1.0);
+}
+
+double spell_player::instance_elevation(const live_fx& fx, double life) const
+{
+	if (fx.layer == nullptr || fx.elevation <= 0.0)
+	{
+		return 0.0;
+	}
+	if (fx.layer->fall_seconds <= 0.0)
+	{
+		// no fall authored: a projectile's lift tapers away across its flight, an impact holds it
+		return fx.is_projectile ? fx.elevation * (1.0 - flight_fraction(fx, life)) : fx.elevation;
+	}
+	if (life >= fx.layer->fall_seconds)
+	{
+		return 0.0; // landed, and it stays landed for whatever is left of its window
+	}
+	const double t = life > 0.0 ? life / fx.layer->fall_seconds : 0.0;
+	// Constant acceleration: half the time elapsed covers only a QUARTER of the drop, so it reads as a
+	// brief hang that turns into a plummet - which is what the 1999 shard did by holding still for its
+	// first seven frames and then falling with a velocity that gained 4 every tick. Timing the drop on
+	// its own clock rather than across the flight also means ice falls at the same rate whether it
+	// lands two tiles away or twelve.
+	return fx.elevation * (1.0 - t * t);
 }
 
 std::optional<int> spell_player::layer_frame_at(const effect_layer& layer, double life) const
@@ -820,6 +921,11 @@ std::optional<int> spell_player::layer_frame_at(const effect_layer& layer, doubl
 		const int step = static_cast<int>(life * 1000.0 / frame_ms);
 		if (step >= layer.frames)
 		{
+			// a shard whose tumble runs out before it lands holds its last pose for the rest of the drop
+			if (life < layer.fall_seconds)
+			{
+				return layer.frame_start + layer.frames - 1;
+			}
 			return std::nullopt; // finished - retired this frame by update
 		}
 		return layer.frame_start + step;
@@ -839,6 +945,11 @@ std::optional<int> spell_player::layer_frame_at(const effect_layer& layer, doubl
 		const int offset = stage.repeat ? step % std::max(1, stage.frame_count)
 		                                : std::min(step, stage.frame_count - 1);
 		return stage.frame_start + offset;
+	}
+	if (life < layer.fall_seconds)
+	{
+		const playback_stage& last = layer.plan.back(); // still falling: hold the plan's final pose
+		return last.frame_start + last.frame_count - 1;
 	}
 	return std::nullopt; // past the end of the plan
 }
@@ -948,7 +1059,7 @@ world_point spell_player::beam_point(const beam_end& end, const live_fx& fx)
 	// The target end carries the instance's emitter offset, as every other draw path does; the caster end
 	// does not, because that offset describes where the burst lands, not where the caster stands. Without
 	// this a patterned emitter would fan its sprites across the tiles while stacking every bolt on one spot.
-	const bool from_caster = end.anchor == beam_anchor::caster;
+	const bool from_caster = end.anchor == cast_anchor::caster;
 	// the caster end is the launch point (from_x/from_y); a projectile never mutates it, so there is no
 	// second copy of it to fall out of step
 	return world_point{(from_caster ? fx.from_x : fx.to_x + fx.off_x) + end.offset_x,
@@ -1343,13 +1454,49 @@ void spell_player::spawn_layer_instances(const effect_layer& layer, int layer_or
 	// layer's overlap in the same range as a single emitter's without making one tile of a nine-tile
 	// field nine times dimmer than the same effect cast alone.
 	const double light_scale = 1.0 / std::sqrt(static_cast<double>(std::max(1, instances)));
-	std::uniform_real_distribution<double> unit(0.0, 1.0);
+	// A path run's geometry is the same for every instance it lays, so resolve it once rather than per
+	// instance: where the run begins, how far it reaches, and which way it points.
+	double run_unit_x = 0.0;
+	double run_unit_y = 0.0;
+	double run_start = 0.0;
+	double run_span = 0.0;
+	if (layer.position.along_path)
+	{
+		double path_x = to_x - from_x;
+		double path_y = to_y - from_y;
+		double length = std::hypot(path_x, path_y);
+		if (length <= 0.0)
+		{
+			// cast at their own feet: no line to run along, so it runs one step the way they face
+			tile_step_offset({1, 0}, dir, true, path_x, path_y);
+			length = std::hypot(path_x, path_y);
+		}
+		if (length > 0.0)
+		{
+			// Hold the first instance clear of the caster - unless they aimed INSIDE the standoff,
+			// which is them choosing to stand in it, and the run starts at their feet instead.
+			const double standoff = layer.position.start_tiles * tile_pixels;
+			run_start = standoff < length ? standoff : 0.0;
+			run_span = std::max(length - run_start, min_path_run_tiles * tile_pixels);
+			run_unit_x = path_x / length;
+			run_unit_y = path_y / length;
+		}
+	}
 	for (int k = 0; k < instances; ++k)
 	{
 		const std::pair<double, double>& anchor = layer.position.offsets[static_cast<std::size_t>(k) % anchors];
 		double off_x = anchor.first;
 		double off_y = anchor.second;
-		if (!tiles.empty())
+		if (layer.position.along_path)
+		{
+			// step k of the run. Offsets here are measured from the TARGET, so each instance carries
+			// however much of the gap is still between it and the aim point.
+			const double t = instances > 1 ? static_cast<double>(k) / (instances - 1) : 1.0;
+			const double along = run_start + run_span * t;
+			off_x += from_x + run_unit_x * along - to_x;
+			off_y += from_y + run_unit_y * along - to_y;
+		}
+		else if (!tiles.empty())
 		{
 			// walk the authored pattern in order, so the covered tiles are identical on every cast
 			const std::pair<int, int>& step = tiles[static_cast<std::size_t>(k) % tiles.size()];
@@ -1361,13 +1508,13 @@ void spell_player::spawn_layer_instances(const effect_layer& layer, int layer_or
 		}
 		if (layer.position.scatter.enabled && radius > 0.0)
 		{
-			// an area-uniform point in the elliptical annulus [min, max] * radius (2:1, on the ground)
-			const double rmin = layer.position.scatter.min_fraction * radius;
-			const double rmax = layer.position.scatter.max_fraction * radius;
-			const double r = std::sqrt(unit(m_rng) * (rmax * rmax - rmin * rmin) + rmin * rmin);
-			const double angle = unit(m_rng) * 2.0 * std::numbers::pi;
-			off_x += r * std::cos(angle);
-			off_y += r * std::sin(angle) * ground_ellipse_squash;
+			// the authored fractions are of the effect's OWN sprite radius, so a spread scales with it
+			double scatter_x = 0.0;
+			double scatter_y = 0.0;
+			ground_ring_offset(m_rng, layer.position.scatter.min_fraction * radius,
+			                   layer.position.scatter.max_fraction * radius, scatter_x, scatter_y);
+			off_x += scatter_x;
+			off_y += scatter_y;
 		}
 		// a sustained ground effect is one per tile: top the burning one up rather than laying a second
 		if (layer.one_per_tile && !is_projectile
@@ -1436,6 +1583,22 @@ void spell_player::cast(std::string_view spell_id, hb::shared::game::direction d
 	const int proj_pick = cast_pick(def.projectile);
 	const int impact_pick = cast_pick(def.impact);
 	std::uniform_real_distribution<double> unit(0.0, 1.0);
+	// A path spread's band is the same for every shot in the volley - only the two random draws inside
+	// it vary - so the geometry resolves once here rather than per shot.
+	const double band = def.spread.path_width_tiles * tile_pixels;
+	const double path_x = to_x - from_x;
+	const double path_y = to_y - from_y;
+	const double path_length = std::hypot(path_x, path_y);
+	// The impact carries the damage, so it must not land on the caster's own tile: the band starts a
+	// short way out. Aiming deliberately close is a different matter - inside the risk radius the
+	// player has accepted standing in it, so the band runs the whole way and may well cover them. It
+	// always spans at least its own width, so a cast onto the next tile still lays a patch rather than
+	// stacking every shot on one spot.
+	const double band_near =
+		path_length > self_risk_radius_tiles * tile_pixels ? self_standoff_tiles * tile_pixels : 0.0;
+	const double band_far = std::max(path_length, band_near + band);
+	const double band_unit_x = path_length > 0.0 ? path_x / path_length : 0.0;
+	const double band_unit_y = path_length > 0.0 ? path_y / path_length : 0.0;
 	for (int i = 0; i < def.count; ++i)
 	{
 		// a spread volley aims each shot at its OWN ground point - an authored tile of the pattern, or a
@@ -1458,6 +1621,29 @@ void spell_player::cast(std::string_view spell_id, hb::shared::game::direction d
 				shot_to_x += tile_x;
 				shot_to_y += tile_y;
 			}
+			else if (def.spread.path_width_tiles > 0.0)
+			{
+				if (path_length <= 0.0)
+				{
+					// aimed at their own feet: there is no line to run along, so the patch becomes a disk
+					// of the same width. Without this every shot piles onto the one tile under the caster.
+					double disk_x = 0.0;
+					double disk_y = 0.0;
+					ground_ring_offset(m_rng, 0.0, 0.5 * band, disk_x, disk_y);
+					shot_to_x = from_x + disk_x;
+					shot_to_y = from_y + disk_y;
+				}
+				else
+				{
+					// anywhere on the way to the target, not around it: pick a point along the cast
+					// line, then push it sideways. The lateral axis is the path's own perpendicular, so
+					// the band stays the same width whichever way the caster faces.
+					const double along = band_near + unit(m_rng) * (band_far - band_near);
+					const double offset = (unit(m_rng) * 2.0 - 1.0) * 0.5 * band;
+					shot_to_x = from_x + band_unit_x * along - band_unit_y * offset;
+					shot_to_y = from_y + band_unit_y * along + band_unit_x * offset * ground_ellipse_squash;
+				}
+			}
 			else if (def.spread.width_tiles > 0.0 && def.spread.height_tiles > 0.0)
 			{
 				const double half_w = 0.5 * def.spread.width_tiles * tile_pixels;
@@ -1467,10 +1653,11 @@ void spell_player::cast(std::string_view spell_id, hb::shared::game::direction d
 			}
 			else if (def.spread.radius_tiles > 0.0)
 			{
-				const double r = std::sqrt(unit(m_rng)) * def.spread.radius_tiles * tile_pixels; // area-uniform
-				const double angle = unit(m_rng) * 2.0 * std::numbers::pi;
-				shot_to_x += r * std::cos(angle);
-				shot_to_y += r * std::sin(angle) * ground_ellipse_squash; // 2:1 so it lands across the floor
+				double disk_x = 0.0;
+				double disk_y = 0.0;
+				ground_ring_offset(m_rng, 0.0, def.spread.radius_tiles * tile_pixels, disk_x, disk_y);
+				shot_to_x += disk_x;
+				shot_to_y += disk_y;
 			}
 		}
 		// re-time the flight for this shot's scattered distance so the missile speed stays constant, and face
@@ -1486,18 +1673,30 @@ void spell_player::cast(std::string_view spell_id, hb::shared::game::direction d
 		const double delay = def.jitter.delay_of(i, m_rng);
 		// active_layers hands back pointers INTO the group, so the pointer offset is the authored index -
 		// which the world pass uses to draw a multi-layer impact in the order spells.json lists it.
-		for (const effect_layer* layer : active_layers(def.projectile, i, proj_pick))
+		const std::vector<const effect_layer*> flying = active_layers(def.projectile, i, proj_pick);
+		// A FALLING projectile arrives when it lands, and its fall runs on its own clock rather than the
+		// cast distance - so arrival is the longer of the two. Without this the shatter would play on the
+		// ground while the ice that causes it was still in the air above.
+		double arrival = shot_flight;
+		for (const effect_layer* layer : flying)
+		{
+			arrival = std::max(arrival, layer->fall_seconds);
+		}
+		for (const effect_layer* layer : flying)
 		{
 			const int order = static_cast<int>(layer - def.projectile.layers.data());
-			spawn_layer_instances(*layer, order, true, shot_dir, from_x, from_y, shot_to_x, shot_to_y,
-			                      shot_flight, delay, launch_height);
+			// a layer that spawns over its landing point launches from THERE, not from the caster
+			const bool overhead = layer->spawn_from == cast_anchor::target;
+			spawn_layer_instances(*layer, order, true, shot_dir, overhead ? shot_to_x : from_x,
+			                      overhead ? shot_to_y : from_y, shot_to_x, shot_to_y, arrival, delay,
+			                      launch_height);
 		}
 		// the impact waits out the flight before it plays (a same-tile cast still shows the brief travel)
 		for (const effect_layer* layer : active_layers(def.impact, i, impact_pick))
 		{
 			const int order = static_cast<int>(layer - def.impact.layers.data());
 			spawn_layer_instances(*layer, order, false, shot_dir, from_x, from_y, shot_to_x, shot_to_y,
-			                      shot_flight, delay + shot_flight, launch_height);
+			                      arrival, delay + arrival, launch_height);
 		}
 	}
 }
@@ -1525,22 +1724,28 @@ int spell_player::world_sprite_order(std::size_t index) const
 	return m_live[index].layer_order;
 }
 
+void spell_player::instance_ground(const live_fx& fx, double life, double& ground_x, double& ground_y) const
+{
+	if (fx.is_projectile && life < fx.flight_seconds)
+	{
+		// in flight (or not launched): the interpolated GROUND position (spawn nudge tapers to the
+		// target). A layer that spawns over its own landing point was LAUNCHED from that point, so this
+		// reduces to closing on it from the emitter offset - with no offset a shard dropping straight
+		// down, with one a meteor coming in at a slant. Where it starts is the cast's business, not the
+		// draw's, so there is no case for `spawn_from` here.
+		const double t = flight_fraction(fx, life);
+		ground_x = fx.from_x + (fx.to_x - fx.from_x) * t + fx.off_x * (1.0 - t);
+		ground_y = fx.from_y + (fx.to_y - fx.from_y) * t + fx.off_y * (1.0 - t);
+		return;
+	}
+	ground_x = fx.to_x + fx.off_x; // at the target (impact), arrived, or dropping straight onto it
+	ground_y = fx.to_y + fx.off_y;
+}
+
 void spell_player::world_sprite_anchor(std::size_t index, double& world_x, double& world_y) const
 {
 	const live_fx& fx = m_live[index];
-	const double life = fx.elapsed - fx.start_delay;
-	if (fx.is_projectile && life < fx.flight_seconds)
-	{
-		// in flight (or not launched): the interpolated GROUND position (spawn nudge tapers to the target)
-		const double t = life > 0.0 ? life / fx.flight_seconds : 0.0;
-		world_x = fx.from_x + (fx.to_x - fx.from_x) * t + fx.off_x * (1.0 - t);
-		world_y = fx.from_y + (fx.to_y - fx.from_y) * t + fx.off_y * (1.0 - t);
-	}
-	else
-	{
-		world_x = fx.to_x + fx.off_x; // at the target (impact), or arrived (depth by the ground point)
-		world_y = fx.to_y + fx.off_y;
-	}
+	instance_ground(fx, fx.elapsed - fx.start_delay, world_x, world_y);
 }
 
 void spell_player::draw_world_sprite(std::size_t index, renderer& target, const camera& view) const
@@ -1572,11 +1777,10 @@ void spell_player::draw_world_sprite(std::size_t index, renderer& target, const 
 		{
 			return; // arrived - the impact instances take over
 		}
-		const double t = fx.flight_seconds > 0.0 ? life / fx.flight_seconds : 1.0;
-		const double taper = 1.0 - t;
-		const double gx = fx.from_x + (fx.to_x - fx.from_x) * t + fx.off_x * taper;
-		const double gy = fx.from_y + (fx.to_y - fx.from_y) * t + fx.off_y * taper;
-		const double elev = fx.elevation * taper; // launch height tapers to the ground at the target
+		double gx = 0.0;
+		double gy = 0.0;
+		instance_ground(fx, life, gx, gy);
+		const double elev = instance_elevation(fx, life);
 		m_effects.draw_frame(target, view, layer.effect, projectile_frame(layer, fx.dir, life), gx, gy - elev,
 		                     blend, layer.tint);
 	}
@@ -1589,7 +1793,7 @@ void spell_player::draw_world_sprite(std::size_t index, renderer& target, const 
 		}
 		// the impact plays at its emitter offset from the target, lifted by its spawn_height (0 = ground)
 		m_effects.draw_frame(target, view, layer.effect, *frame, fx.to_x + fx.off_x,
-		                     fx.to_y + fx.off_y - fx.elevation, blend, layer.tint);
+		                     fx.to_y + fx.off_y - instance_elevation(fx, life), blend, layer.tint);
 	}
 }
 
@@ -1613,11 +1817,11 @@ void spell_player::draw_world_shadow(std::size_t index, renderer& target, const 
 		{
 			return;
 		}
-		const double t = fx.flight_seconds > 0.0 ? life / fx.flight_seconds : 1.0;
-		const double gx = fx.from_x + (fx.to_x - fx.from_x) * t + fx.off_x * (1.0 - t);
-		const double gy = fx.from_y + (fx.to_y - fx.from_y) * t + fx.off_y * (1.0 - t);
+		double gx = 0.0;
+		double gy = 0.0;
+		instance_ground(fx, life, gx, gy);
 		m_effects.draw_effect_shadow(layer.effect, projectile_frame(layer, fx.dir, life), gx, gy,
-		                             fx.elevation * (1.0 - t), target, view, projection);
+		                             instance_elevation(fx, life), target, view, projection);
 	}
 	else
 	{
@@ -1627,7 +1831,7 @@ void spell_player::draw_world_shadow(std::size_t index, renderer& target, const 
 			return;
 		}
 		m_effects.draw_effect_shadow(layer.effect, *frame, fx.to_x + fx.off_x, fx.to_y + fx.off_y,
-		                             fx.elevation, target, view, projection);
+		                             instance_elevation(fx, life), target, view, projection);
 	}
 }
 
@@ -1698,10 +1902,10 @@ void spell_player::collect_lights(std::vector<effect_player::live_light>& out) c
 			{
 				continue;
 			}
-			const double t = fx.flight_seconds > 0.0 ? life / fx.flight_seconds : 1.0;
-			double gx = fx.from_x + (fx.to_x - fx.from_x) * t + fx.off_x * (1.0 - t);
-			const double gy = fx.from_y + (fx.to_y - fx.from_y) * t + fx.off_y * (1.0 - t);
-			double lift = fx.elevation * (1.0 - t);
+			double gx = 0.0;
+			double gy = 0.0;
+			instance_ground(fx, life, gx, gy);
+			double lift = instance_elevation(fx, life);
 			// a follow_brightest_pixel projectile rides its light on the bolt's bright core
 			double dx = 0.0;
 			double dy = 0.0;
@@ -1725,7 +1929,7 @@ void spell_player::collect_lights(std::vector<effect_player::live_light>& out) c
 			// a follow_brightest_pixel impact rides its light on the burst's bright core: the pool tracks the
 			// hotspot across the ground and the emitter lifts (on top of any spawn_height) as the glow rises.
 			double ground_x = fx.to_x + fx.off_x;
-			double lift = fx.elevation;
+			double lift = instance_elevation(fx, life);
 			double dx = 0.0;
 			double dy = 0.0;
 			if (m_effects.light_follow_offset(layer.effect, *frame, dx, dy))

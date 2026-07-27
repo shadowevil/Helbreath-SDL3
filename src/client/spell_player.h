@@ -142,6 +142,16 @@ private:
 	struct spread_spec
 	{
 		bool enabled = false;
+		// > 0 selects the PATH shape: a random point anywhere on the caster->target line, spread up to
+		// this many tiles sideways. The other shapes all cluster around the aim point; this one covers
+		// the whole way there, which is how the 1999 Blizzard rained ice down the length of its cast
+		// instead of dropping it all on the target. Takes priority over the disk and the rectangle.
+		//
+		// Authored as `path_width`, NOT `along_path`: the width is what it measures, matching its
+		// siblings above, and `position.along_path` is a different key of a different type in a
+		// different block. design/effects.md section 10d exists because two identically named keys
+		// across those two blocks had already caused exactly that confusion once.
+		double path_width_tiles = 0.0;
 		double radius_tiles = 0.0; // disk radius (tiles) - used when width/height are 0
 		double width_tiles = 0.0;  // rectangle width in tiles (x); > 0 with height selects a rectangle
 		double height_tiles = 0.0; // rectangle depth in tiles (y, floor-squashed like the disk case)
@@ -152,17 +162,20 @@ private:
 		bool facing_space = false;
 	};
 
+	// The two points every cast knows. Used for both ends of a beam and for where a projectile layer
+	// spawns, so the two never drift apart on what "the target" means.
+	enum class cast_anchor
+	{
+		caster, // where the cast came from
+		target, // the aimed point (this SHOT's own point, when the volley spreads)
+	};
+
 	// One end of a beam: which of the cast's two known points it hangs off, plus a pixel offset. BOTH
 	// ends are always authored, so the same bolt serves a sky strike (target + a large negative y) and
 	// a bolt thrown from the hands (caster + a small lift). Screen +y is DOWN, so "up" is negative.
-	enum class beam_anchor
-	{
-		caster, // where the cast came from
-		target, // the aimed point
-	};
 	struct beam_end
 	{
-		beam_anchor anchor = beam_anchor::target;
+		cast_anchor anchor = cast_anchor::target;
 		double offset_x = 0.0;
 		double offset_y = 0.0;
 	};
@@ -236,6 +249,19 @@ private:
 		// to the direction the player's own body snaps to under that cursor. NOTE this governs `tiles`
 		// only - the pixel `offsets` above stay world-locked.
 		bool facing_space = false;
+		// Spread this layer's instances evenly along the CASTER->TARGET line instead of around the aim
+		// point: instance 0 at the caster's feet, the last one on the target, the rest stepped between.
+		// It spans the cast's REAL distance, which an authored `tiles` line cannot - that is a fixed
+		// number of steps back from the aim point, so a short cast puts its far end behind the caster
+		// and a diagonal facing stretches every step by half again. Ordered and evenly spaced, so two
+		// layers sharing it stay welded together (an earth wave's rock and its dust are one eruption).
+		bool along_path = false;
+		// How far out from the caster a path run begins, in tiles - a wave that tears the ground open
+		// should not do it underfoot. Aiming CLOSER than this is the player choosing to stand in their
+		// own spell, so the standoff is waived and the run starts at their feet: the same bargain the
+		// volley spread strikes. It cannot be authored as a pivot, because a pivot shifts every
+		// instance alike and would carry the far end off the target with it.
+		double start_tiles = 0.0;
 		scatter_spec scatter;
 		jitter_spec jitter; // per-instance start delay; shifts the WHOLE instance (projectile + impact)
 	};
@@ -283,6 +309,25 @@ private:
 		                                                // the light keeps its own light_tint override below
 		double spawn_height = 0.0;                       // px the effect is lifted off the ground (0 = on it).
 		                                                // A projectile layer >0 overrides the cast launch height.
+		// Seconds this layer takes to fall from spawn_height to the ground under constant acceleration.
+		// 0 = the old behaviour: a projectile's lift tapers LINEARLY across its flight, an impact holds
+		// its lift for its whole life.
+		//
+		// On a PROJECTILE this is the ice-falls-from-the-sky case: the drop is timed on its own rather
+		// than stretched over the flight, so ice falls at the same rate whether it lands two tiles away
+		// or twelve - and it accelerates, so it hangs and then plummets instead of gliding down. It
+		// belongs on the projectile and not the impact because falling is the TRAVEL phase and the
+		// shatter on the ground is the impact; the server binds damage to the impact, so a fall modelled
+		// as an impact would land damage the moment the ice appeared overhead.
+		double fall_seconds = 0.0;
+		// PROJECTILE only: where the layer spawns. `caster` (the default, and what every projectile did
+		// before this) launches from the caster and travels to the aimed point. `target` spawns it at
+		// its OWN landing point instead, so it does not cross the ground at all - paired with
+		// spawn_height + fall_seconds that is ice appearing overhead and dropping straight down. The
+		// spread that scattered the shot still decides WHERE it lands; this only changes where it
+		// starts. Room to grow: a ring or a line of launch points are further values of this enum, not
+		// a second mechanism.
+		cast_anchor spawn_from = cast_anchor::caster;
 		bool repeat = true;                             // projectile: loop the anim vs play-once-then-hold
 		emitter_position position;                       // how many instances spawn, and where
 		std::optional<color> light_tint;                 // spell override of the effect light's tint
@@ -368,6 +413,16 @@ private:
 	//
 	// The layer's total on-screen play time.
 	[[nodiscard]] double layer_total_seconds(const effect_layer& layer) const;
+	// How far through its flight an instance is, 0 at launch and 1 on arrival (1 for anything that
+	// does not travel). The one place that decides it, so the ground position and the height can
+	// never disagree about where in its travel the instance currently is.
+	[[nodiscard]] static double flight_fraction(const live_fx& fx, double life);
+	// How high off the ground an instance draws, `life` seconds into its playback. A layer authored
+	// with a fall descends under constant acceleration on its OWN clock and stays down once it lands;
+	// otherwise a projectile's lift tapers away across its flight and an impact holds it. Everything
+	// it needs is on the instance, so the sprite, the shadow and the light cannot disagree about how
+	// high the effect currently is - the pair to instance_ground.
+	[[nodiscard]] double instance_elevation(const live_fx& fx, double life) const;
 	// The absolute sheet frame this layer shows at `life` seconds, or nullopt once it has finished.
 	[[nodiscard]] std::optional<int> layer_frame_at(const effect_layer& layer, double life) const;
 	// How brightly the layer's light burns at `life` seconds, 1.0 down to 0.0 as its window ends.
@@ -420,6 +475,10 @@ private:
 	void ensure_beam_texture(renderer& target) const;
 	// Resolves one authored beam end to a world point for this instance.
 	[[nodiscard]] static world_point beam_point(const beam_end& end, const live_fx& fx);
+	// The GROUND point an instance occupies `life` seconds in - the ONE place that decides it, because
+	// the depth sort, the sprite, the shadow and the light must all agree on where it is. A projectile
+	// crosses from where it launched to where it lands, its emitter offset tapering out as it closes.
+	void instance_ground(const live_fx& fx, double life, double& ground_x, double& ground_y) const;
 	// Builds one flicker's path from a to b by midpoint displacement: split every span, push each new
 	// midpoint sideways by a halving amount. Appends the points (a first, b last) to `out`.
 	static void build_bolt_path(std::vector<world_point>& out, world_point a, world_point b, int splits,

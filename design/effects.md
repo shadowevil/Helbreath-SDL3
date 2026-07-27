@@ -394,7 +394,7 @@ at the pack step. The `MagicWand` paks belong to the item-art pipeline, not effe
 
 ---
 
-## 8. Staged effects - an effect with a beginning, a middle that holds, and an end
+## 10. Staged effects - an effect with a beginning, a middle that holds, and an end
 
 §6 above is the ORIGINAL design sketch and has not been built as written - there is no `fx.<name>`
 composition layer, and the `"loop": true` in its example was never implemented (nothing reads it). What
@@ -457,7 +457,7 @@ while a staged one holds full brightness until its CLOSING stage and fades acros
 summed life would leave a 30-second fire at half light 15 seconds in, while its sprite is still drawing
 the burn frames at full strength.
 
-### 8a. One instance per tile
+### 10a. One instance per tile
 
 `"one_per_tile": true` on an EFFECT (not on a spell) means only one of it may occupy a tile. A cast
 landing where one already plays hands that instance to the new layer instead of spawning a second:
@@ -473,7 +473,7 @@ It belongs on the effect because instances are matched BY effect: two spells sha
 agree, or which spell cast second would decide whether they stack. Off by default - a momentary burst
 SHOULD stack, since two explosions on a tile read as two hits.
 
-### 8b. An impact with no projectile still waits
+### 10b. An impact with no projectile still waits
 
 `speed_tiles` is easy to forget on a spell that has no projectile, and the default (9 tiles/sec) is
 not "instant": an impact's start delay is `volley delay + flight time`, and the flight is computed
@@ -484,7 +484,7 @@ NOW sits four tiles out for `128px / 288px per sec` = 0.44s first.
 For a spell that does not travel, author a high `speed_tiles` (the fire spells use 500). The flight
 then collapses under `min_flight_seconds` (50ms), so distance stops mattering at all.
 
-### 8c. Tile patterns that rotate with the cast
+### 10c. Tile patterns that rotate with the cast
 
 A layer's `position.tiles` is an explicit ordered list of tile steps. It now reads in one of two spaces:
 
@@ -510,7 +510,7 @@ with. **The server must mirror `direction_to`, not `cGetNextMoveDir`, when it ow
 Because jitter is indexed by instance, the tile ORDER drives the ignition ripple: listing a wall end to
 end makes it catch from one end; listing a field centre-first makes it erupt outward from the aim point.
 
-### 8d. Re-aiming whole shots vs patterning one impact
+### 10d. Re-aiming whole shots vs patterning one impact
 
 `position.tiles` and `spread.tiles` look alike and do different jobs. The distinction matters because
 picking the wrong one silently produces the wrong spell:
@@ -533,7 +533,7 @@ pattern covers itself without restating its own size, and it takes priority over
 One asymmetry to know: a beam layer takes the emitter offset on its TARGET end only. The caster end
 is where the caster stands, which no emitter pattern should move.
 
-### 8e. Re-authoring a stripped pivot
+### 10e. Re-authoring a stripped pivot
 
 The asset bake strips per-frame pivots to `0,0`, which draws a frame's TOP-LEFT on the anchor - the
 sprite lands down and to the right of the tile it belongs to. The fix is not to centre it: the 1999
@@ -555,3 +555,51 @@ the base, choosing per effect how they meet our ground anchor:
 
 Verify by reloading the archive from disk and re-reading the frame table: a save that reports success
 is not proof the bytes changed.
+
+A SHIFT is a constant applied to every frame, never a per-frame recomputation - assert the min-to-max
+pivot span is unchanged and the authored motion survives. Some sheets need one because the original
+anchored against something other than our ground point: `earth_shock_rock` / `earth_shock_dust` sit a
+tile low verbatim (their late frames even run to POSITIVE pivotY) and take a constant -20px, while the
+ice sheets needed none. It is per-sheet - apply verbatim, look at it, shift only if it sits off.
+
+Do NOT correct a mis-anchored sheet with a pixel offset in `spells.json`. The pivot is the asset's own
+anchor, so fixing it there fixes every spell that uses the sheet - and an emitter offset moves the
+effect's LIGHT as well as its art, while a pivot moves only the art. That asymmetry is the tell: if
+changing the pivot moves the sprite but leaves the glow behind, the fault was an authored offset.
+Inhibition-Casting hit this exactly, from porting the original's `dY + 40` - a draw-call offset against
+the 1999 anchor, not a real one.
+
+### 10f. Falling out of the sky, and running down the cast
+
+Four keys place an effect somewhere other than "at the aim point, on the ground". They were added for
+the ice spells, the meteor and the two shock-waves.
+
+**`spawn_point: "target"`** (PROJECTILE layer) - the projectile spawns over its OWN landing point
+instead of at the caster, so it never crosses the ground from the caster's feet. Paired with
+`spawn_height` that is ice appearing overhead; add an emitter offset and it slides in from that offset
+as it descends, which is how the meteor comes down at a slant. Where it starts is all this changes -
+the spread still decides where it lands.
+
+**`fall_ms`** - the layer descends from `spawn_height` to the ground under CONSTANT ACCELERATION on
+its own clock, rather than a projectile's default linear taper across the flight. Half the time
+elapsed covers a quarter of the drop, so it hangs and then plummets. Timing the fall separately from
+the flight means ice falls at the same rate whether it lands two tiles away or twelve, and a falling
+projectile's ARRIVAL becomes the later of its flight and its fall - so the impact waits for it to
+actually land. It belongs on the PROJECTILE and not the impact: falling is travel, the shatter is the
+impact, and the server will bind damage to the impact.
+
+**`spread.path_width`** (the SPELL's volley) - each shot aims at a random point anywhere on the
+caster->target line, within a band this many tiles wide. Every other spread shape clusters around the
+aim point; this one covers the whole way there. It stands off two tiles from the caster - waived if
+the cast was aimed closer than three, which is the player choosing to stand in it - and always spans
+at least its own width, so a point-blank cast still lays a patch.
+
+**`position.along_path` + `position.start_tiles`** (a LAYER's emitter) - the layer lays its instances
+in an EVEN, ORDERED run from caster to target, spanning whatever distance the cast actually covers.
+`start_tiles` holds the first one clear of the caster, waived when the aim is inside it. Being ordered
+and even (rather than random) is what lets two layers share one run and stay welded - an earth wave's
+rock and its dust are one eruption, and only a matching even `jitter_ms` keeps them together.
+
+Note the two path keys are NOT one key, for the reason 10d exists: `spread.path_width` is a WIDTH in
+tiles on the volley, `position.along_path` is a bool on a layer's emitter. They compose - a spell may
+scatter its shots down the line and have each shot lay its own run.
