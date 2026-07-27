@@ -12,7 +12,8 @@ Companion docs: `design/decisions.md` (architecture/design decisions â€” na
 
 - **ASCII only** in all source files â€” code, comments, and string literals. No unicode
   characters, ever (em dashes, curly quotes, accented letters, emoji). Console/log output is
-  therefore ASCII by construction; user-facing text is data in `stage/lang.json`, not
+  therefore ASCII by construction; user-facing text is data in `data/lang.json` (an entry inside
+  `stage/client/data/general.hba` - see `claude_docs/assets.md`), not
   literals. (`common.props` compiles with `/utf-8` so any stray byte is well-defined rather
   than locale-dependent, but the standard is: there are no such bytes.)
 - **Tabs** for indentation (single `\t` character).
@@ -567,7 +568,7 @@ channel** â€” and deliberately the first piece of code shared between clien
 ```cpp
 log::debug("frame time {}ms", frame_ms);
 log::info("loaded {} sprites from {}", count, pak_name);
-log::warning("invalid --frames value: {}", value);
+log::warning("invalid --agent-bridge-port value: {}", value);
 log::error("connection lost: {}", reason);
 ```
 
@@ -626,10 +627,16 @@ next to the content-box / UI-kit helpers rather than copying the third one again
 
 ### Resizing art is done ON THE ASSET, not in code
 
-To make a sprite / panel / widget bigger or smaller, **re-bake the affected frames at the new size
-through the assetc recipe** (a per-frame / per-sprite `scale`), so the baked pak frames are
-physically the new size and the draw code - which derives all geometry from the frame sizes -
-follows automatically. Do **not** add render-time draw scaling (a `draw_scaled` pass, a
+To make a sprite / panel / widget bigger or smaller, **the frames themselves must become the new
+size**, so the draw code - which derives all geometry from the frame sizes - follows automatically.
+
+> **The baker this rule was written for no longer exists.** `assetc` and its successor `assetpack` are
+> both retired to `reference/historical/projects/`, and the HBA Workbench has no resize tool (its
+> `replace_frame` is size-locked). There is currently **no supported way to re-bake art at a new
+> size** - if a task needs one, ask the user rather than inventing a path. See `claude_docs/assets.md`
+> §4. The prohibition below still stands regardless.
+
+Do **not** add render-time draw scaling (a `draw_scaled` pass, a
 `chrome_scale` factor, new `*_scaled` sprite methods) to resize art. The only thing code may adjust
 after a re-bake is an absolute-pixel layout offset that needs to re-seat the resized art - that is
 positioning, not scaling. Reach for in-code scaling ONLY when explicitly asked for it. (Binding

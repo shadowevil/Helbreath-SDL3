@@ -33,12 +33,19 @@ agent (MCP host)  <-- stdio JSON-RPC -->  agent_mcp.py  <-- localhost TCP 8791 -
      -WorkingDirectory (Resolve-Path '.\bin\client') -PassThru
    ```
    Launch from `bin/client` so the asset root + HUD scale are correct. `--start-screen <name>` boots
-   straight to a screen (`login`, `account`, `charselect`, `menu`, ...); omit for the normal splash.
+   straight to a screen. The set is CLOSED - `menu, loading, account, settings, exit, login, charselect,
+   charcreate` - and there is no value that boots into the world; reaching it always means login ->
+   char-select -> Start with the servers up. An unknown name silently falls back to the splash.
    The bridge is compiled ONLY into DEBUG builds, so the DEBUG client must be what's deployed.
 3. **Rebuilding while a client runs fails** the deploy copy (the exe is locked). Stop the client first.
    Also: BOTH Debug and Release deploy to `bin/client` (last build wins), and Release has NO bridge - so
    if you build Release, build Debug again afterward or `bin/client` will hold a bridgeless exe.
-4. Login / gameplay needs the **dev servers up** (`src/tools/scripts/dev_servers.ps1`).
+4. Login / gameplay needs the **dev servers up** (`src/tools/scripts/dev_servers.ps1`). It is a blocking
+   supervisor, not a launcher: it loops forever (background it, or a foreground call hangs to timeout),
+   prints nothing to stdout (see `bin/server/supervisor.log`), and on startup force-kills any rival
+   supervisor AND any running `worldserver`/`loginserver` - including the session the user is testing on.
+   Check whether they are already running before starting your own. It also copies the server exes out of
+   `build/` at each restart, so a rebuilt server only takes effect after a supervisor restart.
 
 **MCP registration (both connectors).** Repo-root `.mcp.json` registers two project MCP servers:
 `helbreath-client` (this bridge; stdio `py -3 src/tools/agent_mcp/agent_mcp.py`) and `hba-workbench`
@@ -99,7 +106,14 @@ fixed pixel chases a scrolling target and walks past things.)
 
 ## 5. End-to-end: log in -> world -> combat
 
-The verified sequence (menu-screen coords are logical; in-world uses `space:"window"`):
+The verified sequence (menu-screen coords are logical; in-world uses `space:"window"`).
+
+> **Wire argument names differ from the MCP tool names.** Driving the socket directly (section 8), the
+> arguments are what `agent_bridge.cpp` parses, NOT what the tool schemas show: `set_text`/`text` take
+> **`value`** (not `text`), `key` takes **`name`** (not `key`), and `screenshot` takes an absolute
+> **`path`** (the MCP layer is what maps a friendly name to a path and creates the directory - the
+> client will not). `set_text` also accepts `clear`, the backspace count. There is no `wait` command at
+> the wire level at all; `hb_wait` is a sleep in the MCP server.
 
 1. **Login** (`--start-screen login`): the account field is prefilled with a remembered username, so
    use `hb_set_text` to replace it. Click account field (320,234) -> `hb_set_text "<acct>"`; click
@@ -111,7 +125,8 @@ The verified sequence (menu-screen coords are logical; in-world uses `space:"win
    log in with those creds.
 3. **Character create**: on char-select click **New Character** (196,447) -> `character_create_screen`.
    Click the name field (245,117), `hb_text "<name>"` (3-10 letters/numbers). You MUST spend all stat
-   points - click an **archetype preset** (bottom band; e.g. Warrior ~205,438) to auto-fill them (the
+   points - click an **archetype preset** (bottom band; Warrior is ~(85,417) - (205,438) is BATTLEMAGE,
+   which yields a silently wrong-statted character) to auto-fill them (the
    hint turns green "Everything is set"). Click **Create** (434,438). A "character created" dialog
    appears - click it (e.g. 320,240) to return to char-select.
 4. **Enter world**: click the character slot (slot 0 = 136,142) then **Start** (72,447). Wait ~5 s for
@@ -147,7 +162,15 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
   (slime/orc/skeleton/...) spawn on OTHER maps (see `bin/server/data/world.db` `creature_spawns`).
 - **Prefilled login field** -> `hb_set_text` (not `hb_text`, which appends and a full field ignores).
 - **`hb_get_state` is shallow** (screen id, cursor, mouse). For world position / creatures / tiles use
-  `hb_probe`.
+  `hb_probe`. Note `hb_probe` only returns anything IN THE WORLD - the in-game screen is the only one
+  that implements it, so probing a menu returns `{}`. Its fields are nested under `detail`, and are
+  conditional: `on_stance_button` appears only when `on_hud`, `world_tile`/`creature_id` only when not.
+- **Alt cannot be injected.** The bridge carries shift and ctrl only, and `alt_down` is read from real
+  keyboard state - so Alt-gated behaviour (critical attacks, Alt-held ground labels) is unreachable over
+  the bridge. Hand those to the user.
+- **Casting a spell over the bridge does not render the effect** - arming works, but the ground click
+  never fires the cast. Use the bridge to verify the LOAD path (the log's `loaded N spell(s)` line and
+  any warnings) and hand the visual check to the user.
 - **Passwords are hashed** in `player.db` - you cannot recover an existing account's password. Make a
   fresh account via the New Account page when you need known credentials.
 - **Screenshots are ~3.7 MB** full-window PNGs; prune `build/screenshots` when it grows (the 20 MB
@@ -161,8 +184,15 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
   password `botpass1`, character `Botfighter` (warrior), spawns on the town map.
 - **Attack target:** the `dummy` at tile (138,37) near the town spawn.
 - **Server DBs:** `bin/server/data/{player,world,gamedata}.db` (SQLite; read with Python `sqlite3`).
+  **Open them WITH their `-wal`/`-shm` sidecars** - `player.db`'s main file is months stale and all recent
+  state lives in the WAL, so a copied file or an `immutable=1` open silently returns old data (this has
+  already produced one confident, wrong conclusion). Also `gamedata.db.spawned_creatures.map` holds the
+  map's internal NAME (`'default'`), not its id - `where map = 1` returns nothing and reads as "empty".
 
-Drive the bridge directly (no MCP host), e.g. to smoke-test after a change:
+Drive the bridge directly (no MCP host), e.g. to smoke-test after a change. **The bridge accepts ONE
+connection at a time** - if the `helbreath-client` MCP server is attached it holds the socket for its
+whole process lifetime, so this snippet will just wait. Use one or the other, not both. Remember the
+wire argument names (`value`, `name`, `path`) differ from the tool schemas - see section 5.
 ```python
 import json, socket
 s = socket.create_connection(("127.0.0.1", 8791), timeout=5); buf = b""

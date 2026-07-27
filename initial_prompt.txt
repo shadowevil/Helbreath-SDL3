@@ -1,21 +1,23 @@
 Ground-up C++20/SDL3 remake of the 1999 Helbreath MMORPG. Orient yourself first:
 
 - CLAUDE.md - binding rules (git read-only; backup-before-edit; ASCII-only, snake_case, tabs/Allman; DEF_CLAUDE_TESTING gates all test hooks; one-living-entry changelog; all output via hb::log). Follow exactly.
-- design/decisions.md - architecture/decisions ledger; the why behind everything.
-- claude_docs/coding_standards.md - full standards.
-- changelog.md - the single living entry of pending (uncommitted) work.
-- reference/analysis/ - notes on the original 1999 source.
-- MCP docs (read before driving anything over MCP): claude_docs/agent_bridge_playbook.md - drive the RUNNING debug client for testing (screenshots/input/state over the agent bridge); claude_docs/hba-workbench-mcp.md - drive the HBA Workbench app to inspect/edit .hba archives. Servers are registered in .mcp.json.
+- claude_docs/environment.md - how to build, run, verify, and drive MCP. Read before running ANY command.
+- claude_docs/assets.md - all game data lives INSIDE stage/client/data/*.hba; there are no loose JSON files on disk. Read before touching art or data.
+- design/decisions.md - the architecture/decision ledger; the why behind everything, and the record of what was retired.
+- claude_docs/coding_standards.md - full standards. changelog.md - the single living entry of pending work.
+- reference/analysis/ - notes on the original 1999 source. NOTE reference/ is gitignored: it exists locally, not in a fresh clone.
 
-Hot files:
-- Server: src/server/world_runtime.{h,cpp} (tick loop, movement, teleport, AOI streaming), map_service.*, npc.*
-- Client: src/client/in_game_screen.{h,cpp} (the in-world screen), minimap.*, camera.*, tile_atlas.*, world_connection.*
-- Shared: src/shared/game/{pak,map_file,player,pathfinding}.*, src/shared/net/protocol.h, src/shared/util/{log.h,claude_testing.h}
-- Tools: the asset pipeline is the .hba archive (library vendored at external/hba, workshop tool in its own repo); the retired pak pipeline (assetc/paktool/mapedit) lives in reference/historical.
-- Scripts: src/tools/scripts/{dev_servers,backup,client_enter_verify}.ps1
+Driving things over MCP (read the doc before the first call, the argument names are not guessable):
+- claude_docs/agent_bridge_playbook.md - drive the RUNNING debug client (input/screenshots/state).
+- claude_docs/hba-workbench-mcp.md - drive the HBA Workbench to inspect/edit .hba archives.
+Both are registered in .mcp.json and only answer while their app is running; each has a raw-protocol fallback for when the tools were not loaded at session start.
+
+Hot files (by actual churn): src/client/in_game_screen.{h,cpp} is the in-world screen and by far the most active; then weather.*, sound_manager.*, spell_player.*, effect_player.*, sdl_renderer.*, and the menu screens. Server: src/server/world_runtime.{h,cpp} (tick loop, movement, teleport, AOI), map_service.*, npc.*. Shared: src/shared/game/{map_file,player,pathfinding}.*, src/shared/net/protocol.h, src/shared/util/{log.h,claude_testing.h}.
 
 Build: & "C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe" helbreath.slnx /p:Configuration=Debug /p:Platform=x64 /m /v:minimal /nologo -> build/bin/x64/debug/
-Dev servers: run src/tools/scripts/dev_servers.ps1 (supervisor; redeploy = restart it).
-Client takes --frames N for unattended runs.
+Run builds and every .ps1 through PowerShell - the Bash tool mangles MSBuild's /switches. Python is `python`, never `python3`.
+The client has NO --frames/--screenshot/HB_* hooks (removed 2026-07-10); the agent bridge is the only way to test it. Servers: src/tools/scripts/dev_servers.ps1 is a blocking supervisor that force-kills rival servers - check whether it is already running first.
+
+If a doc here contradicts the code, the code wins - fix the doc as you go and say so.
 
 Read what you need, then tell me you're ready - don't echo this back.
