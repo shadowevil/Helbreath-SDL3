@@ -42,6 +42,10 @@ public:
 	void draw_shadow(const hb::shared::game::entity& subject, int x, int y, shadow_mode mode,
 	                 const shadow_projection& projection) override;
 
+	// The body's upright footprint, for the shadow mask - same sprite the shadow casts from.
+	void draw_silhouette(const hb::shared::game::entity& subject, int x, int y,
+	                     const color& tint) override;
+
 	// Additive afterimage of the player at a captured pose (the dash trail): the layered body/underwear/
 	// hair drawn additively in their appearance colors at `alpha` intensity.
 	void draw_ghost(const hb::shared::game::appearance& look, std::uint8_t action, std::size_t frame, int x,

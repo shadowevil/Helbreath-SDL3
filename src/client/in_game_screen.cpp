@@ -17,7 +17,7 @@
 #include "entering_dialog.h"
 #include "fireflies.h"
 #include "item_catalog.h"
-#include "light_emitters.h"
+#include "light_emitters.h" // object-mounted lights (lamp posts, wall torches) from light_emitters.json
 #include "minimap_dialog.h"
 #include "object_tree_table.h"
 #include "portrait.h"
@@ -29,7 +29,7 @@
 #include "sprite.h"
 #include "stat_allocate_dialog.h"
 #include "tile_sheet_set.h"
-#include "ui_effects.h" // make_glow (the player's night-vision pool)
+#include "ui_effects.h" // make_glow (the shared radial falloff every soft light draws with)
 
 #include "shared/game/creature.h"
 #include "shared/game/dialogue.h"
@@ -56,6 +56,7 @@
 #include <format>
 #include <limits>
 #include <optional>
+#include <span>
 #include <string>
 #include <unordered_set>
 #include <utility>
@@ -146,6 +147,18 @@ constexpr int object_id_label_padding = 2;
 // pass): a nudge right of the cursor's left edge, and a gap beneath the sprite's scaled bottom
 constexpr int object_probe_gap_x = 2;
 constexpr int object_probe_gap_y = 6;
+
+// The dev text read-outs share ONE left-hand column: the perf block's lines first, then the light
+// block directly beneath them. Both step by the same line height off the same origin, so the light
+// block's start is DERIVED from where the perf block ends rather than being a copied number that has
+// to be re-checked by hand every time a perf line is added or dropped - which is what the old
+// "below the perf overlay's three lines (24/40/56)" note was standing in for. The user-facing FPS
+// counter sits above at (8, 8) and keeps its own anchor: it is not dev-gated, so it cannot read these.
+constexpr int readout_x = 8;            // the column's left edge, shared by both blocks
+constexpr int readout_line_height = 16; // one text line's step down the column
+constexpr int perf_readout_y = 24;      // the perf block's first line, one step under the FPS counter
+constexpr int perf_readout_lines = 3;   // draw cost / tile count / output size + view
+constexpr int light_readout_y = perf_readout_y + readout_line_height * perf_readout_lines;
 #endif
 // a tile with more than one item appends this hint to the top item's name (Diablo-style "...more here")
 constexpr std::string_view ground_label_stack_ellipsis = "...";
@@ -462,72 +475,215 @@ constexpr int base_object_render_radius_tiles = base_render_radius_tiles * 3 / 2
 // positions it. (My first cut wrongly subtracted another 16 and landed objects on the 4-tile corner.)
 constexpr int object_anchor_offset = 0;
 
-// The player's night-vision pool (the atmospheric see-better-close-by falloff): the radial glow's
-// reach in world pixels (user-tuned: doubled to 840 so the pool's soft reach spans the whole view,
-// with the falloff carrying the edges into the far darkness) and the baked falloff's resolution.
-constexpr float night_glow_radius = 840.0f;
+// The baked radial falloff's resolution. The player focus light's REACH is not here: it moved to
+// light_source.h as light_focus_radius, beside the tint it colours, when that light was promoted to an
+// emitter of its own.
 constexpr int night_glow_texture_size = 256;
 
-// Object-mounted light sources - real lights punched into the night layer. WHICH objects glow, where
-// their emitters and ambient pool centers sit (both art-local), the pool radii, and the brightness all
-// come from stage/client/data/light_emitters.json (light_emitters.h) - authored data, never code.
-// Each light draws as: an ambient FLOOR POOL (lighten/max blend, so neighbouring pools merge like
-// bubbles), a bright SOURCE HALO at the emitter, and a post-composite FLAME CORE - all breathing on one
-// organic flame flicker, phase seeded per tile (and per head) so neighbours never pulse in sync.
-// the floor pool's intensity multiplier at brightness 1.0 (headroom keeps the flicker peak unclipped);
-// with the lighten blend the intensity rides the tint's RGB, not an alpha
-constexpr float flame_floor_intensity = 0.9f;
-// the compact bright halo around the emitter itself (the visible source) - shared art-scale radii,
-// scaled by each light's brightness only through intensity, never size
-constexpr float flame_halo_radius_x = 56.0f;
-constexpr float flame_halo_radius_y = 44.0f;
-// The source halo runs 50% brighter than one additive pass can express (user spec): the total is split
-// across stacked passes - additive blending sums them, so the pair lands the exact overdriven intensity.
-constexpr int flame_halo_alpha = 240;
-constexpr float flame_halo_intensity = 1.5f;
-// The flame CORE: a small near-white bloom added OVER the composited world at the emitter. The light
-// layer MULTIPLIES the scene, so it can never push the glass head past its own art brightness - the
-// glow reads as sitting behind the lamp. Only an additive pass on top can over-expose the glass and put
-// the flame visibly INSIDE it (user spec). Sized as a fraction of the halo, tint slid toward white,
-// faded out with daylight like every night light.
-constexpr float flame_core_scale = 0.4f;   // core radii as a fraction of the halo radii
-constexpr float flame_core_whiten = 0.65f; // how far the tint slides toward pure white
-constexpr int flame_core_alpha = 235;
-// Spell/effect lights SHINE THROUGH cast shadows: an additive over-expose laid across the light's
-// whole pool, ON TOP of the composited (shadow-darkened) world. The light layer above only
-// MULTIPLIES, so a shadow is a fixed dark patch a bright blast could never wash out; this pass adds
-// brightness over it, scaled by the light's own intensity (a bright bolt blooms through, a gentle
-// heal only lifts it). Only the transient effect lights get it - steady lamps must never over-expose.
-constexpr float effect_shine_alpha = 60.0f;       // additive alpha at the pool centre PER unit of intensity
-constexpr float effect_shine_radius_scale = 0.9f; // fraction of the pool radius the wash spans
-// The wash CAPS at this intensity: a 3.0-intensity blast should bloom, not white out its whole pool -
-// the real shadow relief comes from the celestial dissolve in combined_projection_at, not raw additive.
-constexpr float effect_shine_intensity_cap = 1.5f;
-// A lamp's shadow strength right at the post (full night, brightness 1.0): clearly above the moon's
-// 0.35, so up close the flame owns the caster. It falls off quadratically toward the pool edge,
-// handing the caster back to the moon roughly two-thirds out.
-constexpr double lamp_shadow_opacity = 0.55;
-// Flicker phase seeds: tile-position multipliers (plus a per-head offset for multi-headed posts)
-// spread every flame's phase so neighbours never pulse in sync.
-constexpr double flame_phase_per_tile_x = 13.7;
-constexpr double flame_phase_per_tile_y = 7.3;
-constexpr double flame_phase_per_head = 5.1;
+// THE GROUND LIGHT IS TWO TIERS, the way a real fixture's is (user, 2026-07-29, with a beam-angle /
+// field-angle diagram): a BEAM - the bright cone's footprint, small and bounded - sitting inside a FIELD,
+// the wide soft spill past it.
+//
+// One falloff cannot be both, and making it try is what read as flat. The AUTHORED radius is the field's:
+// the glass lamp post is 15 x 7.5 TILES, a 960 x 480 px ellipse, wider than the screen. Under the old cubic
+// only its inner quarter ever reached the eye and the rest was an invisible tail, so it passed for a pool
+// by accident. Hardening that single curve then spread the same light evenly across the whole 960 px - it
+// took the punch out of the middle without putting an edge on anything, which is exactly what "the
+// brightness is kind of gone away" describes. The beam is a FRACTION of the authored radius, and it is the
+// tier that has a boundary.
+// The two shares are independent MULTIPLIERS on the ground's intensity, not a partition of it - they are
+// free to sum past 1, and do. Tying them into a split meant every request to strengthen one silently
+// weakened the other, which is not what "make the glow bigger" asks for.
+constexpr double pool_beam_fraction = 0.43; // the beam's radius as a fraction of the authored field's
+constexpr double pool_beam_share = 0.72;    // the beam is the light you SEE - the bright bounded pool
+constexpr double pool_field_share = 0.473;  // the spill, across the whole authored radius
+constexpr double pool_field_power = 3.0;     // a long faint taper - the field should end in nothing much
+constexpr double pool_beam_power = 1.6;      // outside its plateau the beam falls firmly, and then stops
 
-// One visible lamp light's per-frame glow placement - gathered once so the floor-pool, halo, and
-// post-composite core passes all reuse the same math (and the same breathing flame).
-struct lamp_glow
+// THE BEAM'S EDGE, DERIVED FROM THE INTENSITY (user: "it should be something we derive from the intensity
+// of the light"). What gives light a visible boundary is how much of it holds at FULL strength before any
+// falloff starts, so the PLATEAU is what intensity drives: a lamp burning hard lays a flat lit disc with a
+// rim around it, and one guttering has no plateau at all and simply fades from its centre - which is what
+// a dying flame does. Deriving it also tracks something a constant could not: intensity already moves where
+// the light crosses the last 8-bit step, so a fixed shape fights the ramp instead of riding it.
+constexpr double beam_plateau_max = 0.62;
+constexpr int beam_ladder_steps = 6; // quantised: a flame wobbles +/-10%, and a continuous plateau would
+                                     // mean re-baking a 256x256 texture every frame, per lamp. Six rungs
+                                     // put the step below what the flicker is already doing to brightness.
+
+[[nodiscard]] double beam_plateau_for_rung(int rung)
 {
-	const light_emitters::light_source_def* light;
-	float emitter_x; // screen space
-	float emitter_y;
-	float pool_x; // the ambient pool's center (authored art-local, resolved to screen space)
-	float pool_y;
-	double flame;
-	// PLACED town lamps fade out with the day (lamp_night); a MAGIC effect light burns at any hour
-	// (1.0) - over sunlit ground its added pool just saturates away, but inside a tree or cloud
-	// shadow it visibly fills the darkness in, which is the whole point of a light-casting spell.
-	double night_scale;
+	constexpr int last_rung = beam_ladder_steps - 1;
+	return beam_plateau_max * rung / last_rung;
+}
+
+[[nodiscard]] int beam_rung_for(const light_emitter& emitter)
+{
+	const double strength = std::clamp(static_cast<double>(emitter.intensity), 0.0, 1.0);
+	return static_cast<int>(std::lround(strength * (beam_ladder_steps - 1)));
+}
+
+// How much of an emitter's intensity its ground POOL carries when the emitter also has a visible source.
+// The rest is spent by the core: a lamp's authored brightness was tuned against a pool PLUS a halo PLUS a
+// core, so putting all of it into the pool alone lights too wide AND leaves the lamp itself looking unlit.
+constexpr double lit_source_pool_share = 0.375;
+
+// THE VISIBLE SOURCE - a bloom drawn at the emitter's own height, on top of the COMPOSITED world. It has
+// to be on top: the light layer only multiplies, so it can never push the glass head past the brightness
+// its own art was painted at, and a lamp whose pool lights the street while its head stays dim reads as
+// glow from nowhere. This is the one pass that can over-expose.
+//
+// It is drawn as an OVERDRIVE - the total deliberately exceeds what one additive pass can carry, and the
+// surplus is spent as further passes. That is what produces the look a real flame has and a single pass
+// cannot: the falloff's bright middle takes every pass and saturates all three channels to WHITE, while
+// its skirt takes only the first and keeps the light's own tint. A tinted glow around a white-hot centre,
+// out of the falloff itself, with nothing hand-authored.
+// The radius is deliberately SMALL - smaller than reads right in isolation. A bloom wide enough to look
+// generous swallows the art it is supposed to be coming from: at 26 px a lamp's glass heads disappeared
+// entirely and a three-headed post read as one white mass on a pole. A lamp reads as a lamp when you can
+// still see the FIXTURE with a hot point burning inside it, so the core is sized to sit within the head
+// rather than around it, and neighbouring heads stay separate lights instead of merging.
+constexpr float source_core_radius = 17.0f;   // world px; a point INSIDE the art, not a pool over it
+constexpr float source_core_whiten = 0.55f;   // how far the tint slides toward white before overdriving
+constexpr float source_core_alpha = 235.0f;   // additive alpha per unit of intensity
+constexpr float source_core_overdrive = 1.95f; // how far past ONE pass a full-strength source pushes
+constexpr double source_core_min_pass = 0.5;  // below half a level a pass rounds away to nothing
+
+// THE HALO - a wide, soft, gently tinted bloom around the same point, drawn UNDER the core in the same
+// over-exposed pass. The core alone is a 17 px white point with nothing between it and the unlit night, so
+// the head reads as a bright dot painted on the art rather than a flame burning in the air.
+//
+// It also carries the DEPTH (user, 2026-07-29, with reference art: "it offered depth which is a better
+// option overall"). Depth here comes from WHERE the light is, not from modelling it correctly: a lamp whose
+// light is concentrated up at the head, with the ground below it deliberately kept low, reads as elevated,
+// while a bright pool under a dim head reads flat however physically even the two are. The ground going
+// lower is not a separate change - a harder rim spends the pool's fixed budget further out, which takes the
+// brightness off the base by itself.
+// It keeps the flame's OWN tint rather than the core's whitened one, so the two tiers read as a coloured
+// glow with a white-hot middle instead of one white blob at two sizes.
+constexpr float source_halo_radius = 46.0f; // world px; big enough to sit around the head, not over the post
+constexpr float source_halo_alpha = 66.0f;  // additive alpha per unit of intensity - a suggestion, not a pass
+
+// An emitter's intensity folded into its colour. Both the field and the light layer consume colour only
+// (screen accumulation and the premultiplied blends have no separate intensity term), so this is the one
+// place the two are combined - rather than each consumer remembering to apply it.
+// How much of an emitter's intensity reaches its POOL. One WITH a visible source splits its total between
+// the pool on the ground and the over-exposed core up at the head; one without a core to feed - the sun,
+// the moon, the player's focus light - spends all of it on the pool. Expressed as a rule rather than
+// applied when the emitter is gathered, because doing it there once silently halved the core as well.
+[[nodiscard]] float pool_intensity(const light_emitter& emitter)
+{
+	return emitter.visible_source ? static_cast<float>(emitter.intensity * lit_source_pool_share)
+	                              : emitter.intensity;
+}
+
+[[nodiscard]] color scaled_tint(const color& tint, float intensity)
+{
+	const auto channel = [intensity](std::uint8_t value)
+	{
+		return static_cast<std::uint8_t>(
+			std::clamp<long>(std::lround(value * intensity), 0, 255));
+	};
+	return color{channel(tint.r), channel(tint.g), channel(tint.b), tint.a};
+}
+
+// An emitter's ground light resolved to everything BOTH consumers need. It exists so the field and the
+// light layer cannot pick different answers - they walk the same emitter list in two separate loops, and
+// the beam's shape is now derived rather than constant, so "they each work it out" is exactly the drift
+// the field's header warns about.
+struct ground_light
+{
+	color field_lit{0, 0, 0, 255}; // the wide soft spill, over the whole authored radius
+	color beam_lit{0, 0, 0, 255};  // the bright bounded footprint inside it
+	// HOW MANY ADDITIVE PASSES each tier is spent as. A tint is 8-bit, so an emitter brighter than 1.0
+	// cannot be expressed in one draw: scaling the colour clamps every channel at 255 and the light comes
+	// out WHITE, losing its hue exactly when it is brightest. Effect lights authored at gain 1.4-2.5 turned
+	// every coloured burst into a pale blob (user report, with a capture) - the failure design/effects.md 11
+	// booked as "the hue-preserving intensity scale".
+	// N passes of (scale / N) sum to the same light with no channel ever clamped, so the hue survives. It
+	// is the same overdrive the lamp cores already spend their surplus through.
+	int field_passes = 1;
+	int beam_passes = 1;
+	int beam_rung = 0;
+	bool has_beam = false;
 };
+
+// The colour for ONE pass, plus how many passes to draw, for a tier that wants `scale` of the tint.
+[[nodiscard]] std::pair<color, int> overdriven(const color& tint, double scale)
+{
+	if (scale <= 0.0)
+	{
+		return {color{0, 0, 0, 255}, 0};
+	}
+	const int passes = std::max(1, static_cast<int>(std::ceil(scale)));
+	return {scaled_tint(tint, static_cast<float>(scale / passes)), passes};
+}
+
+[[nodiscard]] ground_light ground_light_for(const light_emitter& emitter)
+{
+	ground_light light;
+	const float ground = pool_intensity(emitter);
+	light.has_beam = emitter.hard_edged;
+	if (!light.has_beam)
+	{
+		// an artificial wash is ONE soft tier and spends all of its light there: it models the player's
+		// attention rather than a fixture, and a thing with no cone casts no cone's footprint
+		std::tie(light.field_lit, light.field_passes) = overdriven(emitter.tint, ground);
+		return light;
+	}
+	std::tie(light.field_lit, light.field_passes) = overdriven(emitter.tint, ground * pool_field_share);
+	std::tie(light.beam_lit, light.beam_passes) = overdriven(emitter.tint, ground * pool_beam_share);
+	light.beam_rung = beam_rung_for(emitter);
+	return light;
+}
+
+// HOW STRONGLY A LOCAL EMITTER CLAIMS A CASTER'S SHADOW, on the same 0..1 scale the celestial pair uses
+// (the sun claims time_strength, the moon that inverse times light_moon_shadow_opacity = 0.35).
+//
+// It is NORMALISED against the emitter's own pool centre, deliberately: the arbitration is then a question
+// of SHAPE and DISTANCE, not of brightness, so retuning how bright a lamp burns cannot silently re-aim
+// every shadow in town. Only `intensity` scales it, which is what makes a dimmer torch a weaker claimant
+// than a full lamp at the same distance.
+//
+// It uses the emitter's REAL two-tier falloff rather than a convenient approximation, so the light that
+// wins the shadow is the light you can actually see winning on the ground.
+constexpr double lamp_shadow_authority = 1.0;
+
+// How many times a LOCAL light's band is stacked into the shadow mask. See the note at the call site: one
+// pass removes the 1999 scene-darken, which is far too little when the mask lands on a single lamp's pool
+// rather than on the whole frame. Five is a look dial, not a physical constant - raise it toward a solid
+// black cut-out, lower it for a softer, more ambient-filled shadow.
+constexpr int local_shadow_occlusion_passes = 5;
+
+// THE LIGHTNING STRIKE's light. Authored, not derived: a strike is procedural geometry with no pixels to
+// threshold (design/effects.md 10c). The height is what makes it read as coming from the SKY - it feeds the
+// same projection every other light casts through, so a tall strike throws long shadows away from itself,
+// and a height of zero would have the arbitration skip it entirely.
+constexpr double lightning_strike_height = 900.0; // world px above the ground it lands on
+constexpr double lightning_strike_gain = 1.6;     // how hard a full-envelope flash burns
+inline constexpr color lightning_strike_tint{206, 224, 255, 255}; // cold blue-white, the channel's glow
+
+[[nodiscard]] double local_shadow_claim(const light_emitter& emitter, double caster_x, double caster_y)
+{
+	const double dx = (caster_x - emitter.world_x) / emitter.radius;
+	const double dy = (caster_y - emitter.world_y) / emitter.radius_y;
+	const double field_distance = std::hypot(dx, dy); // 1 on the pool's ellipse, whatever its aspect
+	if (field_distance >= 1.0)
+	{
+		return 0.0;
+	}
+	const double field = pool_field_share * glow_falloff(field_distance, 0.0, pool_field_power);
+	double beam = 0.0;
+	double centre = pool_field_share;
+	if (emitter.hard_edged)
+	{
+		beam = pool_beam_share * glow_falloff(field_distance / pool_beam_fraction,
+		                                      beam_plateau_for_rung(beam_rung_for(emitter)),
+		                                      pool_beam_power);
+		centre += pool_beam_share;
+	}
+	return emitter.intensity * lamp_shadow_authority * (field + beam) / centre;
+}
 
 // Whether a map object is a TREE (registry category, baked like the shadow table) - trees get the
 // ambient life treatments: the canopy sway and the circling fireflies.
@@ -549,6 +705,10 @@ constexpr double tree_sway_speed_b = 1.47;
 constexpr double tree_sway_weight_a = 0.62;
 constexpr double tree_sway_weight_b = 0.38;
 constexpr double tree_sway_trunk_exponent = 2.0; // amplitude ~ height_fraction^2: trunk pinned
+// One tree's ambient-life phase, seeded from its tile position: two multipliers spread neighbouring
+// trees so their sway - and the fireflies orbiting them - never move in lockstep.
+constexpr double tree_phase_per_tile_x = 13.7;
+constexpr double tree_phase_per_tile_y = 7.3;
 
 // The sideways shear at a given art row (art-local y, 0 = the frame's top).
 [[nodiscard]] double tree_sway_offset(double art_y, double frame_height, double time, double phase)
@@ -571,8 +731,6 @@ constexpr double firefly_trail_step_seconds = 0.09;
 constexpr float firefly_trail_falloff = 0.45f;         // alpha multiplier per trail step
 constexpr color firefly_night_color{206, 255, 140, 235}; // warm green-gold, the classic firefly
 constexpr color firefly_day_color{84, 104, 66, 140};     // a faint dark mote in daylight
-constexpr float firefly_glow_radius = 14.0f; // the night light-layer pool around each bug
-constexpr int firefly_glow_alpha = 90;
 
 // Pack a non-negative tile (x, y) into one key (tiles fit in 16 bits) - the streamed-teleport-tile set
 // and the debug tint lookups key off it.
@@ -692,7 +850,7 @@ in_game_screen::in_game_screen(screen_context& context, std::string world_host,
                                std::uint16_t world_port, std::string ticket, std::string character)
 	: screen(context), m_character(std::move(character)),
 	  m_camera(view_width, view_height, character_anchor_x, character_anchor_y, tile_pixels),
-	  m_hitmask(context.archives, context.entity_registry)
+	  m_hitmask(context.archives, context.entity_registry), m_effects(context.effects)
 {
 	m_context.audio.play_ambiance_bed(""); // entering the world ends the shared menu ambiance bed
 	m_camera.follow(m_player); // the view tracks the local player by default
@@ -999,27 +1157,6 @@ void in_game_screen::load_world_map()
 		// the map's lighting environment: interiors pin to noon, underground maps to full night;
 		// update() applies the pin every frame, so warping between environments just works
 		m_map_light = map_environment::light_of(m_map_name);
-		// tile-mounted lights (wall/torch art baked into blocking ground tiles): one grid scan per
-		// map load - tiles never move or stream, so the list stays valid until the next map
-		m_tile_lamps.clear();
-		if (light_emitters::any_tile_lights())
-		{
-			for (int tile_y = 0; tile_y < m_map.height; ++tile_y)
-			{
-				for (int tile_x = 0; tile_x < m_map.width; ++tile_x)
-				{
-					const std::uint16_t tile_id = m_map.tile_id[m_map.index(tile_x, tile_y)];
-					if (const auto* lights = light_emitters::find_tile(tile_id))
-					{
-						m_tile_lamps.push_back(tile_lamp{lights, tile_x, tile_y});
-					}
-				}
-			}
-			if (!m_tile_lamps.empty())
-			{
-				hb::log::info("map '{}': {} tile light(s)", m_map_name, m_tile_lamps.size());
-			}
-		}
 		// point the minimap at this map's pre-baked LOD pyramid group (missing -> empty, no-op draw)
 		m_minimap.load(m_context.target, m_context.archives, "sprites/minimaps/" + m_map_name, m_map);
 	}
@@ -1090,101 +1227,6 @@ void in_game_screen::load_map_objects()
 	static_cast<void>(m_context.object_shadows.load(m_context.archives, "sprites/objects"));
 }
 
-void in_game_screen::rebuild_world_lamps()
-{
-	m_world_lamps.clear();
-	// gather the moving effect/spell lights once here (the light pass reuses m_effect_lights) - do it before
-	// the night gate so the glow pass always has them, even though their SHADOWS (below) only exist at night
-	m_effect_lights.clear();
-	m_effects.collect_lights(m_effect_lights);
-	m_spells.collect_lights(m_effect_lights);
-	// lamp shadows exist only when the night does - like every local light, they fade with the day
-	const double night = 1.0 - m_light.time_strength();
-	if (night <= 0.0)
-	{
-		return;
-	}
-	// One placed light set (an object's or a tile's) melts into ONE shadow source: the emitters'
-	// centroid over the widest pool, so a multi-headed post never stacks near-identical shadows
-	// from heads a few pixels apart.
-	const auto melt = [&](const light_emitters::object_lights& lights, double art_left, double art_top)
-	{
-		double sum_x = 0.0;
-		double sum_ground_y = 0.0;
-		double sum_altitude = 0.0;
-		double radius_x = 0.0;
-		double radius_y = 0.0;
-		double brightness = 0.0;
-		for (const light_emitters::light_source_def& light : lights.sources)
-		{
-			sum_x += art_left + light.ambient_x;
-			sum_ground_y += art_top + light.ambient_y;
-			sum_altitude += std::max(1, light.ambient_y - light.y); // emitter height above its pool center
-			radius_x = std::max(radius_x, static_cast<double>(light.ambient_radius_x));
-			radius_y = std::max(radius_y, static_cast<double>(light.ambient_radius_y));
-			brightness = std::max(brightness, static_cast<double>(light.brightness));
-		}
-		const double head_count = static_cast<double>(lights.sources.size());
-		// the shadow altitude: at least the emitters' true height, but raised until the projection's
-		// stretch cap lands at the pool's rim - the shadow's stretch-out dissolve and the pool's own
-		// falloff then end together, so every caster INSIDE the pool casts and none outside it does
-		// (a true 79px lamp head would otherwise dissolve shadows barely two tiles out)
-		const double altitude = std::max(sum_altitude / head_count,
-		                                 radius_x / light_source::max_stretch);
-		m_world_lamps.push_back(world_lamp{sum_x / head_count, sum_ground_y / head_count, altitude,
-		                                   radius_x, radius_y,
-		                                   lamp_shadow_opacity * brightness * night});
-	};
-	for (const auto& [object_id, object] : m_map_objects)
-	{
-		const light_emitters::object_lights* lights = light_emitters::find(object.display_id);
-		if (lights == nullptr || lights->sources.empty())
-		{
-			continue;
-		}
-		const game::object_sheet_cell cell = game::object_sheet_cell_of(object.display_id);
-		const hb::shared::sprite_sheet::sprite_frame frame =
-			m_context.object_sprites[cell.sprite].get_frame(cell.frame);
-		melt(*lights, object.tile_x * tile_pixels - object_anchor_offset + frame.pivot_x,
-		     object.tile_y * tile_pixels - object_anchor_offset + frame.pivot_y);
-	}
-	// tile lamps are map-wide (no streaming), so cull to the neighbourhood whose pools could
-	// possibly reach a visible caster
-	constexpr int tile_lamp_shadow_range_tiles = 30;
-	const int player_x = m_player.tile_x();
-	const int player_y = m_player.tile_y();
-	for (const tile_lamp& lamp : m_tile_lamps)
-	{
-		if (lamp.lights->sources.empty()
-		    || std::abs(lamp.tile_x - player_x) > tile_lamp_shadow_range_tiles
-		    || std::abs(lamp.tile_y - player_y) > tile_lamp_shadow_range_tiles)
-		{
-			continue;
-		}
-		// a tile's light positions are relative to its 32x32 cell's top-left (no pivot, no anchor)
-		melt(*lamp.lights, lamp.tile_x * tile_pixels, lamp.tile_y * tile_pixels);
-	}
-	// each moving effect light is a shadow source too: the SAME world_lamp path (so casters nearby cast away
-	// from it via combined_projection_at). Its altitude is the effect's elevation, raised to at least the
-	// pool-rim value so the cast dissolves exactly at the pool edge, like the placed lamps.
-	for (const effect_player::live_light& light : m_effect_lights)
-	{
-		if (light.intensity <= 0.0f || light.radius_x_tiles <= 0.0f)
-		{
-			continue;
-		}
-		const double radius_x = light.radius_x_tiles * tile_pixels;
-		const double radius_y = light.radius_y_tiles * tile_pixels;
-		const double altitude = std::max(light.altitude, radius_x / light_source::max_stretch);
-		// the shadow claim CAPS at lamp brightness: an over-bright effect light (a 3.0-intensity blast)
-		// must not blacken every caster in its pool - it re-aims their shadows at lamp darkness, while
-		// its extra brightness goes into the light passes instead (where it belongs)
-		const double shadow_brightness = std::min(1.0, static_cast<double>(light.intensity));
-		m_world_lamps.push_back(world_lamp{light.emit_x, light.ground_y, altitude, radius_x, radius_y,
-		                                   lamp_shadow_opacity * shadow_brightness * night});
-	}
-}
-
 void in_game_screen::draw_swaying_tree(renderer& target, sprite& sheet, std::size_t frame_index,
                                        const hb::shared::sprite_sheet::sprite_frame& frame, float art_left,
                                        float art_top, double time, double phase)
@@ -1246,131 +1288,191 @@ void in_game_screen::draw_firefly(renderer& target, float art_left, float art_to
 	                      firefly_head_pixels},
 	                 color{body.r, body.g, body.b,
 	                       static_cast<std::uint8_t>(body.a * head.brightness)});
-	// the light pass reads these after the world draws: at night each bug carries a tiny glow
-	m_firefly_glows.push_back(firefly_glow{art_left + head.x, art_top + head.y, head.brightness});
 }
 
 shadow_projection in_game_screen::combined_projection_at(double world_x, double world_y) const
 {
-	// the celestial candidate first (the light model picks sun vs moon internally)...
-	shadow_projection best = m_light.projection_at(world_x, world_y);
-	// ...DIMMED by every local light pool covering this caster: pooled light FILLS a celestial shadow
-	// in, so the moon's band dissolves inside a bright pool instead of cutting darkly across the glow
-	// (the user's tree-shadow-over-blast report). Each pool's fill is its normalized brightness times
-	// its quadratic falloff, and multiple pools compound the way light does. The pool's OWN claim below
-	// then takes the caster over near the center, so shadows swing away from the light as it dies.
-	double celestial_keep = 1.0;
-	for (const world_lamp& lamp : m_world_lamps)
-	{
-		if (lamp.radius_x <= 0.0 || lamp.radius_y <= 0.0)
-		{
-			continue;
-		}
-		const double distance = std::hypot((world_x - lamp.world_x) / lamp.radius_x,
-		                                   (world_y - lamp.ground_y) / lamp.radius_y);
-		if (distance >= 1.0)
-		{
-			continue;
-		}
-		const double fill = std::min(1.0, lamp.strength / lamp_shadow_opacity)
-		    * (1.0 - distance * distance);
-		celestial_keep *= 1.0 - std::clamp(fill, 0.0, 1.0);
-	}
-	best.strength *= static_cast<float>(celestial_keep);
-	// ...then every lamp pool the caster stands in. A lamp's claim falls off quadratically with the
-	// caster's normalized elliptical distance from its ground point (zero at the pool edge), so up
-	// close the flame owns the shadow and toward the rim the moon smoothly takes it back.
-	for (const world_lamp& lamp : m_world_lamps)
-	{
-		if (lamp.radius_x <= 0.0 || lamp.radius_y <= 0.0)
-		{
-			continue;
-		}
-		const double distance = std::hypot((world_x - lamp.world_x) / lamp.radius_x,
-		                                   (world_y - lamp.ground_y) / lamp.radius_y);
-		if (distance >= 1.0)
-		{
-			continue;
-		}
-		const double claim = lamp.strength * (1.0 - distance * distance);
-		if (claim <= best.strength)
-		{
-			continue; // cannot beat the current winner even before the stretch fade
-		}
-		const shadow_projection candidate = light_source::project_from(
-			lamp.world_x, lamp.ground_y, lamp.altitude, claim, world_x, world_y);
-		if (candidate.strength > best.strength)
-		{
-			best = candidate;
-		}
-	}
-	// ...and the lightning: while a strike is running, every caster inside its wash casts away
-	// from the bolt. The claim rides the flash envelope, so shadows snap out at the strike and the
-	// moon/lamps smoothly take the casters back as the light dims; the same pool-rim altitude rule
-	// as the lamps keeps every shadow inside the lit ellipse.
-	const weather_system::flash_light flash = m_weather.current_flash_light();
-	if (flash.strength > 0.0 && flash.radius_x > 0.0 && flash.radius_y > 0.0)
-	{
-		const double distance = std::hypot((world_x - flash.world_x) / flash.radius_x,
-		                                   (world_y - flash.world_y) / flash.radius_y);
-		if (distance < 1.0)
-		{
-			const double claim = flash.strength * (1.0 - distance * distance);
-			if (claim > best.strength)
-			{
-				const shadow_projection candidate = light_source::project_from(
-					flash.world_x, flash.world_y, flash.radius_x / light_source::max_stretch, claim,
-					world_x, world_y);
-				if (candidate.strength > best.strength)
-				{
-					best = candidate;
-				}
-			}
-		}
-	}
-	return best;
+	// THE DOMINANT LIGHT WINS LOCALLY (design/plans/lighting-rework.md 6). Every emitter is scored at the
+	// CASTER's own position - the celestial claim against each local one falling off with distance - and
+	// the strongest casts. So standing under a lamp at night genuinely swings your shadow away from it,
+	// and walking out of its pool hands you back to the moon.
+	//
+	// One shadow per caster, the same rule the sun/moon handover already used. At every crossover both
+	// claimants are weak by construction (a lamp only out-claims the moon well inside its own pool, and
+	// its claim is still falling as it wins), so the direction change arrives faint rather than snapping.
+	//
+	// THE PLAYER'S FOCUS LIGHT STAYS OUT, and now by DECLARATION rather than by absence: it carries
+	// casts_shadow = false, which the filter below reads. It is an ARTIFICIAL light marking where the
+	// player is, not a lamp in the world. Letting it in would break the player twice over - a claim
+	// centred on them would beat the celestial one at their own position, ERASING their moon shadow, and
+	// would then re-aim what was left at their own feet.
+	return shadow_claim_at(world_x, world_y).projection;
 }
 
-void in_game_screen::draw_world_sorted(renderer& target, double extra_seconds)
+in_game_screen::shadow_claim in_game_screen::shadow_claim_at(double world_x, double world_y) const
 {
-	m_firefly_glows.clear(); // regathered by every tree drawn this frame (the light pass reads it)
-	m_spells.clear_bolt_glows(); // same seam: refilled by every bolt drawn below, read by the light pass
+	shadow_claim winner;
+	winner.projection = m_light.projection_at(world_x, world_y);
+	auto best_claim = static_cast<double>(winner.projection.strength);
+	const std::span<const light_emitter> emitters = m_lights.emitters();
+	for (std::size_t index = 0; index < emitters.size(); ++index)
+	{
+		const light_emitter& emitter = emitters[index];
+		// fills have no position to cast from, and a light at ground level has no height to cast by
+		if (!emitter.casts_shadow || emitter.shape != light_shape::radial || emitter.height <= 0.0
+		    || emitter.radius <= 0.0 || emitter.radius_y <= 0.0)
+		{
+			continue;
+		}
+		const double claim = local_shadow_claim(emitter, world_x, world_y);
+		if (claim <= best_claim)
+		{
+			continue;
+		}
+		// project_from is THE shared rule, so a lamp's shadow bends and stretches by exactly the geometry
+		// the sun's does - and because a lamp's altitude is a head-height rather than a sky, the same rule
+		// gives the long, fast-fanning cast a low nearby light should. "Distorted shadows" fall out of the
+		// geometry; there is no distortion feature.
+		winner.projection = light_source::project_from(emitter.world_x, emitter.world_y, emitter.height,
+		                                              claim, world_x, world_y);
+		winner.source = static_cast<int>(index);
+		best_claim = claim;
+	}
+	return winner;
+}
+
+// The point a renderable casts its shadow FROM. Ground items and rain streaks cast nothing and return
+// false. Split out so the caster position is derived in exactly one place - the shadow pass needs it to
+// pick a light, and the draw needs its own per-type anchor, and those two drifting apart would aim a
+// shadow from a point the sprite is not standing on.
+bool in_game_screen::caster_world_point(const draw_item& item, double extra_seconds, double& world_x,
+                                        double& world_y)
+{
+	if (item.effect_index >= 0)
+	{
+		m_effects.world_sprite_anchor(static_cast<std::size_t>(item.effect_index), world_x, world_y);
+		return true;
+	}
+	if (item.spell_index >= 0)
+	{
+		m_spells.world_sprite_anchor(static_cast<std::size_t>(item.spell_index), world_x, world_y);
+		return true;
+	}
+	if (item.object != nullptr)
+	{
+		if (!object_casts_shadow(item.object->display_id))
+		{
+			return false; // decals, building parts and flat walk-on structures cast none
+		}
+		world_x = item.object->tile_x * tile_pixels + tile_pixels / 2.0;
+		world_y = item.object->tile_y * tile_pixels + tile_pixels / 2.0;
+		return true;
+	}
+	if (item.entity != nullptr)
+	{
+		const world_point center = entity_render_center(*item.entity, extra_seconds, tile_pixels);
+		world_x = center.x;
+		world_y = center.y;
+		return true;
+	}
+	return false;
+}
+
+void in_game_screen::gather_object_lights()
+{
+	// Object-mounted lights (light_emitters.json - lamp posts, wall torches). The DATA survived the reset
+	// untouched; only the drawing went. What changed is that a lamp now DECLARES itself as one emitter
+	// rather than drawing its own floor pool, source halo and flame core through three bespoke passes -
+	// "relatively what we had before, but better" is mostly this: one declaration instead of three draws.
+	//
+	// Positions are WORLD pixels, never screen. The field is world-anchored and the controller sorts by
+	// depth, so a camera-relative position would be meaningless to both of them.
+	//
+	// THROWING THE SWITCH. An object's light is ON or OFF, never a brightness that tracks the hour (user,
+	// 2026-07-29: "light emissions on objects should have an on and off switch, regardless of the day or
+	// night time"). It used to ride the night ramp, which meant every lamp in town swelled in unison over
+	// minutes - an effect being animated, rather than dusk arriving and somebody lighting the lamps.
+	//
+	// NIGHTFALL is what throws it, and that is all this block is: the switch's current source, not part of
+	// what being lit means. It reads the night RAMP rather than a clock hour so it keeps tracking whatever
+	// the sky does - a longer cycle, a server retune, an eclipse later - without a second definition of
+	// "dark" to keep in step with the first. Nothing downstream knows the hour was involved, so a quest, a
+	// server order or a player could throw the same switch later without an emitter changing.
+	//
+	// The two thresholds are HYSTERESIS, not a typo. The sky clock is server-driven and correctable, and a
+	// checkpoint that nudged the time back across a single threshold would blink every lamp in the world
+	// off and on - far more noticeable than the fade this replaces. Once lit they stay lit until the night
+	// has clearly receded.
+	constexpr double lamp_light_night = 0.35; // dark enough that the lamps are struck
+	constexpr double lamp_douse_night = 0.28; // and light enough, again, that they are put out
+	const double night = 1.0 - m_light.time_strength();
+	m_object_lights_on = m_object_lights_on ? night > lamp_douse_night : night >= lamp_light_night;
+	if (!m_object_lights_on)
+	{
+		return;
+	}
+	for (const auto& [object_id, object] : m_map_objects)
+	{
+		const light_emitters::object_lights* lights = light_emitters::find(object.display_id);
+		if (lights == nullptr)
+		{
+			continue;
+		}
+		const game::object_sheet_cell cell = game::object_sheet_cell_of(object.display_id);
+		const hb::shared::sprite_sheet::sprite_frame frame =
+			m_context.object_sprites[cell.sprite].get_frame(cell.frame);
+		// the art's top-left = tile anchor + the frame's own pivot; the emitter and the authored pool
+		// centre are both art-local from there
+		const double art_left = object.tile_x * tile_pixels - object_anchor_offset + frame.pivot_x;
+		const double art_top = object.tile_y * tile_pixels - object_anchor_offset + frame.pivot_y;
+		for (const light_emitters::light_source_def& light : lights->sources)
+		{
+			light_emitter emitter;
+			emitter.world_x = art_left + light.ambient_x;
+			emitter.world_y = art_top + light.ambient_y;
+			// how far the flame sits above the pool it casts - the authored gap between the emitter and
+			// its ground centre, which is what a lamp's shadow length is derived from
+			emitter.height = static_cast<double>(light.ambient_y - light.y);
+			// A multi-tile object still sorts on its own tile, so all of its heads share one depth. That
+			// is correct: they are one lamp post, and splitting them would let a sprite pass BETWEEN two
+			// lanterns of the same post.
+			emitter.depth_tile_y = object.tile_y;
+			emitter.depth_tile_x = object.tile_x;
+			emitter.shape = light_shape::radial;
+			// BOTH axes. The pool is authored as an ellipse (15 x 7.5 tiles for the glass post) because it
+			// lies on the ground and the ground is seen at an angle; taking only the x radius drew it as a
+			// 15-tile CIRCLE - twice the area, and washing the street rather than pooling on it.
+			emitter.radius = light.ambient_radius_x;
+			emitter.radius_y = light.ambient_radius_y;
+			emitter.tint = light.tint;
+			// The emitter's ACTUAL strength - how much of it each tier spends is that tier's business.
+			// Scaling it here was a mistake worth recording: the pool wanted halving, so it was halved
+			// HERE, and the visible-source core silently inherited the halved value and drew at half the
+			// alpha it was designed for. Tiers take their own share at their own draw.
+			// no night term: a lit lamp burns at its authored brightness whatever the sky is doing, and
+			// the switch above is the only thing that decides whether it burns at all. Multiplying by
+			// the ramp here is exactly what made a lamp a dimmer rather than a light with a switch.
+			emitter.intensity = light.brightness;
+			emitter.visible_source = true; // there is a flame in the glass, and it should show
+			m_lights.push(emitter);
+		}
+	}
+}
+
+void in_game_screen::build_draw_items(double extra_seconds)
+{
 	const int player_x = m_player.tile_x();
 	const int player_y = m_player.tile_y();
 	const int origin_x = m_camera.origin_x();
 	const int origin_y = m_camera.origin_y();
 	const int radius_squared = m_object_render_radius_tiles * m_object_render_radius_tiles;
 
-	// One renderable: an object, an entity, a ground item, OR a falling rain streak, keyed by its
-	// anchor TILE for depth. Greater tile_y (then greater tile_x) draws LAST = on top - the original's
-	// row-major (y then x) object order. On a tie an entity (tie = 1) draws after a same-tile object
-	// (tie = 0), so a character stands in front of a ground decal on its tile; a rain streak (tie = 2)
-	// draws in front of both on its impact tile - rain is the frontmost thing in the air on the tile
-	// it lands on. Tall objects sort by their BASE tile, so a character one row below a tree correctly
-	// overdraws it.
-	struct draw_item
-	{
-		int tile_y = 0;
-		int tile_x = 0;
-		int tie = 0;
-		const map_object* object = nullptr;
-		const game::entity* entity = nullptr;
-		bool is_creature = false; // entities only: pick creature_renderer vs player_renderer
-		double fade_elapsed = -1.0; // entities only: >= 0 = a fading corpse, drawn at decreasing alpha
-		const ground_item* ground = nullptr; // a ground item lying on a tile (tie 0, under entities)
-		int streak_index = -1; // >= 0 = a falling rain streak, drawn by the weather at this index
-		int effect_index = -1; // >= 0 = a live effect-preview instance (effect_player), in the air
-		int spell_index = -1;  // >= 0 = a live spell projectile/impact (spell_player), in the air
-		// Tie-break for co-located spell layers: the authored layer index, so a multi-layer impact draws
-		// in the order spells.json lists it. Sort stability alone is NOT enough - a volley pushes
-		// shot-major (shot0-L0, shot0-L1, shot1-L0, ...) so layers interleave by shot, and a one_per_tile
-		// refresh reuses an existing slot while its siblings append, leaving the refreshed layer at an
-		// older index than layers authored before it.
-		int layer_order = 0;
-	};
+	// draw_item and the sort rule now live in the header - the list is shared by the shadow pass and the
+	// sprite pass, which is the whole reason it stopped being a local.
 	constexpr int streak_draw_tie = 2; // a streak draws after the object/entity on its impact tile
 	constexpr int air_draw_tie = 2;    // effects/projectiles are in the air over their tile (like a streak)
-	std::vector<draw_item> items;
+	std::vector<draw_item>& items = m_draw_items;
+	items.clear(); // keeps the capacity: the steady state allocates nothing
 	items.reserve(m_map_objects.size() + m_remote_entities.size() + 1);
 
 	for (const auto& entry : m_map_objects)
@@ -1482,62 +1584,172 @@ void in_game_screen::draw_world_sorted(renderer& target, double extra_seconds)
 		return a.layer_order < b.layer_order;
 	});
 
-	// the shadow style, read live so the 'o' toggle takes effect immediately.
-	const shadow_mode shadow = m_context.graphics.shadow;
-	// PASS 1 - the shadow field, as a GROUND DECAL layer under the whole world. The original drew each
-	// caster's shadow right before its own sprite, which let a nearer caster's band paint OVER an
-	// already-drawn effect - a tree's shadow cutting across a spell burst's glow (user report). Drawing
-	// every shadow first means sprites, effects, and their light always sit visually above the shadow
-	// field; the per-caster projection math is untouched, only the draw order moved.
-	if (shadow != shadow_mode::off)
+	// Resolve each caster's shadow ONCE - which light wins it, and the projection that light gives. It
+	// happens here rather than in the shadow pass because that pass now runs once per LIGHT SOURCE (a
+	// light's shadows have to mask that light's own pool), so scoring every emitter against every caster
+	// inside it would compute the same answer a dozen times per frame.
+	if (m_context.graphics.shadow != shadow_mode::off)
 	{
-		for (const draw_item& item : items)
+		for (draw_item& item : items)
 		{
-			if (item.effect_index >= 0)
+			double caster_x = 0.0;
+			double caster_y = 0.0;
+			if (!caster_world_point(item, extra_seconds, caster_x, caster_y))
 			{
-				const auto effect = static_cast<std::size_t>(item.effect_index);
-				double gx = 0.0;
-				double gy = 0.0;
-				m_effects.world_sprite_anchor(effect, gx, gy);
-				m_effects.draw_world_shadow(effect, target, m_camera, combined_projection_at(gx, gy));
+				continue; // casts nothing - shadow_cast keeps its zero strength
 			}
-			else if (item.spell_index >= 0)
-			{
-				const auto spell = static_cast<std::size_t>(item.spell_index);
-				double gx = 0.0;
-				double gy = 0.0;
-				m_spells.world_sprite_anchor(spell, gx, gy);
-				m_spells.draw_world_shadow(spell, target, m_camera, combined_projection_at(gx, gy));
-			}
-			else if (item.object != nullptr)
-			{
-				// upright objects only (decals, building parts and flat walk-on structures cast none),
-				// laid along this object's own line to the world light (its tile center vs the lamp)
-				if (!object_casts_shadow(item.object->display_id))
-				{
-					continue;
-				}
-				const game::object_sheet_cell cell = game::object_sheet_cell_of(item.object->display_id);
-				const int anchor_x = origin_x + item.object->tile_x * tile_pixels - object_anchor_offset;
-				const int anchor_y = origin_y + item.object->tile_y * tile_pixels - object_anchor_offset;
-				const shadow_projection projection = combined_projection_at(
-					item.object->tile_x * tile_pixels + tile_pixels / 2,
-					item.object->tile_y * tile_pixels + tile_pixels / 2);
-				m_context.object_shadows.draw(target, shadow, cell.sprite, cell.frame, anchor_x, anchor_y,
-				                              projection);
-			}
-			else if (item.entity != nullptr)
-			{
-				const world_point center = entity_render_center(*item.entity, extra_seconds, tile_pixels);
-				entity_renderer& compositor = item.is_creature ? m_context.creatures : m_context.entities;
-				compositor.draw_shadow(*item.entity, m_camera.to_screen_x(center.x),
-				                       m_camera.to_screen_y(center.y), shadow,
-				                       combined_projection_at(center.x, center.y));
-			}
+			const shadow_claim claim = shadow_claim_at(caster_x, caster_y);
+			item.shadow_source = claim.source;
+			item.shadow_cast = claim.projection;
 		}
 	}
-	// PASS 2 - the world itself, in depth order, over the finished shadow field.
-	for (const draw_item& item : items)
+}
+
+// THE SHADOW FIELD. It draws into the LIGHT BUFFER, not into the world, and that relocation is the whole
+// point: a shadow is the ABSENCE of light, not dark paint on the ground. Painted onto the world it was
+// just dark pixels by the time the light layer arrived - indistinguishable from dark cobblestone, and
+// carrying no record of WHICH light it was blocking, so nothing could ever fill it back in.
+//
+// Moving it is safe by arithmetic rather than by eye. It used to give
+//     world x (1 - shadow) x light
+// and now gives
+//     world x light x (1 - shadow)
+// which is the same product: multiplication commutes, so every ground pixel is identical. What the move
+// BUYS is the ordering - it lands after the celestial fills and before the local pools, so a lamp's light
+// is added on top of the shadow rather than under it, and a lamp standing over the moon's shadow fills it
+// in. That is the same structural argument the cloud pass already relies on.
+//
+// Drawing every shadow as one field first (rather than each caster's right before its own sprite, as the
+// original did) is kept: it stops a nearer caster's band painting OVER an already-drawn effect - a tree's
+// shadow cutting across a spell burst's glow (user report).
+void in_game_screen::draw_world_shadows(renderer& target, double extra_seconds, int source)
+{
+	// the shadow style, read live so the 'o' toggle takes effect immediately.
+	const shadow_mode shadow = m_context.graphics.shadow;
+	if (shadow == shadow_mode::off)
+	{
+		return;
+	}
+	constexpr color unshadowed{255, 255, 255, 255};
+	const int origin_x = m_camera.origin_x();
+	const int origin_y = m_camera.origin_y();
+	for (const draw_item& item : m_draw_items)
+	{
+		// INTERLEAVED, in depth order, exactly as the original did it: each caster's band goes down and
+		// then that caster's own footprint is stamped back to white over it. The list is already sorted
+		// nearest-last, so the ordering reproduces the 1999 behaviour rather than approximating it -
+		// PutShadowSprite darkened the back buffer in place and the sprite was drawn immediately after,
+		// so a shadow fell on whatever was already there and was covered by whatever came next.
+		//   - a caster never wears its own shadow: its stamp lands on its own band
+		//   - a NEARER object's shadow DOES fall across an already-drawn character (a tree over the
+		//     player), because its band is drawn after that character's stamp
+		//   - a FURTHER object's shadow does not, because the character's stamp covers it
+		// Two blocks (all bands, then all stamps) would have lost every one of those distinctions and
+		// left sprites immune to shadows entirely.
+		if (item.shadow_source == source && item.shadow_cast.strength > 0.0f)
+		{
+			// HOW MUCH OF THE LIGHT THIS BLOCKS. One band removes shadow_darkness - the 1999 ~25% - which
+			// is right for the SKY, where it stands in for the ambient bounce that fills a real shadow.
+			// It is wrong for a lamp: this mask lands on that lamp's pool ALONE, and a solid object
+			// standing in a beam blocks essentially all of it, not a quarter. At 25% of a pool that is
+			// already a fraction of the scene's light the shadow came out barely visible (user report),
+			// which read as the lamp not casting at all even though it had won the arbitration.
+			// Stacking the band is how the alpha gets there: one pass caps at the baked darkness, so the
+			// depth has to come from repetition (1 - 0.8^5 is about two thirds of the lamp removed).
+			const int passes = source == celestial_shadow_source ? 1 : local_shadow_occlusion_passes;
+			for (int pass = 0; pass < passes; ++pass)
+			{
+				draw_caster_shadow(target, item, extra_seconds, shadow);
+			}
+		}
+		stamp_caster_silhouette(target, item, extra_seconds, unshadowed);
+	}
+}
+
+// Whether any caster on screen is claimed by this light. A lamp with nobody standing in its pool needs no
+// mask and no scratch, which is what keeps exact per-light shadowing cheap: a town has a dozen lamps and
+// almost never more than one or two with someone under them.
+bool in_game_screen::has_shadow_casters(int source) const
+{
+	for (const draw_item& item : m_draw_items)
+	{
+		if (item.shadow_source == source && item.shadow_cast.strength > 0.0f)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+// One caster's band into the shadow mask.
+void in_game_screen::draw_caster_shadow(renderer& target, const draw_item& item, double extra_seconds,
+                                        shadow_mode shadow)
+{
+	const int origin_x = m_camera.origin_x();
+	const int origin_y = m_camera.origin_y();
+	{
+		if (item.effect_index >= 0)
+		{
+			m_effects.draw_world_shadow(static_cast<std::size_t>(item.effect_index), target, m_camera,
+			                            item.shadow_cast);
+		}
+		else if (item.spell_index >= 0)
+		{
+			m_spells.draw_world_shadow(static_cast<std::size_t>(item.spell_index), target, m_camera,
+			                           item.shadow_cast);
+		}
+		else if (item.object != nullptr)
+		{
+			const game::object_sheet_cell cell = game::object_sheet_cell_of(item.object->display_id);
+			const int anchor_x = origin_x + item.object->tile_x * tile_pixels - object_anchor_offset;
+			const int anchor_y = origin_y + item.object->tile_y * tile_pixels - object_anchor_offset;
+			m_context.object_shadows.draw(target, shadow, cell.sprite, cell.frame, anchor_x, anchor_y,
+			                              item.shadow_cast);
+		}
+		else if (item.entity != nullptr)
+		{
+			const world_point center = entity_render_center(*item.entity, extra_seconds, tile_pixels);
+			entity_renderer& compositor = item.is_creature ? m_context.creatures : m_context.entities;
+			compositor.draw_shadow(*item.entity, m_camera.to_screen_x(center.x),
+			                       m_camera.to_screen_y(center.y), shadow, item.shadow_cast);
+		}
+	}
+}
+
+// One caster's UPRIGHT footprint, stamped into the shadow mask - "the shadows drawn so far do not reach
+// this pixel". A shadow lies on the GROUND, and the light layer multiplies over whatever a pixel holds, so
+// without this a caster's own band - anchored at its own contact row - darkened the caster standing on it
+// (user report, with a capture).
+//
+// Ground items and rain streaks have no footprint to stamp. Effects and spell layers are skipped too:
+// transient, mostly airborne, so their bands land away from their art rather than under it.
+void in_game_screen::stamp_caster_silhouette(renderer& target, const draw_item& item, double extra_seconds,
+                                             const color& tint)
+{
+	if (item.object != nullptr)
+	{
+		const game::object_sheet_cell cell = game::object_sheet_cell_of(item.object->display_id);
+		m_context.object_shadows.draw_silhouette(
+			target, cell.sprite, cell.frame,
+			m_camera.origin_x() + item.object->tile_x * tile_pixels - object_anchor_offset,
+			m_camera.origin_y() + item.object->tile_y * tile_pixels - object_anchor_offset, tint);
+	}
+	else if (item.entity != nullptr)
+	{
+		const world_point center = entity_render_center(*item.entity, extra_seconds, tile_pixels);
+		entity_renderer& compositor = item.is_creature ? m_context.creatures : m_context.entities;
+		compositor.draw_silhouette(*item.entity, m_camera.to_screen_x(center.x),
+		                           m_camera.to_screen_y(center.y), tint);
+	}
+}
+
+// The world itself, in depth order. It no longer draws over a shadow field - the shadows are in the light
+// buffer now - so this pass is purely the sprites.
+void in_game_screen::draw_world_sprites(renderer& target, double extra_seconds)
+{
+	const int origin_x = m_camera.origin_x();
+	const int origin_y = m_camera.origin_y();
+	for (const draw_item& item : m_draw_items)
 	{
 		if (item.effect_index >= 0)
 		{
@@ -1599,9 +1811,9 @@ void in_game_screen::draw_world_sorted(renderer& target, double extra_seconds)
 				// far half of each orbit draws UNDER the art here, the near half OVER it below
 				const hb::shared::sprite_sheet::sprite_frame frame =
 					m_context.object_sprites[cell.sprite].get_frame(cell.frame);
-				const double time = m_flame_seconds + extra_seconds;
-				const double tree_phase = item.object->tile_x * flame_phase_per_tile_x
-				    + item.object->tile_y * flame_phase_per_tile_y;
+				const double time = m_ambient_life_seconds + extra_seconds;
+				const double tree_phase = item.object->tile_x * tree_phase_per_tile_x
+				    + item.object->tile_y * tree_phase_per_tile_y;
 				const float art_left = static_cast<float>(anchor_x + frame.pivot_x);
 				const float art_top = static_cast<float>(anchor_y + frame.pivot_y);
 				const int bug_count = fireflies::count_for(frame.width);
@@ -1779,10 +1991,9 @@ void in_game_screen::register_dialogs()
 	m_dialogs.register_dialog(dialog_id::spell_book, [this]() { return make_spell_book_dialog(); });
 	// effects.hba -> the spell-book list + playback (dev preview). A failure here empties the whole
 	// catalogue and every spell silently draws nothing, so say so rather than leaving it to be guessed.
-	if (!m_effects.load(m_context.archives))
-	{
-		log::error("effect catalogue failed to load - magic will not draw");
-	}
+	// The effect catalogue and its lightmaps are ALREADY loaded - the game owns them and bakes them on the
+	// loading screen (helbreath_game, "loading.step_effects"). Do not load them here: that was the map-entry
+	// placement the user ruled out, and re-loading would re-run the per-pixel bake on every map change.
 	m_spells.load(m_context.archives);  // data/spells.json (inside effects.hba) -> the Magic tab + casting
 	m_spells.preload(m_context.target, m_context.archives); // load the effects the spells compose, up front
 	m_dialogs.register_dialog(dialog_id::entering, []() { return std::make_unique<entering_dialog>(); });
@@ -3710,9 +3921,10 @@ void in_game_screen::draw_perf_overlay(renderer& target)
 	constexpr color shadow_color{6, 12, 6, 255};
 	// FPS is now the user-facing counter (draw_fps_counter, Game settings) at (8,8); the debug overlay
 	// keeps the dev-only diagnostics below it (draw cost, tiles, output/view).
-	body.draw_text_shadowed(target, std::format("draw {:.2f} ms", draw_ms), 8, 24, text_color, shadow_color);
-	body.draw_text_shadowed(target, std::format("tiles {}", m_last_tiles_drawn), 8, 40, text_color,
-	                        shadow_color);
+	body.draw_text_shadowed(target, std::format("draw {:.2f} ms", draw_ms), readout_x, perf_readout_y,
+	                        text_color, shadow_color);
+	body.draw_text_shadowed(target, std::format("tiles {}", m_last_tiles_drawn), readout_x,
+	                        perf_readout_y + readout_line_height, text_color, shadow_color);
 	// window output + the zoomed logical view + tile span, condensed onto one line below the counters
 	int out_w = 0;
 	int out_h = 0;
@@ -3724,7 +3936,7 @@ void in_game_screen::draw_perf_overlay(renderer& target)
 	body.draw_text_shadowed(target,
 	                        std::format("{}x{} @{:.2f}x  view {}x{} ({}x{}t)", out_w, out_h, m_camera_zoom,
 	                                    view_w, view_h, tiles_w, tiles_h),
-	                        8, 56, text_color, shadow_color);
+	                        readout_x, perf_readout_y + readout_line_height * 2, text_color, shadow_color);
 }
 
 void in_game_screen::draw_light_overlay_world(renderer& target)
@@ -3762,7 +3974,7 @@ void in_game_screen::draw_light_overlay_world(renderer& target)
 
 	// the player's own shadow ray: the live projection applied to a body-height pole, so the solid ray
 	// lands exactly where the player's shadow tip lands (direction, stretch, and the dusk fade all
-	// show) - the COMBINED projection, so a nearby lamp claiming the shadow shows here too
+	// show) - the combined projection, which is the celestial light alone until local emitters return
 	const shadow_projection projection = combined_projection_at(player_wx, player_wy);
 	const double tip_dx = static_cast<double>(projection.x_per_height) * shadow_reference_height;
 	const double tip_dy = static_cast<double>(projection.y_per_height) * shadow_reference_height;
@@ -3794,8 +4006,6 @@ void in_game_screen::draw_light_overlay_readout(renderer& target)
 	constexpr color text_color{255, 220, 120, 255};
 	constexpr color shadow_color{24, 16, 4, 255};
 	constexpr double degrees_per_radian = 57.29577951308232;
-	constexpr int readout_x = 8;
-	constexpr int readout_y = 72; // below the perf overlay's three lines (24/40/56)
 
 	const double player_wx = m_player.tile_x() * tile_pixels + tile_pixels / 2.0;
 	const double player_wy = m_player.tile_y() * tile_pixels + tile_pixels / 2.0;
@@ -3811,10 +4021,14 @@ void in_game_screen::draw_light_overlay_readout(renderer& target)
 	const shadow_projection projection = combined_projection_at(player_wx, player_wy);
 	const double stretch = std::hypot(projection.x_per_height, projection.y_per_height);
 
-	// the cycle phase, named from the slider time (noon = 0.5) and the day strength (0 = faded night)
+	// the cycle phase, named from the model's own time (noon = 0.5) and the day strength (0 = faded
+	// night). It reads the LIGHT MODEL, not the relayed server clock: indoor maps stand pinned at noon
+	// and always-night maps at midnight while that clock keeps turning, so the clock would describe an
+	// hour this scene is not lit at. (It formerly read a settings field that nothing had written since
+	// the server took the sky over, so it reported a fixed 0.50 / "midday" at every real hour.)
 	constexpr double morning_until = 0.4;
 	constexpr double midday_until = 0.6;
-	const double time = m_context.game.debug_light_time;
+	const double time = m_light.time_of_day();
 	const double day_strength = m_light.time_strength();
 	const char* phase = "midday";
 	if (day_strength <= 0.0) phase = "night";
@@ -3825,7 +4039,7 @@ void in_game_screen::draw_light_overlay_readout(renderer& target)
 	                        std::format("time {:.2f} ({})  sun map ({:.2f}, {:.2f})  height {:.2f} ({:+.1f}% wobble)",
 	                                    time, phase, m_light.normalized_x(), m_light.normalized_y(),
 	                                    m_light.normalized_altitude(), wobble_pct),
-	                        readout_x, readout_y, text_color, shadow_color);
+	                        readout_x, light_readout_y, text_color, shadow_color);
 	// the sun's elevation ABOVE THE HORIZON as seen from the player - the intuitive "how high is the
 	// sun" number (90 = overhead, 0 = on the horizon); shadow stretch is exactly cot(elevation)
 	const double elevation =
@@ -3835,7 +4049,57 @@ void in_game_screen::draw_light_overlay_readout(renderer& target)
 		std::format("elev {:.0f} deg  bearing {:.0f} deg  dist {:.0f}t  shadow x{:.2f}  strength {:.0f}%",
 	                elevation, bearing, std::hypot(toward_x, toward_y) / tile_pixels, stretch,
 	                projection.strength * 100.0f),
-		readout_x, readout_y + 16, text_color, shadow_color);
+		readout_x, light_readout_y + readout_line_height, text_color, shadow_color);
+
+	// THE CELESTIAL FIELD, BOTH MODELS, ON ONE FRAME. The light layer now starts black and the sun and
+	// the moon fill it; "field" is their sum, which is exactly the single colour the layer used to be
+	// CLEARED to, and "legacy" is that old colour computed right here from the same hour and the same
+	// sky. Printing both is the acceptance instrument for the inversion, and it has to be BOTH: a
+	// read-out of the new model alone cannot move when the legacy toggle is flipped, so it would be
+	// blind to the very thing it exists to measure. Flipping and comparing two captures cannot stand in
+	// for it either - the server clock, the flame flicker and the cloud drift all move between frames,
+	// by more than the error under test - whereas these two numbers are computed from one instant.
+	// EXPECT delta 0 at noon and at midnight for every weather state (provably identical there) and at
+	// most 1 through dawn and dusk, where the new path rounds twice and the old rounded once. A delta
+	// of 2 or more is a mapping bug, not an improvement.
+	// It prints in the map-overview view too, where no light layer is built at all - the numbers are
+	// pure model state, so they stay truthful, but they describe a buffer that frame never had.
+	const double sky_keep = 1.0 - m_weather.ambient_gloom();
+	const color sun_fill = m_light.sun_fill_color(sky_keep);
+	const color moon_fill = m_light.moon_fill_color(sky_keep);
+	const color legacy = m_light.legacy_ambient_color(sky_keep);
+	const int field_r = sun_fill.r + moon_fill.r;
+	const int field_g = sun_fill.g + moon_fill.g;
+	const int field_b = sun_fill.b + moon_fill.b;
+	const int delta = std::max({std::abs(field_r - legacy.r), std::abs(field_g - legacy.g),
+	                            std::abs(field_b - legacy.b)});
+	body.draw_text_shadowed(target,
+	                        std::format("sun {},{},{}  moon {},{},{}  sky keep {:.2f}",
+	                                    static_cast<int>(sun_fill.r), static_cast<int>(sun_fill.g),
+	                                    static_cast<int>(sun_fill.b), static_cast<int>(moon_fill.r),
+	                                    static_cast<int>(moon_fill.g), static_cast<int>(moon_fill.b),
+	                                    sky_keep),
+	                        readout_x, light_readout_y + readout_line_height * 2, text_color, shadow_color);
+	// THE LIGHT ACTUALLY REACHING THE PLAYER, which is a different question from the one the line below
+	// answers and was being confused with it. That line reports the CELESTIAL sum - sun plus moon - as an
+	// A/B against the pre-inversion ambient; it knows nothing about lamps. This one samples the light
+	// field at the player's own feet, so it includes every emitter that reaches them. When a character
+	// standing in a lamp pool looks brighter than the night should allow, this is the number that says
+	// whether that is the lamp working or a bug.
+	const world_point lit_at = entity_render_center(m_player, 0.0, tile_pixels);
+	const color at_player = m_light_field.empty() ? color{0, 0, 0, 255}
+	                                              : m_light_field.sample(lit_at.x, lit_at.y);
+	body.draw_text_shadowed(
+		target,
+		std::format("light at player {},{},{}  (sky alone {},{},{})", static_cast<int>(at_player.r),
+		            static_cast<int>(at_player.g), static_cast<int>(at_player.b), field_r, field_g, field_b),
+		readout_x, light_readout_y + readout_line_height * 4, text_color, shadow_color);
+	body.draw_text_shadowed(target,
+	                        std::format("sky {},{},{}  legacy {},{},{}  delta {}  drawn: {}", field_r,
+	                                    field_g, field_b, static_cast<int>(legacy.r),
+	                                    static_cast<int>(legacy.g), static_cast<int>(legacy.b), delta,
+	                                    m_context.game.debug_legacy_ambient ? "legacy" : "field"),
+	                        readout_x, light_readout_y + readout_line_height * 3, text_color, shadow_color);
 }
 
 void in_game_screen::draw_object_id_labels(renderer& target)
@@ -3889,8 +4153,8 @@ void in_game_screen::draw_object_id_labels(renderer& target)
 	}
 
 	// the middle-click target: outline its art bounds, then probe the cursor's ART-LOCAL pixel
-	// position (the light_emitters.json authoring convention - pixels from the drawn frame's
-	// top-left), shown only while the cursor is actually inside the bounds
+	// position (pixels from the drawn frame's top-left - the convention any art-mounted authoring
+	// uses), shown only while the cursor is actually inside the bounds
 	if (m_debug_target_object == 0)
 	{
 		return;
@@ -4613,7 +4877,7 @@ void in_game_screen::handle_event(const event& incoming)
 #ifdef DEF_CLAUDE_TESTING
 	// middle click with the object-ids overlay on: target the object under the cursor (a click on
 	// empty ground clears it) - the overlay outlines the target and the cursor probe then reads
-	// art-local pixels off it for authoring (light_emitters.json emitter/pool positions)
+	// art-local pixels off it for authoring (anything mounted at a point on an object's art)
 	if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::middle
 	    && m_context.game.debug_object_ids)
 	{
@@ -4639,7 +4903,7 @@ void in_game_screen::update(double step_seconds)
 	// (world_clock pushes land in m_sky_time01). Indoor maps pin to plain noon and always-night
 	// maps to the moonlit dark - exempt from the clock entirely.
 	m_light.advance(step_seconds);
-	m_flame_seconds += step_seconds; // the object-light flame flicker clock
+	m_ambient_life_seconds += step_seconds; // the tree-sway / firefly clock
 	if (m_map_light == map_environment::map_light::indoor)
 	{
 		m_light.set_time_of_day(light_default_time, 0.0);
@@ -5916,9 +6180,6 @@ void in_game_screen::render(renderer& target)
 	if (m_phase == phase::entered)
 	{
 		[[maybe_unused]] std::size_t tiles_drawn = 0;
-		// refresh the lamp shadow sources BEFORE any branch: the sorted world pass projects from them,
-		// and the debug light readout queries them even when the map-overview branch skips that pass
-		rebuild_world_lamps();
 
 #ifdef DEF_CLAUDE_TESTING
 		if (m_context.game.debug_overview)
@@ -5971,295 +6232,389 @@ void in_game_screen::render(renderer& target)
 			// caster's band must never paint over a spell burst's glow), then the sprites draw over it.
 			// effects + spell projectiles are depth-sorted INTO this pass (interleaved with objects/entities
 			// by their tile), so they occlude and are occluded correctly instead of drawing as a flat overlay.
-			draw_world_sorted(target, extra_seconds);
-			// the world's ambient light: full day multiplies by a faint warm tint (near no-op), night
-			// sinks the whole scene into the moonlit blue - world layer only, the UI above stays
-			// bright. An overcast/stormy sky pulls the whole ambient down on top of the cycle.
-			color ambient = m_light.ambient_color();
+			// THE LIGHT FIELD is built HERE, before a single sprite goes down, and that ordering IS the
+			// feature. The light layer below cannot answer "how lit is this spot" - it is a texture
+			// composited over a finished frame, so it only ever scales pixels that are already drawn and
+			// has no idea what stands where. Asking the question BEFORE the world draws is what will let
+			// each sprite take the light at its own position and depth rather than the whole frame taking
+			// one wash.
+			//
+			// Every value it accumulates is computed ONCE, here, and the light layer below is handed the
+			// same locals rather than recomputing them. That is deliberate: the field and the layer are two
+			// resolutions of ONE illumination, and the moment either derives its own numbers they can drift
+			// apart and a sprite starts disagreeing with the ground beneath it.
 			const double sky_keep = 1.0 - m_weather.ambient_gloom();
-			ambient.r = static_cast<std::uint8_t>(std::lround(ambient.r * sky_keep));
-			ambient.g = static_cast<std::uint8_t>(std::lround(ambient.g * sky_keep));
-			ambient.b = static_cast<std::uint8_t>(std::lround(ambient.b * sky_keep));
-			target.begin_light_layer(ambient);
-			if (m_night_glow == nullptr)
+			const color sun_fill = m_light.sun_fill_color(sky_keep);
+			const color moon_fill = m_light.moon_fill_color(sky_keep);
+			const color focus_light = m_light.focus_light_color();
+			const world_point focus_center = entity_render_center(m_player, extra_seconds, tile_pixels);
+			// EVERY emitter is declared to the controller first, and BOTH consumers read that one list -
+			// the field here, the light layer below. Before this each light was drawn wherever its own
+			// feature happened to live, which is why the exemptions ended up enforced by draw order and
+			// why every new emitter arrived with its own compositing rules.
+			m_lights.begin_frame();
+			m_lights.push({.shape = light_shape::fill, .tint = sun_fill});
+			m_lights.push({.shape = light_shape::fill, .tint = moon_fill});
+			// The player's focus light is ARTIFICIAL, so it is the one emitter that obeys none of the
+			// physical rules - and those exemptions are DECLARED here rather than implied by where it
+			// happens to be drawn. That is the entire reason the flags exist.
+			m_lights.push({.world_x = focus_center.x,
+			               .world_y = focus_center.y,
+			               .shape = light_shape::radial,
+			               .radius = light_focus_radius,
+			               .radius_y = light_focus_radius_y,
+			               .tint = focus_light,
+			               .casts_shadow = false,
+			               .occludable = false,
+			               .weather_dimmed = false,
+			               .hard_edged = false});
+			gather_object_lights();
+			// THE WEATHER'S LIGHTNING STRIKE. Procedural geometry with no sheet, so it authors its light
+			// rather than deriving it (design/effects.md 10c) - and current_flash_light already hands over
+			// the world spot, the ground ellipse and the flash envelope, so the emitter is just a
+			// restatement of what the strike already knows. This is the "lightning wash" the reset took
+			// (design/plans/lighting-rework.md 1a), back as a contributor to the one field.
+			if (const auto flash = m_weather.current_flash_light(); flash.strength > 0.0)
 			{
-				m_night_glow = make_glow(target, night_glow_texture_size); // shared radial falloff
+				light_emitter bolt;
+				bolt.world_x = flash.world_x;
+				bolt.world_y = flash.world_y;
+				// a strike comes from the sky: give it real height so it casts long shadows, and so the
+				// shadow arbitration does not skip it for having none
+				bolt.height = lightning_strike_height;
+				bolt.depth_tile_y = static_cast<int>(std::floor(flash.world_y / tile_pixels));
+				bolt.depth_tile_x = static_cast<int>(std::floor(flash.world_x / tile_pixels));
+				bolt.shape = light_shape::radial;
+				bolt.radius = flash.radius_x;
+				bolt.radius_y = flash.radius_y; // the strike authors its own ellipse; do not re-derive it
+				bolt.tint = lightning_strike_tint;
+				bolt.intensity = static_cast<float>(flash.strength * lightning_strike_gain);
+				m_lights.push(bolt);
 			}
-			// cloud shadows first, BENEATH every local light: lamps and the player's night pool sit
-			// under the clouds, so their light still punches through the overcast (world-anchored:
-			// refresh where the view sits on the map before every weather draw)
+			// EFFECT LIGHTS, through the same contract. A fireball declares an emitter and the pass below
+			// draws it exactly as it draws a lamp - beam and field tiers, the isometric ground ellipse,
+			// and a claim on nearby casters' shadows so a burst swings them away from itself while it
+			// burns. That is the entire re-authoring the reset was for (design/plans/lighting-rework.md
+			// 1a): no effect-specific draw tier, no atlas, no per-effect compositing rules.
+			// Nothing lights yet - every catalogue entry had its light block stripped when the old
+			// implementation was retired (design/effects.md 11), so this reads what re-authoring puts
+			// back. The PATH is what lands here; the DATA is the next step.
+			for (std::size_t index = 0; index < m_effects.world_sprite_count(); ++index)
+			{
+				light_emitter emitter;
+				if (m_effects.world_sprite_light(index, emitter))
+				{
+					m_lights.push(emitter);
+				}
+			}
+			// the same for a live SPELL layer: spell_player owns its own instances, and its layers are
+			// what a cast actually puts on screen
+			for (std::size_t index = 0; index < m_spells.world_sprite_count(); ++index)
+			{
+				light_emitter emitter;
+				if (m_spells.world_sprite_light(index, emitter))
+				{
+					m_lights.push(emitter);
+				}
+			}
+			m_lights.finish();
+
+			m_light_field.begin(m_camera.to_world_x(0), m_camera.to_world_y(0), m_camera.view_width(),
+			                    m_camera.view_height());
+			for (const light_emitter& emitter : m_lights.emitters())
+			{
+				// intensity folds into the tint here rather than riding as a separate term: both the
+				// field's screen accumulation and the layer's premultiplied blends read colour only, so
+				// carrying it any further would just be two places to forget it
+				if (emitter.shape == light_shape::fill)
+				{
+					m_light_field.add_fill(scaled_tint(emitter.tint, pool_intensity(emitter)));
+				}
+				else
+				{
+					// the field takes the SAME two tiers, at the SAME shapes, the layer will draw this
+					// emitter with - resolved once, so the two resolutions of one illumination cannot
+					// disagree. A sprite standing in the beam has to read as standing in the beam.
+					const ground_light lit = ground_light_for(emitter);
+					m_light_field.add_radial(emitter.world_x, emitter.world_y, emitter.radius,
+					                         emitter.radius_y, lit.field_lit, 0.0, pool_field_power);
+					if (lit.has_beam)
+					{
+						m_light_field.add_radial(emitter.world_x, emitter.world_y,
+						                         emitter.radius * pool_beam_fraction,
+						                         emitter.radius_y * pool_beam_fraction, lit.beam_lit,
+						                         beam_plateau_for_rung(lit.beam_rung), pool_beam_power);
+					}
+				}
+			}
+			// the depth-sorted list is built ONCE and read twice - the sprites here, the shadow field
+			// down inside the light layer. Two builds would be both wasteful and a chance for the two to
+			// disagree about what is on screen.
+			build_draw_items(extra_seconds);
+			draw_world_sprites(target, extra_seconds);
+			// THE FIELD STARTS BLACK and every source adds into it - world layer only, the UI above
+			// stays bright. The sun and the moon are the first two emitters: full-view fills on
+			// complementary ramps, so their sum reproduces the single ambient this layer used to be
+			// CLEARED to - bit for bit at noon and at midnight, within one 8-bit step anywhere in
+			// between (two roundings where there was one). They ADD rather than screen because the pair
+			// is a HANDOVER, not two lights both shining; screening them would run dawn and dusk up to
+			// 24/255 dark and warm while staying exact at the two moments a screenshot check would pick.
+			// An overcast attenuates BOTH: the gloom has always pulled the night down as far as the day,
+			// so dimming only the sun would leave a stormy night brighter than a clear one.
+			// They stay TWO draws even though the sum provably never clips and one fill would be
+			// bit-identical, because the occlusion phase masks the sun and the moon differently - a
+			// cloud between us and the sun is not between us and the moon - and a summed fill cannot be
+			// masked apart again.
+			target.begin_light_layer();
+#ifdef DEF_CLAUDE_TESTING
+			if (m_context.game.debug_legacy_ambient)
+			{
+				// the pre-inversion model, for judging the old look on demand. One flat fill over black
+				// IS a clear to that colour (0 + c = c, exactly), so the A/B needs no second code path -
+				// and putting it INSIDE the branch, after begin, is what keeps the toggle isolating the
+				// FILLS rather than also swapping the clear underneath them.
+				target.add_light_fill(m_light.legacy_ambient_color(sky_keep));
+			}
+			else
+#endif
+			{
+				// the SAME two values the field took above, passed rather than recomputed
+				target.add_light_fill(sun_fill);
+				target.add_light_fill(moon_fill);
+			}
+			if (m_beam_ladder.empty())
+			{
+				// one bake per rung on the first night frame - the beam's plateau is per emitter and
+				// cannot ride as a uniform without a fragment shader, so the curve is quantised
+				m_soft_glow = make_glow(target, night_glow_texture_size, 0.0, pool_field_power);
+				m_beam_ladder.reserve(beam_ladder_steps);
+				for (int rung = 0; rung < beam_ladder_steps; ++rung)
+				{
+					m_beam_ladder.push_back(make_glow(target, night_glow_texture_size,
+					                                  beam_plateau_for_rung(rung), pool_beam_power));
+				}
+			}
+			// cloud shadows land on a buffer holding ONLY the celestial fills, so "a local light punches
+			// through the overcast" stops being a convention held up by draw order and becomes
+			// structural: by the time any local light draws, the clouds are already behind it, and the
+			// only thing they were ever between is the sky. (World-anchored: refresh where the view sits
+			// on the map before every weather draw.) They still TINT the field toward a shadow colour
+			// rather than occluding the sun specifically - the same alpha-over as before, so the same
+			// pixels.
+			// Converting them into a real occluder is a later phase, and it must attenuate the sun AND
+			// the moon: this pass runs at every hour and blends toward a night blue, so occluding only
+			// the sun would silently delete every night cloud shadow the moment the sun's ramp hits zero.
 			m_weather.set_view_origin(m_camera.to_world_x(0), m_camera.to_world_y(0));
 			m_weather.draw_cloud_shadows(target);
-			// the player's night-vision pool: a soft radial lift around the player toward the near-night
-			// level, so you see better close by and the distance deepens - it fades away with the day
-			// (the glow delta is zero outside the night)
-			const color night_glow = m_light.player_glow_color();
-			if ((night_glow.r | night_glow.g | night_glow.b) != 0)
+			// THE SKY'S SHADOWS, on the same buffer and for the same structural reason as the clouds: they
+			// land AFTER the celestial fills and BEFORE any local pool, so what they remove is the SKY's
+			// contribution alone. A lamp then adds its light on top, and a lamp shining across the moon's
+			// shadow fills that shadow back in - which is what makes a shadow behave like absent light
+			// instead of dark paint. Only the shadows the SKY casts belong here; a lamp's own go down
+			// with that lamp, below.
+			// through the MASK scratch, not straight onto the light buffer: the bands are collected on
+			// white, the sprites are stamped back to white over them, and the result multiplies once. A
+			// shadow lies on the ground, so it must not darken the thing standing on it.
+			target.begin_shadow_mask();
+			draw_world_shadows(target, extra_seconds, celestial_shadow_source);
+			target.end_shadow_mask();
+			// THE PLAYER'S FOCUS LIGHT - an emitter like any other now, but the only ARTIFICIAL one: a
+			// soft radial lift carried by the player whose job is to draw the eye to where you are, not
+			// to model anything in the world. It burns at full night and is gone through the day (the
+			// tint is zero outside the night, which is what the guard below reads - "it is daytime", no
+			// longer "the definition collapsed"), and the falloff is what makes the distance deepen.
+			//
+			// ITS PLACE IN THE ORDER IS A RULE, NOT A CONVENIENCE, and the whole exemption rests on it:
+			// it goes down AFTER the cloud pass and OUTSIDE the merge scratch, so it is never routed
+			// through the celestial fill and nothing that stands between the sky and the ground can
+			// attenuate it. Move it above the clouds - or into the scratch, or through sky_keep - and the
+			// player loses their focus light behind every overcast, which is precisely what an artificial
+			// light must not do. That it takes no sky_keep is CORRECT: gloom occludes the sky, and this
+			// light is not in the sky. It also casts no shadow, by deliberate absence from the shadow
+			// pass's source list (see combined_projection_at).
+			// EVERY radial emitter draws here, through ONE loop reading the controller's list - the
+			// player's focus light and every lamp post alike. That is the point of the contract: a lamp
+			// no longer brings its own floor pool, source halo and flame core, it declares itself and is
+			// drawn by the same code as everything else. The list is already sorted by depth, which is
+			// what the next step needs in order to lay each light down at its own place in the world
+			// rather than washing the finished frame.
 			{
-				const world_point player_center = entity_render_center(m_player, extra_seconds, tile_pixels);
-				const float glow_x = static_cast<float>(m_camera.to_screen_x(player_center.x));
-				const float glow_y = static_cast<float>(m_camera.to_screen_y(player_center.y));
-				target.draw_tinted_scaled_additive(
-					*m_night_glow, rect{0, 0, night_glow_texture_size, night_glow_texture_size},
-					glow_x - night_glow_radius, glow_y - night_glow_radius, night_glow_radius * 2.0f,
-					night_glow_radius * 2.0f, night_glow);
-			}
-			// object-mounted lights (data-driven, light_emitters.json): gather every visible light's
-			// screen placement once - the floor-pool, halo, and post-composite core passes below all
-			// reuse it. Every component scales by how deep into night we are: the old "day saturates
-			// them away" free ride only held when pools maxed DIRECTLY against the near-white ambient -
-			// the merge scratch ADDS instead, which would leave a pale over-white patch under every lamp
-			// at noon, so the lamps now fade with the day exactly like the flame cores and lamp shadows.
-			const double lamp_night = 1.0 - m_light.time_strength();
-			std::vector<lamp_glow> lit_lamps;
-			if (lamp_night > 0.0)
-			{
-				for (const auto& [object_id, object] : m_map_objects)
+				const rect glow_source{0, 0, night_glow_texture_size, night_glow_texture_size};
+				const std::span<const light_emitter> pool_emitters = m_lights.emitters();
+				for (std::size_t index = 0; index < pool_emitters.size(); ++index)
 				{
-					const light_emitters::object_lights* lights =
-						light_emitters::find(object.display_id);
-					if (lights == nullptr)
+					const light_emitter& emitter = pool_emitters[index];
+					if (emitter.shape != light_shape::radial)
 					{
-						continue;
+						continue; // the fills went down above, before the clouds
 					}
-					const game::object_sheet_cell cell = game::object_sheet_cell_of(object.display_id);
-					const hb::shared::sprite_sheet::sprite_frame frame =
-						m_context.object_sprites[cell.sprite].get_frame(cell.frame);
-					// the art's top-left = tile anchor + the frame's own pivot; the emitter and the
-					// authored ambient-pool center are both art-local from there
-					const float art_left = static_cast<float>(m_camera.origin_x()
-					    + object.tile_x * tile_pixels - object_anchor_offset + frame.pivot_x);
-					const float art_top = static_cast<float>(m_camera.origin_y()
-					    + object.tile_y * tile_pixels - object_anchor_offset + frame.pivot_y);
-					for (std::size_t head = 0; head < lights->sources.size(); ++head)
+					const ground_light lit = ground_light_for(emitter);
+					if ((lit.field_lit.r | lit.field_lit.g | lit.field_lit.b | lit.beam_lit.r
+					     | lit.beam_lit.g | lit.beam_lit.b) == 0)
 					{
-						const light_emitters::light_source_def& light = lights->sources[head];
-						// organic flame: +/- flicker around full intensity; phase seeded per tile AND
-						// per head, so neither neighbouring posts nor a triple post's own heads pulse
-						// in sync
-						const double phase = object.tile_x * flame_phase_per_tile_x
-						    + object.tile_y * flame_phase_per_tile_y + head * flame_phase_per_head;
-						const double flame =
-							1.0 + light.flicker * (flicker(m_flame_seconds, phase) * 2.0 - 1.0);
-						lit_lamps.push_back({&light, art_left + static_cast<float>(light.x),
-						                     art_top + static_cast<float>(light.y),
-						                     art_left + static_cast<float>(light.ambient_x),
-						                     art_top + static_cast<float>(light.ambient_y), flame,
-						                     lamp_night});
+						continue; // fully faded out - daytime for a lamp, or the focus light by day
 					}
-				}
-				// tile-mounted lights (wall/torch art baked into blocking tiles): the map-load scan
-				// found them all; here only the ones whose pool could reach the view join the pass.
-				// A tile's light positions are relative to its 32x32 cell (no pivot, no anchor).
-				for (const tile_lamp& lamp : m_tile_lamps)
-				{
-					const float art_left =
-						static_cast<float>(m_camera.origin_x() + lamp.tile_x * tile_pixels);
-					const float art_top =
-						static_cast<float>(m_camera.origin_y() + lamp.tile_y * tile_pixels);
-					for (std::size_t head = 0; head < lamp.lights->sources.size(); ++head)
+					// Both tiers draw on the pool's ELLIPSE, so the baked circular falloff is squashed
+					// onto the ground plane exactly as the field normalises it - light on a floor seen at
+					// an angle is not a circle, and the beam has to foreshorten with the floor it lands on.
+					// EXACT PER-LIGHT SHADOWING, for the lamps that need it. A lamp's shadow must remove
+					// only THAT lamp's contribution - the whole of "per light, not per scene" - so when
+					// this lamp actually casts something, its pool goes into the merge scratch alone, its
+					// shadows mask the scratch, and the masked pool adds onto the light layer. Drawing
+					// the shadow straight onto the light buffer instead would darken the sky term and
+					// every other lamp's pool underneath it, which is per-SCENE wearing a per-light coat.
+					// A lamp with nobody standing in its pool skips all of it and draws direct: a town
+					// has a dozen lamps and rarely more than one or two with a caster under them, so the
+					// exact path costs a round trip only where it changes a pixel.
+					const bool lamp_casts = has_shadow_casters(static_cast<int>(index));
+					if (lamp_casts)
 					{
-						const light_emitters::light_source_def& light = lamp.lights->sources[head];
-						const float reach_x = light.ambient_radius_x + flame_halo_radius_x;
-						const float reach_y = light.ambient_radius_y + flame_halo_radius_y;
-						if (art_left + tile_pixels + reach_x < 0.0f
-						    || art_left - reach_x > static_cast<float>(m_camera.view_width())
-						    || art_top + tile_pixels + reach_y < 0.0f
-						    || art_top - reach_y > static_cast<float>(m_camera.view_height()))
+						target.begin_light_merge();
+					}
+					const auto radius_x = static_cast<float>(emitter.radius);
+					const auto radius_y = static_cast<float>(emitter.radius_y);
+					const float glow_x = static_cast<float>(m_camera.to_screen_x(emitter.world_x));
+					const float glow_y = static_cast<float>(m_camera.to_screen_y(emitter.world_y));
+					// the FIELD first, wide and faint, then the BEAM over it - the bright part lands on
+					// top of its own spill rather than being averaged into it
+					// each tier spent as whole passes, so a light brighter than one 8-bit tint keeps its
+					// COLOUR instead of clamping to white
+					for (int pass = 0; pass < lit.field_passes; ++pass)
+					{
+						target.draw_tinted_scaled_additive(*m_soft_glow, glow_source, glow_x - radius_x,
+						                                   glow_y - radius_y, radius_x * 2.0f,
+						                                   radius_y * 2.0f, lit.field_lit);
+					}
+					if (lit.has_beam)
+					{
+						const auto beam_x = static_cast<float>(radius_x * pool_beam_fraction);
+						const auto beam_y = static_cast<float>(radius_y * pool_beam_fraction);
+						for (int pass = 0; pass < lit.beam_passes; ++pass)
 						{
-							continue; // its pool cannot touch the view this frame
+							target.draw_tinted_scaled_additive(*m_beam_ladder[lit.beam_rung], glow_source,
+							                                   glow_x - beam_x, glow_y - beam_y,
+							                                   beam_x * 2.0f, beam_y * 2.0f,
+							                                   lit.beam_lit);
 						}
-						const double phase = lamp.tile_x * flame_phase_per_tile_x
-						    + lamp.tile_y * flame_phase_per_tile_y + head * flame_phase_per_head;
-						const double flame =
-							1.0 + light.flicker * (flicker(m_flame_seconds, phase) * 2.0 - 1.0);
-						lit_lamps.push_back({&light, art_left + static_cast<float>(light.x),
-						                     art_top + static_cast<float>(light.y),
-						                     art_left + static_cast<float>(light.ambient_x),
-						                     art_top + static_cast<float>(light.ambient_y), flame,
-						                     lamp_night});
+					}
+					if (lamp_casts)
+					{
+						// the mask composites onto the SCRATCH (the target this scope opened over), so
+						// what it removes is this pool and nothing else
+						target.begin_shadow_mask();
+						draw_world_shadows(target, extra_seconds, static_cast<int>(index));
+						target.end_shadow_mask();
+						target.end_light_merge();
 					}
 				}
 			}
-			// the moving effect/spell lights: turn each into a lamp_glow so the pool/halo/core passes
-			// below light them exactly like a placed lamp - EXCEPT the day fade. A magic light burns at
-			// any hour (night_scale 1.0): over sunlit ground its added pool saturates away invisibly, but
-			// inside a tree or cloud shadow it visibly fills the darkness in. Their defs live in
-			// m_effect_light_defs, reserved so the pointers stay valid; the emitter rides the effect's
-			// draw height, the pool sits on the ground below it.
-			m_effect_light_defs.clear();
-			m_effect_light_defs.reserve(m_effect_lights.size());
-			for (const effect_player::live_light& light : m_effect_lights)
+			// PER-PIXEL EFFECT LIGHT. Not a pool: each lit effect blits its baked LIGHTMAP - its own
+			// bright pixels, blurred into a field - at the sprite's own anchor and pivot, so a fire column
+			// lights the whole length of the flame instead of dropping a disc at its foot. The radial
+			// emitter these same effects also push is the dimmed GROUND UNDERLAY beneath this, which is
+			// what keeps the floor from staying black under something burning in the air, plus the claim
+			// that lets a burst re-aim nearby shadows (design/effects.md 10c).
+			//
+			// AND THE ART ITSELF GOES IN HERE TOO, additively, which is what stops the night dimming it.
+			// The sprite still draws in the DEPTH-SORTED pass, so a tree in front still covers a spell
+			// behind it (user) - that must not be traded away. The problem was only that the light layer
+			// multiplies over the finished frame, so a burning thing came out dimmed by the dark it was
+			// lighting. Blitting the art into the LIGHT buffer as well drives the buffer toward white at
+			// exactly the pixels the art occupies, so the multiply becomes an identity there and the
+			// sprite passes through at full strength - at midnight and, since the buffer saturates, over-
+			// exposed at noon. It is also just true: a thing that glows raises the light where it is.
+			for (std::size_t index = 0; index < m_effects.world_sprite_count(); ++index)
 			{
-				if (light.intensity <= 0.0f)
+				m_effects.draw_world_light(index, target, m_camera);
+				if (m_effects.world_sprite_emits_light(index))
 				{
-					continue;
-				}
-				light_emitters::light_source_def& def = m_effect_light_defs.emplace_back();
-				def.brightness = light.intensity;
-				def.tint = light.tint;
-				def.ambient_radius_x = static_cast<float>(light.radius_x_tiles * tile_pixels);
-				def.ambient_radius_y = static_cast<float>(light.radius_y_tiles * tile_pixels);
-				def.flicker = light.flicker;
-				const float emitter_x = static_cast<float>(m_camera.origin_x() + light.emit_x);
-				const float emitter_y = static_cast<float>(m_camera.origin_y() + light.emit_y);
-				const float pool_x = static_cast<float>(m_camera.origin_x() + light.emit_x);
-				const float pool_y = static_cast<float>(m_camera.origin_y() + light.ground_y);
-				const double flame =
-					1.0 + light.flicker * (flicker(m_flame_seconds, light.emit_x) * 2.0 - 1.0);
-				lit_lamps.push_back({&def, emitter_x, emitter_y, pool_x, pool_y, flame, 1.0});
-			}
-			if (!lit_lamps.empty())
-			{
-				const rect glow_source{0, 0, night_glow_texture_size, night_glow_texture_size};
-				// the floor pools first, max-merged in the light-merge scratch: where pools overlap
-				// they collapse into one smooth bubble (per-channel max against black - the channels
-				// scale together, so no hue shift), and the scratch then ADDS onto the light layer
-				// once, fading each pool warmly into the ambient. Max ignores alpha, so the intensity
-				// (base level x brightness x flame x night) is pre-scaled into the tint's RGB, and the
-				// texture is the premultiplied glow (falloff in RGB).
-				if (m_pool_glow == nullptr)
-				{
-					m_pool_glow = make_glow_premultiplied(target, night_glow_texture_size);
-				}
-				target.begin_light_merge();
-				for (const lamp_glow& lamp : lit_lamps)
-				{
-					const light_emitters::light_source_def& light = *lamp.light;
-					const double intensity =
-						flame_floor_intensity * light.brightness * lamp.flame * lamp.night_scale;
-					const auto pool_channel = [&](std::uint8_t channel)
-					{
-						return static_cast<std::uint8_t>(
-							std::clamp<long>(std::lround(channel * intensity), 0, 255));
-					};
-					target.draw_tinted_scaled_max(
-						*m_pool_glow, glow_source, lamp.pool_x - light.ambient_radius_x,
-						lamp.pool_y - light.ambient_radius_y, light.ambient_radius_x * 2.0f,
-						light.ambient_radius_y * 2.0f,
-						color{pool_channel(light.tint.r), pool_channel(light.tint.g),
-						      pool_channel(light.tint.b), 255});
-				}
-				target.end_light_merge();
-				// then the source halos, additive OVER the merged pools: the bright glass heads
-				// themselves, overdriven past a single pass - the flickered total splits into
-				// full-alpha passes plus the remainder, and additive blending sums them back to the
-				// exact intensity
-				for (const lamp_glow& lamp : lit_lamps)
-				{
-					const light_emitters::light_source_def& light = *lamp.light;
-					double halo_total = flame_halo_alpha * flame_halo_intensity * light.brightness
-					    * lamp.flame * lamp.night_scale;
-					while (halo_total > 0.5)
-					{
-						const std::uint8_t pass_alpha =
-							static_cast<std::uint8_t>(std::clamp<long>(std::lround(halo_total), 0, 255));
-						target.draw_tinted_scaled_additive(
-							*m_night_glow, glow_source, lamp.emitter_x - flame_halo_radius_x,
-							lamp.emitter_y - flame_halo_radius_y, flame_halo_radius_x * 2.0f,
-							flame_halo_radius_y * 2.0f,
-							color{light.tint.r, light.tint.g, light.tint.b, pass_alpha});
-						halo_total -= 255.0;
-					}
+					m_effects.draw_world_sprite(index, target, m_camera);
 				}
 			}
-			// the fireflies' night glows: a tiny additive pool riding each bug the world pass drew
-			// this frame, breathing with its blink and gone by day (same fade as every night light)
-			if (lamp_night > 0.0 && !m_firefly_glows.empty() && m_night_glow != nullptr)
+			for (std::size_t index = 0; index < m_spells.world_sprite_count(); ++index)
 			{
-				const rect glow_source{0, 0, night_glow_texture_size, night_glow_texture_size};
-				for (const firefly_glow& glow : m_firefly_glows)
+				m_spells.draw_world_light(index, target, m_camera);
+				if (m_spells.world_sprite_emits_light(index))
 				{
-					const auto alpha = static_cast<std::uint8_t>(std::clamp<long>(
-						std::lround(firefly_glow_alpha * glow.brightness * lamp_night), 0, 255));
-					target.draw_tinted_scaled_additive(
-						*m_night_glow, glow_source, glow.x - firefly_glow_radius,
-						glow.y - firefly_glow_radius, firefly_glow_radius * 2.0f,
-						firefly_glow_radius * 2.0f,
-						color{firefly_night_color.r, firefly_night_color.g, firefly_night_color.b,
-						      alpha});
+					m_spells.draw_world_sprite(index, target, m_camera);
 				}
 			}
-			// each bolt's channel glow: a ribbon of light laid along its OWN jagged path, INSIDE the
-			// layer so the whole channel lifts the night ambient at once. This replaces a chain of
-			// point lights up the path, which beaded into one fixed-size halo per node.
-			m_spells.draw_bolt_light(target, m_camera);
-			// the lightning wash is REAL LIGHT: added into the layer so the strike genuinely lights
-			// the scene (night ambient and cloud shadows wash out under it)
-			m_weather.draw_lightning_light(target);
+			// (each lamp's own shadows went down with its own pool, inside the loop above - that is what
+			// makes a lamp's shadow subtract that lamp's light rather than everything beneath it.)
+			// NOTHING ELSE CONTRIBUTES TO THE FIELD YET, and that is deliberate rather than a gap: the
+			// placed lamps, the firefly glows, the bolt channel and the weather's lightning wash all drew
+			// here - each with its own compositing - and were deleted together with the effect lights
+			// (design/plans/lighting-rework.md 1a, user: "I do not want any lights in the world that is
+			// not part of the 1 field"). Until the field lands, night is the sun, the moon and the
+			// player's focus light, and the post-composite over-expose tier below is empty for the same
+			// reason - the lamp flame cores, the bolt kicker and the lightning kicker were all of it.
+			// The MECHANISM they used stays and goes dormant, because rebuilding it would mean building
+			// the identical thing twice: begin/end_light_merge, draw_tinted_scaled_screen and its classic
+			// max sibling, and the "Blended light" setting that picks between them, are the accumulation
+			// model the field is built on - not lamp features.
 			target.end_light_layer();
-			// the flame cores: added OVER the composited world - the multiply layer above can only
-			// darken the art, so this is the one pass that can over-expose the glass head and put the
-			// flame visibly inside the lamp. A placed lamp's core fades out with daylight (its
-			// night_scale); a magic effect's core burns at any hour.
-			if (!lit_lamps.empty())
+			// THE VISIBLE SOURCES, over the composited world - the one pass that can OVER-EXPOSE. Anything
+			// inside the light layer is a multiply, so it can only ever darken the art; a flame drawn there
+			// can never be brighter than the pixels the lamp sprite was painted with, which is why a lamp
+			// lit only by its pool spreads light convincingly and still looks unlit itself.
+			//
+			// It draws at the emitter's OWN HEIGHT, not at its ground pool - the flame is up in the glass
+			// head, the pool is on the ground below it, and putting the bloom on the ground is what makes a
+			// lamp look like a puddle of light with no lamp in it.
+			// Both source tiers take the SOFT glow whatever the beam hardened to: they are blooms around a
+			// point, not patches of lit ground, and the core gets its definition from the overdrive below
+			// rather than from the curve - a plateaued core would read as a white disc painted on the head.
+			if (m_soft_glow != nullptr)
 			{
-				const auto whiten = [](std::uint8_t channel)
+				const texture& core_glow = *m_soft_glow;
+				const rect glow_source{0, 0, night_glow_texture_size, night_glow_texture_size};
+				for (const light_emitter& emitter : m_lights.emitters())
 				{
-					return static_cast<std::uint8_t>(std::lround(
-						static_cast<float>(channel) + (255.0f - static_cast<float>(channel)) * flame_core_whiten));
-				};
-				constexpr float core_radius_x = flame_halo_radius_x * flame_core_scale;
-				constexpr float core_radius_y = flame_halo_radius_y * flame_core_scale;
-				for (const lamp_glow& lamp : lit_lamps)
-				{
-					const light_emitters::light_source_def& light = *lamp.light;
-					const std::uint8_t core_alpha = static_cast<std::uint8_t>(std::clamp<long>(
-						std::lround(flame_core_alpha * light.brightness * lamp.flame * lamp.night_scale),
-						0, 255));
-					target.draw_tinted_scaled_additive(
-						*m_night_glow, rect{0, 0, night_glow_texture_size, night_glow_texture_size},
-						lamp.emitter_x - core_radius_x, lamp.emitter_y - core_radius_y,
-						core_radius_x * 2.0f, core_radius_y * 2.0f,
-						color{whiten(light.tint.r), whiten(light.tint.g), whiten(light.tint.b), core_alpha});
-				}
-			}
-			// spell/effect lights punch THROUGH cast shadows: an additive over-expose across each light's
-			// pool, on top of the already-composited (shadow-darkened) world. The multiply light layer above
-			// can only scale a shadow, never wash it out, so without this a bright blast would show the shadow
-			// as a dark band inside its own glow. Runs at ANY hour (a magic light is not a town lamp - by day
-			// it fills sun/tree/cloud shadows in; over already-bright ground it just saturates), scaled by the
-			// light's live intensity so the wash dies with the burst; lamps are excluded (steady town lights
-			// must not over-expose their whole footprint).
-			if (m_night_glow != nullptr)
-			{
-				const rect shine_source{0, 0, night_glow_texture_size, night_glow_texture_size};
-				for (const effect_player::live_light& light : m_effect_lights)
-				{
-					if (light.intensity <= 0.0f || light.radius_x_tiles <= 0.0f)
+					if (!emitter.visible_source || emitter.intensity <= 0.0f)
 					{
 						continue;
 					}
-					const double flame =
-						1.0 + light.flicker * (flicker(m_flame_seconds, light.emit_x) * 2.0 - 1.0);
-					const auto shine_alpha = static_cast<std::uint8_t>(std::clamp<long>(
-						std::lround(effect_shine_alpha * std::min(light.intensity, effect_shine_intensity_cap)
-						            * flame),
-						0, 255));
-					if (shine_alpha == 0)
+					// slide the tint toward white: a flame's centre reads hotter than its own colour,
+					// and a purely tinted bloom looks like coloured paper rather than something burning
+					const auto whiten = [](std::uint8_t channel)
 					{
-						continue;
+						return static_cast<std::uint8_t>(std::lround(
+							channel + (255.0f - static_cast<float>(channel)) * source_core_whiten));
+					};
+					const float core_x = static_cast<float>(m_camera.to_screen_x(emitter.world_x));
+					const float core_y =
+						static_cast<float>(m_camera.to_screen_y(emitter.world_y - emitter.height));
+					const color core_tint{whiten(emitter.tint.r), whiten(emitter.tint.g),
+					                      whiten(emitter.tint.b), 255};
+					// THE HALO first, under the core. It stays CIRCULAR while the ground pool is an
+					// ellipse, and that difference is doing real work: the pool is flat on the floor and
+					// foreshortens with it, the halo is a glow in the AIR around the head and does not.
+					const auto halo_alpha = static_cast<std::uint8_t>(std::clamp<long>(
+						std::lround(source_halo_alpha * emitter.intensity), 0, 255));
+					if (halo_alpha > 0)
+					{
+						target.draw_tinted_scaled_additive(
+							core_glow, glow_source, core_x - source_halo_radius,
+							core_y - source_halo_radius, source_halo_radius * 2.0f,
+							source_halo_radius * 2.0f,
+							color{emitter.tint.r, emitter.tint.g, emitter.tint.b, halo_alpha});
 					}
-					const float radius_x =
-						static_cast<float>(light.radius_x_tiles * tile_pixels) * effect_shine_radius_scale;
-					const float radius_y =
-						static_cast<float>(light.radius_y_tiles * tile_pixels) * effect_shine_radius_scale;
-					const float pool_x = static_cast<float>(m_camera.origin_x() + light.emit_x);
-					const float pool_y = static_cast<float>(m_camera.origin_y() + light.ground_y);
-					target.draw_tinted_scaled_additive(
-						*m_night_glow, shine_source, pool_x - radius_x, pool_y - radius_y,
-						radius_x * 2.0f, radius_y * 2.0f,
-						color{light.tint.r, light.tint.g, light.tint.b, shine_alpha});
+					// spend the total as whole additive passes plus the remainder - the centre receives
+					// every pass and blows to white, the skirt receives only the last and stays tinted
+					double core_total = source_core_alpha * source_core_overdrive * emitter.intensity;
+					while (core_total > source_core_min_pass)
+					{
+						const auto pass = static_cast<std::uint8_t>(
+							std::clamp<long>(std::lround(core_total), 0, 255));
+						target.draw_tinted_scaled_additive(
+							core_glow, glow_source, core_x - source_core_radius,
+							core_y - source_core_radius, source_core_radius * 2.0f,
+							source_core_radius * 2.0f,
+							color{core_tint.r, core_tint.g, core_tint.b, pass});
+						core_total -= 255.0;
+					}
 				}
 			}
-			// the same channel ribbon over the composited world: the multiply layer above can only
-			// scale a cast shadow, so this is the pass that puts the bolt's light INSIDE a shadow it
-			// crosses - and the only one that shows by day, when a near-white ambient leaves the light
-			// layer nothing to lift
-			m_spells.draw_bolt_kicker(target, m_camera);
-			// the lightning's over-expose kicker: alive only through the bright phase, on top of the
-			// lit world - the multiply ceiling cannot white-out, so this small additive pass does
-			m_weather.draw_lightning_kicker(target);
 #ifdef DEF_CLAUDE_TESTING
 			if (m_map_ready && m_context.game.debug_grid)
 			{

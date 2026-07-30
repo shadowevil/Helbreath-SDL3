@@ -7,8 +7,8 @@
 #include "exit_screen.h"
 #include "in_game_screen.h"
 #include "item_catalog.h"
-#include "lang.h"
 #include "light_emitters.h"
+#include "lang.h"
 #include "loading_screen.h"
 #include "map_environment.h"
 #include "login_screen.h"
@@ -132,7 +132,7 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 	m_sound_manager.emplace(*m_assets, disable_audio);
 	m_sound_manager->apply_settings(sound_cfg);
 	m_screen_context.emplace(screen_context{m_ui_screens, m_ui_widgets, m_item_atlases, m_object_sprites,
-	                                        m_object_shadows, *m_font_regular,
+	                                        m_object_shadows, m_effect_player, *m_font_regular,
 	                                        *m_font_bold, *m_font_medieval, *m_font_label, m_screen_manager,
 	                                        target, asset_root, *m_assets, m_session, *m_content_cache,
 	                                        [this]() { m_quit_requested = true; }, *m_entities,
@@ -152,9 +152,11 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 	m_loading_stages.clear();
 	m_loading_stages.push_back(loading_stage{"loading.step_data", [this]()
 	{
-		// data-driven JSON: item display catalog, object light sources, per-map lighting environments, the
-		// creature/npc display_id->pak registry, the sound/music manifests, and the persisted content cache
-		// (the prior session localization + archetype presets). All non-fatal except the item catalog itself.
+		// data-driven JSON: item display catalog, per-map lighting environments, the creature/npc
+		// display_id->pak registry, the sound/music manifests, and the persisted content cache (the prior
+		// session localization + archetype presets). All non-fatal except the item catalog itself.
+		// data/light_emitters.json is no longer read: placed lamps were deleted with the rest of the
+		// bespoke emitters (design/plans/lighting-rework.md 1a) and will come back as field contributors.
 		static_cast<void>(item_catalog::load(m_assets->read_data("data/items.json")));
 		static_cast<void>(light_emitters::load(m_assets->read_data("data/light_emitters.json")));
 		static_cast<void>(map_environment::load(m_assets->read_data("data/map_environments.json")));
@@ -168,6 +170,18 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 		// map-independent file, decoded once here so entering a map or teleporting never re-pays for it.
 		static_cast<void>(m_object_sprites.load_group(target, *m_assets, "sprites/objects"));
 		static_cast<void>(m_object_shadows.load(*m_assets, "sprites/objects"));
+	}});
+	m_loading_stages.push_back(loading_stage{"loading.step_effects", [this, &target]()
+	{
+		// The effect catalogue and its PER-PIXEL LIGHTMAPS. This belongs here and nowhere else: the bake
+		// walks every frame of every lit sheet, thresholds each pixel and blurs the result eight times, so
+		// it has to run under the progress bar rather than on map entry or on the first cast of a fight
+		// (user; design/effects.md 10c, lighting plan 10a).
+		if (!m_effect_player.load(*m_assets))
+		{
+			log::error("effect catalogue failed to load - magic will not draw");
+		}
+		m_effect_player.preload_lights(target, *m_assets);
 	}});
 	m_loading_stages.push_back(loading_stage{"loading.step_sprites", [this, &target]()
 	{

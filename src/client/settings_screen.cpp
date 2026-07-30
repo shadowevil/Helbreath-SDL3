@@ -213,6 +213,7 @@ settings_screen::settings_screen(screen_context& context)
 	m_cursor_scale.set_value(g.cursor_scale);
 	m_vsync.set_value(g.vsync);
 	m_antialiasing.set_value(g.antialiasing);
+	m_light_screen_blend.set_value(g.light_screen_blend);
 
 	// the preview's two track bars mirror the action-bar and UI scales (same ranges/steps as their controls)
 	m_preview_bar.set_range(min_action_bar_scale, max_action_bar_scale, action_bar_scale_step);
@@ -297,6 +298,7 @@ std::vector<settings_screen::setting_row> settings_screen::category_rows(categor
 	case category::graphics:
 		rows.push_back({"VSync", &m_vsync, nullptr, nullptr, -1});
 		rows.push_back({"Anti-aliasing", &m_antialiasing, nullptr, nullptr, -1});
+		rows.push_back({"Blended light", &m_light_screen_blend, nullptr, nullptr, -1});
 		rows.push_back({"Shadows", nullptr, &m_shadow, nullptr, -1});
 		rows.push_back({"FPS cap", nullptr, &m_fps_cap, nullptr, -1});
 		rows.push_back({"Action-bar size", nullptr, nullptr, &m_bar_scale, -1, true});
@@ -426,6 +428,13 @@ void settings_screen::apply_change(const setting_row& row)
 
 	if (row.tog == &m_vsync) { g.vsync = m_vsync.value(); apply_graphics(); }
 	else if (row.tog == &m_antialiasing) { g.antialiasing = m_antialiasing.value(); apply_graphics(); }
+	else if (row.tog == &m_light_screen_blend)
+	{
+		// nothing to re-apply renderer-side - the light pass reads the flag while it merges the pools -
+		// but apply_graphics also persists the choice to client.json
+		g.light_screen_blend = m_light_screen_blend.value();
+		apply_graphics();
+	}
 	else if (row.drop == &m_shadow) { g.shadow = static_cast<shadow_mode>(m_shadow.selected()); apply_graphics(); }
 	else if (row.drop == &m_fps_cap)
 	{

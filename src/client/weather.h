@@ -14,11 +14,12 @@ namespace hb::client
 
 // The client-side cloud + weather system, anchored to the MAP, not the screen: drops fall toward
 // fixed world impact points, clouds drift over a wrapping world-space pattern, and a lightning
-// strike lights a fixed stretch of ground - walk the camera through any of it and the sky stays
+// strike pins to a fixed stretch of ground - walk the camera through any of it and the sky stays
 // pinned to the world (the first cut lived in view space and visibly traveled with the camera -
 // user feedback). The SERVER will own WHAT the sky does (a cloud density and a weather type per
-// map); the client owns HOW it looks - positions, drop timing, and strike moments are client
-// randomness, like the light wobble. Until the server speaks, the Debug-tab dropdowns drive it.
+// map, pushed per map); the client owns HOW it looks - positions, drop timing, and strike moments
+// are client randomness, like the light wobble. The client-side cloud/weather steering that stood in
+// before the server spoke is gone.
 //
 // Rain: each drop falls along the wind (down-left) toward its own pre-rolled WORLD impact point,
 // splashes there into an expanding elliptical ripple + 1px specks, and respawns over the current
@@ -120,21 +121,20 @@ public:
 	// Draws streak `index` exactly as it looked before (same slant, length, alpha, off-view cull) -
 	// only WHEN it draws (its z-order) has changed, not how it looks.
 	void draw_falling_streak(renderer& target, std::size_t index) const;
-	// The lightning strike is REAL LIGHT (user spec): the wash draws INTO the light layer (between
-	// begin/end, after the local lights), so it genuinely lights the scene - washing out the night
-	// ambient and the cloud shadows, brightening the world toward its own colors.
-	void draw_lightning_light(renderer& target);
-	// ...plus a small additive kicker OVER the composited world, alive only through the bright
-	// phase, for the over-exposed white-out the multiply ceiling cannot express.
-	void draw_lightning_kicker(renderer& target);
+	// THE STRIKE EMITS NO LIGHT ANY MORE. Its wash into the light layer and the post-composite kicker
+	// over the lit world were deleted with the rest of the bespoke emitters
+	// (design/plans/lighting-rework.md 1a) and come back as contributors to the one field. Everything
+	// else about a strike is untouched: it is still born where two clouds collide, still runs its
+	// bloom/dim/shrink life, and its rising edge still schedules the thunder (see current_flash_light).
 
 	// How much the sky dims the scene's ambient light (0 = none): cloud cover + storm gloom.
 	[[nodiscard]] double ambient_gloom() const;
 
-	// The running strike as a SHADOW-CASTING light for the caster projection pass: its world spot,
-	// its wash ellipse (the shadow field matches the lit ground), and a shadow strength riding the
-	// flash envelope - at the peak the bolt owns every caster in the wash, and as the light dims
-	// the moon/lamps smoothly take them back. strength 0 = no flash running.
+	// The running strike's live state: its world spot, its ellipse on the ground, and a strength
+	// riding the flash envelope (0 = no flash running). The AMBIENT DIRECTOR reads it - a rising edge
+	// schedules a positional thunderstrike whose delay is the distance from the listener - so this is
+	// audio and behaviour, not light. It also fed the caster projection pass while the strike was a
+	// shadow-casting light; that consumer is gone.
 	struct flash_light
 	{
 		double world_x = 0.0;
@@ -218,10 +218,6 @@ private:
 	};
 	[[nodiscard]] flash_state flash_now() const;
 
-	// The shared additive glow both lightning draws lay down (lazy-builds m_flat_glow, places it at the
-	// strike's world spot sized by the live radius); each caller supplies only its own peak-scaled alpha.
-	void draw_flash_glow(renderer& target, std::uint8_t alpha);
-
 	double m_clouds01 = 0.0;
 	double m_weather01 = 0.0;
 	// the interpolated tuning for the CURRENT m_weather01, recomputed only when the level changes
@@ -244,7 +240,7 @@ private:
 	float m_flash_y = 0.0f;
 	float m_flash_radius = 0.0f;
 	std::unique_ptr<texture> m_ripple_ring; // lazily built ring sprite (see make_ring)
-	std::unique_ptr<texture> m_flat_glow;   // plateau blob: the lightning wash AND the cloud puffs
+	std::unique_ptr<texture> m_flat_glow;   // plateau blob: the cloud puffs
 	hb::shared::util::rng m_rng;
 };
 

@@ -1,7 +1,6 @@
 #pragma once
 
 #include "graphics_settings.h" // default_camera_zoom (the debug camera-zoom default)
-#include "light_source.h"      // light_default_* (the debug light-slider defaults)
 
 #include <cstdint>
 #include <filesystem>
@@ -109,15 +108,20 @@ struct game_settings
 	bool debug_free_cam = false; // detach the camera and pan it with the arrow keys (key c)
 	float debug_camera_zoom = default_camera_zoom; // the camera zoom-out factor (key z)
 	int debug_minimap_zoom = default_minimap_zoom; // minimap LOD mode (keys +/- and the wheel)
-	// the world-light steering (Debug-tab sliders): the single day-night time (0.5 = noon; night at both
-	// ends so a looping clock wraps seamlessly), the wobble amount, and the in-world light overlay.
+	// the in-world light diagnostics: the ray toward the sun, its ground marker, and the text read-out.
+	// The sky itself is SERVER-owned - the client steering fields that once sat here (time, wobble,
+	// cloud density, weather) went with the Debug-tab sliders and dropdowns that drove them.
 	bool debug_light_overlay = false;
-	double debug_light_time = light_default_time;
-	double debug_light_wobble = light_default_wobble;
-	// the sky steering (Debug-tab dropdowns): indices into weather.h's cloud_density / weather_type
-	// enums. The server will drive the same knobs later; until then these are the whole sky.
-	int debug_cloud_density = 0;
-	int debug_weather = 0;
+	// A/B gate for the lighting rework: when the light layer stops being CLEARED to one blended ambient
+	// and starts BLACK with the sun and the moon adding into it, this flips a frame back to the old
+	// model so the two can be judged side by side without a rebuild. The world clock is server-driven
+	// and never stops, so the same dawn moment cannot be captured twice across two builds - a flip
+	// inside one session is the only comparison the clock cannot confound.
+	// NOTHING READS THIS YET. The branch it gates arrives with the inversion itself; it lands ahead of
+	// that change so the instrument is never behind the thing it measures.
+	// It is compiled into release builds like the rest of this block (the dev-only heading above is a
+	// convention, not an #ifdef) - only the Debug-tab row and the render branch are gated.
+	bool debug_legacy_ambient = false;
 
 	// the run latch (Ctrl+R): walk vs run when no shift is held. Gameplay state, session-only.
 	bool run_toggle = false;

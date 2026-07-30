@@ -17,7 +17,16 @@ namespace hb::client::light_emitters
 // Radii arrive in TILES in the file and are converted to world pixels at load.
 
 // Every flame light shares these unless its JSON entry overrides them.
-inline constexpr color flame_tint_default{255, 186, 96, 255};
+// A flame's colour, still warmer than a flame photographs, because it is not competing on its own: at night
+// the moon lays a flat blue floor (~47,56,83) over everything, and a lamp's warmth has to out-argue that
+// before any hue reaches the eye.
+// It was pushed a good deal further once - 255,150,55 - and that was right for the ground light of the
+// time, ONE wide soft pool whose tint had to survive being spread across 15 tiles. The beam tier now lands
+// the same light in a fraction of that area, and a hue tuned for the thin version came out far too strong
+// concentrated (user, 2026-07-29: "the tint is a bit much now"), so it comes back a quarter of the way to
+// neutral. The lesson is worth keeping: tint strength is not independent of how tightly the light is
+// focused, and retuning one without the other will overshoot again.
+inline constexpr color flame_tint_default{255, 176, 105, 255};
 inline constexpr float flame_flicker_default = 0.10f;
 
 // One light on an object. Both positions are ART-LOCAL, in pixels from the drawn frame's top-left:

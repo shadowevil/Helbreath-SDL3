@@ -1,0 +1,807 @@
+{
+  "effect.alert_mark_green": {
+    "light": {
+      "threshold": 0.1,
+      "gain": 0.1
+    },
+    "frame_ms": 70
+  },
+  "effect.alert_mark_yellow": {
+    "light": {
+      "threshold": 0.1,
+      "gain": 0.1
+    },
+    "frame_ms": 70
+  },
+  "effect.apocalypse_fire_explosion": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1.4
+    },
+    "frame_ms": 70
+  },
+  "effect.arcane_burst": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1.4
+    },
+    "frame_ms": 70
+  },
+  "effect.armor_break_burst": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1.4
+    },
+    "frame_ms": 70
+  },
+  "effect.armor_break_streaks": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 0.4
+    },
+    "frame_ms": 70
+  },
+  "effect.blizzard": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 0.2
+    },
+    "frame_ms": 70
+  },
+  "effect.blue_glare_1": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 0.8
+    },
+    "frame_ms": 70
+  },
+  "effect.blue_glare_2": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 0.8
+    },
+    "frame_ms": 70
+  },
+  "effect.blue_glare_3": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 0.8
+    },
+    "frame_ms": 70
+  },
+  "effect.blue_glare_4": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 0.8
+    },
+    "frame_ms": 70
+  },
+  "effect.blue_glare_5": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 0.8
+    },
+    "frame_ms": 70
+  },
+  "effect.blue_glare_6": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 0.8
+    },
+    "frame_ms": 70
+  },
+  "effect.bolt_impact": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 2
+    },
+    "frame_ms": 70
+  },
+  "effect.burst": {
+    "light": {
+      "threshold": 0.75,
+      "gain": 0.2
+    },
+    "frame_ms": 70
+  },
+  "effect.burst_white": {
+    "light": {
+      "threshold": 0.55,
+      "gain": 0.2
+    },
+    "frame_ms": 70
+  },
+  "effect.cancellation": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1.5
+    },
+    "frame_ms": 70
+  },
+  "effect.circle_berserk": {
+    "light": {
+      "threshold": 0.15,
+      "gain": 1.4
+    },
+    "frame_ms": 70
+  },
+  "effect.circle_illusion_mass": {
+    "light": {
+      "threshold": 0.21,
+      "gain": 1.4
+    },
+    "frame_ms": 70
+  },
+  "effect.cloud_ice": {
+    "light": {
+      "threshold": 0.81,
+      "gain": 0.6
+    },
+    "frame_ms": 70
+  },
+  "effect.confusion_stars": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 0.8
+    },
+    "frame_ms": 70
+  },
+  "effect.crop_sparkle_mixed": {
+    "light": {
+      "threshold": 0.4,
+      "gain": 0.4
+    },
+    "frame_ms": 70
+  },
+  "effect.crop_sparkle_red": {
+    "light": {
+      "threshold": 0.4,
+      "gain": 0.4
+    },
+    "frame_ms": 70
+  },
+  "effect.crop_sparkle_yellow": {
+    "light": {
+      "threshold": 0.4,
+      "gain": 0.4
+    },
+    "frame_ms": 70
+  },
+  "effect.ember_rings": {
+    "light": {
+      "threshold": 0.1,
+      "gain": 0.1
+    },
+    "frame_ms": 70
+  },
+  "effect.energy_ball_1": {
+    "light": {
+      "threshold": 0.74,
+      "gain": 1.2
+    },
+    "frame_ms": 70
+  },
+  "effect.energy_ball_2": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1.1
+    },
+    "frame_ms": 70
+  },
+  "effect.energy_ball_4": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 0.6
+    },
+    "frame_ms": 70
+  },
+  "effect.energy_ball_5": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1.4
+    },
+    "frame_ms": 70
+  },
+  "effect.energy_ball_6": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1.4
+    },
+    "frame_ms": 70
+  },
+  "effect.energy_ball_7": {
+    "light": {
+      "threshold": 0.35,
+      "gain": 0.5
+    },
+    "frame_ms": 70
+  },
+  "effect.energy_ball_8": {
+    "light": {
+      "threshold": 0.15,
+      "gain": 0.6
+    },
+    "frame_ms": 70
+  },
+  "effect.fire_aura_ring": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1.9
+    },
+    "frame_ms": 70
+  },
+  "effect.fire_column": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1.4
+    },
+    "frame_ms": 70
+  },
+  "effect.fire_column_2": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1.4
+    },
+    "frame_ms": 70
+  },
+  "effect.fire_column_red": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1.4
+    },
+    "frame_ms": 70
+  },
+  "effect.fire_explosion": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1.9
+    },
+    "frame_ms": 70
+  },
+  "effect.fire_flames": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1.4
+    },
+    "frame_ms": 70
+  },
+  "effect.fire_flames_smoke": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1.4
+    },
+    "frame_ms": 70
+  },
+  "effect.fire_ring": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 0.8
+    },
+    "frame_ms": 70
+  },
+  "effect.fireball_impact": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 2.5
+    },
+    "frame_ms": 70
+  },
+  "effect.flame_column": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1.4
+    },
+    "frame_ms": 70
+  },
+  "effect.flame_loop_orange": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1.4
+    },
+    "frame_ms": 70
+  },
+  "effect.flame_medium": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1.4
+    },
+    "frame_ms": 70
+  },
+  "effect.flame_small": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1.4
+    },
+    "frame_ms": 70
+  },
+  "effect.flame_spread": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 0.4
+    },
+    "frame_ms": 70
+  },
+  "effect.frost_pinwheel": {
+    "light": {
+      "threshold": 0.9,
+      "gain": 0.7
+    },
+    "frame_ms": 70
+  },
+  "effect.gate_glow": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1.4
+    },
+    "frame_ms": 70
+  },
+  "effect.gate_wisp_1": {
+    "light": {
+      "threshold": 0.4,
+      "gain": 0.4
+    },
+    "frame_ms": 70
+  },
+  "effect.gate_wisp_2": {
+    "light": {
+      "threshold": 0.4,
+      "gain": 0.4
+    },
+    "frame_ms": 70
+  },
+  "effect.gate_wisp_3": {
+    "light": {
+      "threshold": 0.4,
+      "gain": 0.4
+    },
+    "frame_ms": 70
+  },
+  "effect.gate_wisp_4": {
+    "light": {
+      "threshold": 0.4,
+      "gain": 0.4
+    },
+    "frame_ms": 70
+  },
+  "effect.glyphs_illusion": {
+    "light": {
+      "threshold": 0.28,
+      "gain": 0.7
+    },
+    "frame_ms": 70
+  },
+  "effect.glyphs_illusion_mass": {
+    "light": {
+      "threshold": 0.26,
+      "gain": 0.5
+    },
+    "frame_ms": 70
+  },
+  "effect.gm_tag": {
+    "light": {
+      "threshold": 0.84,
+      "gain": 0.2
+    },
+    "frame_ms": 70
+  },
+  "effect.haste": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 0.9
+    },
+    "frame_ms": 70
+  },
+  "effect.heal_great": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1.4
+    },
+    "frame_ms": 70
+  },
+  "effect.hero_item_flameburst": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1.4
+    },
+    "frame_ms": 70
+  },
+  "effect.hero_item_spark": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1.4
+    },
+    "frame_ms": 70
+  },
+  "effect.hit": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 0.6
+    },
+    "frame_ms": 70
+  },
+  "effect.hit_critical": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 0.3
+    },
+    "frame_ms": 70
+  },
+  "effect.ice_shard_a": {
+    "light": {
+      "threshold": 0.9,
+      "gain": 0.1
+    },
+    "frame_ms": 70
+  },
+  "effect.ice_shard_b": {
+    "light": {
+      "threshold": 0.9,
+      "gain": 0.1
+    },
+    "frame_ms": 70
+  },
+  "effect.ice_shard_c": {
+    "light": {
+      "threshold": 0.9,
+      "gain": 0.1
+    },
+    "frame_ms": 70
+  },
+  "effect.inhibition_cyan": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1.4
+    },
+    "frame_ms": 70
+  },
+  "effect.inhibition_green": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1.4
+    },
+    "frame_ms": 70
+  },
+  "effect.lightning_bolt": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 0.8
+    },
+    "frame_ms": 70
+  },
+  "effect.magic_missile": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 0.6
+    },
+    "frame_ms": 70
+  },
+  "effect.magic_protect": {
+    "light": {
+      "threshold": 0.1,
+      "gain": 0.9
+    },
+    "frame_ms": 70
+  },
+  "effect.mass_fire_strike": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1.4
+    },
+    "frame_ms": 70
+  },
+  "effect.mass_fire_strike_nova": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1.4
+    },
+    "frame_ms": 70
+  },
+  "effect.mass_illusion_movement": {
+    "light": {
+      "threshold": 0.21,
+      "gain": 1.5
+    },
+    "frame_ms": 70
+  },
+  "effect.mass_magic_missile": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 0.8
+    },
+    "frame_ms": 70
+  },
+  "effect.mass_mm_aura": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1.4
+    },
+    "frame_ms": 70
+  },
+  "effect.meteor_impact_burst": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1.4
+    },
+    "frame_ms": 70
+  },
+  "effect.meteor_strike": {
+    "light": {
+      "threshold": 0.32,
+      "gain": 1.4
+    },
+    "frame_ms": 70
+  },
+  "effect.particles_blue": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 0.2
+    },
+    "frame_ms": 70
+  },
+  "effect.player_levelup": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1.4
+    },
+    "frame_ms": 70
+  },
+  "effect.purple_swirl_aura": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1.4
+    },
+    "frame_ms": 70
+  },
+  "effect.red_cloud": {
+    "light": {
+      "threshold": 0.72,
+      "gain": 0.3
+    },
+    "frame_ms": 70
+  },
+  "effect.red_starburst": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1.4
+    },
+    "frame_ms": 70
+  },
+  "effect.resurrection": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1.4
+    },
+    "frame_ms": 70
+  },
+  "effect.rift_horizontal": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 0.6
+    },
+    "frame_ms": 70
+  },
+  "effect.rift_oblique": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 0.6
+    },
+    "frame_ms": 70
+  },
+  "effect.ripple_red": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1.5
+    },
+    "frame_ms": 70
+  },
+  "effect.salmon_burst": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1.4
+    },
+    "frame_ms": 70
+  },
+  "effect.shield_defense": {
+    "light": {
+      "threshold": 0.4,
+      "gain": 0.8
+    },
+    "frame_ms": 70
+  },
+  "effect.shield_defense_great": {
+    "light": {
+      "threshold": 0.4,
+      "gain": 0.8
+    },
+    "frame_ms": 70
+  },
+  "effect.shotstar_fall_1": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1.4
+    },
+    "frame_ms": 70
+  },
+  "effect.shotstar_fall_2": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1.4
+    },
+    "frame_ms": 70
+  },
+  "effect.shotstar_fall_3": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1.4
+    },
+    "frame_ms": 70
+  },
+  "effect.slate_blue_burst": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 0.6
+    },
+    "frame_ms": 70
+  },
+  "effect.slate_fire_ring": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 0.6
+    },
+    "frame_ms": 70
+  },
+  "effect.slate_sparkle_field": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 0.7
+    },
+    "frame_ms": 70
+  },
+  "effect.sleep_zzz": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 0.2
+    },
+    "frame_ms": 70
+  },
+  "effect.spark_blue": {
+    "light": {
+      "threshold": 0.69,
+      "gain": 0.3
+    },
+    "frame_ms": 70
+  },
+  "effect.spark_cyan": {
+    "light": {
+      "threshold": 0.69,
+      "gain": 0.3
+    },
+    "frame_ms": 70
+  },
+  "effect.spark_fountain": {
+    "light": {
+      "threshold": 0.1,
+      "gain": 0.6
+    },
+    "frame_ms": 70
+  },
+  "effect.spark_fountain_alt": {
+    "light": {
+      "threshold": 0.1,
+      "gain": 0.7
+    },
+    "frame_ms": 70
+  },
+  "effect.spark_green": {
+    "light": {
+      "threshold": 0.7,
+      "gain": 0.3
+    },
+    "frame_ms": 70
+  },
+  "effect.spark_red": {
+    "light": {
+      "threshold": 0.7,
+      "gain": 0.3
+    },
+    "frame_ms": 70
+  },
+  "effect.spark_ring": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 0.4
+    },
+    "frame_ms": 70
+  },
+  "effect.spark_swirl_1": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1.4
+    },
+    "frame_ms": 70
+  },
+  "effect.spark_swirl_2": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1.4
+    },
+    "frame_ms": 70
+  },
+  "effect.spark_swirl_3": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1.4
+    },
+    "frame_ms": 70
+  },
+  "effect.spark_violet": {
+    "light": {
+      "threshold": 0.77,
+      "gain": 0.4
+    },
+    "frame_ms": 70
+  },
+  "effect.spark_yellow": {
+    "light": {
+      "threshold": 0.89,
+      "gain": 0.5
+    },
+    "frame_ms": 70
+  },
+  "effect.sparkle_white": {
+    "light": {
+      "threshold": 0.78,
+      "gain": 0.1
+    },
+    "frame_ms": 70
+  },
+  "effect.spike_burst": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1.4
+    },
+    "frame_ms": 70
+  },
+  "effect.spin_slash": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 0.5
+    },
+    "frame_ms": 70
+  },
+  "effect.stamina_drain": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1
+    },
+    "frame_ms": 70
+  },
+  "effect.stamina_recover": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1
+    },
+    "frame_ms": 70
+  },
+  "effect.summon_swirl": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 0.5
+    },
+    "frame_ms": 70
+  },
+  "effect.tornado": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 0.3
+    },
+    "frame_ms": 70
+  },
+  "effect.white_halo_ring": {
+    "light": {
+      "threshold": 0.5,
+      "gain": 1.4
+    },
+    "frame_ms": 70
+  }
+}

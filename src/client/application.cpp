@@ -185,6 +185,7 @@ int application::run()
 	// re-bakes fonts at the new scale (the window is never freely resized, so this only fires on toggles)
 	int last_output_w = 0, last_output_h = 0;
 	m_renderer.get_output_size(last_output_w, last_output_h);
+	bool last_fullscreen = m_window.is_fullscreen();
 
 	// absolute pacing grid for the FPS cap: advancing a fixed deadline (instead of sleeping a relative
 	// remainder each frame) keeps the average frame interval exactly 1/cap. A relative sleep re-adds the OS
@@ -217,16 +218,24 @@ int application::run()
 			}
 		}
 
-		// a fullscreen toggle (Alt+Enter) or resolution change alters the output size: re-apply the
-		// presentation and tell the game to re-bake fonts crisp at the new scale
+		// a fullscreen toggle (Alt+Enter) or resolution change alters the presentation: re-apply it and
+		// tell the game to re-bake fonts crisp at the new scale.
+		//
+		// The FULLSCREEN FLAG is watched alongside the output size because the size alone misses a real
+		// change: leaving borderless fullscreen onto a windowed size that happens to match leaves the
+		// output identical while the presentation still has to be rebuilt - which showed up as a window
+		// keeping its letterbox bars after returning from fullscreen. It also covers a batching backend
+		// reporting a stale output size for a frame after the swapchain changes.
 		int output_w = 0, output_h = 0;
 		m_renderer.get_output_size(output_w, output_h);
-		if (output_w != last_output_w || output_h != last_output_h)
+		const bool fullscreen_now = m_window.is_fullscreen();
+		if (output_w != last_output_w || output_h != last_output_h || fullscreen_now != last_fullscreen)
 		{
 			m_renderer.apply_settings(m_config.graphics);
 			m_game.on_display_changed(m_renderer.logical_scale());
 			last_output_w = output_w;
 			last_output_h = output_h;
+			last_fullscreen = fullscreen_now;
 		}
 
 		const auto current_time = std::chrono::steady_clock::now();

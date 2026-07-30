@@ -86,6 +86,7 @@ private:
 	toggle m_vsync;
 	toggle m_antialiasing;
 	toggle m_tree_sway; // the trees' cosmetic canopy sway (some players find ambient motion disorienting)
+	toggle m_light_screen_blend; // screen-merged light pools; off = the classic max merge, for a night A/B
 	bool m_apply_hover = false;
 	// System-tab session actions (in-game only): the bottom-left Switch Character / Logout buttons. Wired via
 	// set_session_actions; when unset the System-tab footer is hidden. The rects are measured in the footer pass.
@@ -138,6 +139,11 @@ private:
 	// the in-world light overlay readout toggle (the sun/shadow diagnostics). The sky itself is
 	// SERVER-owned now - the old time/wobble sliders and cloud/weather dropdowns are gone.
 	toggle m_debug_light_overlay;
+	// the lighting rework's A/B gate. Dev diagnostics live in THIS dialog only, never in the
+	// out-of-game settings_screen: that screen carries the player-facing rows (including the "Blended
+	// light" graphics setting) and has never carried the light-overlay toggle either. Inert until the
+	// inversion it switches between actually exists - the row moves the flag and nothing reads it yet.
+	toggle m_debug_legacy_ambient;
 #endif
 
 	int m_top_y = 0; // the scrolled content top from the last layout (shared by render + events)

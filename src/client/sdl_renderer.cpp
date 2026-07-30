@@ -1,6 +1,7 @@
 #include "sdl_renderer.h"
 
 #include "graphics_settings.h"
+#include "light_shaders.h" // the in-code fragment shaders - there are no shader files to ship
 
 #include "shared/util/log.h"
 
@@ -56,27 +57,313 @@ const sdl_texture& to_sdl(const texture& source_texture)
 // never exposes an unfilled edge - 2px covers the [0,1) shift plus the linear sampler's 1px reach.
 constexpr int world_layer_margin = 2;
 
+// The light layer's start value: NO LIGHT on any channel, fully opaque. The alpha is not decoration -
+// both composites that read this buffer back (end_light_layer's MUL, end_light_merge's ADD) carry a
+// source-alpha term, so they are a pure multiply/add only while the buffer stays at full alpha.
+constexpr std::uint8_t light_layer_dark_level = 0;
+constexpr std::uint8_t light_layer_opaque = 255;
+
+// The render backend we ask SDL for. SDL's own pick (D3D11 here) cannot take a fragment shader, because
+// SDL_GPURenderState needs the SDL_GPUDevice only the GPU-backed renderer exposes.
+constexpr const char* preferred_render_driver = "gpu";
+
 } // namespace
 
 sdl_renderer::sdl_renderer(window& target, const graphics_settings& settings, int logical_width,
                            int logical_height)
 	: m_logical_width(logical_width), m_logical_height(logical_height)
 {
-	m_renderer = SDL_CreateRenderer(target.get_native_handle(), nullptr);
+	// Which backend SDL picks decides what the renderer can do, and the interesting one is not the
+	// default: a fragment shader can only be attached through SDL_GPURenderState, which needs the
+	// GPU-backed renderer rather than the platform default (D3D11 on Windows). Report the choice and the
+	// alternatives so a backend question is answered from the log rather than by guessing.
+	const int driver_count = SDL_GetNumRenderDrivers();
+	std::string drivers;
+	for (int i = 0; i < driver_count; ++i)
+	{
+		if (!drivers.empty())
+		{
+			drivers += ", ";
+		}
+		drivers += SDL_GetRenderDriver(i);
+	}
+	// We ASK for the GPU-backed renderer rather than taking SDL's platform pick, and the reason is
+	// capability rather than speed: it is the only backend that publishes an SDL_GPUDevice, and without
+	// one there is no SDL_GPURenderState, no fragment shader, and therefore no per-pixel lighting. Nothing
+	// is traded for it - probed on this machine, `gpu` and the D3D11 default both support render targets
+	// and all three custom blend modes, and only `gpu` reports shader support (log_backend_capabilities
+	// prints both, so the claim is checkable rather than remembered).
+	const char* requested = preferred_render_driver;
+#ifdef DEF_CLAUDE_TESTING
+	// Debug-only override so a backend can be trialled without a rebuild: HB_RENDER_DRIVER=direct3d11
+	// puts the old pick back, and an empty value hands the choice to SDL.
+	if (const char* override_driver = SDL_getenv("HB_RENDER_DRIVER"); override_driver != nullptr)
+	{
+		requested = *override_driver == '\0' ? nullptr : override_driver;
+	}
+#endif
+	m_renderer = SDL_CreateRenderer(target.get_native_handle(), requested);
+	if (m_renderer == nullptr && requested != nullptr)
+	{
+		// an unavailable backend must not be fatal: fall back to the default and say so loudly, or a
+		// mistyped override would look like the client failing to start
+		log::warning("render driver '{}' unavailable ({}); falling back to the default", requested,
+		             SDL_GetError());
+		m_renderer = SDL_CreateRenderer(target.get_native_handle(), nullptr);
+	}
 	if (m_renderer == nullptr)
 	{
 		throw std::runtime_error(std::format("SDL_CreateRenderer failed: {}", SDL_GetError()));
 	}
+	log::info("renderer backend: '{}' (available: {})", SDL_GetRendererName(m_renderer), drivers);
+#ifdef DEF_CLAUDE_TESTING
+	log_backend_capabilities();
+#endif
 	// vsync, the logical-presentation mode, and the magnify filter all come from the settings
 	apply_settings(settings);
 }
 
+#ifdef DEF_CLAUDE_TESTING
+void sdl_renderer::set_shader_probe(bool enabled)
+{
+	if (!enabled)
+	{
+		// clearing is unconditional and cheap - SDL treats a null state as "use your own shaders"
+		SDL_SetGPURenderState(m_renderer, nullptr);
+		return;
+	}
+	if (m_probe_failed)
+	{
+		return;
+	}
+	if (m_probe_state == nullptr)
+	{
+		auto* const device = static_cast<SDL_GPUDevice*>(SDL_GetPointerProperty(
+			SDL_GetRendererProperties(m_renderer), SDL_PROP_RENDERER_GPU_DEVICE_POINTER, nullptr));
+		if (device == nullptr)
+		{
+			// not a fault: every backend except `gpu` renders perfectly well and simply cannot take a
+			// fragment shader, so this is a capability report rather than an error
+			log::info("shader probe unavailable: backend '{}' exposes no GPU device", get_backend_name());
+			m_probe_failed = true;
+			return;
+		}
+		// Pick the blob whose format this device actually accepts, rather than assuming one. This is the
+		// single place the OS-specific half of shaders lives: everything else - the source, the loading,
+		// the render state - is identical on D3D12, Vulkan and Metal, and supporting another is adding a
+		// row to light_probe_blobs rather than branching here.
+		const SDL_GPUShaderFormat available = SDL_GetGPUShaderFormats(device);
+		const shader_blob* chosen = nullptr;
+		for (const shader_blob& blob : light_probe_blobs)
+		{
+			const SDL_GPUShaderFormat needed = blob.format == shader_format::dxil    ? SDL_GPU_SHADERFORMAT_DXIL
+			                                   : blob.format == shader_format::spirv ? SDL_GPU_SHADERFORMAT_SPIRV
+			                                                                         : SDL_GPU_SHADERFORMAT_MSL;
+			if ((available & needed) != 0)
+			{
+				chosen = &blob;
+				break;
+			}
+		}
+		if (chosen == nullptr)
+		{
+			// Not a failure of anything the player did, and not fatal: the game renders correctly without
+			// custom shaders. It means no embedded blob matches this device - today that is any backend
+			// other than D3D12, because only DXIL is compiled in.
+			log::info("shader probe unavailable: no embedded blob matches device '{}'",
+			          SDL_GetGPUDeviceDriver(device));
+			m_probe_failed = true;
+			return;
+		}
+		SDL_GPUShaderCreateInfo shader_info{};
+		shader_info.code = chosen->code;
+		shader_info.code_size = chosen->size;
+		shader_info.entrypoint = "main";
+		shader_info.format = chosen->format == shader_format::dxil    ? SDL_GPU_SHADERFORMAT_DXIL
+		                     : chosen->format == shader_format::spirv ? SDL_GPU_SHADERFORMAT_SPIRV
+		                                                              : SDL_GPU_SHADERFORMAT_MSL;
+		shader_info.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
+		// one sampler: the sprite SDL is drawing, which the shader declares at t0/s0 space2. Additional
+		// textures (the light field, later) arrive through the render state's sampler_bindings and count
+		// here too - the number must match the shader's declarations exactly or creation fails.
+		shader_info.num_samplers = 1;
+		m_probe_shader = SDL_CreateGPUShader(device, &shader_info);
+		if (m_probe_shader == nullptr)
+		{
+			log::warning("shader probe: SDL_CreateGPUShader failed: {}", SDL_GetError());
+			m_probe_failed = true;
+			return;
+		}
+		SDL_GPURenderStateCreateInfo state_info{};
+		state_info.fragment_shader = m_probe_shader;
+		m_probe_state = SDL_CreateGPURenderState(m_renderer, &state_info);
+		if (m_probe_state == nullptr)
+		{
+			log::warning("shader probe: SDL_CreateGPURenderState failed: {}", SDL_GetError());
+			m_probe_failed = true;
+			return;
+		}
+		log::info("shader probe ready: {} bytes of {} on '{}'", chosen->size,
+		          chosen->format == shader_format::dxil    ? "DXIL"
+		          : chosen->format == shader_format::spirv ? "SPIR-V"
+		                                                   : "MSL",
+		          get_backend_name());
+	}
+	if (!SDL_SetGPURenderState(m_renderer, m_probe_state))
+	{
+		log::warning("shader probe: SDL_SetGPURenderState failed: {}", SDL_GetError());
+		m_probe_failed = true;
+	}
+}
+
+void sdl_renderer::log_backend_capabilities()
+{
+	// Every backend claims to be a renderer; they do not all support the same things, and the ones this
+	// client depends on are exactly the ones that vary. Probe them at startup and say so, because the
+	// alternative is discovering a backend cannot do custom blends by noticing the lighting looks wrong
+	// three maps into a session. This also makes a backend swap (HB_RENDER_DRIVER) answerable from the
+	// log rather than by eye.
+	//
+	// Worth knowing: the OFFSCREEN video driver selects the SOFTWARE renderer, so any headless capture
+	// is testing a different backend from the one a player runs.
+	constexpr int probe_pixels = 4;
+	SDL_Texture* probe_target = SDL_CreateTexture(m_renderer, SDL_PIXELFORMAT_RGBA32,
+	                                              SDL_TEXTUREACCESS_TARGET, probe_pixels, probe_pixels);
+	const bool render_target_ok = probe_target != nullptr && SDL_SetRenderTarget(m_renderer, probe_target);
+	SDL_SetRenderTarget(m_renderer, nullptr);
+
+	// a scratch texture to hang blend modes on - SDL only reports whether a blend is supported when it is
+	// actually applied to something
+	SDL_Texture* probe_source = SDL_CreateTexture(m_renderer, SDL_PIXELFORMAT_RGBA32,
+	                                              SDL_TEXTUREACCESS_STATIC, probe_pixels, probe_pixels);
+	const auto blend_supported = [&](SDL_BlendMode mode)
+	{
+		return probe_source != nullptr && mode != SDL_BLENDMODE_INVALID
+		    && SDL_SetTextureBlendMode(probe_source, mode);
+	};
+	const SDL_BlendMode max_blend = SDL_ComposeCustomBlendMode(
+		SDL_BLENDFACTOR_ONE, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_MAXIMUM, SDL_BLENDFACTOR_ONE,
+		SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_MAXIMUM);
+	const SDL_BlendMode screen_blend = SDL_ComposeCustomBlendMode(
+		SDL_BLENDFACTOR_ONE_MINUS_DST_COLOR, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_ADD,
+		SDL_BLENDFACTOR_ZERO, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_ADD);
+	const SDL_BlendMode alpha_mult_blend = SDL_ComposeCustomBlendMode(
+		SDL_BLENDFACTOR_ZERO, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_ADD, SDL_BLENDFACTOR_ZERO,
+		SDL_BLENDFACTOR_SRC_ALPHA, SDL_BLENDOPERATION_ADD);
+
+	const auto yes_no = [](bool value) { return value ? "yes" : "NO"; };
+	log::info("renderer capabilities: render target {} | blend max {} | blend screen {} | blend alpha-mult {}",
+	          yes_no(render_target_ok), yes_no(blend_supported(max_blend)),
+	          yes_no(blend_supported(screen_blend)), yes_no(blend_supported(alpha_mult_blend)));
+	// A fragment shader can only be attached where SDL exposes a GPU device behind the renderer, which is
+	// what decides whether per-pixel lighting is available at all - see design/plans/lighting-rework.md.
+	// SDL_CreateGPURenderState needs an SDL_GPUShader, which needs the device the GPU-backed renderer
+	// exposes through this property. A backend that does not publish one cannot take a fragment shader.
+	auto* gpu_device = static_cast<SDL_GPUDevice*>(SDL_GetPointerProperty(
+		SDL_GetRendererProperties(m_renderer), SDL_PROP_RENDERER_GPU_DEVICE_POINTER, nullptr));
+	log::info("renderer shader support (SDL_GPURenderState): {}", yes_no(gpu_device != nullptr));
+	if (gpu_device != nullptr)
+	{
+		// WHICH shader blob to compile is decided here and nowhere else: SDL takes precompiled bytecode,
+		// not source, and the accepted formats depend on the API the GPU device actually opened. Log the
+		// mask so the build step targets what this machine runs rather than what the docs list.
+		const SDL_GPUShaderFormat formats = SDL_GetGPUShaderFormats(gpu_device);
+		std::string format_names;
+		const auto note_format = [&](SDL_GPUShaderFormat flag, const char* name)
+		{
+			if ((formats & flag) == 0)
+			{
+				return;
+			}
+			if (!format_names.empty())
+			{
+				format_names += ", ";
+			}
+			format_names += name;
+		};
+		note_format(SDL_GPU_SHADERFORMAT_DXIL, "DXIL");
+		note_format(SDL_GPU_SHADERFORMAT_SPIRV, "SPIRV");
+		note_format(SDL_GPU_SHADERFORMAT_DXBC, "DXBC");
+		note_format(SDL_GPU_SHADERFORMAT_MSL, "MSL");
+		note_format(SDL_GPU_SHADERFORMAT_METALLIB, "METALLIB");
+		log::info("gpu device: driver '{}', shader formats: {}", SDL_GetGPUDeviceDriver(gpu_device),
+		          format_names.empty() ? "none" : format_names);
+		// VSYNC on a GPU backend is a swapchain PRESENT MODE, not a flag, and an unsupported mode falls
+		// back to vsync silently - which reads as "the vsync setting does nothing" while SDL cheerfully
+		// reports the value you asked for. Report what the swapchain can actually do, so an uncapped
+		// frame rate that stays pinned to the refresh rate is explained rather than mysterious. On D3D12,
+		// IMMEDIATE additionally needs a tearing-capable swapchain, so support here is not guaranteed.
+		SDL_Window* const swapchain_window = SDL_GetRenderWindow(m_renderer);
+		if (swapchain_window != nullptr)
+		{
+			log::info("gpu present modes: vsync {} | immediate {} | mailbox {}",
+			          yes_no(SDL_WindowSupportsGPUPresentMode(gpu_device, swapchain_window,
+			                                                  SDL_GPU_PRESENTMODE_VSYNC)),
+			          yes_no(SDL_WindowSupportsGPUPresentMode(gpu_device, swapchain_window,
+			                                                  SDL_GPU_PRESENTMODE_IMMEDIATE)),
+			          yes_no(SDL_WindowSupportsGPUPresentMode(gpu_device, swapchain_window,
+			                                                  SDL_GPU_PRESENTMODE_MAILBOX)));
+		}
+	}
+
+	if (probe_source != nullptr)
+	{
+		SDL_DestroyTexture(probe_source);
+	}
+	if (probe_target != nullptr)
+	{
+		SDL_DestroyTexture(probe_target);
+	}
+}
+#endif
+
 void sdl_renderer::apply_settings(const graphics_settings& settings)
 {
 	// present blocks on vblank when on - the main loop's only blocking point (design/decisions.md)
-	if (!SDL_SetRenderVSync(m_renderer, settings.vsync ? 1 : SDL_RENDERER_VSYNC_DISABLED))
+	const int wanted_vsync = settings.vsync ? 1 : SDL_RENDERER_VSYNC_DISABLED;
+	if (!SDL_SetRenderVSync(m_renderer, wanted_vsync))
 	{
 		log::warning("vsync set failed: {}", SDL_GetError());
+	}
+	// Read it BACK rather than trusting the set. A backend can accept the call and ignore it - on a GPU
+	// backend vsync is a swapchain present mode rather than a flag, so "returned true" is not evidence it
+	// took. Only log a mismatch, so this stays quiet when it works.
+	int actual_vsync = 0;
+	if (SDL_GetRenderVSync(m_renderer, &actual_vsync) && actual_vsync != wanted_vsync)
+	{
+		log::warning("vsync requested {} but backend '{}' reports {}", wanted_vsync,
+		             SDL_GetRendererName(m_renderer), actual_vsync);
+	}
+	// ...and on a GPU backend, set the swapchain PRESENT MODE ourselves, because the call above does not
+	// reach it. Measured on the D3D12 device: SDL_SetRenderVSync returns true and reads back the value it
+	// was given, while the swapchain keeps presenting on vblank - so the frame rate stays pinned to the
+	// refresh rate with vsync off and the FPS cap set to uncapped, and nothing anywhere reports a problem.
+	// The swapchain does support IMMEDIATE and MAILBOX here; it simply was never told to use one.
+	auto* const vsync_device = static_cast<SDL_GPUDevice*>(SDL_GetPointerProperty(
+		SDL_GetRendererProperties(m_renderer), SDL_PROP_RENDERER_GPU_DEVICE_POINTER, nullptr));
+	SDL_Window* const vsync_window = SDL_GetRenderWindow(m_renderer);
+	if (vsync_device != nullptr && vsync_window != nullptr)
+	{
+		// IMMEDIATE rather than MAILBOX for the off case: uncapped means uncapped, and MAILBOX would
+		// still pace to the display while merely dropping the wait.
+		const SDL_GPUPresentMode wanted_mode =
+			settings.vsync ? SDL_GPU_PRESENTMODE_VSYNC : SDL_GPU_PRESENTMODE_IMMEDIATE;
+		// VSYNC is the one mode a swapchain must always support, so this only ever falls back for the
+		// uncapped case - and then the cap is real rather than silent.
+		const SDL_GPUPresentMode mode =
+			SDL_WindowSupportsGPUPresentMode(vsync_device, vsync_window, wanted_mode)
+				? wanted_mode
+				: SDL_GPU_PRESENTMODE_VSYNC;
+		if (mode != wanted_mode)
+		{
+			log::warning("present mode {} unsupported; frame rate stays pinned to the refresh rate",
+			             static_cast<int>(wanted_mode));
+		}
+		if (!SDL_SetGPUSwapchainParameters(vsync_device, vsync_window,
+		                                   SDL_GPU_SWAPCHAINCOMPOSITION_SDR, mode))
+		{
+			log::warning("swapchain present mode set failed: {}", SDL_GetError());
+		}
 	}
 
 	// The scaling FILTER changes only HOW the world is sampled (the scale mode below: sharp-bilinear vs
@@ -122,7 +409,7 @@ void sdl_renderer::apply_settings(const graphics_settings& settings)
 	SDL_GetRenderOutputSize(m_renderer, &output_w, &output_h);
 	log::info("display: output {}x{}, logical {}x{}, scale {:.3f}, filter {}, backend {}", output_w,
 	          output_h, m_logical_width, m_logical_height, m_logical_scale, world_mode_name,
-	          SDL_GetRendererName(m_renderer));
+	          get_backend_name()); // "gpu (direct3d12)" - the API under it matters as much as the backend
 }
 
 void sdl_renderer::apply_ui_present()
@@ -273,33 +560,49 @@ void sdl_renderer::map_ui_to_world(int ui_x, int ui_y, int& world_x, int& world_
 	world_y = std::clamp(ui_y, 0, m_logical_height - 1);
 }
 
+void sdl_renderer::enter_output_space()
+{
+	// Anything already queued was recorded against the CURRENT presentation, so it has to be submitted
+	// before the presentation changes underneath it. The D3D11 backend applied a presentation change
+	// immediately and forgave the omission; the GPU backend BATCHES, so without the flush the queued
+	// draws take the new mapping and a full-window overlay comes out letterboxed and centred instead of
+	// covering the output - which is exactly how this surfaced (screen transitions, after the switch).
+	SDL_FlushRenderer(m_renderer);
+	SDL_SetRenderLogicalPresentation(m_renderer, m_logical_width, m_logical_height,
+	                                 SDL_LOGICAL_PRESENTATION_DISABLED);
+}
+
+void sdl_renderer::leave_output_space()
+{
+	// same reason in reverse: the output-space draws must be submitted while output space still applies
+	SDL_FlushRenderer(m_renderer);
+	SDL_SetRenderLogicalPresentation(m_renderer, m_ui_width, m_logical_height,
+	                                 static_cast<SDL_RendererLogicalPresentation>(m_presentation_mode));
+}
+
 void sdl_renderer::fill_output(const color& fill)
 {
 	// drop to physical pixels so the fill covers the whole window, including letterbox bars, then
 	// restore the presentation immediately (well before present / the next event poll).
-	SDL_SetRenderLogicalPresentation(m_renderer, m_logical_width, m_logical_height,
-	                                 SDL_LOGICAL_PRESENTATION_DISABLED);
+	enter_output_space();
 	int w = 0, h = 0;
 	SDL_GetRenderOutputSize(m_renderer, &w, &h);
 	SDL_SetRenderDrawBlendMode(m_renderer, SDL_BLENDMODE_BLEND);
 	SDL_SetRenderDrawColor(m_renderer, fill.r, fill.g, fill.b, fill.a);
 	const SDL_FRect dest{0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h)};
 	SDL_RenderFillRect(m_renderer, &dest);
-	SDL_SetRenderLogicalPresentation(m_renderer, m_ui_width, m_logical_height,
-	                                 static_cast<SDL_RendererLogicalPresentation>(m_presentation_mode));
+	leave_output_space();
 }
 
 void sdl_renderer::begin_overlay()
 {
 	// drop to physical pixels so an overlay draws across the whole window, never clipped to the 4:3 view
-	SDL_SetRenderLogicalPresentation(m_renderer, m_logical_width, m_logical_height,
-	                                 SDL_LOGICAL_PRESENTATION_DISABLED);
+	enter_output_space();
 }
 
 void sdl_renderer::end_overlay()
 {
-	SDL_SetRenderLogicalPresentation(m_renderer, m_ui_width, m_logical_height,
-	                                 static_cast<SDL_RendererLogicalPresentation>(m_presentation_mode));
+	leave_output_space();
 }
 
 bool sdl_renderer::cursor_overlay_rect(int logical_w, int logical_h, float user_scale, rect& out) const
@@ -350,6 +653,10 @@ sdl_renderer::~sdl_renderer()
 	if (m_light_merge_target != nullptr)
 	{
 		SDL_DestroyTexture(m_light_merge_target);
+	}
+	if (m_shadow_mask_target != nullptr)
+	{
+		SDL_DestroyTexture(m_shadow_mask_target);
 	}
 	if (m_circle_compose != nullptr)
 	{
@@ -431,12 +738,18 @@ void sdl_renderer::end_world_layer(float offset_x, float offset_y)
 	// NEAR zoom (view == logical), so a stretched world fills the output behind the 4:3 HUD.
 	const auto world_mode = static_cast<SDL_RendererLogicalPresentation>(m_world_presentation_mode);
 	const auto ui_mode = static_cast<SDL_RendererLogicalPresentation>(m_presentation_mode);
+	// The flushes bracket the presentation swap for the same reason enter/leave_output_space do: a
+	// batching backend records draws against whatever presentation is live when they are SUBMITTED, not
+	// when they are issued, so the world composite has to be submitted while the WORLD presentation still
+	// applies. Without them the world texture can take the UI mapping and land at the wrong size.
+	SDL_FlushRenderer(m_renderer);
 	SDL_SetRenderLogicalPresentation(m_renderer, m_world_view_w, m_world_view_h, world_mode);
 	SDL_RenderTexture(m_renderer, m_world_target, nullptr, &dest);
+	SDL_FlushRenderer(m_renderer);
 	SDL_SetRenderLogicalPresentation(m_renderer, m_ui_width, m_logical_height, ui_mode);
 }
 
-void sdl_renderer::begin_light_layer(const color& ambient)
+void sdl_renderer::begin_light_layer()
 {
 	// the light buffer mirrors the world target's size so it composites 1:1 over it
 	if (m_world_target == nullptr)
@@ -468,11 +781,54 @@ void sdl_renderer::begin_light_layer(const color& ambient)
 		log::warning("set light target failed: {}", SDL_GetError());
 		return; // m_light_layer_active stays false, so end will not composite a stale buffer
 	}
-	// the ambient is the scene's global illumination; local lights ADD bright pools over it
+	// BLACK = no light at all. Every source ADDS from here - the sun and the moon through add_light_fill,
+	// then the pools - so a frame with no emitters composites to black instead of to a lit scene. That is
+	// the inversion: the sun can only be occluded once it is a contributor rather than the value this
+	// clear used to carry.
 	SDL_SetRenderDrawBlendMode(m_renderer, SDL_BLENDMODE_NONE);
-	SDL_SetRenderDrawColor(m_renderer, ambient.r, ambient.g, ambient.b, 255);
+	SDL_SetRenderDrawColor(m_renderer, light_layer_dark_level, light_layer_dark_level,
+	                       light_layer_dark_level, light_layer_opaque);
 	SDL_RenderClear(m_renderer);
 	m_light_layer_active = true;
+}
+
+void sdl_renderer::add_light_fill(const color& fill)
+{
+	// only meaningful while the LIGHT BUFFER is the target, and this is the one draw in the whole light
+	// pass that has to say so. A failed begin already sends the cloud shadows, every pool and every halo
+	// onto the WORLD target - a degradation the pass has always had - but those are local glows over a
+	// scene, whereas an unguarded full-view ADD of the sun would wash the entire frame to white. The
+	// guard buys parity with the existing degradation, not a new safety net: the ambient used to arrive
+	// as begin's own clear and could not be misdirected at all. The second test keeps a full-view fill
+	// out of the pool scratch, where end_light_merge's single ADD would smear it over every pixel of the
+	// layer instead of laying it down once.
+	if (!m_light_layer_active || m_light_merge_active)
+	{
+		return;
+	}
+	if (fill.r == light_layer_dark_level && fill.g == light_layer_dark_level &&
+	    fill.b == light_layer_dark_level)
+	{
+		return; // adding nothing IS nothing: the common case at both ends of the cycle (no moon at noon)
+	}
+	// ADD is (SRC_ALPHA, ONE) on colour and (ZERO, ONE) on alpha, so a fully opaque draw adds the fill's
+	// exact 8-bit level and leaves dstA alone - which is what keeps the MUL composite a pure multiply.
+	// fill.a is deliberately unused: intensity belongs pre-scaled in the RGB (see light_source's fills),
+	// because a lower draw alpha would silently scale the contribution instead.
+	// A null rect covers the whole target INCLUDING the world layer's smooth-scroll margin, so no unlit
+	// fringe can slide into view when that composite shifts sub-pixel. Note the asymmetry with the clear
+	// this replaced: a clear ignores the viewport and the clip, a fill honours both. It reaches every
+	// pixel only because a render target carries its own view with no logical presentation and nothing
+	// inside the light layer sets a viewport or pushes a clip - a future clipped world pass would
+	// letterbox the sun without a word.
+	SDL_SetRenderDrawBlendMode(m_renderer, SDL_BLENDMODE_ADD);
+	SDL_SetRenderDrawColor(m_renderer, fill.r, fill.g, fill.b, light_layer_opaque);
+	SDL_RenderFillRect(m_renderer, nullptr);
+	// back to the mode both light-scope openers leave behind. Nothing in this file would break today if
+	// ADD leaked (the two unguarded draw-colour sites are SDL_RenderClear, which ignores the draw blend
+	// mode), but the light path's invariant is that a scope hands back NONE, and a leaked blend mode is
+	// the kind of thing that only becomes a bug once someone adds an unrelated draw.
+	SDL_SetRenderDrawBlendMode(m_renderer, SDL_BLENDMODE_NONE);
 }
 
 void sdl_renderer::end_light_layer()
@@ -484,8 +840,8 @@ void sdl_renderer::end_light_layer()
 		return;
 	}
 	m_light_layer_active = false;
-	// back to the world layer, then MULTIPLY the light buffer over it: world * light. A white ambient
-	// is an exact no-op; darkness scales the scene's own colors, preserving contrast (no gray fog).
+	// back to the world layer, then MULTIPLY the light buffer over it: world * light. A white field is
+	// an exact no-op; darkness scales the scene's own colors, preserving contrast (no gray fog).
 	if (!SDL_SetRenderTarget(m_renderer, m_world_target))
 	{
 		log::warning("restore world target failed: {}", SDL_GetError());
@@ -495,9 +851,72 @@ void sdl_renderer::end_light_layer()
 	SDL_RenderTexture(m_renderer, m_light_target, nullptr, nullptr);
 }
 
+void sdl_renderer::begin_shadow_mask()
+{
+	// a mask over nothing is meaningless, and end_shadow_mask composites onto the light target
+	if (!m_light_layer_active)
+	{
+		return;
+	}
+	if (m_shadow_mask_target == nullptr || m_shadow_mask_w != m_light_target_w ||
+	    m_shadow_mask_h != m_light_target_h)
+	{
+		if (m_shadow_mask_target != nullptr)
+		{
+			SDL_DestroyTexture(m_shadow_mask_target);
+			m_shadow_mask_target = nullptr;
+		}
+		m_shadow_mask_target = SDL_CreateTexture(m_renderer, SDL_PIXELFORMAT_RGBA32,
+		                                         SDL_TEXTUREACCESS_TARGET, m_light_target_w,
+		                                         m_light_target_h);
+		if (m_shadow_mask_target == nullptr)
+		{
+			log::error("shadow mask target {}x{} failed: {}", m_light_target_w, m_light_target_h,
+			           SDL_GetError());
+			return; // non-fatal: m_shadow_mask_active stays false, so the scene simply casts no shadows
+		}
+		m_shadow_mask_w = m_light_target_w;
+		m_shadow_mask_h = m_light_target_h;
+		SDL_SetTextureScaleMode(m_shadow_mask_target, SDL_SCALEMODE_NEAREST); // composited 1:1
+	}
+	// remember what to composite back onto: the light layer for the sky's shadows, the merge scratch for
+	// a lamp's own. That choice is the difference between a shadow removing SOME light and removing THIS
+	// light's contribution.
+	m_shadow_mask_return = SDL_GetRenderTarget(m_renderer);
+	if (!SDL_SetRenderTarget(m_renderer, m_shadow_mask_target))
+	{
+		log::warning("set shadow mask target failed: {}", SDL_GetError());
+		return;
+	}
+	// WHITE = nothing blocked. The composite is a MULTIPLY, so white is an exact identity and only what
+	// is actually drawn here removes any light - the mirror image of the light layer's black start.
+	SDL_SetRenderDrawBlendMode(m_renderer, SDL_BLENDMODE_NONE);
+	SDL_SetRenderDrawColor(m_renderer, light_layer_opaque, light_layer_opaque, light_layer_opaque,
+	                       light_layer_opaque);
+	SDL_RenderClear(m_renderer);
+	m_shadow_mask_active = true;
+}
+
+void sdl_renderer::end_shadow_mask()
+{
+	// composite only a buffer this frame's begin actually redirected into and cleared
+	if (!m_shadow_mask_active)
+	{
+		return;
+	}
+	m_shadow_mask_active = false;
+	if (!SDL_SetRenderTarget(m_renderer, m_shadow_mask_return))
+	{
+		log::warning("restore shadow mask return target failed: {}", SDL_GetError());
+		return;
+	}
+	SDL_SetTextureBlendMode(m_shadow_mask_target, SDL_BLENDMODE_MUL);
+	SDL_RenderTexture(m_renderer, m_shadow_mask_target, nullptr, nullptr);
+}
+
 void sdl_renderer::begin_light_merge()
 {
-	// the scratch the pools max-merge in; meaningless without an active light layer
+	// the scratch the pools screen-merge in; meaningless without an active light layer
 	if (!m_light_layer_active)
 	{
 		return;
@@ -517,7 +936,11 @@ void sdl_renderer::begin_light_merge()
 		{
 			log::error("light merge target {}x{} failed: {}", m_light_target_w, m_light_target_h,
 			           SDL_GetError());
-			return; // pools then draw straight into the light layer - brighter overlaps, nothing lost
+			// pools then screen straight onto the COLORED ambient, which costs them a per-channel gain
+			// of (1 - ambient): against the far-night ambient that is 0.78 / 0.73 / 0.61, so the pools
+			// come out dimmer AND warm-biased (blue loses most). Degraded, not corrupt - the scene stays
+			// readable and every pool is still there, just weaker and slightly off-hue.
+			return;
 		}
 		m_light_merge_w = m_light_target_w;
 		m_light_merge_h = m_light_target_h;
@@ -528,10 +951,16 @@ void sdl_renderer::begin_light_merge()
 		log::warning("set light merge target failed: {}", SDL_GetError());
 		return;
 	}
-	// black = "no local light": max-merged pools rise from it, and the additive composite back onto
+	// black = "no local light": screen-merged pools rise from it, and the additive composite back onto
 	// the light layer leaves un-pooled pixels untouched. Alpha stays opaque so the ADD carries RGB 1:1.
+	// The black start is also what makes the merge FIELD-INDEPENDENT: screen attenuates the source by
+	// (1 - dst), so screening onto the celestial fill would scale each channel differently, while
+	// screening onto 0 is the identity - the pools come out at exactly their authored color. The layer's
+	// own black start does NOT make this redundant: by the time the pools merge it holds the sun, the
+	// moon, the cloud shadows and the player's pool, so the destination here would be far from zero.
 	SDL_SetRenderDrawBlendMode(m_renderer, SDL_BLENDMODE_NONE);
-	SDL_SetRenderDrawColor(m_renderer, 0, 0, 0, 255);
+	SDL_SetRenderDrawColor(m_renderer, light_layer_dark_level, light_layer_dark_level,
+	                       light_layer_dark_level, light_layer_opaque);
 	SDL_RenderClear(m_renderer);
 	m_light_merge_active = true;
 }
@@ -548,8 +977,10 @@ void sdl_renderer::end_light_merge()
 		log::warning("restore light target failed: {}", SDL_GetError());
 		return;
 	}
-	// ONE additive blit: the merged pool field adds over the ambient, so its falloff fades warmly
-	// into the night instead of hue-shifting the way a direct max against the colored ambient would
+	// ONE additive blit: the pools merged among THEMSELVES in the scratch (screen, hue-neutral against
+	// black), and this single ADD is the only place the ambient enters - so the falloff fades warmly
+	// into the night instead of picking up the per-channel bias that merging directly onto a colored
+	// ambient would impose on every pool
 	SDL_SetTextureBlendMode(m_light_merge_target, SDL_BLENDMODE_ADD);
 	SDL_RenderTexture(m_renderer, m_light_merge_target, nullptr, nullptr);
 }
@@ -690,6 +1121,55 @@ void sdl_renderer::draw_tinted_scaled_max(const texture& source_texture, const r
 		{
 			m_max_blend_unsupported = true;
 			log::warning("lighten blend unsupported by '{}'; light pools fall back to additive",
+			             get_backend_name());
+		}
+		draw_tinted_scaled_additive(source_texture, source, dest_x, dest_y, dest_width, dest_height,
+		                            color{tint.r, tint.g, tint.b, 255});
+		return;
+	}
+	SDL_SetTextureColorMod(native, tint.r, tint.g, tint.b);
+	SDL_SetTextureAlphaMod(native, 255);
+	const SDL_FRect source_rect{static_cast<float>(source.x), static_cast<float>(source.y),
+	                            static_cast<float>(source.width), static_cast<float>(source.height)};
+	SDL_FRect dest_rect{dest_x, dest_y, dest_width, dest_height};
+	apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h, false);
+	SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
+	SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
+}
+
+void sdl_renderer::draw_tinted_scaled_screen(const texture& source_texture, const rect& source,
+                                             float dest_x, float dest_y, float dest_width,
+                                             float dest_height, const color& tint)
+{
+	// screen: dst + src * (1 - dst). Bounded at full by construction, and commutative AND associative, so
+	// overlapping light pools merge into one shape at a brightness between "one source" and "their sum"
+	// regardless of draw order. The colour factors leave no room for a source-alpha term, so - exactly
+	// like the max blend - the source must arrive fully formed: falloff in the texture's RGB, intensity
+	// pre-scaled into the tint (alpha plays no part).
+	//
+	// The ALPHA half is SDL_BLENDMODE_ADD's (ZERO, ONE, ADD), which leaves dstA untouched. That is not a
+	// detail: the buffers this draws into are cleared OPAQUE, and the composites that read them back -
+	// end_light_merge's ADD (srcRGB * srcA) and end_light_layer's MUL (its dst term is 1 - srcA) - are
+	// only correct while that alpha stays 255. ONE_MINUS_DST_COLOR must NOT be reused as the alpha
+	// factor: SDL takes its FOURTH component there, which is (1 - dstA), so the blend would silently
+	// depend on the very clear alpha it is meant to preserve.
+	if (m_screen_blend == 0)
+	{
+		m_screen_blend = static_cast<std::uint32_t>(SDL_ComposeCustomBlendMode(
+		    SDL_BLENDFACTOR_ONE_MINUS_DST_COLOR, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_ADD,
+		    SDL_BLENDFACTOR_ZERO, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_ADD));
+	}
+	SDL_Texture* native = to_sdl(source_texture).get_native();
+	if (!SDL_SetTextureBlendMode(native, static_cast<SDL_BlendMode>(m_screen_blend)))
+	{
+		// a backend with no custom blends at all (the software renderer): the set fails and the texture
+		// keeps BLEND, which would stamp each pool opaquely over its neighbours. Degrade to additive -
+		// overlaps then over-brighten instead of merging, but nothing corrupts, and with a premultiplied
+		// source srcA is 1 so ADD carries the falloff through unchanged.
+		if (!m_screen_blend_unsupported)
+		{
+			m_screen_blend_unsupported = true;
+			log::warning("screen blend unsupported by '{}'; light pools fall back to additive",
 			             get_backend_name());
 		}
 		draw_tinted_scaled_additive(source_texture, source, dest_x, dest_y, dest_width, dest_height,
@@ -871,8 +1351,23 @@ void sdl_renderer::push_circle_clip(const rect& bounds)
 		push_clip(bounds);
 		return;
 	}
+	// Zero ONLY the region this scope will use, not the whole target. SDL_RenderClear deliberately ignores
+	// the viewport and clip rect, so it always clears the full capture texture - here the whole logical
+	// view - to prepare a disc that is typically well under a hundred pixels across. That was cheap enough
+	// on D3D11 to go unnoticed; on the GPU backend it is a large per-frame clear that showed up as a sharp
+	// frame-rate drop the moment any dialog with a portrait opened (and barely worsened with more dialogs,
+	// because the cost is per-scope, not per-pixel-drawn).
+	//
+	// BLENDMODE_NONE makes the fill WRITE rather than blend, so it genuinely zeroes the region the way a
+	// clear would. Anything left outside it from an earlier frame is harmless: only this region is masked
+	// and only this region is composited back.
+	SDL_SetRenderDrawBlendMode(m_renderer, SDL_BLENDMODE_NONE);
 	SDL_SetRenderDrawColor(m_renderer, 0, 0, 0, 0);
-	SDL_RenderClear(m_renderer); // whole target -> transparent; draws then accumulate over it
+	const SDL_FRect cleared{static_cast<float>(m_circle_region.x), static_cast<float>(m_circle_region.y),
+	                        static_cast<float>(m_circle_region.width),
+	                        static_cast<float>(m_circle_region.height)};
+	SDL_RenderFillRect(m_renderer, &cleared);
+	SDL_SetRenderDrawBlendMode(m_renderer, SDL_BLENDMODE_BLEND); // restore for the draws that follow
 	m_circle_active = true;
 }
 
@@ -1052,7 +1547,25 @@ void sdl_renderer::set_render_scale(float scale_x, float scale_y)
 
 std::string_view sdl_renderer::get_backend_name() const
 {
-	return SDL_GetRendererName(m_renderer);
+	// "gpu" alone is not an answer to "what is this running on" - SDL's GPU renderer sits on top of D3D12,
+	// Vulkan or Metal depending on the machine, and which one it picked changes what is supported and how
+	// it performs. Report both, as "gpu (direct3d12)". Cached because the readout asks every frame and the
+	// device cannot change under a live renderer.
+	if (m_backend_name.empty())
+	{
+		m_backend_name = SDL_GetRendererName(m_renderer);
+		if (auto* const device = static_cast<SDL_GPUDevice*>(SDL_GetPointerProperty(
+				SDL_GetRendererProperties(m_renderer), SDL_PROP_RENDERER_GPU_DEVICE_POINTER, nullptr)))
+		{
+			if (const char* const driver = SDL_GetGPUDeviceDriver(device))
+			{
+				m_backend_name += " (";
+				m_backend_name += driver;
+				m_backend_name += ")";
+			}
+		}
+	}
+	return m_backend_name;
 }
 
 } // namespace hb::client

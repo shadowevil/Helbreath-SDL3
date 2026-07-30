@@ -114,4 +114,14 @@ void creature_renderer::draw_shadow(const game::entity& subject, int x, int y, s
 	art->shadow.draw(m_target, mode, sheet, frame, x, y, projection);
 }
 
+void creature_renderer::draw_silhouette(const game::entity& subject, int x, int y, const color& tint)
+{
+	entity_art* art = ensure_loaded(subject.display_id());
+	if (art == nullptr || !art->usable)
+	{
+		return;
+	}
+	art->shadow.draw_silhouette(m_target, subject.action(), subject.animation_frame(), x, y, tint);
+}
+
 } // namespace hb::client

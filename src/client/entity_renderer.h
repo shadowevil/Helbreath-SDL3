@@ -97,6 +97,13 @@ public:
 	virtual void draw_shadow(const hb::shared::game::entity& subject, int x, int y, shadow_mode mode,
 	                         const shadow_projection& projection) = 0;
 
+	// Stamps the entity's UPRIGHT footprint at the same foot anchor, in `tint` - the shadow mask's
+	// "a sprite stands here" mark (renderer::begin_shadow_mask). From the BODY sprite alone, matching
+	// draw_shadow: hair and equipment mostly sit inside the body's outline, and a mask that is a few
+	// pixels short at a shoulder is invisible where a shadow across the face was not.
+	virtual void draw_silhouette(const hb::shared::game::entity& subject, int x, int y,
+	                             const color& tint) = 0;
+
 	// Feeds the entity its art's REAL per-action frame counts so its animation clock indexes the right
 	// direction block (call once, right after constructing a streamed entity). The base no-ops: a
 	// player_renderer needs nothing (the player's timing is baked to its own body pak). creature_renderer

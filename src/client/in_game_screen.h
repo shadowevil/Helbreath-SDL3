@@ -9,7 +9,6 @@
 #include "inventory_dialog.h"
 #include "inventory_panel.h" // panel_item (the shared item-surface unit) + the static item tooltip
 #include "fireflies.h"
-#include "light_emitters.h"
 #include "map_environment.h"
 #include "npc_dialogue_bar.h"
 #include "weather.h"
@@ -18,6 +17,8 @@
 #include "minimap.h"
 #include "portrait.h"
 #include "screen.h"
+#include "light_controller.h" // the frame's emitter list - what every light declares itself to
+#include "light_field.h"      // the per-sprite sampling of the same emitters the light layer draws
 #include "light_source.h"
 #include "shadow.h"
 #include "tile_atlas.h"
@@ -166,11 +167,88 @@ private:
 	// Loads objects.pak (the object ART) once. Object PLACEMENTS are server-owned: m_map_objects is
 	// filled purely from the object_appeared stream, never from any client-side file.
 	void load_map_objects();
-	// Draws the world content in ONE depth-sorted pass: every object within the render radius plus the
-	// player and the other streamed entities, all ordered by anchor tile (y first, then x) so the
-	// nearest-the-camera draws on top (the original's row-major object order). Entities are interleaved
-	// with objects by tile position - a character below a tree overdraws it, above it is overdrawn.
-	void draw_world_sorted(renderer& target, double extra_seconds);
+	// One renderable: an object, an entity, a ground item, a falling rain streak, an effect or a spell
+	// layer, keyed by its anchor TILE for depth. Greater tile_y (then greater tile_x) draws LAST = on top,
+	// the original's row-major object order. On a tie an entity (tie = 1) draws after a same-tile object
+	// (tie = 0), so a character stands in front of a ground decal on its tile; a rain streak (tie = 2)
+	// draws in front of both on its impact tile. Tall objects sort by their BASE tile, so a character one
+	// row below a tree correctly overdraws it.
+	//
+	// It lives in the header because the sorted list is now SHARED: the shadows draw from it into the
+	// light buffer while the sprites draw from it into the world, and building it twice would be both
+	// wasteful and a chance for the two to disagree about what is on screen.
+	struct draw_item
+	{
+		int tile_y = 0;
+		int tile_x = 0;
+		int tie = 0;
+		const map_object* object = nullptr;
+		const hb::shared::game::entity* entity = nullptr;
+		bool is_creature = false;   // entities only: pick creature_renderer vs player_renderer
+		double fade_elapsed = -1.0; // entities only: >= 0 = a fading corpse, drawn at decreasing alpha
+		const ground_item* ground = nullptr; // a ground item lying on a tile (tie 0, under entities)
+		int streak_index = -1; // >= 0 = a falling rain streak, drawn by the weather at this index
+		int effect_index = -1; // >= 0 = a live effect-preview instance (effect_player), in the air
+		int spell_index = -1;  // >= 0 = a live spell projectile/impact (spell_player), in the air
+		// Tie-break for co-located spell layers: the authored layer index, so a multi-layer impact draws
+		// in the order spells.json lists it. Sort stability alone is NOT enough - a volley pushes
+		// shot-major (shot0-L0, shot0-L1, shot1-L0, ...) so layers interleave by shot, and a one_per_tile
+		// refresh reuses an existing slot while its siblings append, leaving the refreshed layer at an
+		// older index than layers authored before it.
+		int layer_order = 0;
+		// WHICH LIGHT CASTS THIS ITEM'S SHADOW, and the projection that light gives it. Resolved once in
+		// build_draw_items because the shadow field is now drawn once PER LIGHT SOURCE - a light's
+		// shadows have to mask that light's own pool - and re-scoring every emitter against every caster
+		// on each of those passes was the same answer computed a dozen times over.
+		int shadow_source = celestial_shadow_source; // index into the controller's emitters, or celestial
+		// strength 0 by default, which is also how "this renderable casts nothing" is carried - a ground
+		// item and a rain streak never resolve a caster point, so they never get a projection
+		shadow_projection shadow_cast{0.0f, 0.0f, 0.0f};
+	};
+
+	// The sun/moon caster, which is not in the emitter list as a shadow source: the celestial pair are
+	// fills, and light_source picks between them internally.
+	static constexpr int celestial_shadow_source = -1;
+	// Whether any caster on screen is claimed by this light - a lamp with nobody in its pool needs
+	// neither a mask nor a scratch.
+	[[nodiscard]] bool has_shadow_casters(int source) const;
+
+	// Which light wins a caster's shadow at this world point, and the projection it gives.
+	struct shadow_claim
+	{
+		shadow_projection projection;
+		int source = celestial_shadow_source;
+	};
+	[[nodiscard]] shadow_claim shadow_claim_at(double world_x, double world_y) const;
+	// The world point a renderable casts from, false when it casts nothing (ground items, rain streaks).
+	bool caster_world_point(const draw_item& item, double extra_seconds, double& world_x, double& world_y);
+
+	// Gathers every renderable within the render radius and depth-sorts it into m_draw_items. Call once
+	// per frame BEFORE either consumer below - both read the list, neither builds it.
+	void build_draw_items(double extra_seconds);
+	// The SHADOW FIELD, drawn from that list. It goes into the LIGHT buffer, not the world: a shadow is
+	// the absence of light, not dark paint on the ground, and only a shadow that removes a specific
+	// light's contribution can be filled back in by a different light standing over it.
+	// Draws ONLY the shadows cast by `source` - celestial_shadow_source for the sun/moon, otherwise an
+	// index into the controller's emitters. Called once for the sky before any pool goes down, then once
+	// per lamp immediately after that lamp's own pool, so a lamp's shadow removes the lamp's light.
+	void draw_world_shadows(renderer& target, double extra_seconds, int source);
+	// One caster's band into the shadow mask, and one caster's upright footprint stamped over it. The
+	// two are interleaved in depth order (see draw_world_shadows), which is what makes a nearer object's
+	// shadow fall across an already-drawn character while its own never falls across itself.
+	void draw_caster_shadow(renderer& target, const draw_item& item, double extra_seconds,
+	                        shadow_mode shadow);
+	void stamp_caster_silhouette(renderer& target, const draw_item& item, double extra_seconds,
+	                             const color& tint);
+	// The world itself, in depth order: every object within the render radius plus the player and the
+	// other streamed entities, ordered by anchor tile (y first, then x) so the nearest-the-camera draws
+	// on top. Entities are interleaved with objects by tile - a character below a tree overdraws it.
+	void draw_world_sprites(renderer& target, double extra_seconds);
+
+	// Pushes every visible object-mounted light (light_emitters.json) onto this frame's controller, in
+	// WORLD pixels. Separate from the draw so the emitter list is complete before anything consumes it -
+	// the field is built from it before the world pass, and the light layer reads the same list after.
+	void gather_object_lights();
 	// Overlays a player's worn equipment on the body (over the same foot anchor). Takes the already-resolved
 	// world models (build_worn output) so the caller resolves them once and shares the list with the under pass.
 	void draw_player_equipment(const hb::shared::game::entity& subject,
@@ -307,8 +385,8 @@ private:
 	// Debug object-id labels: each streamed map object's display id on a dark plate at the
 	// bottom-right corner of its art bounds. Settings Debug tab toggle; drawn in the crisp UI layer.
 	// A middle-click while the overlay is on TARGETS the object under the cursor (outlined); with a
-	// target, the cursor's ART-LOCAL pixel position (the light_emitters.json authoring convention:
-	// pixels from the drawn frame's top-left) follows the mouse while it stays inside the bounds.
+	// target, the cursor's ART-LOCAL pixel position (pixels from the drawn frame's top-left - the
+	// convention any art-mounted authoring uses) follows the mouse while it stays inside the bounds.
 	void draw_object_id_labels(renderer& target);
 	// The topmost streamed object whose art bounds contain the UI-logical point (draw order: greater
 	// tile y, then x, wins). 0 when the point hits no object.
@@ -642,8 +720,18 @@ private:
 	camera m_camera;
 
 	// The world light (the map-anchored lamp every shadow projects from). Sized to the map on load;
-	// steered by the Debug-tab sliders today, a server day/night cycle later; wobble advanced in update().
+	// steered each frame by the server's day/night clock (or a map's pinned time); wobble advanced in
+	// update().
 	light_source m_light;
+	// The same illumination the light layer draws, sampled onto a coarse world-anchored grid so it can be
+	// asked "how lit is this spot" BEFORE the world draws - which the layer cannot answer, being a texture
+	// composited after every sprite is already down. It is what lets light reach a sprite at that sprite's
+	// own depth instead of washing the finished frame uniformly. Rebuilt each frame from the SAME emitters,
+	// so the two can differ only in resolution, never in who is emitting.
+	light_field m_light_field;
+	// This frame's emitters. Everything that lights the world declares itself here and nowhere else, so
+	// the light layer and the field are provably reading the same set rather than each gathering its own.
+	light_controller m_lights;
 	// the current map's lighting environment (map_environments.json): indoor maps pin the light to
 	// plain noon, always-night maps to the moonlit dark; cycle maps follow the clock. Set on map load.
 	map_environment::map_light m_map_light = map_environment::map_light::cycle;
@@ -660,7 +748,11 @@ private:
 	ambient_director m_ambient;
 	// the baked spell/combat effects (effects.hba) + the spell-book preview harness: a selected effect is
 	// "armed" here, then the next world click plays it at that tile (design/effects.md).
-	effect_player m_effects;
+	// The effect catalogue + its baked lightmaps, OWNED BY THE GAME and loaded once on the LOADING SCREEN
+	// (like object_sprites/object_shadows). It used to be a member here, which meant the per-pixel lightmap
+	// bake ran on map entry - the placement the user ruled out, because that is not where the game shows a
+	// progress bar.
+	effect_player& m_effects;
 	std::string m_cast_effect_id; // the armed raw effect (empty = not casting one)
 	// the spell-book's blend override for the effect cast (nullopt = use the effect's JSON default_blend);
 	// the Additive/Alpha/None buttons set it, Default clears it.
@@ -672,70 +764,44 @@ private:
 	// the weather's ground probe: maps a view pixel to "is there walkable ground here?" - rain
 	// streaks, splashes, and lightning patches show over walkable tiles only
 	[[nodiscard]] ground_probe rain_ground_probe() const;
-	// the baked radial falloff for the player's night-vision pool (lazily built on the first night frame)
-	std::unique_ptr<texture> m_night_glow;
-	// the PREMULTIPLIED radial falloff (gradient in RGB, opaque alpha) the lamp floor pools draw with
-	// the lighten/max blend, so overlapping pools merge like bubbles instead of stacking hotter
-	std::unique_ptr<texture> m_pool_glow;
-	// the flame clock for object-mounted lights (lamp posts): drives the organic flicker
-	double m_flame_seconds = 0.0;
-
-	// One placed object light resolved to world space for the frame's shadow pass: a multi-headed post
-	// melts into ONE source (its emitters' centroid) so a caster never stacks near-identical shadows
-	// from heads a few pixels apart.
-	struct world_lamp
-	{
-		double world_x = 0.0;  // the light's ground point (beneath the emitters), world px
-		double ground_y = 0.0;
-		double altitude = 0.0; // emitter height above that ground point, px
-		double radius_x = 0.0; // the ambient pool's reach (the widest emitter's), px
-		double radius_y = 0.0;
-		double strength = 0.0; // shadow opacity at the post (brightness- and night-scaled)
-	};
-	std::vector<world_lamp> m_world_lamps; // rebuilt each frame before the world draws
-
-	// Moving lights emitted by live effects + spell projectiles, gathered once per frame (in
-	// rebuild_world_lamps) and reused as both shadow sources (m_world_lamps) and glow pools (the light
-	// pass) - so effect lights ride the exact same paths as the placed lamps, no parallel machinery.
-	std::vector<effect_player::live_light> m_effect_lights;
-	// Scratch light defs the effect glows point at during the light pass (stable for the frame; reserved so
-	// push_back never reallocates under the live pointers).
-	std::vector<light_emitters::light_source_def> m_effect_light_defs;
-
-	// Static tile-mounted lights on this map (wall/torch art baked into blocking ground tiles),
-	// scanned once from the tile grid on map load - tiles never move or stream.
-	struct tile_lamp
-	{
-		const light_emitters::object_lights* lights = nullptr;
-		int tile_x = 0;
-		int tile_y = 0;
-	};
-	std::vector<tile_lamp> m_tile_lamps;
-
-	// Firefly glow positions the world pass gathers for the light layer (screen space, per frame).
-	struct firefly_glow
-	{
-		float x = 0.0f;
-		float y = 0.0f;
-		float brightness = 0.0f;
-	};
-	std::vector<firefly_glow> m_firefly_glows;
-
-	// Refreshes m_world_lamps from the streamed objects + the map's tile lamps (world-space).
-	void rebuild_world_lamps();
+	// THE BAKED RADIAL FALLOFFS the light pass draws with, lazily built on the first night frame.
+	// The plain cubic taper: the outer FIELD of a lamp's ground light, the player's focus light, and both
+	// tiers of a visible source (its halo and its core).
+	std::unique_ptr<texture> m_soft_glow;
+	// The BEAM - the bright bounded footprint inside the field. A LADDER rather than one texture because
+	// the beam's plateau (how much of it holds full strength before the rim, which is what gives light an
+	// edge) is derived from how hard the emitter is burning, and that cannot ride as a uniform without a
+	// fragment shader - so the curve is quantised into a handful of textures and the draw picks one.
+	std::vector<std::unique_ptr<texture>> m_beam_ladder;
+	// This frame's depth-sorted renderables. A MEMBER only so the shadow pass and the sprite pass can
+	// read one list; it holds raw pointers into m_map_objects and the entity streams, so it is rebuilt by
+	// build_draw_items every frame and must never be read across frames.
+	std::vector<draw_item> m_draw_items;
+	// the ambient-life clock: drives the tree canopy sway and the fireflies' orbits/blink
+	double m_ambient_life_seconds = 0.0;
+	// THE SWITCH. An object's light is ON or OFF - it does not have a brightness that tracks the hour
+	// (user, 2026-07-29: "light emissions on objects should have an on and off switch, regardless of the
+	// day or night time"). A lit lamp burns at its authored brightness whatever the sky is doing; this
+	// says only whether it is lit. Nightfall is what currently throws it, but nothing downstream knows
+	// that, so anything else could throw it later without touching a single emitter.
+	// Held as STATE rather than recomputed, because throwing it has hysteresis - see
+	// gather_object_lights.
+	bool m_object_lights_on = false;
 
 	// Draws a tree with its canopy sway: horizontal bands sheared by a height-scaled wave, the
 	// trunk pinned at the base.
 	void draw_swaying_tree(renderer& target, sprite& sheet, std::size_t frame_index,
 	                       const hb::shared::sprite_sheet::sprite_frame& frame, float art_left, float art_top,
 	                       double time, double phase);
-	// Draws one firefly (its 1px trail then the head) and records its glow for the light pass.
+	// Draws one firefly: its 1px trail, then the head. The bugs still fly and still draw; the tiny
+	// night glow each one used to add to the light layer went with the other bespoke emitters.
 	void draw_firefly(renderer& target, float art_left, float art_top, double tree_phase, int bug,
 	                  double time, const hb::shared::sprite_sheet::sprite_frame& frame,
 	                  const fireflies::spot& head);
 
-	// The winning shadow projection at a world point: the celestial light (sun or moon) versus every
-	// lamp pool the point stands in - the strongest single light casts the one shadow.
+	// The shadow projection at a world point. Every local light that could claim a caster is gone, so
+	// this is now the celestial light (sun or moon) alone; it stays a seam of its own because the field
+	// will hand shadows back to local emitters once they are rebuilt into it.
 	[[nodiscard]] shadow_projection combined_projection_at(double world_x, double world_y) const;
 
 	// Real time of the previous render(), so the camera's eased follow is framerate-independent.

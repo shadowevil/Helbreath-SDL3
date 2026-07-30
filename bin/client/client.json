@@ -1,7 +1,7 @@
 {
   "audio": {
     "ambiance_muted": false,
-    "ambiance_volume": 30,
+    "ambiance_volume": 40,
     "effect_muted": false,
     "effect_volume": 100,
     "master_muted": false,
@@ -29,12 +29,13 @@
     "cursor_scale": 0.699999988079071,
     "damage_numbers_sprite_font": true,
     "fps_cap": 60,
+    "light_screen_blend": true,
     "output_height": 1080,
     "output_width": 1920,
     "shadow_mode": "crisp_soft",
     "tree_sway": true,
     "ui_scale": 1.0,
-    "vsync": true,
+    "vsync": false,
     "window_mode": "windowed"
   }
 }

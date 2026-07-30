@@ -7,6 +7,11 @@
 
 struct SDL_Renderer;
 struct SDL_Texture;
+// The GPU-backend types a custom fragment shader needs. Forward-declared rather than including SDL_gpu.h,
+// because this header is included widely and pulling SDL's GPU API in behind it would put a large header
+// in front of every translation unit that merely wants to draw something.
+struct SDL_GPUShader;
+struct SDL_GPURenderState;
 
 namespace hb::client
 {
@@ -48,10 +53,13 @@ public:
 
 	void begin_world_layer(int view_width, int view_height) override;
 	void end_world_layer(float offset_x, float offset_y) override;
-	void begin_light_layer(const color& ambient) override;
+	void begin_light_layer() override;
 	void end_light_layer() override;
+	void add_light_fill(const color& fill) override;
 	void begin_light_merge() override;
 	void end_light_merge() override;
+	void begin_shadow_mask() override;
+	void end_shadow_mask() override;
 
 	[[nodiscard]] std::unique_ptr<texture> create_texture(const std::uint8_t* rgba_pixels,
 	                                                      int width, int height, bool smooth = false) override;
@@ -72,6 +80,9 @@ public:
 	void draw_tinted_scaled_max(const texture& source_texture, const rect& source, float dest_x,
 	                            float dest_y, float dest_width, float dest_height,
 	                            const color& tint) override;
+	void draw_tinted_scaled_screen(const texture& source_texture, const rect& source, float dest_x,
+	                               float dest_y, float dest_width, float dest_height,
+	                               const color& tint) override;
 	void draw_quad(const texture& source_texture, const rect& source, const float (&corner_xs)[4],
 	               const float (&corner_ys)[4], const color& tint) override;
 	void draw_quad_additive(const texture& source_texture, const rect& source, const float (&corner_xs)[4],
@@ -87,6 +98,7 @@ public:
 #ifdef DEF_CLAUDE_TESTING
 	bool save_screenshot(const std::filesystem::path& output_path) override;
 	void set_render_scale(float scale_x, float scale_y) override;
+	void set_shader_probe(bool enabled) override;
 #endif
 
 	[[nodiscard]] std::string_view get_backend_name() const override;
@@ -96,6 +108,20 @@ private:
 	// NEAREST at exact integer scales (perfect, backend-independent) and for integer-perfect mode,
 	// PIXELART (SDL sharp-bilinear) at fractional scales. Applied to the world target on (re)create.
 	void update_world_scale_mode();
+
+	// Drop to / restore from PHYSICAL output pixels, for a full-window overlay that must cover the
+	// letterbox bars. Each flushes first: a batching backend applies the presentation live at SUBMIT
+	// time, so queued draws would otherwise be re-mapped by a change made after they were issued.
+	void enter_output_space();
+	void leave_output_space();
+
+#ifdef DEF_CLAUDE_TESTING
+	// Probes and logs what the SELECTED backend can actually do - render targets, the three custom blend
+	// modes, and whether it exposes a GPU device (the prerequisite for attaching a fragment shader).
+	// Backends differ in exactly the capabilities this client leans on, and the offscreen video driver
+	// quietly selects the SOFTWARE renderer, so "it worked in a headless capture" proves little.
+	void log_backend_capabilities();
+#endif
 
 	// Transforms a destination x/y/w/h by the active UI-scale scope (scale about the pivot); a no-op when no
 	// scope is active. snap=true edge-snaps to whole pixels so adjacent sliced chrome tiles seam-free;
@@ -112,6 +138,16 @@ private:
 	void apply_ui_present();
 
 	SDL_Renderer* m_renderer = nullptr;
+	// "gpu (direct3d12)" - the backend AND the API under it, built once on first ask. Mutable because
+	// get_backend_name() is const and the readout calls it every frame.
+	mutable std::string m_backend_name;
+#ifdef DEF_CLAUDE_TESTING
+	// The probe shader and the render state that carries it, both built once on first use and owned for
+	// the renderer's life. Null on any backend that publishes no GPU device.
+	SDL_GPUShader* m_probe_shader = nullptr;
+	SDL_GPURenderState* m_probe_state = nullptr;
+	bool m_probe_failed = false; // tried once and could not; do not retry every frame
+#endif
 	std::vector<rect> m_clip_stack;
 	// off-screen world layer for sub-pixel smooth scrolling: lazily created at the view size + margin,
 	// recreated if the view size changes. begin_world_layer redirects drawing here; end_world_layer
@@ -124,12 +160,25 @@ private:
 	SDL_Texture* m_light_target = nullptr;
 	int m_light_target_w = 0;
 	int m_light_target_h = 0;
-	// scratch buffer for the light-merge scope: pools max-merge here against black, then the whole
-	// buffer ADDS onto the light target once. Sized to the light target; lazily (re)created.
+	// scratch buffer for the light-merge scope: pools screen-merge here against black (black makes the
+	// screen an identity, so the merge is ambient-independent), then the whole buffer ADDS onto the
+	// light target once. Sized to the light target; lazily (re)created.
 	SDL_Texture* m_light_merge_target = nullptr;
 	int m_light_merge_w = 0;
 	int m_light_merge_h = 0;
 	bool m_light_merge_active = false;
+	// scratch for the shadow-mask scope: cleared WHITE (nothing blocked), shadow bands drawn dark, the
+	// sprites stamped back to white, then the whole buffer MULTIPLIES onto the light target. A separate
+	// buffer from the merge scratch because the two clear to opposite ends and composite by opposite
+	// operations - sharing one would make every future edit to either a hazard for the other.
+	SDL_Texture* m_shadow_mask_target = nullptr;
+	int m_shadow_mask_w = 0;
+	int m_shadow_mask_h = 0;
+	bool m_shadow_mask_active = false;
+	// what the mask composites BACK onto - whatever was the target when the scope opened. The sky's
+	// shadows mask the light layer itself; a lamp's mask its own pool inside the merge scratch, which is
+	// what makes a lamp's shadow remove only that lamp's light.
+	SDL_Texture* m_shadow_mask_return = nullptr;
 	// the requested world VIEW size (before the margin). When it differs from the 640x480 logical view
 	// the world is zoomed out, so end_world_layer composites it at its OWN presentation size (it cannot
 	// route through the smaller 640x480 logical view without a lossy downscale).
@@ -173,13 +222,15 @@ private:
 	SDL_Texture* m_circle_mask = nullptr; // alpha 255 inside the disc, 0 outside; sized to the bounds
 	int m_circle_mask_w = 0;
 	int m_circle_mask_h = 0;
-	std::uint32_t m_alpha_mult_blend = 0; // custom blend: dstA *= srcA, dstRGB kept (0 until composed)
-	std::uint32_t m_max_blend = 0;        // custom blend: per-channel max(dst, src) (0 until composed)
-	bool m_max_blend_unsupported = false; // backend rejected the max blend; pools degrade to additive
-	bool m_light_layer_active = false;    // begin_light_layer fully succeeded (end composites only then)
-	bool m_circle_active = false;         // a real circular scope is open (capture target in use)
-	bool m_circle_fallback = false;       // the target failed; the scope degraded to a rectangular push_clip
-	rect m_circle_region{};               // the active bounds in logical pixels (capture + composite region)
+	std::uint32_t m_alpha_mult_blend = 0;    // custom blend: dstA *= srcA, dstRGB kept (0 until composed)
+	std::uint32_t m_max_blend = 0;           // custom blend: per-channel max(dst, src) (0 until composed)
+	bool m_max_blend_unsupported = false;    // backend rejected the max blend; pools degrade to additive
+	std::uint32_t m_screen_blend = 0;        // custom blend: screen, dst + src*(1 - dst) (0 until composed)
+	bool m_screen_blend_unsupported = false; // backend rejected the screen blend; pools degrade to additive
+	bool m_light_layer_active = false;       // begin_light_layer fully succeeded (end composites only then)
+	bool m_circle_active = false;            // a real circular scope is open (capture target in use)
+	bool m_circle_fallback = false;          // the target failed; the scope degraded to a rectangular push_clip
+	rect m_circle_region{};                  // the active bounds in logical pixels (capture + composite region)
 	SDL_Texture* m_circle_saved_target = nullptr; // render target to restore on pop (the window)
 };
 

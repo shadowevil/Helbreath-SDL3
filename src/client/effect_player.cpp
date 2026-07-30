@@ -2,7 +2,10 @@
 
 #include "asset_archives.h"
 #include "camera.h"
+#include "light_source.h" // light_ground_iso_ratio - a pool on the ground foreshortens with it
 #include "renderer.h"
+
+#include "shared/game/tile_registry.h" // tile_pixels
 
 #include "shared/util/log.h"
 
@@ -10,6 +13,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 
 namespace hb::client
@@ -23,63 +27,6 @@ constexpr double preview_seconds = 5.0;
 
 // The manifest packed inside effects.hba (data/effects.json) - one record per effect sheet.
 constexpr std::string_view manifest_path = "data/effects.json";
-
-// A follow_brightest_pixel light tracks the centre of a frame's bright CORE, not one stray hot pixel: the
-// brightness-weighted centroid of every pixel at or above this fraction of the frame's peak brightness.
-constexpr float bright_core_share = 0.80f;
-
-// Frame-local pixel position of a frame's bright core (see bright_core).
-struct core_point
-{
-	double x;
-	double y;
-};
-
-// The brightness-weighted centroid of frame `f`'s brightest cluster, in FRAME-LOCAL pixels. Brightness is
-// luminance folded with alpha (a transparent pixel emits no light). Falls back to the frame centre for a
-// frame with no lit pixels. Scanned once per frame at load, so the render-time lookup is a plain index.
-core_point bright_core(const std::vector<std::uint8_t>& rgba, int sheet_w,
-                       const hb::shared::sprite_sheet::sprite_frame& f)
-{
-	const auto lum_at = [&](int x, int y)
-	{
-		const std::size_t p = (static_cast<std::size_t>(f.y + y) * sheet_w + (f.x + x)) * 4;
-		const float alpha = rgba[p + 3] / 255.0f;
-		return (0.299f * rgba[p] + 0.587f * rgba[p + 1] + 0.114f * rgba[p + 2]) * alpha;
-	};
-	float peak = 0.0f;
-	for (int y = 0; y < f.height; ++y)
-	{
-		for (int x = 0; x < f.width; ++x)
-		{
-			peak = std::max(peak, lum_at(x, y));
-		}
-	}
-	if (peak <= 0.0f)
-	{
-		return {f.width / 2.0, f.height / 2.0}; // empty frame - ride the light on its centre
-	}
-	const float floor = peak * bright_core_share;
-	double weight = 0.0;
-	double sum_x = 0.0;
-	double sum_y = 0.0;
-	for (int y = 0; y < f.height; ++y)
-	{
-		for (int x = 0; x < f.width; ++x)
-		{
-			const float lum = lum_at(x, y);
-			if (lum < floor)
-			{
-				continue;
-			}
-			weight += lum;
-			sum_x += lum * x;
-			sum_y += lum * y;
-		}
-	}
-	return weight > 0.0 ? core_point{sum_x / weight, sum_y / weight}
-	                    : core_point{f.width / 2.0, f.height / 2.0};
-}
 
 } // namespace
 
@@ -124,24 +71,57 @@ bool effect_player::load(asset_archives& archives)
 			def.tint = color{(*tint)[0].get<std::uint8_t>(), (*tint)[1].get<std::uint8_t>(),
 			                 (*tint)[2].get<std::uint8_t>(), 255};
 		}
-		if (record.contains("light")) // an elliptical ground pool the effect emits while it plays
-		{
-			const nlohmann::json& light = record.at("light");
-			def.light.enabled = true;
-			def.light.radius_x_tiles = light.value("radius_x", 4.0f);
-			def.light.radius_y_tiles = light.value("radius_y", 2.0f);
-			def.light.intensity = light.value("intensity", 1.0f);
-			def.light.flicker = light.value("flicker", 0.0f);
-			def.light.follow_brightest_pixel = light.value("follow_brightest_pixel", false);
-			if (const auto tint = light.find("tint"); tint != light.end() && tint->is_array() && tint->size() >= 3)
-			{
-				def.light.tint = color{(*tint)[0].get<std::uint8_t>(), (*tint)[1].get<std::uint8_t>(),
-				                       (*tint)[2].get<std::uint8_t>(), 255};
-			}
-		}
 		if (const auto opt = record.find("one_per_tile"); opt != record.end() && opt->is_boolean())
 		{
 			def.one_per_tile = opt->get<bool>();
+		}
+		// THE LIGHT BLOCK (design/effects.md 10c). Two forms, because one knob deserves the short one:
+		//   "light": 0.5                        - lit at that threshold, everything else derived
+		//   "light": {"threshold":.., "gain":.., "tint":[r,g,b], "height":.., "casts_shadow":..}
+		//   "light": false / absent             - lights nothing
+		if (const auto light = record.find("light"); light != record.end())
+		{
+			if (light->is_number())
+			{
+				def.light.present = true;
+				def.light.threshold = light->get<double>();
+			}
+			else if (light->is_object())
+			{
+				def.light.present = true;
+				if (const auto v = light->find("threshold"); v != light->end() && v->is_number())
+				{
+					def.light.threshold = v->get<double>();
+				}
+				if (const auto v = light->find("gain"); v != light->end() && v->is_number())
+				{
+					def.light.gain = v->get<double>();
+				}
+				if (const auto v = light->find("height"); v != light->end() && v->is_number())
+				{
+					def.light.height = v->get<double>();
+				}
+				if (const auto v = light->find("tint");
+				    v != light->end() && v->is_array() && v->size() >= 3)
+				{
+					def.light.tint = color{(*v)[0].get<std::uint8_t>(), (*v)[1].get<std::uint8_t>(),
+					                       (*v)[2].get<std::uint8_t>(), 255};
+				}
+				if (const auto v = light->find("casts_shadow"); v != light->end() && v->is_boolean())
+				{
+					def.light.casts_shadow = v->get<bool>();
+				}
+			}
+			else if (light->is_boolean())
+			{
+				def.light.present = light->get<bool>();
+			}
+			if (def.light.present && (def.light.threshold <= 0.0 || def.light.threshold >= 1.0))
+			{
+				log::warning("effect '{}' light threshold {} is outside (0,1) - clamped", id,
+				             def.light.threshold);
+				def.light.threshold = std::clamp(def.light.threshold, 0.05, 0.98);
+			}
 		}
 		// Optional named stages. Every read is type-guarded rather than using value(): this manifest will
 		// eventually be refreshed from the server's content cache, and nlohmann throws on a type mismatch
@@ -211,19 +191,217 @@ bool effect_player::load(asset_archives& archives)
 				}
 			}
 		}
-		// A light source does not occlude light: fire brightens the ground under it rather than darkening
-		// it. The combination is almost always a mistake, so say so.
-		if (def.light.enabled && def.casts_shadow)
-		{
-			log::warning("effect '{}' both emits light and casts a shadow - a light source should not "
-			             "occlude light", id);
-		}
 		m_ids.push_back(id);
 		m_defs.emplace(id, std::move(def));
 	}
 	std::sort(m_ids.begin(), m_ids.end());
 	log::info("effects: loaded {} effect(s) from {}", m_ids.size(), manifest_path);
 	return !m_ids.empty();
+}
+
+// THE BAKE (design/effects.md 10c). One authored threshold; the level curve, the colour and the reach all
+// come out of the sheet's own pixels. This is the same arithmetic the authoring tool runs
+// (working/effects/effect_light_authoring.html) - the tool is how the numbers get chosen by eye, so if one
+// of them changes the other has to change with it or what was authored stops being what ships.
+namespace
+{
+
+// Separable box blur over one frame's weight field, in place. The same spreading the authoring tool
+// runs (working/effects/effect_light_authoring.html) - each pass widens the coverage and thins it, so
+// after N passes the counted core has become a soft lobe rather than a stencil of the art.
+void blur_field(std::vector<float>& field, int w, int h, int radius, int passes)
+{
+	std::vector<float> scratch(field.size(), 0.0f);
+	const auto clamp_index = [](int v, int hi) { return v < 0 ? 0 : (v > hi ? hi : v); };
+	const float span = static_cast<float>(2 * radius + 1);
+	for (int pass = 0; pass < passes; ++pass)
+	{
+		for (int y = 0; y < h; ++y)
+		{
+			float sum = 0.0f;
+			for (int x = -radius; x <= radius; ++x)
+			{
+				sum += field[static_cast<std::size_t>(y) * w + clamp_index(x, w - 1)];
+			}
+			for (int x = 0; x < w; ++x)
+			{
+				scratch[static_cast<std::size_t>(y) * w + x] = sum / span;
+				sum -= field[static_cast<std::size_t>(y) * w + clamp_index(x - radius, w - 1)];
+				sum += field[static_cast<std::size_t>(y) * w + clamp_index(x + radius + 1, w - 1)];
+			}
+		}
+		for (int x = 0; x < w; ++x)
+		{
+			float sum = 0.0f;
+			for (int y = -radius; y <= radius; ++y)
+			{
+				sum += scratch[static_cast<std::size_t>(clamp_index(y, h - 1)) * w + x];
+			}
+			for (int y = 0; y < h; ++y)
+			{
+				field[static_cast<std::size_t>(y) * w + x] = sum / span;
+				sum -= scratch[static_cast<std::size_t>(clamp_index(y - radius, h - 1)) * w + x];
+				sum += scratch[static_cast<std::size_t>(clamp_index(y + radius + 1, h - 1)) * w + x];
+			}
+		}
+	}
+}
+
+} // namespace
+
+effect_player::derived_light effect_player::derive_light(const loaded_sprite& sheet,
+                                                         const effect_light& light,
+                                                         std::vector<std::uint8_t>& map_out)
+{
+	derived_light out;
+	// the lightmap mirrors the SHEET, so it can be blitted through the sprite's own frame rects
+	map_out.assign(static_cast<std::size_t>(sheet.width) * sheet.height * 4, 0);
+	const double threshold = std::clamp(light.threshold, 0.05, 0.98);
+	const double span = 1.0 - threshold;
+	struct per_frame
+	{
+		double mass = 0.0;
+		double r = 0.0, g = 0.0, b = 0.0; // weighted colour sums
+		double spread = 0.0;
+		double height = 0.0; // the counted centroid's height above this frame's anchor
+	};
+	std::vector<per_frame> stats;
+	stats.reserve(sheet.frames.size());
+	double peak = 0.0;
+	for (const auto& f : sheet.frames)
+	{
+		per_frame pf;
+		double cx = 0.0;
+		double cy = 0.0;
+		std::vector<std::pair<double, double>> pts; // (dx, dy) of counted pixels, for the spread
+		std::vector<double> wts;
+		// this frame's weight field, which becomes its patch of the lightmap once blurred
+		std::vector<float> field(static_cast<std::size_t>(f.width) * f.height, 0.0f);
+		for (int y = 0; y < f.height; ++y)
+		{
+			for (int x = 0; x < f.width; ++x)
+			{
+				const std::size_t i = (static_cast<std::size_t>(f.y + y) * sheet.width + f.x + x) * 4;
+				const double a = sheet.rgba[i + 3] / 255.0;
+				if (a <= 0.0)
+				{
+					continue;
+				}
+				// BRIGHTNESS IS VALUE x ALPHA. The art stores saturated RGB with the intensity in alpha,
+				// so a threshold on RGB alone counts every lit pixel at any setting.
+				const double v = std::max({sheet.rgba[i], sheet.rgba[i + 1], sheet.rgba[i + 2]}) / 255.0 * a;
+				if (v < threshold)
+				{
+					continue;
+				}
+				const double w = std::clamp((v - threshold) / span, 0.0, 1.0);
+				pf.mass += w;
+				pf.r += sheet.rgba[i] * w;
+				pf.g += sheet.rgba[i + 1] * w;
+				pf.b += sheet.rgba[i + 2] * w;
+				cx += x * w;
+				cy += y * w;
+				pts.emplace_back(x, y);
+				wts.push_back(w);
+				field[static_cast<std::size_t>(y) * f.width + x] = static_cast<float>(w);
+			}
+		}
+		if (pf.mass > 0.0)
+		{
+			cx /= pf.mass;
+			cy /= pf.mass;
+			double sq = 0.0;
+			for (std::size_t k = 0; k < pts.size(); ++k)
+			{
+				const double dx = pts[k].first - cx;
+				const double dy = pts[k].second - cy;
+				sq += (dx * dx + dy * dy) * wts[k];
+			}
+			pf.spread = std::sqrt(sq / pf.mass);
+			// The art's top-left lands at anchor + pivot, so a counted pixel on row cy sits
+			// (pivot_y + cy) BELOW the anchor - negative when it is above it. Flip the sign and that is
+			// the source's height over the ground point it lights.
+			pf.height = std::max(0.0, -(static_cast<double>(f.pivot_y) + cy));
+			// THE BAKE STOPS HERE, at the WEIGHT map - counted pixels by how near white they are, and no
+			// blur (user, 2026-07-30). Blurring at bake time meant blurring inside the frame's own buffer,
+			// so the light was clipped to the sprite's bounding box and stopped dead at the art's edge: a
+			// fire column lit itself and left the tree beside it black. Padding the frames would have hidden
+			// that rather than fixed it, and cost a second frame table to keep in step.
+			// The spreading happens at DRAW time instead, in screen space, where nothing bounds it - see
+			// draw_light_frame. The bake stays inside the frame and keeps sharing the sheet's frame rects.
+			// Stored GREYSCALE with full alpha, not pre-tinted: the draw applies tint x level x gain as its
+			// colour-mod, so one bake serves every brightness and a spell overriding the tint costs no
+			// re-bake.
+			float top = 0.0f;
+			for (const float v : field)
+			{
+				top = std::max(top, v);
+			}
+			if (top > 0.0f)
+			{
+				for (int y = 0; y < f.height; ++y)
+				{
+					for (int x = 0; x < f.width; ++x)
+					{
+						const auto level = static_cast<std::uint8_t>(std::clamp<long>(
+							std::lround(field[static_cast<std::size_t>(y) * f.width + x] / top * 255.0),
+							0, 255));
+						const std::size_t o =
+							(static_cast<std::size_t>(f.y + y) * sheet.width + f.x + x) * 4;
+						map_out[o + 0] = level;
+						map_out[o + 1] = level;
+						map_out[o + 2] = level;
+						map_out[o + 3] = 255;
+					}
+				}
+			}
+		}
+		peak = std::max(peak, pf.mass);
+		stats.push_back(pf);
+	}
+
+	out.frame_level.reserve(stats.size());
+	// ONE TINT FOR THE WHOLE SHEET, pooled and level-weighted. Derived per frame it drifts - bluer
+	// mid-play, greenish where the art thins - because a handful of stray pixels move the average once
+	// the count falls. A light does not change colour as it flickers. Measured drift was 0.22-0.27 at
+	// EVERY threshold, so no knob setting fixes this; only pooling does.
+	constexpr double tint_pool_floor = 0.15; // frames dimmer than this carry no useful colour
+	double tr = 0.0;
+	double tg = 0.0;
+	double tb = 0.0;
+	double weight_sum = 0.0;
+	double spread_sum = 0.0;
+	double height_sum = 0.0;
+	for (const per_frame& pf : stats)
+	{
+		const float level = peak > 0.0 ? static_cast<float>(pf.mass / peak) : 0.0f;
+		out.frame_level.push_back(level);
+		if (level <= tint_pool_floor || pf.mass <= 0.0)
+		{
+			continue;
+		}
+		tr += pf.r / pf.mass * level;
+		tg += pf.g / pf.mass * level;
+		tb += pf.b / pf.mass * level;
+		spread_sum += pf.spread * level;
+		height_sum += pf.height * level;
+		weight_sum += level;
+	}
+	if (weight_sum > 0.0)
+	{
+		const double top = std::max({tr, tg, tb}) / weight_sum;
+		const auto chan = [&](double c)
+		{
+			return static_cast<std::uint8_t>(
+				std::clamp<long>(std::lround(top > 0.0 ? c / weight_sum / top * 255.0 : 255.0), 0, 255));
+		};
+		out.tint = color{chan(tr), chan(tg), chan(tb), 255};
+		// The blur widens the counted core into the lobe the light actually is, so the reach is the
+		// core's own spread plus how far the blur carries it.
+		out.radius_pixels = spread_sum / weight_sum + light_blur_passes * light_blur_radius;
+		out.height_pixels = height_sum / weight_sum;
+	}
+	return out;
 }
 
 const effect_player::loaded_effect* effect_player::ensure_loaded(const std::string& id, const effect_def& def,
@@ -243,15 +421,15 @@ const effect_player::loaded_effect* effect_player::ensure_loaded(const std::stri
 	art.tex = target.create_texture(sheet.rgba.data(), sheet.width, sheet.height);
 	art.frames = sheet.frames;
 	art.tint = def.tint; // the sprite colour-mod applied on every draw of this effect
-	// a follow_brightest_pixel light needs each frame's bright-core offset; scan the pixels once here, only
-	// when the effect opts in - so most effects (and any big sheet that never follows) pay nothing.
-	if (def.light.enabled && def.light.follow_brightest_pixel)
+	if (def.light.present)
 	{
-		art.brightest_offsets.reserve(sheet.frames.size());
-		for (const hb::shared::sprite_sheet::sprite_frame& f : sheet.frames)
+		std::vector<std::uint8_t> map;
+		art.light = derive_light(sheet, def.light, map);
+		if (!map.empty())
 		{
-			const core_point core = bright_core(sheet.rgba, sheet.width, f);
-			art.brightest_offsets.push_back(frame_offset{f.pivot_x + core.x, f.pivot_y + core.y});
+			// SMOOTH, unlike the sprite: a light field is stretched and sampled off its own grid, and a
+			// nearest sample bands a soft lobe into visible steps.
+			art.light_map = target.create_texture(map.data(), sheet.width, sheet.height, true);
 		}
 	}
 	const auto [inserted, ok] = m_art.emplace(id, std::move(art));
@@ -355,6 +533,233 @@ void effect_player::world_sprite_anchor(std::size_t index, double& world_x, doub
 	world_y = m_instances[index].world_y;
 }
 
+bool effect_player::world_sprite_light(std::size_t index, light_emitter& out) const
+{
+	const instance& live = m_instances[index];
+	if (live.def == nullptr || !live.def->light.present)
+	{
+		return false;
+	}
+	// the frame it is ACTUALLY showing - the light level is that frame's own, not a timer's guess
+	const double per_frame = std::max(1.0, live.def->frame_ms) / 1000.0;
+	const int played = static_cast<int>(live.elapsed / per_frame);
+	const int frame = live.def->frame_count > 0
+	                      ? (live.one_shot ? std::min(played, live.def->frame_count - 1)
+	                                       : played % live.def->frame_count)
+	                      : 0;
+	return light_emitter_for(live.id, live.def->light, live.def->frame_start + frame, live.world_x,
+	                         live.world_y, 0.0, out);
+}
+
+void effect_player::draw_world_light(std::size_t index, renderer& target, const camera& view) const
+{
+	const instance& live = m_instances[index];
+	if (live.def == nullptr || !live.def->light.present)
+	{
+		return;
+	}
+	const double per_frame = std::max(1.0, live.def->frame_ms) / 1000.0;
+	const int played = static_cast<int>(live.elapsed / per_frame);
+	const int frame = live.def->frame_count > 0
+	                      ? (live.one_shot ? std::min(played, live.def->frame_count - 1)
+	                                       : played % live.def->frame_count)
+	                      : 0;
+	draw_light_frame(live.id, live.def->light, live.def->frame_start + frame, live.world_x, live.world_y,
+	                 target, view);
+}
+
+void effect_player::draw_light_frame(std::string_view effect_id, const effect_light& resolved,
+                                     int frame_index, double world_x, double world_y, renderer& target,
+                                     const camera& view) const
+{
+	if (!resolved.present)
+	{
+		return;
+	}
+	const auto found = m_art.find(std::string(effect_id));
+	if (found == m_art.end() || found->second.light_map == nullptr)
+	{
+		return;
+	}
+	const loaded_effect& art = found->second;
+	if (art.light.frame_level.empty() || art.frames.empty())
+	{
+		return;
+	}
+	const int clamped = std::clamp(frame_index, 0, static_cast<int>(art.frames.size()) - 1);
+	const float level = art.light.frame_level[static_cast<std::size_t>(
+		std::min<std::size_t>(clamped, art.light.frame_level.size() - 1))];
+	if (level <= 0.0f)
+	{
+		return; // a dark frame throws nothing
+	}
+	const hb::shared::sprite_sheet::sprite_frame& f = art.frames[static_cast<std::size_t>(clamped)];
+	// the SAME rect and pivot the sprite blits with, which is the whole reason the lightmap mirrors the
+	// sheet: the light lands exactly where the art that makes it lands
+	const float anchor_x = static_cast<float>(view.to_screen_x(world_x) + f.pivot_x);
+	const float anchor_y = static_cast<float>(view.to_screen_y(world_y) + f.pivot_y);
+	const rect source{f.x, f.y, f.width, f.height};
+	const color base = resolved.tint.value_or(art.light.tint);
+
+	// THE GLOW IS BUILT HERE, not baked. The texture holds the unblurred weight map, and the spread comes
+	// from drawing it several times at growing size about its own centre, each step fainter - the sum is a
+	// soft lobe that reaches WELL PAST the art, which a baked blur never could because it was confined to
+	// the frame. Each step is a bigger quad, so the reach is bounded by nothing but the last step's scale.
+	//
+	// Each step's weight falls as 1/(k+1): the tight steps carry the core, the wide ones the skirt, so the
+	// result has a bright middle fading outward rather than a flat disc. Normalised so the total is
+	// level x gain however many steps there are - changing the step count re-shapes the glow without
+	// re-tuning every effect's authored gain.
+	// HOW THE SPREAD IS SHAPED. Two things it must not do, both found by eye:
+	//  - it must not grow by a FRACTION of the frame, or a tall frame spreads tall. circle_berserk's sheet
+	//    carries the rune AND the column rising off it, so a proportional grow ran the glow up the screen
+	//    instead of out along the ground. Growth is in PIXELS, equal on every side.
+	//  - it must FORESHORTEN. Light spreading across the ground is seen at an angle, so it is an ellipse,
+	//    twice as wide as it is tall - a circular spread reads as spilling down-screen (user).
+	// An AIRBORNE source is the exception and gets a circular spread: its glow is in the air around it, not
+	// lying on the floor. The same derived height that decides the underlay decides this, so there is
+	// nothing extra to author.
+	const double base_height = resolved.height > 0.0 ? resolved.height : art.light.height_pixels;
+	const double airborne = std::clamp(base_height / effect_pool_airborne_height, 0.0, 1.0);
+	const auto vertical_rate =
+		static_cast<float>(light_ground_iso_ratio + (1.0 - light_ground_iso_ratio) * airborne);
+	double weight_total = 0.0;
+	for (int step = 0; step < light_glow_steps; ++step)
+	{
+		weight_total += 1.0 / (step + 1);
+	}
+	for (int step = 0; step < light_glow_steps; ++step)
+	{
+		const float grow_x = static_cast<float>(step) * light_glow_spread;
+		const float grow_y = grow_x * vertical_rate;
+		const float w = static_cast<float>(f.width) + grow_x * 2.0f;
+		const float h = static_cast<float>(f.height) + grow_y * 2.0f;
+		// grow about the frame's own centre, so the field spreads outward evenly instead of off one corner
+		const float x = anchor_x - grow_x;
+		const float y = anchor_y - grow_y;
+		// Spent as whole additive passes when it exceeds one 8-bit tint, so a bright light keeps its
+		// COLOUR instead of clamping to white - the same overdrive the pools and lamp cores use.
+		const double amount =
+			static_cast<double>(level) * resolved.gain * (1.0 / (step + 1)) / weight_total;
+		if (amount <= 0.0)
+		{
+			continue;
+		}
+		const int passes = std::max(1, static_cast<int>(std::ceil(amount)));
+		const double share = amount / passes;
+		const auto chan = [share](std::uint8_t c)
+		{
+			return static_cast<std::uint8_t>(std::clamp<long>(std::lround(c * share), 0, 255));
+		};
+		const color lit{chan(base.r), chan(base.g), chan(base.b), 255};
+		for (int pass = 0; pass < passes; ++pass)
+		{
+			target.draw_tinted_scaled_additive(*art.light_map, source, x, y, w, h, lit);
+		}
+	}
+}
+
+bool effect_player::world_sprite_emits_light(std::size_t index) const
+{
+	const instance& live = m_instances[index];
+	return live.def != nullptr && live.def->light.present;
+}
+
+void effect_player::preload_lights(renderer& target, asset_archives& archives)
+{
+	// AT THE LOADING SCREEN, not on first cast. The bake is a per-pixel scan plus eight blur passes over
+	// every frame of every lit sheet, which is exactly the kind of work that must not land mid-fight the
+	// first time a spell is thrown (design/effects.md 10c, lighting plan 10a).
+	std::size_t baked = 0;
+	for (auto& [id, def] : m_defs)
+	{
+		if (!def.light.present)
+		{
+			continue;
+		}
+		if (ensure_loaded(id, def, target, archives) != nullptr)
+		{
+			++baked;
+		}
+	}
+	log::info("effect lights: baked {} lightmap(s)", baked);
+}
+
+const effect_player::effect_light* effect_player::light_for(std::string_view id) const
+{
+	const auto found = m_defs.find(std::string(id));
+	if (found == m_defs.end() || !found->second.light.present)
+	{
+		return nullptr;
+	}
+	return &found->second.light;
+}
+
+bool effect_player::light_emitter_for(std::string_view effect_id, const effect_light& resolved,
+                                      int frame_index, double world_x, double world_y, double elevation,
+                                      light_emitter& out) const
+{
+	if (!resolved.present)
+	{
+		return false;
+	}
+	const auto art = m_art.find(std::string(effect_id));
+	if (art == m_art.end() || art->second.light.frame_level.empty() ||
+	    art->second.light.radius_pixels <= 0.0)
+	{
+		return false; // not loaded yet, or its own pixels never cleared the bar
+	}
+	const derived_light& derived = art->second.light;
+	// THE FRAME'S OWN LEVEL is the envelope. design/effects.md 11a: a frame's counted mass IS the
+	// ignite / burn / die-down curve, with nothing authored - fireball_impact runs 0.18 -> 1.00 -> 0.01.
+	// Nothing here fades on a timer; the art says when it is bright.
+	const int clamped = std::clamp(frame_index, 0, static_cast<int>(derived.frame_level.size()) - 1);
+	const float level = derived.frame_level[static_cast<std::size_t>(clamped)];
+	if (level <= 0.0f)
+	{
+		return false; // a dark frame emits nothing rather than a floor
+	}
+	out = light_emitter{};
+	out.world_x = world_x;
+	out.world_y = world_y;
+	// HOW HIGH IT LIGHTS FROM. The derived height is where the art actually puts the source; an authored
+	// one overrides it. A projectile in flight adds its own elevation on top, so a bolt lights from where
+	// it really is. This must not be zero for a light meant to cast: shadow arbitration skips a
+	// height-less emitter, so a ground-level light lights but throws nothing.
+	const double base_height = resolved.height > 0.0 ? resolved.height : derived.height_pixels;
+	out.height = base_height + elevation;
+	out.depth_tile_y = static_cast<int>(std::floor(world_y / hb::shared::game::tile_pixels));
+	out.depth_tile_x = static_cast<int>(std::floor(world_x / hb::shared::game::tile_pixels));
+	out.shape = light_shape::radial;
+	out.radius = derived.radius_pixels;
+	out.radius_y = out.radius * light_ground_iso_ratio; // it lies on the ground like any other pool
+	out.tint = resolved.tint.value_or(derived.tint);
+	// GAIN is the one thing the art cannot say. The level is normalised to the sheet's own brightest
+	// frame, so it carries shape and relative brightness but not how bright this effect should be
+	// against the world - that is authored, and it is the second slider in the tool.
+	// THE POOL IS AN UNDERLAY, not the light, AND ONLY AN AIRBORNE EFFECT NEEDS ONE. 11a measured why it
+	// exists: a derived shape is upright where the art is, so something burning in the air leaves the
+	// ground under it black. A ground-level effect has the opposite problem - a magic circle already lies
+	// ON the floor, so its own pixels light it, and a pool underneath is a second light competing with the
+	// real one (user, with a capture: "we are using the cone effect for the radial glow similar to the
+	// lamps"). So the underlay follows the DERIVED HEIGHT: none at ground level, full once the source is
+	// clearly in the air. Nothing to author - the art already said how high it sits.
+	// It is also SOFT-EDGED: the beam tier's defined rim is a lamp's idiom, and under a flame it reads as
+	// a crisp ring on the grass.
+	const double airborne =
+		std::clamp(base_height / effect_pool_airborne_height, 0.0, 1.0);
+	out.intensity =
+		static_cast<float>(level * resolved.gain * effect_pool_underlay_share * airborne);
+	out.hard_edged = false;
+	out.casts_shadow = resolved.casts_shadow;
+	// NO visible source, unlike a lamp. That tier exists because the light layer only MULTIPLIES, so it
+	// can never push a lamp's glass past the brightness its art was painted at - an effect is already
+	// drawn ADDITIVELY over the composited world and over-exposes itself by construction. Adding a core
+	// would paint a second white-hot dot on top of art that is the flare.
+	out.visible_source = false;
+	return out.intensity > 0.0f;
+}
+
 int effect_player::current_frame(const instance& live) const
 {
 	// play [frame_start, frame_start+frame_count) of the sheet. A split effect shares one sheet and only
@@ -402,9 +807,9 @@ void effect_player::draw_effect_shadow(std::string_view id, int frame_index, dou
 		return;
 	}
 	const auto def_it = m_defs.find(std::string(id));
-	if (def_it == m_defs.end() || !def_it->second.casts_shadow || def_it->second.light.enabled)
+	if (def_it == m_defs.end() || !def_it->second.casts_shadow)
 	{
-		return; // not a shadow-casting effect (or it emits light - it makes light, not a shadow)
+		return; // not a shadow-casting effect
 	}
 	const auto art_it = m_art.find(std::string(id));
 	if (art_it == m_art.end() || art_it->second.tex == nullptr || art_it->second.frames.empty())
@@ -415,8 +820,8 @@ void effect_player::draw_effect_shadow(std::string_view id, int frame_index, dou
 	const int frame = std::clamp(frame_index, 0, static_cast<int>(art.frames.size()) - 1);
 	const hb::shared::sprite_sheet::sprite_frame& f = art.frames[static_cast<std::size_t>(frame)];
 	const rect source{f.x, f.y, f.width, f.height};
-	// the sprite silhouette lands on the ground, shifted by the light's per-height displacement times the
-	// effect's elevation - so a higher effect throws its shadow further along the sun/moon direction
+	// the sprite silhouette lands on the ground, shifted by the projection's per-height displacement times
+	// the effect's elevation - so a higher effect throws its shadow further along the sun/moon direction
 	const int dest_x = view.to_screen_x(ground_x) + f.pivot_x
 	    + static_cast<int>(std::lround(elevation * projection.x_per_height));
 	const int dest_y = view.to_screen_y(ground_y) + f.pivot_y
@@ -485,28 +890,6 @@ bool effect_player::casts_shadow(std::string_view id) const
 	return it != m_defs.end() && it->second.casts_shadow;
 }
 
-const effect_player::light_spec& effect_player::light_of(std::string_view id) const
-{
-	static const light_spec none;
-	const auto it = m_defs.find(std::string(id));
-	return it == m_defs.end() ? none : it->second.light;
-}
-
-bool effect_player::light_follow_offset(std::string_view id, int frame_index, double& dx, double& dy) const
-{
-	const auto it = m_art.find(std::string(id));
-	if (it == m_art.end() || it->second.brightest_offsets.empty())
-	{
-		return false; // not loaded, or this effect's light does not follow the core
-	}
-	const std::vector<frame_offset>& offsets = it->second.brightest_offsets;
-	const int last = static_cast<int>(offsets.size()) - 1;
-	const frame_offset& off = offsets[static_cast<std::size_t>(std::clamp(frame_index, 0, last))];
-	dx = off.x;
-	dy = off.y;
-	return true;
-}
-
 double effect_player::sprite_radius(std::string_view id) const
 {
 	const auto it = m_art.find(std::string(id));
@@ -520,35 +903,6 @@ double effect_player::sprite_radius(std::string_view id) const
 		widest = std::max(widest, static_cast<int>(f.width));
 	}
 	return widest / 2.0;
-}
-
-void effect_player::collect_lights(std::vector<live_light>& out) const
-{
-	for (const instance& live : m_instances)
-	{
-		if (live.def == nullptr || !live.def->light.enabled)
-		{
-			continue;
-		}
-		const light_spec& spec = live.def->light;
-		// by default a preview instance sits on the ground: emitter and pool coincide at the anchor. A
-		// follow_brightest_pixel light instead rides the current frame's bright core - the emitter tracks
-		// the hotspot (and lifts with it) while the pool stays on the ground directly below.
-		double emit_x = live.world_x;
-		double emit_y = live.world_y;
-		double altitude = 0.0;
-		double dx = 0.0;
-		double dy = 0.0;
-		if (spec.follow_brightest_pixel && live.art != nullptr
-		    && light_follow_offset(live.id, current_frame(live), dx, dy))
-		{
-			emit_x = live.world_x + dx;
-			emit_y = live.world_y + dy;
-			altitude = -dy; // dy is negative when the core sits above the anchor -> positive height
-		}
-		out.push_back(live_light{emit_x, emit_y, live.world_y, altitude, spec.radius_x_tiles,
-		                         spec.radius_y_tiles, spec.intensity, spec.tint, spec.flicker});
-	}
 }
 
 void effect_player::draw_frame(renderer& target, const camera& view, std::string_view id, int frame_index,

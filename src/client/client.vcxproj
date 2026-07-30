@@ -96,7 +96,6 @@
     <ClCompile Include="item_hitmask.cpp" />
     <ClCompile Include="item_text.cpp" />
     <ClCompile Include="lang.cpp" />
-    <ClCompile Include="light_emitters.cpp" />
     <ClCompile Include="map_environment.cpp" />
     <ClCompile Include="weather.cpp" />
     <ClCompile Include="effect_player.cpp" />
@@ -107,6 +106,7 @@
     <ClCompile Include="particle_system.cpp" />
     <ClCompile Include="text_box.cpp" />
     <ClCompile Include="helbreath_game.cpp" />
+    <ClCompile Include="light_emitters.cpp" />
     <ClCompile Include="in_game_screen.cpp" />
     <ClCompile Include="loading_screen.cpp" />
     <ClCompile Include="login_screen.cpp" />
@@ -182,7 +182,6 @@
     <ClInclude Include="item_ui_constants.h" />
     <ClInclude Include="fireflies.h" />
     <ClInclude Include="lang.h" />
-    <ClInclude Include="light_emitters.h" />
     <ClInclude Include="map_environment.h" />
     <ClInclude Include="object_tree_table.h" />
     <ClInclude Include="weather.h" />
@@ -214,6 +213,10 @@
     <ClInclude Include="graphics_settings.h" />
     <ClInclude Include="helbreath_game.h" />
     <ClInclude Include="in_game_screen.h" />
+    <ClInclude Include="light_controller.h" />
+    <ClInclude Include="light_emitters.h" />
+    <ClInclude Include="light_field.h" />
+    <ClInclude Include="light_shaders.h" />
     <ClInclude Include="light_source.h" />
     <ClInclude Include="loading_screen.h" />
     <ClInclude Include="login_screen.h" />

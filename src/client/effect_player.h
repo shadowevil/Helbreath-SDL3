@@ -1,6 +1,6 @@
 #pragma once
 
-#include "renderer.h" // color (an effect light's tint)
+#include "renderer.h" // color (an effect's sprite colour-mod)
 #include "shadow.h"   // shadow_projection + shadow_darkness (an effect's drop shadow)
 
 #include "shared/game/sprite_sheet.h" // sprite_frame (frame rects the effect sheets carry)
@@ -10,6 +10,8 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include "light_controller.h" // light_emitter - an effect declares one, it does not draw its own glow
+
 #include <span>
 #include <vector>
 
@@ -20,6 +22,7 @@ class asset_archives;
 class renderer;
 class texture;
 class camera;
+struct loaded_sprite;
 
 // Data-driven playback of the baked spell/combat effects (effects.hba + data/effects.json). Each effect
 // is ONE sheet of frames; the player spawns short-lived instances at a world position, animates them at
@@ -30,44 +33,56 @@ class effect_player
 public:
 	// How the caster wants the effect drawn - the spell-book's Additive/Alpha buttons pick this per cast,
 	// overriding the effect's own default.
+	// THE LIGHT AN EFFECT EMITS, authored in effects.json, or absent. An effect declares ONE emitter and
+	// the world lighting draws it exactly as it draws a lamp - beam and field tiers, the isometric ground
+	// ellipse, a claim on nearby casters' shadows. That is the whole re-authoring: no effect-specific draw
+	// tier, no atlas, no settings wiring (design/effects.md 11, which retired all of that).
+	//
+	// This is the AUTHORED-ELLIPSE form. design/effects.md 11a's derived shape - each frame's own bright
+	// pixels blurred into a spill - is a later tier and deliberately not attempted first: it lights under
+	// a third of the ellipse's width, needs a ground pool underneath it anyway, and its findings are only
+	// worth spending once the plain version is tuned against the finished system.
+	//
+	// PUBLIC because a spell's layers are drawn by spell_player from ITS own instance list, and a spell
+	// layer names an effect - so the light has to be reachable by effect id, not just from inside here.
+	struct effect_light
+	{
+		bool present = false;
+		// THE ONE KNOB: a source pixel counts toward the light when its brightness is at or above this.
+		// Brightness is VALUE x ALPHA - effect art stores saturated RGB and carries its intensity in the
+		// alpha channel, so a threshold on RGB alone counts every lit pixel at any setting (measured).
+		double threshold = 0.5;
+		// The second authored number: how much light a derived level of 1.0 actually means. The derivation
+		// is normalised to the sheet's own brightest frame, so it says SHAPE and RELATIVE brightness but
+		// cannot say how bright the effect should be against the world. That is this.
+		double gain = 1.4;
+		// Optional. Omitted = derived, which is the point; this is for art whose own pixels are the wrong
+		// colour for the light it should throw.
+		std::optional<color> tint;
+		double height = 0.0;      // world px the source floats above its ground point (a fireball hangs)
+		bool casts_shadow = true; // false for something that should light without re-aiming shadows
+	};
+
+	// What the bake derived from one effect's sheet, at load. Matches the authoring tool step for step
+	// (working/effects/effect_light_authoring.html) - if one changes, so must the other.
+	struct derived_light
+	{
+		std::vector<float> frame_level;  // 0..1 per frame, normalised to the sheet's brightest
+		color tint{255, 255, 255, 255};  // pooled across frames, level-weighted, at full saturation
+		double radius_pixels = 0.0;      // the counted pixels' spread, widened by the blur
+		// HOW HIGH THE SOURCE SITS above its ground point, from where the counted pixels actually are
+		// relative to the frame's anchor. Not authored, because the art already knows: a burst painted
+		// well above its anchor IS a light in the air. It matters beyond looks - shadow arbitration skips
+		// an emitter with no height, since a light at ground level has no height to cast by, so a derived
+		// 0 is why effect lights first cast no shadows at all.
+		double height_pixels = 0.0;
+	};
+
 	enum class blend_mode
 	{
 		additive, // the 1999 glow look (SDL_BLENDMODE_ADD)
 		alpha,    // alpha-over blend (the PNG's alpha channel, softened over the world)
 		none      // draw the sheet as-is, no blend change (its raw RGBA / alpha, no modulation)
-	};
-
-	// A light an effect emits while it plays: an elliptical ground pool (radii in TILES, reusing the
-	// light_emitters vocabulary) plus intensity, tint and flicker. The pool centres on the ground below the
-	// effect; the emitter rides at the effect's draw height, so an elevated effect's altitude drives the
-	// shadows it throws. A spell may OVERRIDE the tint and intensity per cast (nullopt = the effect's value).
-	struct light_spec
-	{
-		bool enabled = false;
-		float radius_x_tiles = 4.0f;
-		float radius_y_tiles = 2.0f;
-		float intensity = 1.0f; // brightness multiplier (1.0 = the reference lamp look)
-		color tint{255, 255, 255, 255};
-		float flicker = 0.0f; // fraction of intensity the light wobbles (+/-); 0 = steady
-		// when true the emitter (and its pool) ride the CURRENT frame's brightest cluster instead of the
-		// fixed ground anchor - the light chases the effect's hotspot and lifts with it. Default: anchored.
-		bool follow_brightest_pixel = false;
-	};
-
-	// One live light in world space, gathered each frame for the light + shadow passes. emit_(x,y) is the
-	// source (the effect's draw point, possibly elevated); ground_y is the ground line below it; altitude is
-	// their gap (drives the dynamic shadow's stretch). intensity already folds in the effect's life fade.
-	struct live_light
-	{
-		double emit_x = 0.0;
-		double emit_y = 0.0;
-		double ground_y = 0.0;
-		double altitude = 0.0;
-		float radius_x_tiles = 0.0f;
-		float radius_y_tiles = 0.0f;
-		float intensity = 0.0f;
-		color tint{255, 255, 255, 255};
-		float flicker = 0.0f;
 	};
 
 	// One named span of an effect's frames - an ignition, a sustained burn, a die-down. Stages are INERT
@@ -84,15 +99,9 @@ public:
 	// Load data/effects.json from the archives (one record per effect). False if the manifest is absent.
 	bool load(asset_archives& archives);
 
-	// Whether an effect draws a sun-directional drop shadow of its sprite (false for a light-emitting effect
-	// - it makes light, it does not cast its own shadow). A property of the effect (effects.json).
+	// Whether an effect draws a sun-directional drop shadow of its sprite. A property of the effect
+	// (effects.json).
 	[[nodiscard]] bool casts_shadow(std::string_view id) const;
-	// The light an effect emits (light_spec::enabled = false when it emits none).
-	[[nodiscard]] const light_spec& light_of(std::string_view id) const;
-
-	// Append every live preview instance's light to `out` (nothing for effects that emit none). The screen
-	// gathers these plus the spell projectiles' lights into the one light + shadow pass.
-	void collect_lights(std::vector<live_light>& out) const;
 
 	// The effect ids in the manifest, sorted - the spell-book's list (ids are the descriptive names).
 	[[nodiscard]] const std::vector<std::string>& ids() const { return m_ids; }
@@ -118,15 +127,47 @@ public:
 	[[nodiscard]] std::size_t world_sprite_count() const { return m_instances.size(); }
 	void world_sprite_anchor(std::size_t index, double& world_x, double& world_y) const;
 	void draw_world_sprite(std::size_t index, renderer& target, const camera& view) const;
-	// Draw a live instance's drop shadow (no-op for a non-shadow or light effect) under `projection`: the
-	// sprite as a dark silhouette on the ground, offset by the effect's elevation so the gap reads as height.
+	// Draw a live instance's drop shadow (no-op for a non-shadow effect) under `projection`: the sprite as a
+	// dark silhouette on the ground, offset by the effect's elevation so the gap reads as height.
 	// Call before draw_world_sprite so the shadow sits under the sprite.
 	void draw_world_shadow(std::size_t index, renderer& target, const camera& view,
 	                       const shadow_projection& projection) const;
+	// The light a live instance emits right now, or false when its effect authors none. The caller pushes
+	// it onto the frame's light_controller, so an effect is an emitter like any other rather than a thing
+	// that draws its own glow - which is what the whole reset was for.
+	// This is the emitter for the GROUND UNDERLAY and for shadow arbitration; the light the effect
+	// actually throws is per-pixel, through draw_world_light.
+	[[nodiscard]] bool world_sprite_light(std::size_t index, light_emitter& out) const;
+	// PER-PIXEL LIGHT: blits the instance's current lightmap frame additively into the light layer, at the
+	// sprite's own anchor and pivot, scaled by that frame's derived level and the authored gain. This is
+	// the light - a fire column lights up its whole body because its own bright pixels are what light.
+	// Call inside begin/end_light_layer. A no-op for an effect with no light.
+	void draw_world_light(std::size_t index, renderer& target, const camera& view) const;
+	// Whether this instance emits light - and so whether its SPRITE belongs in the post-composite pass
+	// instead of the depth-sorted one. A thing that emits light must not be dimmed by the dark it is
+	// lighting, and inside the light layer everything is a multiply, so nothing there can exceed the
+	// brightness its art was painted at.
+	[[nodiscard]] bool world_sprite_emits_light(std::size_t index) const;
+	// Same, for a lightmap frame the caller has already resolved (spell_player owns its own instances).
+	void draw_light_frame(std::string_view effect_id, const effect_light& resolved, int frame_index,
+	                      double world_x, double world_y, renderer& target, const camera& view) const;
+	// Bakes every lit effect's lightmap up front. Call from the LOADING SCREEN: the bake scans every pixel
+	// of every frame and blurs it eight times, which must not happen on the first cast of a fight.
+	void preload_lights(renderer& target, asset_archives& archives);
+	// The authored light of an effect by id, or nullptr. For spell_player, whose layers name effects but
+	// whose instances it owns itself.
+	[[nodiscard]] const effect_light* light_for(std::string_view id) const;
+	// Builds the world-lighting emitter for one effect at one FRAME - the derived level, tint and radius
+	// of that frame, placed at a ground point and elevation. Shared so a spell layer and a preview
+	// instance cannot drift on how an effect's light is shaped; only WHERE it is differs between them.
+	// False when the effect emits nothing, or is not loaded, or that frame is dark.
+	[[nodiscard]] bool light_emitter_for(std::string_view effect_id, const effect_light& resolved,
+	                                     int frame_index, double world_x, double world_y,
+	                                     double elevation, light_emitter& out) const;
 
 	// Draw ANY effect's frame as a ground drop shadow (the primitive spell projectiles/impacts share): the
 	// sprite silhouette in black at `shadow_darkness`, at the ground point + elevation * projection. No-op if
-	// the effect is not preloaded, does not cast a shadow, or emits light.
+	// the effect is not preloaded or does not cast a shadow.
 	void draw_effect_shadow(std::string_view id, int frame_index, double ground_x, double ground_y,
 	                        double elevation, renderer& target, const camera& view,
 	                        const shadow_projection& projection) const;
@@ -155,11 +196,6 @@ public:
 	// effect is not directional. A property of the EFFECT (not the spell): a directional projectile picks its
 	// frame window as dir * frames_per_direction + step.
 	[[nodiscard]] int frames_per_direction(std::string_view id) const;
-	// The anchor->bright-core offset (view px) for a follow_brightest_pixel light on `frame_index` of a
-	// PRELOADED effect - where the light rides relative to the effect's world anchor, tracking that frame's
-	// brightest cluster. False (dx/dy untouched) when the effect isn't loaded or its light does not follow.
-	// A spell reads this so its impact light chases the hotspot exactly like a standalone preview does.
-	[[nodiscard]] bool light_follow_offset(std::string_view id, int frame_index, double& dx, double& dy) const;
 	// Half the widest frame of a PRELOADED effect (its "sprite radius"), in view px - the yardstick a
 	// spell emitter's scatter is a fraction of, so a spread scales with the effect's own size. 0 when the
 	// effect is not loaded (the caller then applies no scatter).
@@ -184,24 +220,16 @@ private:
 		blend_mode default_blend = blend_mode::additive; // from effects.json (the source of truth); the
 		                                                 // spell-book can OVERRIDE it per cast for testing
 		int frames_per_direction = 0; // >0 = directional sheet (8 facings x this many); 0 = not directional
-		bool casts_shadow = false;    // draw a sun-directional drop shadow of the sprite (light effects don't)
+		bool casts_shadow = false;    // draw a sun-directional drop shadow of the sprite
 		color tint{255, 255, 255, 255}; // sprite colour MULTIPLY (white = unchanged) - e.g. a green poison recolour
 		                                // of a shared sheet, no re-bake; applied at draw as a texture colour-mod
-		light_spec light;             // the light it emits (light.enabled = false -> none)
 		std::vector<stage_def> stages; // empty = unstaged (the overwhelming majority)
 		// Only ONE of this effect may burn on a tile: a cast landing where one already plays refreshes
 		// it rather than stacking a second. For a sustained ground effect (a fire) two on one tile is
-		// physically one fire, and stacking doubles the light as well as the sprite. Off by default,
-		// because a momentary burst SHOULD stack - two explosions on a tile read as two hits.
+		// physically one fire, and stacking doubles the sprite. Off by default, because a momentary burst
+		// SHOULD stack - two explosions on a tile read as two hits.
 		bool one_per_tile = false;
-	};
-
-	// Anchor-relative draw offset (view px) of a frame's bright core, precomputed for a
-	// follow_brightest_pixel light so the per-frame render lookup is a plain index.
-	struct frame_offset
-	{
-		double x = 0.0;
-		double y = 0.0;
+		effect_light light;
 	};
 
 	// The GPU texture + frame rects, built lazily on the first spawn of an effect and cached.
@@ -209,8 +237,12 @@ private:
 	{
 		std::unique_ptr<texture> tex;
 		std::vector<hb::shared::sprite_sheet::sprite_frame> frames;
-		std::vector<frame_offset> brightest_offsets; // per sheet frame; empty unless the light follows the core
-		color tint{255, 255, 255, 255};              // the def's sprite colour-mod, copied here for the draw
+		color tint{255, 255, 255, 255}; // the def's sprite colour-mod, copied here for the draw
+		derived_light light;            // what its own pixels say about the light it throws
+		// THE LIGHTMAP: the blurred field of every frame, in the derived tint, written into a buffer the
+		// size of the SOURCE SHEET so it shares the sprite's own frame table. Same rects, same pivots,
+		// same blit - which is why this needs no atlas and no second frame table to keep in step.
+		std::unique_ptr<texture> light_map;
 	};
 
 	struct instance
@@ -228,6 +260,32 @@ private:
 	const loaded_effect* ensure_loaded(const std::string& id, const effect_def& def, renderer& target,
 	                                   asset_archives& archives);
 
+	// The bake: one authored threshold in, the level curve / colour / reach out, plus `map_out` - the
+	// sheet-sized RGBA lightmap that becomes the per-pixel light. See the .cpp.
+	static derived_light derive_light(const loaded_sprite& sheet, const effect_light& light,
+	                                  std::vector<std::uint8_t>& map_out);
+	// How far the blur carries the counted core outward - the reach beyond the core's own spread. Kept
+	// beside the bake because the authoring tool blurs by exactly these numbers.
+	// The blur the RADIUS derivation still assumes - the underlay pool's reach past the counted core. The
+	// lightmap itself is no longer blurred at bake time; see light_glow_steps.
+	static constexpr int light_blur_passes = 8;
+	static constexpr int light_blur_radius = 3;
+	// THE GLOW, BUILT AT DRAW TIME. The bake stops at the weight map, and the spread comes from drawing it
+	// this many times at growing size, each step fainter (user, 2026-07-30). Blurring at bake time meant
+	// blurring inside the frame's buffer, which clipped the light to the sprite's bounding box; a quad can
+	// be drawn as large as it likes, so this has no bound at all.
+	static constexpr int light_glow_steps = 6;
+	// Extra reach per step, in PIXELS on each side - not a fraction of the frame. A proportional grow makes
+	// the spread inherit the art's aspect, so a tall sheet (circle_berserk carries the rune plus the column
+	// rising off it) sends its glow up the screen instead of out along the ground.
+	static constexpr float light_glow_spread = 9.0f;
+	// What share of an effect's light the GROUND POOL carries. The lightmap is the light; this is only the
+	// underlay that stops the floor going black under something airborne (design/effects.md 11a).
+	static constexpr double effect_pool_underlay_share = 0.35;
+	// The height at which an effect counts as fully AIRBORNE and takes the whole underlay. Below it the
+	// pool fades out, and at ground level there is none: art lying on the floor lights the floor itself.
+	static constexpr double effect_pool_airborne_height = 48.0; // world px, ~1.5 tiles
+
 	// Draw a single frame of a loaded effect at a world position with a blend (the shared blit both the
 	// preview instances and the spell primitive route through). frame_index is clamped into the sheet.
 	// tint_override replaces the def's sprite colour-mod for this draw (nullopt = the def's own).
@@ -236,7 +294,7 @@ private:
 	              const std::optional<color>& tint_override = {}) const;
 
 	// The absolute sheet frame a live instance shows right now (its loop position, or the held last frame
-	// for a one-shot). Shared by the sprite blit and the follow-the-core light so they never disagree.
+	// for a one-shot). Shared by the sprite blit and the shadow blit so they never disagree.
 	[[nodiscard]] int current_frame(const instance& live) const;
 
 	std::unordered_map<std::string, effect_def> m_defs;

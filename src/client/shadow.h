@@ -92,6 +92,22 @@ public:
 	void draw(renderer& target, shadow_mode mode, std::size_t sheet, std::size_t frame, int sx, int sy,
 	          const shadow_projection& projection);
 
+	// THE UPRIGHT SILHOUETTE of (sheet, frame), drawn at the same (sx, sy) the sprite itself is drawn at,
+	// in `tint`. Unlike the shadow band this is neither squashed nor sheared - it is the sprite's own
+	// footprint on screen, at its own size and pivot.
+	//
+	// It exists because a shadow now lives in the LIGHT buffer, which multiplies over everything a pixel
+	// might contain, so a caster's own shadow band - anchored at its own contact row - darkened the caster
+	// standing on it. Punching the sprites out of the shadow field needs a mask of where the sprites are,
+	// and nothing else can produce one: every draw the renderer offers TINTS, and a tint multiplies, so
+	// stamping the real sprite writes dark wherever its art is dark. Only a flat bake gives flat coverage.
+	//
+	// Baked WHITE so the caller decides what it means - white to punch a hole in the shadow field, and
+	// anything else if a later pass wants the same footprint for a different purpose (the depth stamp
+	// wants exactly this geometry, carrying a depth value instead of a mask).
+	void draw_silhouette(renderer& target, std::size_t sheet, std::size_t frame, int sx, int sy,
+	                     const color& tint);
+
 	[[nodiscard]] bool is_loaded() const
 	{
 		return !m_sheets.empty();
@@ -120,8 +136,14 @@ private:
 	// returns a pointer to it. Returns nullptr (nothing inserted) when the silhouette is empty.
 	baked_shadow* build(renderer& target, std::size_t sheet, std::size_t frame);
 
+	// Builds the upright white silhouette for (sheet, frame) and memoizes it. Returns nullptr when the
+	// frame is empty. Independent of shadow_mode - a footprint is a footprint, so unlike m_cache this one
+	// survives a mode change.
+	sprite* build_silhouette(renderer& target, std::size_t sheet, std::size_t frame);
+
 	std::vector<alpha_sheet> m_sheets;
 	std::unordered_map<std::uint64_t, baked_shadow> m_cache; // key = (sheet << 32) | frame
+	std::unordered_map<std::uint64_t, sprite> m_silhouettes; // same key; see build_silhouette
 	shadow_mode m_cache_mode = shadow_mode::off;             // the mode m_cache holds; a change drops it
 	shadow_anchor m_anchor = shadow_anchor::foot_center;
 };

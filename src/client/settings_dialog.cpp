@@ -206,6 +206,7 @@ settings_dialog::settings_dialog(screen_context& ctx)
 	m_vsync.set_value(ctx.graphics.vsync);
 	m_antialiasing.set_value(ctx.graphics.antialiasing);
 	m_tree_sway.set_value(ctx.graphics.tree_sway);
+	m_light_screen_blend.set_value(ctx.graphics.light_screen_blend);
 
 	m_show_values.set_value(ctx.game.show_stat_values);
 	m_stat_format.set_options({"Numeric", "Current/Max", "Percentage"});
@@ -251,8 +252,10 @@ settings_dialog::settings_dialog(screen_context& ctx)
 	m_debug_zoom.set_selected(nearest_index_float(camera_zoom_presets, ctx.game.debug_camera_zoom));
 	m_debug_minimap.set_options({"Full map", "Mid", "Zoomed in"});
 	m_debug_minimap.set_selected(std::clamp(ctx.game.debug_minimap_zoom, 0, 2));
-	// the sky is server-owned now; only the light-overlay diagnostics toggle remains
+	// the sky is server-owned now; what remains here is diagnostics - the overlay read-out, and the
+	// lighting rework's A/B gate
 	m_debug_light_overlay.set_value(ctx.game.debug_light_overlay);
+	m_debug_legacy_ambient.set_value(ctx.game.debug_legacy_ambient);
 #endif
 
 	m_committed_res = m_resolution.selected();
@@ -279,12 +282,16 @@ int settings_dialog::page_content_height(int page) const
 	switch (page)
 	{
 	case page_system: return row_pad + 6 * row_h;
-	case page_graphics: return row_pad + 10 * row_h + row_pad; // Apply lives in the footer (aspect folded in)
+	// this row count MUST track layout_graphics - the scroll view is sized from it, so a row added there
+	// without a bump here is simply unreachable
+	// VSync, Anti-aliasing, Tree sway, Blended light, Shadows, FPS cap, Action-bar size, UI scale,
+	// Cursor size, Resolution, Display mode
+	case page_graphics: return row_pad + 11 * row_h + row_pad; // Apply lives in the footer (aspect folded in)
 	// stat-value, exp-value, FPS, Show-minimap, ground-names, drop-warn, sell-warn
 	case page_game: return row_pad + 7 * row_h;
 	// one row for the master slider + one [mute + label + slider] row per channel
 	case page_sound: return row_pad + (1 + sound_channel_count) * row_h;
-	case page_debug: return row_pad + 12 * row_h; // 9 toggles + 3 dropdowns (the sky is server-owned)
+	case page_debug: return row_pad + 13 * row_h; // 10 toggles + 3 dropdowns (the sky is server-owned)
 	default: return 0;
 	}
 }
@@ -442,6 +449,7 @@ void settings_dialog::layout_graphics(const rect& area, int top_y)
 	place_toggle(m_vsync);
 	place_toggle(m_antialiasing);
 	place_toggle(m_tree_sway);
+	place_toggle(m_light_screen_blend);
 	place_dropdown(m_shadow);
 	place_dropdown(m_fps_cap);
 	place_slider(m_bar_scale);
@@ -528,6 +536,7 @@ void settings_dialog::layout_debug(const rect& area, int top_y)
 	place_dropdown(m_debug_zoom);
 	place_dropdown(m_debug_minimap);
 	place_toggle(m_debug_light_overlay);
+	place_toggle(m_debug_legacy_ambient);
 }
 #endif
 
@@ -614,6 +623,7 @@ void settings_dialog::render_contents(renderer& target, int page, const rect& ar
 		m_vsync.render(target, kit, body, "VSync");
 		m_antialiasing.render(target, kit, body, "Anti-aliasing");
 		m_tree_sway.render(target, kit, body, "Tree sway");
+		m_light_screen_blend.render(target, kit, body, "Blended light");
 		dropdown_label(m_shadow, "Shadows");
 		dropdown_label(m_fps_cap, "FPS cap");
 		slider_label(m_bar_scale, "Action-bar size");
@@ -679,6 +689,7 @@ void settings_dialog::render_contents(renderer& target, int page, const rect& ar
 		m_debug_minimap.set_selected(std::clamp(ctx.game.debug_minimap_zoom, 0, 2));
 
 		m_debug_light_overlay.set_value(ctx.game.debug_light_overlay);
+		m_debug_legacy_ambient.set_value(ctx.game.debug_legacy_ambient);
 
 		m_debug_perf.render(target, kit, body, "Performance overlay (draw cost + tiles)");
 		m_debug_grid.render(target, kit, body, "Tile grid");
@@ -692,6 +703,7 @@ void settings_dialog::render_contents(renderer& target, int page, const rect& ar
 		dropdown_label(m_debug_zoom, "Camera zoom");
 		dropdown_label(m_debug_minimap, "Minimap zoom");
 		m_debug_light_overlay.render(target, kit, body, "Light overlay (sun position + shadow ray)");
+		m_debug_legacy_ambient.render(target, kit, body, "Legacy ambient (pre-inversion light layer)");
 	}
 #endif
 }
@@ -892,6 +904,18 @@ bool settings_dialog::handle_page_event(const event& incoming, int page, screen_
 				// nothing renderer-side to re-apply - the world draw reads the flag every frame -
 				// but apply_graphics_live also persists the choice to client.json
 				ctx.graphics.tree_sway = m_tree_sway.value();
+				apply_graphics_live(ctx);
+			}
+			return true;
+		}
+		if (m_light_screen_blend.handle_event(incoming, changed))
+		{
+			if (changed)
+			{
+				// same shape as the tree sway above: the light pass reads the flag while it merges the
+				// pools, so there is nothing renderer-side to re-apply - apply_graphics_live is here to
+				// persist the choice to client.json
+				ctx.graphics.light_screen_blend = m_light_screen_blend.value();
 				apply_graphics_live(ctx);
 			}
 			return true;
@@ -1137,8 +1161,11 @@ bool settings_dialog::handle_page_event(const event& incoming, int page, screen_
 			}
 			return true;
 		}
-		// the light-overlay diagnostics readout (the sky itself is server-owned; no steering here)
+		// the light diagnostics (the sky itself is server-owned; no steering here): the overlay
+		// read-out, then the lighting rework's A/B gate - which moves its flag and nothing more until
+		// the render branch that reads it exists
 		if (debug_toggle(m_debug_light_overlay, ctx.game.debug_light_overlay)) return true;
+		if (debug_toggle(m_debug_legacy_ambient, ctx.game.debug_legacy_ambient)) return true;
 		return false;
 	}
 #endif

@@ -2,6 +2,18 @@
 
 #include "asset_archives.h"
 #include "camera.h"
+#include "light_source.h" // light_ground_iso_ratio - a bolt's pool lies on the ground like any other
+
+// How hard a procedural bolt lights when the spell authors nothing. It cannot be derived - a bolt has no
+// sheet to measure - and lightning is the brightest thing in a storm, so the default has to be generous
+// rather than timid. A spell's own light block overrides it.
+namespace
+{
+constexpr double beam_default_light_gain = 4.2;
+// The smallest area a bolt lights, in world px (~6 tiles). Lightning floods its surroundings; a strike
+// that only lit what the channel touched read as a bright line on a dark scene.
+constexpr double beam_min_light_reach = 192.0;
+}
 #include "renderer.h"
 #include "ui_effects.h" // make_beam (the bolt's soft-edged strip)
 
@@ -37,30 +49,6 @@ constexpr double fork_alpha = 0.6;         // branches are dimmer than the main 
 constexpr double fork_reach = 0.45;        // how far down the remaining drop a branch gets
 constexpr double fork_spread = 60.0;       // px a branch may wander sideways from straight down
 constexpr std::uint32_t locked_shape_salt = 0x10c1eu; // the frozen post-contact shape's seed mix
-constexpr float beam_light_radius_tiles = 6.0f;       // the strike's light pool where it earths
-
-// --- the channel glow: a ribbon of light laid along the bolt's own path ---------------------------
-constexpr int beam_glow_texture_size = 64;    // the wide falloff strip; stretched far past this
-constexpr double beam_glow_width_gain = 5.0;  // ribbon width as a multiple of the channel's glow_width
-constexpr double max_beam_glow_width = 200.0; // glow_width is authored unbounded; this ribbon is 5x it
-// A short branch must not get a ribbon wider than it is long - that is a discrete blob of light, the
-// very artefact this replaces, just moved to the fork tips. Wide bolts keep the gain; short ones scale.
-constexpr double max_beam_glow_width_per_length = 0.4;
-// The path is thinned before it is stretched: a mitred strip folds in on itself where a turn is
-// tighter than its own half-width, and the overlap double-brightens. Kept well under the half-width so
-// the ribbon still tracks the bolt's kinks - thinning to the half-width itself straightens it out.
-constexpr double beam_glow_min_step_per_width = 0.3;
-constexpr double beam_glow_end_stub_fraction = 0.5; // a stub last segment folds into the one before it
-constexpr double min_mitre_length = 0.001;          // below this the two joint normals cancel (a hairpin)
-// The return stroke's front is a GRADIENT across this fraction of the path, not a hard segment edge.
-// The channel gets away with a hard edge (6px segments inside an 11px glow); at ribbon scale the same
-// step is a bright band marching down the screen in chunks.
-constexpr double beam_glow_surge_ramp = 0.12;
-constexpr double beam_glow_taper_segments = 2.0; // ends fade over this many segments, so none is cut square
-constexpr double beam_glow_light_alpha = 200.0;  // in the light layer at path_light 1: the channel's light
-constexpr double beam_glow_kicker_alpha = 60.0;  // over the composited world: light inside a crossed shadow
-constexpr double min_light_pass_alpha = 0.5;     // a pass under half a step rounds away to nothing
-constexpr double max_beam_path_light = 8.0;      // ceiling on the overdrive (a typo must not cost 1000s of quads)
 
 // Blend two colours; t = 0 is `from`, 1 is `to`. Alpha rides `from` - the callers here carry alpha
 // separately (as a light intensity or a per-segment fade) and only ever want the hue mixed.
@@ -73,17 +61,6 @@ color mix_color(const color& from, const color& to, double t)
 	return color{channel(from.r, to.r), channel(from.g, to.g), channel(from.b, to.b), from.a};
 }
 
-// One vertex of the glow ribbon's spine: where the channel passes on SCREEN, the unit normal its two
-// strip edges hang off there, and how far along the ORIGINAL path it sits.
-struct ribbon_vertex
-{
-	double x = 0.0;
-	double y = 0.0;
-	double normal_x = 0.0;
-	double normal_y = 0.0;
-	double along = 0.0; // 0 at the path's start, 1 at its end - survives the thinning below
-};
-
 // The unit perpendicular of the (ax, ay)->(bx, by) segment (screen +y is down), plus the segment's own
 // length so a caller that needs both does not take the square root twice. Zero normal for a zero-length
 // segment; the caller decides whether that is a skip or a harmless zero.
@@ -95,12 +72,6 @@ double segment_normal(double ax, double ay, double bx, double by, double& normal
 	normal_x = len > 0.0 ? -dy / len : 0.0;
 	normal_y = len > 0.0 ? dx / len : 0.0;
 	return len;
-}
-
-// The same, for two ribbon vertices.
-double segment_normal(const ribbon_vertex& a, const ribbon_vertex& b, double& normal_x, double& normal_y)
-{
-	return segment_normal(a.x, a.y, b.x, b.y, normal_x, normal_y);
 }
 
 // Read an authored tile pattern: `tiles` as [[dx, dy], ...] plus the `space` it is read in ("facing"
@@ -152,103 +123,6 @@ void parse_rgb(const nlohmann::json& block, const char* key, color& out)
 	const auto channel = [](const nlohmann::json& value)
 	{ return static_cast<std::uint8_t>(std::clamp(value.get<int>(), 0, 255)); };
 	out = color{channel((*c)[0]), channel((*c)[1]), channel((*c)[2]), 255};
-}
-
-// Turns a drawn channel into the glow ribbon's spine: the path in SCREEN px, thinned so no two vertices
-// sit closer than `min_step`, each carrying the normal its two strip edges hang off.
-//
-// That normal is the AVERAGE of the two adjacent segments' normals - a mitre join - which is what makes
-// consecutive quads share their corner points exactly: no wedge gap outside a bend, no double-bright
-// overlap inside one, so the strip reads as a single unbroken glow rather than a row of slabs. The
-// mitre is deliberately NOT length-compensated (the usual 1/cos of the half angle): that spikes at
-// sharp turns, and a soft glow narrowing slightly through a bend is invisible.
-//
-// Screen coords are computed ONCE per vertex, so the two quads meeting at a joint get identical corners.
-void build_glow_ribbon(std::vector<ribbon_vertex>& out, const std::vector<world_point>& path,
-                       const camera& view, double min_step)
-{
-	out.clear();
-	if (path.size() < 2)
-	{
-		return;
-	}
-	const double last_index = static_cast<double>(path.size() - 1);
-	const auto to_vertex = [&view, last_index](const world_point& point, std::size_t index)
-	{
-		ribbon_vertex vertex;
-		vertex.x = static_cast<double>(view.to_screen_x(point.x));
-		vertex.y = static_cast<double>(view.to_screen_y(point.y));
-		vertex.along = static_cast<double>(index) / last_index;
-		return vertex;
-	};
-	const auto beyond = [&out](const ribbon_vertex& candidate, double limit)
-	{
-		const double dx = candidate.x - out.back().x;
-		const double dy = candidate.y - out.back().y;
-		return dx * dx + dy * dy >= limit * limit;
-	};
-	out.push_back(to_vertex(path.front(), 0));
-	for (std::size_t i = 1; i + 1 < path.size(); ++i)
-	{
-		const ribbon_vertex candidate = to_vertex(path[i], i);
-		if (beyond(candidate, min_step))
-		{
-			out.push_back(candidate);
-		}
-	}
-	const ribbon_vertex tail = to_vertex(path.back(), path.size() - 1);
-	if (out.size() > 1 && !beyond(tail, min_step * beam_glow_end_stub_fraction))
-	{
-		out.back() = tail; // a stub final segment would put a sharp mitre right where the bolt earths
-	}
-	else
-	{
-		out.push_back(tail);
-	}
-	for (std::size_t i = 0; i < out.size(); ++i)
-	{
-		double back_x = 0.0;
-		double back_y = 0.0;
-		double ahead_x = 0.0;
-		double ahead_y = 0.0;
-		const bool has_back = i > 0;
-		if (has_back)
-		{
-			segment_normal(out[i - 1], out[i], back_x, back_y);
-		}
-		if (i + 1 < out.size())
-		{
-			segment_normal(out[i], out[i + 1], ahead_x, ahead_y);
-		}
-		double nx = back_x + ahead_x;
-		double ny = back_y + ahead_y;
-		double len = std::sqrt(nx * nx + ny * ny);
-		if (len <= min_mitre_length)
-		{
-			// a hairpin: the two normals cancel, so their average says nothing - keep one side's
-			nx = has_back ? back_x : ahead_x;
-			ny = has_back ? back_y : ahead_y;
-			len = std::sqrt(nx * nx + ny * ny);
-		}
-		if (len <= min_mitre_length)
-		{
-			continue; // degenerate neighbours: leave it flat, its quads collapse harmlessly
-		}
-		out[i].normal_x = nx / len;
-		out[i].normal_y = ny / len;
-	}
-}
-
-// Total on-screen length of a drawn path, for sizing its ribbon against what it actually spans.
-double path_screen_length(const std::vector<world_point>& path, const camera& view)
-{
-	double total = 0.0;
-	for (std::size_t i = 0; i + 1 < path.size(); ++i)
-	{
-		total += std::hypot(view.to_screen_x(path[i + 1].x) - view.to_screen_x(path[i].x),
-		                    view.to_screen_y(path[i + 1].y) - view.to_screen_y(path[i].y));
-	}
-	return total;
 }
 
 // Ceiling on how many instances one layer may spawn. An authored `count` has no upper bound, and each
@@ -322,27 +196,6 @@ std::optional<effect_player::blend_mode> parse_blend(const nlohmann::json& block
 		return effect_player::blend_mode::additive;
 	}
 	return std::nullopt; // unknown -> fall back to the effect default
-}
-
-// A spell's OPTIONAL override of an effect's light, from a "light": { "tint": [r,g,b], "intensity": x }
-// block on a layer. Absent keys leave the effect's own value (nullopt).
-void parse_light_override(const nlohmann::json& block, std::optional<color>& tint, std::optional<float>& intensity)
-{
-	const auto light = block.find("light");
-	if (light == block.end())
-	{
-		return;
-	}
-	if (light->contains("tint"))
-	{
-		color read{255, 255, 255, 255};
-		parse_rgb(*light, "tint", read);
-		tint = read;
-	}
-	if (light->contains("intensity"))
-	{
-		intensity = light->at("intensity").get<float>();
-	}
 }
 
 } // namespace
@@ -559,8 +412,9 @@ bool spell_player::load(asset_archives& archives)
 		                               max_beam_hold_ms) / ms_per_second;
 		spec.fade_seconds = std::clamp(b->value("fade_ms", spec.fade_seconds * ms_per_second), 0.0,
 		                               max_beam_fade_ms) / ms_per_second;
-		spec.peak_light = std::max(0.0, b->value("peak_light", spec.peak_light));
-		spec.path_light = std::clamp(b->value("path_light", spec.path_light), 0.0, max_beam_path_light);
+		// "peak_light" and "path_light" are deliberately NOT read: a bolt emits no light at all until it
+		// is rebuilt as a field contributor (design/plans/lighting-rework.md 1a). The keys stay in the
+		// authored data; nothing consumes them.
 		parse_rgb(*b, "core", spec.core);
 		parse_rgb(*b, "glow", spec.glow);
 		parse_rgb(*b, "hot", spec.hot);
@@ -727,13 +581,71 @@ bool spell_player::load(asset_archives& archives)
 		layer.one_per_tile = m_effects.one_per_tile(layer.effect);
 		layer.frame_ms_resolved =
 			layer.frame_ms.has_value() ? *layer.frame_ms : m_effects.frame_ms(layer.effect);
+		// THE LIGHT. The effect's own block is the default; this spell overrides only what it names.
+		if (const effect_player::effect_light* base = m_effects.light_for(layer.effect); base != nullptr)
+		{
+			layer.light_resolved = *base;
+		}
+		if (const auto light = block.find("light"); light != block.end())
+		{
+			if (light->is_boolean() || light->is_null())
+			{
+				// "light": false - this spell's use of the effect emits nothing, whatever the effect says
+				layer.light_resolved.present = light->is_boolean() && light->get<bool>();
+			}
+			else if (light->is_number())
+			{
+				layer.light_resolved.present = true;
+				layer.light_resolved.threshold = light->get<double>();
+			}
+			else if (light->is_object())
+			{
+				layer.light_resolved.present = true;
+				if (const auto v = light->find("threshold"); v != light->end() && v->is_number())
+				{
+					layer.light_resolved.threshold = v->get<double>();
+				}
+				if (const auto v = light->find("gain"); v != light->end() && v->is_number())
+				{
+					layer.light_resolved.gain = v->get<double>();
+				}
+				if (const auto v = light->find("height"); v != light->end() && v->is_number())
+				{
+					layer.light_resolved.height = v->get<double>();
+				}
+				if (const auto v = light->find("tint");
+				    v != light->end() && v->is_array() && v->size() >= 3)
+				{
+					layer.light_resolved.tint = color{(*v)[0].get<std::uint8_t>(),
+					                                  (*v)[1].get<std::uint8_t>(),
+					                                  (*v)[2].get<std::uint8_t>(), 255};
+				}
+				if (const auto v = light->find("casts_shadow"); v != light->end() && v->is_boolean())
+				{
+					layer.light_resolved.casts_shadow = v->get<bool>();
+				}
+			}
+		}
+		// NOTE a spell can override the THRESHOLD, which re-derives from different pixels. That is
+		// deliberate - a shared sheet used as a dim aura and as a bright burst wants different cores -
+		// but it means the effect's bake is not reusable for that layer.
+		//
+		// A BOLT LIGHTS BY DEFAULT. Its light cannot come from the catalogue: a beam layer names no
+		// effect, so light_for() finds nothing and `present` stayed false - every bolt in the game emitted
+		// nothing at all, and what showed was the sprite alone (user: "the lightning still looks washed out
+		// by the night and lacks a lot of glow"). Lightning is the brightest thing in a storm; it has to
+		// opt OUT, not in. A spell can still author its own block above to override any of this.
+		if (layer.beam.enabled && !layer.light_resolved.present)
+		{
+			layer.light_resolved.present = true;
+			layer.light_resolved.gain = beam_default_light_gain;
+		}
 		if (is_projectile && block.contains("repeat")) // accept true/false, or 1/0 for forgiveness
 		{
 			const nlohmann::json& repeat = block.at("repeat");
 			layer.repeat = repeat.is_number() ? repeat.get<double>() != 0.0 : repeat.get<bool>();
 		}
 		parse_position(block, layer.position);
-		parse_light_override(block, layer.light_tint, layer.light_intensity);
 		parse_beam(block, layer.beam);
 		resolve_plan(block, layer, is_projectile);
 		return layer;
@@ -984,7 +896,7 @@ double spell_player::burn_cycle_offset(const effect_layer& layer, double life) c
 }
 
 bool spell_player::refresh_tile_instance(const effect_layer& layer, int layer_order, double world_x,
-                                         double world_y, double light_scale)
+                                         double world_y)
 {
 	const auto tile_of = [](double v) { return static_cast<int>(std::floor(v / tile_pixels)); };
 	const int tile_x = tile_of(world_x);
@@ -1005,11 +917,10 @@ bool spell_player::refresh_tile_instance(const effect_layer& layer, int layer_or
 		const double life = fx.elapsed - fx.start_delay;
 		const double was_into = life < 0.0 ? 0.0 : burn_cycle_offset(*fx.layer, life);
 		// The tile's fire now belongs to whoever placed it LAST: re-point the instance at the new
-		// layer so it takes that spell's duration, tint and light, exactly as if it had lit it. A fire
-		// is one object per tile, so a second cast re-ignites the one there rather than adding to it.
+		// layer so it takes that spell's duration and tint, exactly as if it had lit it. A fire is one
+		// object per tile, so a second cast re-ignites the one there rather than adding to it.
 		fx.layer = &layer;
 		fx.layer_order = layer_order; // it now draws in the NEW spell's authored order too
-		fx.light_scale = light_scale;
 		fx.start_delay = 0.0; // it is already alight; its life restarts from now
 		// Resume at the SAME point in the loop rather than from zero. Rewinding to zero would replay the
 		// ignition, so a topped-up fire would visibly shrink and re-grow - the opposite of what
@@ -1021,29 +932,6 @@ bool spell_player::refresh_tile_instance(const effect_layer& layer, int layer_or
 		return true;
 	}
 	return false;
-}
-
-double spell_player::layer_light_fade(const effect_layer& layer, double life) const
-{
-	const double total = layer_total_seconds(layer);
-	if (total <= 0.0)
-	{
-		return 0.0;
-	}
-	if (layer.plan.empty())
-	{
-		return std::clamp(1.0 - life / total, 0.0, 1.0); // a burst dims across its whole short life
-	}
-	// A staged effect burns at FULL strength until its closing stage, then fades out across that. Fading
-	// over the summed life instead would have a 30-second fire at half light 15 seconds in, while its
-	// sprite is still drawing the burn frames at full brightness.
-	const double tail = layer.plan.back().seconds;
-	const double steady = total - tail;
-	if (life < steady || tail <= 0.0)
-	{
-		return 1.0;
-	}
-	return std::clamp(1.0 - (life - steady) / tail, 0.0, 1.0);
 }
 
 void spell_player::ensure_beam_texture(renderer& target) const
@@ -1149,13 +1037,9 @@ void spell_player::draw_bolt_path(renderer& target, const camera& view,
 	{
 		return;
 	}
-	// Hand the finished channel to the LIGHT pass, which runs after the whole world draw. Recorded HERE
-	// - the one place every polyline passes through, main channel and forks alike - so the glow can
-	// never disagree with what was drawn. `spec` lives in m_defs, which outlasts the frame.
-	if (spec.path_light > 0.0)
-	{
-		m_bolt_glows.push_back(bolt_glow{&spec, path, alpha, lit_fraction});
-	}
+	// The finished channel used to be handed to the LIGHT pass here, so its glow ribbon could never
+	// disagree with what was drawn. That whole tier is gone (design/plans/lighting-rework.md 1a); if it
+	// returns, this is still the one place every polyline passes through, main channel and forks alike.
 	const rect source{0, 0, beam_texture_size, beam_texture_size};
 	const std::size_t segments = path.size() - 1;
 	// the return stroke lights the channel from its END (the impact) backwards
@@ -1238,100 +1122,6 @@ void spell_player::draw_beam(const live_fx& fx, renderer& target, const camera& 
 		const world_point tip{root.x + remain_x * fork_reach + spread, root.y + remain_y * fork_reach};
 		build_bolt_path(branch, root, tip, spec.splits - 2, spec.wander * 0.5, spec.roughness, rng);
 		draw_bolt_path(target, view, branch, spec, phase.alpha * fork_alpha, phase.lit_fraction);
-	}
-}
-
-void spell_player::ensure_beam_glow_texture(renderer& target) const
-{
-	if (m_beam_glow_texture == nullptr)
-	{
-		m_beam_glow_texture = make_beam_glow(target, beam_glow_texture_size);
-	}
-}
-
-void spell_player::draw_bolt_light(renderer& target, const camera& view) const
-{
-	draw_bolt_ribbon(target, view, beam_glow_light_alpha);
-}
-
-void spell_player::draw_bolt_kicker(renderer& target, const camera& view) const
-{
-	draw_bolt_ribbon(target, view, beam_glow_kicker_alpha);
-}
-
-void spell_player::draw_bolt_ribbon(renderer& target, const camera& view, double peak_alpha) const
-{
-	if (m_bolt_glows.empty())
-	{
-		return;
-	}
-	ensure_beam_glow_texture(target);
-	const rect source{0, 0, beam_glow_texture_size, beam_glow_texture_size};
-	std::vector<ribbon_vertex> spine; // reused across the bolts of this pass
-	for (const bolt_glow& glow : m_bolt_glows)
-	{
-		if (glow.spec == nullptr || glow.alpha <= 0.0)
-		{
-			continue;
-		}
-		const beam_spec& spec = *glow.spec;
-		// the lit air around a channel is far wider than the channel: glow_width says how fat the bolt
-		// is, and the light it throws scales with that - but never wider than the run it lights, or a
-		// short fork becomes a blob of light bigger than the branch that cast it
-		const double length = path_screen_length(glow.path, view);
-		const double width = std::min({spec.glow_width * beam_glow_width_gain, max_beam_glow_width,
-		                               length * max_beam_glow_width_per_length});
-		if (width <= 0.0)
-		{
-			continue;
-		}
-		build_glow_ribbon(spine, glow.path, view, width * beam_glow_min_step_per_width);
-		if (spine.size() < 2)
-		{
-			continue;
-		}
-		const double half_width = width * 0.5;
-		const std::size_t segments = spine.size() - 1;
-		// the same front the channel draws by: the return stroke lights it from the END (the impact)
-		// back up, but as a gradient - see beam_glow_surge_ramp
-		const double unlit_ahead = 1.0 - std::clamp(glow.lit_fraction, 0.0, 1.0);
-		for (std::size_t i = 0; i < segments; ++i)
-		{
-			const ribbon_vertex& a = spine[i];
-			const ribbon_vertex& b = spine[i + 1];
-			const double along = (a.along + b.along) * 0.5; // measured on the ORIGINAL path, not the thinned one
-			const double heat_t = std::clamp((along - unlit_ahead) / beam_glow_surge_ramp, 0.0, 1.0);
-			const double heat = std::clamp(spec.hot_mix, 0.0, 1.0) * heat_t;
-			// every free end fades out rather than stopping square: a hard-cut ribbon leaves a bright
-			// straight edge hanging in the air, which each fork tip would otherwise show
-			const double from_start = static_cast<double>(i) + 0.5;
-			const double from_end = static_cast<double>(segments - i) - 0.5;
-			const double taper =
-				std::clamp(std::min(from_start, from_end) / beam_glow_taper_segments, 0.0, 1.0);
-			const double seg_alpha =
-				glow.alpha * taper * (spec.leader_alpha + (1.0 - spec.leader_alpha) * heat_t);
-			const color hue = mix_color(spec.glow, spec.hot, heat);
-			// ONE width the whole length - widening the lit part the way the channel does would break the
-			// shared corners at the surge front and show as a notch
-			const float xs[4] = {static_cast<float>(a.x - a.normal_x * half_width),
-			                     static_cast<float>(b.x - b.normal_x * half_width),
-			                     static_cast<float>(b.x + b.normal_x * half_width),
-			                     static_cast<float>(a.x + a.normal_x * half_width)};
-			const float ys[4] = {static_cast<float>(a.y - a.normal_y * half_width),
-			                     static_cast<float>(b.y - b.normal_y * half_width),
-			                     static_cast<float>(b.y + b.normal_y * half_width),
-			                     static_cast<float>(a.y + a.normal_y * half_width)};
-			// overdriven like the lamp halos: an authored path_light past 1 spends itself as repeated
-			// full-alpha passes, so a hotter channel lights a WIDER swath instead of clipping at one
-			double total = peak_alpha * spec.path_light * seg_alpha;
-			while (total > min_light_pass_alpha)
-			{
-				const auto pass_alpha = static_cast<std::uint8_t>(std::clamp<long>(std::lround(total), 0, 255));
-				target.draw_quad_additive(*m_beam_glow_texture, source, xs, ys,
-				                          color{hue.r, hue.g, hue.b, pass_alpha});
-				total -= 255.0;
-			}
-		}
 	}
 }
 
@@ -1450,10 +1240,6 @@ void spell_player::spawn_layer_instances(const effect_layer& layer, int layer_or
 	const std::size_t anchors = std::max<std::size_t>(1, layer.position.offsets.size());
 	const std::vector<std::pair<int, int>>& tiles = layer.position.tiles;
 	const int instances = layer_instance_count(layer);
-	// Incoherent sources sum as the square root of their count, so thinning by sqrt keeps a patterned
-	// layer's overlap in the same range as a single emitter's without making one tile of a nine-tile
-	// field nine times dimmer than the same effect cast alone.
-	const double light_scale = 1.0 / std::sqrt(static_cast<double>(std::max(1, instances)));
 	// A path run's geometry is the same for every instance it lays, so resolve it once rather than per
 	// instance: where the run begins, how far it reaches, and which way it points.
 	double run_unit_x = 0.0;
@@ -1518,7 +1304,7 @@ void spell_player::spawn_layer_instances(const effect_layer& layer, int layer_or
 		}
 		// a sustained ground effect is one per tile: top the burning one up rather than laying a second
 		if (layer.one_per_tile && !is_projectile
-		    && refresh_tile_instance(layer, layer_order, to_x + off_x, to_y + off_y, light_scale))
+		    && refresh_tile_instance(layer, layer_order, to_x + off_x, to_y + off_y))
 		{
 			continue;
 		}
@@ -1532,7 +1318,6 @@ void spell_player::spawn_layer_instances(const effect_layer& layer, int layer_or
 		fx.to_y = to_y;
 		fx.off_x = off_x;
 		fx.off_y = off_y;
-		fx.light_scale = light_scale;
 		// a projectile lifts by its spawn_height (or the cast default) and tapers to the ground; an impact
 		// holds a constant lift (e.g. a firework high overhead)
 		fx.elevation = layer.spawn_height > 0.0 ? layer.spawn_height
@@ -1748,6 +1533,163 @@ void spell_player::world_sprite_anchor(std::size_t index, double& world_x, doubl
 	instance_ground(fx, fx.elapsed - fx.start_delay, world_x, world_y);
 }
 
+bool spell_player::world_sprite_light(std::size_t index, light_emitter& out) const
+{
+	const live_fx& fx = m_live[index];
+	if (fx.layer == nullptr || !fx.layer->light_resolved.present)
+	{
+		return false;
+	}
+	const double life = fx.elapsed - fx.start_delay;
+	if (life < 0.0)
+	{
+		return false; // queued behind an earlier volley shot; nothing is burning yet
+	}
+	// An impact WAITS for the projectile before it plays, and it must not light the ground while it is
+	// waiting - that would put a pool at the target the instant the spell was cast.
+	const double play = fx.is_projectile ? life : life - fx.flight_seconds;
+	if (play < 0.0)
+	{
+		return false;
+	}
+	// A PROCEDURAL BOLT has no sheet, so nothing about it can be derived from pixels - it emits from its
+	// AUTHORED beam colours instead (design/effects.md 10c). One emitter at the channel's midpoint, sized
+	// to half its span, so the whole length of the bolt lights rather than one end of it.
+	if (fx.layer->beam.enabled)
+	{
+		const double span = std::hypot(fx.to_x + fx.off_x - fx.from_x, fx.to_y + fx.off_y - fx.from_y);
+		// THE LIGHT RIDES THE STRIKE'S OWN FOUR PHASES, and the peak is the RETURN STROKE - a bolt is
+		// brightest when it connects and the surge races back up from the ground (user), not when the
+		// leader is still groping for it. A linear decay from the cast, which is what this was, put the
+		// maximum on the dimmest part of the strike and had it already fading by the time it hit.
+		const auto& b = fx.layer->beam;
+		const double leader_end = b.flicker_seconds * b.flashes;
+		const double surge_end = leader_end + b.surge_seconds;
+		const double hold_end = surge_end + b.hold_seconds;
+		double fade = 0.0;
+		if (play < leader_end)
+		{
+			fade = b.leader_alpha; // the channel gropes downward, dim
+		}
+		else if (play < surge_end && b.surge_seconds > 0.0)
+		{
+			// contact: the return stroke climbs the channel and everything it passes snaps to full
+			fade = b.leader_alpha
+			       + (1.0 - b.leader_alpha) * ((play - leader_end) / b.surge_seconds);
+		}
+		else if (play < hold_end)
+		{
+			fade = 1.0; // the solidified channel burning at peak
+		}
+		else if (b.fade_seconds > 0.0)
+		{
+			fade = std::clamp(1.0 - (play - hold_end) / b.fade_seconds, 0.0, 1.0);
+		}
+		out = light_emitter{};
+		// AT THE IMPACT, not the channel's midpoint: the strike lights the ground where it connects, which
+		// is also where the return stroke starts and the whole thing is brightest.
+		out.world_x = fx.to_x + fx.off_x;
+		out.world_y = fx.to_y + fx.off_y;
+		out.height = std::max(1.0, fx.elevation); // a bolt is in the air; it must have height to cast by
+		out.depth_tile_y = static_cast<int>(std::floor(out.world_y / hb::shared::game::tile_pixels));
+		out.depth_tile_x = static_cast<int>(std::floor(out.world_x / hb::shared::game::tile_pixels));
+		out.shape = light_shape::radial;
+		// REACH IS THE CHANNEL'S LENGTH, not its horizontal span. A strike from the sky is very nearly
+		// vertical, so `span` is about zero and a radius taken from it collapsed to a pool narrower than
+		// the bolt itself - the channel lit nothing around it (user, with a capture). The drop counts, and
+		// a floor keeps even a short bolt lighting like lightning rather than like a spark.
+		out.radius = std::max({span, fx.elevation, beam_min_light_reach});
+		out.radius_y = out.radius * light_ground_iso_ratio;
+		out.tint = fx.layer->beam.glow; // the channel's own glow colour, not the white-hot core
+		out.intensity = static_cast<float>(fade * fx.layer->light_resolved.gain);
+		out.casts_shadow = fx.layer->light_resolved.casts_shadow;
+		out.visible_source = false;
+		// soft, like every other effect underlay - a defined rim is a lamp's idiom, and a bolt throwing a
+		// hard-edged disc onto the ground is the opposite of what a flash of lightning does
+		out.hard_edged = false;
+		return out.intensity > 0.0f;
+	}
+	double ground_x = 0.0;
+	double ground_y = 0.0;
+	instance_ground(fx, life, ground_x, ground_y);
+	// THE FRAME IT IS SHOWING decides the level - the same frame the draw picks, so the light and the art
+	// can never disagree about how bright this moment is.
+	int frame = 0;
+	if (fx.is_projectile)
+	{
+		frame = projectile_frame(*fx.layer, fx.dir, life);
+	}
+	else
+	{
+		const std::optional<int> at = layer_frame_at(*fx.layer, life);
+		if (!at)
+		{
+			return false; // its window is over; the sprite is gone and so is its light
+		}
+		frame = *at;
+	}
+	// it lights from where it actually IS: its ground point plus whatever lift it still carries
+	return m_effects.light_emitter_for(fx.layer->effect, fx.layer->light_resolved, frame, ground_x,
+	                                   ground_y, instance_elevation(fx, life), out);
+}
+
+bool spell_player::world_sprite_emits_light(std::size_t index) const
+{
+	const live_fx& fx = m_live[index];
+	if (fx.layer == nullptr || !fx.layer->light_resolved.present)
+	{
+		return false;
+	}
+	// a bolt has geometry instead of an effect id, and it lights - so it is not disqualified by having no
+	// sheet to point at
+	return fx.layer->beam.enabled || !fx.layer->effect.empty();
+}
+
+void spell_player::draw_world_light(std::size_t index, renderer& target, const camera& view) const
+{
+	const live_fx& fx = m_live[index];
+	if (fx.layer == nullptr || !fx.layer->light_resolved.present || fx.layer->effect.empty())
+	{
+		return;
+	}
+	const double life = fx.elapsed - fx.start_delay;
+	if (life < 0.0 || (!fx.is_projectile && life < fx.flight_seconds))
+	{
+		return; // queued, or an impact still waiting on its projectile
+	}
+	// A BOLT blits its own geometry into the light buffer: it has no lightmap to draw, and this is what
+	// stops the night dimming it - the buffer saturates along the channel, so the multiply becomes an
+	// identity where the bolt is and the sprite pass (which is still depth-sorted) shows it at full
+	// strength. Same fix the authored effects got, by the only route a procedural effect has.
+	if (fx.layer->beam.enabled)
+	{
+		draw_beam(fx, target, view, life);
+		return;
+	}
+	double ground_x = 0.0;
+	double ground_y = 0.0;
+	instance_ground(fx, life, ground_x, ground_y);
+	const double elev = instance_elevation(fx, life);
+	int frame = 0;
+	if (fx.is_projectile)
+	{
+		frame = projectile_frame(*fx.layer, fx.dir, life);
+	}
+	else
+	{
+		const std::optional<int> at = layer_frame_at(*fx.layer, life);
+		if (!at)
+		{
+			return;
+		}
+		frame = *at;
+	}
+	// the SAME point the sprite draws at, lift included - the light is the art's own pixels, so it has to
+	// land on the art
+	m_effects.draw_light_frame(fx.layer->effect, fx.layer->light_resolved, frame, ground_x,
+	                          ground_y - elev, target, view);
+}
+
 void spell_player::draw_world_sprite(std::size_t index, renderer& target, const camera& view) const
 {
 	const live_fx& fx = m_live[index];
@@ -1832,114 +1774,6 @@ void spell_player::draw_world_shadow(std::size_t index, renderer& target, const 
 		}
 		m_effects.draw_effect_shadow(layer.effect, *frame, fx.to_x + fx.off_x, fx.to_y + fx.off_y,
 		                             instance_elevation(fx, life), target, view, projection);
-	}
-}
-
-void spell_player::collect_lights(std::vector<effect_player::live_light>& out) const
-{
-	// build one live_light from an effect's light_spec at a ground point + elevation, with the layer's
-	// tint/intensity overrides and a life fade folded in
-	const auto emit = [&](const effect_player::light_spec& spec, const std::optional<color>& tint_override,
-	                      const std::optional<float>& intensity_override, double ground_x, double ground_y,
-	                      double lift, double fade)
-	{
-		if (!spec.enabled)
-		{
-			return;
-		}
-		effect_player::live_light light;
-		light.emit_x = ground_x;
-		light.emit_y = ground_y - lift; // the source rides at the effect's draw height
-		light.ground_y = ground_y;
-		light.altitude = lift;
-		light.radius_x_tiles = spec.radius_x_tiles;
-		light.radius_y_tiles = spec.radius_y_tiles;
-		light.intensity = static_cast<float>(intensity_override.value_or(spec.intensity) * fade);
-		light.tint = tint_override.value_or(spec.tint);
-		light.flicker = spec.flicker;
-		out.push_back(light);
-	};
-
-	for (const live_fx& fx : m_live)
-	{
-		if (fx.layer == nullptr)
-		{
-			continue;
-		}
-		const effect_layer& layer = *fx.layer;
-		const double life = fx.elapsed - fx.start_delay;
-		if (life < 0.0)
-		{
-			continue; // not begun yet
-		}
-		if (layer.beam.enabled)
-		{
-			// a bolt lights the scene from where it EARTHS, and peaks with the return stroke rather
-			// than at first contact - the groping leader barely lights anything. The CHANNEL's own glow
-			// is NOT a light source: it is a ribbon drawn along the real path in the light pass (see
-			// draw_bolt_light), because a chain of point lights beads into one fixed-size halo per node.
-			const beam_phase phase = beam_phase_at(layer.beam, life);
-			if (phase.alive && phase.alpha > 0.0)
-			{
-				const world_point ground = beam_point(layer.beam.to, fx);
-				effect_player::light_spec spec;
-				spec.enabled = true;
-				spec.radius_x_tiles = beam_light_radius_tiles;
-				spec.radius_y_tiles = beam_light_radius_tiles * ground_ellipse_squash;
-				spec.intensity = static_cast<float>(layer.beam.peak_light);
-				spec.tint = layer.beam.core;
-				emit(spec, layer.light_tint, layer.light_intensity, ground.x, ground.y, 0.0, phase.alpha);
-			}
-			continue;
-		}
-		if (layer.effect.empty())
-		{
-			continue;
-		}
-		if (fx.is_projectile)
-		{
-			if (life >= fx.flight_seconds)
-			{
-				continue;
-			}
-			double gx = 0.0;
-			double gy = 0.0;
-			instance_ground(fx, life, gx, gy);
-			double lift = instance_elevation(fx, life);
-			// a follow_brightest_pixel projectile rides its light on the bolt's bright core
-			double dx = 0.0;
-			double dy = 0.0;
-			if (m_effects.light_follow_offset(layer.effect, projectile_frame(layer, fx.dir, life), dx, dy))
-			{
-				gx += dx;
-				lift += -dy;
-			}
-			emit(m_effects.light_of(layer.effect), layer.light_tint, layer.light_intensity, gx, gy, lift,
-			     fx.light_scale);
-		}
-		else
-		{
-			// the SAME frame the sprite is drawing this instant - deriving it separately here let the
-			// light ride a different frame than the art it belongs to
-			const std::optional<int> frame = layer_frame_at(layer, life);
-			if (!frame)
-			{
-				continue;
-			}
-			// a follow_brightest_pixel impact rides its light on the burst's bright core: the pool tracks the
-			// hotspot across the ground and the emitter lifts (on top of any spawn_height) as the glow rises.
-			double ground_x = fx.to_x + fx.off_x;
-			double lift = instance_elevation(fx, life);
-			double dx = 0.0;
-			double dy = 0.0;
-			if (m_effects.light_follow_offset(layer.effect, *frame, dx, dy))
-			{
-				ground_x += dx;
-				lift += -dy; // dy is negative when the core sits above the anchor -> more lift
-			}
-			emit(m_effects.light_of(layer.effect), layer.light_tint, layer.light_intensity, ground_x,
-			     fx.to_y + fx.off_y, lift, layer_light_fade(layer, life) * fx.light_scale);
-		}
 	}
 }
 

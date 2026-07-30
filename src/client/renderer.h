@@ -193,10 +193,25 @@ public:
 	// overlapping light pools in the light layer merge like bubbles instead of stacking hotter where
 	// they cross. The max operation ignores blend factors, so intensity rides the tint's RGB (the caller
 	// pre-scales it; tint.a is ignored) and the texture must carry its radial falloff in RGB, not alpha -
-	// draw the PREMULTIPLIED glow (make_glow_premultiplied) with this, never the additive one.
+	// draw the PREMULTIPLIED glow (make_glow_premultiplied) with this, never the additive one. This is
+	// now the CLASSIC light path, kept behind a graphics setting so the pre-screen look stays available
+	// for a side-by-side; new light work goes through draw_tinted_scaled_screen.
 	virtual void draw_tinted_scaled_max(const texture& source_texture, const rect& source, float dest_x,
 	                                    float dest_y, float dest_width, float dest_height,
 	                                    const color& tint) = 0;
+
+	// Same but SCREEN-blended: dst + src * (1 - dst), i.e. a + b - a*b. Where max merges shapes but
+	// throws intensity away (two overlapping pools are no brighter than one) and additive keeps
+	// intensity but blows past white, screen does both - it is bounded at full by construction, so a
+	// merge point brightens without ever clipping. Equal sources at half intensity read 1.5x for two,
+	// 1.75x for three, 1.88x for four: overlaps TRANSFORM into one shape rather than stack. It is also
+	// commutative AND associative, so that result does not depend on the order the pools are drawn in.
+	// Like the max blend it has NO source-alpha term, so the source must arrive fully formed: falloff in
+	// the texture's RGB, intensity pre-scaled into the tint's RGB (tint.a is ignored) - draw the
+	// PREMULTIPLIED glow (make_glow_premultiplied) with this, never the alpha-falloff one.
+	virtual void draw_tinted_scaled_screen(const texture& source_texture, const rect& source, float dest_x,
+	                                       float dest_y, float dest_width, float dest_height,
+	                                       const color& tint) = 0;
 
 	// Blits a source rectangle onto an arbitrary 4-corner quad (corners in TL, TR, BR, BL order), tinted.
 	// The projected-shadow renderer draws its light-invariant baked silhouette as a sheared parallelogram
@@ -212,24 +227,97 @@ public:
 	                                const float (&corner_xs)[4], const float (&corner_ys)[4],
 	                                const color& tint) = 0;
 
-	// The world's ambient LIGHT LAYER (must nest inside begin/end_world_layer): begin redirects drawing
-	// to an offscreen light buffer cleared to `ambient` - the scene's global illumination (day = a near-
-	// white warm tint, night = the dark moonlit blue). Local light sources (torches, spells) ADD bright
-	// pools into the buffer between the two calls, punching holes in the night. end composites the buffer
-	// MULTIPLICATIVELY over the world layer (world * light), so a white ambient is an exact no-op and
-	// darkness preserves the scene's own contrast. The UI draws after end_world_layer, unaffected.
-	virtual void begin_light_layer(const color& ambient) = 0;
+	// The world's LIGHT LAYER (must nest inside begin/end_world_layer): begin redirects drawing to an
+	// offscreen light buffer cleared to BLACK - "no light at all" - and end composites that buffer
+	// MULTIPLICATIVELY over the world layer (world * light), so darkness scales the scene's own colours
+	// and can never wash the art out. Between the two calls every source ADDS its contribution: the sun
+	// and the moon as full-view fills (add_light_fill), the player's artificial focus pool next, then
+	// lamps and effects as pools through the merge scope below. Additive contributions commute, so that
+	// order is free EXCEPT against the cloud pass: the focus light is deliberately added AFTER it and is
+	// never routed through a celestial fill, because it is artificial and must not dim under an overcast.
+	// Moving it earlier would lose the player behind every cloud.
+	// NOTHING IS LIT FOR FREE - an emitterless frame composites
+	// to black, and daylight is the sun's fill reaching the top of the range rather than the absence of
+	// a light pass. That is what makes the sun occludable: you cannot occlude a clear colour. The UI
+	// draws after end_world_layer, unaffected.
+	//
+	// The clear is BLACK AND OPAQUE, and the alpha matters as much as the colour: end's MUL takes
+	// (1 - srcA) as its destination factor and end_light_merge's ADD carries srcRGB * srcA, so both
+	// composites are a pure multiply only while this buffer's alpha stays full. Every blend that writes
+	// here is chosen to leave dstA alone for exactly that reason.
+	virtual void begin_light_layer() = 0;
 	virtual void end_light_layer() = 0;
+
+	// Adds a UNIFORM contribution across the whole light buffer - the shape a celestial emitter has,
+	// being far enough away to have neither a centre nor a falloff. This is the sun's and the moon's
+	// entire draw, and it is what the layer's old `ambient` clear parameter became: the one contributor
+	// that used to arrive as a clear instead of a draw, which is precisely why it could never be
+	// occluded, masked or ordered against anything else.
+	//
+	// The contribution is the fill's RGB at face value: fill.a is IGNORED and the draw is made fully
+	// opaque, because the additive blend carries srcRGB * srcA and an exact 8-bit add needs srcA at
+	// full - intensity must be pre-scaled into the RGB (light_source's fill accessors do that). dstA is
+	// left untouched so the buffer stays opaque for the MUL composite.
+	//
+	// Ignored outside an active light layer, and that guard is mandatory rather than defensive: the
+	// ambient used to be begin's own clear and could not be misdirected, whereas after a failed begin an
+	// unguarded fill would land on the WORLD target and additively wash the entire scene. It is ignored
+	// inside a begin/end_light_merge scope as well - a full-view fill belongs to the layer, never to the
+	// pool scratch, where end_light_merge's single ADD would then smear it over every pixel it merges.
+	//
+	// It covers the buffer rather than taking a rect on purpose: the buffer is the world layer's view
+	// size PLUS its smooth-scroll margin, which the caller does not know, so a rect-shaped call would
+	// invite passing the view and leaving an unlit fringe that only shows once the composite shifts it
+	// into frame. Unlike the clear it replaces, though, a fill IS bounded by the viewport and scissored
+	// by any clip - it covers everything only because a render target's own view carries no logical
+	// presentation and nothing inside the light layer sets either. Keep it that way.
+	virtual void add_light_fill(const color& fill) = 0;
 
 	// A MERGE SCOPE inside the light layer: draws between the two calls land in a scratch buffer
 	// cleared to BLACK, and end composites the whole buffer back onto the light layer with ONE
-	// additive blit. Light pools drawn into the scratch with the lighten/max blend merge like bubbles
-	// (overlaps collapse to one shape instead of stacking), while the single final ADD keeps their
-	// falloff fading warmly into the ambient - a direct per-channel max against a COLORED ambient
-	// would instead hue-shift the falloff ring (red beats a blue-ish night ambient long before green
-	// and blue do). Not nestable; must balance inside begin/end_light_layer.
+	// additive blit. Light pools drawn into the scratch merge among THEMSELVES first - screen
+	// (draw_tinted_scaled_screen) on the current path, per-channel max on the classic one - and only
+	// the finished field ever meets what the layer already holds.
+	//
+	// The BLACK start is what keeps that merge hue-neutral, so this scratch is load-bearing and NOT a
+	// layer of indirection to be simplified away. Screening n pools straight onto a COLORED destination
+	// D gives, per channel:
+	//     L_c = D_c + (1 - D_c) * (1 - prod_i(1 - p_ic))
+	// - the destination applies a per-channel GAIN of (1 - D_c) to the whole merged field. Against the
+	// moon's full fill light_moon_fill {56, 68, 100} those gains are 0.780 / 0.733 / 0.608, so every pool
+	// would come out dimmer AND warm-biased (blue kept at only 0.78 of red). Screening against black
+	// makes the gain exactly 1.0 on all three channels - screening against 0 is the identity - and the
+	// single final ADD then lays the field over the celestial fill with its authored hue intact. The
+	// classic max path wants the scratch for the same reason: a direct per-channel max against a colored
+	// destination hue-shifts the falloff ring, red beating a blue-ish field long before green and blue do.
+	//
+	// THE LAYER'S OWN BLACK START DOES NOT MAKE THIS SCRATCH REDUNDANT - which is the obvious wrong
+	// conclusion to draw from it, and this comment used to invite it. By the time the pools merge, the
+	// layer already holds the celestial fills, the cloud shadows and the player's pool, so the
+	// destination they would screen against is emphatically not zero and the gain returns in full.
+	// Removing the scratch is a behaviour change, not a cleanup.
+	// Not nestable; must balance inside begin/end_light_layer.
 	virtual void begin_light_merge() = 0;
 	virtual void end_light_merge() = 0;
+
+	// THE SHADOW MASK scratch: cleared to WHITE (= nothing blocked), drawn into with dark shadow bands,
+	// and MULTIPLIED over the light layer at end. White is an exact no-op, so only what is actually drawn
+	// removes light.
+	//
+	// It exists because a shadow drawn straight into the light layer darkens whatever a pixel happens to
+	// contain - and that includes the CASTER, whose own band is anchored at its own contact row and so
+	// necessarily overlaps its feet (user report: "an entity or object's own shadow overlays itself").
+	// A shadow lies on the GROUND; it must not dim the thing standing on it. Collecting the bands here
+	// first means the sprites can be stamped back to white (shadow_caster::draw_silhouette) before the
+	// mask lands, which is the only way to say "not here" without a depth buffer.
+	//
+	// It composites back onto whatever was the target when it opened, and that choice carries the meaning:
+	// opened directly inside the light layer it removes SKY light; opened inside a light-merge scope it
+	// removes only the pool being merged, which is what makes a lamp's shadow subtract that lamp's own
+	// contribution rather than everything underneath it.
+	// Not nestable; must balance inside begin/end_light_layer (or inside a light-merge scope).
+	virtual void begin_shadow_mask() = 0;
+	virtual void end_shadow_mask() = 0;
 
 	// Alpha-blended filled rectangle - screen fades, dialog shading.
 	virtual void fill_rect(const rect& area, const color& fill) = 0;
@@ -264,6 +352,12 @@ public:
 	// 1,1. Used by the debug whole-map overview to zoom the ground out to fit the window. Reset
 	// to 1,1 before drawing anything that must stay at native size (UI, cursor).
 	virtual void set_render_scale(float scale_x, float scale_y) = 0;
+
+	// Applies (true) or clears (false) the in-code probe fragment shader over subsequent draws. Exists to
+	// answer "does the custom-shader chain work end to end" by LOOKING - the probe tints hard green - so
+	// that the per-pixel lighting built on top of it starts from a proven pipeline rather than a hopeful
+	// one. Silently does nothing on a backend that exposes no GPU device (only the `gpu` renderer does).
+	virtual void set_shader_probe(bool enabled) = 0;
 #endif
 
 	[[nodiscard]] virtual std::string_view get_backend_name() const = 0;

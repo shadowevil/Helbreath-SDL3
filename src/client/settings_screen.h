@@ -124,6 +124,7 @@ private:
 	slider m_cursor_scale;
 	toggle m_vsync;
 	toggle m_antialiasing;
+	toggle m_light_screen_blend; // screen-merged light pools; off = the classic max merge, for a night A/B
 	std::vector<std::pair<int, int>> m_resolutions;
 
 	toggle m_show_values;

@@ -659,6 +659,34 @@ image in client code (no runtime sub-rect extraction, no `draw_region`). The sli
 under their sprite as rectangles; the code only positions, blits, and tiles whole frames. (Binding
 user rule.)
 
+### A derived bake MUST report its cost (binding user rule, 2026-07-28)
+
+Any pass that DERIVES data from sprite art at runtime - a light mask, a shadow band, a normal or depth
+map, an atlas built from frames - has to **measure and report what it cost**, per asset and in total, at
+`log::info`:
+
+- **input megapixels** (the source area actually scanned or blurred),
+- **wall time**,
+- **output bytes** (texture and any retained CPU buffer).
+
+Three reasons, and the third is the one that bites:
+
+1. **Caching is then a decision, not a guess.** Whether a bake is worth persisting to disk depends
+   entirely on what it costs; without the number the argument is vibes. The light-mask bake measured
+   ~60 ms/Mpx release and ~300 ms/Mpx debug, which is what let the caching question be settled by
+   arithmetic rather than opinion.
+2. **Where the cost lands matters as much as its size.** The same 220 ms is nothing once per process at a
+   loading screen and painful on every world entry. The number has to be attributable to a phase.
+3. **Bake cost regresses silently.** Nothing fails, nothing warns - a widened blur or a lowered threshold
+   just makes loading slower, and it is attributed to "the game got bigger" months later. A logged
+   per-asset cost makes the regression visible in the run that caused it.
+
+The existing counter-example is `shadow_caster::build`, which bakes a shadow band per (sheet, frame) from
+sprite alpha and memoizes it, reporting nothing. New bakes should not copy that; it predates the rule.
+
+Do NOT make this a debug-only measurement. It is `log::info` in every build, because the interesting
+number is the one on a player's machine, not a developer's.
+
 ## 15. Window-resolution UI layout
 
 The in-game UI is laid out against the WINDOW, not the fixed 640x480 view. The renderer exposes

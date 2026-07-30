@@ -1,6 +1,6 @@
 #include "weather.h"
 
-#include "ui_effects.h" // make_ring (the ripple) + make_flat_glow (lightning wash, cloud puffs)
+#include "ui_effects.h" // make_ring (the ripple) + make_flat_glow (the cloud puffs)
 
 #include <algorithm>
 #include <cmath>
@@ -152,10 +152,11 @@ constexpr color cloud_shadow_day{64, 58, 32, 0};
 constexpr color cloud_shadow_night{34, 42, 66, 0};
 
 // Lightning (thunderstorm only): born where two clouds COLLIDE - the strike pins to the nearest
-// colliding pair's midpoint and its wash spans DOUBLE the producing cloud's size (user spec: the
-// whole-view wash left no findable edge). Its LIFE runs three phases (user spec): the radius BLOOMS
-// out quickly at full brightness, the light then DIMS to a low residual while the shape holds -
-// leaving a slightly-brighter patch - and finally the patch SHRINKS away quickly to nothing.
+// colliding pair's midpoint and spans DOUBLE the producing cloud's size (user spec: the whole-view
+// wash left no findable edge). Its LIFE runs three phases (user spec): the radius BLOOMS out quickly
+// at full brightness, the envelope then DIMS to a low residual while the shape holds, and finally it
+// SHRINKS away quickly to nothing. The life still runs in full and the thunder still rides it; the
+// light the strike used to throw is gone (design/plans/lighting-rework.md 1a).
 constexpr double lightning_first_delay_seconds = 4.0;
 constexpr double lightning_min_gap_seconds = 6.0;
 constexpr double lightning_max_gap_seconds = 16.0;
@@ -165,13 +166,13 @@ constexpr double lightning_dim_min_seconds = 0.25; // brightness peak -> residua
 constexpr double lightning_dim_max_seconds = 0.40;
 constexpr double lightning_shrink_seconds = 0.18;      // the dim patch pulls in and is gone
 constexpr double lightning_residual_brightness = 0.18; // the lingering glow before the shrink
-constexpr double lightning_light_alpha = 255.0;  // the light-layer wash at peak (true scene light)
-constexpr double lightning_kicker_alpha = 150.0; // the post-composite white-out at peak
 constexpr double lightning_flash_cloud_scale = 2.0;   // flash radius = this x the producing cloud
 constexpr double lightning_collision_fraction = 0.75; // how deeply clouds must overlap to "collide"
-// the strike's shadow strength at its center at peak brightness: brighter than any lamp or the
-// midday sun's claim is not needed - just enough that at night the bolt owns every caster it lights
-constexpr double lightning_shadow_opacity = 0.85;
+// How bright the strike reads at its centre at peak, on the 0..1 scale the rest of the lighting uses.
+// It lit the scene and cast shadows through this; now it is only the envelope the ambient director
+// tests for a rising edge, and it is kept in those units so the strike still describes itself the way
+// the emitter that returns will need it to (design/plans/lighting-rework.md 1a).
+constexpr double lightning_peak_strength = 0.85;
 constexpr int flat_glow_texture_size = 256;
 
 constexpr std::uint64_t weather_seed = 0x7261696eull; // fixed ("rain") -> reproducible captures
@@ -648,55 +649,6 @@ weather_system::flash_state weather_system::flash_now() const
 	return state;
 }
 
-void weather_system::draw_flash_glow(renderer& target, std::uint8_t alpha)
-{
-	const flash_state state = flash_now();
-	if (!state.active || state.radius_scale <= 0.0)
-	{
-		return;
-	}
-	if (m_flat_glow == nullptr)
-	{
-		m_flat_glow = make_flat_glow(target, flat_glow_texture_size);
-	}
-	const rect glow_source{0, 0, flat_glow_texture_size, flat_glow_texture_size};
-	const float radius = m_flash_radius * static_cast<float>(state.radius_scale);
-	target.draw_tinted_scaled_additive(
-		*m_flat_glow, glow_source, static_cast<float>(m_flash_x - m_view_left) - radius,
-		static_cast<float>(m_flash_y - m_view_top) - radius * ripple_squash, radius * 2.0f,
-		radius * ripple_squash * 2.0f, color{255, 255, 255, alpha});
-}
-
-void weather_system::draw_lightning_light(renderer& target)
-{
-	const flash_state state = flash_now();
-	if (!state.active || state.radius_scale <= 0.0)
-	{
-		return;
-	}
-	// white added INTO the light layer: the scene under the wash is genuinely lit - night ambient
-	// and cloud shadows wash out, the world brightens toward its own colors (the multiply ceiling)
-	const auto alpha = static_cast<std::uint8_t>(
-		std::clamp(lightning_light_alpha * state.brightness, 0.0, 255.0));
-	draw_flash_glow(target, alpha);
-}
-
-void weather_system::draw_lightning_kicker(renderer& target)
-{
-	const flash_state state = flash_now();
-	// the white-out only lives through the BRIGHT phase: as the light dims toward the residual the
-	// kicker is already gone, leaving the light-layer glow as the lingering lit patch
-	const double over = (state.brightness - lightning_residual_brightness)
-	    / (1.0 - lightning_residual_brightness);
-	if (!state.active || state.radius_scale <= 0.0 || over <= 0.0)
-	{
-		return;
-	}
-	const auto alpha =
-		static_cast<std::uint8_t>(std::clamp(lightning_kicker_alpha * over * over, 0.0, 255.0));
-	draw_flash_glow(target, alpha);
-}
-
 double weather_system::ambient_gloom() const
 {
 	// cloud cover and storm gloom stack, capped well below blackout - the scene must stay playable
@@ -716,8 +668,8 @@ weather_system::flash_light weather_system::current_flash_light() const
 	light.world_x = m_flash_x;
 	light.world_y = m_flash_y;
 	light.radius_x = m_flash_radius * state.radius_scale;
-	light.radius_y = light.radius_x * ripple_squash; // the same ellipse the wash lights
-	light.strength = lightning_shadow_opacity * state.brightness;
+	light.radius_y = light.radius_x * ripple_squash; // the ground ellipse the strike covers
+	light.strength = lightning_peak_strength * state.brightness;
 	return light;
 }
 

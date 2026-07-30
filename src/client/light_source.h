@@ -2,6 +2,8 @@
 
 #include "shadow.h" // shadow_projection
 
+#include "shared/util/claude_testing.h"
+
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -12,9 +14,9 @@ namespace hb::client
 // The world's single light: the "giant lamp" - a MAP-ANCHORED point at (world_x, world_y) on the ground
 // plane, altitude world-pixels above it. Every caster derives its OWN shadow_projection from its own
 // position relative to the lamp, so shadows fan radially and stretch/contract with the light's height -
-// place the lamp far (the defaults) and rays become locally near-parallel, reading as a sun. A server
-// day/night cycle will drive the lamp's travel later; for now the Debug-tab sliders steer it, and a
-// smooth client-side altitude wobble keeps the scene from looking frozen (cosmetic - never synced).
+// place the lamp far (the defaults) and rays become locally near-parallel, reading as a sun. The
+// SERVER's world clock drives the lamp's travel (the client only relays it); a smooth client-side
+// altitude wobble keeps the scene from looking frozen (cosmetic - never synced).
 //
 // Parameters are NORMALIZED to the map so one set of numbers works on any map: x in map widths (0 = west
 // edge, 1 = east edge), y in map heights, altitude in map WIDTHS (one axis so non-square maps do not
@@ -63,18 +65,87 @@ inline constexpr double light_default_time = 0.5;     // noon
 inline constexpr double light_night_time = 0.0;       // midnight (the seamless wrap end - full night)
 inline constexpr double light_default_wobble = 0.10;  // fraction of altitude the wobble drifts (user spec)
 
-// THE AMBIENT: the world layer is MULTIPLIED by this color each frame (a white ambient is an exact
-// no-op). Full day = a faint warm sunlight tint ("normal, maybe a light yellow-ish tone"); night = the
-// gentle white-blue moonlit dark - clearly night, still playable, contrast preserved. The blend rides
-// time_strength, the same curve the shadow crossfade uses, so light and shadows move in lockstep.
+// THE CELESTIAL FILLS: the light layer starts BLACK and every source ADDS into it; the finished field
+// then MULTIPLIES the world (final = world * light), which is what keeps the pixel art's own contrast.
+// Nothing is lit for free - "daylight" is the SUN contributing a full-view fill, not the absence of a
+// light pass. That inversion is the whole point: while day was the colour the buffer was CLEARED to, no
+// cloud, canopy or roof could ever stand between it and the ground, because you cannot occlude a
+// constant. Full day = a faint warm sunlight tint ("normal, maybe a light yellow-ish tone"); the moon
+// carries the gentle white-blue floor the scene sinks to - clearly night, still playable.
 //
-// Night has TWO levels: the look NEAR the player, and the deeper FAR darkness the scene sinks into
-// with distance - the light layer clears to the far color and a soft radial pool around the player
-// lifts their surroundings back to the near level ("you can almost always see better closer to you";
-// gentle, not a spotlight). During the day the two collapse to the same value, so the pool vanishes.
-inline constexpr color light_ambient_day{255, 250, 232, 255};
-inline constexpr color light_ambient_night{112, 130, 172, 255};   // near the player (the familiar night)
-inline constexpr color light_ambient_night_far{56, 68, 100, 255}; // away from the player (user: darker edges)
+// The sun and the moon are a HANDOVER, not two lights both shining: the sun burns at time_strength and
+// the moon at its exact complement, the same curve the shadow crossfade rides, so light and shadows move
+// in lockstep. That is why their fills ADD rather than screen. A convex combination is bounded by the
+// brighter of the pair, so the sum can never clip (the per-channel maxima over the whole cycle are
+// exactly 255 / 250 / 232), and it reproduces the pre-inversion day<->night ambient lerp bit for bit.
+// Screening them would subtract the union's cross term ts*(1-ts)*sun*moon/255 - measured at up to 24/255
+// on a channel through dawn and dusk, and hue-shifted warm because blue loses 1.6x what red does. The
+// trap worth recording: screen is EXACT at noon and at midnight, so a noon-plus-midnight check PASSES
+// that broken mapping and misses a visibly darker, more orange dawn across 28% of the cycle. Screen is
+// still right for genuinely INDEPENDENT overlapping sources, which is what the lamp-pool merge is.
+//
+// DO NOT LOWER THE SUN "to leave headroom for the emitters". Four passes defined their daytime
+// behaviour as "the field is already saturated, so I vanish": the lamp day-fade gate, the effect-light
+// pools and halos, the in-layer bolt light, and the lightning wash. All four are REMOVED for now
+// (design/plans/lighting-rework.md 1a), so nothing depends on this today - but every one of them comes
+// back as a field contributor, and a sun lowered in the meantime would un-hide them together.
+inline constexpr color light_sun_fill{255, 250, 232, 255}; // the sun's full-view fill at full day
+inline constexpr color light_moon_fill{56, 68, 100, 255};  // the moon + skyglow: the floor at midnight
+
+// THE PLAYER'S FOCUS LIGHT: the one emitter in this file that is not a light in the world at all. It is
+// ARTIFICIAL and non-diegetic - nothing in the fiction carries it - and its whole job is to draw the eye
+// to where the player is (user 2026-07-27). Everything else here models something; this one models the
+// player's attention, which is why it gets exemptions no physical source may have (see focus_light_color).
+//
+// It used to be a DIFFERENCE - the near-night level minus the far floor - and that only ever worked
+// because the layer CLEARED to that floor, so the pool's job was literally to lift one ambient level to
+// the other. The inversion moved the floor onto the moon, which turned the difference into a live
+// hazard: it subtracts a CELESTIAL constant, so a moon retune would silently re-scale the player's
+// focus, and the scheduled moon/skyglow split would drain it toward nothing with no line deleted and no
+// build error. So it is now an emitter in its own right - an authored tint, an authored reach, its own
+// ramp - exactly the shape the sun and the moon have.
+//
+// The numbers are CARRIED OVER, not re-tuned: the promotion is a re-homing. The near-night level is kept
+// as the constant the tint derives FROM because that subtraction is what the tint means - at full night
+// the pool's centre lifts the moon's floor back to the familiar look right around you, and the falloff
+// carries the rest of the view down to the bare floor. The static_assert is what makes the derivation
+// CHECKABLE rather than merely documented: constexpr arithmetic follows its inputs in silence, so
+// without it a narrowed moon would move this light instead of failing the build and forcing a decision.
+//
+// One channel of that tint: how far the near-night look sits ABOVE the floor. Guarded exactly as the
+// retired runtime accessor guarded it - a floor above the near level contributes nothing rather than
+// wrapping the unsigned subtraction into a blinding value.
+[[nodiscard]] constexpr std::uint8_t light_focus_channel(std::uint8_t near_channel,
+                                                         std::uint8_t floor_channel)
+{
+	return static_cast<std::uint8_t>(near_channel > floor_channel ? near_channel - floor_channel : 0);
+}
+
+inline constexpr color light_focus_near_night{112, 130, 172, 255}; // the night look right around you
+inline constexpr color light_focus_tint{
+	light_focus_channel(light_focus_near_night.r, light_moon_fill.r),
+	light_focus_channel(light_focus_near_night.g, light_moon_fill.g),
+	light_focus_channel(light_focus_near_night.b, light_moon_fill.b), 255};
+static_assert(light_focus_tint.r == 56 && light_focus_tint.g == 62 && light_focus_tint.b == 72,
+              "the focus light is ARTIFICIAL and must not ride a celestial retune. If the moon's fill "
+              "moved on purpose, decide what the player's focus should be and author light_focus_tint "
+              "directly - do not let a moon/skyglow split re-scale it by arithmetic.");
+
+// Its reach, in WORLD pixels. This is a whole-view GRADIENT, not a spotlight: 840 spans well past the
+// view corner (~500px at the default zoom, where the cubic falloff still carries ~7% of the tint), which
+// is what makes it read as "you can always see better close to you" rather than as a torch the player is
+// holding. Two rounds of user sizing landed it; re-authoring it to a lamp-scale radius would be a
+// redesign, not a promotion. It lives HERE, beside the tint it colours, because the two are one light -
+// they sat in different files while this was a difference, which is how a reach and a colour drift apart.
+inline constexpr float light_focus_radius = 840.0f;
+
+// Ground light lies ON the ground, and the ground is seen at an angle, so a round pool foreshortens to an
+// ELLIPSE half as tall as it is wide. The lamps author both radii themselves (15 x 7.5 tiles); this is the
+// same 2:1 for the one ground light with no authored pair. The reach above is the WIDE axis and is
+// unchanged - 420 px still clears the view's half-height, so what the two rounds of sizing landed still
+// holds vertically while the pool stops being a circle laid over a world that has none.
+inline constexpr float light_ground_iso_ratio = 0.5f;
+inline constexpr float light_focus_radius_y = light_focus_radius * light_ground_iso_ratio;
 
 // THE MOON: at night the light becomes a fixed lamp due south of the map (the SAME spot at both wrap
 // ends, so a looping clock stays seamless), casting soft white-blue shadows at a fraction of the sun's
@@ -94,13 +165,14 @@ public:
 		m_map_height = std::max(height_pixels, 1);
 	}
 
-	// Steers the lamp along the day-night cycle (from the Debug-tab slider today, the server clock
-	// later). time01 in [0, 1]: night in the outer quarters, the sun's approved sub-arc across the
+	// Steers the lamp along the day-night cycle (the server's world clock, or a map's pinned time).
+	// time01 in [0, 1]: night in the outer quarters, the sun's approved sub-arc across the
 	// middle half (noon at 0.5), with wide smooth crossfades centered on sunrise/sunset. Both night
 	// ends look identical, so a looping clock wraps seamlessly at midnight.
 	void set_time_of_day(double time01, double wobble)
 	{
 		const double time = std::clamp(time01, 0.0, 1.0);
+		m_time01 = time; // the CLAMPED value: what the model actually stands at, not what it was handed
 		// the sun sweeps the approved sub-arc across the DAY span and parks at its edge geometry
 		// outside it (faded to nothing there anyway - the moon owns the night)
 		const double day_span = light_cycle_day_end - light_cycle_day_start;
@@ -160,35 +232,81 @@ public:
 		                    caster_world_x, caster_world_y);
 	}
 
-	// The scene's BASE ambient for the world-layer multiply (the away-from-the-player level), blended
-	// day <-> night on the same curve as the shadow crossfade so light and shadows always agree.
-	[[nodiscard]] color ambient_color() const
+	// The SUN's contribution to the field: a full-view fill riding the day curve. sky_keep is how much of
+	// the sky reaches the ground (1 = clear); today the weather hands over one scalar for the whole sky,
+	// and the occlusion phase replaces it with a real mask - which is the entire reason the sun is a fill
+	// DRAWN INTO the buffer rather than the colour the buffer is cleared to.
+	[[nodiscard]] color sun_fill_color(double sky_keep) const
 	{
-		const double day = m_time_strength;
-		const auto blend = [&](std::uint8_t day_channel, std::uint8_t night_channel)
-		{
-			return static_cast<std::uint8_t>(
-				std::lround(day_channel * day + night_channel * (1.0 - day)));
-		};
-		return color{blend(light_ambient_day.r, light_ambient_night_far.r),
-		             blend(light_ambient_day.g, light_ambient_night_far.g),
-		             blend(light_ambient_day.b, light_ambient_night_far.b), 255};
+		return scaled_fill(light_sun_fill, m_time_strength * sky_keep);
 	}
 
-	// The soft additive pool drawn around the PLAYER in the light layer: the near-vs-far night
-	// difference, scaled by how deep into night we are. Zero during the day (the pool only exists when
-	// the darkness does); the glow texture's radial falloff turns it into "see better close by".
-	[[nodiscard]] color player_glow_color() const
+	// The MOON's contribution: the floor the scene sinks to at midnight, on the exact inverse ramp.
+	// sky_keep attenuates it too, and MUST - an overcast has always pulled the night down as far as the
+	// day, so dimming only the sun would leave a stormy night brighter than a clear one. That is the most
+	// tempting wrong move here after screen-vs-add, because "clouds occlude the sun" reads as sun-only.
+	[[nodiscard]] color moon_fill_color(double sky_keep) const
 	{
-		const double night = 1.0 - m_time_strength;
-		const auto delta = [&](int near_channel, int far_channel)
+		return scaled_fill(light_moon_fill, (1.0 - m_time_strength) * sky_keep);
+	}
+
+#ifdef DEF_CLAUDE_TESTING
+	// THE PRE-INVERSION AMBIENT: the single colour the light layer used to be CLEARED to - the day/night
+	// lerp with the weather's sky_keep (1 - gloom) folded in - kept so the old model stays callable now
+	// that the layer starts black and the two fills above add into it. It has two jobs, and both need it
+	// to be evaluable on the SAME FRAME as the new model: the debug read-out prints it beside sun+moon so
+	// the agreement can be READ rather than eyeballed, and debug_legacy_ambient draws it instead of the
+	// fills so the old look can be judged without a rebuild. The world clock is server-driven and never
+	// stops, so the same dawn moment cannot be captured twice across two builds - a same-frame comparison
+	// is the only kind the clock, the flame flicker and the cloud drift cannot confound.
+	// It now OWNS the lerp rather than delegating: the inversion is the change that retired
+	// ambient_color(), so this is where that arithmetic came to live. The DOUBLE rounding is the point
+	// and must not be tidied into one - the lerp rounds to 8 bits, then sky_keep rounds again, exactly
+	// as the retired accessor and its caller did between them. Collapsing it would make this "close to"
+	// the old value instead of byte-identical to it, and byte-identical is the whole claim.
+	// RETIRE THIS WITH THE TOGGLE once clouds attenuate the sun separately from the moon: one flat colour
+	// cannot express that frame, so the comparison stops meaning anything rather than merely going stale.
+	[[nodiscard]] color legacy_ambient_color(double sky_keep) const
+	{
+		const auto blend = [&](std::uint8_t sun_channel, std::uint8_t moon_channel)
 		{
+			const auto lerped = static_cast<std::uint8_t>(
+				std::lround(sun_channel * m_time_strength + moon_channel * (1.0 - m_time_strength)));
+			// clamped because sky_keep is a caller-supplied scale, not a proven 0..1 - today's gloom
+			// bottoms out at 0.65 so it never bites, but an unclamped lround would wrap the cast
 			return static_cast<std::uint8_t>(
-				std::lround(std::max(0, near_channel - far_channel) * night));
+				std::clamp<long>(std::lround(lerped * sky_keep), 0, max_channel));
 		};
-		return color{delta(light_ambient_night.r, light_ambient_night_far.r),
-		             delta(light_ambient_night.g, light_ambient_night_far.g),
-		             delta(light_ambient_night.b, light_ambient_night_far.b), 255};
+		return color{blend(light_sun_fill.r, light_moon_fill.r), blend(light_sun_fill.g, light_moon_fill.g),
+		             blend(light_sun_fill.b, light_moon_fill.b), opaque_alpha};
+	}
+#endif
+
+	// THE PLAYER'S FOCUS LIGHT's contribution: the authored artificial tint on the exact ramp the moon
+	// rides, so it burns at full night and is gone through the day - the pool only exists when the
+	// darkness does. The light pass gives it its shape (light_focus_radius through the shared cubic glow
+	// texture), and the falloff is what turns one flat tint into "you see better close by".
+	//
+	// It runs through the SAME scaled_fill the celestial pair does, which is what makes the promotion
+	// bit-exact rather than merely close: the retired difference rounded lround(max(0, near - far) *
+	// night) and this rounds lround(tint * night) over the identical integers, so no frame moves (swept
+	// over 2,000,001 ramp positions: zero mismatches). At full night the centre still lifts the floor to
+	// exactly light_focus_near_night.
+	//
+	// THE TWO EXEMPTIONS, because this light is artificial and MUST NOT obey the physical rules:
+	//   IT CASTS NO SHADOW. Enforced by staying out of whatever source list the shadow pass reads - see
+	//     the comment at in_game_screen's combined_projection_at. A shadow-casting focus light would
+	//     erase the player's own shadow and re-aim it at their own feet.
+	//   IT IS NEVER OCCLUDED. Enforced by DRAW ORDER: the light pass adds it AFTER the cloud pass and it
+	//     is never routed through the celestial fill, so nothing that stands between the sky and the
+	//     ground can touch it. Walking behind a cloud, a canopy or a roof must not cost the player the
+	//     one thing marking where they are.
+	// It also takes NO sky_keep, unlike the sun and the moon, and that is now correct rather than the
+	// inconsistency it was: gloom occludes the SKY, and an artificial light is not in the sky. The
+	// inversion fixed it - do not "fix" it again.
+	[[nodiscard]] color focus_light_color() const
+	{
+		return scaled_fill(light_focus_tint, 1.0 - m_time_strength);
 	}
 
 	// Readouts for the debug overlay / overview marker.
@@ -209,13 +327,21 @@ public:
 	// The day strength (1 = full day, 0 = night at the range ends): the shadow dissolve, and the hook
 	// the ambient day/night color pass keys off next.
 	[[nodiscard]] double time_strength() const { return m_time_strength; }
+	// The raw cycle position the model was last steered to (0.5 = noon, 0 = midnight), for the debug
+	// read-out. It has to come from HERE and not from the server clock the client relays: indoor maps
+	// pin the model to noon and always-night maps to midnight while that clock keeps turning, so a
+	// read-out fed from the clock would report dusk over a map standing at full midday. time_strength()
+	// alone cannot substitute either - it is 0 through the whole night and 1 through the whole day, so
+	// it cannot tell morning from evening.
+	[[nodiscard]] double time_of_day() const { return m_time01; }
 
 	// One light's ground projection for one caster: displacement per unit height = (caster - light) /
 	// altitude, with the stretch cap + fade as a safety net (the clamped day arc rarely reaches it).
-	// Public because it is the ONE projection rule every light shares - the sun and moon call it with
-	// map-scale positions, and the object-mounted lamps (a lamp post's flame a head-height above its
-	// base) call it with pixel-scale ones; local lamp shadows therefore bend and stretch by exactly
-	// the same geometry as the celestial ones.
+	// Public because it is the ONE projection rule every light shares. Today only the celestial pair
+	// calls it, with map-scale positions - the local emitters that called it with pixel-scale ones (a
+	// lamp post's flame a head-height above its base, a lightning strike) were deleted with the rest of
+	// the bespoke lights, design/plans/lighting-rework.md 1a. It stays public and stays THE rule so a
+	// local light rebuilt into the field bends and stretches by exactly the same geometry the sun does.
 	[[nodiscard]] static shadow_projection project_from(double light_x, double light_y,
 	                                                    double altitude_pixels, double base_strength,
 	                                                    double caster_x, double caster_y)
@@ -245,12 +371,18 @@ public:
 
 	// Stretch shaping: today's look sits at ~0.75 length-per-height; shadows keep full strength until
 	// double that, dissolve entirely by max_stretch (a low-sun cast ~3x the caster's height), and the
-	// geometry is reined in at the cap so nothing smears across the whole screen. Public so the
-	// object-lamp shadow pass can size a lamp's shadow altitude to land this cap at its pool's rim.
+	// geometry is reined in at the cap so nothing smears across the whole screen. Public because a
+	// LOCAL emitter has to size its shadow altitude against this cap (land it at the rim of its own
+	// pool, or the pool's falloff and the shadow's dissolve end at different distances). No such
+	// emitter exists right now - both callers went with the bespoke lights - and it stays public
+	// because the ones rebuilt into the field will need it back, unchanged.
 	static constexpr double fade_start_stretch = 1.5;
 	static constexpr double max_stretch = 3.0;
 
 private:
+	static constexpr long max_channel = 255;          // the 8-bit channel ceiling
+	static constexpr std::uint8_t opaque_alpha = 255; // both light composites need the buffer's alpha full
+
 	// Wobble shape: two slow non-harmonic sines (radians/second) blended unevenly. Full period ~40s and
 	// ~23s - felt, not watched.
 	static constexpr double wobble_speed_a = 0.157;
@@ -261,12 +393,26 @@ private:
 	// Below this altitude the lamp counts as set (a hair above zero to dodge the division blow-up).
 	static constexpr double sunk_altitude_pixels = 1.0;
 
-	// default-constructed = noon (matches light_default_time), so release builds - where the Debug-tab
-	// steering never runs - stand at midday until the server clock drives the cycle
+	// One emitter's 8-bit contribution at a given strength. Every celestial fill rounds HERE and only
+	// here, so two contributors summing into one buffer can never quantise differently from each other -
+	// which is what lets the pair reproduce the single value the layer used to be cleared to.
+	[[nodiscard]] static color scaled_fill(const color& full_strength, double strength)
+	{
+		const auto level = [&](std::uint8_t channel)
+		{
+			return static_cast<std::uint8_t>(
+				std::clamp<long>(std::lround(channel * strength), 0, max_channel));
+		};
+		return color{level(full_strength.r), level(full_strength.g), level(full_strength.b), opaque_alpha};
+	}
+
+	// default-constructed = noon (matches light_default_time), so a scene stands at midday until the
+	// server clock's first push arrives rather than starting in an arbitrary dark
 	double m_x = light_path_center;
 	double m_y = light_path_center + light_cycle_south_noon;
 	double m_altitude = light_cycle_peak_altitude;
 	double m_wobble = light_default_wobble;
+	double m_time01 = light_default_time; // the cycle position m_time_strength was derived from
 	double m_time_strength = 1.0; // 1 = full day; eases to 0 at the range ends (night)
 	double m_wobble_phase_a = 0.0;
 	double m_wobble_phase_b = 0.0;

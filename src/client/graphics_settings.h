@@ -145,6 +145,12 @@ struct graphics_settings
 	// the trees' gentle canopy sway. Purely cosmetic, but ambient motion can be annoying or
 	// disorienting for some players, so it is a real Graphics toggle; off = trees draw static.
 	bool tree_sway = true;
+	// how overlapping light POOLS merge in the light layer. On (the default) SCREENS them together -
+	// dst + src*(1 - dst) - so two adjacent pools read about 1.5x brighter and fuse into one shape while
+	// staying bounded, which is what a real overlap looks like. Off restores the classic MAX merge, where
+	// an overlap is never brighter than the brighter of the two pools and the shapes just union. This
+	// exists so the two can be put side by side at night, which is the only way to judge the change.
+	bool light_screen_blend = true;
 	// user scale of the in-game action bar, applied at render time (the sanctioned draw-scale exception).
 	float action_bar_scale = default_action_bar_scale;
 	// user scale of the in-game dialog windows, applied at render time (the same draw-scale exception);

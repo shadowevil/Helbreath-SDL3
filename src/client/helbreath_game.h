@@ -9,6 +9,7 @@
 #include "screen.h"
 #include "client_session.h"
 #include "screen_manager.h"
+#include "effect_player.h"
 #include "shadow.h"
 #include "sound_manager.h"
 #include "sprite_collection.h"
@@ -83,6 +84,9 @@ private:
 	// per in_game_screen) means entering a map / teleporting never re-decodes it.
 	sprite_collection m_object_sprites{"objects"};
 	shadow_caster m_object_shadows{shadow_anchor::tile_left}; // objects anchor at their tile's left edge
+	// the effect catalogue + its baked per-pixel lightmaps: loaded once on the LOADING SCREEN and shared
+	// across screen transitions, so the bake never lands on map entry or a first cast
+	effect_player m_effect_player;
 	// shared PLAYER compositor: its body/hair/underwear paks load once per process and survive
 	// screen transitions (exposed via screen_context as the abstract entity_renderer&)
 	std::optional<player_renderer> m_entities;

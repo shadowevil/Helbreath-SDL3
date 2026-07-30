@@ -26,6 +26,7 @@ class asset_archives;
 class entity_renderer;
 class screen_manager;
 class content_cache;
+class effect_player;
 class shadow_caster;
 class sound_manager;
 struct game_settings;
@@ -65,6 +66,11 @@ struct screen_context
 	// map or teleporting never has to decode it. The in-world screen draws map objects through these.
 	sprite_collection& object_sprites;
 	shadow_caster& object_shadows;
+	// the effect catalogue (data/effects.json) and the per-pixel LIGHTMAPS baked from every lit effect's
+	// own pixels - owned by the game and loaded on the loading screen, for the same reason the object art
+	// is: the bake scans every frame of every lit sheet and blurs it, which must run under the progress
+	// bar and not on map entry (design/effects.md 10c).
+	effect_player& effects;
 	font& font_regular;
 	font& font_bold;
 	font& font_medieval; // the original's calligraphic sprite font (titles, names)

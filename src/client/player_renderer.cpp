@@ -124,6 +124,15 @@ void player_renderer::draw_shadow(const game::entity& subject, int x, int y, sha
 	set.body_shadow.draw(m_target, mode, action, frame, x, y, projection);
 }
 
+void player_renderer::draw_silhouette(const game::entity& subject, int x, int y, const color& tint)
+{
+	const game::appearance& look = subject.look();
+	ensure_loaded(look.sex);
+	sex_set& set = m_sets[look.sex % game::appearance_sex_count];
+	set.body_shadow.draw_silhouette(m_target, static_cast<std::size_t>(subject.action()),
+	                                subject.animation_frame(), x, y, tint);
+}
+
 template <typename blit_fn>
 void player_renderer::draw_character_layers(sex_set& set, std::size_t action, const game::appearance& look,
                                             const blit_fn& blit)

@@ -74,29 +74,26 @@ public:
 	// The authored layer index of a live instance - the world pass's tie-break so a multi-layer impact
 	// draws in the order spells.json lists, whatever order the instances happen to sit in m_live.
 	[[nodiscard]] int world_sprite_order(std::size_t index) const;
+	// The light a live layer emits right now, or false when it emits none. Pushed onto the frame's
+	// light_controller by the caller - a spell is an emitter like any other, not a thing that draws
+	// its own glow.
+	[[nodiscard]] bool world_sprite_light(std::size_t index, light_emitter& out) const;
+	// PER-PIXEL LIGHT: blits this layer's baked lightmap frame into the light layer at the sprite's own
+	// position. Call inside begin/end_light_layer.
+	void draw_world_light(std::size_t index, renderer& target, const camera& view) const;
+	// Whether this layer emits light - and so whether its sprite belongs in the post-composite pass
+	// rather than the depth-sorted one, so the dark it lights cannot dim it.
+	[[nodiscard]] bool world_sprite_emits_light(std::size_t index) const;
 	void draw_world_sprite(std::size_t index, renderer& target, const camera& view) const;
 	// Draw an instance's drop shadow under `projection`: its ground silhouette offset by the live flight
-	// elevation. No-op unless the effect casts a shadow (a light-emitting effect makes light, not a shadow).
+	// elevation. No-op unless the effect casts a shadow.
 	void draw_world_shadow(std::size_t index, renderer& target, const camera& view,
 	                       const shadow_projection& projection) const;
 
-	// Append every live instance's light to `out`, at its current world position and elevation, with the
-	// layer's tint/intensity overrides applied and the impact's intensity fading as its burst ends. The
-	// in-game screen gathers these plus the preview effects' lights into the light pass.
-	void collect_lights(std::vector<effect_player::live_light>& out) const;
-
-	// Drop the channels gathered last frame. The world pass records each bolt as it draws it and the
-	// light pass lays the glow, so this belongs at the top of the WORLD draw: the render loop draws
-	// frames between fixed simulation steps, which makes update() the wrong place to clear from.
-	void clear_bolt_glows() { m_bolt_glows.clear(); }
-	// The channel glow of every bolt drawn this frame: one wide soft ribbon along each bolt's OWN jagged
-	// path. Call between begin/end_light_layer - this is the channel's real light on the scene. It
-	// replaces a chain of point lights up the path, which beaded into one fixed-size halo per node.
-	void draw_bolt_light(renderer& target, const camera& view) const;
-	// The same ribbon, dimmer, added OVER the composited world: the multiply light layer can only scale
-	// a cast shadow, never wash it out, so this is the pass that lights a shadow the bolt crosses - and
-	// the only one that shows by day, when a near-white ambient leaves the light layer nothing to lift.
-	void draw_bolt_kicker(renderer& target, const camera& view) const;
+	// A BOLT NO LONGER LIGHTS ANYTHING. The channel glow (a wide soft ribbon laid along each bolt's own
+	// jagged path, in the light layer, plus its post-composite kicker) was deleted with the rest of the
+	// bespoke emitters - design/plans/lighting-rework.md 1a. The bolt itself still draws exactly as it
+	// did; only its emission is gone, and it comes back as a contributor to the one field.
 
 private:
 	// A random spread applied to an emitter's spawn points, as a FRACTION of the effect's own sprite radius
@@ -220,9 +217,10 @@ private:
 		double surge_seconds = 0.045;   // the return stroke's climb up the channel
 		double hold_seconds = 0.05;     // the solid channel at full brightness
 		double fade_seconds = 0.22;     // the die-away
-		double peak_light = 4.0;        // light intensity at the surge/hold peak
-		double path_light = 1.0;        // brightness of the glow the CHANNEL throws - a ribbon of light
-		                                // laid along the path (0 = it lights only where it earths)
+		// A bolt's two authored light intensities - peak_light (at the impact) and path_light (along the
+		// channel) - are GONE with the emitters that read them, per design/plans/lighting-rework.md 1a.
+		// spells.json may still carry both keys; they are simply not read, and re-authoring the bolt as a
+		// field contributor is where they come back.
 	};
 
 	// Where a layer's instances spawn around the origin: explicit offset points, a total instance count
@@ -304,9 +302,14 @@ private:
 		// frame, and the catalogue lookup behind it builds a std::string to hash - the same cost `plan`
 		// and `one_per_tile` are cached here to avoid.
 		double frame_ms_resolved = 70.0;
+		// THE LIGHT this layer emits, resolved at LOAD. The EFFECT's own authored block is always the
+		// default (user, 2026-07-29) and a spell overrides only the keys it names - the same relationship
+		// blend, tint and frame_ms already have, so a shared effect can light differently per spell
+		// without a second copy of the art. Cached here for frame_ms_resolved's reason: the per-frame
+		// path must not do a catalogue lookup that allocates a string to hash.
+		effect_player::effect_light light_resolved;
 		std::optional<effect_player::blend_mode> blend; // draw-blend override (nullopt = effect default)
-		std::optional<color> tint;                      // sprite colour-mod override (nullopt = the effect's own);
-		                                                // the light keeps its own light_tint override below
+		std::optional<color> tint;                      // sprite colour-mod override (nullopt = the effect's own)
 		double spawn_height = 0.0;                       // px the effect is lifted off the ground (0 = on it).
 		                                                // A projectile layer >0 overrides the cast launch height.
 		// Seconds this layer takes to fall from spawn_height to the ground under constant acceleration.
@@ -330,8 +333,6 @@ private:
 		cast_anchor spawn_from = cast_anchor::caster;
 		bool repeat = true;                             // projectile: loop the anim vs play-once-then-hold
 		emitter_position position;                       // how many instances spawn, and where
-		std::optional<color> light_tint;                 // spell override of the effect light's tint
-		std::optional<float> light_intensity;            // spell override of the effect light's intensity
 		beam_spec beam; // when enabled the layer draws a procedural bolt INSTEAD of `effect`'s sprite
 		// Cached from the EFFECT (effects.json), not authored per spell - see effect_player::one_per_tile.
 		// It has to be the effect's property: instances are matched by effect, so two spells sharing one
@@ -396,20 +397,14 @@ private:
 		double elapsed = 0.0;        // seconds since the CAST
 		std::uint32_t seed = 0;      // per-instance shape seed (a beam re-rolls from seed ^ flicker step)
 		int layer_order = 0;         // this layer's index in its authored group; the world pass's tie-break
-		// How much of its light this instance contributes, when a layer spawns SEVERAL close together.
-		// Of the four passes a light feeds, only the floor pool is max-merged; the halo, core and shine
-		// are plain additive with an overdrive loop, so co-located emitters stack and wash out. Placed
-		// lamps already avoid this by melting a multi-headed post into one source; a tile pattern cannot
-		// melt (each fire must light its OWN tile), so it thins each contribution instead.
-		double light_scale = 1.0;
 	};
 
 	// --- one description of an impact layer's playback, used by EVERY consumer -----------------------
-	// Retirement, the sprite draw, the shadow draw and the light pass each used to re-derive "how long
-	// does this run" and "which frame is it on" from their own arithmetic. That only agreed because a
-	// window was always exactly one linear pass; anything else (a looping stage) would have them
-	// disagree, and the failure mode is an instance retired mid-draw or drawn past its end. These three
-	// are now the single source of truth - do not re-derive playback anywhere else.
+	// Retirement, the sprite draw and the shadow draw each used to re-derive "how long does this run"
+	// and "which frame is it on" from their own arithmetic. That only agreed because a window was
+	// always exactly one linear pass; anything else (a looping stage) would have them disagree, and the
+	// failure mode is an instance retired mid-draw or drawn past its end. These three are now the single
+	// source of truth - do not re-derive playback anywhere else.
 	//
 	// The layer's total on-screen play time.
 	[[nodiscard]] double layer_total_seconds(const effect_layer& layer) const;
@@ -425,8 +420,6 @@ private:
 	[[nodiscard]] double instance_elevation(const live_fx& fx, double life) const;
 	// The absolute sheet frame this layer shows at `life` seconds, or nullopt once it has finished.
 	[[nodiscard]] std::optional<int> layer_frame_at(const effect_layer& layer, double life) const;
-	// How brightly the layer's light burns at `life` seconds, 1.0 down to 0.0 as its window ends.
-	[[nodiscard]] double layer_light_fade(const effect_layer& layer, double life) const;
 	// The layer's repeating stage, if it has one: where that stage begins in the plan and how long one
 	// loop of it lasts. False when nothing repeats (or the cycle is degenerate). Shared by the two
 	// places that need it - reading an instance's loop phase, and restoring that phase on a refresh -
@@ -439,7 +432,7 @@ private:
 	// whoever placed it last - it adopts that spell's duration and look - but resumes at the same point
 	// in its loop, so it does not visibly restart.
 	[[nodiscard]] bool refresh_tile_instance(const effect_layer& layer, int layer_order, double world_x,
-	                                        double world_y, double light_scale);
+	                                        double world_y);
 	// Resolve one [a, b] whole-tile step to a ground-pixel offset. World space (facing_space false) takes
 	// the step as-is; facing space reads it as `a` steps FORWARD plus `b` steps RIGHT of `dir`. Shared by
 	// the emitter pattern (which places an impact around one aim point) and the volley spread (which
@@ -502,22 +495,6 @@ private:
 	[[nodiscard]] static double beam_total_seconds(const beam_spec& spec);
 	// The whole bolt for one live instance at `life` seconds: the main path plus its forks.
 	void draw_beam(const live_fx& fx, renderer& target, const camera& view, double life) const;
-	// One polyline the world pass drew this frame - the main channel or a single fork - kept for the
-	// LIGHT pass. That pass runs after the whole world draw, and rebuilding the shape there would mean
-	// re-seeding the generator a second time outside the draw: a glow free to disagree with the bolt it
-	// is meant to hug. Recording what was actually drawn cannot drift.
-	struct bolt_glow
-	{
-		const beam_spec* spec = nullptr; // colours + authored path_light; lives in m_defs, stable all frame
-		std::vector<world_point> path;   // WORLD px, exactly the points that were drawn
-		double alpha = 0.0;              // the channel alpha this polyline was drawn at
-		double lit_fraction = 0.0;       // how much of it, from the END, the return stroke has lit
-	};
-	// The wide falloff strip the glow ribbon stretches, built on first use (it needs a renderer).
-	void ensure_beam_glow_texture(renderer& target) const;
-	// One additive ribbon per gathered channel, at `peak_alpha` (its strength for path_light 1 on a fully
-	// lit channel). Both public glow passes below are this same draw at different strengths.
-	void draw_bolt_ribbon(renderer& target, const camera& view, double peak_alpha) const;
 
 	// Spawn one layer's emitter instances (its position offsets x count, each + scatter) into m_live, as
 	// projectile or impact, timed by start_delay + flight.
@@ -527,9 +504,7 @@ private:
 	                           double start_delay, double cast_launch_height);
 
 	effect_player& m_effects;
-	mutable std::unique_ptr<texture> m_beam_texture;      // the shared beam strip, built on first bolt
-	mutable std::unique_ptr<texture> m_beam_glow_texture; // the wide strip the glow ribbon rides
-	mutable std::vector<bolt_glow> m_bolt_glows;          // this frame's channels: world pass -> light pass
+	mutable std::unique_ptr<texture> m_beam_texture; // the shared beam strip, built on first bolt
 	std::unordered_map<std::string, spell_def> m_defs;
 	std::vector<spell_entry> m_list; // authored order, for the spell book Magic tab
 	std::vector<live_fx> m_live;

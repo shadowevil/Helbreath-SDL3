@@ -352,4 +352,82 @@ void shadow_caster::draw(renderer& target, shadow_mode mode, std::size_t sheet, 
 	}
 }
 
+sprite* shadow_caster::build_silhouette(renderer& target, std::size_t sheet_index, std::size_t frame_index)
+{
+	const alpha_sheet& sheet = m_sheets[sheet_index];
+	const hb::shared::sprite_sheet::sprite_frame& frame = sheet.frames[frame_index];
+	const int fw = frame.width;
+	const int fh = frame.height;
+	if (fw <= 0 || fh <= 0)
+	{
+		return nullptr;
+	}
+	// White pixels carrying the frame's OWN alpha. Nothing is collapsed, sheared or squashed here - this
+	// is the sprite's footprint, so it lands exactly where the sprite lands. White because the tint at
+	// draw time decides what the footprint MEANS, and a multiply can darken white to anything.
+	std::vector<std::uint8_t> rgba(static_cast<std::size_t>(fw) * static_cast<std::size_t>(fh) * 4, 0);
+	bool any_opaque = false;
+	for (int iy = 0; iy < fh; ++iy)
+	{
+		const std::uint8_t* row =
+			sheet.alpha.data() + static_cast<std::size_t>(frame.y + iy) * sheet.width + frame.x;
+		for (int ix = 0; ix < fw; ++ix)
+		{
+			const std::size_t i = (static_cast<std::size_t>(iy) * static_cast<std::size_t>(fw)
+			                       + static_cast<std::size_t>(ix))
+			                      * 4;
+			rgba[i + 0] = 255;
+			rgba[i + 1] = 255;
+			rgba[i + 2] = 255;
+			rgba[i + 3] = row[ix];
+			any_opaque = any_opaque || row[ix] != 0;
+		}
+	}
+	if (!any_opaque)
+	{
+		return nullptr;
+	}
+	// the SOURCE frame's pivot, unchanged - that is what makes drawing at the sprite's own (sx, sy) put
+	// the silhouette over the sprite rather than near it
+	std::vector<hb::shared::sprite_sheet::sprite_frame> frames;
+	frames.push_back(hb::shared::sprite_sheet::sprite_frame{0, 0, static_cast<std::uint16_t>(fw),
+	                                                        static_cast<std::uint16_t>(fh), frame.pivot_x,
+	                                                        frame.pivot_y});
+	sprite image("silhouette", target.create_texture(rgba.data(), fw, fh), std::move(frames));
+	return &m_silhouettes.insert_or_assign(cache_key(sheet_index, frame_index), std::move(image))
+	            .first->second;
+}
+
+void shadow_caster::draw_silhouette(renderer& target, std::size_t sheet, std::size_t frame, int sx, int sy,
+                                    const color& tint)
+{
+	if (sheet >= m_sheets.size() || frame >= m_sheets[sheet].frames.size())
+	{
+		return;
+	}
+	const std::uint64_t key = cache_key(sheet, frame);
+	const auto found = m_silhouettes.find(key);
+	sprite* image = nullptr;
+	if (found != m_silhouettes.end())
+	{
+		image = &found->second;
+	}
+	else
+	{
+		image = build_silhouette(target, sheet, frame);
+		if (image == nullptr)
+		{
+			// memoize the empty result so a blank frame is not rescanned on every draw
+			image = &m_silhouettes.insert_or_assign(key, sprite{}).first->second;
+		}
+	}
+	if (image->is_empty())
+	{
+		return;
+	}
+	const hb::shared::sprite_sheet::sprite_frame shape = image->get_frame(0);
+	image->draw_region_tinted(target, 0, rect{0, 0, shape.width, shape.height}, sx + shape.pivot_x,
+	                          sy + shape.pivot_y, tint);
+}
+
 } // namespace hb::client
