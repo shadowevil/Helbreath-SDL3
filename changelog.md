@@ -1,49 +1,44 @@
-## A plan for rebuilding the lighting system, its first pieces built, and effect lighting set aside until it is done
-
-**Fixed**
-- The developer light read-out reported a time of day frozen at midday; it now shows the hour the scene is actually lit at.
-- Lamplight spread as a wide circle instead of the flattened oval that ground seen at an angle should have, so each lamp lit twice the area it was set up for and washed the whole street instead of pooling on it.
+## A second lighting layer, light that is blocked by what stands in front of it, and a move to Vulkan
 
 **Added**
-- A "Blended light" graphics setting chooses how overlapping light will be blended. It has nothing to act on until the new lighting starts putting lights back.
-- A developer switch flips the lighting back to the old model on the spot, and the developer light read-out now shows both models at once so the two can be compared without waiting for the same hour to come round again.
-- A soft glow now hangs around a lit lamp head, between its white-hot centre and the dark. With the light on the ground below kept low, the flame reads as burning up in the air rather than as a bright dot painted on the artwork.
+- A second lighting layer sits over the finished scene. Until now every light was capped at the brightness its surroundings were painted at, so nothing could ever look like it was blazing - a strike could not flash and a burst could not blow out.
+- Light is now blocked by whatever stands in front of it. A lamp no longer lights the face of someone standing between it and the camera, worked out from the order the scene is already drawn in rather than from anything newly authored.
+- Lightning lights the world along its whole channel, and brightly enough to blow out what it passes. It had been dropping a dim circle at the point it struck and nothing else.
+- A lamp or torch can now be told which way it throws its light, how big and what colour the glow around its own flame is, and how it gutters. A flame's light drifts and breathes instead of burning perfectly steady, and each fitting does it on its own rhythm so a row of them never pulses in unison.
+- Clouds now block the sky instead of darkening the picture. A cloud passing overhead takes away sunlight and moonlight, while a lamp standing under it burns exactly as brightly as it did - where before an overcast dimmed the lamps along with everything else.
+- Sunlight and moonlight now come down in shafts through the breaks in the cloud, leaning with the hour and sweeping across the ground as the cloud drifts over the gap and closes it.
+- Storm lightning now comes down as a bolt. A strike draws its own jagged channel from the cloud to the ground, blazing white at its core, and the flash it throws lights the world around it and swings shadows away from where it lands - it had been a white flash with nothing in it.
+- Fireflies light what they pass. Each bug glows with its own blink, and its glow slips behind the branches and back out as it circles - the tree hides the light exactly as it already hid the bug.
+
+**Fixed**
+- On a machine without Vulkan the night had no lamps, torches or effect light at all, and said nothing about why. The game now recognises a graphics driver that cannot do the new lighting and falls back instead of losing the light.
+- Spell and effect light was counted twice, so anything set to burn brighter than full spilled roughly half again as much light as it was meant to. Most of the brighter effects in the game were affected.
+- Light from a spell or effect passed straight through walls and trees. Lamps were already blocked by what stood in front of them; the brightest lights in the game were not.
+- Sun and moon shafts came down indoors, through the ceiling.
+- One street lamp threw no light behind itself. It had been set up to aim its light in a direction, back when only the faint outer glow was aimed and the bright part still went everywhere; now that both are aimed, the setting was wrong for a lamp with a glass globe and has been removed.
+- Clouds were being measured as thinner, and a different shape, than they are drawn. Sunlight got through where the sky should have been blocked, and shafts opened over cover while closing over clear sky - leaving almost none at all under a real overcast.
+- A lamp set to flicker at full strength switched off entirely at the bottom of each flicker, while still casting shadows from a pool that was not there.
+- A spell whose impact had both a beam and a burst set the burst off before its projectile landed.
+- A mistyped brightness in the effect or lamp files could bring the game to a crawl. Those values are now bounded, and the game says so in its log when it has to clamp one.
+- Clouds stopped being drawn when you walked away from them and reappeared when you came back, which broke the sense that they were simply there.
+- Cloud puffs read as flat circles. They now vary in thickness where they overlap instead of showing a hard rim wherever one sticks out of the mass.
+- The release build of the game had not compiled since the new lighting landed, and nothing caught it.
+- A firefly's glow lagged a fraction behind the firefly itself.
+- A one-shot effect held its last frame while its shadow jumped back to the start underneath it.
+- Whole rows and columns of cloud were being drawn each frame just off the edge of the view where nobody could see them.
+- An effect that gives off light no longer casts a shadow of itself onto the ground it is lighting.
+- A bolt's light ran a fraction of a second behind the bolt, so the channel was at its brightest while the strike was already dying away.
+- The burst where lightning strikes now goes off when it strikes, instead of during the flicker before it arrives and finishing before the flash.
+- How bright a spell says its lightning should burn is read again; the setting had been ignored since the lighting rework began, so every bolt lit the same regardless of what its spell asked for.
+- Lamps flicker again. Every lamp in the game carried a flicker setting that had quietly done nothing since the lighting rework began.
 
 **Changed**
-- Lamp posts and wall torches light the world again, now through the single lighting system rather than each drawing its own glow three separate ways.
-- Lamplight now lands in two parts, the way light from a real fitting does: a bright pool with an edge you can see where the beam meets the ground, sitting inside the wider soft glow that spills past it. Before, one single fade tried to be both and read as a flat wash with no pool in it anywhere.
-- How defined that edge is follows how brightly the lamp is burning, so a lamp at full strength lays down a clear pool while one guttering or barely lit just fades away from its centre.
-- Lamps now switch on at nightfall instead of slowly brightening as the sun goes down, and burn at a steady strength once lit. A lamp is something somebody lights, and having every lamp in town swell in unison over several minutes read as an effect being played rather than as dusk arriving.
-- Lamplight is a little less orange and its pools are wider, after two rounds of sizing.
-- A shadow no longer falls across the thing casting it. Shadows lie on the ground, so anything standing up out of the ground - a lamp post, a character - is now kept clear of them, instead of wearing its own shadow across itself.
-- A lamp's shadow is now blocked out of that lamp's own light, so standing close to a lamp gives you a strong shadow instead of one that faded away the nearer you got.
-- Shadows now fall away from whichever light is actually strongest where you are standing. Step into a lamp's pool at night and your shadow swings away from the lamp, stretching long the way a low nearby light casts; walk out of it and the moon takes over again. Both handovers happen while the shadow is faint, so the direction change is not a snap.
-- Shadows are now the absence of light rather than dark paint on the ground. A lamp shining across a shadow fills it back in, instead of the shadow staying a dark patch sitting on top of lit ground - and anything standing in a shadow is now shaded by it, where before a character walked through one completely unaffected.
-- The game now draws through a newer graphics backend. Nothing should look different, but it made a few things behave differently and those were adjusted: screen fades cover the whole window again, a window returning from fullscreen no longer keeps its black bars, the vsync setting works again along with an uncapped frame rate, and opening a dialog no longer costs a large chunk of the frame rate.
-- The scene now starts in darkness and the sun and the moon light it like any other light source, instead of daylight being the absence of any lighting at all. Nothing should look different yet - that is the point - but the sun can now be blocked by something in the way, which it never could before.
-- The soft light that marks where your character is standing is now a light of its own instead of a side effect of the night colours, so a later change to the moonlight can no longer quietly dim it or take it away. It looks exactly as it did, and it still never casts a shadow or gets hidden behind a cloud.
+- A character's weapon, shield and armour now block light the way the character does. Only the bare body did before, so a lamp lit straight through a raised shield or a drawn sword. Shadows are unchanged - they are still cast by the body alone, as they always have been.
+- Sunlight is yellow, and turns orange as the sun drops. Dawn and dusk now change colour as well as brightness instead of being the same white light turned down.
+- An overcast no longer darkens the world twice. Clouds were charging the scene once where their shadows fell and again as a flat dimming of the whole sky, left over from when cloud shadows were painted on rather than blocking the light.
+- How bright an effect is set to burn now means something past full strength. An effect set brighter than the scene can hold spills the excess into the new layer and over-exposes, where before everything past full was quietly thrown away.
+- Lamp flames moved onto that same layer, so there is one way for anything in the world to burn brighter than its surroundings instead of each light bringing its own.
+- The game now draws through Vulkan where it is available. The graphics layer we build on cannot run the new lighting on its Windows-only path at all, and does on this one; where Vulkan is missing the game falls back and simply goes without the effect.
+- Developer switches were added for the new lighting, and the graphics tools can now be asked to report what the graphics card refuses rather than failing in silence.
 
-- Magic and combat effects light the world again, and they work it out from their own artwork rather than from hand-written settings. Each effect is given one number - how bright a pixel has to be to count as light - and everything else follows from the picture: how bright it burns frame by frame, what colour it throws, how far it reaches, and how high off the ground the source sits. A fireball's light now rises and dies with the fireball.
-- The light an effect throws is per-pixel, so a pillar of fire lights along the whole length of the flame instead of dropping a circle at its feet. Effects still pass behind whatever should cover them - cast a spell behind a tree and the tree still hides it - while no longer being dimmed by the very night they are lighting.
-- Lightning lights the world again, brightest at the moment it connects and the strike races back up the channel, then dying away. Before this it lit nothing at all.
-- The light each effect throws is worked out once while the loading bar runs, so it never stutters the first time a spell is cast.
-- A new authoring tool shows every effect side by side, before and after, so how each one lights can be judged by eye and saved out. 115 effects were set up with it.
-
-**Removed**
-- Magic and combat effects no longer light the scene at all for now - a fireball, a bolt or a burning ward leaves the ground around it as dark as it found it, and casts no shadows. Effect lighting will be put back once the rest of the lighting rework is finished, so it can be tuned once against the finished system rather than twice.
-- Every other light in the world went the same way and for the same reason: lamp posts and wall torches no longer glow or cast light, fireflies no longer give off a glow, and a lightning strike no longer lights the ground. Towns are dark at night for now, lit only by the moon and the soft light around your character.
-- The things that made those lights are untouched otherwise - lamp posts still stand there as artwork, fireflies still fly and blink, and a storm still flashes its strikes on schedule with the thunder rolling in after them.
-- Leftover developer controls for the time of day, cloud cover and weather that had stopped doing anything when the server took the sky over.
-
-**Docs**
-- A new design plan sets out how lighting will be rebuilt: the scene will start in darkness and everything that gives off light will add to it, so the sun, the moon, a lamp post and a spell all become the same kind of thing instead of four separate effects with their own rules.
-- Light will eventually reach each object as it is drawn rather than being painted over the finished picture, so something standing behind a wall is no longer lit as though it stood in front of it, and clouds will genuinely block the sun instead of dimming the whole scene.
-- The plan records that buildings are currently a mix of tiles and object art, and how the lighting will be built so that it stops depending on which one a given wall happens to be.
-- The plan records that custom graphics shaders were considered and set aside for now, along with the specific point at which it would be worth revisiting them.
-- The plan and the lighting notes were corrected on how clouds will block the sky: they have to dim the moon as well as the sun, or every night-time cloud shadow would quietly disappear.
-- The plan and the lighting notes record the light around your character as done, why it had to stop being worked out from the night colours, and the two rules that keep it from casting a shadow or being blocked by clouds.
-- The lighting plan records how a lamp's light is now built from a bright bounded pool inside a wider glow, why its edge is worked out from how brightly it burns, and the three mistakes that took two days to find - so none of them gets rediscovered the hard way.
-- The plan also settles how light will finally respect what stands in front of it, and corrects an earlier note that would have sent the work down a much more invasive path for no benefit.
-- The effects guide now keeps everything that was learned about lighting an effect from its own artwork - which settings work and which quietly ruin a light, how to tell a light that has slipped off its artwork from one that leaves part of it dark on purpose, and the settings the eleven converted effects had reached - so the work can start from measurements rather than guesswork when it is picked up again.
-
-Summary: A design plan for a full lighting rework was written and its first steps built - the scene now starts dark, with the sun, the moon and the light around your character all lighting it. Every other light in the world was then taken out: effects, lamp posts, torches, fireflies and lightning all stopped lighting the scene, so there is now exactly one lighting system rather than two overlapping ones. They will be put back one at a time as part of the new system, so each only has to be tuned once; everything learned about them was kept in the design notes. (2026-07-28)
+Summary: Light can now exceed the brightness of the art it lands on, which is what lets a burst read as blazing rather than merely lit, and it is now blocked by whatever stands in front of it instead of washing over the whole scene. Lightning lights along its channel again. Making it all work needed a move to Vulkan. (2026-07-30)

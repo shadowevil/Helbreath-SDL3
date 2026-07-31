@@ -95,7 +95,24 @@ bool effect_player::load(asset_archives& archives)
 				}
 				if (const auto v = light->find("gain"); v != light->end() && v->is_number())
 				{
-					def.light.gain = v->get<double>();
+					// BOUNDED AT THE PARSE, unlike the rest of this block, which takes what it is given.
+					// A gain is a per-frame COST as much as a brightness - see effect_light::max_gain,
+					// which explains why the same ceiling has to exist in two places.
+					// This is the door effects.json comes in by; a spell layer's own "gain" override comes
+					// in by the other and is clamped against the same number in spell_player. Clamping only
+					// that one left this one wide open: a spell that overrides nothing copies the effect's
+					// light block across wholesale, so a value authored here reached the identical draw
+					// having passed no bound at all.
+					// Warned as well as clamped, naming the effect: a value that is silently ignored is a
+					// value that gets typed again, larger.
+					const double authored = v->get<double>();
+					const double bounded = std::clamp(authored, 0.0, effect_light::max_gain);
+					if (bounded != authored)
+					{
+						log::warning("effect '{}' authors a light gain of {} - clamped to {}", id, authored,
+						             bounded);
+					}
+					def.light.gain = bounded;
 				}
 				if (const auto v = light->find("height"); v != light->end() && v->is_number())
 				{
@@ -107,9 +124,17 @@ bool effect_player::load(asset_archives& archives)
 					def.light.tint = color{(*v)[0].get<std::uint8_t>(), (*v)[1].get<std::uint8_t>(),
 					                       (*v)[2].get<std::uint8_t>(), 255};
 				}
-				if (const auto v = light->find("casts_shadow"); v != light->end() && v->is_boolean())
+				// "produces_shadows" is the key; "casts_shadow" is the spelling it was authored under
+				// before the name collided with the sprite-opacity flag of the same name, and is still
+				// read so data authored under it keeps working. Author the new one.
+				if (const auto v = light->find("produces_shadows"); v != light->end() && v->is_boolean())
 				{
-					def.light.casts_shadow = v->get<bool>();
+					def.light.produces_shadows = v->get<bool>();
+				}
+				else if (const auto old = light->find("casts_shadow");
+				         old != light->end() && old->is_boolean())
+				{
+					def.light.produces_shadows = old->get<bool>();
 				}
 			}
 			else if (light->is_boolean())
@@ -122,6 +147,30 @@ bool effect_player::load(asset_archives& archives)
 				             def.light.threshold);
 				def.light.threshold = std::clamp(def.light.threshold, 0.05, 0.98);
 			}
+		}
+		// A THING THAT GLOWS IS NOT AN OBSTRUCTION: an effect carrying a light block never drops a sprite
+		// shadow of its own. A fireball is the case that makes it obvious - it is a source, and a source
+		// casting a dark copy of itself onto the ground it is lighting reads as a hole in its own pool.
+		// It stays a RULE rather than a flag to author, because every emitting effect has wanted it and
+		// none has wanted the opposite.
+		//
+		// RESOLVED HERE, at load, and not as an early return in draw_effect_shadow, which is where it
+		// first went. With the rule living in the draw, casts_shadow kept its authored value and every read
+		// of it lied: a caller asking "will this effect draw a shadow?" was told yes for a lit effect that
+		// would silently draw nothing, so the shadow pass went on arbitrating a light for it and reserving
+		// a mask scratch it could never use. Stated once in the data model, the flag means the same thing
+		// to the draw and to everyone asking about it, and the draw needs no special case at all.
+		// Nothing is lost by folding it in: zero of the 151 records currently author both, so the warning
+		// exists for the next author rather than for today's data.
+		if (def.light.present)
+		{
+			if (def.casts_shadow)
+			{
+				log::warning("effect '{}' authors both a light and shadow:true - an effect that emits light "
+				             "casts no sprite shadow, so shadow is ignored",
+				             id);
+			}
+			def.casts_shadow = false;
 		}
 		// Optional named stages. Every read is type-guarded rather than using value(): this manifest will
 		// eventually be refreshed from the server's content cache, and nlohmann throws on a type mismatch
@@ -536,41 +585,45 @@ void effect_player::world_sprite_anchor(std::size_t index, double& world_x, doub
 bool effect_player::world_sprite_light(std::size_t index, light_emitter& out) const
 {
 	const instance& live = m_instances[index];
-	if (live.def == nullptr || !live.def->light.present)
+	if (live.def == nullptr || live.art == nullptr || live.art->frames.empty() || !live.def->light.present)
 	{
 		return false;
 	}
-	// the frame it is ACTUALLY showing - the light level is that frame's own, not a timer's guess
-	const double per_frame = std::max(1.0, live.def->frame_ms) / 1000.0;
-	const int played = static_cast<int>(live.elapsed / per_frame);
-	const int frame = live.def->frame_count > 0
-	                      ? (live.one_shot ? std::min(played, live.def->frame_count - 1)
-	                                       : played % live.def->frame_count)
-	                      : 0;
-	return light_emitter_for(live.id, live.def->light, live.def->frame_start + frame, live.world_x,
-	                         live.world_y, 0.0, out);
+	// THE FRAME IT IS ACTUALLY SHOWING, through current_frame - the level this emitter carries is that
+	// frame's own, not a timer's guess, so it has to be resolved by the one function the sprite blit uses.
+	// This carried a hand-rolled copy of the calculation and the copy was NOT equivalent: it wrapped on the
+	// def's raw frame_count and added an unclamped frame_start, where current_frame clamps start into
+	// [0, total-1] and count into [1, total-start]. A def whose window overruns its sheet therefore drove
+	// the ground pool from a frame the art was not on - on a shared sheet, from a NEIGHBOURING effect's.
+	// (live.art and a non-empty frame table are checked above because current_frame clamps against the
+	// SHEET's frame count, which it reads through live.art - the same guard the sprite and shadow draws
+	// already carry for the same call.)
+	return light_emitter_for(live.id, live.def->light, current_frame(live), live.world_x, live.world_y, 0.0,
+	                         out);
 }
 
-void effect_player::draw_world_light(std::size_t index, renderer& target, const camera& view) const
+void effect_player::draw_world_light(std::size_t index, renderer& target, const camera& view,
+                                     light_tier tier) const
 {
 	const instance& live = m_instances[index];
-	if (live.def == nullptr || !live.def->light.present)
+	if (live.def == nullptr || live.art == nullptr || live.art->frames.empty() || !live.def->light.present)
 	{
 		return;
 	}
-	const double per_frame = std::max(1.0, live.def->frame_ms) / 1000.0;
-	const int played = static_cast<int>(live.elapsed / per_frame);
-	const int frame = live.def->frame_count > 0
-	                      ? (live.one_shot ? std::min(played, live.def->frame_count - 1)
-	                                       : played % live.def->frame_count)
-	                      : 0;
-	draw_light_frame(live.id, live.def->light, live.def->frame_start + frame, live.world_x, live.world_y,
-	                 target, view);
+	// THROUGH current_frame, for exactly the reason draw_world_shadow goes through it: the sprite, its
+	// shadow and its light are three draws of ONE frame and must never disagree about which. The light was
+	// the last copy of the calculation left standing, and like the shadow's copy before it, it had already
+	// drifted - raw def->frame_count with no clamp against the sheet, and an unclamped frame_start on top,
+	// so an over-running window lit the world with a frame other than the one the art was showing. Here it
+	// is worse than a wrong shadow: the lightmap mirrors the sheet's frame rects, so a mismatched index
+	// blits a DIFFERENT frame's light field at this frame's pivot and the glow sits off the art.
+	draw_light_frame(live.id, live.def->light, current_frame(live), live.world_x, live.world_y, target, view,
+	                 tier);
 }
 
 void effect_player::draw_light_frame(std::string_view effect_id, const effect_light& resolved,
                                      int frame_index, double world_x, double world_y, renderer& target,
-                                     const camera& view) const
+                                     const camera& view, light_tier tier) const
 {
 	if (!resolved.present)
 	{
@@ -601,15 +654,92 @@ void effect_player::draw_light_frame(std::string_view effect_id, const effect_li
 	const rect source{f.x, f.y, f.width, f.height};
 	const color base = resolved.tint.value_or(art.light.tint);
 
+	// Spend an amount as whole additive passes plus the remainder: a light brighter than one 8-bit tint
+	// keeps its COLOUR instead of clamping to white, which is what turned every coloured burst pale.
+	const auto spend = [&](double amount, float x, float y, float w, float h)
+	{
+		if (amount <= 0.0)
+		{
+			return;
+		}
+		// THE BOUND GOES BEFORE THE CAST, never after it. This read
+		// std::max(1, static_cast<int>(std::ceil(amount))), which is undefined behaviour the moment the
+		// value passes INT_MAX: MSVC yields INT_MIN there, so the std::max meant to guarantee at least one
+		// pass would have quietly drawn exactly ONE, at a nonsense share, instead of the bright light that
+		// was asked for. Comparing in double first means no value of `amount` can be cast out of range.
+		// Spelled as ordered comparisons rather than std::clamp so a non-finite amount falls to the single
+		// pass instead of reaching the cast (std::clamp would hand a NaN straight back).
+		// This cannot trigger on today's data - see max_light_passes for the bounds above it - and is kept
+		// precisely because a guard that costs two comparisons is cheaper than a cast that is UB.
+		const double wanted = std::ceil(amount);
+		int passes = 1;
+		if (wanted >= static_cast<double>(max_light_passes))
+		{
+			passes = max_light_passes;
+		}
+		else if (wanted >= 1.0)
+		{
+			passes = static_cast<int>(wanted);
+		}
+		const double share = amount / passes;
+		const auto chan = [share](std::uint8_t c)
+		{
+			return static_cast<std::uint8_t>(std::clamp<long>(std::lround(c * share), 0, 255));
+		};
+		const color lit{chan(base.r), chan(base.g), chan(base.b), 255};
+		for (int pass = 0; pass < passes; ++pass)
+		{
+			target.draw_tinted_scaled_additive(*art.light_map, source, x, y, w, h, lit);
+		}
+	};
+
+	// THE DERIVED SPLIT, and the whole reason there are two layers. `level x gain` is how much light this
+	// frame throws; the multiply layer can only carry the part at or below 1.0, because `world * light`
+	// cannot exceed a pixel's own painted colour however hard it is driven. Everything past that is the
+	// CORE tier's, added over the finished frame where it genuinely over-exposes.
+	//
+	// NOTHING IS AUTHORED FOR THIS. An effect at gain 1.0 never reaches the core tier at all, and one at
+	// 2.0 blooms by exactly how far it overshoots - so `gain` finally means "how bright", where before
+	// everything past 1.0 was silently clamped away.
+	//
+	// The core is the source's OWN BRIGHT PIXELS at native size, not the spread stack below: the spill is
+	// illumination and belongs in the multiply layer, while what over-exposes is the thing itself burning.
+	// Blooming the spill instead would put a halo where the light merely reaches, which is what a camera
+	// does not do.
+	const double total = static_cast<double>(level) * resolved.gain;
+	if (tier == light_tier::core)
+	{
+		spend(total - 1.0, anchor_x, anchor_y, static_cast<float>(f.width), static_cast<float>(f.height));
+		return;
+	}
+	// WHAT THE SPILL TIER MAY SPEND - and the line the split above was missing. The rule was documented from
+	// the start but only half implemented: the core tier took `total - 1.0`, while the spread loop below
+	// normalised its step weights by their own sum, so the steps added up to `total` - the WHOLE amount,
+	// uncapped. The two tiers therefore OVERLAPPED instead of partitioning, and everything an effect
+	// authored past a gain of 1.0 was paid for twice.
+	//
+	// It hid where it was brightest: in the middle the multiply buffer saturates and the surplus is thrown
+	// away, so the centre looked right and only the outer skirt came out double-bright. That skirt is most
+	// of what the eye reads as the light. It was not a rare case either - 52 of the 118 lit records in
+	// data/effects.json author gain > 1.0 (fireball_impact 2.5, bolt_impact 2.0, fire_aura_ring and
+	// fire_explosion 1.9, forty-three more at 1.4), so it was every fire and every impact in the game.
+	//
+	// std::min is the SAME rule the channel path applies (in_game_screen sends a path emitter
+	// std::min(intensity, 1.0f) into the spill pass and intensity - 1.0 into the core pass), and it has to
+	// be the same rule: otherwise how a light divides between the two layers depends on which kind of
+	// emitter happens to be drawing it, and `gain` stops meaning one thing.
+	const double spill_total = std::min(total, 1.0);
+
 	// THE GLOW IS BUILT HERE, not baked. The texture holds the unblurred weight map, and the spread comes
 	// from drawing it several times at growing size about its own centre, each step fainter - the sum is a
 	// soft lobe that reaches WELL PAST the art, which a baked blur never could because it was confined to
 	// the frame. Each step is a bigger quad, so the reach is bounded by nothing but the last step's scale.
 	//
 	// Each step's weight falls as 1/(k+1): the tight steps carry the core, the wide ones the skirt, so the
-	// result has a bright middle fading outward rather than a flat disc. Normalised so the total is
-	// level x gain however many steps there are - changing the step count re-shapes the glow without
-	// re-tuning every effect's authored gain.
+	// result has a bright middle fading outward rather than a flat disc. Normalised so the steps sum to
+	// exactly this tier's share - `spill_total`, NOT level x gain - however many steps there are, so
+	// changing the step count re-shapes the glow without re-tuning every effect's authored gain, and
+	// without either tier reaching into the other's half of the amount.
 	// HOW THE SPREAD IS SHAPED. Two things it must not do, both found by eye:
 	//  - it must not grow by a FRACTION of the frame, or a tall frame spreads tall. circle_berserk's sheet
 	//    carries the rune AND the column rising off it, so a proportional grow ran the glow up the screen
@@ -637,25 +767,7 @@ void effect_player::draw_light_frame(std::string_view effect_id, const effect_li
 		// grow about the frame's own centre, so the field spreads outward evenly instead of off one corner
 		const float x = anchor_x - grow_x;
 		const float y = anchor_y - grow_y;
-		// Spent as whole additive passes when it exceeds one 8-bit tint, so a bright light keeps its
-		// COLOUR instead of clamping to white - the same overdrive the pools and lamp cores use.
-		const double amount =
-			static_cast<double>(level) * resolved.gain * (1.0 / (step + 1)) / weight_total;
-		if (amount <= 0.0)
-		{
-			continue;
-		}
-		const int passes = std::max(1, static_cast<int>(std::ceil(amount)));
-		const double share = amount / passes;
-		const auto chan = [share](std::uint8_t c)
-		{
-			return static_cast<std::uint8_t>(std::clamp<long>(std::lround(c * share), 0, 255));
-		};
-		const color lit{chan(base.r), chan(base.g), chan(base.b), 255};
-		for (int pass = 0; pass < passes; ++pass)
-		{
-			target.draw_tinted_scaled_additive(*art.light_map, source, x, y, w, h, lit);
-		}
+		spend(spill_total * (1.0 / (step + 1)) / weight_total, x, y, w, h);
 	}
 }
 
@@ -663,6 +775,15 @@ bool effect_player::world_sprite_emits_light(std::size_t index) const
 {
 	const instance& live = m_instances[index];
 	return live.def != nullptr && live.def->light.present;
+}
+
+bool effect_player::world_sprite_casts_shadow(std::size_t index) const
+{
+	const instance& live = m_instances[index];
+	// The def's flag is the whole answer BECAUSE load() already folded the light rule into it - a lit
+	// effect's casts_shadow is false by the time it gets here, so this needs no second test and cannot
+	// drift from what draw_effect_shadow will actually do.
+	return live.def != nullptr && live.def->casts_shadow;
 }
 
 void effect_player::preload_lights(renderer& target, asset_archives& archives)
@@ -751,7 +872,7 @@ bool effect_player::light_emitter_for(std::string_view effect_id, const effect_l
 	out.intensity =
 		static_cast<float>(level * resolved.gain * effect_pool_underlay_share * airborne);
 	out.hard_edged = false;
-	out.casts_shadow = resolved.casts_shadow;
+	out.produces_shadows = resolved.produces_shadows;
 	// NO visible source, unlike a lamp. That tier exists because the light layer only MULTIPLIES, so it
 	// can never push a lamp's glass past the brightness its art was painted at - an effect is already
 	// drawn ADDITIVELY over the composited world and over-exposes itself by construction. Adding a core
@@ -790,12 +911,13 @@ void effect_player::draw_world_shadow(std::size_t index, renderer& target, const
 	{
 		return;
 	}
-	const int total = static_cast<int>(live.art->frames.size());
-	const int start = std::clamp(live.def->frame_start, 0, total > 0 ? total - 1 : 0);
-	const int count = std::clamp(live.def->frame_count, 1, total - start);
-	const int frame = start + static_cast<int>(live.elapsed * 1000.0 / live.def->frame_ms) % count;
+	// THROUGH current_frame, which exists so the sprite and its shadow can never show different frames.
+	// This had its own copy of the calculation, and the copy had already drifted: it wrapped with % count
+	// and dropped the one-shot hold, so a one-shot resting on its last frame kept its art while its
+	// shadow wrapped round to frame 0 underneath it.
 	// preview instances sit on the ground (no elevation); draw_effect_shadow no-ops for a non-shadow effect
-	draw_effect_shadow(live.id, frame, live.world_x, live.world_y, 0.0, target, view, projection);
+	draw_effect_shadow(live.id, current_frame(live), live.world_x, live.world_y, 0.0, target, view,
+	                   projection);
 }
 
 void effect_player::draw_effect_shadow(std::string_view id, int frame_index, double ground_x, double ground_y,
@@ -807,9 +929,14 @@ void effect_player::draw_effect_shadow(std::string_view id, int frame_index, dou
 		return;
 	}
 	const auto def_it = m_defs.find(std::string(id));
+	// ONE TEST, because casts_shadow already answers the whole question. The "a light-emitting effect casts
+	// no shadow" rule used to be a second early return right here, reading def.light.present after this
+	// check had passed; it now lands at LOAD, which forces casts_shadow false for a lit effect (see load()).
+	// The draw is the wrong place for a rule about what an effect IS - it silently disagreed with the flag
+	// every caller could see, and every other caller had to know to repeat the same test to stay in step.
 	if (def_it == m_defs.end() || !def_it->second.casts_shadow)
 	{
-		return; // not a shadow-casting effect
+		return; // not a shadow-casting effect (or emits light, which is now the same answer)
 	}
 	const auto art_it = m_art.find(std::string(id));
 	if (art_it == m_art.end() || art_it->second.tex == nullptr || art_it->second.frames.empty())
@@ -861,6 +988,15 @@ bool effect_player::one_per_tile(std::string_view id) const
 	return it != m_defs.end() && it->second.one_per_tile;
 }
 
+bool effect_player::casts_shadow(std::string_view id) const
+{
+	// Same single flag draw_effect_shadow tests, for a caller that wants to know BEFORE it spends anything
+	// on a shadow - spell_player's layers name effects by id, so this is the id-shaped half of the pair
+	// with world_sprite_casts_shadow. The light rule is already inside the flag (see load()).
+	const auto it = m_defs.find(std::string(id));
+	return it != m_defs.end() && it->second.casts_shadow;
+}
+
 void effect_player::window_of(std::string_view id, int& frame_start, int& frame_count) const
 {
 	const auto it = m_defs.find(std::string(id));
@@ -882,12 +1018,6 @@ int effect_player::frames_per_direction(std::string_view id) const
 {
 	const auto it = m_defs.find(std::string(id));
 	return it == m_defs.end() ? 0 : it->second.frames_per_direction;
-}
-
-bool effect_player::casts_shadow(std::string_view id) const
-{
-	const auto it = m_defs.find(std::string(id));
-	return it != m_defs.end() && it->second.casts_shadow;
 }
 
 double effect_player::sprite_radius(std::string_view id) const

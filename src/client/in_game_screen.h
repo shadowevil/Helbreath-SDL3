@@ -40,6 +40,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -200,6 +201,13 @@ private:
 		// build_draw_items because the shadow field is now drawn once PER LIGHT SOURCE - a light's
 		// shadows have to mask that light's own pool - and re-scoring every emitter against every caster
 		// on each of those passes was the same answer computed a dozen times over.
+		// THIS PLAYER'S RESOLVED WORN GEAR, as an index into m_worn_pool (-1 = none, and every
+		// non-player renderable). Resolved ONCE in build_draw_items because three passes now want it: the
+		// under-body draw, the over-body draw, and the depth stamp - which runs BEFORE the sprites, so a
+		// list built inside the sprite pass could not be reached from it. Carried as an index rather than
+		// a vector because a draw_item is sorted every frame and a container member would be copied on
+		// every swap.
+		int worn_index = -1;
 		int shadow_source = celestial_shadow_source; // index into the controller's emitters, or celestial
 		// strength 0 by default, which is also how "this renderable casts nothing" is carried - a ground
 		// item and a rain streak never resolve a caster point, so they never get a projection
@@ -220,7 +228,16 @@ private:
 		int source = celestial_shadow_source;
 	};
 	[[nodiscard]] shadow_claim shadow_claim_at(double world_x, double world_y) const;
-	// The world point a renderable casts from, false when it casts nothing (ground items, rain streaks).
+	// The world point a renderable casts its shadow FROM, and false when it casts none. That is a wider set
+	// than the two kinds with no branch of their own (a ground item and a rain streak, which fall through):
+	// a map object the shadow table calls flat or walk-on, a live effect whose effect declares no shadow,
+	// and a live spell layer naming one of those, all answer false as well. The two fx cases forward to the
+	// players' own casts-shadow predicates, which read the very flag their draws stop on, so this cannot
+	// promise a shadow the draw then skips; the object case is the shadow table, which has no draw-side twin
+	// because this is the only place it is asked.
+	// False is not "no position available": it is what stops a renderable that draws nothing from claiming a
+	// light, and so from making that lamp pay a merge, two full-size clears and a multiply by an all-white
+	// mask every frame for a shadow that was never going to appear.
 	bool caster_world_point(const draw_item& item, double extra_seconds, double& world_x, double& world_y);
 
 	// Gathers every renderable within the render radius and depth-sorts it into m_draw_items. Call once
@@ -238,17 +255,36 @@ private:
 	// shadow fall across an already-drawn character while its own never falls across itself.
 	void draw_caster_shadow(renderer& target, const draw_item& item, double extra_seconds,
 	                        shadow_mode shadow);
+	// `worn` decides whether a player's gear is stamped as well as its body - the shadow mask passes
+	// nothing, the depth stamp passes the resolved list. See the definition for why they differ.
 	void stamp_caster_silhouette(renderer& target, const draw_item& item, double extra_seconds,
-	                             const color& tint);
+	                             std::span<const equipped_visual> worn, const color& tint);
 	// The world itself, in depth order: every object within the render radius plus the player and the
 	// other streamed entities, ordered by anchor tile (y first, then x) so the nearest-the-camera draws
 	// on top. Entities are interleaved with objects by tile - a character below a tree overdraws it.
 	void draw_world_sprites(renderer& target, double extra_seconds);
+	// THE DEPTH STAMP: the same sorted list again, each item's footprint carrying its own SORT ROW instead
+	// of its art, so a light can later tell which pixels stand in front of it. Reuses
+	// stamp_caster_silhouette, which already bakes the upright footprint the shadow mask needed - the
+	// geometry is identical and only the tint's meaning changes.
+	//
+	// The ground is deliberately absent: the tile under a pixel is a pure function of that pixel, so the
+	// compare computes it rather than making this pass walk thousands of tiles.
+	void draw_world_depth(renderer& target, double extra_seconds);
+	// One PATH emitter's light: a quad per segment, `emitter.radius` wide either side, drawn with the
+	// channel strip so it is brightest on the axis. `amount` is the tint multiplier for this tier - the
+	// caller passes the spill share into the light layer and the excess into the over-expose one, which is
+	// what lets a bolt actually blow out rather than being capped at the brightness of what it lights.
+	void draw_channel_light(renderer& target, const light_emitter& emitter, double amount);
 
 	// Pushes every visible object-mounted light (light_emitters.json) onto this frame's controller, in
 	// WORLD pixels. Separate from the draw so the emitter list is complete before anything consumes it -
 	// the field is built from it before the world pass, and the light layer reads the same list after.
 	void gather_object_lights();
+	// The circling bugs' own glow, view-culled (see the note there on why lamps are not). Takes the
+	// frame's interpolation offset because the bugs are DRAWN at that instant, and a pure position
+	// function is only a single source of truth if both callers pass it the same time.
+	void gather_firefly_lights(double extra_seconds);
 	// Overlays a player's worn equipment on the body (over the same foot anchor). Takes the already-resolved
 	// world models (build_worn output) so the caller resolves them once and shares the list with the under pass.
 	void draw_player_equipment(const hb::shared::game::entity& subject,
@@ -259,6 +295,8 @@ private:
 	                                 std::span<const equipped_visual> worn, int x, int y);
 	// Resolves a worn-item snapshot to the world models to overlay (skips pieces with no model pak).
 	std::vector<equipped_visual> build_worn(std::span<const panel_item> equipped) const;
+	// The worn list an item's worn_index points at, or an empty span for anything that has none.
+	[[nodiscard]] std::span<const equipped_visual> worn_of(const draw_item& item) const;
 	// Registers every dialog (id -> factory) with the manager. Called from both constructors before any
 	// open(), so only these explicitly-registered windows can ever be opened. Each factory builds AND wires
 	// its instance, so opening by id is the single mint+wire point.
@@ -404,6 +442,17 @@ private:
 	std::uint32_t m_debug_target_object = 0;
 	double m_smoothed_render_seconds = 0.0; // exponential average of per-frame draw cost ("draw X ms")
 	std::size_t m_last_tiles_drawn = 0;
+	// how many of this frame's effects/spell layers declared a light - the expensive kind. Recorded in
+	// render() where each one is being asked for its light anyway, because the first cut of the overlay
+	// re-derived it with a string-keyed lookup per effect and so cost what it was trying to weigh.
+	//
+	// IT LIVES IN HERE, with m_last_tiles_drawn, because its ONLY reader is draw_perf_overlay - which is
+	// itself inside this guard. It used to sit out in the runtime members beside the light field, which
+	// meant a release build carried a counter nothing could ever read. (Its sibling m_last_emitter_count
+	// went entirely: it was a cached copy of m_lights.count(), and the controller is still holding this
+	// frame's emitters when the overlay draws, so the overlay reads the source instead of a snapshot that
+	// could go stale without a build error.)
+	std::size_t m_last_lit_effects = 0;
 
 	// creature spawn regions on this map, streamed from the server (creature_spawn_region) for the tile-
 	// tint overlay: the home anchor tile is tinted and the spawn rectangle outlined. Server-owned, like
@@ -729,6 +778,9 @@ private:
 	// own depth instead of washing the finished frame uniformly. Rebuilt each frame from the SAME emitters,
 	// so the two can differ only in resolution, never in who is emitting.
 	light_field m_light_field;
+	// (the frame's LOAD counters moved into the DEF_CLAUDE_TESTING block above, next to m_last_tiles_drawn:
+	// their only reader is the perf overlay, which is guarded, so a release build was carrying them for
+	// nobody. See the note there for why the emitter count is now read straight off m_lights.)
 	// This frame's emitters. Everything that lights the world declares itself here and nowhere else, so
 	// the light layer and the field are provably reading the same set rather than each gathering its own.
 	light_controller m_lights;
@@ -768,6 +820,30 @@ private:
 	// The plain cubic taper: the outer FIELD of a lamp's ground light, the player's focus light, and both
 	// tiers of a visible source (its halo and its core).
 	std::unique_ptr<texture> m_soft_glow;
+	// the strip a path emitter's ribbon is drawn with: bright on the axis, fading either side
+	std::unique_ptr<texture> m_channel_glow;
+	// scratch for the channel ribbon's thinned spine, kept between frames so a bolt allocates nothing
+	std::vector<world_point> m_channel_spine;
+	// and its MITRED NORMALS, one per spine point, for exactly the same reason. This was a local
+	// std::vector built four lines under m_channel_spine - so a bolt that was deliberately given a
+	// persistent buffer for one of its two per-point arrays still allocated and freed the other one on
+	// every draw, of every channel, of every frame (a strike declares two path emitters, and each is drawn
+	// once in the multiply layer and again in the over-expose one).
+	std::vector<world_point> m_channel_normals;
+	// PROJECTION CONE masks, one per (angle, softness, tier shape). Baked on demand and kept: the facing is
+	// applied by rotating the quad, so one bake serves every direction and a town's handful of distinct
+	// fittings needs a handful of textures rather than one per lamp. The TIER is in the key because a cone
+	// is an angular mask over a tier's own radial falloff, and the field and the beam have different ones -
+	// see cone_glow_for for what sharing a texture between them cost.
+	std::map<int, std::unique_ptr<texture>> m_cone_glows;
+	// One cone mask for an emitter's authored angle at ONE tier's radial curve, baked on first use.
+	// `tier_bucket` is a beam rung (0..beam_ladder_steps-1, each carrying that rung's plateau at
+	// pool_beam_power) or cone_field_bucket for the field's plateau-less taper - the definition is the only
+	// place that maps a bucket back to those two numbers, so the cache key cannot name a different shape
+	// than the texture holds. Null when the emitter throws everywhere (360 degrees), which is the ordinary
+	// flame and wants the plain radial glow instead; that is the ONLY null, since the bake itself throws
+	// rather than returning nothing.
+	[[nodiscard]] const texture* cone_glow_for(renderer& target, const light_emitter& emitter, int tier_bucket);
 	// The BEAM - the bright bounded footprint inside the field. A LADDER rather than one texture because
 	// the beam's plateau (how much of it holds full strength before the rim, which is what gives light an
 	// edge) is derived from how hard the emitter is burning, and that cannot ride as a uniform without a
@@ -777,6 +853,11 @@ private:
 	// read one list; it holds raw pointers into m_map_objects and the entity streams, so it is rebuilt by
 	// build_draw_items every frame and must never be read across frames.
 	std::vector<draw_item> m_draw_items;
+	// The resolved worn lists this frame's players point into (draw_item::worn_index). A pool rather than
+	// a member per item so the vectors keep their capacity across frames: build_draw_items clears the
+	// entries it reuses instead of freeing them, which is what stops a screen of players re-allocating a
+	// list per player per frame. Rebuilt every frame with m_draw_items and never read across frames.
+	std::vector<std::vector<equipped_visual>> m_worn_pool;
 	// the ambient-life clock: drives the tree canopy sway and the fireflies' orbits/blink
 	double m_ambient_life_seconds = 0.0;
 	// THE SWITCH. An object's light is ON or OFF - it does not have a brightness that tracks the hour

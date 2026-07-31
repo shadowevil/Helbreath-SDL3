@@ -78,9 +78,19 @@ public:
 	// light_controller by the caller - a spell is an emitter like any other, not a thing that draws
 	// its own glow.
 	[[nodiscard]] bool world_sprite_light(std::size_t index, light_emitter& out) const;
+	// This instance's bolt channel, or empty when it is not a beam. The caller copies it into the light
+	// controller's own point buffer (light_controller::set_path) so the emitter stays a sortable value -
+	// which is why the geometry is exposed rather than the emitter carrying it.
+	[[nodiscard]] std::span<const world_point> world_sprite_path(std::size_t index) const;
 	// PER-PIXEL LIGHT: blits this layer's baked lightmap frame into the light layer at the sprite's own
-	// position. Call inside begin/end_light_layer.
-	void draw_world_light(std::size_t index, renderer& target, const camera& view) const;
+	// position. Call the SPILL tier inside begin/end_light_layer, the CORE tier inside the over-expose
+	// layer - the split between them is derived in effect_player::draw_light_frame.
+	//
+	// A BEAM LAYER DRAWS NOTHING HERE, in either tier: it has no lightmap, and the channel already reaches
+	// the light layer through world_sprite_emits_light + draw_world_sprite. Doing it here as well would
+	// simply draw the same bolt twice a frame.
+	void draw_world_light(std::size_t index, renderer& target, const camera& view,
+	                      effect_player::light_tier tier) const;
 	// Whether this layer emits light - and so whether its sprite belongs in the post-composite pass
 	// rather than the depth-sorted one, so the dark it lights cannot dim it.
 	[[nodiscard]] bool world_sprite_emits_light(std::size_t index) const;
@@ -89,6 +99,20 @@ public:
 	// elevation. No-op unless the effect casts a shadow.
 	void draw_world_shadow(std::size_t index, renderer& target, const camera& view,
 	                       const shadow_projection& projection) const;
+	// Whether a live layer will draw a sprite drop shadow AT ALL - draw_world_shadow's answer, available
+	// BEFORE the draw, and the spell-side twin of effect_player::world_sprite_casts_shadow. The shadow pass
+	// holds instance indices rather than effect ids, and it has to know in advance: an instance handed a
+	// shadow source it never draws for still makes in_game_screen::has_shadow_casters answer true for
+	// whichever lamp claimed it, and that lamp then pays begin_light_merge, begin_shadow_mask and the whole
+	// masked-pool round trip, every frame, for a mask that can only ever come out empty.
+	//
+	// It answers the LAYER, not this instant: draw_world_shadow's timing tests are deliberately not repeated
+	// here, so the answer holds for an instance's whole life and cannot disagree with the draw about what
+	// the layer IS. That leaves it conservative in ONE direction only - it can say true on a frame whose
+	// draw happens to skip (an impact still waiting on whatever causes it), which costs no more than the
+	// empty pass the caller pays today; it cannot say false for a frame that does draw, which would
+	// silently drop a real shadow.
+	[[nodiscard]] bool world_sprite_casts_shadow(std::size_t index) const;
 
 	// A BOLT NO LONGER LIGHTS ANYTHING. The channel glow (a wide soft ribbon laid along each bolt's own
 	// jagged path, in the light layer, plus its post-composite kicker) was deleted with the rest of the
@@ -217,10 +241,21 @@ private:
 		double surge_seconds = 0.045;   // the return stroke's climb up the channel
 		double hold_seconds = 0.05;     // the solid channel at full brightness
 		double fade_seconds = 0.22;     // the die-away
-		// A bolt's two authored light intensities - peak_light (at the impact) and path_light (along the
-		// channel) - are GONE with the emitters that read them, per design/plans/lighting-rework.md 1a.
-		// spells.json may still carry both keys; they are simply not read, and re-authoring the bolt as a
-		// field contributor is where they come back.
+		// A bolt's ONE authored light intensity, BACK now that the bolt is a field contributor again -
+		// which is exactly the condition design/plans/lighting-rework.md 1a set for its return.
+		//
+		// path_light is what the CHANNEL throws, and it is the spell's own tuning knob for its light: the
+		// bolt is procedural, so there is no effects.json entry to author against and this is where the
+		// intent already lives (user: "it is tuned by the spell not the effect"). It is only ONE factor of
+		// what the channel finally declares - the layer's light gain multiplies it - so the ceiling that
+		// bounds the light is on the product, not on this (spell_player.cpp, max_beam_light_intensity).
+		//
+		// There was a second intensity here, `peak_light`, "the intensity AT THE IMPACT". It was
+		// defaulted, parsed, clamped and stored, and read by nothing - which its own comment admitted. A
+		// strike's impact is already a separate authored effect layer with its own light block, so a
+		// second intensity on the beam had nothing left to mean, and giving it one would mean a second
+		// bespoke emitter. Removed rather than left standing as a promise the code does not keep.
+		double path_light = 1.0;
 	};
 
 	// Where a layer's instances spawn around the origin: explicit offset points, a total instance count
@@ -379,7 +414,8 @@ private:
 
 	// One LIVE effect instance a cast spawns - the flat unit the world pass draws. A layer's emitter may
 	// spawn several of these (scattered); a volley spawns a set per shot. Projectile instances fly and
-	// retire on arrival; impact instances wait out the flight, then play their window once.
+	// retire on arrival; an impact instance is held back by its start_delay until whatever causes it has
+	// arrived, and then plays its window once.
 	struct live_fx
 	{
 		const effect_layer* layer = nullptr; // config (stable; into m_defs)
@@ -392,11 +428,23 @@ private:
 		double off_x = 0.0;          // this instance's emitter offset (ground px, added to the spawn/target)
 		double off_y = 0.0;
 		double elevation = 0.0;      // px lifted off the ground (projectile: launch height, tapers to 0)
-		double flight_seconds = 0.0; // projectile travel time; also the impact's wait-before-play
+		// A PROJECTILE'S travel time, and only a projectile reads it. An impact used to be handed the same
+		// wait here that its start_delay already carried: it did not move the art, but both light paths
+		// gated on it, so a burst lit a whole flight after it appeared and a burst shorter than that flight
+		// never lit at all. Impacts spawn with 0 (see cast()).
+		double flight_seconds = 0.0;
 		double start_delay = 0.0;    // volley stagger (seconds after the cast this instance begins)
 		double elapsed = 0.0;        // seconds since the CAST
 		std::uint32_t seed = 0;      // per-instance shape seed (a beam re-rolls from seed ^ flicker step)
 		int layer_order = 0;         // this layer's index in its authored group; the world pass's tie-break
+		// THE BOLT'S GEOMETRY, BUILT ONCE PER FRAME AND READ TWICE - by the light that runs along the
+		// channel, and by the draw. It used to be rebuilt inside the draw from a seeded RNG and kept
+		// nowhere, which meant the light declaration (which runs first) could not see it at all; that is
+		// why a bolt lit a disc at its feet instead of its own length. Building it twice would also be a
+		// standing chance for the two to disagree about where the bolt is - the same drift m_draw_items is
+		// built once to avoid. Empty for any layer that is not a beam.
+		std::vector<world_point> bolt_path;
+		std::vector<std::vector<world_point>> bolt_forks;
 	};
 
 	// --- one description of an impact layer's playback, used by EVERY consumer -----------------------
@@ -495,9 +543,13 @@ private:
 	[[nodiscard]] static double beam_total_seconds(const beam_spec& spec);
 	// The whole bolt for one live instance at `life` seconds: the main path plus its forks.
 	void draw_beam(const live_fx& fx, renderer& target, const camera& view, double life) const;
+	// Rebuilds one bolt's channel and forks into the instance, from the same seed the draw used to roll
+	// inline. Called once per frame from update(), before anything reads the geometry.
+	static void rebuild_bolt_geometry(live_fx& fx, double life);
 
 	// Spawn one layer's emitter instances (its position offsets x count, each + scatter) into m_live, as
-	// projectile or impact, timed by start_delay + flight.
+	// projectile or impact. `start_delay` is when the instance begins - for an impact that is the whole of
+	// its wait - and `flight` is a PROJECTILE's travel time, which an impact passes as 0 (see cast()).
 	void spawn_layer_instances(const effect_layer& layer, int layer_order, bool is_projectile,
 	                           hb::shared::game::direction dir,
 	                           double from_x, double from_y, double to_x, double to_y, double flight,

@@ -114,8 +114,11 @@ void creature_renderer::draw_shadow(const game::entity& subject, int x, int y, s
 	art->shadow.draw(m_target, mode, sheet, frame, x, y, projection);
 }
 
-void creature_renderer::draw_silhouette(const game::entity& subject, int x, int y, const color& tint)
+void creature_renderer::draw_silhouette(const game::entity& subject, std::span<const equipped_visual> worn,
+                                        int x, int y, const color& tint)
 {
+	static_cast<void>(worn); // a creature wears nothing separable - see the header
+
 	entity_art* art = ensure_loaded(subject.display_id());
 	if (art == nullptr || !art->usable)
 	{

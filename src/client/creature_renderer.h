@@ -33,9 +33,11 @@ public:
 	void draw_with_alpha(const hb::shared::game::entity& subject, int x, int y, std::uint8_t alpha) override;
 	void draw_shadow(const hb::shared::game::entity& subject, int x, int y, shadow_mode mode,
 	                 const shadow_projection& projection) override;
-	// The body's upright footprint, for the shadow mask - same sprite the shadow casts from.
-	void draw_silhouette(const hb::shared::game::entity& subject, int x, int y,
-	                     const color& tint) override;
+	// The body's upright footprint - same sprite the shadow casts from. `worn` is ignored: a creature's
+	// art is one sheet with everything it carries already drawn into it, so there is no separate gear to
+	// stamp. The parameter exists for the players (see entity_renderer::draw_silhouette).
+	void draw_silhouette(const hb::shared::game::entity& subject, std::span<const equipped_visual> worn,
+	                     int x, int y, const color& tint) override;
 	void configure_entity(hb::shared::game::entity& subject) override;
 
 private:

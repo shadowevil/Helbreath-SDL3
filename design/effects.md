@@ -620,6 +620,27 @@ Omitted, the light takes its colour from the counted pixels themselves, which is
 green ward lights green with nothing said. Authored, it wins, for art whose bright pixels are the wrong
 colour for the light it should throw (white-hot cores that should cast warm, a recoloured shared sheet).
 
+**The object form's full key set**, since the parser has grown past what the paragraph above promised and
+this file is the only place the schema is written down. All optional; all default to the derived answer:
+
+| key | meaning |
+|---|---|
+| `threshold` | the brightness bar a pixel must clear to count (the knob above) |
+| `gain` | what a derived level of 1.0 means against the world. `> 1` BLOOMS - the excess goes to the over-expose layer rather than being clamped away |
+| `tint` | `[r,g,b]`, forced instead of derived |
+| `height` | world px the source floats above its ground point (a fireball hangs) |
+| `produces_shadows` | whether casters standing in this light drop shadows FROM it |
+
+**`produces_shadows` was called `casts_shadow`**, and that is why it was renamed: `casts_shadow` already
+meant something else one struct away - the SPRITE is opaque and drops a shadow of its own. One flag is
+about light going out, the other about light being blocked. Readers still accept the old spelling so
+existing data works; author the new one.
+
+**An effect with a light block never casts a sprite shadow at all** - the light supersedes `casts_shadow`
+(user, 2026-07-30). A thing that glows is not an obstruction, and a source casting a dark copy of itself
+onto the ground it is lighting reads as a hole in its own pool. There is no key for this and there should
+not be: every emitting effect has wanted it and none has wanted the opposite.
+
 **The knob is a BRIGHTNESS THRESHOLD.** A source pixel counts toward the light when its brightness is at or
 above it - 0.85 means "85% brightness and up". Everything the light needs is then derived from the pixels
 that qualify:

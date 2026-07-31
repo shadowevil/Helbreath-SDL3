@@ -15,6 +15,7 @@
 #include <format>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 namespace hb::client
 {
@@ -67,6 +68,14 @@ constexpr std::uint8_t light_layer_opaque = 255;
 // SDL_GPURenderState needs the SDL_GPUDevice only the GPU-backed renderer exposes.
 constexpr const char* preferred_render_driver = "gpu";
 
+// THE ONE DRIVER THE DEPTH-AWARE LIGHT PATH MUST REFUSE, matched as a substring of the backend name
+// ("gpu (direct3d12)"). SDL_GPU's D3D12 backend cannot create a graphics pipeline for a custom fragment
+// shader; it fails per draw, drops the draw, and reports success from everything a caller can reach, so
+// the failure arrives as a night with no local light at all and not one line in the log. The driver name
+// is therefore the only usable signal, because every other signal says the feature works. See the long
+// note in begin_depth_lit for the measurement.
+constexpr std::string_view depth_lit_blocked_gpu_driver = "direct3d12";
+
 } // namespace
 
 sdl_renderer::sdl_renderer(window& target, const graphics_settings& settings, int logical_width,
@@ -93,6 +102,22 @@ sdl_renderer::sdl_renderer(window& target, const graphics_settings& settings, in
 	// is traded for it - probed on this machine, `gpu` and the D3D11 default both support render targets
 	// and all three custom blend modes, and only `gpu` reports shader support (log_backend_capabilities
 	// prints both, so the claim is checkable rather than remembered).
+	// PREFER VULKAN FOR THE GPU BACKEND, and this is a correctness choice rather than a taste one: SDL_GPU's
+	// D3D12 backend cannot create a graphics pipeline for a custom fragment shader (measured 2026-07-30 -
+	// "Could not create graphics pipeline state (0x80070057)" on every draw, for every shader tried,
+	// including the minimal one; an SDL maintainer has acknowledged a likely DX12 backend bug). Vulkan is
+	// SDL_GPU's reference backend and takes the same shader.
+	//
+	// Set as a DEFAULT, not a command: SDL reads this hint from the environment on its own, so leaving an
+	// existing SDL_GPU_DRIVER alone keeps `SDL_GPU_DRIVER=direct3d12` working as a trial override.
+	//
+	// If Vulkan is missing - an old driver, some VMs, remote desktop - the gpu renderer simply fails to
+	// create and the fallback below picks a working backend. The scene renders identically; it only loses
+	// the shader, which the blob table already degrades gracefully for.
+	if (SDL_getenv("SDL_GPU_DRIVER") == nullptr)
+	{
+		SDL_SetHint(SDL_HINT_GPU_DRIVER, "vulkan");
+	}
 	const char* requested = preferred_render_driver;
 #ifdef DEF_CLAUDE_TESTING
 	// Debug-only override so a backend can be trialled without a rebuild: HB_RENDER_DRIVER=direct3d11
@@ -101,6 +126,40 @@ sdl_renderer::sdl_renderer(window& target, const graphics_settings& settings, in
 	{
 		requested = *override_driver == '\0' ? nullptr : override_driver;
 	}
+	// THE GPU VALIDATION LAYER, OPT-IN. It is what makes a silently-dropped draw explain itself - a custom
+	// render state whose pipeline cannot be created reports success from every call a caller can check, and
+	// only the layer names it. That made it worth having and it is worth keeping.
+	//
+	// But it is NOT free, and SDL says so itself: "Validation layers enabled, expect debug level
+	// performance!". Left on by default it cost several times the frame rate (user report: ~600 fps down to
+	// ~100). So it is behind HB_GPU_DEBUG=1 - on for the session that needs it, absent otherwise.
+	//
+	// The hint must be set BEFORE the renderer is created; it is read at creation.
+	if (const char* gpu_debug = SDL_getenv("HB_GPU_DEBUG"); gpu_debug != nullptr && *gpu_debug == '1')
+	{
+		SDL_SetHint(SDL_HINT_RENDER_GPU_DEBUG, "1");
+		log::info("GPU validation layer requested (HB_GPU_DEBUG=1) - expect debug-level performance");
+	}
+	// SDL's own log stays routed into ours regardless: it costs nothing and a message printed to a log
+	// nobody collects is the same as no message at all.
+	SDL_SetLogPriorities(SDL_LOG_PRIORITY_VERBOSE);
+	SDL_SetLogOutputFunction(
+		[](void*, int category, SDL_LogPriority priority, const char* message)
+		{
+			if (priority >= SDL_LOG_PRIORITY_ERROR)
+			{
+				log::error("SDL[{}]: {}", category, message);
+			}
+			else if (priority == SDL_LOG_PRIORITY_WARN)
+			{
+				log::warning("SDL[{}]: {}", category, message);
+			}
+			else
+			{
+				log::info("SDL[{}]: {}", category, message);
+			}
+		},
+		nullptr);
 #endif
 	m_renderer = SDL_CreateRenderer(target.get_native_handle(), requested);
 	if (m_renderer == nullptr && requested != nullptr)
@@ -642,6 +701,41 @@ bool sdl_renderer::cursor_overlay_rect(int logical_w, int logical_h, float user_
 
 sdl_renderer::~sdl_renderer()
 {
+	// the depth shader's GPU objects, before the renderer that owns their device goes. The render state is
+	// renderer-scoped; the shader and sampler belong to the device the renderer exposes.
+	if (m_depth_state != nullptr)
+	{
+		SDL_DestroyGPURenderState(m_depth_state);
+	}
+#ifdef DEF_CLAUDE_TESTING
+	// THE PROBE'S PAIR TOO. This block was extended for the depth trio and the probe sitting directly above
+	// them in the header was missed, so a Debug session that ever enabled the probe leaked a shader and a
+	// render state for the renderer's whole life and then outlived the device they belong to. Same shape as
+	// the depth objects: the state is renderer-scoped, the shader belongs to the device.
+	if (m_probe_state != nullptr)
+	{
+		SDL_DestroyGPURenderState(m_probe_state);
+	}
+#endif
+	if (auto* const device = static_cast<SDL_GPUDevice*>(SDL_GetPointerProperty(
+			SDL_GetRendererProperties(m_renderer), SDL_PROP_RENDERER_GPU_DEVICE_POINTER, nullptr));
+	    device != nullptr)
+	{
+		if (m_depth_shader != nullptr)
+		{
+			SDL_ReleaseGPUShader(device, m_depth_shader);
+		}
+		if (m_depth_gpu_sampler != nullptr)
+		{
+			SDL_ReleaseGPUSampler(device, m_depth_gpu_sampler);
+		}
+#ifdef DEF_CLAUDE_TESTING
+		if (m_probe_shader != nullptr)
+		{
+			SDL_ReleaseGPUShader(device, m_probe_shader);
+		}
+#endif
+	}
 	if (m_world_target != nullptr)
 	{
 		SDL_DestroyTexture(m_world_target);
@@ -657,6 +751,14 @@ sdl_renderer::~sdl_renderer()
 	if (m_shadow_mask_target != nullptr)
 	{
 		SDL_DestroyTexture(m_shadow_mask_target);
+	}
+	if (m_overexpose_target != nullptr)
+	{
+		SDL_DestroyTexture(m_overexpose_target);
+	}
+	if (m_depth_target != nullptr)
+	{
+		SDL_DestroyTexture(m_depth_target);
 	}
 	if (m_circle_compose != nullptr)
 	{
@@ -677,6 +779,20 @@ void sdl_renderer::clear(const color& clear_color)
 
 void sdl_renderer::present()
 {
+	// A DEPTH-COMPARE STATE MUST NOT CROSS A FRAME BOUNDARY. Nothing today leaks one - end_depth_lit always
+	// runs - but the only reason is that no early return, `continue` or exception exists between the two
+	// calls in the emitter loop, which is a property of code somebody else maintains rather than a
+	// guarantee. A state left bound applies its fragment shader to EVERY draw that follows, so the next
+	// frame's world, its light pools and the entire UI would go through the occlusion compare.
+	//
+	// Guarded on the flag rather than clearing unconditionally, because SDL_SetGPURenderState is
+	// unsupported on every backend but `gpu` and would set an SDL error string every single frame there.
+	if (m_depth_state_bound)
+	{
+		log::warning("depth-aware light state was still bound at present - an unbalanced begin_depth_lit");
+		SDL_SetGPURenderState(m_renderer, nullptr);
+		m_depth_state_bound = false;
+	}
 	SDL_RenderPresent(m_renderer);
 }
 
@@ -850,6 +966,474 @@ void sdl_renderer::end_light_layer()
 	SDL_SetTextureBlendMode(m_light_target, SDL_BLENDMODE_MUL);
 	SDL_RenderTexture(m_renderer, m_light_target, nullptr, nullptr);
 }
+
+void sdl_renderer::begin_overexpose_layer()
+{
+	// mirrors the world target for a 1:1 composite, exactly as the light buffer does
+	if (m_world_target == nullptr)
+	{
+		return; // no world layer to over-expose (its creation failed); draws fall through harmlessly
+	}
+	// REFUSE AN ILLEGAL NESTING, which every sibling scope already does and this one did not. Its only legal
+	// position is directly inside the world layer, AFTER end_light_layer has put the multiply down - that is
+	// what "added on top of a finished, already-lit frame" means, and it is why end composites onto the
+	// world target. Opened inside the light layer, a merge or a mask instead, it used to move drawing off
+	// that scope's buffer without a word and then hand it back to the world target, dropping the scope it
+	// interrupted onto the wrong surface mid-pass. It is also not self-nestable: one buffer, one clear.
+	if (m_light_layer_active || m_light_merge_active || m_shadow_mask_active || m_depth_active
+	    || m_overexpose_active)
+	{
+		log::warning("over-expose layer opened inside another render scope - ignored");
+		return; // m_overexpose_active stays as it was, so no composite is invented
+	}
+	if (m_overexpose_target == nullptr || m_overexpose_w != m_world_target_w
+	    || m_overexpose_h != m_world_target_h)
+	{
+		if (m_overexpose_target != nullptr)
+		{
+			SDL_DestroyTexture(m_overexpose_target);
+			m_overexpose_target = nullptr;
+		}
+		m_overexpose_target = SDL_CreateTexture(m_renderer, SDL_PIXELFORMAT_RGBA32,
+		                                        SDL_TEXTUREACCESS_TARGET, m_world_target_w,
+		                                        m_world_target_h);
+		if (m_overexpose_target == nullptr)
+		{
+			log::error("over-expose layer target {}x{} failed: {}", m_world_target_w, m_world_target_h,
+			           SDL_GetError());
+			return; // non-fatal: the scene simply loses its highlights, the multiply layer is untouched
+		}
+		m_overexpose_w = m_world_target_w;
+		m_overexpose_h = m_world_target_h;
+		SDL_SetTextureScaleMode(m_overexpose_target, SDL_SCALEMODE_NEAREST); // composited 1:1, never scaled
+	}
+	// remember what to hand drawing back to, the way the depth stamp does, instead of end assuming the world
+	// target. The guard above means that IS the world target today; recording it keeps the restore a fact.
+	m_overexpose_return = SDL_GetRenderTarget(m_renderer);
+	if (!SDL_SetRenderTarget(m_renderer, m_overexpose_target))
+	{
+		log::warning("set over-expose target failed: {}", SDL_GetError());
+		m_overexpose_return = nullptr;
+		return; // m_overexpose_active stays false, so end will not composite a stale buffer
+	}
+	// BLACK = nothing over-exposed. Only what is actually drawn here can push a pixel past its painted
+	// value, so an empty layer must add exactly zero - which is true of black at FULL ALPHA, because the
+	// ADD composite carries srcRGB * srcA. Leave dstA alone for the same reason the light layer does.
+	SDL_SetRenderDrawBlendMode(m_renderer, SDL_BLENDMODE_NONE);
+	SDL_SetRenderDrawColor(m_renderer, light_layer_dark_level, light_layer_dark_level,
+	                       light_layer_dark_level, light_layer_opaque);
+	SDL_RenderClear(m_renderer);
+	m_overexpose_active = true;
+}
+
+void sdl_renderer::end_overexpose_layer()
+{
+	// same guard as the light layer: only composite a buffer this frame's begin actually cleared, or a
+	// failed begin would ADD stale highlights over the world
+	if (!m_overexpose_active)
+	{
+		return;
+	}
+	m_overexpose_active = false;
+	// back to whatever this scope opened over, then ADD: the multiply has already landed, so this is the one
+	// composite that can drive a pixel past its own painted colour. Black adds nothing, which is what makes
+	// an empty layer a true no-op. The saved target and the world target are the same surface in the only
+	// nesting begin allows, so the composite still lands on the world - the difference is that the restore
+	// no longer HARD-CODES that and cannot silently redirect a scope it was opened inside of.
+	SDL_Texture* const restore_to = m_overexpose_return;
+	m_overexpose_return = nullptr;
+	if (!SDL_SetRenderTarget(m_renderer, restore_to))
+	{
+		log::warning("restore target after over-expose layer failed: {}", SDL_GetError());
+		return;
+	}
+	SDL_SetTextureBlendMode(m_overexpose_target, SDL_BLENDMODE_ADD);
+	SDL_RenderTexture(m_renderer, m_overexpose_target, nullptr, nullptr);
+}
+
+// TRUE IF AND ONLY IF THE DEPTH BUFFER IS NOW THE RENDER TARGET - the difference between a degradation and a
+// corrupted frame. Every FAILURE exit below leaves the caller's target exactly as it found it, while the
+// stamp that follows draws a screenful of encoded red/green silhouettes into whatever is bound; as a void
+// this said "carry on" on precisely the paths where carrying on paints the depth field over the visible
+// world, immediately before the sprites go down over it. The lights always degraded correctly - m_depth_valid
+// goes false on those same paths and begin_depth_lit refuses on it - but the frame did not. Callers rely on
+// both halves of the biconditional: false means nothing was bound and there is nothing to hand back, true
+// means end_depth_stamp has a restore to do.
+bool sdl_renderer::begin_depth_stamp()
+{
+	if (m_world_target == nullptr)
+	{
+		// INVALIDATE ON THIS PATH TOO. It is the one failure exit that used to leave m_depth_valid alone,
+		// which made the promise above ("m_depth_valid goes false on those same paths") true of the other
+		// two and false of this one. A frame that stamps successfully and is then followed by a frame whose
+		// world target is gone would otherwise leave the flag TRUE over a buffer describing the previous
+		// view - so begin_depth_lit would accept it and every light would compare against a stale depth
+		// field rather than falling back to the unoccluded wash.
+		m_depth_valid = false;
+		return false; // no world layer to describe the depth of
+	}
+	if (m_depth_target == nullptr || m_depth_w != m_world_target_w || m_depth_h != m_world_target_h)
+	{
+		// THE STATE BINDS THIS TEXTURE, so a fresh one leaves it pointing at a destroyed handle. Dropped
+		// HERE, where the texture actually changes, rather than re-derived per light: begin_depth_lit ran
+		// two string-keyed SDL property lookups on EVERY emitter purely to notice this had happened, in a
+		// loop that already costs a render-state bind per light.
+		//
+		// AND IT IS DROPPED FIRST, BEFORE THE DESTROY, which is the whole point of where these two lines
+		// sit. They used to be the LAST thing in this block, below both the destroy and the create-failure
+		// early return - so a create that failed took the texture with it and left the state alive, holding
+		// a freed SDL_GPUTexture, all the way into the destructor. Nothing but the clause order of
+		// begin_depth_lit's null test stood between that and a use-after-free, and that test is precisely
+		// what the warm path is built to skip. A state can always be rebuilt; a freed handle cannot be
+		// un-freed, so ordering the teardown this way makes the failure path safe by construction.
+		if (m_depth_state != nullptr)
+		{
+			SDL_DestroyGPURenderState(m_depth_state);
+			m_depth_state = nullptr;
+			m_depth_state_bound = false;
+		}
+		// the replacement has not been cleared yet, and everything from here to the clear below can fail
+		m_depth_valid = false;
+		if (m_depth_target != nullptr)
+		{
+			SDL_DestroyTexture(m_depth_target);
+			m_depth_target = nullptr;
+		}
+		m_depth_target = SDL_CreateTexture(m_renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET,
+		                                   m_world_target_w, m_world_target_h);
+		if (m_depth_target == nullptr)
+		{
+			log::error("depth stamp target {}x{} failed: {}", m_world_target_w, m_world_target_h,
+			           SDL_GetError());
+			return false; // non-fatal: lights simply keep washing the frame as they do today
+		}
+		m_depth_w = m_world_target_w;
+		m_depth_h = m_world_target_h;
+		// NEAREST is mandatory here, not a preference: this buffer holds an ENCODED NUMBER per pixel, and
+		// a linear sample between two sort rows invents a row that nothing was drawn at.
+		SDL_SetTextureScaleMode(m_depth_target, SDL_SCALEMODE_NEAREST);
+	}
+	// remember what to go back to, the same way the shadow mask does - this scope can open over the world
+	// layer or over any other target, and it must not assume
+	m_depth_return = SDL_GetRenderTarget(m_renderer);
+	if (!SDL_SetRenderTarget(m_renderer, m_depth_target))
+	{
+		log::warning("set depth target failed: {}", SDL_GetError());
+		// AND THE BUFFER IS NOT VALID, which m_depth_active alone never said. A bind that fails right after
+		// a recreate leaves a NON-NULL texture full of undefined VRAM, and begin_depth_lit's only test was
+		// "is the pointer null" - which that texture passes. It would rebuild the state against it, return
+		// true, and the compare would read occlusion coverage out of uninitialised memory, shredding every
+		// occludable light into a fixed noise pattern. Worse, it could never recover: m_depth_w/h already
+		// match the world target, so the recreate branch above never runs again for the life of the window.
+		m_depth_valid = false;
+		// and drop the saved target with it, the way the over-expose scope does: the member means "what an
+		// OPEN scope owes a restore to", and no scope opened here
+		m_depth_return = nullptr;
+		return false; // m_depth_active stays false, and the caller's target is untouched
+	}
+	// TRANSPARENT = "no sprite stamped here", which the compare shader reads as "use the ground's own row,
+	// computed from the pixel position". Clearing to a colour instead would claim every pixel is a sprite.
+	SDL_SetRenderDrawBlendMode(m_renderer, SDL_BLENDMODE_NONE);
+	SDL_SetRenderDrawColor(m_renderer, 0, 0, 0, 0);
+	// THE SCOPE IS OPEN FROM THE BIND, NOT FROM THE CLEAR, and that is why a failed clear still reports
+	// success: the depth buffer is already the live target, so end_depth_stamp MUST run or the rest of the
+	// frame draws into it. The two flags answer different questions - m_depth_active is "does this owe a
+	// restore", m_depth_valid is "may the compare trust the contents" - and only the second is lost here.
+	// The clear used to be issued unchecked with m_depth_valid set true underneath it, which asserted a
+	// defined value in every pixel on the one path where that is false; the shader would then read coverage
+	// out of uninitialised VRAM, the exact failure m_depth_valid exists to prevent.
+	if (!SDL_RenderClear(m_renderer))
+	{
+		log::warning("clear depth stamp failed: {}", SDL_GetError());
+		m_depth_valid = false;
+	}
+	else
+	{
+		// the buffer now holds a defined value in every pixel - the ONLY point at which that becomes true,
+		// which is why the flag is set here and nowhere else
+		m_depth_valid = true;
+	}
+	m_depth_active = true;
+	return true;
+}
+
+void sdl_renderer::end_depth_stamp()
+{
+	// SAFE AFTER A BEGIN THAT RETURNED FALSE, which is the contract renderer.h states: m_depth_active is set
+	// only where the bind actually succeeded, so this leaves without touching the target instead of
+	// "restoring" one that was never changed - and m_depth_return is null on exactly those paths anyway,
+	// which would have sent drawing to the window.
+	if (!m_depth_active)
+	{
+		return;
+	}
+	m_depth_active = false;
+	// NOTHING IS COMPOSITED. The stamp is data for a later sampler, not an image to blend - the whole
+	// point is that it never reaches the screen.
+	if (!SDL_SetRenderTarget(m_renderer, m_depth_return))
+	{
+		log::warning("restore target after depth stamp failed: {}", SDL_GetError());
+	}
+	m_depth_return = nullptr;
+	// NO FLUSH HERE. One was added on the theory that SDL could not know the light pass was about to sample
+	// the texture it had just rendered to, so the transition would be missing. That theory was wrong - the
+	// draws were being dropped by a D3D12 pipeline failure, not a resource state - and a forced flush every
+	// frame is expensive enough to be felt (it was part of a ~600 fps to ~100 fps regression). SDL handles
+	// the transition itself; do not put this back without a measurement showing it is needed.
+}
+
+bool sdl_renderer::depth_lit_available() const
+{
+	// The three things that decide it, cheapest first. Deliberately NOT a test of whether this frame has a
+	// stamp yet: a caller that skipped stamping on a false answer would remove the only thing that could
+	// make the answer true. See the contract on renderer::depth_lit_available.
+	if (m_depth_shader_failed)
+	{
+		return false; // already tried and could not; the latch is one-shot for exactly this
+	}
+	if (SDL_GetPointerProperty(SDL_GetRendererProperties(m_renderer), SDL_PROP_RENDERER_GPU_DEVICE_POINTER,
+	                           nullptr)
+	    == nullptr)
+	{
+		return false; // no GPU device means no SDL_GPURenderState and so no fragment shader at all
+	}
+	return !depth_lit_backend_blocked();
+}
+
+bool sdl_renderer::depth_lit_backend_blocked() const
+{
+	const std::string_view backend = get_backend_name();
+	if (backend.find(depth_lit_blocked_gpu_driver) == std::string_view::npos)
+	{
+		return false;
+	}
+	if (!m_depth_backend_reported)
+	{
+		m_depth_backend_reported = true;
+		// ONE line, at info: this is a machine's capability, not a fault of anything the player did. It has
+		// to be said at all because the alternative symptom is a night with no lamps and a silent log.
+		log::info("depth-aware light unavailable on backend '{}': SDL_GPU's D3D12 path cannot create a "
+		          "graphics pipeline for a custom fragment shader and drops the draws while reporting "
+		          "success, so local light falls back to the pre-shader wash",
+		          backend);
+	}
+	return true;
+}
+
+bool sdl_renderer::begin_depth_lit(float light_row, float row_softness)
+{
+	if (m_depth_shader_failed || m_depth_target == nullptr)
+	{
+		return false;
+	}
+	// THE BUFFER EXISTS IS NOT THE BUFFER IS USABLE. A depth target whose bind failed after a recreate is
+	// non-null and full of undefined VRAM; taking it would feed the compare uninitialised coverage and cut
+	// every occludable light to noise, permanently (see the note in begin_depth_stamp). Not latched into
+	// m_depth_shader_failed, because unlike a backend limitation this one CAN clear itself: the next
+	// successful stamp sets it true again.
+	if (!m_depth_valid)
+	{
+		return false;
+	}
+	// THE READY PATH IS THE COMMON PATH, and it is the whole of the cost that matters here: this runs
+	// once per emitter per frame, and a night scene declares a lot of emitters (every lamp, every lit
+	// effect, up to six per tree for the fireflies). Everything below the state is built ONCE - the
+	// device, the shader, the sampler, the binding - so a warm call is a uniform upload and a bind.
+	if (m_depth_state != nullptr)
+	{
+		return set_depth_lit_uniforms(light_row, row_softness);
+	}
+	// REFUSE THE BACKENDS THAT LIE. Everything below here SUCCEEDS on SDL_GPU's D3D12 - the shader, the
+	// sampler, the render state and the uniform upload all return true - and the draws are then dropped one
+	// at a time inside SDL at pipeline creation, where no caller can see it. So the refusal cannot be based
+	// on a return value; it has to happen before any of it, on the driver name, or the whole feature reports
+	// itself working while the player gets a night with no lamps, no effect glow and no fireflies.
+	//
+	// Placed below the warm return and latched, so it costs NOTHING per emitter: the state only ever exists
+	// because this test passed on the cold path, and a refusal latches m_depth_shader_failed so every later
+	// call leaves at the first line of the function. A resize drops the state (begin_depth_stamp) and simply
+	// re-runs this, which is correct - the driver has not changed and the check is idempotent.
+	if (depth_lit_backend_blocked())
+	{
+		m_depth_shader_failed = true;
+		return false;
+	}
+	auto* const device = static_cast<SDL_GPUDevice*>(SDL_GetPointerProperty(
+		SDL_GetRendererProperties(m_renderer), SDL_PROP_RENDERER_GPU_DEVICE_POINTER, nullptr));
+	if (device == nullptr)
+	{
+		// a capability report, not a fault: every backend but `gpu` renders fine and simply cannot take a
+		// fragment shader, so lights keep washing the frame exactly as they did before this existed
+		log::info("depth-aware light unavailable: backend '{}' exposes no GPU device", get_backend_name());
+		m_depth_shader_failed = true;
+		return false;
+	}
+	// the depth stamp's own GPU texture, which is what the shader samples at t1
+	auto* const depth_gpu = static_cast<SDL_GPUTexture*>(SDL_GetPointerProperty(
+		SDL_GetTextureProperties(m_depth_target), SDL_PROP_TEXTURE_GPU_TEXTURE_POINTER, nullptr));
+	if (depth_gpu == nullptr)
+	{
+		log::warning("depth-aware light: the depth target exposes no GPU texture");
+		m_depth_shader_failed = true;
+		return false;
+	}
+	// THIS NEEDS THE VULKAN BACKEND, and that is why the renderer asks for one. SDL_GPU's D3D12 backend
+	// cannot create a graphics pipeline for a custom fragment shader at all: measured 2026-07-30 with the
+	// validation layer on (SDL_HINT_RENDER_GPU_DEBUG), every draw under a custom render state dies at
+	//
+	//     Could not create graphics pipeline state! Error Code: The parameter is incorrect. (0x80070057)
+	//
+	// and SDL then drops the draw while returning success from every call a caller can check - so the only
+	// symptom is missing light. It is not about what this shader declares: every shape was tried, down to
+	// the minimal one-sampler probe, and all failed identically. The same shader compiled to SPIR-V on
+	// Vulkan creates its pipeline first time. An SDL maintainer has acknowledged a likely DX12 bug.
+	//
+	// The DXIL row stays in the table regardless: it costs nothing, and it is already correct for the day
+	// that bug is fixed.
+	if (m_depth_shader == nullptr)
+	{
+		// The bytecode is per-API but the HLSL is not, so supporting another backend is adding a row to
+		// light_depth_blobs and nothing else.
+		const SDL_GPUShaderFormat available = SDL_GetGPUShaderFormats(device);
+		const shader_blob* chosen = nullptr;
+		for (const shader_blob& blob : light_depth_blobs)
+		{
+			const SDL_GPUShaderFormat needed = blob.format == shader_format::dxil    ? SDL_GPU_SHADERFORMAT_DXIL
+			                                   : blob.format == shader_format::spirv ? SDL_GPU_SHADERFORMAT_SPIRV
+			                                                                         : SDL_GPU_SHADERFORMAT_MSL;
+			if ((available & needed) != 0)
+			{
+				chosen = &blob;
+				break;
+			}
+		}
+		if (chosen == nullptr)
+		{
+			log::info("depth-aware light unavailable: no embedded blob matches device '{}'",
+			          SDL_GetGPUDeviceDriver(device));
+			m_depth_shader_failed = true;
+			return false;
+		}
+		SDL_GPUShaderCreateInfo shader_info{};
+		shader_info.code = chosen->code;
+		shader_info.code_size = chosen->size;
+		shader_info.entrypoint = "main";
+		shader_info.format = chosen->format == shader_format::dxil    ? SDL_GPU_SHADERFORMAT_DXIL
+		                     : chosen->format == shader_format::spirv ? SDL_GPU_SHADERFORMAT_SPIRV
+		                                                              : SDL_GPU_SHADERFORMAT_MSL;
+		shader_info.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
+		// TWO samplers: SDL's own sprite at t0, and the depth stamp this state binds at t1. The count must
+		// match EXACTLY what is bound - SDL asserts "Missing fragment sampler binding!" when a shader
+		// declares more than it is given, which is how a guess of four got caught. (SDL's three-slot
+		// padding loop belongs to its YUV path and does not apply here.)
+		shader_info.num_samplers = 2;
+		// The shader declares its 16-byte block at b1, and uniform buffers bind at slots 0..n-1, so it must
+		// be told about two even though it reads only the second.
+		shader_info.num_uniform_buffers = 2;
+		m_depth_shader = SDL_CreateGPUShader(device, &shader_info);
+		if (m_depth_shader == nullptr)
+		{
+			log::warning("depth-aware light: SDL_CreateGPUShader failed: {}", SDL_GetError());
+			m_depth_shader_failed = true;
+			return false;
+		}
+		log::info("depth-aware light ready: {} bytes of {} on '{}'", chosen->size,
+		          chosen->format == shader_format::dxil    ? "DXIL"
+		          : chosen->format == shader_format::spirv ? "SPIR-V"
+		                                                   : "MSL",
+		          get_backend_name());
+	}
+	if (m_depth_gpu_sampler == nullptr)
+	{
+		// POINT filtering is mandatory: the stamp holds an encoded number, and a linear sample between two
+		// rows invents a row nothing was drawn at. Clamped, so sampling at the very edge cannot wrap.
+		SDL_GPUSamplerCreateInfo sampler_info{};
+		sampler_info.min_filter = SDL_GPU_FILTER_NEAREST;
+		sampler_info.mag_filter = SDL_GPU_FILTER_NEAREST;
+		sampler_info.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+		sampler_info.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+		sampler_info.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+		sampler_info.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+		m_depth_gpu_sampler = SDL_CreateGPUSampler(device, &sampler_info);
+		if (m_depth_gpu_sampler == nullptr)
+		{
+			log::warning("depth-aware light: SDL_CreateGPUSampler failed: {}", SDL_GetError());
+			m_depth_shader_failed = true;
+			return false;
+		}
+	}
+	{
+		SDL_GPUTextureSamplerBinding binding{};
+		binding.texture = depth_gpu;
+		binding.sampler = m_depth_gpu_sampler;
+		SDL_GPURenderStateCreateInfo state_info{};
+		state_info.fragment_shader = m_depth_shader;
+		state_info.num_sampler_bindings = 1;
+		state_info.sampler_bindings = &binding;
+		m_depth_state = SDL_CreateGPURenderState(m_renderer, &state_info);
+		if (m_depth_state == nullptr)
+		{
+			log::warning("depth-aware light: SDL_CreateGPURenderState failed: {}", SDL_GetError());
+			m_depth_shader_failed = true;
+			return false;
+		}
+		// NOTHING IS RECORDED ABOUT WHICH TEXTURE THIS WAS BUILT AGAINST. There used to be a
+		// m_depth_state_texture member here, from when the rebuild trigger was a per-emitter comparison
+		// against the live depth texture; that trigger now lives in begin_depth_stamp, where the texture
+		// actually changes, so the member became a write with no reader while its header comment still
+		// advertised it as the live safety net. Both are gone.
+	}
+	return set_depth_lit_uniforms(light_row, row_softness);
+}
+
+bool sdl_renderer::set_depth_lit_uniforms(float light_row, float row_softness)
+{
+	// the per-light constants. depth_texel turns a pixel position into a UV, which is how a screen-space
+	// buffer is read from a shader whose own texcoord describes the glow quad rather than the world.
+	const float params[4] = {1.0f / static_cast<float>(m_depth_w), 1.0f / static_cast<float>(m_depth_h),
+	                         light_row, row_softness};
+	// SLOT 1. SDL's renderer pushes its OWN fragment constants at slot 0 on every draw, so a custom state
+	// using slot 0 does not get its data through - the shader reads SDL's colour-scale block instead and
+	// the parameters arrive as nonsense. Nothing reports this; the light simply comes out wrong.
+	if (!SDL_SetGPURenderStateFragmentUniforms(m_depth_state, 1, params, sizeof(params)))
+	{
+		log::warning("depth-aware light: fragment uniforms failed: {}", SDL_GetError());
+		m_depth_shader_failed = true;
+		return false;
+	}
+	if (!SDL_SetGPURenderState(m_renderer, m_depth_state))
+	{
+		log::warning("depth-aware light: SDL_SetGPURenderState failed: {}", SDL_GetError());
+		m_depth_shader_failed = true;
+		return false;
+	}
+	// the state is live on the renderer from here until end_depth_lit; present() sweeps it if that never
+	// comes, so a compare shader can never be inherited by the next frame's world and UI
+	m_depth_state_bound = true;
+	return true;
+}
+
+void sdl_renderer::end_depth_lit()
+{
+	// unconditional and cheap - SDL reads a null state as "use your own shaders". Leaving it bound would
+	// put the depth compare on every draw that follows, including the UI.
+	SDL_SetGPURenderState(m_renderer, nullptr);
+	m_depth_state_bound = false;
+}
+
+#ifdef DEF_CLAUDE_TESTING
+void sdl_renderer::debug_blit_depth()
+{
+	if (m_depth_target == nullptr)
+	{
+		return;
+	}
+	// straight alpha blend, so the stamped footprints show over the world and the unstamped ground stays
+	// visible underneath - which is what makes "did every sprite stamp?" answerable at a glance
+	SDL_SetTextureBlendMode(m_depth_target, SDL_BLENDMODE_BLEND);
+	SDL_RenderTexture(m_renderer, m_depth_target, nullptr, nullptr);
+}
+#endif
 
 void sdl_renderer::begin_shadow_mask()
 {

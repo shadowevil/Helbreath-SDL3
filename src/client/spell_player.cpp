@@ -2,17 +2,46 @@
 
 #include "asset_archives.h"
 #include "camera.h"
-#include "light_source.h" // light_ground_iso_ratio - a bolt's pool lies on the ground like any other
 
 // How hard a procedural bolt lights when the spell authors nothing. It cannot be derived - a bolt has no
 // sheet to measure - and lightning is the brightest thing in a storm, so the default has to be generous
 // rather than timid. A spell's own light block overrides it.
 namespace
 {
-constexpr double beam_default_light_gain = 4.2;
-// The smallest area a bolt lights, in world px (~6 tiles). Lightning floods its surroundings; a strike
-// that only lit what the channel touched read as a bright line on a dark scene.
-constexpr double beam_min_light_reach = 192.0;
+// Only for a bolt whose spell authors no path_light of its own - spells.json is where the intent belongs
+// and Lightning already carries one. A ribbon concentrates its light along the channel, so this sits just
+// above 1.0: everything at or below that is capped by the multiply layer, and only the excess reaches the
+// over-expose tier where a strike can genuinely blow out.
+constexpr double beam_default_light_gain = 1.4;
+// A ceiling on the AUTHORED path_light. It bounds one factor of the channel's light and cannot bound the
+// light on its own, which its own comment used to claim: the intensity a bolt declares is
+// fade x path_light x gain, and `gain` arrives from the layer's light block - a different key, read
+// elsewhere in this file, with no ceiling of its own. Keep this as a sanity limit on the knob an author
+// types; the bound that actually holds is max_beam_light_intensity.
+constexpr double max_beam_path_light = 8.0;
+// THE CEILING THAT ACTUALLY HOLDS: the finished channel intensity, product and all. It is a pass COUNT as
+// much as a brightness - in_game_screen::draw_channel_light spends whatever the intensity puts past 1.0 as
+// whole additive passes, and it draws every pass PER SPINE SEGMENT. A bolt thinned to ~30 segments
+// therefore costs ~30 quads per pass, so an unbounded product is unbounded work inside one frame: a gain
+// of 400 against path_light 8 is ~3199 passes, ~96,000 quads. Bounded here, the worst a typo can do is
+// look too bright.
+constexpr double max_beam_light_intensity = 8.0;
+// How far a channel's light reaches SIDEWAYS, as a multiple of how fat the bolt is drawn. The lit air
+// around a channel is wider than the channel itself, and scaling from the drawn width means a fatter bolt
+// lights a wider swath without a second number to keep in step.
+//
+// BOUNDED TWICE, and both bounds earn their place: glow_width is authored unbounded, and an unbounded
+// ribbon read as a vague haze spread over the wall rather than a bolt lighting it (user, with a capture).
+// The second bound is relative - a light wider than the run it lights turns a short fork into a blob
+// bigger than the branch that cast it.
+constexpr double beam_light_width_gain = 5.0;
+// A safety against an absurd authored glow_width, not an active constraint.
+constexpr double max_beam_light_width = 160.0;
+// The narrowest a channel's light gets, as a HALF width - so the ribbon is twice this across. Tightened
+// from master's 200 px full width: the lit air around a strike should hug the channel, and a wider band
+// reads as a glowing stripe painted along the bolt rather than as light coming off it.
+constexpr double beam_min_channel_half_width = 38.0;
+constexpr double max_beam_light_width_per_length = 0.4;
 }
 #include "renderer.h"
 #include "ui_effects.h" // make_beam (the bolt's soft-edged strip)
@@ -166,6 +195,13 @@ constexpr double self_standoff_tiles = 2.0;
 // ...unless the cast was AIMED this close, in which case the player has chosen to stand in it and the
 // band runs the whole way as authored.
 constexpr double self_risk_radius_tiles = 3.0;
+
+// Ceiling on a SPELL-authored light gain. A gain is not a look, it is a multiplier that every consumer
+// spends as repeated additive passes - so it is a per-frame COST as much as a brightness (see
+// max_beam_light_intensity for what an unbounded one costs on a bolt). This sits well past anything
+// authored today - effects.json tops out at 2.5 and no spell overrides it at all - so it bounds a typo
+// and nothing an author meant.
+constexpr double max_layer_light_gain = 8.0;
 
 // Bounds on a bolt's phases, in ms. A leader flicker must be non-zero (it divides the leader phase).
 constexpr double min_beam_flicker_ms = 1.0;
@@ -412,9 +448,18 @@ bool spell_player::load(asset_archives& archives)
 		                               max_beam_hold_ms) / ms_per_second;
 		spec.fade_seconds = std::clamp(b->value("fade_ms", spec.fade_seconds * ms_per_second), 0.0,
 		                               max_beam_fade_ms) / ms_per_second;
-		// "peak_light" and "path_light" are deliberately NOT read: a bolt emits no light at all until it
-		// is rebuilt as a field contributor (design/plans/lighting-rework.md 1a). The keys stay in the
-		// authored data; nothing consumes them.
+		// The bolt IS a field contributor again, so path_light is read once more. Clamped rather than
+		// trusted: an authored intensity spends itself as repeated additive passes, so a typo must not cost
+		// thousands of quads - though this clamp alone does not bound that, see max_beam_light_intensity.
+		//
+		// `peak_light` USED TO BE READ HERE, and is not any more. It was parsed, clamped, stored on the
+		// spec and then read by nothing at all. A strike's impact is already an authored effect layer of
+		// its own - bolt_impact, on all three lightning spells - carrying its own light block, so a second
+		// intensity here had nothing left to mean. It is gone rather than wired up because wiring it would
+		// mean a second emitter, which is what design/plans/lighting-rework.md 1a exists to prevent. The
+		// key is still present in spells.json (6.5 on lightning, 5.0 on the other two) where it is now
+		// skipped as an unknown key - exactly as invisible as it already was.
+		spec.path_light = std::clamp(b->value("path_light", spec.path_light), 0.0, max_beam_path_light);
 		parse_rgb(*b, "core", spec.core);
 		parse_rgb(*b, "glow", spec.glow);
 		parse_rgb(*b, "hot", spec.hot);
@@ -607,7 +652,20 @@ bool spell_player::load(asset_archives& archives)
 				}
 				if (const auto v = light->find("gain"); v != light->end() && v->is_number())
 				{
-					layer.light_resolved.gain = v->get<double>();
+					// CLAMPED, where the rest of this block takes what it is given. A gain multiplies
+					// every consumer's light and each of them spends the result as repeated additive
+					// passes - the baked lightmaps through effect_player's over-expose split, a bolt
+					// through the channel ribbon, which redraws every pass along the whole spine. A
+					// mistyped 400 therefore does not come out 400 times too bright, it comes out as tens
+					// of thousands of quads inside one frame. Warned as well as clamped: a value silently
+					// ignored is a value that gets typed again, larger.
+					const double authored = v->get<double>();
+					if (authored < 0.0 || authored > max_layer_light_gain)
+					{
+						log::warning("spell '{}' authors a light gain of {} - clamped to {}", current_spell,
+						             authored, max_layer_light_gain);
+					}
+					layer.light_resolved.gain = std::clamp(authored, 0.0, max_layer_light_gain);
 				}
 				if (const auto v = light->find("height"); v != light->end() && v->is_number())
 				{
@@ -620,9 +678,15 @@ bool spell_player::load(asset_archives& archives)
 					                                  (*v)[1].get<std::uint8_t>(),
 					                                  (*v)[2].get<std::uint8_t>(), 255};
 				}
-				if (const auto v = light->find("casts_shadow"); v != light->end() && v->is_boolean())
+				// see the same pair in effect_player: the new key wins, the old spelling still reads
+				if (const auto v = light->find("produces_shadows"); v != light->end() && v->is_boolean())
 				{
-					layer.light_resolved.casts_shadow = v->get<bool>();
+					layer.light_resolved.produces_shadows = v->get<bool>();
+				}
+				else if (const auto old = light->find("casts_shadow");
+				         old != light->end() && old->is_boolean())
+				{
+					layer.light_resolved.produces_shadows = old->get<bool>();
 				}
 			}
 		}
@@ -630,16 +694,6 @@ bool spell_player::load(asset_archives& archives)
 		// deliberate - a shared sheet used as a dim aura and as a bright burst wants different cores -
 		// but it means the effect's bake is not reusable for that layer.
 		//
-		// A BOLT LIGHTS BY DEFAULT. Its light cannot come from the catalogue: a beam layer names no
-		// effect, so light_for() finds nothing and `present` stayed false - every bolt in the game emitted
-		// nothing at all, and what showed was the sprite alone (user: "the lightning still looks washed out
-		// by the night and lacks a lot of glow"). Lightning is the brightest thing in a storm; it has to
-		// opt OUT, not in. A spell can still author its own block above to override any of this.
-		if (layer.beam.enabled && !layer.light_resolved.present)
-		{
-			layer.light_resolved.present = true;
-			layer.light_resolved.gain = beam_default_light_gain;
-		}
 		if (is_projectile && block.contains("repeat")) // accept true/false, or 1/0 for forgiveness
 		{
 			const nlohmann::json& repeat = block.at("repeat");
@@ -647,6 +701,21 @@ bool spell_player::load(asset_archives& archives)
 		}
 		parse_position(block, layer.position);
 		parse_beam(block, layer.beam);
+		// A BOLT LIGHTS BY DEFAULT. Its light cannot come from the catalogue: a beam layer names no
+		// effect, so light_for() finds nothing and `present` stays false - which would leave every bolt in
+		// the game emitting nothing at all (user: "the lightning still looks washed out by the night and
+		// lacks a lot of glow"). Lightning is the brightest thing in a storm; it has to opt OUT, not in. A
+		// spell's own light block above still overrides any of this.
+		//
+		// AFTER parse_beam, and that is the whole point: this rule used to sit ELEVEN LINES ABOVE it and
+		// tested `beam.enabled` before anything had set it. It was therefore never true, no bolt ever
+		// declared a light, and every downstream piece - the emitter, the path, the ribbon - looked broken
+		// while being correct. Keep this below the parse.
+		if (layer.beam.enabled && !layer.light_resolved.present)
+		{
+			layer.light_resolved.present = true;
+			layer.light_resolved.gain = beam_default_light_gain;
+		}
 		resolve_plan(block, layer, is_projectile);
 		return layer;
 	};
@@ -1088,39 +1157,66 @@ void spell_player::draw_bolt_path(renderer& target, const camera& view,
 	}
 }
 
-void spell_player::draw_beam(const live_fx& fx, renderer& target, const camera& view, double life) const
+// ONE BUILD PER FRAME, kept on the instance. This used to live inside draw_beam, which meant the geometry
+// did not exist until the draw - and the light is declared BEFORE the draw, so it had nothing to follow
+// and fell back to a disc at the impact. Both readers now share this one result.
+void spell_player::rebuild_bolt_geometry(live_fx& fx, double life)
 {
-	const beam_spec& spec = fx.layer->beam;
-	const beam_phase phase = beam_phase_at(spec, life);
-	if (!phase.alive || phase.alpha <= 0.0)
+	fx.bolt_path.clear();
+	fx.bolt_forks.clear();
+	if (fx.layer == nullptr || !fx.layer->beam.enabled)
 	{
 		return;
 	}
-	ensure_beam_texture(target);
+	const beam_spec& spec = fx.layer->beam;
+	const beam_phase phase = beam_phase_at(spec, life);
+	if (!phase.alive)
+	{
+		return;
+	}
 	// the shape re-rolls each leader flicker, then LOCKS on contact - so the surge, hold and fade all
 	// burn the same channel instead of strobing a new one
 	const std::uint32_t shape_seed =
 		fx.seed ^ (phase.locked ? locked_shape_salt : static_cast<std::uint32_t>(phase.shape_step) * 2654435761u);
 	std::mt19937 rng(shape_seed);
-	std::vector<world_point> path;
 	const world_point a = beam_point(spec.from, fx);
 	const world_point b = beam_point(spec.to, fx);
-	build_bolt_path(path, a, b, spec.splits, spec.wander, spec.roughness, rng);
-	draw_bolt_path(target, view, path, spec, phase.alpha, phase.lit_fraction);
+	build_bolt_path(fx.bolt_path, a, b, spec.splits, spec.wander, spec.roughness, rng);
+	if (fx.bolt_path.size() < 3)
+	{
+		return; // too short to hang a fork off
+	}
 
-	// forks: branches that peel off a point on the channel and die out short of the ground
+	// forks: branches that peel off a point on the channel and die out short of the ground. They consume
+	// the SAME rng in the SAME order the draw used to, so the shapes are unchanged.
 	std::uniform_real_distribution<double> unit01(0.0, 1.0);
-	std::vector<world_point> branch;
 	for (int f = 0; f < std::clamp(spec.forks, 0, max_bolt_forks); ++f)
 	{
-		const std::size_t at = static_cast<std::size_t>(unit01(rng) * (path.size() - 2)) + 1;
-		const world_point root = path[at];
+		const std::size_t at = static_cast<std::size_t>(unit01(rng) * (fx.bolt_path.size() - 2)) + 1;
+		const world_point root = fx.bolt_path[at];
 		// head off at an angle, covering a fraction of the remaining drop
 		const double remain_x = b.x - root.x;
 		const double remain_y = b.y - root.y;
 		const double spread = (unit01(rng) * 2.0 - 1.0) * fork_spread;
 		const world_point tip{root.x + remain_x * fork_reach + spread, root.y + remain_y * fork_reach};
+		std::vector<world_point> branch;
 		build_bolt_path(branch, root, tip, spec.splits - 2, spec.wander * 0.5, spec.roughness, rng);
+		fx.bolt_forks.push_back(std::move(branch));
+	}
+}
+
+void spell_player::draw_beam(const live_fx& fx, renderer& target, const camera& view, double life) const
+{
+	const beam_spec& spec = fx.layer->beam;
+	const beam_phase phase = beam_phase_at(spec, life);
+	if (!phase.alive || phase.alpha <= 0.0 || fx.bolt_path.empty())
+	{
+		return;
+	}
+	ensure_beam_texture(target);
+	draw_bolt_path(target, view, fx.bolt_path, spec, phase.alpha, phase.lit_fraction);
+	for (const std::vector<world_point>& branch : fx.bolt_forks)
+	{
 		draw_bolt_path(target, view, branch, spec, phase.alpha * fork_alpha, phase.lit_fraction);
 	}
 }
@@ -1467,6 +1563,47 @@ void spell_player::cast(std::string_view spell_id, hb::shared::game::direction d
 		{
 			arrival = std::max(arrival, layer->fall_seconds);
 		}
+		// WHEN THE IMPACT GOES OFF, and it is not the same question as when a projectile lands.
+		//
+		// An impact used to be given a flight to wait out AND a start delay that already contained it, so
+		// it waited out both - delay + 2x arrival, invisible on a short cast and wrong everywhere. The
+		// delay is now the only place the wait lives and an impact is handed no flight at all, so the
+		// question below is purely "how long is the delay" (see the impact spawn).
+		//
+		// A BEAM MAKES IT WORSE, because a bolt does not fly at all: shot_flight is distance over
+		// projectile speed, a number about nothing here. A strike arrives when its leader reaches the
+		// ground and the return stroke begins - the end of the flicker phase. Measured off a recording, the
+		// burst was landing during the leader and was already gone by the time the channel reached full
+		// brightness (user: "the impact effect needs to happen during impact").
+		//
+		// So a beam's impact carries NO flight and puts the whole wait in the delay, which places it on
+		// contact exactly once.
+		// THE BEAM IS IN THE IMPACT GROUP, not the projectile one - a bolt does not travel, it strikes, so
+		// spells.json authors it alongside the burst it causes (see "lightning"). Looking for it among the
+		// flying layers found nothing, which is why timing it off them changed nothing at all.
+		double contact_seconds = 0.0;
+		bool group_has_beam = false;
+		for (const effect_layer* layer : active_layers(def.impact, i, impact_pick))
+		{
+			if (layer->beam.enabled)
+			{
+				contact_seconds = layer->beam.flicker_seconds * layer->beam.flashes;
+				group_has_beam = true;
+				break;
+			}
+		}
+		// WHAT THE BURST WAITS FOR. A beam supplies the group's timing only when the beam is the ONLY thing
+		// the cast throws, which is true of all three lightning spells today and is not a property of the
+		// schema. Author a spell that strikes AND flies a real projectile and the old group-wide answer
+		// handed the bolt's contact time (about 0.07 s) to every layer in the group, so the burst went off
+		// while its own missile was still most of a flight from landing - and the light went with it,
+		// because an impact's light follows its own art. When something IS in the air, the burst waits for
+		// the last of its causes to arrive instead.
+		double impact_wait = arrival;
+		if (group_has_beam)
+		{
+			impact_wait = flying.empty() ? contact_seconds : std::max(contact_seconds, arrival);
+		}
 		for (const effect_layer* layer : flying)
 		{
 			const int order = static_cast<int>(layer - def.projectile.layers.data());
@@ -1476,12 +1613,25 @@ void spell_player::cast(std::string_view spell_id, hb::shared::game::direction d
 			                      overhead ? shot_to_y : from_y, shot_to_x, shot_to_y, arrival, delay,
 			                      launch_height);
 		}
-		// the impact waits out the flight before it plays (a same-tile cast still shows the brief travel)
+		// the impact is held back until its cause has arrived, in its start delay (a same-tile cast still
+		// shows the brief travel, because the travel timer has a floor)
 		for (const effect_layer* layer : active_layers(def.impact, i, impact_pick))
 		{
 			const int order = static_cast<int>(layer - def.impact.layers.data());
-			spawn_layer_instances(*layer, order, false, shot_dir, from_x, from_y, shot_to_x, shot_to_y,
-			                      arrival, delay + arrival, launch_height);
+			// THE BOLT ITSELF STARTS AT ONCE; only what it CAUSES waits for it. They share a group, so
+			// without this the channel would be delayed by its own contact time - it would wait for an
+			// event that cannot happen until it has already been drawn.
+			const double layer_wait = layer->beam.enabled ? 0.0 : impact_wait;
+			// AND NO IMPACT CARRIES A FLIGHT - the 0.0 below is deliberate, not a placeholder. The whole
+			// wait is spent in the start delay on the same line, BEFORE the instance's life begins, so
+			// handing the same seconds over a second time as flight_seconds charged the wait twice. It did
+			// not move the art (an impact's sprite plays from its own life), it moved the LIGHT: both light
+			// paths held off until life passed flight_seconds, so every burst lit a whole flight time after
+			// it appeared, and a burst shorter than its flight - lightning's is 8 frames at 18 ms against a
+			// travel timer several times that - never lit at all. flight_seconds now means what its name
+			// says, a projectile's travel, and only a projectile reads it.
+			spawn_layer_instances(*layer, order, false, shot_dir, from_x, from_y, shot_to_x, shot_to_y, 0.0,
+			                      delay + layer_wait, launch_height);
 		}
 	}
 }
@@ -1491,6 +1641,9 @@ void spell_player::update(double step_seconds)
 	for (live_fx& fx : m_live)
 	{
 		fx.elapsed += step_seconds;
+		// the bolt's channel, rebuilt here so it exists before ANYTHING reads it - the light declaration
+		// runs before the draw, and used to find no geometry at all
+		rebuild_bolt_geometry(fx, fx.elapsed - fx.start_delay);
 	}
 	std::erase_if(m_live, [this](const live_fx& fx)
 	{
@@ -1533,6 +1686,11 @@ void spell_player::world_sprite_anchor(std::size_t index, double& world_x, doubl
 	instance_ground(fx, fx.elapsed - fx.start_delay, world_x, world_y);
 }
 
+std::span<const world_point> spell_player::world_sprite_path(std::size_t index) const
+{
+	return m_live[index].bolt_path;
+}
+
 bool spell_player::world_sprite_light(std::size_t index, light_emitter& out) const
 {
 	const live_fx& fx = m_live[index];
@@ -1541,23 +1699,32 @@ bool spell_player::world_sprite_light(std::size_t index, light_emitter& out) con
 		return false;
 	}
 	const double life = fx.elapsed - fx.start_delay;
+	// An impact must not light the ground while it is waiting for whatever causes it - that would put a
+	// pool on the target tile the instant the spell was cast. This one test is the whole of that guard: the
+	// wait is spent in start_delay, so life stays negative for the whole of it. There used to be a second
+	// test stacked on top, gating on life MINUS flight_seconds, from when an impact was handed its wait as
+	// a flight as well as as a delay. It charged the same seconds twice, so a burst's light only began a
+	// whole flight after the burst itself did, and a burst shorter than that flight never lit at all. An
+	// impact carries no flight now (see cast()), and the subtraction went with it.
 	if (life < 0.0)
 	{
-		return false; // queued behind an earlier volley shot; nothing is burning yet
-	}
-	// An impact WAITS for the projectile before it plays, and it must not light the ground while it is
-	// waiting - that would put a pool at the target the instant the spell was cast.
-	const double play = fx.is_projectile ? life : life - fx.flight_seconds;
-	if (play < 0.0)
-	{
-		return false;
+		return false; // queued behind an earlier volley shot, or waiting on its cause; nothing burns yet
 	}
 	// A PROCEDURAL BOLT has no sheet, so nothing about it can be derived from pixels - it emits from its
-	// AUTHORED beam colours instead (design/effects.md 10c). One emitter at the channel's midpoint, sized
-	// to half its span, so the whole length of the bolt lights rather than one end of it.
+	// AUTHORED beam colours instead (design/effects.md 10c), as a PATH along the channel it actually drew.
 	if (fx.layer->beam.enabled)
 	{
-		const double span = std::hypot(fx.to_x + fx.off_x - fx.from_x, fx.to_y + fx.off_y - fx.from_y);
+		if (fx.bolt_path.size() < 2)
+		{
+			return false; // no channel this frame (between flickers, or already dead)
+		}
+		// THE BOLT'S OWN CLOCK IS `life`, and nothing subtracted from it. The geometry and the draw both
+		// phase off life, and this once phased off life MINUS the flight - so the light ran a whole flight
+		// time behind the bolt it belongs to. Measured off a recording: the channel reached full brightness
+		// during the bolt's FADE, well after the strike had visibly happened. A beam does not fly; there is
+		// no flight for its light to wait out. (Nothing subtracts a flight anywhere here now - no impact
+		// carries one - so this alias is kept for what it SAYS at each phase test below.)
+		const double beam_life = life;
 		// THE LIGHT RIDES THE STRIKE'S OWN FOUR PHASES, and the peak is the RETURN STROKE - a bolt is
 		// brightest when it connects and the surge races back up from the ground (user), not when the
 		// leader is still groping for it. A linear decay from the cast, which is what this was, put the
@@ -1567,42 +1734,74 @@ bool spell_player::world_sprite_light(std::size_t index, light_emitter& out) con
 		const double surge_end = leader_end + b.surge_seconds;
 		const double hold_end = surge_end + b.hold_seconds;
 		double fade = 0.0;
-		if (play < leader_end)
+		if (beam_life < leader_end)
 		{
 			fade = b.leader_alpha; // the channel gropes downward, dim
 		}
-		else if (play < surge_end && b.surge_seconds > 0.0)
+		else if (beam_life < surge_end && b.surge_seconds > 0.0)
 		{
 			// contact: the return stroke climbs the channel and everything it passes snaps to full
 			fade = b.leader_alpha
-			       + (1.0 - b.leader_alpha) * ((play - leader_end) / b.surge_seconds);
+			       + (1.0 - b.leader_alpha) * ((beam_life - leader_end) / b.surge_seconds);
 		}
-		else if (play < hold_end)
+		else if (beam_life < hold_end)
 		{
 			fade = 1.0; // the solidified channel burning at peak
 		}
 		else if (b.fade_seconds > 0.0)
 		{
-			fade = std::clamp(1.0 - (play - hold_end) / b.fade_seconds, 0.0, 1.0);
+			fade = std::clamp(1.0 - (beam_life - hold_end) / b.fade_seconds, 0.0, 1.0);
 		}
 		out = light_emitter{};
-		// AT THE IMPACT, not the channel's midpoint: the strike lights the ground where it connects, which
-		// is also where the return stroke starts and the whole thing is brightest.
+		// THE LIGHT IS THE CHANNEL. A bolt is long and thin and very nearly vertical, so a pool taken from
+		// its horizontal span collapsed to narrower than the bolt itself and it lit a disc at the impact
+		// instead of its own length (user, with a capture; the radius floor that used to patch that is
+		// gone with it). The caller reads bolt_path and declares a path emitter - see world_sprite_light's
+		// caller, which owns the controller's point buffer.
+		//
+		// The IMPACT still anchors everything that is a point rather than a line: the depth row, the
+		// height a shadow projects from, and where the return stroke starts and the channel is brightest.
 		out.world_x = fx.to_x + fx.off_x;
 		out.world_y = fx.to_y + fx.off_y;
 		out.height = std::max(1.0, fx.elevation); // a bolt is in the air; it must have height to cast by
 		out.depth_tile_y = static_cast<int>(std::floor(out.world_y / hb::shared::game::tile_pixels));
 		out.depth_tile_x = static_cast<int>(std::floor(out.world_x / hb::shared::game::tile_pixels));
-		out.shape = light_shape::radial;
-		// REACH IS THE CHANNEL'S LENGTH, not its horizontal span. A strike from the sky is very nearly
-		// vertical, so `span` is about zero and a radius taken from it collapsed to a pool narrower than
-		// the bolt itself - the channel lit nothing around it (user, with a capture). The drop counts, and
-		// a floor keeps even a short bolt lighting like lightning rather than like a spark.
-		out.radius = std::max({span, fx.elevation, beam_min_light_reach});
-		out.radius_y = out.radius * light_ground_iso_ratio;
+		// HALF-WIDTH of the lit channel, not a pool radius: a line falls off sideways only. Scaled from the
+		// bolt's own drawn width so a fatter channel lights a wider swath, then bounded absolutely and
+		// against the run it lights - see the constants.
+		double channel_length = 0.0;
+		for (std::size_t seg = 0; seg + 1 < fx.bolt_path.size(); ++seg)
+		{
+			channel_length += std::hypot(fx.bolt_path[seg + 1].x - fx.bolt_path[seg].x,
+			                             fx.bolt_path[seg + 1].y - fx.bolt_path[seg].y);
+		}
+		// THE FLOOR IS WHAT MATTERS HERE, not the gain: our authored glow_width is far smaller than
+		// master's, so master's formula alone collapses the ribbon to nothing. But the floor is a HALF
+		// width, and it was inherited from the old radial POOL radius - which made the ribbon 384 px
+		// across against master's 200 px cap, and a band that wide over a bolt's whole length whites out
+		// the screen (user, with a capture). A pool's radius and a ribbon's half-width are not the same
+		// quantity and must not share a number.
+		out.radius = std::max(fx.layer->beam.glow_width * beam_light_width_gain, beam_min_channel_half_width);
+		// but never wider than the run it lights, or a short fork becomes a blob bigger than the branch
+		// that cast it
+		out.radius = std::min({out.radius, max_beam_light_width,
+		                       std::max(channel_length * max_beam_light_width_per_length,
+		                                beam_min_channel_half_width)});
+		out.radius_y = out.radius;
 		out.tint = fx.layer->beam.glow; // the channel's own glow colour, not the white-hot core
-		out.intensity = static_cast<float>(fade * fx.layer->light_resolved.gain);
-		out.casts_shadow = fx.layer->light_resolved.casts_shadow;
+		// PATH_LIGHT IS THE SPELL'S OWN KNOB, and it is already authored - Lightning says 2.0. It carries
+		// the channel's brightness rather than the light block's gain, because a procedural bolt has no
+		// effects.json entry for a gain to have come from in the first place.
+		//
+		// CLAMPED ON THE PRODUCT, which is the only place the bound can hold. path_light has a ceiling of
+		// its own, and that ceiling was documented as the thing keeping a typo from costing thousands of
+		// quads - but it guards one factor of three. The gain beside it comes from the layer's light block,
+		// and what the caller spends is the product: draw_channel_light turns whatever this puts past 1.0
+		// into whole additive passes and draws each of them along every segment of the spine. So the number
+		// that has to be bounded is this one, after the multiply.
+		out.intensity = static_cast<float>(std::min(
+			fade * fx.layer->beam.path_light * fx.layer->light_resolved.gain, max_beam_light_intensity));
+		out.produces_shadows = fx.layer->light_resolved.produces_shadows;
 		out.visible_source = false;
 		// soft, like every other effect underlay - a defined rim is a lamp's idiom, and a bolt throwing a
 		// hard-edged disc onto the ground is the opposite of what a flash of lightning does
@@ -1645,26 +1844,48 @@ bool spell_player::world_sprite_emits_light(std::size_t index) const
 	return fx.layer->beam.enabled || !fx.layer->effect.empty();
 }
 
-void spell_player::draw_world_light(std::size_t index, renderer& target, const camera& view) const
+void spell_player::draw_world_light(std::size_t index, renderer& target, const camera& view,
+                                    effect_player::light_tier tier) const
 {
 	const live_fx& fx = m_live[index];
-	if (fx.layer == nullptr || !fx.layer->light_resolved.present || fx.layer->effect.empty())
+	if (fx.layer == nullptr || !fx.layer->light_resolved.present)
 	{
 		return;
 	}
-	const double life = fx.elapsed - fx.start_delay;
-	if (life < 0.0 || (!fx.is_projectile && life < fx.flight_seconds))
-	{
-		return; // queued, or an impact still waiting on its projectile
-	}
-	// A BOLT blits its own geometry into the light buffer: it has no lightmap to draw, and this is what
-	// stops the night dimming it - the buffer saturates along the channel, so the multiply becomes an
-	// identity where the bolt is and the sprite pass (which is still depth-sorted) shows it at full
-	// strength. Same fix the authored effects got, by the only route a procedural effect has.
+	// A BOLT DOES NOT BLIT ITSELF HERE, and the branch that used to say it did could never run at all: it
+	// sat BELOW an early return on an empty effect id, and a beam layer names no effect - every authored
+	// one (lightning, lightning_bolt, lightning_strike) carries a beam block and nothing else. The comment
+	// on that branch claimed it was what stopped the night dimming the channel, which left a piece of dead
+	// code documented as load-bearing.
+	//
+	// WHAT ACTUALLY CARRIES THE BOLT INTO THE LIGHT BUFFER is the sprite path: world_sprite_emits_light
+	// reports a beam layer as lit, so the caller draws its SPRITE inside the light layer as well as in the
+	// depth-sorted pass, and draw_world_sprite draws a beam by drawing the bolt. The buffer saturates
+	// along the channel, the multiply becomes an identity there, and the night cannot dim it - the same
+	// result the comment described, by the route a procedural effect actually takes.
+	//
+	// So a beam stops here, in BOTH tiers, and letting it past would only do harm. In the spill tier it
+	// would draw the very same bolt the sprite path already draws, twice per frame at full strength; in
+	// the core tier there is nothing to draw, because a procedural bolt has no level curve to split an
+	// over-expose share out of (its excess reaches that tier as a path emitter instead - see
+	// world_sprite_light and the caller's channel pass). And should a beam layer ever also name an effect,
+	// that sheet is not drawn either - draw_world_sprite returns after the bolt - so its lightmap would be
+	// light with no art under it.
 	if (fx.layer->beam.enabled)
 	{
-		draw_beam(fx, target, view, life);
 		return;
+	}
+	if (fx.layer->effect.empty())
+	{
+		return; // a pure timing layer: no sheet, so no baked lightmap to blit
+	}
+	const double life = fx.elapsed - fx.start_delay;
+	// NOT BEGUN. An impact's wait for whatever causes it is spent in its start_delay, before its life
+	// starts at all, so this one test covers it; there used to be a second test against flight_seconds
+	// here, and it charged an impact the same wait a SECOND time - see the impact spawn in cast().
+	if (life < 0.0)
+	{
+		return; // queued behind an earlier volley shot, or still waiting on what causes it
 	}
 	double ground_x = 0.0;
 	double ground_y = 0.0;
@@ -1687,7 +1908,7 @@ void spell_player::draw_world_light(std::size_t index, renderer& target, const c
 	// the SAME point the sprite draws at, lift included - the light is the art's own pixels, so it has to
 	// land on the art
 	m_effects.draw_light_frame(fx.layer->effect, fx.layer->light_resolved, frame, ground_x,
-	                          ground_y - elev, target, view);
+	                          ground_y - elev, target, view, tier);
 }
 
 void spell_player::draw_world_sprite(std::size_t index, renderer& target, const camera& view) const
@@ -1737,6 +1958,33 @@ void spell_player::draw_world_sprite(std::size_t index, renderer& target, const 
 		m_effects.draw_frame(target, view, layer.effect, *frame, fx.to_x + fx.off_x,
 		                     fx.to_y + fx.off_y - instance_elevation(fx, life), blend, layer.tint);
 	}
+}
+
+bool spell_player::world_sprite_casts_shadow(std::size_t index) const
+{
+	const live_fx& fx = m_live[index];
+	// THESE ARE draw_world_shadow's OWN first two tests, verbatim and in its order, and the return below is
+	// the flag both of its draw_effect_shadow calls end in. That is the whole of why the two cannot drift:
+	// there is no rule stated here that the draw does not also apply, and effect_player::casts_shadow reads
+	// the same resolved flag draw_effect_shadow tests - load() has already folded "a thing that glows is not
+	// an obstruction" into it, so neither side re-derives that rule either.
+	if (fx.layer == nullptr || fx.layer->effect.empty())
+	{
+		return false;
+	}
+	// A BEAM LAYER falls out on the empty-effect test above, which is exactly where the draw ignores it too:
+	// a bolt is drawn as geometry rather than off a sheet, so a beam layer normally names no effect at all
+	// (layer_spawns exists precisely so such a layer still spawns).
+	//
+	// There is deliberately NO beam.enabled test of its own here. draw_world_shadow has none, so a layer
+	// that carried a beam AND named a shadow-casting effect would still get that effect's silhouette drawn -
+	// and a beam test here would then be this predicate answering false about a draw that happens, which is
+	// the one direction it must never be wrong in.
+	//
+	// The single thing it cannot see is a sheet that failed to load: draw_effect_shadow returns on that as
+	// well, and effect_player exposes no accessor for it. Conservative in the same direction as everything
+	// else here - a wasted empty pass at worst, never a dropped shadow.
+	return m_effects.casts_shadow(fx.layer->effect);
 }
 
 void spell_player::draw_world_shadow(std::size_t index, renderer& target, const camera& view,

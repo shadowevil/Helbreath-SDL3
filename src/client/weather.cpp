@@ -1,6 +1,6 @@
 #include "weather.h"
 
-#include "ui_effects.h" // make_ring (the ripple) + make_flat_glow (the cloud puffs)
+#include "ui_effects.h" // make_ring / make_cloud_puff / make_shaft, and the shared glow_falloff profile
 
 #include <algorithm>
 #include <cmath>
@@ -21,19 +21,25 @@ constexpr weather_tuning weather_tunings[weather_type_count] = {
 	{380, 700.0f, 16.0f, 20.0f, 4, 0.24}, // thunderstorm
 };
 
-// Cloud cover per density anchor: how many clusters roam each pattern tile, how dark a puff's
-// shadow is, and the flat ambient dimming that comes with the cover.
+// Cloud cover per density anchor: how many clusters roam each pattern tile, and how dark a puff's
+// shadow is.
+//
+// THERE IS NO FLAT DIMMING TERM ANY MORE, and its absence is the point. Each anchor used to carry a
+// `gloom` that darkened the whole sky by a fixed amount for the cover - which was the only way clouds
+// could dim anything back when the puffs were PAINTED OVER the frame rather than taken out of the sky.
+// Now that they occlude, that dimming is delivered where the clouds actually are, and keeping the flat
+// term as well charged for the same cover twice: an overcast paid once in the mask and again in the
+// ambient (user). Storm gloom is a different thing and survives - see ambient_gloom.
 struct cloud_tuning
 {
 	int cluster_count; // per pattern tile (cloud_pattern_period squared of world)
 	float shadow_alpha;
-	double gloom;
 };
 constexpr cloud_tuning cloud_tunings[cloud_density_count] = {
-	{0, 0.0f, 0.0},    // clear
-	{12, 46.0f, 0.03}, // light
-	{26, 60.0f, 0.08}, // cloudy
-	{46, 74.0f, 0.14}, // dense
+	{0, 0.0f},   // clear
+	{12, 46.0f}, // light
+	{26, 60.0f}, // cloudy
+	{46, 74.0f}, // dense
 };
 
 // The tier rows are ANCHORS on the continuous 0..1 levels; every in-between value interpolates its
@@ -41,6 +47,23 @@ constexpr cloud_tuning cloud_tunings[cloud_density_count] = {
 [[nodiscard]] double lerp(double from, double to, double amount)
 {
 	return from + (to - from) * amount;
+}
+
+// One channel blended along the day curve. Both the cloud shadows and the light shafts pick a warm
+// daytime colour and a cool night one and cross-fade on the same strength, and both had their own
+// identical copy of this.
+[[nodiscard]] std::uint8_t blend_day_night(std::uint8_t day_channel, std::uint8_t night_channel,
+                                           double day_strength)
+{
+	return static_cast<std::uint8_t>(
+		std::lround(night_channel + (day_channel - night_channel) * day_strength));
+}
+
+[[nodiscard]] color blend_day_night(const color& day, const color& night, double day_strength)
+{
+	return color{blend_day_night(day.r, night.r, day_strength),
+	             blend_day_night(day.g, night.g, day_strength),
+	             blend_day_night(day.b, night.b, day_strength), 0};
 }
 
 [[nodiscard]] weather_tuning weather_tuning_at(double level01)
@@ -83,7 +106,6 @@ constexpr cloud_tuning cloud_tunings[cloud_density_count] = {
 	blended.cluster_count =
 		static_cast<int>(std::lround(lerp(a.cluster_count, b.cluster_count, amount)));
 	blended.shadow_alpha = static_cast<float>(lerp(a.shadow_alpha, b.shadow_alpha, amount));
-	blended.gloom = lerp(a.gloom, b.gloom, amount);
 	return blended;
 }
 
@@ -151,6 +173,53 @@ constexpr float cloud_drift_speed = 14.0f; // px/s along the wind
 constexpr color cloud_shadow_day{64, 58, 32, 0};
 constexpr color cloud_shadow_night{34, 42, 66, 0};
 
+// THE SHORTEST SEPARATION ON THE PATTERN TORUS. The cloud field wraps every cloud_pattern_period, so a
+// raw difference is not a distance: a cluster sitting just past one edge of the period is a close
+// neighbour of a point just inside the other, and subtracting says it is a whole period away. Folding
+// into [-half_period, +half_period] is what makes "how far is this cluster from that sample" mean the
+// same thing everywhere in the pattern.
+//
+// It is ONE function now. Both consumers of pattern space - the collision scan that places a strike and
+// the coverage sampler that gates a shaft - carried their own private lambda copy of these four lines,
+// which is one copy too many for a rule keyed off a tuning constant: change the period and a missed copy
+// does not fail to build, it just quietly disagrees about who is next to whom.
+//
+// It cannot sit up beside lerp with the other small helpers, tempting as that is - it folds by
+// cloud_pattern_period, which is declared with the cloud constants just above and not before them.
+[[nodiscard]] double wrap_delta(double delta)
+{
+	constexpr double half_period = cloud_pattern_period / 2.0;
+	delta = std::fmod(delta + half_period, static_cast<double>(cloud_pattern_period));
+	if (delta < 0.0)
+	{
+		delta += cloud_pattern_period;
+	}
+	return delta - half_period;
+}
+
+// Light shafts: candidate holes in the deck, gated by what the clouds actually do over them. The count
+// is generous because most are shut at any moment - only the ones that measure open get drawn.
+constexpr int shaft_count = 26;
+constexpr int shaft_texture_size = 128;
+constexpr float shaft_width_min = 70.0f;  // how wide the hole is, world px
+constexpr float shaft_width_max = 165.0f;
+constexpr float shaft_screen_length = 520.0f; // drawn reach; longer than the view, so it comes in from
+                                              // off the top rather than starting in mid-air
+constexpr float shaft_ground_flare = 1.45f;   // how much wider it is where it lands
+constexpr float shaft_peak_alpha = 46.0f;     // an atmosphere, not a spotlight
+constexpr float shaft_min_openness = 0.12f;   // below this the hole is not worth a draw call
+constexpr double shaft_cover_floor = 0.10;    // no cloud, no holes, no shafts
+constexpr double shaft_cover_full = 0.42;     // by here the sky has enough structure for full rays
+constexpr double shaft_breath_speed = 0.55;
+constexpr double shaft_breath_depth = 0.18;
+// Warm gold under the sun, cold blue under the moon. THESE ARE ADDITIVE TINTS, which is why the night
+// one is so much more saturated than a blue you would pick as paint: adding a channel can only ever
+// brighten, so a tint whose red sits near its blue lifts everything at once and reads as a white wash.
+// The colour has to come out of the RATIO between channels, not from the shade the numbers look like.
+constexpr color shaft_day{255, 226, 158, 0};
+constexpr color shaft_night{58, 108, 235, 0};
+constexpr double moon_shaft_strength = 0.70; // against a noon sun; see weather_system::moon_shaft_share
+
 // Lightning (thunderstorm only): born where two clouds COLLIDE - the strike pins to the nearest
 // colliding pair's midpoint and spans DOUBLE the producing cloud's size (user spec: the whole-view
 // wash left no findable edge). Its LIFE runs three phases (user spec): the radius BLOOMS out quickly
@@ -167,13 +236,21 @@ constexpr double lightning_dim_max_seconds = 0.40;
 constexpr double lightning_shrink_seconds = 0.18;      // the dim patch pulls in and is gone
 constexpr double lightning_residual_brightness = 0.18; // the lingering glow before the shrink
 constexpr double lightning_flash_cloud_scale = 2.0;   // flash radius = this x the producing cloud
+// The channel the strike comes down. It reaches from the cloud deck to the ground, so most of it is
+// off the top of the view and what you see is the last stretch arriving - which is what a strike looks
+// like from underneath it.
+constexpr double strike_channel_height = 900.0; // world px above the ground it lands on
+constexpr double strike_lean_max = 260.0;       // how far off vertical the top can sit
+constexpr int strike_subdivisions = 5;          // 2 points -> 33
+constexpr double strike_jitter_pixels = 86.0;   // the first break's sideways throw
+constexpr double strike_jitter_falloff = 0.55;  // and how much smaller each pass gets
 constexpr double lightning_collision_fraction = 0.75; // how deeply clouds must overlap to "collide"
 // How bright the strike reads at its centre at peak, on the 0..1 scale the rest of the lighting uses.
 // It lit the scene and cast shadows through this; now it is only the envelope the ambient director
 // tests for a rising edge, and it is kept in those units so the strike still describes itself the way
 // the emitter that returns will need it to (design/plans/lighting-rework.md 1a).
 constexpr double lightning_peak_strength = 0.85;
-constexpr int flat_glow_texture_size = 256;
+constexpr int cloud_puff_texture_size = 256;
 
 constexpr std::uint64_t weather_seed = 0x7261696eull; // fixed ("rain") -> reproducible captures
 
@@ -295,6 +372,16 @@ void weather_system::seed_cloud_field()
 				cluster.extent, std::hypot(puff.offset_x, puff.offset_y) + puff.radius);
 		}
 	}
+	// the shaft candidates share the pattern space but not the cluster positions - they are laid down
+	// independently and then measured against whatever cloud happens to sit over them
+	m_shafts.resize(static_cast<std::size_t>(shaft_count));
+	for (light_shaft& shaft : m_shafts)
+	{
+		shaft.base_x = static_cast<float>(m_rng.range_real(0.0, cloud_pattern_period));
+		shaft.base_y = static_cast<float>(m_rng.range_real(0.0, cloud_pattern_period));
+		shaft.width = static_cast<float>(m_rng.range_real(shaft_width_min, shaft_width_max));
+		shaft.phase = static_cast<float>(m_rng.range_real(0.0, std::numbers::pi * 2.0));
+	}
 }
 
 float weather_system::cloud_presence(const cloud& cluster) const
@@ -399,17 +486,8 @@ void weather_system::begin_strike()
 	double best_extent = fallback_extent;
 	double best_distance = std::numeric_limits<double>::max();
 	const double drift = m_drift_seconds * cloud_drift_speed;
-	constexpr double half_period = cloud_pattern_period / 2.0;
-	// wrap-aware separation on the pattern torus: the shortest of the mirrored distances
-	const auto wrap_delta = [&](double delta)
-	{
-		delta = std::fmod(delta + half_period, cloud_pattern_period);
-		if (delta < 0.0)
-		{
-			delta += cloud_pattern_period;
-		}
-		return delta - half_period;
-	};
+	// separations below are wrap-aware: the file-local wrap_delta, shared with the coverage sampler
+	// (it used to be a private lambda here and a second identical one there)
 	// only clouds that are substantially materialized can collide (half presence or better)
 	constexpr float collision_presence_floor = 0.5f;
 	for (std::size_t i = 0; i < m_cloud_blobs.size(); ++i)
@@ -458,29 +536,111 @@ void weather_system::begin_strike()
 	m_flash_x = static_cast<float>(best_x);
 	m_flash_y = static_cast<float>(best_y);
 	m_flash_radius = static_cast<float>(best_extent * lightning_flash_cloud_scale);
+	build_strike_path();
 }
 
-void weather_system::draw_cloud_shadows(renderer& target)
+void weather_system::build_strike_path()
+{
+	// MIDPOINT DISPLACEMENT: start with the straight line from the cloud to the ground, then repeatedly
+	// break every segment at its middle and push that break sideways. The jitter halves each pass, so the
+	// first passes decide the bolt's big lean and the last ones only roughen it - which is what gives a
+	// channel its shape at every scale instead of an evenly wiggly line.
+	//
+	// The lean is rolled once and applied at the TOP, so a bolt comes down at an angle rather than
+	// straight into the floor - a perfectly vertical strike reads as a dropped rod.
+	const double lean = m_rng.range_real(-strike_lean_max, strike_lean_max);
+	m_strike_path.clear();
+	m_strike_path.push_back(world_point{m_flash_x + lean, m_flash_y - strike_channel_height});
+	m_strike_path.push_back(world_point{m_flash_x, m_flash_y});
+	// a plain local: this runs once per strike, every 6-16 seconds, so a member reused across calls
+	// would be saving an allocation nobody is making often enough to notice
+	std::vector<world_point> broken;
+	for (int pass = 0; pass < strike_subdivisions; ++pass)
+	{
+		const double jitter = strike_jitter_pixels * std::pow(strike_jitter_falloff, pass);
+		broken.clear();
+		for (std::size_t i = 0; i + 1 < m_strike_path.size(); ++i)
+		{
+			const world_point a = m_strike_path[i];
+			const world_point b = m_strike_path[i + 1];
+			broken.push_back(a);
+			const double dx = b.x - a.x;
+			const double dy = b.y - a.y;
+			const double length = std::hypot(dx, dy);
+			if (length <= 0.0)
+			{
+				continue;
+			}
+			// pushed along the segment's own perpendicular, so the kink is across the bolt's direction of
+			// travel wherever that happens to point
+			const double offset = m_rng.range_real(-jitter, jitter);
+			broken.push_back(world_point{(a.x + b.x) * 0.5 - dy / length * offset,
+			                             (a.y + b.y) * 0.5 + dx / length * offset});
+		}
+		broken.push_back(m_strike_path.back());
+		m_strike_path.swap(broken);
+	}
+}
+
+// A LAYER, NOT A BACKDROP. Roughly a mile up in the fiction, and what matters mechanically is that it is
+// FINITE: an infinitely distant deck would drop its shadow straight down and throw parallel shafts, where
+// a layer at a real height offsets its shadow with the sun and spreads its shafts as they descend.
+// Tuned as a multiple of the tile size so it scales with the world rather than with a screen.
+double weather_system::cloud_altitude_pixels()
+{
+	// ~44 tiles up. Stated in world px rather than tiles so this file keeps its very short include list -
+	// it pulls in no game constants today and one altitude is not worth changing that.
+	return 1408.0;
+}
+
+double weather_system::moon_shaft_share()
+{
+	return moon_shaft_strength;
+}
+
+void weather_system::draw_cloud_shadows(renderer& target, cloud_mode mode, float ground_offset_x,
+                                        float ground_offset_y)
 {
 	if (m_cloud_blobs.empty())
 	{
 		return;
 	}
-	if (m_flat_glow == nullptr)
+	if (m_cloud_puff == nullptr)
 	{
-		m_flat_glow = make_flat_glow(target, flat_glow_texture_size);
+		m_cloud_puff = make_cloud_puff(target, cloud_puff_texture_size);
 	}
-	const rect glow_source{0, 0, flat_glow_texture_size, flat_glow_texture_size};
-	// the shadow tint: warm dark-yellow by day, cool blue by night, riding the same day curve as
-	// the rest of the lighting (subtle on purpose - just enough color to give the coverage depth)
-	const auto blend = [&](std::uint8_t day_channel, std::uint8_t night_channel)
-	{
-		return static_cast<std::uint8_t>(
-			std::lround(night_channel + (day_channel - night_channel) * m_day_strength));
-	};
-	const color shadow_tint{blend(cloud_shadow_day.r, cloud_shadow_night.r),
-	                        blend(cloud_shadow_day.g, cloud_shadow_night.g),
-	                        blend(cloud_shadow_day.b, cloud_shadow_night.b), 0};
+	const rect glow_source{0, 0, cloud_puff_texture_size, cloud_puff_texture_size};
+	// AS AN OCCLUDER THE COLOUR GOES, and that is the point rather than a loss. These puffs land in a
+	// shadow mask that MULTIPLIES, so a neutral grey removes a fraction of the sky's light and lets what
+	// remains keep its own colour - which is already the moon and skyglow the fill provides. The tinted
+	// version had to invent a colour for shade because it was painting over the frame instead of taking
+	// light out of it, and that is exactly the "occludes AND colours" conflation the plan flagged.
+	//
+	// WHAT THE A/B ACTUALLY COMPARES, spelled out because the honest answer changed when the flat ambient
+	// term was deleted. It compares the MECHANISM, not the old frame. Both branches lay down the same puffs
+	// in the same
+	// places at the same alpha; the only difference is the operator - a mask multiply here, a coloured
+	// alpha-over there - which is exactly the "occludes, or occludes AND colours" question worth judging
+	// side by side, and arguably a cleaner experiment than the one it replaced.
+	//
+	// It is NOT the pre-occlusion frame any more. That frame also carried a flat ambient dimming per
+	// cover tier (cloud_tuning::gloom, 0.03 / 0.08 / 0.14 across light / cloudy / dense), and deleting
+	// that was right for the occluder - it billed one overcast twice - but it left for BOTH branches, so
+	// the tint path is now the old tint MINUS the old ambient.
+	//
+	// The flat term cannot be restored from inside this function, which is why this says so rather than
+	// doing it. It reaches the frame through ambient_gloom(), which the caller reads ONCE at the top of
+	// the frame to scale the celestial fills - before it knows which branch this call will take - and
+	// there is no bounded "dim the whole light buffer" primitive available here to stand in for it:
+	// add_light_fill only ever ADDS, and a view-sized fill_rect would miss the buffer's smooth-scroll
+	// margin, which renderer.h warns about in as many words. Putting it back means gating the caller's
+	// own sky_keep on the same setting, on that side of the API.
+	//
+	// the shadow tint when it is a tint at all: warm dark-yellow by day, cool blue by night, riding the
+	// same day curve as the rest of the lighting
+	const color shadow_tint = mode == cloud_mode::occlude
+	                              ? color{0, 0, 0, 0}
+	                              : blend_day_night(cloud_shadow_day, cloud_shadow_night, m_day_strength);
 	const float shadow_alpha = cloud_tuning_at(m_clouds01).shadow_alpha;
 	// the widest a cluster can reach past its center - pattern instances beyond it cannot touch us
 	constexpr float cluster_extent = cloud_spread_x + cloud_puff_radius_max;
@@ -498,23 +658,37 @@ void weather_system::draw_cloud_shadows(renderer& target)
 		const double raw_y = cluster.base_y + drift * cluster.drift_scale * wind_shear;
 		const double wrapped_x = raw_x - cloud_pattern_period * std::floor(raw_x / cloud_pattern_period);
 		const double wrapped_y = raw_y - cloud_pattern_period * std::floor(raw_y / cloud_pattern_period);
-		// place every pattern instance whose art could touch the view
-		const double first_kx =
-			std::floor((m_view_left - cluster_extent - wrapped_x) / cloud_pattern_period);
+		// Place every pattern instance whose art could touch the view.
+		//
+		// THE VIEW IS TESTED IN CLOUD SPACE, which means backing the ground offset out of it: a puff is
+		// DRAWN at its cloud position plus the deck's displacement, so the clouds that can show are the
+		// ones whose position lands in (view - offset), not in the view itself. Culling against the raw
+		// view made clouds vanish as you walked away from them and pop back when you returned - the shadow
+		// was on screen while the cloud that cast it had been judged out of range (user report).
+		const double cull_left = m_view_left - static_cast<double>(ground_offset_x);
+		const double cull_top = m_view_top - static_cast<double>(ground_offset_y);
+		// CEIL on the lower bound, FLOOR on the upper: the first instance wanted is the smallest k at or
+		// AFTER the left edge, and floor returns the largest k at or before it - one whole column further
+		// out than anything that can be seen, plus the matching row, every frame.
+		const double first_kx = std::ceil((cull_left - cluster_extent - wrapped_x) / cloud_pattern_period);
 		const double last_kx =
-			std::floor((m_view_left + m_view_width + cluster_extent - wrapped_x) / cloud_pattern_period);
-		const double first_ky =
-			std::floor((m_view_top - cluster_extent - wrapped_y) / cloud_pattern_period);
+			std::floor((cull_left + m_view_width + cluster_extent - wrapped_x) / cloud_pattern_period);
+		const double first_ky = std::ceil((cull_top - cluster_extent - wrapped_y) / cloud_pattern_period);
 		const double last_ky =
-			std::floor((m_view_top + m_view_height + cluster_extent - wrapped_y) / cloud_pattern_period);
+			std::floor((cull_top + m_view_height + cluster_extent - wrapped_y) / cloud_pattern_period);
 		for (double ky = first_ky; ky <= last_ky; ky += 1.0)
 		{
 			for (double kx = first_kx; kx <= last_kx; kx += 1.0)
 			{
+				// THE SHADOW LANDS WHERE THE SUN PUTS IT, not directly underneath. The offset is the
+				// cloud layer's own displacement, worked out by the caller from the sun's real position
+				// and the deck's altitude - so cloud shadows slide across the map through the day and
+				// stretch out at dawn and dusk instead of sitting pinned beneath their cloud at noon
+				// forever.
 				const float center_x =
-					static_cast<float>(wrapped_x + kx * cloud_pattern_period - m_view_left);
+					static_cast<float>(wrapped_x + kx * cloud_pattern_period - m_view_left) + ground_offset_x;
 				const float center_y =
-					static_cast<float>(wrapped_y + ky * cloud_pattern_period - m_view_top);
+					static_cast<float>(wrapped_y + ky * cloud_pattern_period - m_view_top) + ground_offset_y;
 				// a materializing cloud grows from cloud_min_scale to full size while its shadow
 				// deepens with the same presence - and shrinks/fades the same way on the way out
 				const float grown = cloud_min_scale + (1.0f - cloud_min_scale) * presence;
@@ -525,13 +699,212 @@ void weather_system::draw_cloud_shadows(renderer& target)
 					// follows the LIVE cloud level, so a sliding cover deepens in place.
 					const float radius = puff.radius * grown;
 					target.draw_tinted_scaled(
-						*m_flat_glow, glow_source, center_x + puff.offset_x * grown - radius,
+						*m_cloud_puff, glow_source, center_x + puff.offset_x * grown - radius,
 						center_y + puff.offset_y * grown - radius * cloud_squash, radius * 2.0f,
 						radius * cloud_squash * 2.0f,
 						color{shadow_tint.r, shadow_tint.g, shadow_tint.b,
 					          static_cast<std::uint8_t>(std::clamp(
 								  shadow_alpha * puff.alpha_scale * presence, 0.0f, 255.0f))});
 				}
+			}
+		}
+	}
+}
+
+// THIS MUST MEASURE THE PUFF THAT IS ACTUALLY DRAWN, and twice now it has not. Read
+// draw_cloud_shadows beside it before touching either: every term below is there to match a term of
+// that draw, and the two going out of step is not a visible bug in the clouds - it is a bug in the
+// SHAFTS, which ask this function whether they have a hole to shine through and get told about a sky
+// that is not on screen.
+//
+// A PREVIOUS PASS FIXED ONLY THE FALLOFF CURVE. It replaced a re-typed profile with a call to
+// glow_falloff and left a comment claiming the sampler now used "the SAME profile the puff is drawn
+// with" - true of the curve, false of the two things that decide where the curve is evaluated at all:
+//
+//   SHAPE. The draw is an ELLIPSE - draw_tinted_scaled is handed half-extents (radius,
+//   radius * cloud_squash), so a puff's shadow reaches only 0.62 of its width in y. This tested a
+//   CIRCLE: cloud_squash appeared nowhere in it. Take a 200 px puff and sample below its centre. At
+//   150 px the drawn shadow has been over since 124 px and the truth is 0, while the circle still
+//   reported 0.149; even at 100 px, genuinely inside the shadow, the circle read 0.453 against a true
+//   0.099. Open sky and thin fringe alike came back as cloud, at every one of the shaft candidates.
+//
+//   ACCUMULATION. The draw ALPHA-COMPOSITES its overlapping puffs; this SUMMED them and clamped at the
+//   end. A cluster is 6 to 11 puffs scattered +/-170 px in y, so three or four routinely cover one
+//   sample: with the over-read above feeding it, the sum passed 1.0 well outside the cluster's real
+//   mass and clamped flat to 1.0 across its whole bounding disc. openness = (1 - coverage)^2 is then
+//   exactly 0, which is below shaft_min_openness, so the shaft was culled. It was culled precisely when
+//   the feature is supposed to work, too - shafts also need cover >= shaft_cover_floor before they
+//   switch on at all, so a sky with enough cloud to open the gate had, under this arithmetic, no gaps
+//   left to shine through. The rays were near-invisible at cloudy and dense.
+//
+// The compositing recurrence below is what alpha-over converges to: laying alpha a over an accumulated
+// opacity c leaves c + a * (1 - c), i.e. 1 - the product of the transmittances, which is the same
+// number the renderer ends up with pixel by pixel.
+//
+// ONE TERM OF THE DRAW IS DELIBERATELY ABSENT: shadow_alpha. The draw multiplies by it because that is
+// how DARK a cloud's shadow is painted; this function answers how much CLOUD is overhead, which is
+// geometry and stays 0..1 whatever the shade is tuned to. Folding it in would cut every reading to
+// under a third of itself - the table runs 46 to 74 out of 255 - and report a dense overcast as open
+// sky. How cloudy it is enters the shafts separately, as the cover ramp in draw_light_shafts.
+float weather_system::cloud_coverage_at(double pattern_x, double pattern_y, double drift) const
+{
+	float coverage = 0.0f;
+	for (const cloud& cluster : m_cloud_blobs)
+	{
+		const float presence = cloud_presence(cluster);
+		if (presence <= 0.0f)
+		{
+			continue;
+		}
+		const double raw_x = cluster.base_x - drift * cluster.drift_scale;
+		const double raw_y = cluster.base_y + drift * cluster.drift_scale * wind_shear;
+		const double grown = cloud_min_scale + (1.0 - cloud_min_scale) * presence;
+		const double to_x = wrap_delta(raw_x - pattern_x);
+		const double to_y = wrap_delta(raw_y - pattern_y);
+		// A CONSERVATIVE box, and it stays square on purpose. cluster.extent is the farthest any puff's
+		// rim reaches at full size, so it over-covers in y twice over - the puffs are squashed by
+		// cloud_squash and grown is at most 1 - but a reject here must never drop a puff that would have
+		// contributed, and squeezing the y bound to buy a handful of skipped ellipse tests is not worth
+		// the chance of getting that inequality subtly wrong.
+		if (std::abs(to_x) > cluster.extent || std::abs(to_y) > cluster.extent)
+		{
+			continue; // this cluster cannot reach the sample, whatever its puffs are doing
+		}
+		for (const cloud_puff& puff : cluster.puffs)
+		{
+			// the draw's destination rect, term for term: centre at the puff's grown offset from the
+			// cluster, half-width radius, half-height radius * cloud_squash
+			const double radius_x = puff.radius * grown;
+			const double radius_y = radius_x * cloud_squash;
+			const double delta_x = to_x + puff.offset_x * grown;
+			const double delta_y = to_y + puff.offset_y * grown;
+			// the texture's own falloff coordinate: 0 at the centre, 1 at the rim OF THAT ELLIPSE, which
+			// is what the scaled blit stretches its radial profile across
+			const double normalized = std::hypot(delta_x / radius_x, delta_y / radius_y);
+			if (normalized >= 1.0)
+			{
+				continue; // outside the shape that gets drawn, so it contributes nothing
+			}
+			// the same profile by calling the same function with the same constants (see make_cloud_puff),
+			// scaled by the same two per-puff terms the draw's alpha carries
+			const auto contribution =
+				static_cast<float>(glow_falloff(normalized, cloud_puff_core, cloud_puff_tail_power))
+				* puff.alpha_scale * presence;
+			// COMPOSITE, DO NOT SUM - the puffs overlap and the renderer blends them, so what stacks is
+			// the transmittance, not the opacity
+			coverage += contribution * (1.0f - coverage);
+		}
+	}
+	// each contribution is already 0..1 and the recurrence cannot leave that range, so this clamp is
+	// only insurance against float drift - it is no longer load-bearing the way it was when a sum of
+	// four overlapping puffs relied on it to stay a probability
+	return std::clamp(coverage, 0.0f, 1.0f);
+}
+
+void weather_system::draw_light_shafts(renderer& target, float ground_offset_x, float ground_offset_y,
+                                       float strength)
+{
+	if (m_shafts.empty() || strength <= 0.0f)
+	{
+		return;
+	}
+	// NO CLOUDS MEANS NO SHAFTS, and this is the gate that makes that true. Coverage alone cannot
+	// decide it: an empty sky measures as open EVERYWHERE, which would fill a clear noon with beams.
+	// A shaft needs something to be a hole IN, so it ramps in with the cover.
+	const auto activity = static_cast<float>(std::clamp(
+		(m_clouds01 - shaft_cover_floor) / (shaft_cover_full - shaft_cover_floor), 0.0, 1.0));
+	if (activity <= 0.0f)
+	{
+		return;
+	}
+	if (m_shaft_glow == nullptr)
+	{
+		m_shaft_glow = make_shaft(target, shaft_texture_size);
+	}
+	const rect shaft_source{0, 0, shaft_texture_size, shaft_texture_size};
+	// warm gold by day, pale blue by night - the same day curve the rest of the lighting rides
+	const color shaft_tint = blend_day_night(shaft_day, shaft_night, m_day_strength);
+	// THE DIRECTION A SHAFT RUNS is the line from the cloud down to the ground it lights, and both
+	// ends are already known: the ground point is the cloud's position plus the deck offset (exactly
+	// where its shadow would land), and the cloud is that offset back and one altitude UP. So the
+	// screen vector is the offset plus the height, and it comes out near-vertical at noon and strongly
+	// raked at dawn without any of it being angled by hand.
+	const auto altitude = static_cast<float>(cloud_altitude_pixels());
+	const float run_x = ground_offset_x;
+	const float run_y = ground_offset_y + altitude;
+	const float run_length = std::hypot(run_x, run_y);
+	if (run_length <= 1.0f)
+	{
+		return;
+	}
+	const float dir_x = run_x / run_length;
+	const float dir_y = run_y / run_length;
+	const float normal_x = -dir_y;
+	const float normal_y = dir_x;
+	const double drift = m_drift_seconds * cloud_drift_speed;
+	for (const light_shaft& shaft : m_shafts)
+	{
+		// a shaft rides the deck at the base drift rate; the clusters that gate it drift at their own
+		// scales, so holes open and close over it and the beams sweep rather than blink in place
+		const double raw_x = shaft.base_x - drift;
+		const double raw_y = shaft.base_y + drift * wind_shear;
+		const double wrapped_x = raw_x - cloud_pattern_period * std::floor(raw_x / cloud_pattern_period);
+		const double wrapped_y = raw_y - cloud_pattern_period * std::floor(raw_y / cloud_pattern_period);
+		// cull in cloud space, the same correction the shadows needed: the quad is DRAWN offset, so
+		// what matters is whether its position lands in (view - offset), generously margined because a
+		// shaft reaches a long way up and to the side of the point it lands on
+		const double cull_left = m_view_left - static_cast<double>(ground_offset_x);
+		const double cull_top = m_view_top - static_cast<double>(ground_offset_y);
+		const double margin = shaft_screen_length + shaft.width * shaft_ground_flare;
+		// ceil/floor, for the reason spelled out in draw_cloud_shadows
+		const double first_kx = std::ceil((cull_left - margin - wrapped_x) / cloud_pattern_period);
+		const double last_kx =
+			std::floor((cull_left + m_view_width + margin - wrapped_x) / cloud_pattern_period);
+		const double first_ky = std::ceil((cull_top - margin - wrapped_y) / cloud_pattern_period);
+		const double last_ky =
+			std::floor((cull_top + m_view_height + margin - wrapped_y) / cloud_pattern_period);
+		for (double ky = first_ky; ky <= last_ky; ky += 1.0)
+		{
+			for (double kx = first_kx; kx <= last_kx; kx += 1.0)
+			{
+				const double sample_x = wrapped_x + kx * cloud_pattern_period;
+				const double sample_y = wrapped_y + ky * cloud_pattern_period;
+				const float coverage = cloud_coverage_at(sample_x, sample_y, drift);
+				// squared, so a shaft goes out decisively as cloud closes over it instead of lingering
+				// as a ghost under half a puff
+				const float openness = (1.0f - coverage) * (1.0f - coverage);
+				if (openness <= shaft_min_openness)
+				{
+					continue;
+				}
+				// a slow breath, its own for each shaft: air moves, and a beam that holds perfectly
+				// steady reads as a painted triangle
+				const auto breath = static_cast<float>(
+					1.0 + shaft_breath_depth * std::sin(m_drift_seconds * shaft_breath_speed + shaft.phase));
+				const float alpha = shaft_peak_alpha * openness * activity * strength * breath;
+				if (alpha < 1.0f)
+				{
+					continue;
+				}
+				const auto ground_x =
+					static_cast<float>(sample_x - m_view_left) + ground_offset_x;
+				const auto ground_y = static_cast<float>(sample_y - m_view_top) + ground_offset_y;
+				const float cloud_x = ground_x - dir_x * shaft_screen_length;
+				const float cloud_y = ground_y - dir_y * shaft_screen_length;
+				// A SHAFT WIDENS ON THE WAY DOWN. The sun's rays are parallel, so strictly it should
+				// not - but the deck is a mile up and not at infinity, and the spread is what stops the
+				// beam reading as a flat stripe laid over the picture.
+				const float top_half = shaft.width * 0.5f;
+				const float base_half = top_half * shaft_ground_flare;
+				// texture is length along X, width along Y: TL/BL are the cloud end, TR/BR the ground
+				const float corner_xs[4] = {cloud_x - normal_x * top_half, ground_x - normal_x * base_half,
+				                            ground_x + normal_x * base_half, cloud_x + normal_x * top_half};
+				const float corner_ys[4] = {cloud_y - normal_y * top_half, ground_y - normal_y * base_half,
+				                            ground_y + normal_y * base_half, cloud_y + normal_y * top_half};
+				target.draw_quad_additive(
+					*m_shaft_glow, shaft_source, corner_xs, corner_ys,
+					color{shaft_tint.r, shaft_tint.g, shaft_tint.b,
+				          static_cast<std::uint8_t>(std::clamp(alpha, 0.0f, 255.0f))});
 			}
 		}
 	}
@@ -651,10 +1024,27 @@ weather_system::flash_state weather_system::flash_now() const
 
 double weather_system::ambient_gloom() const
 {
-	// cloud cover and storm gloom stack, capped well below blackout - the scene must stay playable
-	constexpr double gloom_cap = 0.35;
-	const double total = cloud_tuning_at(m_clouds01).gloom + weather_tuning_at(m_weather01).gloom;
-	return std::min(total, gloom_cap);
+	// THE STORM ALONE, not the cover. What is left here is the haze a downpour puts BETWEEN you and
+	// everything - rain in the air, which dims the whole view and has no shape on the ground. The cover's
+	// own share was removed with cloud_tuning::gloom: the puffs occlude the sky directly now, so charging
+	// for them here as well dimmed an overcast twice over (user).
+	//
+	// Reads the CACHED tuning, which is what m_tuning exists for - re-interpolating the anchor table here
+	// is exactly the per-frame work set_levels does once so nothing downstream has to.
+	//
+	// THE CAP CANNOT BIND TODAY, and it is kept anyway - deliberately, so nobody reads it as an active
+	// clamp and nobody deletes it as dead weight. It used to bind: cover gloom topped out at 0.14 and
+	// storm gloom at 0.24, and a dense thunderstorm summed to 0.38. With cloud_tuning::gloom gone the
+	// most this can return is the thunderstorm anchor's own 0.24 (interpolation between two anchors
+	// never exceeds the larger), which is below 0.35 by a comfortable margin.
+	//
+	// What it guards is the TABLE, not the numbers currently in it. weather_tunings is tuning data that
+	// gets retuned by hand, and a storm pushed past a third would black the scene out with no build
+	// error and no obvious culprit; one comparison in a once-per-frame call is a cheap price for that
+	// never happening. Treat it as the ceiling storm gloom is allowed to be retuned up to, not as a
+	// calculation.
+	constexpr double gloom_cap = 0.35; // capped well below blackout - the scene must stay playable
+	return std::min(m_tuning.gloom, gloom_cap);
 }
 
 weather_system::flash_light weather_system::current_flash_light() const

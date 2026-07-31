@@ -319,6 +319,121 @@ public:
 	virtual void begin_shadow_mask() = 0;
 	virtual void end_shadow_mask() = 0;
 
+	// --- THE SECOND LIGHT LAYER: over-exposure ---
+	//
+	// The light layer above is a MULTIPLY, so light there is bounded by construction: `world * light` with
+	// light in [0,1] can only ever bring a pixel UP TO its own painted colour, never past it. Accumulating
+	// harder does not help - the buffer clamps at white and white is the identity. That ceiling is why a
+	// lightning strike could not flash, why a fireball could not blow out, and why a glowing effect had to
+	// be blitted into the light buffer just to stop the night dimming it.
+	//
+	// This layer removes the ceiling. It is a second full-size buffer cleared to BLACK, accumulated
+	// additively, and composited with ADD onto the world AFTER the multiply has landed - so what it carries
+	// is added on top of a finished, already-lit frame and can drive any pixel past its painted value.
+	//
+	// THE SPLIT IS DERIVED, NEVER AUTHORED. A contributor computes one scalar `amount` (its tint
+	// multiplier); the part at or below 1.0 belongs to the multiply layer, and only the EXCESS comes here.
+	// So nothing gains a bloom knob: an emitter authored below 1.0 never touches this layer at all, and one
+	// authored above it blooms by exactly how far it overshoots.
+	//
+	// FILLS MUST NEVER COME HERE. The sun and the moon cover the whole view, so an over-exposed fill is a
+	// white frame; celestial contributions cap at the multiply layer.
+	//
+	// It draws INSIDE the world layer (before end_world_layer), so the UI above is untouched - and unlike
+	// the multiply layer it is NOT shadow-masked: a bright burst fills the shadows it crosses instead of
+	// showing them as dark bands inside its own glow.
+	//
+	// Cleared BLACK and opaque: the ADD composite carries srcRGB * srcA, so an empty buffer contributes
+	// exactly zero only while its alpha stays full. Same rule as the light layer - leave dstA alone.
+	virtual void begin_overexpose_layer() = 0;
+	virtual void end_overexpose_layer() = 0;
+
+	// --- THE DEPTH STAMP: what is in front of what, without a depth buffer ---
+	//
+	// The light layer composites ONCE over a finished frame, so it cannot know whether a pixel belongs to
+	// something standing in front of a light or behind it - which is why a character between the camera and
+	// a lamp is lit as though lit from the front. Fixing that needs the one thing a 2D sprite does not
+	// carry: depth.
+	//
+	// It is DERIVED, never authored. The world pass already sorts by (tile_y, tile_x), so this buffer holds
+	// that same sort row per pixel: every sprite stamps its own footprint carrying its own row, and a light
+	// then compares against it. Nothing new is placed, measured or authored - the key already exists and is
+	// already the rule the scene is drawn by.
+	//
+	// GROUND IS NOT STAMPED, deliberately. The tile under a screen pixel is a pure function of that pixel
+	// and the camera origin, so the ground's row is computed rather than drawn - which keeps this pass to
+	// the sprites and off the thousands of tiles behind them. The buffer therefore clears to ALPHA ZERO
+	// meaning "no sprite here, use the ground", and a stamp writes opaque.
+	//
+	// Unlike the light layers this one is never composited - it is SAMPLED, by the shader that does the
+	// comparison. end_depth_stamp only restores the previous target.
+	//
+	// TRUE IF AND ONLY IF THE DEPTH BUFFER IS NOW THE RENDER TARGET, and the caller must stamp ONLY then.
+	// That is not a defensive habit, it is the whole reason this reports at all: every failure exit (no
+	// world layer, a target that cannot be created, a bind that fails) leaves the PREVIOUS target live, so a
+	// caller that stamps anyway paints the encoded row silhouettes straight onto the VISIBLE FRAME. The
+	// sprite pass that follows hides only what it paints OPAQUE over them, so what a failed allocation
+	// actually shows the player is row-coded colour bleeding around and through the scene's own sprites -
+	// instead of light that quietly stops being occluded. A void return could not express that difference,
+	// and the caller took the corruption; hence [[nodiscard]].
+	//
+	// end_depth_stamp is SAFE TO CALL UNCONDITIONALLY - it does nothing unless a scope is open - so the
+	// bool governs the DRAWS between the two calls, not whether the pair has to balance. Both shapes are
+	// therefore legal: gate only the stamp, or gate stamp and end together.
+	[[nodiscard]] virtual bool begin_depth_stamp() = 0;
+	virtual void end_depth_stamp() = 0;
+
+	// CAN this backend actually deliver the depth compare? This is a separate question from "did
+	// begin_depth_lit succeed", and it cannot be folded into that call, because on SDL_GPU's D3D12 backend
+	// that call SUCCEEDS AND STILL DELIVERS NOTHING: the shader, the sampler and the render state all create
+	// cleanly, and SDL only fails at PIPELINE creation - per draw, deep inside the renderer, where it drops
+	// the draw and returns success from every function a caller can check. The symptom is not an error
+	// message but a night with no lamp pools, no effect glow and no fireflies, with nothing in the log to
+	// say why. So the capability has to be reported from what is knowable UP FRONT (whether a GPU device
+	// exists at all, and which driver is behind it) rather than from a call that reports success either way.
+	//
+	// WHAT A TRUE ANSWER IS AND IS NOT WORTH. The driver half of it is a NAME MATCH: the implementation
+	// tests the backend name for the one driver measured to behave this way, because that string is the
+	// only thing that differs before a draw is attempted - the shader, the sampler, the render state and
+	// the uniform upload all report success there. So true means "nothing KNOWN to swallow the draws is in
+	// the way", never "the compare is guaranteed to land"; a second driver with the same bug would answer
+	// true until someone is bitten by it and names it. The only signal that could promise more is a test
+	// draw whose result is read back, and paying a readback stall at startup to pre-empt a bug in one
+	// driver is a worse trade than a name.
+	//
+	// This is a BACKEND question, deliberately not a per-frame one: it does not report whether this frame's
+	// depth stamp has been produced yet. A caller that skipped stamping on a false answer would then never
+	// produce a stamp, and the path could never come up again - so per-frame readiness stays with
+	// begin_depth_lit, and this answers only "is the feature available on this machine at all".
+	//
+	// A false answer means the caller should take the pre-shader path: draw the light exactly as it drew
+	// before this feature existed. That is the correct degradation for a feature that only ever REMOVES
+	// light - the frame is over-lit rather than unlit.
+	[[nodiscard]] virtual bool depth_lit_available() const = 0;
+
+	// Scopes a run of light draws so they READ that stamp: a fragment shader multiplies each one down
+	// wherever a sprite standing in front of this light occupies the pixel. `light_row` is the light's own
+	// tile row in the stamp's view-relative units; `row_softness` is how many rows the cut ramps over, so
+	// an occluder's edge is a falloff rather than a cliff.
+	//
+	// Returns FALSE when the backend cannot take a fragment shader - every backend but the GPU-backed one,
+	// today - when the GPU driver is one known to drop the draws instead (see depth_lit_available), and when
+	// this frame has no successfully cleared depth stamp to compare against. That is a capability report,
+	// not an error: the caller draws exactly as it always did and the light washes the frame as it did
+	// before, which is the correct degradation for a feature that only ever removes light.
+	//
+	// Must balance, and must not wrap anything but light draws: the state stays bound until end.
+	[[nodiscard]] virtual bool begin_depth_lit(float light_row, float row_softness) = 0;
+	virtual void end_depth_lit() = 0;
+
+#ifdef DEF_CLAUDE_TESTING
+	// Blits the depth stamp over the current target so it can be LOOKED AT. A buffer whose whole job is to
+	// hold a number nobody ever sees is exactly the kind of thing that can be wrong for a week, so the
+	// cheapest possible way to check it belongs here rather than in a memory of what it should contain.
+	// Red is the tile row, green the column; transparent means no sprite stamped, i.e. ground.
+	virtual void debug_blit_depth() = 0;
+#endif
+
 	// Alpha-blended filled rectangle - screen fades, dialog shading.
 	virtual void fill_rect(const rect& area, const color& fill) = 0;
 

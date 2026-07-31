@@ -23,6 +23,11 @@ struct spot
 	float y = 0.0f;
 	float brightness = 0.0f; // the firefly blink, 0..1
 	bool in_front = false;   // near side of the orbit: draw OVER the tree art
+	// How far toward the viewer the bug is from the trunk it circles, in ART PIXELS - the same number
+	// in_front is the sign of, kept whole. The ART only needs the sign (over or under the branches), but
+	// the LIGHT wants the magnitude: it lets a bug sort as a sub-tile position of its own, so its glow
+	// slides behind the canopy and back out as it comes round instead of flipping at the halfway mark.
+	float depth_offset = 0.0f;
 };
 
 // How many bugs a tree carries - wider crowns host more (deterministic, no randomness needed).
@@ -93,6 +98,7 @@ inline constexpr double blink_floor = 0.30; // a bug never fully vanishes, it di
 	result.brightness = static_cast<float>(blink_floor + (1.0 - blink_floor) * flash * flash * flash);
 	// the near half of the orbit (toward the viewer) draws over the art; a lifted bug is above the
 	// crown, so it always shows
+	result.depth_offset = static_cast<float>(std::sin(angle) * radius_y);
 	result.in_front = std::sin(angle) > 0.0 || lift > 0.0;
 	return result;
 }

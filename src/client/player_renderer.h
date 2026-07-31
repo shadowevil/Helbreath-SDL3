@@ -42,9 +42,10 @@ public:
 	void draw_shadow(const hb::shared::game::entity& subject, int x, int y, shadow_mode mode,
 	                 const shadow_projection& projection) override;
 
-	// The body's upright footprint, for the shadow mask - same sprite the shadow casts from.
-	void draw_silhouette(const hb::shared::game::entity& subject, int x, int y,
-	                     const color& tint) override;
+	// The player's upright footprint. The body always; the worn gear too when `worn` is non-empty - see
+	// entity_renderer::draw_silhouette for why the two callers pass different things.
+	void draw_silhouette(const hb::shared::game::entity& subject, std::span<const equipped_visual> worn,
+	                     int x, int y, const color& tint) override;
 
 	// Additive afterimage of the player at a captured pose (the dash trail): the layered body/underwear/
 	// hair drawn additively in their appearance colors at `alpha` intensity.
@@ -73,6 +74,19 @@ private:
 	// draws one worn piece's model sheet at the shared body pose (no-op when it has no pak / no art here).
 	void draw_worn_piece(const equipped_visual& piece, std::size_t item_sprite, std::size_t frame, int x, int y);
 
+	// The equipment counterpart of sex_set::body_shadow: the white footprint bakes for one model's sheets,
+	// loaded from the SAME archive group its sprite_collection came from and keyed the same way, so a piece
+	// is stamped by the (sheet, frame) it is drawn by. Cached per model exactly like equipment_pak,
+	// nullptr included, so a model without art is not retried every frame.
+	shadow_caster* equipment_silhouette(const std::string& model);
+
+	// Stamps one worn piece's footprint at the shared body pose, in `tint`. The mirror of draw_worn_piece
+	// and it must stay one: same pak lookup, same placeholder-slot rejection, same (item_sprite, frame),
+	// same anchor. A footprint that disagrees with the art it stands for is worse than none, because it
+	// tells a light a sprite is somewhere there is nothing.
+	void stamp_worn_piece(const equipped_visual& piece, std::size_t item_sprite, std::size_t frame, int x,
+	                      int y, const color& tint);
+
 	// The body->underwear->hair character composite shared by draw() and draw_ghost(). `blit(sprite&,
 	// const color&)` paints one layer's sheet at the shared pose in that layer's appearance tint - draw()
 	// blends it normally, the ghost trail draws it additively at its fade alpha. Defined in the .cpp (only
@@ -85,6 +99,8 @@ private:
 	const asset_archives& m_archives;
 	sex_set m_sets[2];
 	std::unordered_map<std::string, std::unique_ptr<sprite_collection>> m_equipment_paks;
+	// parallel to m_equipment_paks and populated on the same miss - see equipment_silhouette
+	std::unordered_map<std::string, std::unique_ptr<shadow_caster>> m_equipment_silhouettes;
 };
 
 } // namespace hb::client

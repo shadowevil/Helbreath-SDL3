@@ -56,11 +56,27 @@ public:
 		// is normalised to the sheet's own brightest frame, so it says SHAPE and RELATIVE brightness but
 		// cannot say how bright the effect should be against the world. That is this.
 		double gain = 1.4;
+		// THE CEILING ON THAT NUMBER, and it bounds a COST before it bounds a brightness. Every consumer
+		// spends gain as repeated additive passes of a whole quad (effect_player.cpp's `spend`), so a
+		// mistyped "gain": 400 does not come out 400 times too bright - it comes out as hundreds of
+		// full-quad draws per lit instance per frame.
+		// IT SITS BESIDE THE FIELD because gain reaches that draw through TWO DOORS, and bounding one of
+		// them is bounding neither: effects.json authors this field (clamped in load()), while a spell
+		// layer may override it with a number of its own (clamped in spell_player). Clamping only the
+		// override was the half-fix - a spell that overrides nothing copies this whole struct across, so
+		// an unbounded value authored on the effect still arrived at the same draw by the other route.
+		// spell_player.cpp holds its own max_layer_light_gain at this same 8.0 for the override door; the
+		// number is duplicated by hand today, and this is the definition to point that one at when that
+		// file is next edited, so the two can never drift apart.
+		static constexpr double max_gain = 8.0;
 		// Optional. Omitted = derived, which is the point; this is for art whose own pixels are the wrong
 		// colour for the light it should throw.
 		std::optional<color> tint;
-		double height = 0.0;      // world px the source floats above its ground point (a fireball hangs)
-		bool casts_shadow = true; // false for something that should light without re-aiming shadows
+		double height = 0.0; // world px the source floats above its ground point (a fireball hangs)
+		// Whether casters standing in this light drop shadows FROM it - false for something that should
+		// light without re-aiming what is already there. NOT "casts_shadow": that name belongs to
+		// effect_def below and asks the opposite question, whether the SPRITE blocks light.
+		bool produces_shadows = true;
 	};
 
 	// What the bake derived from one effect's sheet, at load. Matches the authoring tool step for step
@@ -99,10 +115,6 @@ public:
 	// Load data/effects.json from the archives (one record per effect). False if the manifest is absent.
 	bool load(asset_archives& archives);
 
-	// Whether an effect draws a sun-directional drop shadow of its sprite. A property of the effect
-	// (effects.json).
-	[[nodiscard]] bool casts_shadow(std::string_view id) const;
-
 	// The effect ids in the manifest, sorted - the spell-book's list (ids are the descriptive names).
 	[[nodiscard]] const std::vector<std::string>& ids() const { return m_ids; }
 
@@ -132,17 +144,31 @@ public:
 	// Call before draw_world_sprite so the shadow sits under the sprite.
 	void draw_world_shadow(std::size_t index, renderer& target, const camera& view,
 	                       const shadow_projection& projection) const;
+	// Whether a LIVE instance will draw a sprite drop shadow at all - draw_world_shadow's answer, available
+	// BEFORE the draw. The shadow pass holds indices rather than ids, and it needs to know in advance:
+	// assigning a shadow source to an effect that draws nothing spends a light claim and a mask scratch on
+	// an empty draw. True/false here is exactly effect_def::casts_shadow, which load() has already folded
+	// the "a thing that glows is not an obstruction" rule into.
+	[[nodiscard]] bool world_sprite_casts_shadow(std::size_t index) const;
 	// The light a live instance emits right now, or false when its effect authors none. The caller pushes
 	// it onto the frame's light_controller, so an effect is an emitter like any other rather than a thing
 	// that draws its own glow - which is what the whole reset was for.
 	// This is the emitter for the GROUND UNDERLAY and for shadow arbitration; the light the effect
 	// actually throws is per-pixel, through draw_world_light.
 	[[nodiscard]] bool world_sprite_light(std::size_t index, light_emitter& out) const;
+	// WHICH OF THE TWO LIGHT LAYERS a light draw is going into. The same lightmap feeds both, and the split
+	// between them is DERIVED from the light's own level x gain rather than authored - see draw_light_frame.
+	enum class light_tier
+	{
+		spill, // the multiply layer: illumination, bounded by the art's own painted colour
+		core   // the over-expose layer: only what exceeds that ceiling, added over the composited world
+	};
 	// PER-PIXEL LIGHT: blits the instance's current lightmap frame additively into the light layer, at the
 	// sprite's own anchor and pivot, scaled by that frame's derived level and the authored gain. This is
 	// the light - a fire column lights up its whole body because its own bright pixels are what light.
-	// Call inside begin/end_light_layer. A no-op for an effect with no light.
-	void draw_world_light(std::size_t index, renderer& target, const camera& view) const;
+	// Call the SPILL tier inside begin/end_light_layer and the CORE tier inside the over-expose layer.
+	// A no-op for an effect with no light.
+	void draw_world_light(std::size_t index, renderer& target, const camera& view, light_tier tier) const;
 	// Whether this instance emits light - and so whether its SPRITE belongs in the post-composite pass
 	// instead of the depth-sorted one. A thing that emits light must not be dimmed by the dark it is
 	// lighting, and inside the light layer everything is a multiply, so nothing there can exceed the
@@ -150,7 +176,8 @@ public:
 	[[nodiscard]] bool world_sprite_emits_light(std::size_t index) const;
 	// Same, for a lightmap frame the caller has already resolved (spell_player owns its own instances).
 	void draw_light_frame(std::string_view effect_id, const effect_light& resolved, int frame_index,
-	                      double world_x, double world_y, renderer& target, const camera& view) const;
+	                      double world_x, double world_y, renderer& target, const camera& view,
+	                      light_tier tier) const;
 	// Bakes every lit effect's lightmap up front. Call from the LOADING SCREEN: the bake scans every pixel
 	// of every frame and blurs it eight times, which must not happen on the first cast of a fight.
 	void preload_lights(renderer& target, asset_archives& archives);
@@ -171,6 +198,11 @@ public:
 	void draw_effect_shadow(std::string_view id, int frame_index, double ground_x, double ground_y,
 	                        double elevation, renderer& target, const camera& view,
 	                        const shadow_projection& projection) const;
+	// Whether an effect draws a sprite drop shadow at all: the authored `shadow` flag AFTER the light rule
+	// has been applied to it at load, so a light-emitting effect answers false here exactly as it behaves
+	// in draw_effect_shadow. Ask this instead of re-deriving the rule - that is the whole point of it being
+	// resolved once, in load(). False for an unknown id.
+	[[nodiscard]] bool casts_shadow(std::string_view id) const;
 
 	void clear() { m_instances.clear(); }
 
@@ -220,7 +252,10 @@ private:
 		blend_mode default_blend = blend_mode::additive; // from effects.json (the source of truth); the
 		                                                 // spell-book can OVERRIDE it per cast for testing
 		int frames_per_direction = 0; // >0 = directional sheet (8 facings x this many); 0 = not directional
-		bool casts_shadow = false;    // draw a sun-directional drop shadow of the sprite
+		// Draw a sun-directional drop shadow of the sprite. Authored as "shadow", but FORCED FALSE at load
+		// when a light block is present - a thing that glows is not an obstruction, and resolving that
+		// there rather than in the draw is what lets everyone read this flag and get the truth.
+		bool casts_shadow = false;
 		color tint{255, 255, 255, 255}; // sprite colour MULTIPLY (white = unchanged) - e.g. a green poison recolour
 		                                // of a shared sheet, no re-bake; applied at draw as a texture colour-mod
 		std::vector<stage_def> stages; // empty = unstaged (the overwhelming majority)
@@ -279,6 +314,17 @@ private:
 	// the spread inherit the art's aspect, so a tall sheet (circle_berserk carries the rune plus the column
 	// rising off it) sends its glow up the screen instead of out along the ground.
 	static constexpr float light_glow_spread = 9.0f;
+	// A LAST-DITCH CAP on how many additive passes one `spend` may draw, layered UNDER the authored bound
+	// rather than replacing it. Nothing today can reach it: an authored gain is clamped to
+	// effect_light::max_gain where it is parsed, and a frame's derived level is normalised to the sheet's
+	// brightest frame so it never exceeds 1.0 - which leaves the core tier at most max_gain - 1.0 to spend,
+	// and the spill tier splits at most 1.0 between its steps, so no single step asks for more than one.
+	// The two bounds are not redundant. The parse clamp is the one an author is told about and can go and
+	// fix; this one only guarantees that no LATER route into the same number - a content-cache refresh, a
+	// new override, an arithmetic slip - can turn this loop into unbounded per-frame work unnoticed. Past
+	// the cap the light saturates toward white instead (each pass then takes a share above 1.0, and the
+	// per-channel tint clamps at 255): a wrong look at a bounded price, rather than a frame that stops.
+	static constexpr int max_light_passes = 16;
 	// What share of an effect's light the GROUND POOL carries. The lightmap is the light; this is only the
 	// underlay that stops the floor going black under something airborne (design/effects.md 11a).
 	static constexpr double effect_pool_underlay_share = 0.35;

@@ -17,7 +17,7 @@
     "ground_names": "hold",
     "shop_skip_sell_confirm": true,
     "show_exp_value": true,
-    "show_minimap": true,
+    "show_minimap": false,
     "show_stat_values": true,
     "stat_format": "numeric",
     "warn_before_dropping": false
@@ -28,14 +28,14 @@
     "aspect_mode": "stretch",
     "cursor_scale": 0.699999988079071,
     "damage_numbers_sprite_font": true,
-    "fps_cap": 60,
+    "fps_cap": 0,
     "light_screen_blend": true,
     "output_height": 1080,
     "output_width": 1920,
     "shadow_mode": "crisp_soft",
     "tree_sway": true,
     "ui_scale": 1.0,
-    "vsync": false,
+    "vsync": true,
     "window_mode": "windowed"
   }
 }

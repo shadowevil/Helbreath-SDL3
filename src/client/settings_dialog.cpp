@@ -255,6 +255,10 @@ settings_dialog::settings_dialog(screen_context& ctx)
 	// the sky is server-owned now; what remains here is diagnostics - the overlay read-out, and the
 	// lighting rework's A/B gate
 	m_debug_light_overlay.set_value(ctx.game.debug_light_overlay);
+	m_debug_depth_overlay.set_value(ctx.game.debug_depth_overlay);
+	m_debug_depth_lit.set_value(ctx.game.debug_depth_lit);
+	m_debug_overexpose.set_value(ctx.game.debug_overexpose);
+	m_debug_cloud_occlusion.set_value(ctx.game.debug_cloud_occlusion);
 	m_debug_legacy_ambient.set_value(ctx.game.debug_legacy_ambient);
 #endif
 
@@ -291,7 +295,7 @@ int settings_dialog::page_content_height(int page) const
 	case page_game: return row_pad + 7 * row_h;
 	// one row for the master slider + one [mute + label + slider] row per channel
 	case page_sound: return row_pad + (1 + sound_channel_count) * row_h;
-	case page_debug: return row_pad + 13 * row_h; // 10 toggles + 3 dropdowns (the sky is server-owned)
+	case page_debug: return row_pad + 17 * row_h; // 14 toggles + 3 dropdowns (the sky is server-owned)
 	default: return 0;
 	}
 }
@@ -536,6 +540,10 @@ void settings_dialog::layout_debug(const rect& area, int top_y)
 	place_dropdown(m_debug_zoom);
 	place_dropdown(m_debug_minimap);
 	place_toggle(m_debug_light_overlay);
+	place_toggle(m_debug_depth_overlay);
+	place_toggle(m_debug_depth_lit);
+	place_toggle(m_debug_overexpose);
+	place_toggle(m_debug_cloud_occlusion);
 	place_toggle(m_debug_legacy_ambient);
 }
 #endif
@@ -689,6 +697,10 @@ void settings_dialog::render_contents(renderer& target, int page, const rect& ar
 		m_debug_minimap.set_selected(std::clamp(ctx.game.debug_minimap_zoom, 0, 2));
 
 		m_debug_light_overlay.set_value(ctx.game.debug_light_overlay);
+		m_debug_depth_overlay.set_value(ctx.game.debug_depth_overlay);
+		m_debug_depth_lit.set_value(ctx.game.debug_depth_lit);
+		m_debug_overexpose.set_value(ctx.game.debug_overexpose);
+		m_debug_cloud_occlusion.set_value(ctx.game.debug_cloud_occlusion);
 		m_debug_legacy_ambient.set_value(ctx.game.debug_legacy_ambient);
 
 		m_debug_perf.render(target, kit, body, "Performance overlay (draw cost + tiles)");
@@ -703,6 +715,10 @@ void settings_dialog::render_contents(renderer& target, int page, const rect& ar
 		dropdown_label(m_debug_zoom, "Camera zoom");
 		dropdown_label(m_debug_minimap, "Minimap zoom");
 		m_debug_light_overlay.render(target, kit, body, "Light overlay (sun position + shadow ray)");
+		m_debug_depth_overlay.render(target, kit, body, "Depth stamp (red = row, green = column)");
+		m_debug_depth_lit.render(target, kit, body, "Depth-aware light (off = pre-shader wash)");
+		m_debug_overexpose.render(target, kit, body, "Over-expose layer (off = no cores/shafts)");
+		m_debug_cloud_occlusion.render(target, kit, body, "Cloud occlusion (off = tinted shade)");
 		m_debug_legacy_ambient.render(target, kit, body, "Legacy ambient (pre-inversion light layer)");
 	}
 #endif
@@ -1165,6 +1181,10 @@ bool settings_dialog::handle_page_event(const event& incoming, int page, screen_
 		// read-out, then the lighting rework's A/B gate - which moves its flag and nothing more until
 		// the render branch that reads it exists
 		if (debug_toggle(m_debug_light_overlay, ctx.game.debug_light_overlay)) return true;
+		if (debug_toggle(m_debug_depth_overlay, ctx.game.debug_depth_overlay)) return true;
+		if (debug_toggle(m_debug_depth_lit, ctx.game.debug_depth_lit)) return true;
+		if (debug_toggle(m_debug_overexpose, ctx.game.debug_overexpose)) return true;
+		if (debug_toggle(m_debug_cloud_occlusion, ctx.game.debug_cloud_occlusion)) return true;
 		if (debug_toggle(m_debug_legacy_ambient, ctx.game.debug_legacy_ambient)) return true;
 		return false;
 	}

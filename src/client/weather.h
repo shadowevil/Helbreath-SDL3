@@ -1,5 +1,6 @@
 #pragma once
 
+#include "camera.h" // world_point: the strike's channel is a world-space polyline
 #include "renderer.h"
 
 #include "shared/util/rng.h"
@@ -7,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <span>
 #include <vector>
 
 namespace hb::client
@@ -26,7 +28,8 @@ namespace hb::client
 // view. Drizzle is sparse and gentle; thunderstorm is a dense curtain with big ripples, more
 // specks, and occasional lightning. Drops, splashes, and strikes only show over walkable ground.
 // Clouds: clusters of overlapping soft puffs - lumpy silhouettes with readable edges - drawn into
-// the light layer as drifting coverage shadows; denser skies also pull the ambient down.
+// the light layer as drifting coverage shadows. A denser sky dims by putting MORE CLOUD in the way,
+// not by also pulling the ambient down: that flat term is gone (see ambient_gloom).
 
 // The named sky tiers are ANCHORS on two continuous 0..1 levels (the server slides the real values
 // gradually between them - no instant weather): the tier enums remain as readable waypoints for
@@ -102,7 +105,65 @@ public:
 	void update(double step_seconds, const ground_probe& walkable);
 
 	// Cloud shadows: lumpy drifting clusters drawn INTO the light layer (between begin/end).
-	void draw_cloud_shadows(renderer& target);
+	// HOW A CLOUD IS APPLIED. The geometry is identical either way; only what the puffs do to the buffer
+	// changes, which is the whole of "a cloud is a thing between the sun and the ground" versus "a cloud
+	// is a thing that darkens the frame".
+	enum class cloud_mode
+	{
+		// The original OPERATOR: alpha-blend a coloured tint over the light buffer (draw_tinted_scaled,
+		// the plain alpha blitter). Where the puffs reach coverage a over a buffer value S, the result is
+		// S * (1 - a) + T * a - the same fraction of S removed that the mask below removes, and then a
+		// FLOOR of the tint colour added back. So the cloud occludes AND recolours, and the floor makes
+		// this branch the BRIGHTER of the two, not the darker one.
+		//
+		// IT DOES NOT DIM A LAMP, and the claim that once stood here - that it "cannot tell the sky's
+		// light from a lamp's" - was describing the operator where the property belongs to the CALL. The
+		// operator is indeed blind to what sits under it, but in_game_screen invokes BOTH branches at the
+		// identical point, after the celestial fills and before the first local pool, so what sits under
+		// it is only ever sun + moon. Neither branch has ever been handed a local light to dim.
+		//
+		// It is the original operator and no longer the original FRAME: the flat per-cover ambient
+		// dimming that model also carried was removed with cloud_tuning::gloom and left for both
+		// branches, so this reproduces the old mechanism against the current ambient. See the long note
+		// in draw_cloud_shadows for why that term cannot be put back on this side of the API.
+		tint,
+		// A real OCCLUDER: the puffs go into a shadow mask (white = nothing blocked) and MULTIPLY the
+		// buffer, so the same coverage a leaves S * (1 - a) - a FRACTION of what the sky is contributing
+		// removed, with no colour of its own put back. Against the branch above that missing T * a floor
+		// is the WHOLE remaining difference: what is left under a cloud here is whatever the moon and the
+		// skyglow give, instead of an invented colour for shade.
+		//
+		// A lamp under an overcast punching through at full strength is the CALL SITE's doing, not this
+		// operator's. It holds because this runs before any local pool goes down - which is equally true
+		// of the tint branch - so it is not a reason to prefer this mode. Move either call below the
+		// pools and both would start dimming lamps.
+		occlude
+	};
+	// `ground_offset_x/y` is where the cloud layer's shadow lands relative to the cloud itself, in world
+	// px - the caller works it out from the sun's real position and the layer's altitude, because that is
+	// where the sky's geometry lives. Zero puts the shadow directly beneath its cloud, which is only ever
+	// correct at noon.
+	void draw_cloud_shadows(renderer& target, cloud_mode mode = cloud_mode::tint,
+	                        float ground_offset_x = 0.0f, float ground_offset_y = 0.0f);
+	// How high the cloud deck sits, in world px. Finite and deliberately so: the clouds are a layer a
+	// little way up, not a backdrop at infinity, so the light through a gap lands OFFSET from the gap and
+	// a shaft through it spreads as it comes down. Exposed because the shafts need the same number the
+	// shadows are projected with, and the two must not disagree.
+	[[nodiscard]] static double cloud_altitude_pixels();
+	// How strong a MOON shaft is against a noon sun shaft. Its own number on purpose: the obvious one to
+	// reach for is light_moon_shadow_opacity, but that says how DARK a moon shadow is, which is a
+	// different question from how much moonlight there is to scatter - borrowing it ran every night
+	// shaft at a third strength and culled most of them away entirely (user report).
+	[[nodiscard]] static double moon_shaft_share();
+	// SUN AND MOON SHAFTS through the breaks in the deck. Drawn ADDITIVELY over the composited world,
+	// because a shaft is scattering you SEE in the air rather than a light source: the bright patch on
+	// the ground is already the sun simply not being blocked, and making the beam an emitter as well
+	// would count the same light twice (design/plans/lighting-rework.md 6).
+	//
+	// Takes the SAME ground offset the shadows are drawn with, so a shaft and the lit patch it lands on
+	// agree about where the sun is. `strength` is how much sky light there is at all (0 indoors, 0 with
+	// no sun or moon up) - a shaft is the sky's light and must vanish with it.
+	void draw_light_shafts(renderer& target, float ground_offset_x, float ground_offset_y, float strength);
 	// Ground ripples + splash specks ONLY, drawn at TILE LEVEL right after the ground tiles and
 	// BEFORE objects/entities: they lie on the bare ground, so the whole world draws over them.
 	// The falling STREAKS are no longer drawn here - each one is now depth-sorted into the object
@@ -127,7 +188,9 @@ public:
 	// else about a strike is untouched: it is still born where two clouds collide, still runs its
 	// bloom/dim/shrink life, and its rising edge still schedules the thunder (see current_flash_light).
 
-	// How much the sky dims the scene's ambient light (0 = none): cloud cover + storm gloom.
+	// How much the sky dims the scene's ambient light (0 = none): STORM HAZE ALONE now, not the cover.
+	// The cover's flat share went when the puffs became occluders and started delivering it where the
+	// clouds actually are - see the note on cloud_tuning in weather.cpp.
 	[[nodiscard]] double ambient_gloom() const;
 
 	// The running strike's live state: its world spot, its ellipse on the ground, and a strength
@@ -144,6 +207,15 @@ public:
 		double strength = 0.0;
 	};
 	[[nodiscard]] flash_light current_flash_light() const;
+
+	// THE STRIKE'S CHANNEL: the jagged line it comes down, in world px, cloud end first. Built ONCE when
+	// the strike is born - a bolt that re-rolled its own shape every frame would boil rather than hang in
+	// the air for its half-second.
+	//
+	// It is geometry only. The channel is not drawn here and throws no light of its own; the caller
+	// declares it as a path emitter and the field does both, which is why a strike needs no bespoke
+	// compositing of the kind design/plans/lighting-rework.md 1a was written to delete.
+	[[nodiscard]] std::span<const world_point> strike_path() const { return m_strike_path; }
 
 	[[nodiscard]] double clouds01() const { return m_clouds01; }
 	[[nodiscard]] double weather01() const { return m_weather01; }
@@ -196,8 +268,27 @@ private:
 		std::vector<cloud_puff> puffs;
 	};
 
+	// One candidate shaft: a fixed spot on the drifting deck that MIGHT be a hole. Whether it actually
+	// shines is measured at draw time from the clouds themselves (see cloud_coverage_at), so a shaft
+	// puts itself out when a cluster slides over it and lights again when the cluster passes - which is
+	// what makes the rays sweep instead of blinking on the spot.
+	struct light_shaft
+	{
+		float base_x = 0.0f; // pattern-space anchor, exactly like a cluster's
+		float base_y = 0.0f;
+		float width = 0.0f; // how wide the hole is, world px
+		float phase = 0.0f; // its own place in the breathing cycle, so shafts never pulse in unison
+	};
+
 	void reseed_drop(drop& d, bool initial);
 	void seed_cloud_field(); // once, at construction: the dense sky's full set of clusters
+	// How much cloud sits over a point of the deck, 0 (open sky) to 1 (solid). Pattern space, with the
+	// drift already applied by the caller. This is what tells a shaft whether it has a hole to shine
+	// through. It reads the same puff data draw_cloud_shadows draws, but "same data" is not "same
+	// answer" - it re-derives the shape, the profile and the stacking rule in its own arithmetic, and
+	// has been wrong about two of the three. The implementation comment records what each term is
+	// matching; keep the two functions side by side when changing either.
+	[[nodiscard]] float cloud_coverage_at(double pattern_x, double pattern_y, double drift) const;
 	// How present a cloud is at the current level: 0 = not there, 1 = fully grown. Fades in a band
 	// above the cloud's threshold; scales its size and its shadow's depth together.
 	[[nodiscard]] float cloud_presence(const cloud& cluster) const;
@@ -205,6 +296,8 @@ private:
 	// Pins the strike where two clouds currently COLLIDE (nearest such spot to the view center;
 	// lightning is born in the collision - user spec), sized off the producing cloud.
 	void begin_strike();
+	// Rolls this strike's channel, once, from the spot begin_strike just pinned.
+	void build_strike_path();
 
 	// The strike's life at this instant: how wide it is (fraction of its full reach) and how bright
 	// (1 = peak). Three phases: BLOOM (radius races out at full brightness), DIM (the light dies
@@ -240,7 +333,11 @@ private:
 	float m_flash_y = 0.0f;
 	float m_flash_radius = 0.0f;
 	std::unique_ptr<texture> m_ripple_ring; // lazily built ring sprite (see make_ring)
-	std::unique_ptr<texture> m_flat_glow;   // plateau blob: the cloud puffs
+	// soft blob: the cloud puffs. NOT a plateau - see make_cloud_puff for why a flat disc reads as a disc
+	std::unique_ptr<texture> m_cloud_puff;
+	std::vector<world_point> m_strike_path; // this strike's channel, rebuilt per strike
+	std::vector<light_shaft> m_shafts;
+	std::unique_ptr<texture> m_shaft_glow;
 	hb::shared::util::rng m_rng;
 };
 

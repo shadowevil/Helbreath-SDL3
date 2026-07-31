@@ -124,13 +124,30 @@ void player_renderer::draw_shadow(const game::entity& subject, int x, int y, sha
 	set.body_shadow.draw(m_target, mode, action, frame, x, y, projection);
 }
 
-void player_renderer::draw_silhouette(const game::entity& subject, int x, int y, const color& tint)
+void player_renderer::draw_silhouette(const game::entity& subject, std::span<const equipped_visual> worn,
+                                      int x, int y, const color& tint)
 {
 	const game::appearance& look = subject.look();
 	ensure_loaded(look.sex);
 	sex_set& set = m_sets[look.sex % game::appearance_sex_count];
-	set.body_shadow.draw_silhouette(m_target, static_cast<std::size_t>(subject.action()),
-	                                subject.animation_frame(), x, y, tint);
+	const auto action = static_cast<std::size_t>(subject.action());
+	const std::size_t frame = subject.animation_frame();
+	set.body_shadow.draw_silhouette(m_target, action, frame, x, y, tint);
+	// THE GEAR TOO, when the caller asked for it. Layer ORDER does not matter here and that is worth
+	// saying, because the draw next door goes to some trouble over it: these stamps all carry the same
+	// flat tint and land on the same buffer, so overlapping them in any sequence gives the identical
+	// coverage. What the draw needs ranks for - which piece is seen on top - has no meaning for a
+	// footprint. So every piece is stamped, including the ones the body hides at this facing: they still
+	// occupy their own pixels, and a light passing that way is still stopped by them.
+	if (worn.empty())
+	{
+		return;
+	}
+	const std::size_t item_sprite = worn_item_sprite(look, subject.action());
+	for (const equipped_visual& piece : worn)
+	{
+		stamp_worn_piece(piece, item_sprite, frame, x, y, tint);
+	}
 }
 
 template <typename blit_fn>
@@ -206,6 +223,56 @@ void player_renderer::draw_worn_piece(const equipped_visual& piece, std::size_t 
 		return;
 	}
 	sheet.draw(m_target, frame, x, y);
+}
+
+shadow_caster* player_renderer::equipment_silhouette(const std::string& model)
+{
+	if (model.empty())
+	{
+		return nullptr;
+	}
+	const auto found = m_equipment_silhouettes.find(model);
+	if (found != m_equipment_silhouettes.end())
+	{
+		return found->second.get(); // may be nullptr (no art for this model, cached so we never retry)
+	}
+	// THE SAME GROUP THE PAK CAME FROM. equipment_pak loads "sprites/items/<model>" and indexes sheets by
+	// the group's own sprite index, and shadow_caster::load preserves that indexing - which is what lets a
+	// piece be stamped by the very (item_sprite, frame) it is drawn by, with no second mapping to keep in
+	// step. The alpha masks are resident; the white footprints are built lazily per (sheet, frame) and
+	// memoized inside the caster, so a worn piece is scanned once per pose for the life of the client.
+	auto caster = std::make_unique<shadow_caster>();
+	const bool ok = caster->load(m_archives, "sprites/items/" + model);
+	shadow_caster* raw = ok ? caster.get() : nullptr;
+	m_equipment_silhouettes.emplace(model, ok ? std::move(caster) : nullptr);
+	return raw;
+}
+
+void player_renderer::stamp_worn_piece(const equipped_visual& piece, std::size_t item_sprite,
+                                       std::size_t frame, int x, int y, const color& tint)
+{
+	// EVERY REJECTION HERE MIRRORS draw_worn_piece, and they have to stay mirrored: this stamp says "the
+	// piece is here", so it must be absent exactly where the piece is. The pak is consulted for the
+	// placeholder test rather than the caster because that is the test the DRAW makes - a slot with fewer
+	// frames than the directions is an action this piece has no art for, and stamping it would put a
+	// footprint under nothing.
+	sprite_collection* pak = equipment_pak(piece.model);
+	if (pak == nullptr || item_sprite >= pak->slot_count())
+	{
+		return;
+	}
+	if ((*pak)[item_sprite].get_frame_count() < game::direction_count)
+	{
+		return;
+	}
+	shadow_caster* silhouette = equipment_silhouette(piece.model);
+	if (silhouette == nullptr)
+	{
+		return;
+	}
+	// the same (x, y) draw_worn_piece blits at - the bake keeps each frame's own pivot, so the footprint
+	// lands on the art rather than near it
+	silhouette->draw_silhouette(m_target, item_sprite, frame, x, y, tint);
 }
 
 std::size_t player_renderer::worn_item_sprite(const game::appearance& look, std::uint8_t action_id) const

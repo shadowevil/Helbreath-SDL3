@@ -112,6 +112,50 @@ struct game_settings
 	// The sky itself is SERVER-owned - the client steering fields that once sat here (time, wobble,
 	// cloud density, weather) went with the Debug-tab sliders and dropdowns that drove them.
 	bool debug_light_overlay = false;
+	// Shows the DEPTH STAMP over the world: red is the tile row, green the column, and anywhere the world
+	// shows through is ground nothing stamped. It exists because the stamp is a buffer nobody ever sees -
+	// the compare shader reads it - so without a way to look at it a wrong row is invisible until the
+	// lighting built on top of it looks subtly wrong for reasons that do not point back here.
+	bool debug_depth_overlay = false;
+	// The A/B gate for depth-aware light, ON by default because that is the shipping behaviour. Turning it
+	// off makes every light wash the frame the way it did before the depth compare existed, IN THE SAME
+	// FRAME - which is the only honest comparison available, since the world clock is server-driven and
+	// never stops, so the same night moment cannot be captured twice across two builds.
+	// ON IS A REQUEST, NOT A GUARANTEE: in_game_screen ands this with renderer::depth_lit_available(), so
+	// on a backend that cannot attach a fragment shader every light washes the frame with this left on.
+	bool debug_depth_lit = true;
+	// A/B for the OVER-EXPOSE LAYER, on by default because it is the shipping behaviour.
+	//
+	// IT GATES THREE FEATURES, NOT JUST THE LAYER, which is what anyone reading a frame time off it has to
+	// know. Everything in_game_screen draws between begin_overexpose_layer and its matching end sits in the
+	// same `if`: the sun and moon LIGHT SHAFTS, every effect's and spell's CORE tier, and every path
+	// emitter's CHANNEL CORE (the lightning bolt's). Off, all three are skipped outright rather than
+	// redirected anywhere; the one pass that draws either way is the lamp halo/core loop below that block,
+	// which then lands straight on the composited world - arithmetically where the layer put it anyway,
+	// since saturating addition is associative. So the switch measures three features plus one full-screen
+	// clear+composite against none of them, not the buffer on its own. Separating the gate from the
+	// features is a change in in_game_screen, not a wording problem here.
+	//
+	// It exists to make the layer's COST measurable. Each lit effect now runs its lightmap twice - spill
+	// into the multiply layer, core into this one - and each spends its amount as whole additive passes,
+	// so a screen full of bright effects multiplies the light draws rather than adding to them. Whether
+	// that is what costs frames is a measurement, not a guess.
+	bool debug_overexpose = true;
+	// A/B for cloud OCCLUSION. It compares the two OPERATORS, and only those: the same puffs land in the
+	// same places at the same alpha either way. On, they go into a shadow mask and multiply, so coverage a
+	// leaves S * (1 - a) of the sky's light. Off, they alpha-blend a coloured shade over the light buffer,
+	// which is S * (1 - a) + T * a - the identical fraction removed, plus a floor of the shade's authored
+	// colour. That floor is the whole difference, and losing it is the thing worth judging side by side:
+	// what remains under a cloud with this on is whatever the moon and the skyglow give.
+	//
+	// OFF IS NOT THE OLD FRAME, and the two claims that used to stand here were both false. That frame also
+	// carried a flat per-cover ambient dimming (weather's cloud_tuning::gloom, 0.03 / 0.08 / 0.14 across
+	// light / cloudy / dense) which is now gone from BOTH branches - see the note in draw_cloud_shadows for
+	// why it cannot be restored from that side. And neither branch dims a lamp: in_game_screen runs both at
+	// the same point, after the celestial fills and before the first local pool, so no local light is on
+	// the buffer for either operator to touch. Lamps punching through an overcast is that ordering's doing,
+	// not this setting's.
+	bool debug_cloud_occlusion = true;
 	// A/B gate for the lighting rework: when the light layer stops being CLEARED to one blended ambient
 	// and starts BLACK with the sun and the moon adding into it, this flips a frame back to the old
 	// model so the two can be judged side by side without a rebuild. The world clock is server-driven

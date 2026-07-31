@@ -76,8 +76,10 @@ inline constexpr double light_default_wobble = 0.10;  // fraction of altitude th
 // The sun and the moon are a HANDOVER, not two lights both shining: the sun burns at time_strength and
 // the moon at its exact complement, the same curve the shadow crossfade rides, so light and shadows move
 // in lockstep. That is why their fills ADD rather than screen. A convex combination is bounded by the
-// brighter of the pair, so the sum can never clip (the per-channel maxima over the whole cycle are
-// exactly 255 / 250 / 232), and it reproduces the pre-inversion day<->night ambient lerp bit for bit.
+// brighter of the pair, so the sum can never clip (the per-channel maxima over the whole cycle are the
+// sun fill's own channels, today 255 / 244 / 202 - they were quoted as literals here and went stale the
+// moment that fill was retuned, so they are named rather than copied now), and it reproduces the
+// pre-inversion day<->night ambient lerp bit for bit.
 // Screening them would subtract the union's cross term ts*(1-ts)*sun*moon/255 - measured at up to 24/255
 // on a channel through dawn and dusk, and hue-shifted warm because blue loses 1.6x what red does. The
 // trap worth recording: screen is EXACT at noon and at midnight, so a noon-plus-midnight check PASSES
@@ -89,7 +91,28 @@ inline constexpr double light_default_wobble = 0.10;  // fraction of altitude th
 // pools and halos, the in-layer bolt light, and the lightning wash. All four are REMOVED for now
 // (design/plans/lighting-rework.md 1a), so nothing depends on this today - but every one of them comes
 // back as a field contributor, and a sun lowered in the meantime would un-hide them together.
-inline constexpr color light_sun_fill{255, 250, 232, 255}; // the sun's full-view fill at full day
+// THE SUN IS YELLOW, AND ORANGE WHEN IT IS LOW (user spec). Two tints rather than one, because a single
+// flat colour is wrong at both ends of the day: what makes dawn read as dawn is the light changing COLOUR
+// with the angle, not just dimming. A low sun's light travels much further through the air and arrives
+// with the blue scattered out of it, so the fill leans from warm yellow overhead to orange at the horizon.
+//
+// THIS IS NOT A HUE-ONLY CHANGE, whatever a previous version of this comment claimed. The fill went from
+// {255, 250, 232} to {255, 244, 202}, and only RED held: green fell 250 -> 244 and blue 232 -> 202. Green
+// is the channel carrying most of the luminance (~72% of Rec.709 luma, against red's ~21%), so the honest
+// figure is that NOON LUMINANCE IS ABOUT 2.6% LOWER than it was (2.8% on Rec.601 weights) - and more than
+// that through dawn and dusk, where sun_tint blends toward light_sun_horizon, which is lower again on both
+// of the channels that moved.
+//
+// That cost was traded KNOWINGLY against the standing warning above about lowering the sun: the warmth is
+// an approved look and it is worth its 2.6%. Do not "restore" the old numbers on the strength of the
+// arithmetic alone - the arithmetic was never the argument.
+//
+// WHAT IT DOES MEAN, and the reason it is written down rather than waved off: this fill is the CEILING of
+// the multiply layer, so moving it rebaselined every authored gain measured against it. If effect or
+// emitter gains are retuned later and come out reading dimmer than the notes they were originally tuned
+// to, THIS is the reference that moved underneath them.
+inline constexpr color light_sun_fill{255, 244, 202, 255};    // full day, sun high: warm yellow
+inline constexpr color light_sun_horizon{255, 176, 104, 255}; // dawn and dusk, sun low: orange
 inline constexpr color light_moon_fill{56, 68, 100, 255};  // the moon + skyglow: the floor at midnight
 
 // THE PLAYER'S FOCUS LIGHT: the one emitter in this file that is not a light in the world at all. It is
@@ -238,7 +261,28 @@ public:
 	// DRAWN INTO the buffer rather than the colour the buffer is cleared to.
 	[[nodiscard]] color sun_fill_color(double sky_keep) const
 	{
-		return scaled_fill(light_sun_fill, m_time_strength * sky_keep);
+		return scaled_fill(sun_tint(), m_time_strength * sky_keep);
+	}
+
+	// The sun's COLOUR at this hour, yellow overhead through orange at the horizon. Keyed off the day
+	// curve because that curve IS the sun's height here - 1 with the sun up, 0 with it on the horizon -
+	// so the colour and the brightness cannot disagree about what time it is.
+	//
+	// The orange lands where it can be SEEN, which is the reason this is worth doing rather than picking
+	// one warm constant: at full night the fill is scaled to nothing and the tint is moot, so the whole
+	// visible range of the blend is dawn and dusk.
+	[[nodiscard]] color sun_tint() const
+	{
+		const double low = std::clamp(1.0 - m_time_strength, 0.0, 1.0);
+		const auto blend = [low](std::uint8_t high_channel, std::uint8_t horizon_channel)
+		{
+			const double from = high_channel;
+			const double to = horizon_channel;
+			return static_cast<std::uint8_t>(std::lround(from + (to - from) * low));
+		};
+		return color{blend(light_sun_fill.r, light_sun_horizon.r),
+		             blend(light_sun_fill.g, light_sun_horizon.g),
+		             blend(light_sun_fill.b, light_sun_horizon.b), opaque_alpha};
 	}
 
 	// The MOON's contribution: the floor the scene sinks to at midnight, on the exact inverse ramp.

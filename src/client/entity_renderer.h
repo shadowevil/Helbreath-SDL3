@@ -97,11 +97,25 @@ public:
 	virtual void draw_shadow(const hb::shared::game::entity& subject, int x, int y, shadow_mode mode,
 	                         const shadow_projection& projection) = 0;
 
-	// Stamps the entity's UPRIGHT footprint at the same foot anchor, in `tint` - the shadow mask's
-	// "a sprite stands here" mark (renderer::begin_shadow_mask). From the BODY sprite alone, matching
-	// draw_shadow: hair and equipment mostly sit inside the body's outline, and a mask that is a few
-	// pixels short at a shoulder is invisible where a shadow across the face was not.
-	virtual void draw_silhouette(const hb::shared::game::entity& subject, int x, int y,
+	// Stamps the entity's UPRIGHT footprint at the same foot anchor, in `tint` - the "a sprite stands
+	// here" mark that both the shadow mask (renderer::begin_shadow_mask) and the depth stamp are built
+	// from.
+	//
+	// `worn` DECIDES WHETHER EQUIPMENT COUNTS, and the two callers want different answers - which is why
+	// it is a parameter with no default rather than a property of the entity. Pass nothing and this is the
+	// body alone; pass the resolved worn list and the held and hung gear stamps too.
+	//
+	// The SHADOW MASK passes nothing, deliberately: the projected shadow is cast from the body sprite
+	// alone for 1999 fidelity (see player_renderer::draw_shadow), and a mask that did not match it would
+	// punch a hole the shadow never filled. It is also the case that a mask a few pixels short at a
+	// shoulder is invisible.
+	//
+	// The DEPTH STAMP passes the worn list, because there the same few pixels are the whole point: the
+	// stamp is what tells a light "a sprite is in front of you here", so anything missing from it is
+	// something light passes straight through. A shield or a drawn weapon reaches well outside the body's
+	// outline, and without this a lamp lit the far side of them.
+	virtual void draw_silhouette(const hb::shared::game::entity& subject,
+	                             std::span<const equipped_visual> worn, int x, int y,
 	                             const color& tint) = 0;
 
 	// Feeds the entity its art's REAL per-action frame counts so its animation clock indexes the right

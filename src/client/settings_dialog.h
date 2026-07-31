@@ -139,6 +139,10 @@ private:
 	// the in-world light overlay readout toggle (the sun/shadow diagnostics). The sky itself is
 	// SERVER-owned now - the old time/wobble sliders and cloud/weather dropdowns are gone.
 	toggle m_debug_light_overlay;
+	toggle m_debug_depth_overlay;
+	toggle m_debug_depth_lit;
+	toggle m_debug_overexpose;
+	toggle m_debug_cloud_occlusion;
 	// the lighting rework's A/B gate. Dev diagnostics live in THIS dialog only, never in the
 	// out-of-game settings_screen: that screen carries the player-facing rows (including the "Blended
 	// light" graphics setting) and has never carried the light-overlay toggle either. Inert until the

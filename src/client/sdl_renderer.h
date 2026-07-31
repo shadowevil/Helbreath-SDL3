@@ -12,6 +12,7 @@ struct SDL_Texture;
 // in front of every translation unit that merely wants to draw something.
 struct SDL_GPUShader;
 struct SDL_GPURenderState;
+struct SDL_GPUSampler;
 
 namespace hb::client
 {
@@ -60,6 +61,16 @@ public:
 	void end_light_merge() override;
 	void begin_shadow_mask() override;
 	void end_shadow_mask() override;
+	void begin_overexpose_layer() override;
+	void end_overexpose_layer() override;
+	[[nodiscard]] bool begin_depth_stamp() override;
+	void end_depth_stamp() override;
+	[[nodiscard]] bool depth_lit_available() const override;
+	[[nodiscard]] bool begin_depth_lit(float light_row, float row_softness) override;
+	void end_depth_lit() override;
+#ifdef DEF_CLAUDE_TESTING
+	void debug_blit_depth() override;
+#endif
 
 	[[nodiscard]] std::unique_ptr<texture> create_texture(const std::uint8_t* rgba_pixels,
 	                                                      int width, int height, bool smooth = false) override;
@@ -115,6 +126,22 @@ private:
 	void enter_output_space();
 	void leave_output_space();
 
+	// The warm half of begin_depth_lit: push this light's row and bind the state. Split out because it is
+	// the ONLY part a per-emitter call needs once the state exists, and that call is per emitter per frame.
+	[[nodiscard]] bool set_depth_lit_uniforms(float light_row, float row_softness);
+
+	// True when the GPU driver behind this renderer is one that accepts a custom fragment shader through
+	// every API a caller can check and then DROPS the draws anyway (SDL_GPU's direct3d12 - see the long note
+	// in begin_depth_lit). Answered by a NAME MATCH and nothing else: the .cpp's
+	// depth_lit_blocked_gpu_driver - a blocked list of exactly one - searched for as a substring of
+	// get_backend_name(). The driver name is the only thing that differs before a draw is attempted, and a
+	// dropped draw costs a whole missing light rather than an error, so a name is what there is. A false
+	// answer therefore means "not a driver we know to be broken", not "the draws will land". Emits its one
+	// explanatory log line the first time it answers TRUE (a false answer has nothing to explain); const
+	// (and the latch mutable) so the public capability query can stay const for callers that only want to
+	// ask.
+	[[nodiscard]] bool depth_lit_backend_blocked() const;
+
 #ifdef DEF_CLAUDE_TESTING
 	// Probes and logs what the SELECTED backend can actually do - render targets, the three custom blend
 	// modes, and whether it exposes a GPU device (the prerequisite for attaching a fragment shader).
@@ -148,6 +175,31 @@ private:
 	SDL_GPURenderState* m_probe_state = nullptr;
 	bool m_probe_failed = false; // tried once and could not; do not retry every frame
 #endif
+	// The DEPTH-AWARE light shader and its state. The state binds the depth stamp as a second sampler, so it
+	// has to be rebuilt whenever that texture is recreated (a resize) - and begin_depth_stamp, the one place
+	// that texture can change, drops the state right where it destroys it. There used to be a
+	// m_depth_state_texture member here holding the SDL_GPUTexture the state was built against, with a
+	// per-emitter mismatch test as the rebuild trigger; that test moved into begin_depth_stamp (two
+	// string-keyed property lookups per light per frame were not worth paying for a resize), after which the
+	// member was written and never read while this comment still described it as the live mechanism. Both
+	// are gone: a stale safety net documented as a real one is worse than no net.
+	//
+	// OUTSIDE the testing guard, unlike the probe above it sat next to until now. Light being blocked by
+	// what stands in front of it is a feature of the game, not an instrument for checking one, and
+	// begin_depth_lit/end_depth_lit are unconditional virtuals on renderer - so guarding the members these
+	// methods use compiled the Debug build and broke the Release one outright.
+	SDL_GPUShader* m_depth_shader = nullptr;
+	SDL_GPURenderState* m_depth_state = nullptr;
+	SDL_GPUSampler* m_depth_gpu_sampler = nullptr;
+	bool m_depth_shader_failed = false; // same one-shot rule as the probe
+	// m_depth_state is currently BOUND on the renderer (set by begin_depth_lit, cleared by end_depth_lit).
+	// present() uses it to unbind a state that outlived its scope: nothing today can leak one, but the only
+	// reason is that no early return exists between the two calls, and a leaked compare shader would run on
+	// every draw of the next frame including the whole UI.
+	bool m_depth_state_bound = false;
+	// whether depth_lit_backend_blocked has already said its piece. Mutable because the capability query is
+	// const and a per-frame ask must not reprint the explanation.
+	mutable bool m_depth_backend_reported = false;
 	std::vector<rect> m_clip_stack;
 	// off-screen world layer for sub-pixel smooth scrolling: lazily created at the view size + margin,
 	// recreated if the view size changes. begin_world_layer redirects drawing here; end_world_layer
@@ -179,6 +231,34 @@ private:
 	// shadows mask the light layer itself; a lamp's mask its own pool inside the merge scratch, which is
 	// what makes a lamp's shadow remove only that lamp's light.
 	SDL_Texture* m_shadow_mask_return = nullptr;
+	// the OVER-EXPOSE buffer: the second light layer. Cleared BLACK, accumulated additively, and ADDED onto
+	// the world target after the multiply layer has landed - so it is the one pass that can push a pixel
+	// past its own painted colour. Sized to the world target; lazily (re)created like the others.
+	SDL_Texture* m_overexpose_target = nullptr;
+	int m_overexpose_w = 0;
+	int m_overexpose_h = 0;
+	bool m_overexpose_active = false;
+	// what end_overexpose_layer hands drawing back to. It used to restore m_world_target unconditionally,
+	// which is right only for the one legal nesting; opened anywhere else it would silently move drawing off
+	// that scope's buffer and onto the world. Saved like the depth stamp's, so the restore states a fact
+	// instead of assuming one. (The composite destination is still the world target - that is where this
+	// layer is DEFINED to land, after the multiply.)
+	SDL_Texture* m_overexpose_return = nullptr;
+	// the DEPTH STAMP: each pixel's sort row, so a light can tell what stands in front of it. Cleared
+	// TRANSPARENT (= no sprite, the ground's own row applies) and never composited - it is sampled by the
+	// compare shader. Restores whatever target was live when the scope opened.
+	SDL_Texture* m_depth_target = nullptr;
+	int m_depth_w = 0;
+	int m_depth_h = 0;
+	bool m_depth_active = false;
+	SDL_Texture* m_depth_return = nullptr;
+	// Has this texture ever been successfully CLEARED? Validity has to be tracked apart from the pointer,
+	// because a fresh target whose bind then fails leaves a non-null texture full of undefined VRAM - and
+	// the only test begin_depth_lit had was "is the pointer null", which such a texture passes. The compare
+	// would then read coverage out of uninitialised memory and shred every occludable light into a fixed
+	// noise pattern, and it would never recover: m_depth_w/h already match the world target, so the recreate
+	// branch that would have rebuilt it never runs again.
+	bool m_depth_valid = false;
 	// the requested world VIEW size (before the margin). When it differs from the 640x480 logical view
 	// the world is zoomed out, so end_world_layer composites it at its OWN presentation size (it cannot
 	// route through the smaller 640x480 logical view without a lossy downscale).
