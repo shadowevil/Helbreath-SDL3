@@ -5,6 +5,7 @@
 #include "shared/game/sprite_sheet.h"
 
 #include <array>
+#include <cstddef>
 #include <filesystem>
 #include <memory>
 #include <span>
@@ -25,6 +26,22 @@ class asset_archives;
 class font
 {
 public:
+	// Which rasterizer a SPARSE-codepoint face bakes with. Both bake an explicit codepoint list
+	// rather than a contiguous range, but the two produce fundamentally different atlases:
+	//   icon  - monochrome outlines -> a white-glyph-plus-alpha atlas, TINTED at draw time, so one
+	//           atlas serves every colour (exactly like the text faces).
+	//   emoji - COLRv0/v1 layered colour glyphs (colr_truetype) -> a FULL-COLOUR atlas that must
+	//           never be tinted: an emoji carries its own colours and recolouring it is meaningless.
+	enum class sparse_face
+	{
+		icon,
+		emoji,
+	};
+
+	// A font is ONE face at ONE size. Nothing constructs these directly any more: font_cache owns the
+	// faces and bakes a size on demand, so a caller asks for the size it wants rather than being handed
+	// whichever fixed size was built at boot (font_cache.h).
+	//
 	// pixel_height is the LOGICAL glyph height (640x480 space); device_scale is the output-pixels-
 	// per-logical-pixel the view is magnified by. The atlas bakes at pixel_height * device_scale so
 	// glyphs draw 1:1 crisp under the display scaling (never bitmap-upscaled); layout/metrics stay
@@ -37,6 +54,17 @@ public:
 	// face/size/scale semantics as the path constructor.
 	font(renderer& target, std::span<const std::uint8_t> ttf_bytes, std::string_view label,
 	     float pixel_height, float device_scale);
+
+	// A SPARSE face (icon or emoji): bakes ONLY the codepoints listed, not a contiguous range. Both
+	// kinds of face scatter their glyphs across thousands of slots - an icon font through the Private
+	// Use Area, an emoji font across the whole astral plane - so the ASCII-style range bake would
+	// either miss them or bake an enormous atlas of glyphs nothing draws. Use draw_icon/measure_icon
+	// or draw_emoji/measure_emoji, which take a codepoint directly: neither is ever text, so neither
+	// appears in a string literal and the ASCII-only source rule is untouched. See sparse_face for
+	// what the two bakes differ in.
+	font(renderer& target, std::span<const std::uint8_t> ttf_bytes, std::string_view label,
+	     float pixel_height, float device_scale, std::span<const int> codepoints,
+	     sparse_face kind = sparse_face::icon);
 
 	// Loads a sprite-font bank from a mounted archive group ("<prefix>/NN"): frame i = character
 	// (first_char + i), advances from the original's table (frame width + 1 beyond it); characters
@@ -83,6 +111,21 @@ public:
 	void draw_wrapped_centered(renderer& target, std::string_view text, int left, int width,
 	                           int top, int line_height, const color& text_color);
 
+	// Draws one icon glyph, (x, y) being the top-left of its line box, tinted like text. No-op when
+	// this face does not carry the codepoint - a missing icon leaves a gap rather than a wrong glyph.
+	void draw_icon(renderer& target, int codepoint, int x, int y, const color& icon_color);
+	// The advance width of one icon glyph in LOGICAL px, 0 when this face does not carry it.
+	[[nodiscard]] int measure_icon(int codepoint) const;
+
+	// Draws one COLOUR emoji glyph, (x, y) being the top-left of its line box. Takes no colour on
+	// purpose: the glyph is a painted, multi-layer image with its own palette, so there is nothing
+	// sensible to tint it with - see sparse_face. `alpha` fades the whole glyph (255 = opaque) for
+	// the cases a caller genuinely needs, such as a fading notice. No-op when this face does not
+	// carry the codepoint.
+	void draw_emoji(renderer& target, int codepoint, int x, int y, std::uint8_t alpha = 255);
+	// The advance width of one emoji glyph in LOGICAL px, 0 when this face does not carry it.
+	[[nodiscard]] int measure_emoji(int codepoint) const;
+
 	[[nodiscard]] int measure_text(std::string_view text) const;
 
 	// Word-wraps text to fit max_width: breaks at spaces, force-breaks words wider
@@ -99,6 +142,14 @@ public:
 	[[nodiscard]] float get_pixel_height() const
 	{
 		return m_pixel_height;
+	}
+
+	// The atlas texture's size in bytes (width * height * 4 RGBA), 0 before any bake. This is what a
+	// baked size COSTS, which is what font_cache reports per bake and sums to answer how much memory
+	// the cached set is holding (coding_standards.md 14).
+	[[nodiscard]] std::size_t atlas_bytes() const
+	{
+		return m_atlas_bytes;
 	}
 
 private:
@@ -147,8 +198,25 @@ private:
 	// (atlas value / device_scale) so layout is scale-independent.
 	void bake_truetype(renderer& target, float pixel_height, float device_scale);
 
+	// Bakes (or re-bakes) the sparse ICON set via the packing API, which - unlike the range bake -
+	// accepts an explicit codepoint array. Same logical-unit convention as bake_truetype.
+	void bake_icons(renderer& target, float pixel_height, float device_scale);
+
+	// Bakes (or re-bakes) the sparse COLOUR EMOJI set. stb's packer only rasterizes monochrome
+	// coverage, so this rasterizes each glyph itself through colr_truetype and shelf-packs the
+	// results into one full-colour atlas. Same logical-unit convention as bake_truetype.
+	void bake_emoji(renderer& target, float pixel_height, float device_scale);
+
+	// The sparse (icon or emoji) glyph for a codepoint, or nullptr when this face does not carry it.
+	[[nodiscard]] const glyph* find_sparse(int codepoint) const;
+
 	std::unique_ptr<texture> m_atlas;
 	std::array<glyph, glyph_count> m_glyphs{};
+	// A sparse face's codepoints (SORTED) and their glyphs, parallel. Empty for a normal text face,
+	// which is also what tells rebake which bake path to re-run.
+	std::vector<int> m_sparse_codepoints;
+	std::vector<glyph> m_sparse_glyphs;
+	sparse_face m_sparse_face = sparse_face::icon; // which rasterizer built m_sparse_glyphs
 	float m_ascent = 0.0f;
 	int m_line_height = 0;
 	// atlas pixels per logical pixel: device_scale for TrueType fonts, 1.0 for sprite fonts (which
@@ -160,6 +228,7 @@ private:
 	std::vector<std::uint8_t> m_ttf_data;
 	std::string m_ttf_label; // face name for load logs (the pak/sprite path or the archive entry name)
 	float m_pixel_height = 0.0f;
+	std::size_t m_atlas_bytes = 0; // the committed atlas's RGBA byte size - see atlas_bytes()
 };
 
 } // namespace hb::client

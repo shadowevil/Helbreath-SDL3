@@ -14,6 +14,13 @@ namespace hb::client
 {
 namespace
 {
+// gap between a checkbox and the label beside it (the toggle's own reading order; the settings
+// rows reuse the same value so their label column lines up with it)
+constexpr int checkbox_label_gap = 8;
+// the additive lift drawn over a hovered checkbox - low enough to read as a highlight rather
+// than a state change, since the box already uses brightness to mean checked
+constexpr color checkbox_hover_lift{58, 52, 40, 255};
+
 
 // scrollbar geometry: a thin rail + thumb hugging the viewport's right edge.
 constexpr int scrollbar_width = 8;         // rail / thumb width
@@ -398,6 +405,22 @@ void tab_strip::set_selected(int index)
 	}
 }
 
+int tab_strip::measure_total_width(const std::vector<std::string>& labels, font& label_font, sprite& kit)
+{
+	if (labels.empty())
+	{
+		return 0;
+	}
+	const int cap_w = kit.get_frame(ui_widgets::tab_n_left).logical_width() +
+	                  kit.get_frame(ui_widgets::tab_n_right).logical_width();
+	int total = 0;
+	for (const std::string& label : labels)
+	{
+		total += label_font.measure_text(label) + tab_label_pad * 2 + cap_w + tab_gap;
+	}
+	return total - tab_gap; // no gap after the last tab
+}
+
 void tab_strip::layout(int left, int top, font& label_font, sprite& kit)
 {
 	m_height = kit.get_frame(ui_widgets::tab_n_left).logical_height();
@@ -659,23 +682,45 @@ bool dropdown::handle_event(const event& incoming, bool& changed)
 
 // -------------------------------------------------------------------- toggle
 
-void toggle::render(renderer& target, sprite& kit, font& label_font, std::string_view label) const
+void toggle::render(renderer& target, sprite& kit, font& label_font, std::string_view label,
+                    const color& label_color) const
 {
 	const auto box_frame = kit.get_frame(ui_widgets::checkbox_box);
 	const int box_y = m_row.y + (m_row.height - box_frame.logical_height()) / 2;
-	kit.draw(target, ui_widgets::checkbox_box, m_row.x, box_y);
+	// default: [box] [label]. Right-aligned: [label] ............ [box], so the box shares the column
+	// every other control's right edge sits in.
+	const int box_x = m_box_right ? m_row.x + m_row.width - box_frame.logical_width() : m_row.x;
+	const int text_x = m_box_right ? m_row.x : m_row.x + box_frame.logical_width() + checkbox_label_gap;
+	kit.draw(target, ui_widgets::checkbox_box, box_x, box_y);
 	if (m_value)
 	{
-		kit.draw(target, ui_widgets::checkbox_check, m_row.x, box_y);
+		kit.draw(target, ui_widgets::checkbox_check, box_x, box_y);
 	}
-	const int text_x = m_row.x + box_frame.logical_width() + 8;
+	if (m_hot)
+	{
+		// a faint ADDITIVE pass over the same art lifts it. Modulation could only ever darken, and the
+		// kit has no baked hover frame for the checkbox the way the buttons and scrollbar thumb do.
+		kit.draw_tinted_additive(target, ui_widgets::checkbox_box, box_x, box_y, checkbox_hover_lift);
+		if (m_value)
+		{
+			kit.draw_tinted_additive(target, ui_widgets::checkbox_check, box_x, box_y, checkbox_hover_lift);
+		}
+	}
 	const int text_y = m_row.y + (m_row.height - label_font.get_line_height()) / 2;
-	label_font.draw_text_shadowed(target, label, text_x, text_y, ui_colors::panel_body, ui_colors::text_shadow);
+	label_font.draw_text_shadowed(target, label, text_x, text_y, label_color, ui_colors::text_shadow);
 }
 
 bool toggle::handle_event(const event& incoming, bool& changed)
 {
 	changed = false;
+	if (incoming.type == event_type::mouse_move)
+	{
+		// track the hover for the lit-box cue, but do NOT consume the move: the owning page still needs
+		// it (the settings rows resolve their hover hint from the same stream), and a toggle that
+		// swallowed every move would starve every control after it in the routing order.
+		m_hot = m_row.contains(incoming.x, incoming.y);
+		return false;
+	}
 	if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left &&
 	    m_row.contains(incoming.x, incoming.y))
 	{

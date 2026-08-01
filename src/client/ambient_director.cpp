@@ -1,5 +1,7 @@
 #include "ambient_director.h"
 
+#include "sound_bindings.h" // the daybreak / nightfall stings, bound in data like every other event
+
 #include "shared/game/tile_registry.h" // tile_pixels: world px -> tiles for the thunder delay distance
 
 #include <algorithm>
@@ -319,8 +321,22 @@ void ambient_director::update_bed(double step_seconds, double sky_time01, sound_
 	if (p != m_phase)
 	{
 		// a phase change: crossfade from whatever plays to a fresh track from the new phase's group.
+		const phase previous = m_phase;
 		m_phase = p;
 		m_rotating = (p == phase::daytime || p == phase::night);
+		// the 1999 time-of-day stings, over the top of the new bed. Skipped on the FIRST resolve
+		// (previous == none) so entering the world does not announce a sunrise you did not watch.
+		if (previous != phase::none)
+		{
+			if (p == phase::daytime)
+			{
+				audio.play(sound_bindings::event("daybreak"));
+			}
+			else if (p == phase::night)
+			{
+				audio.play(sound_bindings::event("nightfall"));
+			}
+		}
 		start_bed(pick_track(group_for(p), {}), audio);
 		return;
 	}

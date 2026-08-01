@@ -141,7 +141,7 @@ public:
 
 #ifdef DEF_CLAUDE_TESTING
 	// capture hook: spawn the sell (with the Skip checkbox) or buy-back confirm from placeholder / pool data,
-	// so a headless run can screenshot the modal without a live drag or click.
+	// so a bridge capture can screenshot the modal without a live drag or click.
 	void preview_confirm(bool sell);
 	// capture hook: force the Sell tab's "drag to sell" darken + overlay on, so it can be screenshotted without
 	// a live drag hovering the window.
@@ -166,7 +166,7 @@ protected:
 	void render_page_overlay(renderer& target, int page, screen_context& ctx) override; // filter dropdowns
 	[[nodiscard]] bool page_has_open_popup(int page) const override;
 	bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
-	void render_unscaled_overlay(renderer& target, screen_context& ctx) override; // item tooltip on hover
+	void render_cursor_overlay(renderer& target, screen_context& ctx) override; // item tooltip on hover
 	[[nodiscard]] item_drop_target* as_drop_target() override { return this; }
 	void clear_hover() override
 	{

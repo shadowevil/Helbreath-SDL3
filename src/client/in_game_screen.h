@@ -21,6 +21,7 @@
 #include "light_field.h"      // the per-sprite sampling of the same emitters the light layer draws
 #include "light_source.h"
 #include "shadow.h"
+#include "sound_bindings.h" // what plays each sound (creature/action, weapon class, named events)
 #include "tile_atlas.h"
 #include "tile_variant.h"
 #include "world_connection.h"
@@ -96,6 +97,11 @@ struct remote_entity
 	bool dead = false;            // a creature that took its killing blow (playing the dying animation)
 	double fade_elapsed = -1.0;   // corpse fade-out clock: < 0 = not fading; >= 0 counts up once the server
 	                              // retires the corpse (entity_vanished), driving alpha 1 -> 0 then removal
+	// Last animation STEP the footstep watcher saw, so it can fire on a CHANGE (update_footstep_sounds).
+	// It lives on the entity rather than in a side map keyed by object id: object ids are recycled by the
+	// server, and a side map outlived its entity on every removal path but one - so a new entity landing
+	// on a retired id inherited a stale step and missed (or spuriously fired) its first footfall.
+	int last_animation_step = -1; // -1 = never observed, so the first frame seen is always a change
 };
 
 // The minimal in-world screen. It opens a persistent connection to the world server,
@@ -364,6 +370,27 @@ private:
 	// Local death: start the dying animation, freeze input, and drop any in-flight move/attack/pickup so the
 	// player holds still until revive. Idempotent (guards on m_player_dead).
 	void mark_local_player_dead();
+
+	// --- combat / world audio (data-bound via sound_bindings) ---
+	// Plays a sound at an entity's tile centre, so the mixer pans and attenuates it against the
+	// camera-centre listener. An empty id is a no-op, which is how an unbound event stays silent.
+	void play_sound_at(const hb::shared::game::entity& subject, std::string_view sound_id);
+	// The creature's voice for an action, resolved from its world.db internal_name through the
+	// creatures cache. Silent for players and for the 27 creatures the original never gave sounds.
+	void play_creature_sound(const remote_entity& remote, sound_bindings::creature_sound action);
+	// The weapon class an entity is swinging: the local player from its own equipped items, a remote
+	// from its streamed `worn` overlay. Unarmed (or unresolved) reports weapon_class::none, whose
+	// swing is the hand attack.
+	[[nodiscard]] sound_bindings::weapon_class weapon_class_of(std::uint32_t object_id) const;
+	// Fires the swing (on the attacker) and, when the blow lands, the impact (on the target) plus the
+	// target's pain voice. Both weapon lookups read the ATTACKER's gear - the original's rule.
+	void play_attack_sounds(const hb::shared::net::attack_event& event,
+	                        const hb::shared::game::entity* attacker,
+	                        const hb::shared::game::entity* target, const remote_entity* attacker_remote,
+	                        const remote_entity* target_remote);
+	// Per-step footfalls: watches each visible entity's animation frame and fires on the frames the
+	// original used, since nothing else in the client observes a frame CHANGE.
+	void update_footstep_sounds();
 
 	// --- click-to-move (Phase 4) ---
 	// In-bounds AND not blocked AND not water - the walkability rule the client pathfinder uses (our
@@ -670,6 +697,9 @@ private:
 	// between tiles exactly as smoothly. The server decides membership (interest-locked). Built via
 	// make_entity (creatures) or directly (players); see remote_entity for why the kind is stored.
 	std::unordered_map<std::uint32_t, remote_entity> m_remote_entities;
+	// The local player's half of the footstep watch (every remote entity carries its own on
+	// remote_entity::last_animation_step). -1 = never observed - see update_footstep_sounds.
+	int m_player_last_animation_step = -1;
 	// Reports a predicted one-tile step to the server and counts it as in-flight.
 	void send_move_request(int from_x, int from_y, int to_x, int to_y,
 	                       hb::shared::game::direction step_dir, bool running);

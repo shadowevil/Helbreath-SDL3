@@ -9,6 +9,7 @@ namespace hb::client
 {
 
 class font;
+class font_cache;
 class sprite;
 
 // How a content box is composed: which border, whether a header sits on top (and which), the optional
@@ -59,9 +60,18 @@ void draw_content_box_title(renderer& target, sprite& box, const rect& area, fon
                             std::string_view title);
 
 // Draws `title` centered on the ornate (type-1) header's parchment banner, in the dark title ink (the
-// type-1 header has no separate label plate; its parchment IS the title spot).
-void draw_content_box_header1_title(renderer& target, sprite& box, const rect& area, font& title_font,
-                                    std::string_view title);
+// type-1 header has no separate label plate; its parchment IS the title spot). A title too wide for the
+// band is SHRUNK to fit.
+//
+// It takes the size cache and a LOGICAL HEIGHT rather than a ready-made font, and resolves the body BOLD
+// face itself for the measure and for both draw paths. Two reasons. First, the shrink ratio is only known
+// AFTER measuring in here: a shrunk title is post-scaled, so it lands at the active scale scope's density
+// times that ratio, which no caller can resolve in advance. Second, taking a font& made "must be the bold
+// face" an unenforceable contract - hand it the regular face and a short title drew regular while a long
+// one drew bold, from the same call. Layout is unaffected: font_cache reports metrics in LOGICAL units, so
+// the measuring and the centring are identical whichever atlas backs the glyphs.
+void draw_content_box_header1_title(renderer& target, sprite& box, const rect& area, font_cache& fonts,
+                                    float title_height, std::string_view title);
 
 // Draws a standalone label plate centered at `center_x`, sitting `gap` px above `panel_top` (so it rides
 // just above a panel that has no header), with `title` centered on it. Returns the plate rect.
@@ -83,5 +93,55 @@ void draw_three_slice_h(renderer& target, sprite& kit, std::size_t left, std::si
 // tl,t,tr,l,c,r,bl,b,br order, into `dest`: the four corners blit at native size, the edges TILE along
 // their axis, the centre TILES both ways. Corner sizes come from the corner frames.
 void draw_nine_slice(renderer& target, sprite& kit, const std::size_t (&frames)[9], const rect& dest);
+
+// A filled rectangle with `radius`-px rounded corners (alpha-blended, like fill_rect): the straight
+// middle band plus one inset 1px strip per corner row, top and bottom.
+void fill_rounded_rect(renderer& target, const rect& area, int radius, const color& fill);
+
+// A 1px rounded-rectangle outline drawn ON TOP of a fill, so the interior keeps its own opacity rather
+// than stacking two translucent layers: the four straight edges plus the four corner arcs.
+void stroke_rounded_rect(renderer& target, const rect& area, int radius, const color& line);
+
+// The inclusive range a cursor-anchored overlay's top-left may take on ONE axis, in the LOGICAL space the
+// caller lays the box out in. `high` is never below `low`, so a caller can clamp straight into it.
+struct overlay_bounds
+{
+	int low = 0;
+	int high = 0;
+};
+
+// Where a cursor-anchored overlay (a tooltip) may sit so it stays fully inside the view AFTER the active
+// scale-about-the-cursor scope maps it to the screen. Inside push_scale_about(scale, cursor) a logical
+// coordinate v lands at cursor + (v - cursor) * scale, so the logical positions that map INTO
+// [0, view_extent] are the PRE-IMAGE of that range - wider than the range itself whenever scale < 1.
+// Clamping against the raw view instead leaves the box (1 - scale) * (distance from the cursor) short of
+// the edge, floating in from it. `overlay_scale` is the scope's scale (renderer::active_ui_scale(), which
+// is 1.0 outside any scope, where this degrades to the plain [0, view_extent - box_extent] clamp).
+[[nodiscard]] overlay_bounds cursor_overlay_bounds(float overlay_scale, int cursor, int box_extent,
+                                                   int view_extent);
+
+// The shared hover-hint tooltip: a word-wrapped block of explanatory text in the minimal rounded chrome
+// (90%-opaque backing under a 1px border) anchored near the cursor and clamped inside the UI view. This
+// is the SAME look the item tooltip uses - it lives here so a third surface wanting a hint does not
+// grow a fourth private copy of the chrome, which is how the two existing copies already drifted in
+// their padding. `mouse_x`/`mouse_y` are UI-logical, matching where the caller's hit-test ran.
+//
+// Honours whatever scale scope is active (see cursor_overlay_bounds), so the dialog caller draws inside
+// the UI-scale scope and the full-screen settings MENU - which the UI scale never applies to - draws
+// outside it, both through this one function. Pass a `text_font` baked at the density it will be drawn
+// at, or the glyphs resample: the dialog set for the scoped caller, the screen set for the menu.
+void draw_hint_tooltip(renderer& target, font& text_font, std::string_view text, int mouse_x, int mouse_y,
+                       int ui_width, int ui_height);
+
+// The width the hint marker occupies after a label, including the gap that separates them. A caller
+// measures with this so a row can reserve the space (and size a hover rect) before drawing.
+[[nodiscard]] int hint_marker_width(font& icon_font);
+
+// Draws the small info icon that flags a label as carrying a hover hint, a standard gap after
+// `label_end_x` and TOP-aligned to the label's line starting at `y` (it reads as a superscript
+// annotation). The glyph comes from the UI icon face (ui_icons::info) rather than being drawn from
+// primitives - a shape hand-drawn at this size reads as a blob, where a real glyph stays hinted and
+// legible at any UI scale. Pass the SMALL icon face; the marker is sized by that face's bake height.
+void draw_hint_marker(renderer& target, font& icon_font, int label_end_x, int y, const color& ink);
 
 } // namespace hb::client

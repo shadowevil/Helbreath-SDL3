@@ -5,10 +5,17 @@
 #include "shared/game/sprite_sheet.h"
 #include "shared/util/log.h"
 
+// MUST precede stb_truetype: it redefines stb's vertex type, and every TU that sees stb_truetype has
+// to agree on it (see stb_config.h).
+#include "stb_config.h"
+
 #include <stb/stb_truetype.h>
+#include <colr/colr_truetype.h>
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <format>
 #include <fstream>
 #include <stdexcept>
@@ -25,6 +32,18 @@ constexpr int base_atlas_width = 512;
 constexpr int base_atlas_height = 256;
 constexpr float base_atlas_pixel_height = 40.0f;
 constexpr int rgba_bytes = 4; // bytes per RGBA pixel
+
+// Icon-atlas sizing. An icon glyph is about one em square, so the atlas is sized from a grid of
+// em-sized cells with slack for the packer's own spacing, then rounded up to a power of two.
+constexpr int icon_cell_padding = 2;  // px of slack per cell edge
+constexpr int icon_atlas_slack = 2;   // pack loosely rather than fail a tight fit
+constexpr int icon_atlas_padding = 1; // stbtt_PackBegin's inter-glyph padding
+constexpr int max_icon_atlas_side = 4096;
+
+// Emoji-atlas packing: one px of transparent gutter between glyphs so a NEAREST sample at a glyph's
+// edge can never pick up its neighbour.
+constexpr int emoji_glyph_gutter = 1;
+constexpr std::uint8_t opaque_alpha = 255;
 
 std::vector<std::uint8_t> read_file(const std::filesystem::path& path)
 {
@@ -63,13 +82,362 @@ font::font(renderer& target, std::span<const std::uint8_t> ttf_bytes, std::strin
 	bake_truetype(target, pixel_height, device_scale);
 }
 
+font::font(renderer& target, std::span<const std::uint8_t> ttf_bytes, std::string_view label,
+           float pixel_height, float device_scale, std::span<const int> codepoints, sparse_face kind)
+	: m_sparse_face(kind), m_ttf_data(ttf_bytes.begin(), ttf_bytes.end()), m_ttf_label(label),
+	  m_pixel_height(pixel_height)
+{
+	if (m_ttf_data.empty())
+	{
+		throw std::runtime_error(std::format("font has no data: {}", m_ttf_label));
+	}
+	if (codepoints.empty())
+	{
+		throw std::runtime_error(std::format("sparse font asked for no glyphs: {}", m_ttf_label));
+	}
+	// sorted + deduped so find_sparse can binary-search, and so a caller listing the same glyph twice
+	// does not bake it twice
+	m_sparse_codepoints.assign(codepoints.begin(), codepoints.end());
+	std::sort(m_sparse_codepoints.begin(), m_sparse_codepoints.end());
+	m_sparse_codepoints.erase(std::unique(m_sparse_codepoints.begin(), m_sparse_codepoints.end()),
+	                          m_sparse_codepoints.end());
+	if (kind == sparse_face::emoji)
+	{
+		bake_emoji(target, pixel_height, device_scale);
+		return;
+	}
+	bake_icons(target, pixel_height, device_scale);
+}
+
 void font::rebake(renderer& target, float device_scale)
 {
 	if (m_ttf_data.empty())
 	{
 		return; // sprite font: fixed-resolution art, magnifies with the world - nothing to re-bake
 	}
+	if (!m_sparse_codepoints.empty())
+	{
+		// The atlas is NEAREST-sampled, so a sparse face left at the old density after a display or
+		// UI-scale change is resampled at draw time and goes soft. Re-bake it with the same rasterizer
+		// that built it.
+		if (m_sparse_face == sparse_face::emoji)
+		{
+			bake_emoji(target, m_pixel_height, device_scale);
+			return;
+		}
+		bake_icons(target, m_pixel_height, device_scale);
+		return;
+	}
 	bake_truetype(target, m_pixel_height, device_scale);
+}
+
+const font::glyph* font::find_sparse(int codepoint) const
+{
+	const auto found = std::lower_bound(m_sparse_codepoints.begin(), m_sparse_codepoints.end(), codepoint);
+	if (found == m_sparse_codepoints.end() || *found != codepoint)
+	{
+		return nullptr;
+	}
+	return &m_sparse_glyphs[static_cast<std::size_t>(found - m_sparse_codepoints.begin())];
+}
+
+int font::measure_icon(int codepoint) const
+{
+	const glyph* found = find_sparse(codepoint);
+	return found == nullptr ? 0 : static_cast<int>(std::lround(found->advance));
+}
+
+int font::measure_emoji(int codepoint) const
+{
+	return measure_icon(codepoint); // same table; only the atlas's pixel content differs
+}
+
+void font::draw_icon(renderer& target, int codepoint, int x, int y, const color& icon_color)
+{
+	const glyph* found = find_sparse(codepoint);
+	if (found == nullptr || m_atlas == nullptr || found->source.width <= 0)
+	{
+		return; // not carried by this face: leave a gap rather than draw the wrong glyph
+	}
+	// same convention as draw_glyph_run: position in DEVICE pixels off the shared baseline so the icon
+	// snaps to the pixel grid, then hand the renderer the logical box it should occupy
+	const float baseline = static_cast<float>(y) + m_ascent;
+	const float glyph_x = static_cast<float>(x) + found->x_offset;
+	const float glyph_y = baseline + found->y_offset;
+	const float w = static_cast<float>(found->source.width) / m_atlas_scale;
+	const float h = static_cast<float>(found->source.height) / m_atlas_scale;
+	target.draw_tinted_scaled(*m_atlas, found->source, glyph_x, glyph_y, w, h, icon_color);
+}
+
+void font::draw_emoji(renderer& target, int codepoint, int x, int y, std::uint8_t alpha)
+{
+	// Placement is identical to draw_icon - only the modulation differs. WHITE at full RGB is an exact
+	// identity for the renderer's colour modulation, so the atlas's own painted colours reach the
+	// screen untouched; `alpha` is the one thing a caller may vary, for a fade.
+	draw_icon(target, codepoint, x, y, color{opaque_alpha, opaque_alpha, opaque_alpha, alpha});
+}
+
+void font::bake_icons(renderer& target, float pixel_height, float device_scale)
+{
+	// bake at the OUTPUT pixel height so glyphs are full-resolution; metrics are kept logical below
+	const float bake_height = pixel_height * device_scale;
+	const std::vector<std::uint8_t>& ttf = m_ttf_data;
+
+	stbtt_fontinfo info;
+	if (stbtt_InitFont(&info, ttf.data(), stbtt_GetFontOffsetForIndex(ttf.data(), 0)) == 0)
+	{
+		throw std::runtime_error(std::format("not a valid TrueType font: {}", m_ttf_label));
+	}
+	const float font_scale = stbtt_ScaleForPixelHeight(&info, bake_height);
+	int ascent = 0, descent = 0, line_gap = 0;
+	stbtt_GetFontVMetrics(&info, &ascent, &descent, &line_gap);
+
+	// An icon cell is about one em square, so size the atlas to hold them all in a grid with slack for
+	// the packer's spacing. Square power-of-two keeps the texture friendly to every backend.
+	const int cell = static_cast<int>(std::ceil(bake_height)) + icon_cell_padding;
+	const int wanted = cell * cell * static_cast<int>(m_sparse_codepoints.size()) * icon_atlas_slack;
+	int atlas_side = 64;
+	while (atlas_side * atlas_side < wanted && atlas_side < max_icon_atlas_side)
+	{
+		atlas_side *= 2;
+	}
+
+	std::vector<std::uint8_t> alpha(static_cast<std::size_t>(atlas_side) * atlas_side);
+	std::vector<stbtt_packedchar> packed(m_sparse_codepoints.size());
+	// PackFontRanges (unlike BakeFontBitmap) takes an explicit codepoint array, which is the whole
+	// reason icons use this path - their codepoints are scattered through the Private Use Area.
+	stbtt_pack_range range{};
+	range.font_size = bake_height;
+	range.array_of_unicode_codepoints = m_sparse_codepoints.data();
+	range.num_chars = static_cast<int>(m_sparse_codepoints.size());
+	range.chardata_for_range = packed.data();
+
+	stbtt_pack_context pack{};
+	if (stbtt_PackBegin(&pack, alpha.data(), atlas_side, atlas_side, 0, icon_atlas_padding, nullptr) == 0)
+	{
+		throw std::runtime_error(std::format("icon atlas begin failed for {}", m_ttf_label));
+	}
+	const int packed_ok = stbtt_PackFontRanges(&pack, ttf.data(), 0, &range, 1);
+	stbtt_PackEnd(&pack);
+	if (packed_ok == 0)
+	{
+		throw std::runtime_error(std::format("icon atlas pack failed for {} at {}px ({} glyph(s))",
+		                                     m_ttf_label, bake_height, m_sparse_codepoints.size()));
+	}
+
+	// white glyphs + alpha: one atlas serves every tint, exactly like the text atlas
+	std::vector<std::uint8_t> rgba(alpha.size() * rgba_bytes);
+	for (std::size_t i = 0; i < alpha.size(); ++i)
+	{
+		rgba[i * rgba_bytes + 0] = 255;
+		rgba[i * rgba_bytes + 1] = 255;
+		rgba[i * rgba_bytes + 2] = 255;
+		rgba[i * rgba_bytes + 3] = alpha[i];
+	}
+	std::unique_ptr<texture> new_atlas = target.create_texture(rgba.data(), atlas_side, atlas_side);
+
+	// all fallible work done; commit atomically so a failed re-bake leaves the working atlas intact
+	m_atlas = std::move(new_atlas);
+	m_atlas_bytes = rgba.size();
+	m_sparse_glyphs.assign(m_sparse_codepoints.size(), glyph{});
+	for (std::size_t i = 0; i < m_sparse_codepoints.size(); ++i)
+	{
+		const stbtt_packedchar& source = packed[i];
+		glyph& destination = m_sparse_glyphs[i];
+		destination.source = rect{source.x0, source.y0, source.x1 - source.x0, source.y1 - source.y0};
+		destination.x_offset = source.xoff / device_scale;
+		destination.y_offset = source.yoff / device_scale;
+		destination.advance = source.xadvance / device_scale;
+	}
+	m_ascent = static_cast<float>(ascent) * font_scale / device_scale;
+	m_line_height = static_cast<int>(
+		std::ceil(static_cast<float>(ascent - descent + line_gap) * font_scale / device_scale));
+	m_atlas_scale = device_scale;
+
+	log::debug("icon font baked: {} at {}px logical ({} glyph(s), {}x{} atlas, x{} scale)", m_ttf_label,
+	           pixel_height, m_sparse_codepoints.size(), atlas_side, atlas_side, device_scale);
+}
+
+void font::bake_emoji(renderer& target, float pixel_height, float device_scale)
+{
+	// Bake at the OUTPUT pixel height, exactly like every other face here. The atlas is NEAREST-
+	// sampled, so a glyph is only crisp when its bake density equals the density it is drawn at
+	// (font_to_window == m_atlas_scale); baking logical-sized and letting the presentation magnify
+	// would be a visible resample. Metrics below are kept logical so layout stays scale-independent.
+	const float bake_height = pixel_height * device_scale;
+	const std::vector<std::uint8_t>& ttf = m_ttf_data;
+
+	stbtt_fontinfo info;
+	if (stbtt_InitFont(&info, ttf.data(), stbtt_GetFontOffsetForIndex(ttf.data(), 0)) == 0)
+	{
+		throw std::runtime_error(std::format("not a valid TrueType font: {}", m_ttf_label));
+	}
+	// colr_InitFont reports whether the face actually carries COLR + CPAL. Without them every glyph
+	// would rasterize to nothing, which as a silent empty atlas is far harder to diagnose than this.
+	colr_fontinfo colr_info{};
+	if (colr_InitFont(&colr_info, &info) == 0)
+	{
+		throw std::runtime_error(std::format("not a COLR colour font: {}", m_ttf_label));
+	}
+	const float font_scale = stbtt_ScaleForPixelHeight(&info, bake_height);
+	int ascent = 0, descent = 0, line_gap = 0;
+	stbtt_GetFontVMetrics(&info, &ascent, &descent, &line_gap);
+
+	// One rasterized colour glyph, held until the whole set is known: the atlas cannot be sized (nor
+	// the members committed) until every bitmap's real dimensions are in hand.
+	struct rasterized
+	{
+		std::vector<std::uint8_t> rgba; // straight (NOT premultiplied) RGBA, tightly packed
+		int width = 0;
+		int height = 0;
+		int x_offset = 0; // left edge relative to the pen, in atlas px
+		int y_offset = 0; // top edge relative to the BASELINE, y down, in atlas px (stb's convention)
+		float advance = 0.0f;
+	};
+	std::vector<rasterized> glyphs(m_sparse_codepoints.size());
+
+	for (std::size_t i = 0; i < m_sparse_codepoints.size(); ++i)
+	{
+		rasterized& entry = glyphs[i];
+		const int glyph_index = stbtt_FindGlyphIndex(&info, m_sparse_codepoints[i]);
+		int advance_width = 0, left_bearing = 0;
+		stbtt_GetGlyphHMetrics(&info, glyph_index, &advance_width, &left_bearing);
+		entry.advance = static_cast<float>(advance_width) * font_scale;
+		if (glyph_index == 0)
+		{
+			// not in this face's cmap: leave a zero-size glyph so draw_emoji shows a gap
+			log::warning("emoji font {} does not carry codepoint {:#x}", m_ttf_label,
+			             m_sparse_codepoints[i]);
+			continue;
+		}
+		int width = 0, height = 0, x_offset = 0, y_offset = 0;
+		unsigned char* bitmap = colr_GetGlyphBitmapSubpixel(&colr_info, font_scale, font_scale, 0.0f,
+		                                                    0.0f, glyph_index, &width, &height,
+		                                                    &x_offset, &y_offset);
+		if (bitmap == nullptr || width <= 0 || height <= 0)
+		{
+			stbtt_FreeBitmap(bitmap, info.userdata);
+			continue; // a glyph with no colour layers (or an empty box) simply contributes nothing
+		}
+		entry.width = width;
+		entry.height = height;
+		entry.x_offset = x_offset;
+		entry.y_offset = y_offset;
+		// colr hands back PREMULTIPLIED RGBA, one byte each in r,g,b,a order, stride width*4. Every
+		// texture in this client is straight alpha (the renderer blends SRC_ALPHA/1-SRC_ALPHA), so
+		// un-premultiply here rather than teaching the renderer a second blend mode for one font.
+		entry.rgba.resize(static_cast<std::size_t>(width) * height * rgba_bytes);
+		for (std::size_t pixel = 0; pixel < entry.rgba.size(); pixel += rgba_bytes)
+		{
+			const unsigned int pixel_alpha = bitmap[pixel + 3];
+			entry.rgba[pixel + 3] = static_cast<std::uint8_t>(pixel_alpha);
+			for (std::size_t channel = 0; channel < 3; ++channel)
+			{
+				const unsigned int value =
+					pixel_alpha == 0 ? 0u : (bitmap[pixel + channel] * 255u + pixel_alpha / 2u) / pixel_alpha;
+				entry.rgba[pixel + channel] = static_cast<std::uint8_t>(std::min(value, 255u));
+			}
+		}
+		stbtt_FreeBitmap(bitmap, info.userdata);
+	}
+
+	// Size the atlas from the glyphs we actually have, not from an em-square estimate: a colour glyph's
+	// box comes from its COLR clip list and is routinely larger than the em. Grow a square power of two
+	// until the shelf pack below fits, so the texture stays backend-friendly.
+	int atlas_side = 64;
+	int atlas_pixels_needed = 0;
+	for (const rasterized& entry : glyphs)
+	{
+		atlas_pixels_needed += (entry.width + emoji_glyph_gutter) * (entry.height + emoji_glyph_gutter);
+	}
+	std::vector<int> placed_x(glyphs.size(), 0);
+	std::vector<int> placed_y(glyphs.size(), 0);
+	bool packed = false;
+	while (!packed && atlas_side <= max_icon_atlas_side)
+	{
+		if (atlas_side * atlas_side < atlas_pixels_needed)
+		{
+			atlas_side *= 2;
+			continue;
+		}
+		// Shelf pack: fill a row left to right, drop to a new row when the next glyph will not fit.
+		// The set is a handful of similarly-sized glyphs, so the wasted strip is negligible and the
+		// simplicity is worth more than a tighter packer here.
+		int pen_x = 0, shelf_y = 0, shelf_height = 0;
+		packed = true;
+		for (std::size_t i = 0; i < glyphs.size() && packed; ++i)
+		{
+			if (glyphs[i].width <= 0)
+			{
+				continue;
+			}
+			if (pen_x + glyphs[i].width > atlas_side)
+			{
+				pen_x = 0;
+				shelf_y += shelf_height + emoji_glyph_gutter;
+				shelf_height = 0;
+			}
+			if (shelf_y + glyphs[i].height > atlas_side)
+			{
+				packed = false; // this side cannot hold the set; try the next power of two
+				break;
+			}
+			placed_x[i] = pen_x;
+			placed_y[i] = shelf_y;
+			pen_x += glyphs[i].width + emoji_glyph_gutter;
+			shelf_height = std::max(shelf_height, glyphs[i].height);
+		}
+		if (!packed)
+		{
+			atlas_side *= 2;
+		}
+	}
+	if (!packed)
+	{
+		throw std::runtime_error(std::format("emoji atlas pack failed for {} at {}px ({} glyph(s))",
+		                                     m_ttf_label, bake_height, m_sparse_codepoints.size()));
+	}
+
+	// Blit each glyph into the (transparent) atlas. Unlike the text and icon atlases this one keeps the
+	// glyph's OWN colours - it is never tinted, so there is no white-plus-alpha step here.
+	std::vector<std::uint8_t> atlas_rgba(static_cast<std::size_t>(atlas_side) * atlas_side * rgba_bytes, 0);
+	for (std::size_t i = 0; i < glyphs.size(); ++i)
+	{
+		const rasterized& entry = glyphs[i];
+		for (int row = 0; row < entry.height; ++row)
+		{
+			const std::size_t source_row = static_cast<std::size_t>(row) * entry.width * rgba_bytes;
+			const std::size_t dest_row =
+				(static_cast<std::size_t>(placed_y[i] + row) * atlas_side + placed_x[i]) * rgba_bytes;
+			std::copy_n(entry.rgba.begin() + static_cast<std::ptrdiff_t>(source_row),
+			            static_cast<std::size_t>(entry.width) * rgba_bytes,
+			            atlas_rgba.begin() + static_cast<std::ptrdiff_t>(dest_row));
+		}
+	}
+	std::unique_ptr<texture> new_atlas = target.create_texture(atlas_rgba.data(), atlas_side, atlas_side);
+
+	// all fallible work done; commit atomically so a failed re-bake leaves the working atlas intact
+	m_atlas = std::move(new_atlas);
+	m_atlas_bytes = atlas_rgba.size();
+	m_sparse_glyphs.assign(m_sparse_codepoints.size(), glyph{});
+	for (std::size_t i = 0; i < m_sparse_codepoints.size(); ++i)
+	{
+		const rasterized& entry = glyphs[i];
+		glyph& destination = m_sparse_glyphs[i];
+		// source rect is ATLAS pixels; offsets/advance are LOGICAL (atlas value / device_scale)
+		destination.source = rect{placed_x[i], placed_y[i], entry.width, entry.height};
+		destination.x_offset = static_cast<float>(entry.x_offset) / device_scale;
+		destination.y_offset = static_cast<float>(entry.y_offset) / device_scale;
+		destination.advance = entry.advance / device_scale;
+	}
+	m_ascent = static_cast<float>(ascent) * font_scale / device_scale;
+	m_line_height = static_cast<int>(
+		std::ceil(static_cast<float>(ascent - descent + line_gap) * font_scale / device_scale));
+	m_atlas_scale = device_scale;
+
+	log::debug("emoji font baked: {} at {}px logical ({} glyph(s), {}x{} colour atlas, x{} scale)",
+	           m_ttf_label, pixel_height, m_sparse_codepoints.size(), atlas_side, atlas_side,
+	           device_scale);
 }
 
 void font::bake_truetype(renderer& target, float pixel_height, float device_scale)
@@ -117,6 +485,7 @@ void font::bake_truetype(renderer& target, float pixel_height, float device_scal
 	// All fallible work is done; commit to members atomically below so a failed re-bake (atlas
 	// overflow / texture creation) leaves the previously-working atlas and its matching scale intact.
 	m_atlas = std::move(new_atlas);
+	m_atlas_bytes = rgba.size();
 	for (int i = 0; i < glyph_count; ++i)
 	{
 		const stbtt_bakedchar& source = baked[static_cast<std::size_t>(i)];
@@ -160,6 +529,7 @@ void font::init_sprite_font(renderer& target, const std::uint8_t* rgba, int widt
                             std::string_view source_label)
 {
 	m_atlas = target.create_texture(rgba, width, height);
+	m_atlas_bytes = static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * rgba_bytes;
 
 	// sprite fonts draw from the glyph's top-left: no baseline shift
 	m_ascent = 0.0f;
@@ -244,7 +614,13 @@ void font::draw_glyph_run(renderer& target, std::string_view text, float x, floa
 			// per-glyph WINDOW position (shared baseline + the glyph's snapped offsets) and size, all on whole
 			// window pixels; then mapped back to the logical dest apply_ui_scale will turn into exactly this.
 			const float glyph_window_x = std::round(pen_window + current->x_offset * font_to_window);
-			const float glyph_window_y = baseline_window + std::round(current->y_offset * font_to_window);
+			// NOT rounded per glyph. When the bake density matches the draw density this product is
+			// already a whole number (y_offset is the atlas's integer offset over m_atlas_scale), so the
+			// round was a no-op there anyway. At any OTHER scale - the action bar's live size slider,
+			// popping damage numbers - it quantised each glyph's offset independently, so two letters
+			// whose atlas offsets differ slightly landed a whole pixel apart and the line read as a
+			// staircase. The shared rounded baseline is what keeps the line on the pixel grid.
+			const float glyph_window_y = baseline_window + current->y_offset * font_to_window;
 			const float glyph_window_w =
 				std::round(static_cast<float>(current->source.width) * inverse_atlas_scale * font_to_window);
 			const float glyph_window_h =

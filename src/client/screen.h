@@ -24,6 +24,7 @@ namespace hb::client
 
 class asset_archives;
 class entity_renderer;
+class font_cache;
 class screen_manager;
 class content_cache;
 class effect_player;
@@ -74,7 +75,20 @@ struct screen_context
 	font& font_regular;
 	font& font_bold;
 	font& font_medieval; // the original's calligraphic sprite font (titles, names)
-	font& font_label;    // the small (11px) tahoma for kit button labels - loaded once, not per screen
+	font& font_label;    // the small (11px) face for kit button labels - loaded once, not per screen
+	// The UI icon face (Material Icons Outlined), drawn by CODEPOINT via font::draw_icon - see
+	// ui_icons.h. Only the codepoints ui_icons lists are baked.
+	font& font_icon;
+	// NOTE there is deliberately no pinned emoji binding. The COLOUR emoji face (Noto Color Emoji COLRv1,
+	// drawn by CODEPOINT via font::draw_emoji - see emoji_store.h) bakes a full-colour atlas and nothing
+	// draws it every frame yet, so it is minted through the LAZY path instead:
+	// fonts.at(font_face::emoji, emoji_store::emoji_face_height). Pin it when chat emoji ships.
+	// The size cache the faces above (and the dialog_font_* set below) are bound to. Every accessor in
+	// this struct is a PINNED entry in it, so nothing here changed - but a surface that needs a size no
+	// pinned binding covers asks for it here instead of resampling one that is close, which is the
+	// whole fault the dialog_font_* set was a hardcoded one-off answer to. Include font_cache.h and
+	// call fonts.at(face, logical_height, draw_scale); do NOT store the reference it returns.
+	font_cache& fonts;
 	screen_manager& manager;
 	// screens that own additional art (world art) load it themselves
 	renderer& target;
@@ -111,15 +125,18 @@ struct screen_context
 	// re-applies the live display settings (window size / mode) from `graphics` to the actual window - the
 	// application owns the window, so a screen requests a resolution change through here. May be empty.
 	std::function<void()> apply_display_settings;
-	// crisp-at-UI-scale dialog fonts: the same faces as font_regular/bold/label, but RE-BAKED at the dialog
-	// UI scale's density so dialog text renders sharp when the dialog windows scale down (rather than a
+	// crisp-at-UI-scale dialog fonts: the same faces as font_regular/bold/label, baked at the dialog UI
+	// scale's density so dialog text renders sharp when the dialog windows scale down (rather than a
 	// downscaled copy of the full-size atlas). Used by the dialog system only - the rest of the UI uses the
 	// fonts above. Logical metrics match the originals, so dialog layout is unchanged; only sharpness differs.
+	// These are pinned font_cache entries at dialog density, so `fonts` re-bakes them IN PLACE when the
+	// UI scale moves and these references stay valid.
 	font& dialog_font_regular;
 	font& dialog_font_bold;
 	font& dialog_font_label;
-	// re-bakes the dialog fonts above for a new UI scale; the settings dialog calls this when ui_scale
-	// changes. May be empty (tests / non-game contexts).
+	font& dialog_font_icon;
+	// re-targets the dialog-density bindings above to a new UI scale; the settings dialog calls this when
+	// ui_scale changes. May be empty (tests / non-game contexts).
 	std::function<void()> apply_ui_scale;
 	// the sound engine (channel mixer + OGG playback), owned by the game: screens trigger one-shots,
 	// loops, and music through it (ctx.audio.play("id") / play_loop / play_music). Safe everywhere -

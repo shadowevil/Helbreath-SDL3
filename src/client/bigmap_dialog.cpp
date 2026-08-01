@@ -83,7 +83,11 @@ rect bigmap_dialog::close_button_rect(screen_context& ctx) const
 void bigmap_dialog::draw_header_banner(renderer& target, screen_context& ctx, const std::string& text) const
 {
 	sprite& chrome = ctx.ui_widgets[ui_widgets::bigmap];
-	font& f = ctx.dialog_font_bold;
+	// this dialog opts out of the UI scale (scales_with_ui_scale() == false), so it renders at the SCREEN
+	// density - hence the screen-density face, not dialog_font_bold. Glyph atlases are NEAREST-sampled: text
+	// is only crisp when its bake density equals the density it is drawn at, and the dialog set (baked at
+	// screen * effective_ui_scale) would never match here at any UI-scale setting.
+	font& f = ctx.font_bold;
 	const hb::shared::sprite_sheet::sprite_frame left = chrome.get_frame(ui_widgets::bigmap_header_left);
 	const hb::shared::sprite_sheet::sprite_frame right = chrome.get_frame(ui_widgets::bigmap_header_right);
 	const int header_h = left.logical_height();

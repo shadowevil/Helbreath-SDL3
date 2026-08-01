@@ -6,6 +6,7 @@
 
 #include <SDL3/SDL.h>
 
+#include <algorithm>
 #include <format>
 #include <stdexcept>
 
@@ -99,7 +100,7 @@ mouse_button translate_button(std::uint8_t native)
 } // namespace
 
 window::window(const std::string& title, const graphics_settings& settings)
-	: m_fullscreen(settings.mode == window_mode::borderless_fullscreen)
+	: m_fullscreen(settings.mode != window_mode::windowed)
 {
 	if (!SDL_Init(SDL_INIT_VIDEO))
 	{
@@ -149,7 +150,10 @@ void window::apply_display(const graphics_settings& settings)
 {
 	// switch borderless-fullscreen on/off first, then size the windowed case. The application loop notices
 	// the resulting output-size change and re-applies presentation + re-bakes fonts.
-	const bool want_fullscreen = settings.mode == window_mode::borderless_fullscreen;
+	const bool want_fullscreen = settings.mode != window_mode::windowed;
+	// the display MODE must be set before entering fullscreen, so SDL brings the monitor up in the mode
+	// we asked for rather than the desktop's and then switching
+	apply_display_mode(settings, want_fullscreen);
 	if (want_fullscreen != m_fullscreen)
 	{
 		m_fullscreen = want_fullscreen;
@@ -165,6 +169,36 @@ void window::apply_display(const graphics_settings& settings)
 		SDL_SetWindowPosition(m_window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
 	}
 }
+
+void window::apply_display_mode(const graphics_settings& settings, bool want_fullscreen)
+{
+	// The game owns the monitor in EXACTLY ONE case: exclusive fullscreen. A null mode is SDL's
+	// borderless-desktop fullscreen, which inherits whatever the desktop is running - that is what
+	// windowed and borderless get, and it is why the OS keeps control of the panel there.
+	if (!want_fullscreen || settings.mode != window_mode::exclusive_fullscreen)
+	{
+		SDL_SetWindowFullscreenMode(m_window, nullptr);
+		return;
+	}
+	// exclusive: ask for the chosen size, and the chosen rate when the player picked one (0 = Unlimited,
+	// which here means "whatever the monitor already runs at" - there is no rate to request)
+	SDL_DisplayMode wanted{};
+	const SDL_DisplayID display = SDL_GetDisplayForWindow(m_window);
+	const float rate = static_cast<float>(std::max(0, settings.refresh_rate));
+	if (!SDL_GetClosestFullscreenDisplayMode(display, settings.output_width, settings.output_height, rate,
+	                                         true, &wanted))
+	{
+		log::warning("no exclusive {}x{} mode on this display ({}); using the desktop mode",
+		             settings.output_width, settings.output_height, SDL_GetError());
+		SDL_SetWindowFullscreenMode(m_window, nullptr);
+		return;
+	}
+	if (!SDL_SetWindowFullscreenMode(m_window, &wanted))
+	{
+		log::warning("exclusive display mode failed: {}", SDL_GetError());
+	}
+}
+
 
 input_modifiers window::current_modifiers() const
 {

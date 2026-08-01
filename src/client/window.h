@@ -49,6 +49,9 @@ public:
 
 private:
 	void toggle_fullscreen();
+	// Sets (or clears) the monitor's display mode. Only EXCLUSIVE fullscreen sets one - the game
+	// owns the panel there and nowhere else; every other mode passes null, SDL's desktop mode.
+	void apply_display_mode(const graphics_settings& settings, bool want_fullscreen);
 
 	SDL_Window* m_window = nullptr;
 	bool m_fullscreen = false;

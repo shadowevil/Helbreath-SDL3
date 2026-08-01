@@ -30,6 +30,8 @@
   <!-- External dependencies are opt-in. Uncomment as the systems that use them land: -->
   <Import Project="$(SolutionDir)external\sdl3\sdl3.props" />
   <Import Project="$(SolutionDir)external\stb\stb.props" />
+  <!-- colour-glyph (COLRv0/v1) rasterizer; an EXTENSION to stb_truetype, so it follows stb.props -->
+  <Import Project="$(SolutionDir)external\colr_truetype\colr_truetype.props" />
   <Import Project="$(SolutionDir)external\nlohmann_json\nlohmann_json.props" />
   <Import Project="$(SolutionDir)external\miniaudio\miniaudio.props" />
   <!-- hb::hba archive library, consumed as a prebuilt static lib + headers (source lives
@@ -88,12 +90,14 @@
     <ClCompile Include="creature_renderer.cpp" />
     <ClCompile Include="player_renderer.cpp" />
     <ClCompile Include="font.cpp" />
+    <ClCompile Include="font_cache.cpp" />
     <ClCompile Include="game_settings.cpp" />
     <ClCompile Include="graphics_settings.cpp" />
     <ClCompile Include="inventory_panel.cpp" />
     <ClCompile Include="inventory_dialog.cpp" />
     <ClCompile Include="item_catalog.cpp" />
     <ClCompile Include="item_hitmask.cpp" />
+    <ClCompile Include="emoji_store.cpp" />
     <ClCompile Include="item_text.cpp" />
     <ClCompile Include="lang.cpp" />
     <ClCompile Include="map_environment.cpp" />
@@ -126,6 +130,9 @@
     <ClCompile Include="settings_dialog.cpp" />
     <ClCompile Include="shop_dialog.cpp" />
     <ClCompile Include="shop_confirm_dialog.cpp" />
+    <ClCompile Include="settings_catalog.cpp" />
+    <ClCompile Include="settings_controls.cpp" />
+    <ClCompile Include="sound_bindings.cpp" />
     <ClCompile Include="sound_catalog.cpp" />
     <ClCompile Include="sound_manager.cpp" />
     <ClCompile Include="sound_settings.cpp" />
@@ -134,6 +141,7 @@
     <ClCompile Include="sprite_collection.cpp" />
     <ClCompile Include="tile_atlas.cpp" />
     <ClCompile Include="ui_controls.cpp" />
+    <ClCompile Include="ui_icons.cpp" />
     <ClCompile Include="tile_sheet_set.cpp" />
     <ClCompile Include="tile_variant.cpp" />
     <ClCompile Include="world_connection.cpp" />
@@ -141,6 +149,14 @@
       <!-- third-party single-header implementations; relaxed warnings here, never via
            in-source pragmas (coding standards) -->
       <WarningLevel>Level1</WarningLevel>
+      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <!-- stb_truetype + colr_truetype: a C TU because colr_truetype's source is C-only and must be
+         compiled in stb_truetype's translation unit. Same third-party treatment as stb_vorbis.c. -->
+    <ClCompile Include="truetype_implementation.c">
+      <WarningLevel>Level1</WarningLevel>
+      <SDLCheck>false</SDLCheck>
+      <LanguageStandard_C>stdc17</LanguageStandard_C>
       <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <ClCompile Include="window.cpp" />
@@ -181,6 +197,7 @@
     <ClInclude Include="item_text.h" />
     <ClInclude Include="item_ui_constants.h" />
     <ClInclude Include="fireflies.h" />
+    <ClInclude Include="emoji_store.h" />
     <ClInclude Include="lang.h" />
     <ClInclude Include="map_environment.h" />
     <ClInclude Include="object_tree_table.h" />
@@ -200,6 +217,7 @@
     <ClInclude Include="settings_screen.h" />
     <ClInclude Include="ui_colors.h" />
     <ClInclude Include="ui_controls.h" />
+    <ClInclude Include="ui_icons.h" />
     <ClInclude Include="ui_effects.h" />
     <ClInclude Include="client_session.h" />
     <ClInclude Include="doll.h" />
@@ -208,6 +226,7 @@
     <ClInclude Include="entity_renderer.h" />
     <ClInclude Include="player_renderer.h" />
     <ClInclude Include="font.h" />
+    <ClInclude Include="font_cache.h" />
     <ClInclude Include="game.h" />
     <ClInclude Include="game_settings.h" />
     <ClInclude Include="graphics_settings.h" />
@@ -232,6 +251,9 @@
     <ClInclude Include="sdl_renderer.h" />
     <ClInclude Include="server_request.h" />
     <ClInclude Include="shadow.h" />
+    <ClInclude Include="settings_catalog.h" />
+    <ClInclude Include="settings_controls.h" />
+    <ClInclude Include="sound_bindings.h" />
     <ClInclude Include="sound_catalog.h" />
     <ClInclude Include="sound_manager.h" />
     <ClInclude Include="sound_settings.h" />
@@ -239,6 +261,7 @@
     <ClInclude Include="sprite.h" />
     <ClInclude Include="sprite_collection.h" />
     <ClInclude Include="sprite_font_tables.h" />
+    <ClInclude Include="stb_config.h" />
     <ClInclude Include="tile_atlas.h" />
     <ClInclude Include="tile_sheet_set.h" />
     <ClInclude Include="tile_variant.h" />

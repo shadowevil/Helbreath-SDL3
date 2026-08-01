@@ -67,8 +67,13 @@ login, charselect, charcreate`. There is **no value that boots straight into the
 always means login -> character select -> Start, with the servers up. An unknown name falls back to the
 splash with only a log warning.
 
-Launch from `bin/client` (not `build/`), or the asset root and HUD scale resolve wrong. `SDL_VIDEODRIVER=offscreen`
-runs it headless; the bridge still works.
+Launch from `bin/client` (not `build/`), or the asset root and HUD scale resolve wrong. It needs a
+**real window**: `SDL_VIDEODRIVER=offscreen` no longer runs the renderer a player does. The client asks
+for SDL's `gpu` backend on `vulkan` (`sdl_renderer.cpp:70,118-121`) and the offscreen video driver offers
+only the SOFTWARE renderer (`sdl_renderer.cpp:287`), so creation falls back (`sdl_renderer.cpp:166-173`)
+and the shader paths disable themselves (`sdl_renderer.cpp:1340-1347`). Nothing crashes - the client
+starts and the bridge answers, which is exactly what makes it a trap. There is no headless mode;
+minimize the window.
 
 **A running `client.exe` may be the user testing.** A build that fails with `LNK1168` is telling you the
 exe is locked. Track the PIDs you launch yourself and stop only those - never a blanket

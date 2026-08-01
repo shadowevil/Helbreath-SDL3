@@ -26,12 +26,18 @@ agent (MCP host)  <-- stdio JSON-RPC -->  agent_mcp.py  <-- localhost TCP 8791 -
 ## 2. Launch a client to drive
 
 1. Build debug: `& "C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe" helbreath.slnx /p:Configuration=Debug /p:Platform=x64 /m /v:minimal /nologo`
-2. Run it **from `bin/client`** (a real window), hidden if you like:
+2. Run it **from `bin/client`**, in a **real window** - there is no headless mode any more:
    ```powershell
-   $env:SDL_VIDEODRIVER='offscreen'   # headless; omit to watch a real window
    Start-Process -FilePath '.\client.exe' -ArgumentList '--start-screen','login' `
      -WorkingDirectory (Resolve-Path '.\bin\client') -PassThru
    ```
+   **Do not set `SDL_VIDEODRIVER=offscreen`.** The renderer asks for SDL's `gpu` backend on `vulkan`
+   (`sdl_renderer.cpp:70,118-121`) and the offscreen video driver offers only the SOFTWARE renderer
+   (`sdl_renderer.cpp:287`), so renderer creation falls back (`sdl_renderer.cpp:166-173`) and every
+   shader path switches itself off (`... exposes no GPU device`, `sdl_renderer.cpp:1340-1347`). It does
+   not crash - **that is the trap**: the client starts, the bridge answers, screenshots come back, all
+   off a backend no player runs. Minimize the window or park it behind another; nothing hides it.
+
    Launch from `bin/client` so the asset root + HUD scale are correct. `--start-screen <name>` boots
    straight to a screen. The set is CLOSED - `menu, loading, account, settings, exit, login, charselect,
    charcreate` - and there is no value that boots into the world; reaching it always means login ->

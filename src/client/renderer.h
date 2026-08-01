@@ -75,6 +75,12 @@ public:
 	// chooser - always includes the 640x480 logical minimum. Empty only if the platform query fails.
 	[[nodiscard]] virtual std::vector<std::pair<int, int>> supported_resolutions() const = 0;
 
+	// Refresh rates the DISPLAY reports for one resolution, as whole numbers, ascending. The driver
+	// reports fractional rates (59.951 for a nominal 60), so each is rounded and deduped - two modes
+	// that differ only past the decimal point are one choice to a player. Empty when the display
+	// enumerates nothing for that size, which the caller should treat as "leave it to the driver".
+	[[nodiscard]] virtual std::vector<int> supported_refresh_rates() const = 0;
+
 	// Output pixels per logical pixel on the vertical axis - the scale fonts bake at to stay
 	// crisp. 1.0 before any presentation is applied.
 	[[nodiscard]] virtual float logical_scale() const = 0;

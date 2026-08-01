@@ -4,6 +4,8 @@
 #include "sound_manager.h"
 #include "content_box.h" // draw_kit_button
 #include "content_cache.h" // the items cache (gold coin display id) + name localization at render
+#include "font_cache.h"    // the glyph-atlas size cache: the doubled sell cue takes its atlas from here
+#include "graphics_settings.h" // effective_ui_scale (the dialog scope the cue is drawn inside)
 #include "item_catalog.h"
 #include "item_text.h" // grouped_number / type_name / sub_type_name
 #include "lang.h"
@@ -61,6 +63,8 @@ constexpr color qty_text_color{232, 224, 206, 255};
 constexpr color insufficient_color{226, 96, 84, 255}; // red price when the player cannot afford it
 constexpr color drag_veil{6, 6, 8, 165};              // darken the Sell content while an item is dragged over
 constexpr color drag_text_color{212, 200, 180, 205};  // dim "Sell Item" overlay
+// the drop cue reads as a banner over the darkened list, so it is drawn at twice the body-bold size
+constexpr float sell_overlay_text_scale = 2.0f;
 constexpr color search_hint_color{120, 114, 100, 255};
 constexpr color durability_ok_color{176, 198, 150, 255}; // the durability read-out when not broken (broken = red)
 constexpr int repair_footer_h = 34;                      // the Repair All / Repair Item button band
@@ -882,13 +886,20 @@ void shop_dialog::render_contents(renderer& target, int page, const rect& area, 
 	if ((item_drag_active() && cursor_over_panel(ctx)) || m_force_sell_cue)
 	{
 		target.fill_rect(area, drag_veil);
-		font& big = ctx.dialog_font_bold;
-		constexpr float scale = 2.0f;
+		// The cue is drawn INSIDE the dialog's UI-scale scope and then DOUBLED, so its true draw density is
+		// that scope times the post-scale - twice what even the dialog-density face is baked at, and a
+		// NEAREST-sampled atlas resamples the whole difference. Take the atlas at exactly that density (both
+		// factors belong in the chain: the scope's, because this draws inside it, and the post-scale's). The
+		// logical height stays the pinned face's own, so the two measurements below still read in LOGICAL
+		// units and the centred box is unchanged. Used and dropped right here, per font_cache.h.
 		const std::string_view text = lang::get("shop.sell_overlay");
-		const int tw = static_cast<int>(static_cast<float>(big.measure_text(text)) * scale);
-		const int th = static_cast<int>(static_cast<float>(big.get_line_height()) * scale);
+		font& big = ctx.fonts.at(font_face::body_bold, ctx.dialog_font_bold.get_pixel_height(),
+		                         effective_ui_scale(ctx.graphics.ui_scale) * sell_overlay_text_scale);
+		const int tw = static_cast<int>(static_cast<float>(big.measure_text(text)) * sell_overlay_text_scale);
+		const int th = static_cast<int>(static_cast<float>(big.get_line_height()) * sell_overlay_text_scale);
 		big.draw_text_scaled(target, text, static_cast<float>(area.x + (area.width - tw) / 2),
-		                     static_cast<float>(area.y + (area.height - th) / 2), scale, drag_text_color);
+		                     static_cast<float>(area.y + (area.height - th) / 2), sell_overlay_text_scale,
+		                     drag_text_color);
 	}
 }
 
@@ -969,7 +980,7 @@ bool shop_dialog::handle_page_event(const event& incoming, int page, screen_cont
 	return false;
 }
 
-void shop_dialog::render_unscaled_overlay(renderer& target, screen_context& ctx)
+void shop_dialog::render_cursor_overlay(renderer& target, screen_context& ctx)
 {
 	if (active_page() == page_repair)
 	{

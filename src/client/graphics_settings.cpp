@@ -26,6 +26,7 @@ window_mode parse_window_mode(const std::string& text, window_mode fallback)
 {
 	if (text == "windowed") return window_mode::windowed;
 	if (text == "borderless_fullscreen") return window_mode::borderless_fullscreen;
+	if (text == "exclusive_fullscreen") return window_mode::exclusive_fullscreen;
 	log::warning("client.json: unknown window_mode '{}', using default", text);
 	return fallback;
 }
@@ -36,6 +37,7 @@ std::string window_mode_name(window_mode mode)
 	{
 	case window_mode::windowed: return "windowed";
 	case window_mode::borderless_fullscreen: return "borderless_fullscreen";
+	case window_mode::exclusive_fullscreen: return "exclusive_fullscreen";
 	default: return "windowed";
 	}
 }
@@ -112,8 +114,14 @@ graphics_settings load_graphics_settings(const std::filesystem::path& config_pat
 		                                  settings.mode);
 		settings.output_width = graphics.value("output_width", settings.output_width);
 		settings.output_height = graphics.value("output_height", settings.output_height);
+		// The render rate used to be two settings - an "FPS cap" and a "refresh rate" - which were the
+		// same knob under two names. Refresh rate is now the only one, and the retired key is a ONE-WAY
+		// LOAD-TIME FALLBACK: read only when refresh_rate is absent, never written back. Migrating it as
+		// a stored member instead meant a legacy cap was re-saved on every write and re-applied on every
+		// load, so "Unlimited" could never stick.
+		settings.refresh_rate =
+			graphics.value("refresh_rate", graphics.value("fps_cap", settings.refresh_rate));
 		settings.vsync = graphics.value("vsync", settings.vsync);
-		settings.fps_cap = graphics.value("fps_cap", settings.fps_cap);
 		settings.aspect = parse_aspect(graphics.value("aspect_mode", aspect_name(settings.aspect)),
 		                               settings.aspect);
 		settings.shadow = parse_shadow(graphics.value("shadow_mode", shadow_name(settings.shadow)),
@@ -134,10 +142,15 @@ graphics_settings load_graphics_settings(const std::filesystem::path& config_pat
 	}
 
 	clamp_output_resolution(settings.output_width, settings.output_height);
-	if (settings.fps_cap < 0)
+	if (settings.refresh_rate < 0)
 	{
-		settings.fps_cap = 0;
+		settings.refresh_rate = 0; // 0 = uncapped
 	}
+	// NOTE: "windowed implies stretch" is deliberately NOT forced here. A window is exactly its chosen
+	// resolution, so there is nothing to letterbox - but rewriting the stored value at the load boundary
+	// destroyed the player's fullscreen letterbox pick the moment they ran windowed once. The rule is
+	// enforced where it is actually consumed instead (sdl_renderer::apply_settings), so the preference
+	// survives a windowed session.
 	settings.action_bar_scale =
 		std::clamp(settings.action_bar_scale, min_action_bar_scale, max_action_bar_scale);
 	settings.ui_scale = std::clamp(settings.ui_scale, min_ui_scale, max_ui_scale);
@@ -151,8 +164,8 @@ bool save_graphics_settings(const graphics_settings& settings, const std::filesy
 	graphics["window_mode"] = window_mode_name(settings.mode);
 	graphics["output_width"] = settings.output_width;
 	graphics["output_height"] = settings.output_height;
+	graphics["refresh_rate"] = settings.refresh_rate;
 	graphics["vsync"] = settings.vsync;
-	graphics["fps_cap"] = settings.fps_cap;
 	graphics["aspect_mode"] = aspect_name(settings.aspect);
 	graphics["shadow_mode"] = shadow_name(settings.shadow);
 	graphics["damage_numbers_sprite_font"] = settings.damage_numbers_sprite_font;

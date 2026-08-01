@@ -4,6 +4,7 @@
 #include "content_cache.h"
 #include "graphics_settings.h"
 #include "entity_renderer.h"
+#include "font_cache.h" // the glyph-atlas size cache: post-scaled text takes its atlas from here
 #include "game_settings.h"
 #include "lang.h"
 #include "main_menu_screen.h"
@@ -170,6 +171,15 @@ constexpr int self_pick_height_down = 10; // a little below the foot
 
 // how fast a vital bar's fill eases toward its true value (exponential approach per second): higher = snappier
 constexpr double vital_fill_ease_rate = 9.0;
+// An exponential approach converges ASYMPTOTICALLY and, in double precision, sticks one ulp short of its
+// target: once (target - fill) falls below the gap between doubles, adding it changes nothing and the fill
+// compares 0.9999999999999997 forever, never equal. Snap when the remainder is far below a pixel of even
+// the longest bar, so a bar that has reached its value holds that value exactly.
+// This matters at BOTH ends, and the reasons are opposite. The fills round UP (see the draws below) so a
+// single point of health always shows at least one pixel rather than reading as empty - but a bar easing
+// DOWN to zero would likewise stick just above it, and rounding up would then leave a phantom sliver lit
+// on an empty bar forever. Snapping is what lets zero actually be zero, so the round-up is safe.
+constexpr double vital_fill_snap_epsilon = 1e-6;
 
 // Flatten a sim entity into the relationship identity (faction + invulnerable from the base; the
 // player-only engagement/criminal when is_player). The caller knows whether the entity is a player
@@ -312,33 +322,48 @@ constexpr int character_anchor_y = 248;
 constexpr int title_y = 24;
 constexpr int location_y = 46;
 
-// the in-game HUD bar (ui_widgets::hud): a 640x82 strip flush across the bottom of the view. The
-// element offsets are HUD-local and were derived from the reference composite (new_hud_bar.png).
-constexpr int hud_width = 640;
-constexpr int hud_height = 82;
-constexpr int hud_x = 0;
-constexpr int hud_y = view_height - hud_height + 1; // 399: nudged 1px down from flush (bottom edge clips)
-// HUD element positions, measured from the official composited bar (working/HD_action_bar copy.png, 734px
-// wide) and scaled into the 640px logical HUD by 640/734 = 0.872. The portrait_frame is now the WHOLE left
-// cluster (portrait ring + HP/MP bar grooves), so it seats at the bar's left edge, not the old x=29.
-// portrait_frame is the whole left cluster (portrait ring + the two empty HP/MP grooves). Its disc sits at
-// design-offset x30/y30 inside the frame and its grooves at x64,y10(HP)/y34(MP); it must seat at x29 so the
-// disc clears the fixed left end-cap (which lives in frame 0 at design x2-51) and lands at design center
-// ~x59, and so the grooves register horizontally under the absolute-positioned HP/MP fills at hp_x. The
-// fills are drawn at their own absolute hp_x/mp_y (NOT relative to this frame), so they do NOT move with it.
-// All values measured from the official composite (working/HD_action_bar copy.png, 734px) * 640/734 = 0.872.
+// The in-game HUD bar (ui_widgets::hud), flush across the bottom of the view. The archive is baked at
+// ui_widgets::bake_density, so a frame's on-screen size is atlas/2; the bar's own frame is 1276x160 atlas
+// = 638x80 logical, which is what hud_width/hud_height carry.
+//
+// WHAT THE "measured, never nudged" GUARANTEE COVERS: the bar's own box and every GROOVE-SEATED piece -
+// the portrait, the HP/MP/stamina/hunger/exp fills, the level medallion and the portrait disc. Those are
+// MEASURED from the shipped art (`sprites/ui_widgets/01` in general.hba, proven byte-identical to its
+// authored source) and placed by the centring rule below; each carries its derivation on its own line, and
+// the two that are by eye instead say so and name the art fix that would let them be re-derived. If one of
+// those drifts from the art it is a bug in this block, not a candidate for another nudge: an earlier
+// generation of these constants was measured off a separate source composite and scaled by hand, and the
+// two derivations disagreeing by a pixel is what produced years of "seat it 1px left" comments.
+//
+// It does NOT cover the placements that carry no derivation on their line - hud_stance_x/y/size,
+// hud_grid_x/y and hud_status_x. Those are positions of unrecorded origin: check them against the art
+// before trusting them, and write the derivation down once you have.
+constexpr int hud_width = 638;
+constexpr int hud_height = 80;
+constexpr int hud_x = 1; // the frame's own atlas x/2 - the bar art is inset 1px in its sheet
+constexpr int hud_y = view_height - hud_height; // 400: flush; the art's bottom rows ARE its edge, nothing clips
+// A FILL SITS CENTRED IN ITS GROOVE (user rule): position = groove_start + (groove_extent - fill_extent)/2,
+// on BOTH axes, using the fill frame's own logical size - never a measured pixel run. The HP, MP, stamina
+// and hunger grooves live inside hud_portrait_frame (NOT the background), so they take a second rounding
+// through that frame's placement; only the exp groove is in the background texture. Sizes below equal
+// their frame's logical size exactly, so they are derived, not chosen.
 constexpr int hud_portrait_x = 29;
-constexpr int hud_portrait_y = 12;
-constexpr int hud_hp_x = 93; // nudged 1px left to seat the fill exactly inside the groove (HP + MP share this x)
-constexpr int hud_hp_y = 24;
-constexpr int hud_mp_y = 47;
-constexpr int hud_bar_h_w = 143; // HP/MP fill width
-constexpr int hud_bar_h_h = 15;  // HP/MP fill height
-constexpr int hud_stamina_x = 241; // nudged 1px left to match the HP/MP groove seating
-constexpr int hud_hunger_x = 248;  // nudged 1px left to match the HP/MP groove seating
-constexpr int hud_bar_v_y = 21;
-constexpr int hud_bar_v_w = 6;  // stamina/hunger fill width
-constexpr int hud_bar_v_h = 44; // stamina/hunger fill height
+constexpr int hud_portrait_y = 12; // the plank's centre line (hud-local y 42.25) less half the frame height
+constexpr int hud_hp_x = 93; // centred: groove x91.638 span 145.821, fill 143
+constexpr int hud_hp_y = 25;  // centred exactly: groove y23.5 span 18, fill 15
+constexpr int hud_mp_y = 48;  // centred at 48.5; 48 is the ONLY value that never crosses the groove wall
+constexpr int hud_bar_h_w = 143; // = the HP/MP fill frame's logical width
+constexpr int hud_bar_h_h = 15;  // = the HP/MP fill frame's logical height
+// These two are the exception to the centring rule above, and deliberately so. Their slots in
+// hud_portrait_frame are only 5.512 logical wide against a 4px fill - 0.756 per side, where surviving the
+// action-bar scale range needs 1.5 - so centring (241 / 249) is not decisive and no value is robust at
+// every scale. Placed by eye at the shipping scale instead; the real fix is margin in the ART (widen the
+// two slots to >= 14 atlas wide), after which these should be re-derived from the rule.
+constexpr int hud_stamina_x = 242;
+constexpr int hud_hunger_x = 250;
+constexpr int hud_bar_v_y = 22;  // centred exactly: groove y21.5 span 44, fill 43
+constexpr int hud_bar_v_w = 4;   // = the stamina/hunger fill frame's logical width
+constexpr int hud_bar_v_h = 43;  // = the stamina/hunger fill frame's logical height (the FULL 100% rect)
 constexpr int hud_stance_x = 472;
 constexpr int hud_stance_y = 19;
 constexpr int hud_stance_size = 45;
@@ -350,22 +375,25 @@ constexpr int hud_inventory_cell = 1; // the (row 0, col 1) action cell toggles 
 constexpr int hud_character_cell = 0;  // the (row 0, col 0) action cell opens the Character window
 constexpr int hud_spellbook_cell = 2;  // the (row 0, col 2) action cell opens the spell-book (effect preview)
 constexpr int hud_grid_rows = 2;
-constexpr int hud_exp_x = 20; // nudged 1px left to sit centered in its groove
-constexpr int hud_exp_y = 71; // the bottom strip of the HUD background (raised 2px to seat in its groove)
-constexpr int hud_exp_w = 598;      // the full exp-bar width; the green fill clips within this
-constexpr int hud_exp_layer_dy = 1; // the green + gloss sit this far inside the black background
-constexpr int hud_status_x = 257; // the decorative scrollwork inset over the wooden middle
-constexpr int hud_status_y = 21;
-// the round level-badge medallion, seated over the portrait disc's bottom-right (the disc centers at hud-
-// local ~(63,42) with radius ~29; this seats the 27px badge so its centre lands on the disc's lower-right rim)
+// The exp strip is the one groove carried by the BACKGROUND art (x19..619, y71..79 hud-local), so it takes
+// a single rounding rather than two. The fill frame is exactly as wide as the strip (600 = 600), so
+// centring is a no-op on x and there is ZERO clearance: the art must gain margin before this can be made
+// robust across the scale range (see the note below).
+constexpr int hud_exp_x = 19;
+constexpr int hud_exp_y = 71;
+constexpr int hud_exp_w = 600;      // = the exp fill frame's logical width
+constexpr int hud_exp_layer_dy = 1; // centres the 7px fill/gloss in the 8px strip interior
+constexpr int hud_status_x = 257;   // the decorative scrollwork inset over the wooden middle
+constexpr int hud_status_y = 18;    // the plank's centre line (42.25) less half the 49px frame
+// the round level-badge medallion, tracking the portrait ring's measured centre. Seating it dead on the
+// ring's 45-degree rim would be (69,53), which pushes it into the exp strip - deliberately not done.
 constexpr int hud_level_x = 68;
-constexpr int hud_level_y = 49;
-// the character head portrait fills the portrait ring (disc centre ~(60,42)); a touch inside the ~29px
-// ring so the head's silhouette sits within the chrome (cx nudged 3px left of the frame's geometric 63 to
-// sit centred within the ring art; the level badge tracks the ring, not this disc, so it is unaffected)
+constexpr int hud_level_y = 50;
+// the character head portrait fills the portrait ring. Centre and radius are fitted to the ring art's own
+// opening (measured 97x101 atlas), not guessed: a larger radius tucks the head under the ring's bevel.
 constexpr int hud_portrait_disc_cx = 60;
-constexpr int hud_portrait_disc_cy = 42;
-constexpr int hud_portrait_disc_r = 26;
+constexpr int hud_portrait_disc_cy = 43;
+constexpr int hud_portrait_disc_r = 25;
 constexpr float hud_level_number_px = 11.0f; // the level digits centered on the medallion's dark face
 
 // HUD value-text shared across the HP/MP + exp read-outs (drawn additively as a soft highlight over the bar)
@@ -375,6 +403,19 @@ constexpr int bar_number_right_margin = 4;            // gap from the HP/MP valu
 // the map-name band is the one non-additive HUD label: a flat draw under a 1px drop shadow
 constexpr color hud_number_shadow_color{0, 0, 0, 200};
 constexpr float hud_number_shadow_offset = 1.0f;
+// The atlas density a HUD number wants is its glyph fit times the LIVE action-bar scale - and that scale
+// is a slider the player DRAGS: 31 steps across the two number sizes is 62 distinct atlas keys against
+// font_cache's 16-entry lazy cap, so every step minted atlases and dragging back re-baked what the cap had
+// just evicted. A bake is milliseconds, so the drag hitched (steady state never did).
+//
+// These sizes cannot be pinned out of the problem: a pinned binding re-bakes only when its font_density
+// moves, and font_density models the screen and dialog scales - not the action bar's. So the ATLAS REQUEST
+// is snapped to this quantum of the bar scale while the DRAW stays exact: the numbers keep their true size
+// and position, and only the atlas they sample is up to half a quantum off its draw density. A quarter is
+// coarse enough to collapse the whole slider to seven densities per size (well inside the cap, so a drag
+// out and back re-bakes nothing after the first pass) and lands EXACTLY on the 100% default and on every
+// 25% step - the settings players actually stop at.
+constexpr float hud_number_atlas_scale_quantum = 0.25f;
 
 [[nodiscard]] rect hud_bar_rect()
 {
@@ -386,7 +427,12 @@ constexpr float hud_number_shadow_offset = 1.0f;
 	return rect{hud_x + hud_stance_x, hud_y + hud_stance_y, hud_stance_size, hud_stance_size};
 }
 
-// the screen rect of action-grid cell `index` (0..5, row-major), sized + placed from its sliced cell frame
+// the screen rect of action-grid cell `index` (0..5, row-major), sized + placed from its sliced cell frame.
+// A column's x advances by the WIDEST cell in that column (and a row's y by the TALLEST in that row), never
+// by the walked row's own art: the baked cells are NOT uniform - row 1's middle cell is 22px where the other
+// five are 21 - so accumulating along one row alone slid that row's later columns a pixel out of step with
+// the other's. Taking the extent per column keeps both rows on one grid whatever the per-cell art measures,
+// so this stays correct if the odd cell is ever re-baked back to 21.
 [[nodiscard]] rect hud_action_cell_rect(sprite& hud, int index)
 {
 	const int col = index % hud_grid_cols;
@@ -394,11 +440,29 @@ constexpr float hud_number_shadow_offset = 1.0f;
 	int x = hud_x + hud_grid_x;
 	for (int c = 0; c < col; ++c)
 	{
-		x += static_cast<int>(hud.get_frame(ui_widgets::hud_action_first + row * hud_grid_cols + c).logical_width());
+		int widest = 0;
+		for (int r = 0; r < hud_grid_rows; ++r)
+		{
+			const int cell_width = static_cast<int>(
+				hud.get_frame(ui_widgets::hud_action_first + r * hud_grid_cols + c).logical_width());
+			widest = std::max(widest, cell_width);
+		}
+		x += widest;
+	}
+	int y = hud_y + hud_grid_y;
+	for (int r = 0; r < row; ++r)
+	{
+		int tallest = 0;
+		for (int c = 0; c < hud_grid_cols; ++c)
+		{
+			const int cell_height = static_cast<int>(
+				hud.get_frame(ui_widgets::hud_action_first + r * hud_grid_cols + c).logical_height());
+			tallest = std::max(tallest, cell_height);
+		}
+		y += tallest;
 	}
 	const auto cell = hud.get_frame(ui_widgets::hud_action_first + index);
-	return rect{x, hud_y + hud_grid_y + row * static_cast<int>(cell.logical_height()),
-	            static_cast<int>(cell.logical_width()), static_cast<int>(cell.logical_height())};
+	return rect{x, y, static_cast<int>(cell.logical_width()), static_cast<int>(cell.logical_height())};
 }
 
 // the action-grid cell under (x, y) in screen coords, or -1 when none
@@ -1365,6 +1429,10 @@ void in_game_screen::load_world_map()
 		m_map_light = map_environment::light_of(m_map_name);
 		// point the minimap at this map's pre-baked LOD pyramid group (missing -> empty, no-op draw)
 		m_minimap.load(m_context.target, m_context.archives, "sprites/minimaps/" + m_map_name, m_map);
+		// this map's theme, matched on the .map INTERNAL NAME by prefix (first match wins, then the
+		// fallback track) - the original's rule. play_music no-ops when the track is already playing,
+		// so warping between two maps that share a theme does not restart it.
+		m_context.audio.play_music(sound_bindings::music_for_map(m_map_name));
 	}
 	catch (const std::exception& error)
 	{
@@ -3016,6 +3084,9 @@ void in_game_screen::perform_drop(std::uint64_t guid, int quantity)
 	request.guid = guid;
 	request.quantity = static_cast<std::uint32_t>(std::max(0, quantity));
 	m_connection.queue(request.serialize());
+	// the thud of it landing, at the player's feet (it drops on our own tile). Positional, so another
+	// player dropping something nearby is audible - unlike equip, which stays private.
+	play_sound_at(m_player, sound_bindings::event("item_drop"));
 	// optimistically reflect the change so the icon updates at once; the server's authoritative
 	// inventory_update re-send corrects a rejected drop (a full tile). A partial drop decrements the stack;
 	// dropping the whole stack (or an equipped item) removes it.
@@ -3359,6 +3430,12 @@ void in_game_screen::draw_entity_overlays(renderer& target, double extra_seconds
 				const float line_height = static_cast<float>(label_font.get_line_height());
 				const float name_scale =
 					std::max(0.5f, (line_height - name_font_reduction_pixels) / line_height);
+				// The plate is post-scaled by name_scale, so it is drawn at a density the screen-pinned face is
+				// not baked at and a NEAREST-sampled atlas resamples. Take the atlas baked at exactly that
+				// density. The world overlay draws OUTSIDE any UI-scale scope, so name_scale is the whole chain
+				// (no effective_ui_scale here). The logical height is the pinned face's own, so the metrics
+				// below still read in the same LOGICAL units and the plate measures and sits where it did.
+				font& plate_font = m_context.fonts.at(font_face::body, label_font.get_pixel_height(), name_scale);
 				const float scaled_line = line_height * name_scale + nameplate_line_gap_pixels;
 				const world_point foot = entity_render_center(subject, extra_seconds, tile_pixels);
 				// to_screen_x/zoom is a 640-logical x; the world fills the window, so scale it to the UI width
@@ -3372,10 +3449,10 @@ void in_game_screen::draw_entity_overlays(renderer& target, double extra_seconds
 				const auto draw_line = [&](const std::string& text, float y, color tint)
 				{
 					const float x =
-						center_x - static_cast<float>(label_font.measure_text(text)) * name_scale / 2.0f;
-					label_font.draw_text_scaled(target, text, x + 1.0f, y + 1.0f, name_scale,
+						center_x - static_cast<float>(plate_font.measure_text(text)) * name_scale / 2.0f;
+					plate_font.draw_text_scaled(target, text, x + 1.0f, y + 1.0f, name_scale,
 					                            creature_name_shadow);
-					label_font.draw_text_scaled(target, text, x, y, name_scale, tint);
+					plate_font.draw_text_scaled(target, text, x, y, name_scale, tint);
 				};
 
 				// line 1: the name - white, or red for a flagged criminal player
@@ -3818,6 +3895,9 @@ void in_game_screen::send_equip(std::uint64_t guid)
 	hb::shared::net::equip_request request;
 	request.guid = guid;
 	m_connection.queue(request.serialize());
+	// Interface feedback for OUR OWN equip only - never for a remote player's. entity_equipment_updated
+	// deliberately stays silent: you do not hear what other people put on.
+	m_context.audio.play(sound_bindings::event("item_equip"));
 }
 
 void in_game_screen::send_unequip(std::uint64_t guid)
@@ -3829,6 +3909,7 @@ void in_game_screen::send_unequip(std::uint64_t guid)
 	hb::shared::net::unequip_request request;
 	request.guid = guid;
 	m_connection.queue(request.serialize());
+	m_context.audio.play(sound_bindings::event("item_place")); // ours only, as above
 }
 
 void in_game_screen::send_use_item(std::uint64_t guid)
@@ -3848,6 +3929,15 @@ void in_game_screen::send_use_item(std::uint64_t guid)
 	hb::shared::net::use_item_request request;
 	request.guid = guid;
 	m_connection.queue(request.serialize());
+	// Consuming it: the character's own gulp, at the player so a nearby drinker is audible too. The
+	// original only voiced DEF_ITEMTYPE_EAT, but the sample is a swallow and reads correctly for a
+	// potion as well, so every consumable uses it rather than drinking in silence.
+	if (const panel_item* item = find_owned_item_by_guid(guid);
+	    item != nullptr && item->item_type == static_cast<int>(game::item_type::consumable))
+	{
+		play_sound_at(m_player, sound_bindings::character(sound_bindings::character_sound::consume,
+		                                                  m_player.look().sex));
+	}
 }
 
 void in_game_screen::send_pickup_request(std::uint32_t ground_instance_id)
@@ -3859,6 +3949,9 @@ void in_game_screen::send_pickup_request(std::uint32_t ground_instance_id)
 	hb::shared::net::pickup_request request;
 	request.ground_instance_id = ground_instance_id;
 	m_connection.queue(request.serialize());
+	// Optimistic, like the equip click: the client already gates range and ownership, so a refusal is
+	// rare, and waiting for the server would put the sound noticeably behind the grab.
+	m_context.audio.play(sound_bindings::event("item_obtained"));
 }
 
 bool in_game_screen::pointer_on_self(int logical_x, int logical_y)
@@ -5009,10 +5102,25 @@ void in_game_screen::draw_hud_number(renderer& target, const hud_transform& t, c
                                      hud_number_align align, std::string_view text, float px,
                                      const color& tint, bool additive) const
 {
-	font& num_font = m_context.font_regular;
+	const float base_height = m_context.font_regular.get_pixel_height();
 	// size the glyphs so their pixel height is `px` HUD-local px (guard a zero-height font)
-	const float glyph_scale = num_font.get_pixel_height() > 0.0f ? px / num_font.get_pixel_height() : 1.0f;
+	const float glyph_scale = base_height > 0.0f ? px / base_height : 1.0f;
 	const float hud_scale = effective_action_bar_scale(m_context.graphics.action_bar_scale);
+	// A glyph atlas is NEAREST-sampled, so text is only crisp where the BAKE density equals the DRAW density.
+	// These numbers are post-scaled twice over (the glyph fit to `px`, then the action-bar scale), so their
+	// true draw density is neither's alone - and the HUD is drawn OUTSIDE any UI-scale scope, so those two
+	// factors are the whole chain and effective_ui_scale must NOT appear in it. Take the atlas at that density
+	// instead of resampling the screen-pinned face. The logical height stays the pinned face's own, so
+	// font_cache reports metrics in the same LOGICAL units and every measurement below is unchanged.
+	//
+	// The atlas is asked for at a SNAPPED bar scale while the draw below stays exact - see
+	// hud_number_atlas_scale_quantum for why (an exact per-step request thrashed the cache mid-drag).
+	const float draw_scale = glyph_scale * hud_scale;
+	const float snapped_bar_scale =
+		hud_number_atlas_scale_quantum
+		* std::round(m_context.graphics.action_bar_scale / hud_number_atlas_scale_quantum);
+	const float atlas_scale = glyph_scale * effective_action_bar_scale(snapped_bar_scale);
+	font& num_font = m_context.fonts.at(font_face::body, base_height, atlas_scale);
 	const int text_w = static_cast<int>(std::lround(num_font.measure_text(text) * glyph_scale));
 	const int text_h = static_cast<int>(std::lround(num_font.get_line_height() * glyph_scale));
 	// place the text box inside the anchor per the alignment (each branch mirrors its call site's rounding)
@@ -5032,7 +5140,6 @@ void in_game_screen::draw_hud_number(renderer& target, const hud_transform& t, c
 		break; // the span-centre computed above
 	}
 	const rect on = hud_scale_rect(t, rect{local_x, local_y, text_w, text_h});
-	const float draw_scale = glyph_scale * hud_scale;
 	if (additive)
 	{
 		// a soft additive glow over the bar / medallion
@@ -5098,6 +5205,173 @@ void in_game_screen::mark_local_player_dead()
 	// at the next login).
 	m_dialogs.open(dialog_id::revive);
 	hb::log::info("local player died - awaiting revive");
+}
+
+//=============================================================================
+// Combat / world audio
+//=============================================================================
+
+void in_game_screen::play_sound_at(const game::entity& subject, std::string_view sound_id)
+{
+	if (sound_id.empty())
+	{
+		return; // an unbound event is silent, not an error - seams may land before their bindings
+	}
+	const double world_x = subject.tile_x() * tile_pixels + tile_pixels / 2.0;
+	const double world_y = subject.tile_y() * tile_pixels + tile_pixels / 2.0;
+	m_context.audio.play(sound_id, world_x, world_y);
+}
+
+void in_game_screen::play_creature_sound(const remote_entity& remote, sound_bindings::creature_sound action)
+{
+	if (!remote.is_creature || remote.sim == nullptr)
+	{
+		return;
+	}
+	// creature_id -> internal_name is the join: monster_sounds.json is keyed on the world.db name, not
+	// the template id, so a re-seeded database does not silently re-point every creature's voice.
+	const hb::shared::net::creature_cache_row* row = m_context.content.creature_of(remote.creature_id);
+	if (row == nullptr)
+	{
+		return;
+	}
+	play_sound_at(*remote.sim, sound_bindings::creature(row->internal_name, action));
+}
+
+sound_bindings::weapon_class in_game_screen::weapon_class_of(std::uint32_t object_id) const
+{
+	// the worn list to read: our own equipped items, or the streamed overlay of a remote player
+	const std::vector<panel_item>* worn = nullptr;
+	if (object_id == m_player.id())
+	{
+		worn = &m_equipped_items;
+	}
+	else
+	{
+		const auto found = m_remote_entities.find(object_id);
+		if (found == m_remote_entities.end())
+		{
+			return sound_bindings::weapon_class::none;
+		}
+		worn = &found->second.worn;
+	}
+	for (const panel_item& piece : *worn)
+	{
+		const bool is_weapon_slot =
+			piece.equip_position == static_cast<int>(game::equip_position::right_hand) ||
+			piece.equip_position == static_cast<int>(game::equip_position::two_hand);
+		if (!is_weapon_slot)
+		{
+			continue;
+		}
+		// The model pak name is the interim key. A remote's worn entry carries no item_sub_type (it is
+		// not on the wire), and our sub_type enum has no weapon values yet, so the model is the only
+		// weapon identity available for anyone but ourselves - see sound_bindings.h.
+		const item_catalog::item_display* display = item_catalog::get(piece.display_id);
+		if (display != nullptr && !display->model.empty())
+		{
+			return sound_bindings::weapon_class_for_model(display->model);
+		}
+	}
+	return sound_bindings::weapon_class::none; // unarmed: no swing, only the hand-attack impact
+}
+
+void in_game_screen::play_attack_sounds(const hb::shared::net::attack_event& event,
+                                        const game::entity* attacker, const game::entity* target,
+                                        const remote_entity* attacker_remote,
+                                        const remote_entity* target_remote)
+{
+	// A CREATURE attacking plays its own voice; a player swings their weapon. Both fire whether or
+	// not the blow lands - the swing happens either way.
+	constexpr std::uint8_t attack_type_critical = 2; // protocol.h: 0 basic, 1 dash, 2 critical
+	if (attacker != nullptr)
+	{
+		if (attacker_remote != nullptr && attacker_remote->is_creature)
+		{
+			play_creature_sound(*attacker_remote, sound_bindings::creature_sound::attack);
+		}
+		else
+		{
+			play_sound_at(*attacker, sound_bindings::weapon_swing(weapon_class_of(event.attacker_id)));
+			// a critical adds the attacker's exertion voice OVER the swing (the original layered it
+			// the same way) rather than replacing it
+			if (event.attack_type == attack_type_critical)
+			{
+				play_sound_at(*attacker, sound_bindings::character(
+					sound_bindings::character_sound::critical, attacker->look().sex));
+			}
+		}
+	}
+	if (event.hit == 0 || target == nullptr)
+	{
+		return; // a miss has no impact and no pain
+	}
+	// BOTH sound, and in this order - the original runs the weapon impact first and then adds the
+	// victim's own voice (MapData.cpp: the DEF_OBJECTDAMAGE branch computes iSoundIndex for players
+	// AND for the `default:` creature case, then a nested switch layers the creature's grunt on top).
+	// Treating them as either/or left a struck monster grunting with no impact at all.
+	//
+	// The impact reads the ATTACKER's weapon, never the victim's gear. NOTE this is a deliberate
+	// deviation: the 1999 SERVER sent sV2 as 0 or -1 on every damage motion, so its client always
+	// resolved the hand-attack thud and the blade/arrow branches were unreachable. We have the
+	// attacker's weapon, so we play what that client was written to play.
+	play_sound_at(*target, sound_bindings::weapon_hit(weapon_class_of(event.attacker_id)));
+	if (target_remote != nullptr && target_remote->is_creature)
+	{
+		play_creature_sound(*target_remote, sound_bindings::creature_sound::damage);
+	}
+	else
+	{
+		play_sound_at(*target, sound_bindings::character(sound_bindings::character_sound::damage,
+		                                                target->look().sex));
+	}
+}
+
+void in_game_screen::update_footstep_sounds()
+{
+	// 1999 fired a footfall on specific frames of the move animation. Nothing in our client observes a
+	// frame CHANGE (the renderer only reads the current frame), so this watches for one per entity.
+	//
+	// Compare against animation_STEP, not animation_frame: the latter is the direction-major SHEET
+	// index (direction * frames_per_direction + step), so facing anything but north it never equals a
+	// small step number and the footfall silently never fires.
+	constexpr int footstep_step_a = 1;
+	constexpr int footstep_step_b = 5;
+	// `last` is the watched entity's OWN previous step - the local player's member, or the
+	// remote_entity's field. It used to be a side map keyed by object id, which the entity outlived.
+	const auto step = [&](const game::entity& subject, int& last, bool creature,
+	                      const remote_entity* remote)
+	{
+		const int frame = static_cast<int>(subject.animation_step());
+		const bool changed = frame != last;
+		last = frame;
+		if (!changed || !subject.is_moving())
+		{
+			return;
+		}
+		if (frame != footstep_step_a && frame != footstep_step_b)
+		{
+			return;
+		}
+		if (creature && remote != nullptr)
+		{
+			play_creature_sound(*remote, sound_bindings::creature_sound::move);
+			return;
+		}
+		// a player's footfall: the run sound while running, else the walk
+		const auto which = subject.is_running() ? sound_bindings::character_sound::run
+		                                        : sound_bindings::character_sound::walk;
+		play_sound_at(subject, sound_bindings::character(which, subject.look().sex));
+	};
+	step(m_player, m_player_last_animation_step, false, nullptr);
+	for (auto& entry : m_remote_entities)
+	{
+		if (entry.second.sim != nullptr && !entry.second.dead)
+		{
+			step(*entry.second.sim, entry.second.last_animation_step, entry.second.is_creature,
+			     &entry.second);
+		}
+	}
 }
 
 void in_game_screen::revive_character()
@@ -5533,7 +5807,12 @@ void in_game_screen::update(double step_seconds)
 	// the positional-audio listener rides the camera center (the followed local player), so world
 	// effect/ambiance sounds pan and attenuate exactly the way the 1999 client measured from its
 	// view center. One frame of camera ease lag is inaudible.
-	m_context.audio.set_listener(m_camera.center_x(), m_camera.center_y());
+	// Hearing range follows the VIEW: the camera's larger half-extent in tiles. Recomputed each frame,
+	// so a zoom change moves it with no separate plumbing; the mixer adds its own edge margin.
+	const double view_half_extent_tiles =
+		std::max(m_camera.view_width(), m_camera.view_height()) / 2.0 / tile_pixels;
+	m_context.audio.set_listener(m_camera.center_x(), m_camera.center_y(), view_half_extent_tiles);
+	update_footstep_sounds(); // fires on animation-frame transitions, so it must run every frame
 	m_dialogs.update(step_seconds, m_context);
 	m_npc_bar.update(step_seconds); // typewriter reveal + caret clock + live localization refresh
 	// gentle brightness "breathe" for the action-bar Character button while stat points are unspent (mirrors
@@ -5756,6 +6035,10 @@ void in_game_screen::update(double step_seconds)
 			else
 			{
 				m_vital_fill[i] += (target - m_vital_fill[i]) * std::min(1.0, step_seconds * vital_fill_ease_rate);
+				if (std::abs(target - m_vital_fill[i]) < vital_fill_snap_epsilon)
+				{
+					m_vital_fill[i] = target; // the ease can never close the last ulp on its own
+				}
 			}
 		}
 	}
@@ -6292,7 +6575,8 @@ void in_game_screen::poll_network()
 					}
 					else
 					{
-						// a live entity that simply left our interest area: drop it at once (no death fade)
+						// a live entity that simply left our interest area: drop it at once (no death fade).
+						// Its footstep watch rides on the entity, so it goes with it.
 						m_remote_entities.erase(vanished->object_id);
 						hb::log::info("remote entity vanished: object {}", vanished->object_id);
 					}
@@ -6376,6 +6660,10 @@ void in_game_screen::poll_network()
 						}
 					}
 
+					// the swing, the impact and the victim's voice - all bound in data, all positional so
+					// the mixer pans them against the camera-centre listener
+					play_attack_sounds(*event, attacker, target, attacker_remote, target_remote);
+
 					// floating damage number on a landed hit - but scheduled to appear when the swing's
 					// strike lands (a fraction of the attacker's attack-animation duration), not at the
 					// swing's first frame, so the number reads as the blow connecting. update() spawns it.
@@ -6396,6 +6684,8 @@ void in_game_screen::poll_network()
 						if (event->target_id == m_player.id())
 						{
 							mark_local_player_dead();
+							play_sound_at(m_player, sound_bindings::character(
+								sound_bindings::character_sound::dying, m_player.look().sex));
 						}
 						else if (target_remote != nullptr)
 						{
@@ -6403,6 +6693,16 @@ void in_game_screen::poll_network()
 							target->start_action(target_remote->is_creature
 							                         ? static_cast<std::uint8_t>(game::creature_action::dying)
 							                         : static_cast<std::uint8_t>(game::entity_action::dying));
+							// the death cry: a creature's own, or the player voice for its sex
+							if (target_remote->is_creature)
+							{
+								play_creature_sound(*target_remote, sound_bindings::creature_sound::dying);
+							}
+							else
+							{
+								play_sound_at(*target, sound_bindings::character(
+									sound_bindings::character_sound::dying, target->look().sex));
+							}
 						}
 					}
 				}
@@ -6466,6 +6766,10 @@ void in_game_screen::poll_network()
 							const double px = m_player.tile_x() * tile_pixels + tile_pixels / 2.0;
 							const double py = m_player.tile_y() * tile_pixels + tile_pixels / 2.0;
 							m_effects.spawn_once("player_levelup", px, py, m_context.target, m_context.archives);
+							// the level-up sting, plus the character's own cheer (the original layered both)
+							m_context.audio.play(sound_bindings::event("stat_gain"));
+							play_sound_at(m_player, sound_bindings::character(
+								sound_bindings::character_sound::cheer, m_player.look().sex));
 						}
 						m_vitals.level = new_level;
 						m_vitals.experience = xp->experience;
@@ -7885,7 +8189,10 @@ void in_game_screen::render(renderer& target)
 			// HP / MP horizontal fills, clipped left-to-right to the eased fraction
 			const auto draw_hbar = [&](std::size_t frame, int local_y, double frac)
 			{
-				const int fw = static_cast<int>(std::clamp(frac, 0.0, 1.0) * hud_bar_h_w);
+				// round UP: any non-zero value keeps at least one pixel lit, so a sliver of health never
+				// reads as empty. Safe only because the ease snaps to its target (see vital_fill_snap_epsilon)
+				// - otherwise an emptying bar would stick just above zero and hold a phantom pixel.
+				const int fw = static_cast<int>(std::ceil(std::clamp(frac, 0.0, 1.0) * hud_bar_h_w));
 				if (fw <= 0)
 				{
 					return;
@@ -7921,7 +8228,7 @@ void in_game_screen::render(renderer& target)
 			// stamina / hunger vertical fills, clipped bottom-to-top
 			const auto draw_vbar = [&](std::size_t frame, int local_x, double frac)
 			{
-				const int fh = static_cast<int>(std::clamp(frac, 0.0, 1.0) * hud_bar_v_h);
+				const int fh = static_cast<int>(std::ceil(std::clamp(frac, 0.0, 1.0) * hud_bar_v_h));
 				if (fh <= 0)
 				{
 					return;
@@ -7980,7 +8287,9 @@ void in_game_screen::render(renderer& target)
 			const int exp_left = hud_x + hud_exp_x;
 			const int layer_y = hud_y + hud_exp_y + hud_exp_layer_dy;
 			blit(ui_widgets::hud_exp_back, exp_left, hud_y + hud_exp_y);
-			const int green_w = static_cast<int>(std::clamp(exp_fraction, 0.0, 1.0) * hud_exp_w);
+			// rounds UP like the vital bars: the first point of experience earned toward a level should
+			// show, rather than sitting invisible until it crosses a whole pixel of a 600px bar
+			const int green_w = static_cast<int>(std::ceil(std::clamp(exp_fraction, 0.0, 1.0) * hud_exp_w));
 			if (green_w > 0)
 			{
 				const int gh = static_cast<int>(hud.get_frame(ui_widgets::hud_exp_fill).logical_height());
@@ -8074,6 +8383,7 @@ void in_game_screen::render(renderer& target)
 					                     color{0, 0, 0, 255});
 				}
 			}
+
 		}
 
 		// the NPC conversation bar rides just ABOVE the HUD action bar (non-modal: the world stays

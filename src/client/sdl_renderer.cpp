@@ -11,6 +11,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
 #include <stdexcept>
@@ -432,7 +433,14 @@ void sdl_renderer::apply_settings(const graphics_settings& settings)
 	// filter forced the UI into an integer-scaled, centred, letterboxed box while the stretched world filled
 	// the window, so the action bar / minimap / FPS sat inset from the window edges they anchor to.)
 	m_presentation_mode = static_cast<int>(SDL_LOGICAL_PRESENTATION_LETTERBOX);
-	m_world_presentation_mode = static_cast<int>(settings.aspect == aspect_mode::stretch
+	// "Windowed implies stretch" is enforced HERE, at the one place the aspect is consumed: a window is
+	// exactly its chosen resolution, so there is nothing to letterbox. It used to be enforced by
+	// overwriting the STORED aspect (at load and on every display commit), which meant a single windowed
+	// session permanently destroyed the player's fullscreen letterbox pick. Deciding it at the consumer
+	// leaves the stored preference intact for the next time they go fullscreen.
+	const bool world_fills_output =
+		settings.aspect == aspect_mode::stretch || settings.mode == window_mode::windowed;
+	m_world_presentation_mode = static_cast<int>(world_fills_output
 	                                                 ? SDL_LOGICAL_PRESENTATION_STRETCH
 	                                                 : SDL_LOGICAL_PRESENTATION_LETTERBOX);
 	// compute the UI logical width + apply the UI presentation for the current output, aspect, and the
@@ -527,38 +535,114 @@ void sdl_renderer::get_window_size(int& width, int& height) const
 	}
 }
 
+namespace
+{
+
+// The window sizes we offer, as a CURATED list rather than whatever the adapter enumerates. A raw
+// enumeration is both too long and full of oddities nobody wants to play at (1176x664, 1280x600), and
+// on a remote session it collapses to a single entry. These are the standard sizes in the three shapes
+// this game is laid out for - 4:3 (the authentic view), 16:9, and ultrawide - and the list is capped at
+// the desktop's own resolution, since a window larger than the desktop is not useful.
+struct offered_resolution
+{
+	int width;
+	int height;
+};
+constexpr std::array<offered_resolution, 24> offered_resolutions{{
+	// 4:3
+	{640, 480}, {800, 600}, {1024, 768}, {1152, 864}, {1280, 960}, {1400, 1050}, {1600, 1200}, {1920, 1440},
+	// 16:9
+	{1280, 720}, {1366, 768}, {1600, 900}, {1920, 1080}, {2560, 1440}, {3200, 1800}, {3840, 2160},
+	// 21:9 and 32:9 ultrawide
+	{2560, 1080}, {3440, 1440}, {3840, 1600}, {5120, 2160}, {3840, 1080}, {5120, 1440}, {7680, 2160},
+	// 16:10, the one non-listed shape common enough on laptops to be worth offering
+	{1280, 800}, {1920, 1200},
+}};
+
+// The render rates we offer, curated: the rates games and monitors actually use, from film cadence up
+// to the fastest panels. The display's own native rates are UNIONED with these at query time, so an
+// unusual panel is covered too. 0 (uncapped) is added separately by the caller as the first option.
+constexpr std::array<int, 19> offered_refresh_rates{
+	{24, 30, 48, 50, 60, 70, 75, 80, 85, 90, 100, 120, 144, 165, 180, 200, 240, 300, 360}};
+
+} // namespace
+
 std::vector<std::pair<int, int>> sdl_renderer::supported_resolutions() const
 {
-	std::vector<std::pair<int, int>> out;
 	SDL_Window* win = SDL_GetRenderWindow(m_renderer);
 	const SDL_DisplayID display = (win != nullptr) ? SDL_GetDisplayForWindow(win) : SDL_GetPrimaryDisplay();
+	// cap at the DESKTOP size, not at the largest fullscreen mode: windowed is the common case and a
+	// window bigger than the desktop cannot be seen
+	int max_w = 0;
+	int max_h = 0;
+	if (const SDL_DisplayMode* desktop = SDL_GetDesktopDisplayMode(display); desktop != nullptr)
+	{
+		max_w = desktop->w;
+		max_h = desktop->h;
+	}
+	if (max_w <= 0 || max_h <= 0)
+	{
+		max_w = m_logical_width;
+		max_h = m_logical_height;
+	}
+
+	std::vector<std::pair<int, int>> out;
+	for (const offered_resolution& size : offered_resolutions)
+	{
+		// never below the 640x480 logical view, never above the desktop
+		if (size.width < m_logical_width || size.height < m_logical_height) continue;
+		if (size.width > max_w || size.height > max_h) continue;
+		if (std::find(out.begin(), out.end(), std::pair{size.width, size.height}) == out.end())
+		{
+			out.emplace_back(size.width, size.height);
+		}
+	}
+	// always offer the native 640x480 logical resolution, and the desktop's exact size when it is not
+	// one of the standard shapes (so a native-resolution window is always reachable)
+	if (std::find(out.begin(), out.end(), std::pair{m_logical_width, m_logical_height}) == out.end())
+	{
+		out.emplace_back(m_logical_width, m_logical_height);
+	}
+	if (std::find(out.begin(), out.end(), std::pair{max_w, max_h}) == out.end())
+	{
+		out.emplace_back(max_w, max_h);
+	}
+	std::sort(out.begin(), out.end()); // ascending by width, then height
+	return out;
+}
+
+std::vector<int> sdl_renderer::supported_refresh_rates() const
+{
+	// The GAME's render rate, not a display mode - so the monitor does not bound it (rendering at 240
+	// on a 60Hz panel is a legitimate thing to ask for, and the OS owns the panel's own rate either
+	// way). The display is queried ONLY to ADD rates it natively reports that our curated list misses,
+	// so an unusual panel's rate is still offered.
+	std::vector<int> out(offered_refresh_rates.begin(), offered_refresh_rates.end());
+	SDL_Window* win = SDL_GetRenderWindow(m_renderer);
+	const SDL_DisplayID display = (win != nullptr) ? SDL_GetDisplayForWindow(win) : SDL_GetPrimaryDisplay();
+	const auto offer = [&out](float raw) {
+		// drivers report fractional rates (59.951 for a nominal 60); a player picks whole numbers
+		const int rate = static_cast<int>(std::lround(raw));
+		if (rate > 0 && std::find(out.begin(), out.end(), rate) == out.end())
+		{
+			out.push_back(rate);
+		}
+	};
 	int count = 0;
 	SDL_DisplayMode** modes = SDL_GetFullscreenDisplayModes(display, &count);
 	if (modes != nullptr)
 	{
 		for (int i = 0; i < count; ++i)
 		{
-			const int w = modes[i]->w;
-			const int h = modes[i]->h;
-			// never below the 640x480 logical view; dedupe (the display repeats sizes per refresh rate /
-			// pixel format, which we don't expose)
-			if (w < m_logical_width || h < m_logical_height)
-			{
-				continue;
-			}
-			if (std::find(out.begin(), out.end(), std::pair{w, h}) == out.end())
-			{
-				out.emplace_back(w, h);
-			}
+			offer(modes[i]->refresh_rate);
 		}
 		SDL_free(modes);
 	}
-	// always offer the native 640x480 logical resolution, even if the display did not enumerate it
-	if (std::find(out.begin(), out.end(), std::pair{m_logical_width, m_logical_height}) == out.end())
+	if (const SDL_DisplayMode* desktop = SDL_GetDesktopDisplayMode(display); desktop != nullptr)
 	{
-		out.emplace_back(m_logical_width, m_logical_height);
+		offer(desktop->refresh_rate);
 	}
-	std::sort(out.begin(), out.end()); // ascending by width, then height
+	std::sort(out.begin(), out.end());
 	return out;
 }
 
@@ -1840,8 +1924,18 @@ void sdl_renderer::push_clip(const rect& area)
 	float fx = static_cast<float>(area.x), fy = static_cast<float>(area.y);
 	float fw = static_cast<float>(area.width), fh = static_cast<float>(area.height);
 	apply_ui_scale(fx, fy, fw, fh);
-	rect scaled{static_cast<int>(std::lround(fx)), static_cast<int>(std::lround(fy)),
-	            static_cast<int>(std::lround(fw)), static_cast<int>(std::lround(fh))};
+	// apply_ui_scale has just snapped both edges to whole WINDOW pixels. SDL's clip rect is an INTEGER in
+	// LOGICAL space - a grid coarser by m_logical_scale - so it cannot express that boundary, and rounding
+	// to the NEAREST logical pixel moves the clip off the snapped draw edge and can cut the outermost
+	// column of a tiled fill: the one column no neighbour covers, i.e. a visible seam. (Rounding the SIZE
+	// separately from the position compounded it, so x + width no longer landed on the snapped far edge.)
+	// Round OUTWARD instead, and derive the size from the two edges. A clip a pixel too generous is
+	// harmless - the tiling loop already stops on its own band edge - while a pixel too tight is a gap.
+	const int clip_x0 = static_cast<int>(std::floor(fx));
+	const int clip_y0 = static_cast<int>(std::floor(fy));
+	const int clip_x1 = static_cast<int>(std::ceil(fx + fw));
+	const int clip_y1 = static_cast<int>(std::ceil(fy + fh));
+	rect scaled{clip_x0, clip_y0, clip_x1 - clip_x0, clip_y1 - clip_y0};
 	// nested clips INTERSECT the active one - a child clip can only restrict, never expand, its parent. So a
 	// tiled fill inside a scroll view (e.g. a slider's 9-slice rail, which push_clips its own rect to tile)
 	// stays inside the viewport instead of bleeding over the footer that is drawn on top of it.

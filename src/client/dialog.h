@@ -44,10 +44,12 @@ public:
 	dialog& operator=(const dialog&) = delete;
 
 	void render(renderer& target, screen_context& ctx);
-	// Drawn by the manager AFTER the window's scaled content, in raw UI-logical space (NO scale-about-pivot) -
-	// for cursor-anchored overlays like an item tooltip following the mouse, which must not scale about the
-	// panel centre. Default no-op; the Character window draws its equip-slot tooltip here.
-	virtual void render_unscaled_overlay(renderer& /*target*/, screen_context& /*ctx*/) {}
+	// Drawn by the manager AFTER the window's content and after the HUD, for cursor-anchored overlays like a
+	// tooltip following the mouse. The manager wraps this in the window's UI scale about the CURSOR (not the
+	// panel centre), so an overlay draws at the same size as the window it belongs to while staying pinned to
+	// the mouse. Lay out in plain logical units and read renderer::active_ui_scale() for anything that has to
+	// match that density (font atlases, clamping to the view). Default no-op.
+	virtual void render_cursor_overlay(renderer& /*target*/, screen_context& /*ctx*/) {}
 	// Drop any live item/slot hover state. The manager calls this on a window the cursor does NOT own because a
 	// window in front of it covers the cursor, so an occluded window never lights up a hover (or shows a tooltip)
 	// through the window on top. Default no-op; windows with item hover (inventory, Character sheet) override it.
@@ -178,6 +180,10 @@ protected:
 	// the UI scale. The broker does not notify a drop target while an item merely HOVERS over it, so a target
 	// uses this to light up (e.g. a "drop to sell" cue) during a live drag.
 	[[nodiscard]] bool cursor_over_panel(screen_context& ctx) const;
+	// The cursor in this window's OWN coordinate space - ctx.mouse_x/y mapped back through the UI scale,
+	// the same transform handle_event applies to incoming events. Render-time hit tests (a hover hint, a
+	// lit-up row) need this: their rects are the unscaled ones layout produced, but ctx's mouse is raw.
+	void cursor_local_point(screen_context& ctx, int& local_x, int& local_y) const;
 
 	dialog_id m_id;
 	std::string m_title;
@@ -258,6 +264,7 @@ public:
 	void update(double step_seconds) override;
 
 protected:
+	[[nodiscard]] bool shows_close_button() const override { return false; } // Keep / Revert are the only way out
 	[[nodiscard]] int page_content_height(int page) const override;
 	void layout_page(int page, const rect& area, int top_y, screen_context& ctx) override;
 	void render_contents(renderer& target, int page, const rect& area, screen_context& ctx) override;

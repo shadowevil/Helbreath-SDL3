@@ -113,7 +113,7 @@ protected:
 	void layout_page(int page, const rect& area, int top_y, screen_context& ctx) override;
 	void render_contents(renderer& target, int page, const rect& area, screen_context& ctx) override;
 	void render_page_overlay(renderer& target, int page, screen_context& ctx) override;
-	void render_unscaled_overlay(renderer& target, screen_context& ctx) override; // equip-slot tooltip
+	void render_cursor_overlay(renderer& target, screen_context& ctx) override; // equip-slot tooltip
 	[[nodiscard]] bool page_has_open_popup(int page) const override;
 	[[nodiscard]] bool page_is_capturing() const override { return m_drag_guid != 0; } // keep events mid-drag
 	bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;

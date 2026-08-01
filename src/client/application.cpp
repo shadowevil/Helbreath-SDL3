@@ -277,13 +277,16 @@ int application::run()
 #endif
 		m_renderer.present();
 
-		// when vsync is on it paces the loop; when off, honor the fps cap (uncapped if 0).
-		if (!m_config.graphics.vsync && m_config.graphics.fps_cap > 0)
+		// When vsync is on it paces the loop; when off, honour the refresh rate (uncapped if 0).
+		// "Refresh rate" here is how often the GAME renders - the monitor's own rate belongs to the OS
+		// and we never set it. It is the single frame-rate control; the old fps_cap was the same knob
+		// under a second name and is migrated into this one on load.
+		if (!m_config.graphics.vsync && m_config.graphics.refresh_rate > 0)
 		{
 			// advance the absolute grid by one frame and sleep to it; if we fell behind (a slow frame
 			// or a just-changed cap) resync to now so we never burst to catch up.
 			const auto target = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-				std::chrono::duration<double>(1.0 / m_config.graphics.fps_cap));
+				std::chrono::duration<double>(1.0 / m_config.graphics.refresh_rate));
 			next_frame_deadline += target;
 			const auto now = std::chrono::steady_clock::now();
 			if (next_frame_deadline < now)

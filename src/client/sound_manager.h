@@ -93,12 +93,18 @@ public:
 	void stop_music();
 
 	// THE central UI feedback seam: every widget/button activation routes here, playing the
-	// conventional "ui_click" id on the ui channel. A harmless no-op until that asset lands.
+	// conventional "ui_button_click" id on the ui channel. A harmless no-op until that asset lands.
 	void play_ui_click();
 
 	// The positional listener = the camera center (world pixels), set each frame by the in-world
 	// screen; cleared when no world is active (positional sounds then play flat/centered).
-	void set_listener(double world_x, double world_y);
+	//
+	// audible_radius_tiles is how far the player can HEAR, and the in-world screen derives it from the
+	// CAMERA's own half-extent, so it grows when the player zooms out. Attenuation is normalised
+	// across it (a source at the edge is always the same amount down), which is what keeps "if you can
+	// see it you can hear it" true at every zoom - the 1999 fixed 10-tile cull silently dropped
+	// creatures that were plainly on screen. Pass <= 0 to keep the current radius.
+	void set_listener(double world_x, double world_y, double audible_radius_tiles = 0.0);
 	void clear_listener();
 
 	// Pushes the live mixer settings (master + channel volumes, channel mutes) into every playing

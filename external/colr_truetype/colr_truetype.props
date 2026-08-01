@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Opt-in: import this from a .vcxproj to use colr_truetype, the COLRv0/v1 (colour glyph)
+     rasterizer extension to stb_truetype.
+     Include as: #include <colr/colr_truetype.h>
+     REQUIRES the stb props too - it is an extension, not a standalone library, and it uses
+     stb_truetype's internal types. Exactly one .cpp defines COLR_TRUETYPE_IMPLEMENTATION, and it
+     must be the SAME .cpp that defines STB_TRUETYPE_IMPLEMENTATION (see the client's
+     stb_implementation.cpp). Every TU that includes stb_truetype must first include
+     src/client/stb_config.h, which switches stb's vertex type to floats as colr_truetype requires. -->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(SolutionDir)external\colr_truetype\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+  </ItemDefinitionGroup>
+</Project>

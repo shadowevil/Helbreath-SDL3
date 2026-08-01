@@ -219,27 +219,37 @@ std::string_view slot_lang_id(int equip_position)
 constexpr color tooltip_fill{18, 16, 15, 235};
 constexpr color tooltip_border{120, 108, 88, 255};
 constexpr color tooltip_text{206, 198, 180, 255};
+constexpr int label_tooltip_pad = 5;         // inner padding around the single text line
+constexpr int label_tooltip_offset_x = 14;   // offset from the cursor so the pointer never covers the text
+constexpr int label_tooltip_offset_y = 18;
+constexpr int label_tooltip_flip_gap = 6;    // the gap kept when the box flips to the other side of the cursor
 
-// a small one-line tooltip box at the cursor (empty-slot label). Drawn unscaled at 1:1 like the item tooltip;
-// kept on-screen by flipping to the other side of the cursor near the right/bottom edges.
+// a small one-line tooltip box at the cursor (empty-slot label), like the item tooltip. Drawn inside the
+// manager's scale-about-cursor scope, so the dialog-density face it uses is finally drawn at the density it
+// is baked at; kept on-screen by flipping to the other side of the cursor near the right/bottom edges.
 void draw_label_tooltip(renderer& target, screen_context& ctx, std::string_view text)
 {
 	font& f = ctx.dialog_font_label;
-	constexpr int pad = 5;
 	const int tw = f.measure_text(text);
 	const int th = f.get_line_height();
-	const int bw = tw + 2 * pad;
-	const int bh = th + 2 * pad;
+	const int bw = tw + 2 * label_tooltip_pad;
+	const int bh = th + 2 * label_tooltip_pad;
 	constexpr int ui_view_height = 480; // the UI view is always 480 tall (renderer: ui_width() x 480)
-	const int ui_w = target.ui_width();
-	int x = ctx.mouse_x + 14;
-	int y = ctx.mouse_y + 18;
-	if (x + bw > ui_w) x = ctx.mouse_x - bw - 6;
-	if (y + bh > ui_view_height) y = ctx.mouse_y - bh - 6;
+	// the room the box has in the scope's own logical space - see cursor_overlay_bounds
+	const float overlay_scale = target.active_ui_scale();
+	const overlay_bounds x_range = cursor_overlay_bounds(overlay_scale, ctx.mouse_x, bw, target.ui_width());
+	const overlay_bounds y_range = cursor_overlay_bounds(overlay_scale, ctx.mouse_y, bh, ui_view_height);
+	int x = ctx.mouse_x + label_tooltip_offset_x;
+	int y = ctx.mouse_y + label_tooltip_offset_y;
+	if (x > x_range.high) x = ctx.mouse_x - bw - label_tooltip_flip_gap;
+	if (y > y_range.high) y = ctx.mouse_y - bh - label_tooltip_flip_gap;
+	x = std::clamp(x, x_range.low, x_range.high);
+	y = std::clamp(y, y_range.low, y_range.high);
 	const rect box{x, y, bw, bh};
 	target.fill_rect(box, tooltip_fill);
 	draw_outline(target, box, tooltip_border);
-	f.draw_text_shadowed(target, text, box.x + pad, box.y + pad, tooltip_text, status_shadow);
+	f.draw_text_shadowed(target, text, box.x + label_tooltip_pad, box.y + label_tooltip_pad, tooltip_text,
+	                     status_shadow);
 }
 
 } // namespace
@@ -803,10 +813,11 @@ void character_sheet_dialog::render_page_overlay(renderer& target, int /*page*/,
 	m_cat_right.render_popup(target, kit, f);
 }
 
-void character_sheet_dialog::render_unscaled_overlay(renderer& target, screen_context& ctx)
+void character_sheet_dialog::render_cursor_overlay(renderer& target, screen_context& ctx)
 {
 	// while dragging a worn item off, show ITS tooltip (the held-item tooltip, per source - same as the bag);
-	// otherwise the tooltip for the equip slot under the cursor. Drawn unscaled at 1:1 so it sits at the mouse.
+	// otherwise the tooltip for the equip slot under the cursor. The manager scales this pass about the mouse,
+	// so the tooltip hangs off the cursor at the same size as the window.
 	if (m_drag_guid != 0)
 	{
 		inventory_panel::render_held_tooltip(target, ctx, m_items, m_drag_guid);

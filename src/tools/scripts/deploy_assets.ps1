@@ -38,8 +38,24 @@ function Robo([string]$src, [string]$dst, [string[]]$opts) {
 
 if ($Side -eq 'client')
 {
-	# Client-private assets: the .hba archive set (data/*.hba) - the client reads everything from
-	# the archives now, so this is a copy of the hba-only tree.
+	# Regenerate the end-user licence notices from the vendored licences BEFORE copying, so a changed
+	# or removed dependency reaches the run folder in the same deploy. The generator writes only when
+	# the composed document actually differs, so an unchanged file keeps its timestamp and the robocopy
+	# below skips it. A failure here is NOT fatal to the deploy - the existing notices stay in place and
+	# the warning is surfaced - because a broken licence generator should not block running the game.
+	$notices = Join-Path $repoRoot 'src\tools\scripts\gen_third_party_notices.py'
+	if (Test-Path $notices)
+	{
+		& python $notices
+		if ($LASTEXITCODE -ne 0)
+		{
+			Write-Warning "third-party notices generation failed ($LASTEXITCODE); deploying the existing file"
+		}
+		$global:LASTEXITCODE = 0
+	}
+
+	# Client-private assets: the .hba archive set (data/*.hba) plus the licences the notices generator
+	# just produced - the client reads everything else from the archives, so this is the hba-only tree.
 	Robo (Join-Path $stage 'client') $destFull @('/E')
 	# Self-heal: purge anything a pre-.hba deploy left behind. The loose sprite/font/sound/music
 	# trees and the loose data/*.json all live inside the archives now; the client reads maps from

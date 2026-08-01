@@ -70,7 +70,9 @@ bool load(const std::filesystem::path& lang_file)
 	}
 	try
 	{
-		return populate(nlohmann::json::parse(file), lang_file.filename().string());
+		// ignore_comments: lang.json is authored by hand and groups several hundred ids, so it carries
+		// // section headings. Matches how the other authored data files are read (sound_catalog).
+		return populate(nlohmann::json::parse(file, nullptr, true, true), lang_file.filename().string());
 	}
 	catch (const std::exception& error)
 	{
@@ -88,7 +90,8 @@ bool load(std::span<const std::uint8_t> bytes)
 	}
 	try
 	{
-		return populate(nlohmann::json::parse(bytes.begin(), bytes.end()), "lang.json (archive)");
+		return populate(nlohmann::json::parse(bytes.begin(), bytes.end(), nullptr, true, true),
+		                "lang.json (archive)");
 	}
 	catch (const std::exception& error)
 	{

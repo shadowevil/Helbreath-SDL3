@@ -48,10 +48,25 @@ constexpr double min_fade_seconds = 1.0e-4;
 // center, capped the distance at 10, and SKIPPED any sound past the -2000 mB cutoff - i.e. 10+
 // tiles away is dropped entirely. Pan was 800 DirectSound units (of the +-10000 range) per tile of
 // horizontal offset. Reproduced here in linear-gain / [-1,1]-pan terms: same feel, modern units.
-constexpr double attenuation_db_per_tile = 2.0;
 constexpr double decibels_per_decade = 20.0; // linear gain = 10^(-dB / 20)
-constexpr double max_audible_tile_distance = 10.0;
 constexpr double pan_fraction_per_tile = 0.08; // 800 / 10000 of full pan per tile east/west
+
+// DEVIATION from the original, deliberate. 1999 attenuated a flat -2 dB per tile and hard-culled at
+// 10 tiles - a constant that was not arbitrary: its 640x480 view was 20x15 tiles, so 10 tiles WAS
+// the half-width. Our camera defaults to 1.25x (a 25x19 view, half-width 12.5), so that constant
+// culls creatures the player can plainly see.
+//
+// So the range is now the VIEW's own half-extent, supplied per frame by the in-world screen, and the
+// falloff is normalised across it: a source at the edge of what you can see always lands at
+// edge_attenuation_db regardless of zoom. That makes distance buy real quiet (the flat -2 dB/tile
+// only reached -20 dB at the old cutoff, which is still plainly audible) and keeps the curve honest
+// when the player zooms out.
+constexpr double edge_attenuation_db = 40.0; // attenuation at the edge of the audible radius
+// A source exactly at the view edge would otherwise sit on the zero point and pop in and out as it
+// drifts; carrying the radius slightly past the view keeps it faintly audible instead.
+constexpr double audible_radius_margin = 1.15;
+// Used until the in-world screen supplies a real one (menus, or a positional sound with no camera).
+constexpr double default_audible_radius_tiles = 10.0;
 
 // a stalled frame (debugger break, window drag) must not leap the fades; cap the step instead.
 constexpr double max_update_step_seconds = 0.25;
@@ -70,17 +85,19 @@ static_assert(voice_budget < static_cast<int>(handle_index_mask), "voice index m
 }
 
 // the conventional interface-feedback id every widget activation plays (see play_ui_click)
-constexpr std::string_view ui_click_sound_id = "ui_button_press";
+constexpr std::string_view ui_click_sound_id = "ui_button_click";
 
-// linear gain for a positional source dist_tiles away; 0 past the audible cutoff (dropped, like
-// the original's -2000 mB skip).
-[[nodiscard]] float positional_gain(double dist_tiles)
+// linear gain for a positional source dist_tiles away, given the current audible radius; 0 past it
+// (dropped, like the original's -2000 mB skip). The attenuation is normalised across the radius, so
+// the edge of hearing is always edge_attenuation_db down whatever the zoom.
+[[nodiscard]] float positional_gain(double dist_tiles, double radius_tiles)
 {
-	if (dist_tiles >= max_audible_tile_distance)
+	if (radius_tiles <= 0.0 || dist_tiles >= radius_tiles)
 	{
 		return 0.0f;
 	}
-	return static_cast<float>(std::pow(10.0, -(attenuation_db_per_tile * dist_tiles) / decibels_per_decade));
+	const double travelled = dist_tiles / radius_tiles; // 0 at the listener, 1 at the edge
+	return static_cast<float>(std::pow(10.0, -(edge_attenuation_db * travelled) / decibels_per_decade));
 }
 
 [[nodiscard]] std::uint64_t now_milliseconds()
@@ -143,6 +160,9 @@ struct sound_manager::impl
 	const asset_archives* archives = nullptr; // where every ogg is read from (VFS: sounds/, music/)
 	sound_settings settings;               // live mixer settings (applied per voice each update)
 	bool has_listener = false;
+	// how far the player can HEAR, in tiles - set from the camera's own half-extent each frame so it
+	// tracks the zoom (see edge_attenuation_db). Falls back until the in-world screen supplies one.
+	double audible_radius_tiles = default_audible_radius_tiles;
 	double listener_x = 0.0;               // world pixels (the camera center)
 	double listener_y = 0.0;
 	std::array<voice_slot, voice_budget> voices{};
@@ -223,7 +243,7 @@ struct sound_manager::impl
 			const double dx_tiles = (slot.world_x - listener_x) / tile_size;
 			const double dy_tiles = (slot.world_y - listener_y) / tile_size;
 			const double dist_tiles = std::max(std::abs(dx_tiles), std::abs(dy_tiles)); // Chebyshev, like 1999
-			gain *= positional_gain(dist_tiles);
+			gain *= positional_gain(dist_tiles, audible_radius_tiles);
 			pan = static_cast<float>(std::clamp(dx_tiles * pan_fraction_per_tile, -1.0, 1.0));
 		}
 		if (slot.stopping)
@@ -404,7 +424,7 @@ struct sound_manager::impl
 			// the original skipped out-of-range sounds entirely rather than starting them silent
 			const double tile_size = static_cast<double>(hb::shared::game::tile_pixels);
 			const double dist_tiles = std::max(std::abs(world_x - listener_x), std::abs(world_y - listener_y)) / tile_size;
-			if (dist_tiles >= max_audible_tile_distance)
+			if (dist_tiles >= audible_radius_tiles)
 			{
 				return -1;
 			}
@@ -857,11 +877,16 @@ void sound_manager::play_ui_click()
 	play(ui_click_sound_id);
 }
 
-void sound_manager::set_listener(double world_x, double world_y)
+void sound_manager::set_listener(double world_x, double world_y, double audible_radius_tiles)
 {
 	m_impl->has_listener = true;
 	m_impl->listener_x = world_x;
 	m_impl->listener_y = world_y;
+	if (audible_radius_tiles > 0.0)
+	{
+		// the caller supplies the raw VIEW half-extent; the edge margin is audio tuning and lives here
+		m_impl->audible_radius_tiles = audible_radius_tiles * audible_radius_margin;
+	}
 }
 
 void sound_manager::clear_listener()

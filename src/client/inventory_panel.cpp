@@ -1,7 +1,9 @@
 #include "inventory_panel.h"
 
+#include "content_box.h" // fill_rounded_rect / stroke_rounded_rect (the shared tooltip chrome)
 #include "content_cache.h"
 #include "font.h"
+#include "font_cache.h"
 #include "item_text.h"
 #include "screen.h"
 
@@ -43,71 +45,57 @@ constexpr color tooltip_effect_color{150, 210, 150, 255}; // soft green use-effe
 constexpr color tooltip_restriction_color{224, 96, 84, 255}; // red: a restriction the current player VIOLATES
 constexpr color tooltip_desc_color{162, 162, 165, 255};   // readable grey description (dark but legible)
 
-// Horizontal inset of a `radius`-px rounded corner at `row` rows in from the top/bottom edge (a quarter
-// circle): 0 along the straight edges, growing to `radius` at the very corner.
-int rounded_corner_inset(int row, int radius)
+// the rounded chrome (fill_rounded_rect / stroke_rounded_rect) is the SHARED kit helper in content_box.h -
+// the settings hint tooltip draws the same backing, so it lives in one place rather than per surface
+
+// The three text atlases the tooltip draws with - the same faces and logical sizes as the pinned screen
+// bindings, but each baked at the density its rows are ACTUALLY drawn at.
+struct tooltip_fonts
 {
-	const int up = radius - row; // vertical distance from the arc centre (1..radius)
-	const double chord = std::sqrt(static_cast<double>(radius * radius - up * up));
-	return radius - static_cast<int>(std::lround(chord));
+	font& name;
+	font& stat;
+	font& desc;
+};
+
+// Binds the three, each at the dialog UI scale times that block's own post-scale. A glyph atlas is
+// NEAREST-sampled, so text is only crisp where the bake density equals the draw density: these rows are
+// drawn inside the UI-scale scope AND then post-scaled by draw_text_scaled, so their true draw density is
+// the product - a density no pinned binding covers, and one nothing has ever baked for them before.
+//
+// The logical HEIGHT stays whatever the pinned faces use (asked of them rather than restated), and the
+// post-scales stay on the draw calls, so every measurement below is unchanged: font_cache reports metrics
+// in LOGICAL units and a TrueType advance is exactly linear in the bake size, so the same face at the same
+// logical height measures the same at any density. Only sharpness moves.
+//
+// Bound in TWO passes deliberately. font_cache::at hands back a reference that only a LATER lookup which
+// misses (and evicts) could invalidate; the first pass bakes anything missing, so the second pass is all
+// hits, and a hit never inserts. (Even the first pass is safe - max_lazy_font_atlases is far above the
+// three sizes in flight and eviction takes the COLDEST entry - but the second pass makes it structural
+// rather than a fact about the cap.) Nothing here outlives this draw, per font_cache.h.
+tooltip_fonts bind_tooltip_fonts(screen_context& ctx, float ui_scale)
+{
+	const float name_height = ctx.font_bold.get_pixel_height();
+	const float body_height = ctx.font_regular.get_pixel_height();
+	static_cast<void>(ctx.fonts.at(font_face::body_bold, name_height, ui_scale * tooltip_name_scale));
+	static_cast<void>(ctx.fonts.at(font_face::body, body_height, ui_scale * tooltip_stat_scale));
+	static_cast<void>(ctx.fonts.at(font_face::body, body_height, ui_scale * tooltip_desc_scale));
+	return tooltip_fonts{ctx.fonts.at(font_face::body_bold, name_height, ui_scale * tooltip_name_scale),
+	                     ctx.fonts.at(font_face::body, body_height, ui_scale * tooltip_stat_scale),
+	                     ctx.fonts.at(font_face::body, body_height, ui_scale * tooltip_desc_scale)};
 }
 
-// A filled rectangle with `radius`-px rounded corners (alpha-blended, like fill_rect): the straight middle
-// band plus one inset 1px strip per corner row, top and bottom.
-void fill_rounded_rect(renderer& target, const rect& area, int radius, const color& fill)
-{
-	const int r = std::clamp(radius, 0, std::min(area.width, area.height) / 2);
-	if (r <= 0)
-	{
-		target.fill_rect(area, fill);
-		return;
-	}
-	target.fill_rect(rect{area.x, area.y + r, area.width, area.height - 2 * r}, fill);
-	for (int row = 0; row < r; ++row)
-	{
-		const int inset = rounded_corner_inset(row, r);
-		const int strip = area.width - 2 * inset;
-		if (strip <= 0)
-		{
-			continue;
-		}
-		target.fill_rect(rect{area.x + inset, area.y + row, strip, 1}, fill);
-		target.fill_rect(rect{area.x + inset, area.y + area.height - 1 - row, strip, 1}, fill);
-	}
-}
-
-// A 1px rounded-rectangle outline (drawn ON TOP of the fill, so the interior keeps its own opacity rather
-// than stacking two translucent layers): the four straight edges plus the four corner arcs.
-void stroke_rounded_rect(renderer& target, const rect& area, int radius, const color& line)
-{
-	const int r = std::clamp(radius, 0, std::min(area.width, area.height) / 2);
-	target.fill_rect(rect{area.x + r, area.y, area.width - 2 * r, 1}, line);                   // top
-	target.fill_rect(rect{area.x + r, area.y + area.height - 1, area.width - 2 * r, 1}, line); // bottom
-	target.fill_rect(rect{area.x, area.y + r, 1, area.height - 2 * r}, line);                  // left
-	target.fill_rect(rect{area.x + area.width - 1, area.y + r, 1, area.height - 2 * r}, line); // right
-	for (int row = 0; row < r; ++row)
-	{
-		const int inset = rounded_corner_inset(row, r);
-		const int prev = (row == 0) ? r : rounded_corner_inset(row - 1, r);
-		const int seg = std::max(1, prev - inset); // the outline run exposed this row (>=1 keeps it connected)
-		const int top_y = area.y + row;
-		const int bot_y = area.y + area.height - 1 - row;
-		target.fill_rect(rect{area.x + inset, top_y, seg, 1}, line);
-		target.fill_rect(rect{area.x + inset, bot_y, seg, 1}, line);
-		target.fill_rect(rect{area.x + area.width - inset - seg, top_y, seg, 1}, line);
-		target.fill_rect(rect{area.x + area.width - inset - seg, bot_y, seg, 1}, line);
-	}
-}
-
-// Draws the held item's tooltip - a minimal rounded strip (90% backing + 1px border, no panel chrome) - near
-// the cursor in OUTPUT-readable logical space (not under the panel's UI scale), clamped to the UI view. The
-// layout, top to bottom: the white name; a stats row with the type-subtype on the left and the material on
-// the right; the equip slot; a thin divider; then the smaller, greyed description. Empty fields are skipped.
+// Draws the held item's tooltip - a minimal rounded strip (90% backing + 1px border, no panel chrome) - at
+// the cursor, clamped to the UI view. The manager draws this pass inside the owning window's UI scale about
+// the cursor, so the tooltip matches the window it came from. The layout, top to bottom: the white name; a
+// stats row with the type-subtype on the left and the material on the right; the equip slot; a thin divider;
+// then the smaller, greyed description. Empty fields are skipped.
 void draw_item_tooltip(renderer& target, screen_context& ctx, const panel_item& item)
 {
-	font& name_font = ctx.font_bold;
-	font& stat_font = ctx.font_regular;
-	font& body_font = ctx.font_regular;
+	const float overlay_scale = target.active_ui_scale();
+	const tooltip_fonts faces = bind_tooltip_fonts(ctx, overlay_scale);
+	font& name_font = faces.name;
+	font& stat_font = faces.stat;
+	font& body_font = faces.desc;
 	const auto scaled_w = [](font& f, std::string_view text, float scale)
 	{ return static_cast<int>(std::lround(static_cast<float>(f.measure_text(text)) * scale)); };
 	const auto scaled_h = [](font& f, float scale)
@@ -235,10 +223,14 @@ void draw_item_tooltip(renderer& target, screen_context& ctx, const panel_item& 
 	box_h += tooltip_pad_y;
 	const int box_w = content_w + 2 * tooltip_pad_x;
 
-	// anchor near the cursor, clamped to the UI view
-	const int view_w = ctx.target.ui_width();
-	const int box_x = std::clamp(ctx.mouse_x + tooltip_cursor_offset, 0, std::max(0, view_w - box_w));
-	const int box_y = std::clamp(ctx.mouse_y + tooltip_cursor_offset, 0, std::max(0, view_height - box_h));
+	// anchor near the cursor, clamped to the UI view. The bounds are the pre-image of the view under the
+	// active scale-about-cursor scope (see cursor_overlay_bounds), so the box reaches the real screen edge
+	// instead of stopping (1 - scale) x (distance from the cursor) short of it.
+	const overlay_bounds x_range =
+		cursor_overlay_bounds(overlay_scale, ctx.mouse_x, box_w, ctx.target.ui_width());
+	const overlay_bounds y_range = cursor_overlay_bounds(overlay_scale, ctx.mouse_y, box_h, view_height);
+	const int box_x = std::clamp(ctx.mouse_x + tooltip_cursor_offset, x_range.low, x_range.high);
+	const int box_y = std::clamp(ctx.mouse_y + tooltip_cursor_offset, y_range.low, y_range.high);
 
 	// minimal rounded chrome: a 90%-opaque backing under a 1px rounded border (no content-box panel)
 	const rect box{box_x, box_y, box_w, box_h};

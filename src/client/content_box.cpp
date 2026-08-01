@@ -2,14 +2,19 @@
 
 #include "asset_ids.h"
 #include "font.h"
+#include "font_cache.h" // the glyph-atlas size cache: a shrunk header title takes its atlas from here
 #include "sprite.h"
 #include "ui_colors.h"
+#include "ui_icons.h"
 
 #include "shared/game/sprite_sheet.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <string>
+#include <vector>
 
 namespace hb::client
 {
@@ -296,8 +301,8 @@ void draw_content_box_title(renderer& target, sprite& box, const rect& area, fon
 	                     ui_colors::title_on_label);
 }
 
-void draw_content_box_header1_title(renderer& target, sprite& box, const rect& area, font& title_font,
-                                    std::string_view title)
+void draw_content_box_header1_title(renderer& target, sprite& box, const rect& area, font_cache& fonts,
+                                    float title_height, std::string_view title)
 {
 	// the ornate header straddles above the panel top edge; centre the title in its UPPER parchment band (the
 	// lower part is gold scrollwork, so the full-frame centre sat too low), and shrink it to fit the band's
@@ -312,20 +317,38 @@ void draw_content_box_header1_title(renderer& target, sprite& box, const rect& a
 	constexpr int text_margin = 6; // breathing room inside the parchment band
 	const int avail = std::max(1, area.width - 2 * cap_inset - text_margin);
 
-	const int text_w = title_font.measure_text(title);
+	// The scale scope this is drawn inside, read off the renderer (as draw_hint_tooltip does) rather than
+	// recomputed from the settings, so a window that opts OUT of the UI scale resolves to 1.0 instead of a
+	// scale it never applied. At scope_scale the lookup below lands on the SAME pinned entry
+	// screen_context hands out, so the common case bakes nothing.
+	const float scope_scale = target.active_ui_scale();
+	int text_w = 0;
+	int line_height = 0;
+	{
+		// measured through the cache and immediately let go - the reference is never stored (font_cache.h)
+		font& measure_font = fonts.at(font_face::body_bold, title_height, scope_scale);
+		text_w = measure_font.measure_text(title);
+		line_height = measure_font.get_line_height();
+	}
 	const float scale = text_w > avail ? static_cast<float>(avail) / static_cast<float>(text_w) : 1.0f;
 	const float draw_w = static_cast<float>(text_w) * scale;
-	const float line_h = static_cast<float>(title_font.get_line_height()) * scale;
+	const float line_h = static_cast<float>(line_height) * scale;
 	const float tx = static_cast<float>(area.x) + (static_cast<float>(area.width) - draw_w) / 2.0f;
 	const float ty = static_cast<float>(band_cy) - line_h / 2.0f;
+	// A shrunk title is POST-SCALED, so it lands at the scope's density TIMES the shrink - a density no
+	// pinned face is baked at, and a NEAREST-sampled atlas resamples the whole difference. Both factors
+	// belong in the chain, which is why the draw resolves its own atlas. Unshrunk (scale 1) this is the
+	// same lookup the measure just made. font_cache reports LOGICAL metrics, so the shrink ratio and the
+	// centring above hold whichever atlas backs the glyphs.
+	font& draw_font = fonts.at(font_face::body_bold, title_height, scope_scale * scale);
 	if (scale < 0.999f)
 	{
-		title_font.draw_text_scaled(target, title, tx, ty, scale, ui_colors::title_on_label);
+		draw_font.draw_text_scaled(target, title, tx, ty, scale, ui_colors::title_on_label);
 	}
 	else
 	{
-		title_font.draw_text(target, title, static_cast<int>(tx), static_cast<int>(ty),
-		                     ui_colors::title_on_label);
+		draw_font.draw_text(target, title, static_cast<int>(tx), static_cast<int>(ty),
+		                    ui_colors::title_on_label);
 	}
 }
 
@@ -400,23 +423,188 @@ void draw_nine_slice(renderer& target, sprite& kit, const std::size_t (&f)[9], c
 	const int mid_w = dest.width - lw - rw;
 	const int mid_h = dest.height - th - bh;
 
+	// Draw OUTWARD-IN, each band extended one px under the piece that covers it, exactly as
+	// draw_three_slice_h does: centre first (tucked under all four edges), then the edges (tucked under
+	// the corners), then the corners on top. Without it a sub-pixel rounding at any join lets the
+	// backdrop show through as a hairline, and unlike the 3-slice this had NO margin at all - so it
+	// seamed even at window scales where the tabs looked clean.
+	constexpr int slice_underlap = 1;
+	constexpr int slice_underlap_both = slice_underlap * 2; // one px at each end of a tiled band
+	if (mid_w > 0 && mid_h > 0)
+	{
+		kit.draw_tiled(target, f[4], rect{ax + lw - slice_underlap, ay + th - slice_underlap,
+		                                  mid_w + slice_underlap_both, mid_h + slice_underlap_both});
+	}
+	if (mid_w > 0)
+	{
+		kit.draw_tiled(target, f[1], rect{ax + lw - slice_underlap, ay, mid_w + slice_underlap_both, th});
+		kit.draw_tiled(target, f[7],
+		               rect{ax + lw - slice_underlap, ayb - bh, mid_w + slice_underlap_both, bh});
+	}
+	if (mid_h > 0)
+	{
+		kit.draw_tiled(target, f[3], rect{ax, ay + th - slice_underlap, lw, mid_h + slice_underlap_both});
+		kit.draw_tiled(target, f[5],
+		               rect{axr - rw, ay + th - slice_underlap, rw, mid_h + slice_underlap_both});
+	}
 	kit.draw(target, f[0], ax, ay);             // tl
 	kit.draw(target, f[2], axr - rw, ay);       // tr
 	kit.draw(target, f[6], ax, ayb - bh);       // bl
 	kit.draw(target, f[8], axr - rw, ayb - bh); // br
-	if (mid_w > 0)
+}
+
+//-----------------------------------------------------------------------------
+// rounded chrome + the shared hover hint
+//-----------------------------------------------------------------------------
+
+namespace
+{
+
+// Horizontal inset of a `radius`-px rounded corner at `row` rows in from the top/bottom edge (a quarter
+// circle): 0 along the straight edges, growing to `radius` at the very corner.
+int rounded_corner_inset(int row, int radius)
+{
+	const int up = radius - row; // vertical distance from the arc centre (1..radius)
+	const double chord = std::sqrt(static_cast<double>(radius * radius - up * up));
+	return radius - static_cast<int>(std::lround(chord));
+}
+
+// the hint tooltip's chrome, matching the item tooltip's (inventory_panel draws the same backing/border)
+constexpr int hint_pad_x = 8;
+constexpr int hint_pad_y = 6;
+constexpr int hint_wrap_width = 210;   // wrap column: wide enough for a sentence, narrow enough to scan
+constexpr int hint_cursor_offset = 16; // offset from the cursor so the pointer never covers the text
+constexpr int hint_corner_radius = 4;
+constexpr color hint_fill_color{18, 16, 15, 230};
+constexpr color hint_border_color{150, 138, 116, 245};
+constexpr color hint_text_color{206, 202, 196, 255};
+
+// gap between a label's text and the marker flagging it as having a hover hint - tight, so the marker
+// reads as attached to the word rather than as a separate item in the row
+constexpr int hint_marker_gap = 2;
+
+// Anything at or below this is not a scale anything can be drawn through; treat it as a caller error and
+// map through 1.0 rather than dividing by it.
+constexpr float min_overlay_scale = 0.001f;
+
+} // namespace
+
+void fill_rounded_rect(renderer& target, const rect& area, int radius, const color& fill)
+{
+	const int r = std::clamp(radius, 0, std::min(area.width, area.height) / 2);
+	if (r <= 0)
 	{
-		kit.draw_tiled(target, f[1], rect{ax + lw, ay, mid_w, th});       // top edge
-		kit.draw_tiled(target, f[7], rect{ax + lw, ayb - bh, mid_w, bh}); // bottom edge
+		target.fill_rect(area, fill);
+		return;
 	}
-	if (mid_h > 0)
+	target.fill_rect(rect{area.x, area.y + r, area.width, area.height - 2 * r}, fill);
+	for (int row = 0; row < r; ++row)
 	{
-		kit.draw_tiled(target, f[3], rect{ax, ay + th, lw, mid_h});       // left edge
-		kit.draw_tiled(target, f[5], rect{axr - rw, ay + th, rw, mid_h}); // right edge
+		const int inset = rounded_corner_inset(row, r);
+		const int strip = area.width - 2 * inset;
+		if (strip <= 0)
+		{
+			continue;
+		}
+		target.fill_rect(rect{area.x + inset, area.y + row, strip, 1}, fill);
+		target.fill_rect(rect{area.x + inset, area.y + area.height - 1 - row, strip, 1}, fill);
 	}
-	if (mid_w > 0 && mid_h > 0)
+}
+
+void stroke_rounded_rect(renderer& target, const rect& area, int radius, const color& line)
+{
+	const int r = std::clamp(radius, 0, std::min(area.width, area.height) / 2);
+	target.fill_rect(rect{area.x + r, area.y, area.width - 2 * r, 1}, line);                   // top
+	target.fill_rect(rect{area.x + r, area.y + area.height - 1, area.width - 2 * r, 1}, line); // bottom
+	target.fill_rect(rect{area.x, area.y + r, 1, area.height - 2 * r}, line);                  // left
+	target.fill_rect(rect{area.x + area.width - 1, area.y + r, 1, area.height - 2 * r}, line); // right
+	for (int row = 0; row < r; ++row)
 	{
-		kit.draw_tiled(target, f[4], rect{ax + lw, ay + th, mid_w, mid_h}); // centre
+		const int inset = rounded_corner_inset(row, r);
+		const int prev = (row == 0) ? r : rounded_corner_inset(row - 1, r);
+		const int seg = std::max(1, prev - inset); // the outline run exposed this row (>=1 keeps it connected)
+		const int top_y = area.y + row;
+		const int bot_y = area.y + area.height - 1 - row;
+		target.fill_rect(rect{area.x + inset, top_y, seg, 1}, line);
+		target.fill_rect(rect{area.x + inset, bot_y, seg, 1}, line);
+		target.fill_rect(rect{area.x + area.width - inset - seg, top_y, seg, 1}, line);
+		target.fill_rect(rect{area.x + area.width - inset - seg, bot_y, seg, 1}, line);
+	}
+}
+
+int hint_marker_width(font& icon_font)
+{
+	const int glyph = icon_font.measure_icon(ui_icons::info);
+	return glyph <= 0 ? 0 : hint_marker_gap + glyph;
+}
+
+void draw_hint_marker(renderer& target, font& icon_font, int label_end_x, int y, const color& ink)
+{
+	// TOP-aligned to the label's line, not centred on it: a small glyph riding the cap height reads as a
+	// superscript annotation on the word, where a centred one reads as a second, smaller word.
+	icon_font.draw_icon(target, ui_icons::info, label_end_x + hint_marker_gap, y, ink);
+}
+
+overlay_bounds cursor_overlay_bounds(float overlay_scale, int cursor, int box_extent, int view_extent)
+{
+	// Invert v -> cursor + (v - cursor) * scale for the two edges of the view: the box's top-left may run
+	// from where its NEAR edge maps to 0 up to where its FAR edge maps to view_extent.
+	const float scale = overlay_scale > min_overlay_scale ? overlay_scale : 1.0f;
+	const float anchor = static_cast<float>(cursor);
+	const float low = anchor + (0.0f - anchor) / scale;
+	const float high =
+		anchor + (static_cast<float>(view_extent) - anchor) / scale - static_cast<float>(box_extent);
+	overlay_bounds bounds;
+	// round INWARD on both ends so a half-pixel of the mapped box can never spill past the view edge
+	bounds.low = static_cast<int>(std::ceil(low));
+	bounds.high = std::max(bounds.low, static_cast<int>(std::floor(high)));
+	return bounds;
+}
+
+void draw_hint_tooltip(renderer& target, font& text_font, std::string_view text, int mouse_x, int mouse_y,
+                       int ui_width, int ui_height)
+{
+	if (text.empty())
+	{
+		return;
+	}
+	const std::vector<std::string> lines = text_font.wrap_text(text, hint_wrap_width);
+	if (lines.empty())
+	{
+		return;
+	}
+	const int line_h = text_font.get_line_height();
+	int widest = 0;
+	for (const std::string& line : lines)
+	{
+		widest = std::max(widest, text_font.measure_text(line));
+	}
+	const int box_w = widest + 2 * hint_pad_x;
+	const int box_h = static_cast<int>(lines.size()) * line_h + 2 * hint_pad_y;
+	// The room this box has, in the SAME logical space it is laid out in - which is the pre-image of the
+	// view when a scale-about-the-cursor scope is active (see cursor_overlay_bounds). Both the flip test
+	// and the clamp run against it, so the hint flips exactly where it would really leave the screen and
+	// then sits flush against the real edge instead of floating in from it.
+	const float overlay_scale = target.active_ui_scale();
+	const overlay_bounds x_range = cursor_overlay_bounds(overlay_scale, mouse_x, box_w, ui_width);
+	const overlay_bounds y_range = cursor_overlay_bounds(overlay_scale, mouse_y, box_h, ui_height);
+	// prefer below-right of the cursor; flip to the other side when that would run off the view, so a hint
+	// on the bottom or right row is still fully readable rather than clipped
+	int box_x = mouse_x + hint_cursor_offset;
+	int box_y = mouse_y + hint_cursor_offset;
+	if (box_x > x_range.high) box_x = mouse_x - box_w - hint_cursor_offset / 2;
+	if (box_y > y_range.high) box_y = mouse_y - box_h - hint_cursor_offset / 2;
+	box_x = std::clamp(box_x, x_range.low, x_range.high);
+	box_y = std::clamp(box_y, y_range.low, y_range.high);
+
+	const rect box{box_x, box_y, box_w, box_h};
+	fill_rounded_rect(target, box, hint_corner_radius, hint_fill_color);
+	stroke_rounded_rect(target, box, hint_corner_radius, hint_border_color);
+	int y = box_y + hint_pad_y;
+	for (const std::string& line : lines)
+	{
+		text_font.draw_text(target, line, box_x + hint_pad_x, y, hint_text_color);
+		y += line_h;
 	}
 }
 

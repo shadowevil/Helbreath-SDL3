@@ -1,13 +1,13 @@
 {
   "audio": {
     "ambiance_muted": false,
-    "ambiance_volume": 40,
+    "ambiance_volume": 100,
     "effect_muted": false,
     "effect_volume": 100,
     "master_muted": false,
-    "master_volume": 50,
+    "master_volume": 5,
     "music_muted": false,
-    "music_volume": 100,
+    "music_volume": 5,
     "ui_muted": false,
     "ui_volume": 100
   },
@@ -27,15 +27,15 @@
     "antialiasing": true,
     "aspect_mode": "stretch",
     "cursor_scale": 0.699999988079071,
-    "damage_numbers_sprite_font": true,
-    "fps_cap": 0,
+    "damage_numbers_sprite_font": false,
     "light_screen_blend": true,
     "output_height": 1080,
     "output_width": 1920,
+    "refresh_rate": 60,
     "shadow_mode": "crisp_soft",
     "tree_sway": true,
     "ui_scale": 1.0,
-    "vsync": true,
+    "vsync": false,
     "window_mode": "windowed"
   }
 }

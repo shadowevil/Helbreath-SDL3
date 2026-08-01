@@ -1,11 +1,17 @@
 #pragma once
 
 #include "dialog.h"
-#include "sound_settings.h" // sound_channel_count (the per-channel volume/mute control arrays)
+#include "settings_catalog.h"  // the shared declaration of what settings exist, in what order
+#include "settings_controls.h" // the shared control bank: one control per catalog row, bound to the config
+#include "sound_settings.h"    // sound_channel_count (the per-channel volume/mute control arrays)
 #include "ui_controls.h"
 
+#include <array>
+#include <cstddef>
 #include <functional>
+#include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -39,6 +45,11 @@ public:
 	};
 
 protected:
+	// times the hover dwell before a hint is allowed to show (and runs the base's own update)
+	void update(double step_seconds) override;
+	// the hover hint for the label under the cursor. Drawn here (at the cursor) rather than with the page so
+	// it sits above the window and any open dropdown list, exactly like an item tooltip.
+	void render_cursor_overlay(renderer& target, screen_context& ctx) override;
 	[[nodiscard]] std::vector<std::string> tab_labels() const override;
 	[[nodiscard]] int page_content_height(int page) const override;
 	void layout_page(int page, const rect& area, int top_y, screen_context& ctx) override;
@@ -57,14 +68,46 @@ private:
 	// Returns true when a dropdown was open (the popup owns the event); false when none is open.
 	bool route_open_dropdown(const event& incoming, screen_context& ctx);
 
-	void layout_graphics(const rect& area, int top_y);
-	void layout_game(const rect& area, int top_y);
+	// --- catalog binding -------------------------------------------------------------------------
+	// The controls come from the shared bank (settings_controls.h): one per catalog row, seeded and
+	// written back through the row's OWN read/write pair, so this window no longer carries a member per
+	// setting, a switch to find it, or a handler that knows which field it means. What stays here is
+	// layout plus the two things the table does not describe: the display rows this window stages
+	// behind its Apply button, and the Sound page, which is generated per channel rather than declared.
+	// The page's rows, in catalog order, each paired with its control.
+	[[nodiscard]] std::vector<bound_setting> rows_for(int page) const;
+	// The catalog category a tab index maps to (tabs are built from active_categories()).
+	[[nodiscard]] static settings_catalog::category category_of(int page);
+	// Positions a page's rows as a stack, inserting a heading band wherever the section changes.
+	void layout_rows(const rect& area, int top_y, const std::vector<bound_setting>& rows);
+	// Draws them: the section headings, each row's label, and its control.
+	void render_rows(renderer& target, const rect& area, const std::vector<bound_setting>& rows,
+	                 screen_context& ctx);
+	// The live settings a binding reads and writes through, plus the display lists the resolution and
+	// refresh-rate rows are built from (this window owns those two lists).
+	[[nodiscard]] settings_catalog::settings_bundle values(screen_context& ctx) const;
+	// Re-seed the given rows from the live config - for the fields that are ALSO changed from outside
+	// this window (the Game page's three, and every dev row, which the keyboard shortcuts drive).
+	void mirror_live(screen_context& ctx, std::span<const settings_catalog::setting_id> which);
+	// The current pick of one of the staged display dropdowns (compared against the committed pick).
+	[[nodiscard]] int selection_of(settings_catalog::setting_id which) const;
+	// Record the staged dropdowns' current picks as the committed ones (Apply stops pending).
+	void capture_committed();
+
+	// The Graphics rows this window STAGES behind its Apply button instead of applying them where they
+	// are picked: a display change is disruptive, so these five commit together and land behind a
+	// keep-or-revert confirm. Staging is THIS surface's policy, not the setting's - the front-end
+	// Settings page applies the same rows immediately - which is why it is not a flag on the catalog row.
+	static constexpr auto staged_display_ids = std::to_array<settings_catalog::setting_id>(
+		{settings_catalog::setting_id::resolution, settings_catalog::setting_id::window_mode,
+	     settings_catalog::setting_id::aspect_ratio, settings_catalog::setting_id::refresh_rate,
+	     settings_catalog::setting_id::ui_scale});
+	[[nodiscard]] static bool is_staged(settings_catalog::setting_id which);
+
 	void layout_sound(const rect& area, int top_y, screen_context& ctx);
-#ifdef DEF_CLAUDE_TESTING
-	void layout_debug(const rect& area, int top_y);
-#endif
-	void apply_graphics_live(screen_context& ctx); // push live values to the renderer + persist
-	void apply_sound_live(screen_context& ctx);    // push live values into the sound engine + persist
+	// push the live mixer values into the sound engine + persist them. The Sound page is generated per
+	// channel rather than catalog-declared, so it names its own applies instead of reading them off a row.
+	void apply_sound_live(screen_context& ctx);
 	void commit_resolution(screen_context& ctx);   // apply the staged resolution / mode + open confirm-revert
 	void reset_display_controls(screen_context& ctx); // re-sync the resolution/mode dropdowns to ctx.graphics
 	// true when the resolution or window-mode dropdown differs from the committed value (Apply is pending)
@@ -75,18 +118,10 @@ private:
 	// The bottom-left Switch Character / Logout button rects within the System-tab footer (render + events agree)
 	void system_footer_buttons(const rect& footer, rect& switch_rect, rect& logout_rect) const;
 
-	// graphics controls
-	dropdown m_resolution;
-	dropdown m_window_mode;
-	dropdown m_shadow;
-	dropdown m_fps_cap;
-	slider m_bar_scale;
-	dropdown m_ui_scale;   // scales the in-game dialog windows; staged behind Apply + keep/revert
-	slider m_cursor_scale; // scales the mouse cursor sprite
-	toggle m_vsync;
-	toggle m_antialiasing;
-	toggle m_tree_sway; // the trees' cosmetic canopy sway (some players find ambient motion disorienting)
-	toggle m_light_screen_blend; // screen-merged light pools; off = the classic max merge, for a night A/B
+	// every catalog row's control, built and seeded from the config in the constructor
+	settings_control_bank m_controls;
+	// the values behind the refresh-rate row's options, in the same order (entry 0 = 0 = "Unlimited")
+	std::vector<int> m_refresh_rates;
 	bool m_apply_hover = false;
 	// System-tab session actions (in-game only): the bottom-left Switch Character / Logout buttons. Wired via
 	// set_session_actions; when unset the System-tab footer is hidden. The rects are measured in the footer pass.
@@ -94,63 +129,25 @@ private:
 	std::function<void()> m_on_logout;
 	bool m_switch_hover = false;
 	bool m_logout_hover = false;
-	int m_committed_res = 0;  // the resolution/window-mode/ui-scale currently in force (Apply pending = differs)
-	int m_committed_mode = 0;
-	int m_committed_ui_scale = 0;
-	// the display's detected resolutions (width,height) backing m_resolution, built once when the dialog opens
+	// the staged rows' picks currently IN FORCE, in staged_display_ids order (Apply pending = one differs)
+	std::array<int, staged_display_ids.size()> m_committed{};
+	// the display's detected resolutions (width,height) backing the resolution row, built once when the
+	// dialog opens
 	std::vector<std::pair<int, int>> m_resolutions;
-
-	// game controls: a toggle for the HUD vital-bar value text + its format dropdown, the same pair for the
-	// exp-bar value text, and the single FPS read-out dropdown (eight combinations of current / average / 1% low).
-	toggle m_show_values;
-	dropdown m_stat_format;
-	toggle m_show_exp_value;
-	dropdown m_exp_format;
-	dropdown m_fps;
-	toggle m_show_minimap;
-	dropdown m_ground_names;    // how Alt reveals ground-item name labels (hold vs toggle)
-	toggle m_dont_warn_drop;   // "Don't warn me before dropping items" (stores the inverse of warn_before_dropping)
-	toggle m_dont_warn_sell;   // "Don't warn me before selling items" (mirrors shop_skip_sell_confirm directly)
 
 	// sound controls: every row is [mute checkbox] [label] [volume slider]. Master's mute is the
 	// GLOBAL gate (silences the whole mix); the four channel rows (ambiance / effect / music / ui,
 	// indexed by sound_channel) each carry their own. Every change applies live
 	// (ctx.apply_audio_settings) and persists to client.json's "audio".
 	slider m_master_volume;
-	toggle m_master_mute;
+	toggle m_master_enabled;
 	slider m_channel_volume[sound_channel_count];
-	toggle m_channel_mute[sound_channel_count];
-
-#ifdef DEF_CLAUDE_TESTING
-	// debug page (dev-only): the on-screen diagnostic toggles plus the view controls, mirroring the
-	// keyboard shortcuts (g/p/h/v/c/ctrl+r/o/z/+-). The screen reads the same live state, so the tab and
-	// the keys stay a single source of truth.
-	toggle m_debug_perf;
-	toggle m_debug_grid;
-	toggle m_debug_path;
-	toggle m_debug_tints;
-	toggle m_debug_object_ids;
-	toggle m_debug_overview;
-	toggle m_debug_free_cam;
-	toggle m_debug_run;
-	dropdown m_debug_shadow;
-	dropdown m_debug_zoom;
-	dropdown m_debug_minimap;
-	// the in-world light overlay readout toggle (the sun/shadow diagnostics). The sky itself is
-	// SERVER-owned now - the old time/wobble sliders and cloud/weather dropdowns are gone.
-	toggle m_debug_light_overlay;
-	toggle m_debug_depth_overlay;
-	toggle m_debug_depth_lit;
-	toggle m_debug_overexpose;
-	toggle m_debug_cloud_occlusion;
-	// the lighting rework's A/B gate. Dev diagnostics live in THIS dialog only, never in the
-	// out-of-game settings_screen: that screen carries the player-facing rows (including the "Blended
-	// light" graphics setting) and has never carried the light-overlay toggle either. Inert until the
-	// inversion it switches between actually exists - the row moves the flag and nothing reads it yet.
-	toggle m_debug_legacy_ambient;
-#endif
+	toggle m_channel_enabled[sound_channel_count];
 
 	int m_top_y = 0; // the scrolled content top from the last layout (shared by render + events)
+	// The hint the cursor is over and how long it has rested there - resolved while the rows render,
+	// timed in update, drawn by render_cursor_overlay once the dwell passes.
+	hover_dwell m_hover;
 };
 
 } // namespace hb::client

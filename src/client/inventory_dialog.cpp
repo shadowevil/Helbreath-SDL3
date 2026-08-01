@@ -2,6 +2,8 @@
 
 #include "asset_ids.h"
 #include "font.h"
+#include "font_cache.h"        // the glyph-atlas size cache: the post-scaled stack badge takes its atlas here
+#include "graphics_settings.h" // effective_ui_scale (the dialog scope the badge is drawn inside)
 #include "item_catalog.h"
 #include "item_text.h" // grouped_number (thousands separators on the stack count)
 #include "item_ui_constants.h"
@@ -153,7 +155,16 @@ void inventory_dialog::draw_pack_item(renderer& target, screen_context& ctx, con
 		const std::string count = item_text::grouped_number(item.quantity); // 100000 -> "100,000" (gold, big stacks)
 		// the 11px label font reads a touch small on the icon, so scale it up ~2px; the shadowed helper is
 		// unscaled, so hand-draw the one-px drop shadow under the scaled glyphs.
-		const float text_w = static_cast<float>(ctx.font_label.measure_text(count)) * stack_count_font_scale;
+		//
+		// A double density fault, so the atlas comes from the size cache rather than the screen-pinned face:
+		// this badge is drawn INSIDE the dialog's UI-scale scope AND then post-scaled, so its true draw density
+		// is the PRODUCT of the two - which is why effective_ui_scale belongs in the chain here (unlike the HUD
+		// and the world, which sit outside any scope). The logical height stays the pinned face's own, so
+		// font_cache reports LOGICAL metrics and the measurement below - and the badge placement it drives - is
+		// unchanged; only sharpness moves. The reference is used and dropped within this block (font_cache.h).
+		font& count_font = ctx.fonts.at(font_face::body, ctx.font_label.get_pixel_height(),
+		                                effective_ui_scale(ctx.graphics.ui_scale) * stack_count_font_scale);
+		const float text_w = static_cast<float>(count_font.measure_text(count)) * stack_count_font_scale;
 		// measure against the icon's ACTUAL OPAQUE art (the pixel silhouette), not the frame/design box: the
 		// atlas is baked 1:1 so the mask's pixel space maps straight to on-screen, and the design box can pad
 		// past OR fall short of the silhouette (meat, bread, jelly). The count sits JUST BELOW the art and is
@@ -180,10 +191,10 @@ void inventory_dialog::draw_pack_item(renderer& target, screen_context& ctx, con
 			static_cast<float>(art_left) + stack_count_width_fraction * static_cast<float>(art_right - art_left);
 		const float badge_x = right_edge - text_w;                                  // right-aligned, flows left
 		const float badge_y = static_cast<float>(art_bottom + stack_count_below_gap); // just below the art
-		ctx.font_label.draw_text_scaled(target, count, badge_x + 1.0f, badge_y + 1.0f, stack_count_font_scale,
-		                                ui_colors::text_shadow);
-		ctx.font_label.draw_text_scaled(target, count, badge_x, badge_y, stack_count_font_scale,
-		                                ui_colors::gold_label);
+		count_font.draw_text_scaled(target, count, badge_x + 1.0f, badge_y + 1.0f, stack_count_font_scale,
+		                            ui_colors::text_shadow);
+		count_font.draw_text_scaled(target, count, badge_x, badge_y, stack_count_font_scale,
+		                            ui_colors::gold_label);
 	}
 }
 
@@ -272,9 +283,9 @@ void inventory_dialog::cancel_drag()
 	m_item_raised = false;
 }
 
-void inventory_dialog::render_unscaled_overlay(renderer& target, screen_context& ctx)
+void inventory_dialog::render_cursor_overlay(renderer& target, screen_context& ctx)
 {
-	// the held item's tooltip, drawn at 1:1 by the manager (outside the panel scale) - the shared look.
+	// the held item's tooltip, drawn by the manager at this window's UI scale about the cursor - the shared look.
 	inventory_panel::render_held_tooltip(target, ctx, m_items, m_drag_guid);
 }
 

@@ -81,7 +81,19 @@ void render_window_scaled(renderer& target, screen_context& ctx, dialog& window,
 	target.pop_scale();
 	// NOTE: cursor-anchored overlays (item tooltips) are NOT drawn here - they draw in a dedicated pass
 	// (render_tooltip_overlay) invoked AFTER the HUD/action bar, so a tooltip near the bottom sits above the
-	// action bar instead of being painted over by it.
+	// action bar instead of being painted over by it. That pass pushes the SAME scale about the cursor.
+}
+
+// Renders one window's cursor-anchored overlay (its tooltip) at the window's own UI scale, pivoted on the
+// CURSOR rather than the panel centre - so the overlay is the same size as the window it belongs to while
+// the point it hangs from stays exactly under the mouse. This is the same "an overlay must scale itself"
+// shape drag_broker::render_overlay uses for the floating drag icon, and for the same reason: the overlay
+// draws outside the window's own scope, so it does not inherit the transform.
+void render_overlay_scaled(renderer& target, screen_context& ctx, dialog& window, float scale)
+{
+	target.push_scale_about(scale, ctx.mouse_x, ctx.mouse_y);
+	window.render_cursor_overlay(target, ctx);
+	target.pop_scale();
 }
 
 } // namespace
@@ -234,7 +246,12 @@ void dialog::render_background(renderer& target, screen_context& ctx)
 		font& title_font = ctx.dialog_font_bold;
 		if (header == 1)
 		{
-			draw_content_box_header1_title(target, kit, m_panel, title_font, m_title);
+			// The ornate header takes the size cache and a logical HEIGHT instead of a face: a title too
+			// wide for the parchment band is shrunk to fit, and only the helper knows that ratio, so only
+			// it can ask for an atlas baked at the density the shrunk draw lands at. It resolves the bold
+			// face itself, so the height is all it needs (content_box.h).
+			draw_content_box_header1_title(target, kit, m_panel, ctx.fonts, title_font.get_pixel_height(),
+			                               m_title);
 		}
 		else
 		{
@@ -578,14 +595,21 @@ bool dialog::item_drag_active() const
 	return m_broker != nullptr && m_broker->active();
 }
 
-bool dialog::cursor_over_panel(screen_context& ctx) const
+void dialog::cursor_local_point(screen_context& ctx, int& local_x, int& local_y) const
 {
-	int hx = ctx.mouse_x;
-	int hy = ctx.mouse_y;
+	local_x = ctx.mouse_x;
+	local_y = ctx.mouse_y;
 	if (const float scale = scales_with_ui_scale() ? dialog_ui_scale(ctx) : 1.0f; scale != 1.0f)
 	{
-		dialog_local_point(m_panel, scale, ctx.mouse_x, ctx.mouse_y, hx, hy);
+		dialog_local_point(m_panel, scale, ctx.mouse_x, ctx.mouse_y, local_x, local_y);
 	}
+}
+
+bool dialog::cursor_over_panel(screen_context& ctx) const
+{
+	int hx = 0;
+	int hy = 0;
+	cursor_local_point(ctx, hx, hy);
 	return m_panel.contains(hx, hy);
 }
 
@@ -1050,12 +1074,17 @@ void dialog_manager::render_drag_overlay(renderer& target, screen_context& ctx)
 void dialog_manager::render_tooltip_overlay(renderer& target, screen_context& ctx)
 {
 	m_ctx = &ctx;
-	// cursor-anchored overlays (item tooltips, the held-drag tooltip) draw LAST and unscaled, so they sit at the
-	// mouse ABOVE the HUD/action bar. Only the window under the cursor (or dragging) draws anything; the rest are
-	// no-ops. The occlusion fix in handle_event guarantees at most one window has a live hover, so exactly one
-	// tooltip shows. When a modal is up, only the modal's tooltip draws (a normal window behind the veil must not
-	// paint its stale hover over the modal).
+	// cursor-anchored overlays (item tooltips, the held-drag tooltip) draw LAST, so they sit at the mouse ABOVE
+	// the HUD/action bar. Only the window under the cursor (or dragging) draws anything; the rest are no-ops.
+	// The occlusion fix in handle_event guarantees at most one window has a live hover, so exactly one tooltip
+	// shows. When a modal is up, only the modal's tooltip draws (a normal window behind the veil must not paint
+	// its stale hover over the modal).
+	//
+	// Each overlay is wrapped in ITS OWN window's UI scale (about the cursor). Drawing them raw made every
+	// tooltip render at 1 / ui_scale_reference = 1.33x its window - the "tooltips are 25% too big" fault - and
+	// left the item tooltip's post-scaled text on an atlas baked at a density it was never drawn at.
 	const bool modal = has_modal();
+	const float scale = dialog_ui_scale(ctx);
 	for (const std::unique_ptr<dialog>& window : m_dialogs)
 	{
 		if (modal && window->tier() != dialog_tier::modal)
@@ -1063,7 +1092,7 @@ void dialog_manager::render_tooltip_overlay(renderer& target, screen_context& ct
 			continue;
 		}
 		prime(*window, ctx);
-		window->render_unscaled_overlay(target, ctx);
+		render_overlay_scaled(target, ctx, *window, window->scales_with_ui_scale() ? scale : 1.0f);
 	}
 }
 

@@ -1,0 +1,100 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace hb::client
+{
+class asset_archives;
+}
+
+// What plays a sound, as opposed to what a sound IS. sound_catalog owns the registry (id -> file +
+// playback); this owns the BINDINGS that name a sound for a game event, so gameplay code never
+// hardcodes a sound id.
+//
+// The split matters: adding a creature's sounds, or re-pointing the swing of a weapon class, is a
+// data edit here and touches no registry entry and no code. Everything is loaded once at boot (the
+// whole set is a few tens of KB) and answered from memory.
+//
+// Every lookup returns an EMPTY view on a miss, and sound_manager::play() no-ops on an unknown id,
+// so an unbound event is silent rather than a crash - which is what lets seams land before their
+// bindings do.
+namespace hb::client::sound_bindings
+{
+
+// The four creature actions the 1999 sound set is laid out around (blocks of four per creature).
+enum class creature_sound : std::uint8_t
+{
+	move,
+	attack,
+	damage,
+	dying,
+};
+
+// Player voice lines that differ by sex. attack/hit are NOT here - they are chosen by weapon, below.
+enum class character_sound : std::uint8_t
+{
+	damage,
+	dying,
+	critical,
+	cheer,
+	consume,
+	cast,
+	walk,
+	run,
+};
+
+// The 1999 swing classes. Derived from the equipped weapon's appearance number in the original
+// (1-2 / 3-19 / 20-39 / 40-59); resolved here from the item's sub_type when the server delivers one,
+// else from its model pak name. `none` is unarmed - it has no swing, only the hand-attack impact.
+enum class weapon_class : std::uint8_t
+{
+	none,
+	light,
+	heavy,
+	axe,
+	bow,
+};
+
+// Loads every binding manifest out of sounds.hba (data/monster_sounds.json, character_sounds.json,
+// event_sounds.json, spell_sounds.json). Non-fatal in the same way the catalog is: a missing or
+// broken manifest logs and leaves that binding table empty, and the game runs silent for it.
+// Reloading replaces the whole set.
+[[nodiscard]] bool load(const asset_archives& archives);
+
+// The sound for a creature doing something, by its world.db internal_name. Empty when the creature
+// has no binding for that action - which is normal: 27 of our creatures were silent in 1999 too.
+[[nodiscard]] std::string_view creature(std::string_view internal_name, creature_sound action);
+
+// The player voice for an action. sex is the appearance sex (0 = male, 1 = female).
+[[nodiscard]] std::string_view character(character_sound action, int sex);
+
+// The swing played on the ATTACKER, and the impact played on the TARGET. Both are chosen from the
+// ATTACKER's weapon - that is the original's rule, and it is why the impact takes a class rather
+// than reading the victim's own gear.
+[[nodiscard]] std::string_view weapon_swing(weapon_class weapon);
+[[nodiscard]] std::string_view weapon_hit(weapon_class weapon);
+
+// Resolve a weapon class from what the client actually knows. The model pak name is the interim
+// key: a REMOTE player's worn entry carries display_id + slot but no sub_type, so the model is the
+// only weapon identity available for anyone but yourself. Once item_sub_type grows its weapon
+// values and they reach the client, sub_type becomes the primary and this falls back to it.
+[[nodiscard]] weapon_class weapon_class_for_model(std::string_view model);
+
+// A named one-shot: interface feedback ("button_click", "item_obtained") or a world event
+// ("item_drop", "daybreak"). One namespace, since the caller always knows which it wants.
+[[nodiscard]] std::string_view event(std::string_view event_name);
+
+// The music track for a map, matched on the .map INTERNAL NAME by prefix, first match winning -
+// the original's rule (memcmp against m_cCurLocation). Falls back to the track flagged `fallback`
+// when nothing matches, so every map has a theme.
+[[nodiscard]] std::string_view music_for_map(std::string_view map_internal_name);
+
+// Counts for the boot log line, so a manifest that failed to parse is visible in the log rather
+// than only as silence.
+[[nodiscard]] std::size_t creature_count();
+[[nodiscard]] std::size_t event_count();
+
+} // namespace hb::client::sound_bindings

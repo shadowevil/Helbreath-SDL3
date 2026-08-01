@@ -5,6 +5,7 @@
 #include "player_renderer.h"
 #include "content_cache.h"
 #include "font.h"
+#include "font_cache.h"
 #include "game.h"
 #include "screen.h"
 #include "client_session.h"
@@ -56,20 +57,32 @@ public:
 	}
 
 private:
-	// Re-bakes the dialog fonts (regular/bold/label) at the current display scale * UI scale, so dialog text
-	// stays crisp when the dialog windows scale. Called on UI-scale changes and on display-scale changes.
-	void rebake_dialog_fonts();
+	// The four TrueType bindings screen_context hands out at ONE density. Just a way to name them
+	// together - the fonts themselves live in m_fonts, and these are references into it.
+	struct bound_fonts
+	{
+		font& regular;
+		font& bold;
+		font& label;
+		font& icon;
+	};
 
-	std::unique_ptr<font> m_font_regular;
-	std::unique_ptr<font> m_font_bold;
+	// Pins the four bindings at `density` (see font_cache::pin) and returns them. Idempotent: the same
+	// density always resolves to the same four entries, baking only on the first call.
+	[[nodiscard]] bound_fonts pin_fonts(font_density density);
+
+	// Re-targets the dialog-density font bindings to the current display scale * UI scale, so dialog text
+	// stays crisp when the dialog windows scale. Called on UI-scale changes and on display-scale changes.
+	void retarget_dialog_fonts();
+
+	// Every TrueType size the client draws with. The faces are registered once and each size bakes on
+	// demand; the eight bindings screen_context hands out are PINNED entries in here, so their references
+	// stay valid while the cache re-bakes them in place on a resolution or UI-scale change. Constructed
+	// in initialize() once the renderer is known.
+	std::optional<font_cache> m_fonts;
+	// The original's calligraphic SPRITE font (titles, names). Not in the cache: it is fixed-resolution
+	// pixel art loaded from an archive bank, with no size to ask for and nothing to re-bake.
 	std::unique_ptr<font> m_font_medieval;
-	std::unique_ptr<font> m_font_label; // small tahoma for kit button labels, shared via screen_context
-	// the same TrueType faces, baked at the dialog UI scale's density so dialog text renders crisp when the
-	// dialog windows are scaled down (instead of a downscaled copy of the full-size atlas). Re-baked when
-	// the UI-scale setting or the display scale changes.
-	std::unique_ptr<font> m_dialog_font_regular;
-	std::unique_ptr<font> m_dialog_font_bold;
-	std::unique_ptr<font> m_dialog_font_label;
 	// the mounted .hba asset set (data/*.hba), the drop-in replacement for the loose .pak tree.
 	// Constructed in initialize() once asset_root is known; shared via screen_context so every
 	// screen/renderer loads its sprites from the archives. File-backed and lazy (see asset_archives).

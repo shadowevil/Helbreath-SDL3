@@ -4,6 +4,7 @@
 #include "asset_ids.h"
 #include "character_create_screen.h"
 #include "character_select_screen.h"
+#include "emoji_store.h"
 #include "exit_screen.h"
 #include "in_game_screen.h"
 #include "item_catalog.h"
@@ -14,6 +15,7 @@
 #include "login_screen.h"
 #include "main_menu_screen.h"
 #include "settings_screen.h"
+#include "sound_bindings.h"
 #include "sound_catalog.h"
 #include "splash_screen.h"
 #include "sprite_font_tables.h"
@@ -27,6 +29,7 @@
 
 #include <cstdint>
 #include <cstdlib>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -38,6 +41,10 @@ namespace
 // The original renders its text in Tahoma 16px (DXC_ddraw.cpp CreateFont).
 constexpr float body_text_height = 14.0f;
 constexpr float label_text_height = 11.0f; // the small kit button label font, shared via screen_context
+// The UI icon face's bake height. Icon glyphs are an em square, so this IS the icon's on-screen size.
+// Deliberately smaller than the 14px body text: the icons are inline MARKERS beside a label, so they
+// read as an annotation on the words rather than as another word.
+constexpr float icon_height = 9.0f;
 
 // bank order inside sprite_fonts.pak (recipes/sprite_fonts.json)
 constexpr std::size_t sprite_font_bank_medieval = 0;
@@ -61,25 +68,46 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 	// Mounted first: every shipped asset (fonts, data JSON, sprites, audio) now reads from here.
 	m_assets.emplace(asset_root / "data");
 
+	// The shipped emoji set is DATA (general.hba: data/emoji.json), and it has to be read before the
+	// fonts below because the colour emoji atlas bakes exactly the codepoints it lists. A failure here
+	// is deliberately NOT fatal - the store is left empty and the emoji faces fall back to a face that
+	// carries no emoji, so a broken data file costs the emoji rather than the whole client.
+	if (!emoji_store::load(*m_assets))
+	{
+		log::error("emoji set unavailable - the client will render no emoji");
+	}
+
 	// Bootstrap preload: fonts, the loading/splash screens and their widgets load
 	// first, synchronously, so something is on screen from the very first frame.
+	//
+	// Every TrueType size the client draws with now comes out of one size cache. The faces are
+	// registered from the archive VFS (general.hba: fonts/*.ttf) and each SIZE bakes on demand, so a
+	// surface asks for the size it wants instead of resampling whichever fixed size happened to exist.
+	//
+	// Open Sans replaced Tahoma, which is a proprietary Microsoft font with no redistribution grant -
+	// shipping it inside the archive was a licence violation. Open Sans is SIL OFL 1.1; its licence
+	// travels in stage/client/licenses, which the client deploy copies next to the exe. The icon face is
+	// Material Icons Outlined (Apache 2.0) and the emoji face Noto Color Emoji COLRv1 (OFL 1.1).
+	//
+	// The dialog bindings pin at the EFFECTIVE ui scale, not the raw setting: the dialogs render through
+	// effective_ui_scale (the raw value times ui_scale_reference), so pinning at the raw value would leave
+	// every dialog glyph baked at one density and drawn at 0.75x of it - a resample rather than a 1:1
+	// blit, and it would break the exact cancellation in draw_glyph_run that keeps a line's glyphs on one
+	// baseline.
+	m_fonts.emplace(target, target.logical_scale(), effective_ui_scale(settings.ui_scale));
+	if (!m_fonts->load_faces(*m_assets))
+	{
+		return false;
+	}
+	// The eight bindings screen_context hands out, pinned so their references stay valid while the cache
+	// re-bakes them in place on a resolution or UI-scale change. Same faces, same logical sizes and the
+	// same two densities the client drew with before - the cache is only what mints them now.
+	std::optional<bound_fonts> screen_faces;
+	std::optional<bound_fonts> dialog_faces;
 	try
 	{
-		// bake the TrueType fonts crisp at the current display scale (the world is magnified from
-		// 640x480, but text renders at the output resolution - see design/decisions.md). The faces come
-		// from the archive VFS (general.hba: fonts/tahoma.ttf, fonts/tahoma_bold.ttf).
-		const float device_scale = target.logical_scale();
-		const std::vector<std::uint8_t> tahoma = m_assets->read_data("fonts/tahoma.ttf");
-		const std::vector<std::uint8_t> tahoma_bold = m_assets->read_data("fonts/tahoma_bold.ttf");
-		m_font_regular = std::make_unique<font>(target, tahoma, "tahoma.ttf", body_text_height, device_scale);
-		m_font_bold = std::make_unique<font>(target, tahoma_bold, "tahoma_bold.ttf", body_text_height, device_scale);
-		m_font_label = std::make_unique<font>(target, tahoma, "tahoma.ttf", label_text_height, device_scale);
-		// dialog-scale variants: same faces + logical sizes, baked at the UI scale's density so dialog text
-		// renders crisp when the dialog windows scale (re-baked on ui_scale / display changes - see below)
-		const float dialog_scale = device_scale * settings.ui_scale;
-		m_dialog_font_regular = std::make_unique<font>(target, tahoma, "tahoma.ttf", body_text_height, dialog_scale);
-		m_dialog_font_bold = std::make_unique<font>(target, tahoma_bold, "tahoma_bold.ttf", body_text_height, dialog_scale);
-		m_dialog_font_label = std::make_unique<font>(target, tahoma, "tahoma.ttf", label_text_height, dialog_scale);
+		screen_faces.emplace(pin_fonts(font_density::screen));
+		dialog_faces.emplace(pin_fonts(font_density::dialog));
 	}
 	catch (const std::exception& error)
 	{
@@ -132,15 +160,18 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 	m_sound_manager.emplace(*m_assets, disable_audio);
 	m_sound_manager->apply_settings(sound_cfg);
 	m_screen_context.emplace(screen_context{m_ui_screens, m_ui_widgets, m_item_atlases, m_object_sprites,
-	                                        m_object_shadows, m_effect_player, *m_font_regular,
-	                                        *m_font_bold, *m_font_medieval, *m_font_label, m_screen_manager,
+	                                        m_object_shadows, m_effect_player, screen_faces->regular,
+	                                        screen_faces->bold, *m_font_medieval, screen_faces->label,
+	                                        screen_faces->icon, *m_fonts,
+	                                        m_screen_manager,
 	                                        target, asset_root, *m_assets, m_session, *m_content_cache,
 	                                        [this]() { m_quit_requested = true; }, *m_entities,
 	                                        *m_creatures, m_entity_registry,
 	                                        settings, std::move(persist_settings),
 	                                        game_cfg, std::move(persist_game), std::move(apply_display),
-		                                        *m_dialog_font_regular, *m_dialog_font_bold,
-		                                        *m_dialog_font_label, [this]() { rebake_dialog_fonts(); },
+		                                        dialog_faces->regular, dialog_faces->bold,
+		                                        dialog_faces->label, dialog_faces->icon,
+		                                        [this]() { retarget_dialog_fonts(); },
 		                                        *m_sound_manager, sound_cfg, std::move(persist_sound),
 		                                        [this, &sound_cfg]() { m_sound_manager->apply_settings(sound_cfg); }, m_loading_stages});
 	m_screen_manager.set_context(*m_screen_context);
@@ -162,6 +193,10 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 		static_cast<void>(map_environment::load(m_assets->read_data("data/map_environments.json")));
 		static_cast<void>(m_entity_registry.load_from_bytes(m_assets->read_data("data/entity_registry.json")));
 		static_cast<void>(sound_catalog::load(m_assets->read_data("data/sounds.json"), m_assets->read_data("data/music.json")));
+		// what PLAYS each sound (creature/action, weapon class, named events, per-map music). Kept
+		// apart from the catalog so a binding edit never touches the registry - and small enough that
+		// the whole set loads here rather than being staged per screen.
+		static_cast<void>(sound_bindings::load(*m_assets));
 		m_content_cache->load(cache_resources::all);
 	}});
 	m_loading_stages.push_back(loading_stage{"loading.step_maps", [this, &target]()
@@ -278,51 +313,54 @@ void helbreath_game::set_input_modifiers(input_modifiers mods)
 	}
 }
 
-void helbreath_game::on_display_changed(float logical_scale)
+helbreath_game::bound_fonts helbreath_game::pin_fonts(font_density density)
 {
-	// re-bake the TrueType fonts in place so text stays crisp at the new scale (a fullscreen toggle
-	// or resolution change); the references in screen_context keep pointing at the same font objects.
-	// The medieval sprite font is fixed-resolution pixel art - rebake() is a no-op for it.
-	if (!m_screen_context.has_value())
-	{
-		return;
-	}
-	// a failed re-bake (e.g. atlas overflow at an extreme scale) is recoverable: bake_truetype is
-	// atomic so the old atlas survives, and we keep playing with the previous-scale fonts rather than
-	// crashing the session (this runs from the main loop, outside the entry-point try/catch).
-	try
-	{
-		m_font_regular->rebake(m_screen_context->target, logical_scale);
-		m_font_bold->rebake(m_screen_context->target, logical_scale);
-		m_font_label->rebake(m_screen_context->target, logical_scale);
-	}
-	catch (const std::exception& error)
-	{
-		log::warning("font re-bake at scale {} failed, keeping current fonts: {}", logical_scale,
-		             error.what());
-	}
-	rebake_dialog_fonts(); // keep the dialog-scale fonts crisp at the new display scale too
+	// The four faces every screen draws with, at one density. The label face is the same body face at a
+	// smaller logical size - which is the point of a size cache: a size is an argument, not a font.
+	//
+	// The COLOUR emoji face is deliberately NOT pinned. Pinning it cost ~25 ms of boot, half a mebibyte
+	// of VRAM and a full re-bake on every resolution AND UI-scale change, for a face nothing draws in a
+	// release build - and the lazy path (fonts.at(font_face::emoji, ...)) exists for exactly this. It
+	// goes back on this list when chat emoji ships and there is a per-frame consumer to justify it.
+	return bound_fonts{m_fonts->pin(font_face::body, body_text_height, density),
+	                   m_fonts->pin(font_face::body_bold, body_text_height, density),
+	                   m_fonts->pin(font_face::body, label_text_height, density),
+	                   m_fonts->pin(font_face::icons, icon_height, density)};
 }
 
-void helbreath_game::rebake_dialog_fonts()
+void helbreath_game::on_display_changed(float logical_scale)
+{
+	// The display magnification moved (a fullscreen toggle or resolution change), so every atlas is now
+	// baked at the wrong density - and these atlases are NEAREST-sampled, so a stale density is a
+	// visible resample rather than a rounding error. The cache re-bakes its pinned bindings IN PLACE, so
+	// the references screen_context holds keep pointing at the same font objects, and drops the lazily
+	// baked sizes for whoever asks again. A failed re-bake is recoverable and stays inside the cache:
+	// font::rebake commits atomically, so the old atlas survives and the session keeps playing with the
+	// previous-scale text (this runs from the main loop, outside the entry-point try/catch).
+	//
+	// The medieval sprite font is fixed-resolution pixel art that magnifies with the world, so it is not
+	// in the cache and has nothing to re-bake.
+	if (!m_screen_context.has_value())
+	{
+		return;
+	}
+	m_fonts->set_device_scale(logical_scale);
+	retarget_dialog_fonts(); // the dialog density is display scale x UI scale, so it moved too
+}
+
+void helbreath_game::retarget_dialog_fonts()
 {
 	if (!m_screen_context.has_value())
 	{
 		return;
 	}
-	// the dialog fonts bake at display_scale * ui_scale, so dialog text scaled down by the UI-scale scope
-	// lands at its true on-screen pixel size (crisp) instead of a downscaled copy of the full-size atlas.
-	const float dialog_scale = m_screen_context->target.logical_scale() * m_screen_context->graphics.ui_scale;
-	try
-	{
-		m_dialog_font_regular->rebake(m_screen_context->target, dialog_scale);
-		m_dialog_font_bold->rebake(m_screen_context->target, dialog_scale);
-		m_dialog_font_label->rebake(m_screen_context->target, dialog_scale);
-	}
-	catch (const std::exception& error)
-	{
-		log::warning("dialog font re-bake at scale {} failed, keeping current: {}", dialog_scale, error.what());
-	}
+	// the dialog bindings bake at display_scale * ui_scale, so dialog text scaled down by the UI-scale
+	// scope lands at its true on-screen pixel size (crisp) instead of a downscaled copy of the full-size
+	// atlas. The display scale is read LIVE here, not taken from the last display-changed notification:
+	// a presentation change can recompute it without changing the output size, and this path has always
+	// used whatever it was at the moment it ran. Only the dialog-density bindings move.
+	m_fonts->set_dialog_scale(m_screen_context->target.logical_scale(),
+	                          effective_ui_scale(m_screen_context->graphics.ui_scale));
 }
 
 void helbreath_game::update(double step_seconds)
@@ -410,6 +448,15 @@ std::string helbreath_game::agent_state_json()
 	{
 		state["mouse_x"] = m_screen_context->mouse_x;
 		state["mouse_y"] = m_screen_context->mouse_y;
+	}
+	// What the font size cache is actually holding. A size cache can only be checked by LOOKING at what
+	// is in it: that every surface still resolves to the size it drew at before, and that a request for
+	// a size already resident reused that atlas instead of minting a second one.
+	if (m_fonts.has_value())
+	{
+		state["font_cache"] = m_fonts->debug_summary();
+		state["font_cache_entries"] = m_fonts->entry_count();
+		state["font_cache_bytes"] = m_fonts->atlas_bytes();
 	}
 	return state.dump();
 }

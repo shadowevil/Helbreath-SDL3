@@ -2,6 +2,7 @@
 
 #include "events.h"
 #include "renderer.h"
+#include "ui_colors.h" // the toggle label default
 
 #include <cstddef>
 #include <string>
@@ -81,6 +82,12 @@ public:
 	void layout(int left, int top, font& label_font, sprite& kit);
 	[[nodiscard]] int height() const { return m_height; }
 	[[nodiscard]] int total_width() const { return m_total_width; }
+
+	// The width a strip of these labels WOULD take, without needing a laid-out strip. A tabbed window
+	// sizes its panel from this in its constructor, so the panel is wide enough to seat its own tabs
+	// instead of hardcoding a width that stops fitting the moment a tab is added or a label changes.
+	[[nodiscard]] static int measure_total_width(const std::vector<std::string>& labels,
+	                                             font& label_font, sprite& kit);
 
 	void render(renderer& target, sprite& kit, font& label_font) const;
 	// Click selects a tab; hover tracked for art. Returns true when the selection changed.
@@ -193,13 +200,25 @@ public:
 	void set_value(bool on) { m_value = on; }
 	[[nodiscard]] bool value() const { return m_value; }
 	void set_bounds(const rect& row) { m_row = row; } // the clickable row (box + label)
+	// Draw the checkbox at the row's RIGHT edge with the label left, instead of the default
+	// box-then-label reading order. For a settings list, where every control shares one right margin so
+	// the eye runs down a single column - a left-hand checkbox would be the one thing breaking it.
+	// The clickable area is the whole row either way.
+	void set_box_on_right(bool on) { m_box_right = on; }
 
-	void render(renderer& target, sprite& kit, font& label_font, std::string_view label) const;
+	// `label_color` defaults to the pale panel ink the toggles have always used; a caller passes its
+	// own when the toggle sits in a list whose other rows label differently (the settings pages use
+	// the same gold as their dropdown and slider rows, so a checkbox row does not read as special).
+	void render(renderer& target, sprite& kit, font& label_font, std::string_view label,
+	            const color& label_color = ui_colors::panel_body) const;
 	// A left click on the row flips the value. Returns consumed; sets `changed` when it flipped.
 	bool handle_event(const event& incoming, bool& changed);
 
 private:
 	bool m_value = false;
+	bool m_box_right = false;
+	bool m_hot = false; // cursor over the row: the box draws lifted
+
 	rect m_row{};
 };
 

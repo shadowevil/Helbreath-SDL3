@@ -38,6 +38,7 @@ public:
 	void get_output_size(int& width, int& height) const override;
 	void get_window_size(int& width, int& height) const override;
 	[[nodiscard]] std::vector<std::pair<int, int>> supported_resolutions() const override;
+	[[nodiscard]] std::vector<int> supported_refresh_rates() const override;
 	[[nodiscard]] float logical_scale() const override;
 	[[nodiscard]] float active_ui_scale() const override { return m_ui_scale_active ? m_ui_scale : 1.0f; }
 	[[nodiscard]] float active_ui_pivot_x() const override { return m_ui_pivot_x; }

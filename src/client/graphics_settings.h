@@ -12,7 +12,11 @@ namespace hb::client
 enum class window_mode : std::uint8_t
 {
 	windowed,              // fixed-size window = the configured resolution
-	borderless_fullscreen, // borderless window filling the desktop at the desktop resolution
+	borderless_fullscreen, // borderless window filling the desktop AT THE DESKTOP'S OWN MODE
+	// Real exclusive fullscreen: the ONLY mode in which the game takes ownership of the monitor and
+	// sets its display mode (size + refresh rate). Everywhere else the desktop's mode is left alone
+	// and the render rate is paced in software - see window::apply_display_mode.
+	exclusive_fullscreen,
 };
 
 // How the 4:3 logical view fits a non-4:3 output (toggleable - some players prefer widescreen).
@@ -131,8 +135,13 @@ struct graphics_settings
 	window_mode mode = window_mode::windowed;
 	int output_width = default_output_width;
 	int output_height = default_output_height;
+	// The display refresh rate to request, in whole Hz. 0 = let the display keep its current rate, which
+	// is both the default and the fallback when the adapter enumerates nothing for the chosen size. Only
+	// meaningful in a fullscreen mode; a windowed client always runs at the desktop's rate.
+	int refresh_rate = 0;
 	bool vsync = true;
-	int fps_cap = 0; // frames-per-second cap when vsync is off; 0 = uncapped
+	// NOTE: the retired "fps_cap" key is still READ from client.json as a one-way fallback for
+	// refresh_rate (load_graphics_settings); it is deliberately not a member, so it is never re-saved.
 	aspect_mode aspect = aspect_mode::letterbox;
 	shadow_mode shadow = shadow_mode::crisp; // object/entity shadow style (default = the authentic crisp look)
 	// floating combat damage numbers: true = the original-style sprite font (sprite_fonts.pak), false =
