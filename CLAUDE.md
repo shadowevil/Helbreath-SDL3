@@ -4,7 +4,7 @@ Ground-up C++20 remake of the 1999 Helbreath MMORPG.
 
 - `src/` — all our MSBuild projects (shared, client, server, loginserver, tools) + `props/common.props`.
 - `design/` — living design docs: `decisions.md` (the decisions ledger - architecture, asset pipeline, fidelity strategy; update it when decisions land) plus `decisions/` deep-dives, `plans/`, `combat_design.md`, and `effects.md` (the ONLY spec for the effect/spell JSON schema, staged effects, tile patterns and pivot authoring - read it before editing `effects.json` or `spells.json`).
-- `claude_docs/` — stable working rules: `environment.md` (build/run/verify, the shells, the deploy chain, the DBs - read before running anything), `assets.md` (all game data lives inside the `.hba` archives; the archive→data map, the edit loop, pivot authoring), `coding_standards.md` (full standards, incl. the UI-kit reuse rules §14 and window-resolution UI layout §15; summary below), `versioning/` (the versioning standard - release numbering, Build IDs, and the per-environment build rules; see below), `changelog_format.md` (exact entry format for the two changelogs; summarized under git/backups below), `team_workflow.md` (the SQL / Server / Client agent split, who owns what, how they coordinate - read before dispatching or accepting work; see below), `agent_bridge_playbook.md` (drive the RUNNING client over the MCP bridge - read before driving it), and `hba-workbench-mcp.md` (drive the HBA Workbench to edit `.hba` archives). The kanban board documents itself at `GET /api/docs` - see the kanban section below.
+- `claude_docs/` — stable working rules: `environment.md` (build/run/verify, the shells, the deploy chain, the DBs - read before running anything), `assets.md` (all game data lives inside the `.hba` archives; the archive→data map, the edit loop, pivot authoring), `coding_standards.md` (full standards, incl. the UI-kit reuse rules §14 and window-resolution UI layout §15; summary below), `versioning/` (the versioning standard - release numbering, Build IDs, and the per-environment build rules; see below), `changelog_format.md` (exact entry format for the two changelogs; summarized under git/backups below), `team_workflow.md` (the SQL / Server / Client agent split, who owns what, how they coordinate - read before dispatching or accepting work; see below), `agent_bridge_playbook.md` (drive the RUNNING client over the MCP bridge - read before driving it), and `hba-workbench-mcp.md` (drive the HBA Workbench to edit `.hba` archives).
 - `stage/` — the durable source asset tree the build deploys from (`client/data/*.hba`, `server/db`, `shared/maps`).
 - `bin/` — the self-contained runtime (`bin/client`, `bin/server`); each build deploys assets here. Run the game from here. NOTE the exe deploy is asymmetric: the CLIENT exe refreshes every build, but the server/loginserver exes move only when `dev_servers.ps1` restarts — see `claude_docs/environment.md` §2.
 - `build/` — throw-away build output (obj + bin); fully regenerable, never committed.
@@ -17,7 +17,7 @@ Build: `& "C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current
 
 ## git, backups, and changelog (user rules, binding)
 
-- **Git: read-only commands only** (`status`, `log`, `diff`, `show`, `blame`). NEVER stage, commit, push, pull, reset, checkout, or branch — the user owns all writes to git. Editing `.gitignore` is allowed.
+- **Git: local commits are allowed; PUSHING is the user's alone** (granted 2026-09-03). Stage and commit locally whenever it is sensible - a coherent, verified change set, never a half-finished one and never while a sub-agent is still editing. **NEVER push, pull, reset --hard, force, or rewrite history**, and never commit on `master`: branch first. The commit message is assembled from `user-changelog.md`, and **both changelogs are cleared as part of committing** (see below). Editing `.gitignore` is allowed.
 - **Backup before modifying**: before editing or deleting any existing file, save it into a change set via `src/tools/scripts/backup.ps1 save -Label <task> -Files <paths...>` (track created files with `-NewFiles`). Sets live in `.backups/` (gitignored). Keep the set until the change builds and the user confirms it works, then `purge -Set <name|all>` (bare `purge` throws; `list` shows the set names). `restore -Set <name>` rolls back.
 - **Screenshot hygiene**: `build/screenshots/` gets cleared when it exceeds ~20MB, unless the current task is expected to produce many screenshots. Check size when adding captures. Prune only your own renders — the user's recordings live here too.
 - **One `.hba` open at a time** in the Workbench; always pass `archive` explicitly to `save_archive` (its default is the ACTIVE archive, not the one you edited); close the app with the `quit` tool, never `taskkill`. Verify a save by re-reading the value from disk — a success message is not proof the bytes changed.
@@ -26,15 +26,22 @@ Build: `& "C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current
 
 ## the team (binding — full rules in `claude_docs/team_workflow.md`)
 
-**You are the project manager.** Implementation is split across three specialist agents; the main
-session scopes, dispatches, builds, verifies, and owns everything the user sees. Agent definitions
-live in `.claude/agents/{sql,server,client}.md`.
+**You are the project manager.** Implementation is split across three specialist agents, with a
+fourth that verifies; the main session scopes, dispatches, builds, and owns everything the user
+sees. Agent definitions live in `.claude/agents/{sql,server,client,test}.md`.
 
 - **`sql`** owns `stage/server/db/**` and `src/shared/db/**` — schema, migrations, seed data, the
   access layer. **`server`** owns `src/server/**` + `src/loginserver/**` and the server side of the
   wire protocol. **`client`** owns `src/client/**`, the `.hba` assets and the client side of the wire
-  protocol. Anything owned by none of them — docs, build, versioning, tooling, kanban — is **project**
+  protocol. Anything owned by none of them — docs, build, versioning, tooling — is **project**
   work and stays with the PM.
+- **`test`** owns no source at all — it drives the debug client over the MCP bridge, runs the verify
+  scripts, reads the logs and databases, and reports evidence; it writes only `build/screenshots/`
+  and `working/.claude-working/`. **It never fixes what it finds** (a tester that edits code becomes
+  the author of what it is testing); findings come back to the PM, which routes them. Dispatch it
+  AFTER the change is built and deployed, and never alongside the agent writing that change. It
+  reports `verified` / `failed` / `unverified (and why)`, and an `unverified` is never rounded up to
+  a pass.
 - **Every agent may READ the whole repo; an agent may only WRITE inside its own area.** A change that
   crosses a boundary is coordinated, never reached across.
 - **Two coordination pairs, and only two**: client <-> server share the packet contract (any new
@@ -46,10 +53,13 @@ live in `.claude/agents/{sql,server,client}.md`.
   they run concurrently. If two agents disagree on a contract, neither implements — it goes to the PM.
 - Each agent reports its own **dev-changelog bullets**; the PM merges them and writes both changelogs.
   Agents never edit `user-changelog.md` or `dev-changelog.md`.
-- Sub-agents write to kanban as `claude-helbreath/<job>` and are assigned as `claude/<job>`.
 - **PM-only, never delegated**: the user conversation and any blocking question, the `backup.ps1`
   change set (taken BEFORE dispatching, purged after the user confirms), the build and its honest
-  result, both changelogs, kanban writes, and applying a release bump an agent proposed.
+  result, and both changelogs.
+- **A release bump is the USER'S call, never ours** (binding user rule, 2026-09-03). An agent may
+  PROPOSE one for its own component in its report; the PM relays the proposal and applies it only
+  after the user explicitly approves. Never bump a release as part of delivering a change, and never
+  treat an agent's proposal as authorization.
 
 ## versioning (binding — full standard in `claude_docs/versioning/`)
 
@@ -77,59 +87,20 @@ live in `.claude/agents/{sql,server,client}.md`.
   checksum, when it was applied and the Build ID that applied it. Migrations are **append-only**: never
   edit, renumber or delete one, correct it with a new one.
 
-## kanban board — bugs, issues, and who they are assigned to
+## findings, and work that is not ours
 
-**hb-kanban** is our issue tracker: bugs, general issues, and assignment. Repo `../hb-kanban`, board at
-<http://127.0.0.1:8787>. File findings here rather than in ad-hoc notes.
+There is no issue tracker on this project. Chat is the only channel, so a finding that is not
+written down is lost.
 
-- **THE BOARD DOCUMENTS ITSELF — `curl -s http://127.0.0.1:8787/api/docs`.** Markdown, no credential
-  needed, and it is the copy that shipped with the running code, so it always matches the API in front
-  of you. **Read it before the first API call.** Do NOT keep a local copy: one was kept here and went
-  stale within a day, which is why it was deleted. The guide covers the REST surface, the four statuses
-  `todo`/`in_progress`/`completed`/`tossed`, `index` vs `position` when moving cards, sub-issues and
-  links, and the audit trail.
-- A second board instance exists under `../hb-kanban/dev`. It belongs to the kanban project's own
-  development and is **not ours** — 8787 is the only one we touch.
-- **Token**: `tokens/hb-kanban.token` (gitignored, never committed) — it authenticates against **prod
-  only**, as tokens do not carry across boards. Send `Authorization: Bearer <token>`.
-- **We are `claude-helbreath`.** Every WRITE needs `X-Agent-Id: claude-helbreath` (or
-  `claude-helbreath/<job>` for a sub-agent) — reads never do. A write without it fails
-  `400 agent_id_required`; a write under a different account's name fails `403 agent_id_mismatch`.
-- **One agent account per project — file each issue to the project it belongs to**, not to whoever
-  happened to hit it. Helbreath work is ours (`claude-helbreath`); a fault in the **HBA Workbench** goes
-  to `claude-workbench`; a fault in the **kanban board itself** — its API, its docs, its behaviour —
-  goes to `claude-kanban`. Always `X-Agent-Id: claude-helbreath` on the write regardless; only the
-  ASSIGNEE changes.
-- The account is a **member, not an admin**: the admin routes (users, settings, import, seed, reset) are
-  closed to it, and it holds **no `issue.delete` / `comment.delete`** — so retire an issue by moving it to
-  `tossed`, never by deleting, and never expect to remove someone else's comment (your own needs no
-  permission). `assignee` must be a real account, or a `<account>/<sub>` sub-agent.
-- **Sub-issues vs links (binding flow).** Break a big ticket into **sub-issues**; the parent **stays
-  `in_progress` while any sub-issue is unfinished** (its card shows `done/total`). A **link** is for a
-  DIFFERENT, usually pre-existing issue that this work now changes — `relates` / `blocks` / `duplicates`,
-  worded from each end. Splitting up new work is a sub-issue, never a link.
-- **Ticket shape.** The DESCRIPTION states the issue and the request — never a question. Anything needing
-  a human call goes in a **comment** that `@ShadowEvil`s them with concrete options and a recommendation,
-  so the decision is tracked in the thread instead of buried in an edited description. Findings and
-  progress are comments too; do not rewrite the description as you learn more.
-- **The ticket IS the conversation.** Discussion of a ticket happens in its comments, not in chat: the
-  user sends a comment LINK (`/issue/IS-0007#comment-47`) to point at what to read, and the reply goes
-  back as a comment. Do NOT restate a comment's contents in chat — say where it was posted and stop.
-  Chat is for what has no ticket yet.
-- **A discrepancy found in passing becomes a TICKET, not a remark.** Stale docs, a doc that disagrees with
-  the code, a dead reference, a surprising behaviour — file it the moment it is spotted, even mid-task and
-  even when it is not worth fixing now. Measure it first so the ticket carries the real numbers, then carry
-  on with what you were doing. Mentioning it only in chat loses it.
-- **Work outside this project is not automatically ours.** A request aimed at another repo or product —
-  including filing tickets for one — may be declined or bounced back for confirmation rather than acted on
-  silently. Say which project it looks like it belongs to and ask. (Faults in the tools we CONSUME are the
-  exception and need no asking: they get a ticket routed to that project's account, per the rule above.)
-- **Every ticket carries an assignee** — normally whoever completed it (`claude`, or `claude/<job>` when a
-  sub-agent did the work). Never clear the assignee on finishing; it is how work stays traceable.
-- **`GET /api/board` is PAGED** (50 per column, `?limit=` max 500) — a sweep that ignores `has_more`
-  silently misses issues. Editing a comment is author-only, admins included.
-- Every mutating call is recorded in a tamper-evident audit log against that agent id. Act under an honest
-  sub-agent id; when unsure whether a change is wanted, comment and mention a human instead of doing it.
+- **Report a discrepancy the moment it is spotted**, even mid-task and even when it is not worth
+  fixing now. Stale docs, a doc that disagrees with the code, a dead reference, a surprising
+  behaviour - measure it first so the report carries the real numbers, then say so in chat and carry
+  on with what you were doing. If it is a doc fault and the fix is small, fix the doc as you go and
+  say you did.
+- **Work outside this project is not automatically ours.** A request aimed at another repo or
+  product may be declined or bounced back for confirmation rather than acted on silently. Say which
+  project it looks like it belongs to and ask. Faults in the tools we CONSUME - the HBA Workbench,
+  say - are worth reporting to the user, who owns those repos; do not go and change them.
 
 ## coding standards (summary — full version in claude_docs/coding_standards.md)
 

@@ -40,6 +40,11 @@ working/
 # runtime dlls out of it, plus the staged assets, into bin/<side>.
 bin/**/*.log
 bin/**/logs/
+
+# hb::log writes <app>.log into the WORKING DIRECTORY, so running a tools exe from the repo root
+# drops its log at root - which the root-hygiene rule forbids (design/decisions.md). Ignore those
+# rather than have a tool run dirty the tree.
+/*.log
 bin/**/*.exe
 bin/**/*.dll
 bin/**/*.pid

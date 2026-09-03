@@ -1,12 +1,136 @@
 #include "world_connection.h"
 
+#include "shared/net/protocol.h"
 #include "shared/net/tcp_socket.h"
 #include "shared/util/log.h"
 
+#include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
+
+#include <cstddef>
+#include <string_view>
 #include <utility>
 
 namespace hb::client
 {
+#ifdef DEF_CLAUDE_TESTING
+namespace
+{
+
+using message_id = hb::shared::net::message_id;
+
+// The wire NAME of every message id, for the journal's net.packet events. The bridge records the
+// type name and the byte size and never the payload: it is a test channel, not a packet dumper, and
+// a full dump would bury the interesting events.
+//
+// A table rather than a switch so it stays trivially in step with protocol.h's enum, and a linear
+// scan because it only ever runs in a DEF_CLAUDE_TESTING build with the channel switched on.
+constexpr std::pair<message_id, std::string_view> message_type_names[] = {
+	{message_id::account_create_request, "account_create_request"},
+	{message_id::account_create_response, "account_create_response"},
+	{message_id::login_request, "login_request"},
+	{message_id::login_response, "login_response"},
+	{message_id::character_create_request, "character_create_request"},
+	{message_id::character_create_response, "character_create_response"},
+	{message_id::change_password_request, "change_password_request"},
+	{message_id::change_password_response, "change_password_response"},
+	{message_id::delete_character_request, "delete_character_request"},
+	{message_id::delete_character_response, "delete_character_response"},
+	{message_id::enter_game_request, "enter_game_request"},
+	{message_id::enter_game_response, "enter_game_response"},
+	{message_id::world_enter_request, "world_enter_request"},
+	{message_id::world_enter_response, "world_enter_response"},
+	{message_id::move_request, "move_request"},
+	{message_id::move_confirm, "move_confirm"},
+	{message_id::move_reject, "move_reject"},
+	{message_id::entity_appeared, "entity_appeared"},
+	{message_id::entity_moved, "entity_moved"},
+	{message_id::entity_vanished, "entity_vanished"},
+	{message_id::entity_stopped, "entity_stopped"},
+	{message_id::creature_spawn_region, "creature_spawn_region"},
+	{message_id::object_appeared, "object_appeared"},
+	{message_id::object_vanished, "object_vanished"},
+	{message_id::world_warp, "world_warp"},
+	{message_id::teleport_tile_appeared, "teleport_tile_appeared"},
+	{message_id::teleport_tile_vanished, "teleport_tile_vanished"},
+	{message_id::attack_request, "attack_request"},
+	{message_id::attack_event, "attack_event"},
+	{message_id::entity_hp, "entity_hp"},
+	{message_id::entity_experience, "entity_experience"},
+	{message_id::vitals_update, "vitals_update"},
+	{message_id::ground_item_appeared, "ground_item_appeared"},
+	{message_id::ground_item_vanished, "ground_item_vanished"},
+	{message_id::pickup_request, "pickup_request"},
+	{message_id::inventory_update, "inventory_update"},
+	{message_id::inventory_move_request, "inventory_move_request"},
+	{message_id::equip_request, "equip_request"},
+	{message_id::unequip_request, "unequip_request"},
+	{message_id::entity_equipment_updated, "entity_equipment_updated"},
+	{message_id::drop_item_request, "drop_item_request"},
+	{message_id::action_notice, "action_notice"},
+	{message_id::use_item_request, "use_item_request"},
+	{message_id::server_time_request, "server_time_request"},
+	{message_id::server_time_response, "server_time_response"},
+	{message_id::revive_request, "revive_request"},
+	{message_id::allocate_stats_request, "allocate_stats_request"},
+	{message_id::stats_updated, "stats_updated"},
+	{message_id::recall_request, "recall_request"},
+	{message_id::cache_sync_request, "cache_sync_request"},
+	{message_id::cache_sync_response, "cache_sync_response"},
+	{message_id::cache_update, "cache_update"},
+	{message_id::world_clock, "world_clock"},
+	{message_id::map_weather, "map_weather"},
+	{message_id::npc_interact_request, "npc_interact_request"},
+	{message_id::npc_interact_open, "npc_interact_open"},
+	{message_id::npc_offering_request, "npc_offering_request"},
+	{message_id::npc_talk_state, "npc_talk_state"},
+	{message_id::npc_choice_request, "npc_choice_request"},
+	{message_id::npc_leave_request, "npc_leave_request"},
+	{message_id::npc_interact_end, "npc_interact_end"},
+	{message_id::shop_open_request, "shop_open_request"},
+	{message_id::shop_open, "shop_open"},
+	{message_id::shop_buy_request, "shop_buy_request"},
+	{message_id::shop_sell_request, "shop_sell_request"},
+	{message_id::shop_buyback_request, "shop_buyback_request"},
+	{message_id::shop_repair_request, "shop_repair_request"},
+	{message_id::shop_state, "shop_state"},
+	{message_id::preload_request, "preload_request"},
+	{message_id::preload_response, "preload_response"},
+	{message_id::preload_cancel, "preload_cancel"},
+};
+
+constexpr std::string_view unknown_message_type = "unknown";
+
+// The name of a received/queued message, or "unknown" for a payload too short to carry an id or an
+// id no longer in the enum.
+[[nodiscard]] std::string_view message_type_name(const hb::shared::net::message& carried)
+{
+	const auto id = hb::shared::net::peek_message_id(carried);
+	if (!id.has_value())
+	{
+		return unknown_message_type;
+	}
+	for (const auto& [known, name] : message_type_names)
+	{
+		if (known == *id)
+		{
+			return name;
+		}
+	}
+	return unknown_message_type;
+}
+
+// Records one packet crossing the world socket. `journal_type` is packet_in or packet_out. (Not
+// named event_type - that is the client's input-event enum, and shadowing it here would confuse.)
+void record_packet(std::string_view journal_type, const hb::shared::net::message& carried)
+{
+	journal_record(journal_channel::net_packet, journal_type, [&](journal_fields& fields)
+	{
+		fields.add("message", message_type_name(carried)).add("bytes", carried.payload.size());
+	});
+}
+
+} // namespace
+#endif // DEF_CLAUDE_TESTING
 
 bool world_connection::begin(const std::string& host, std::uint16_t port)
 {
@@ -14,9 +138,18 @@ bool world_connection::begin(const std::string& host, std::uint16_t port)
 	if (!socket.connect_begin(host, port))
 	{
 		hb::log::warning("world connection: connect to {}:{} could not start", host, port);
+#ifdef DEF_CLAUDE_TESTING
+		journal_record(journal_channel::net_errors, "connect_failed", [&](journal_fields& fields)
+		{
+			fields.add("host", host).add("port", port);
+		});
+#endif
 		return false;
 	}
 	m_connection.emplace(std::move(socket));
+#ifdef DEF_CLAUDE_TESTING
+	m_drop_recorded = false;  // a fresh connection may report its own drop
+#endif
 	return true;
 }
 
@@ -25,6 +158,9 @@ void world_connection::queue(const hb::shared::net::message& outgoing)
 	if (m_connection.has_value())
 	{
 		m_connection->queue_message(outgoing);
+#ifdef DEF_CLAUDE_TESTING
+		record_packet("packet_out", outgoing);
+#endif
 	}
 }
 
@@ -34,9 +170,32 @@ bool world_connection::pump(std::vector<hb::shared::net::message>& out)
 	{
 		return false;
 	}
+#ifdef DEF_CLAUDE_TESTING
+	// `out` is the caller's vector and may already hold messages (a warp replay prepends buffered
+	// AOI), so only what THIS pump appended is recorded
+	const std::size_t already_held = out.size();
+	const bool was_established = m_connection->is_established();
+#endif
 	// pump_receive drives the background connect while connecting and returns true; flush is
 	// a no-op until the socket is established, so buffered messages send once it settles.
-	return m_connection->pump_receive(out) && m_connection->flush();
+	const bool alive = m_connection->pump_receive(out) && m_connection->flush();
+#ifdef DEF_CLAUDE_TESTING
+	for (std::size_t i = already_held; i < out.size(); ++i)
+	{
+		record_packet("packet_in", out[i]);
+	}
+	if (!alive && !m_drop_recorded)
+	{
+		// once per connection: pump runs every frame and would otherwise repeat this forever.
+		// `established` separates a handshake that never completed from a session that was cut.
+		m_drop_recorded = true;
+		journal_record(journal_channel::net_errors, "connection_lost", [&](journal_fields& fields)
+		{
+			fields.add("established", was_established);
+		});
+	}
+#endif
+	return alive;
 }
 
 bool world_connection::is_open() const

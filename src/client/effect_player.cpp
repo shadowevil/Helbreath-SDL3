@@ -9,6 +9,8 @@
 
 #include "shared/util/log.h"
 
+#include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -501,6 +503,12 @@ void effect_player::spawn(std::string_view id, double world_x, double world_y,
 	// the JSON blend is the default; the spell-book may force additive/alpha for this cast (testing)
 	const blend_mode blend = override_blend.value_or(def_it->second.default_blend);
 	m_instances.push_back(instance{&def_it->second, art, def_it->first, world_x, world_y, 0.0, blend, false});
+#ifdef DEF_CLAUDE_TESTING
+	journal_record(journal_channel::visual_effect, "effect_start", [&](journal_fields& fields)
+	{
+		fields.add("id", def_it->first).add("x", world_x).add("y", world_y).add("one_shot", false);
+	});
+#endif
 }
 
 void effect_player::spawn_once(std::string_view id, double world_x, double world_y, renderer& target,
@@ -526,6 +534,12 @@ void effect_player::spawn_once(std::string_view id, double world_x, double world
 	// one_shot = true: plays through its frames once (see update's per-instance lifetime), then retires
 	m_instances.push_back(instance{&def_it->second, art, def_it->first, world_x, world_y, 0.0,
 	                               def_it->second.default_blend, true, frame_ms_override, ground_level});
+#ifdef DEF_CLAUDE_TESTING
+	journal_record(journal_channel::visual_effect, "effect_start", [&](journal_fields& fields)
+	{
+		fields.add("id", def_it->first).add("x", world_x).add("y", world_y).add("one_shot", true);
+	});
+#endif
 }
 
 bool effect_player::world_sprite_ground_level(std::size_t index) const

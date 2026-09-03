@@ -18,6 +18,13 @@ class asset_archives;
 namespace hb::client::sound_catalog
 {
 
+// PER-SOUND concurrency DEFAULT: how many copies of one id one EMITTER may have playing at once when
+// the sound does not author its own `max_voices`. 2 is the 1999 cap and exists to stop a spell volley
+// (eight shots in one frame) stacking eight copies of one launch sound into a blare; a genuinely
+// polyphonic one-shot raises its own. Enforced in sound_manager::impl::start_voice, where the full
+// reasoning for both the value and the per-emitter count lives.
+constexpr int default_max_voices_per_sound = 2;
+
 // One declared sound: the data-driven definition behind a symbolic id (stage/client/data/sounds.json
 // and music.json). Numeric indices are assigned at load in file order, mirroring item_catalog /
 // entity_registry; gameplay code only ever speaks the symbolic id.
@@ -28,6 +35,10 @@ struct sound_def
 	std::string path;                     // relative to stage/client/sounds/ (music: stage/client/music/)
 	std::vector<std::string> variations;  // optional extra paths round-robined with `path`
 	int cooldown_ms = 0;                  // minimum ms between retriggers of this sound (anti-spam)
+	// how many copies of this sound one emitter may have alive at once (see the constant above). Raise
+	// it for a sound that overlaps itself by design - a running character's footfalls do, since the clip
+	// outlasts the gap between steps.
+	int max_voices = default_max_voices_per_sound;
 	float gain = 1.0f;                    // per-sound base gain, multiplied under the channel/master mix
 	bool loop = false;                    // looping bed (ambiance loops, music tracks)
 	bool positional = false;              // pans/attenuates by world distance (defaulted from the channel)

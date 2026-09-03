@@ -2,6 +2,7 @@
 
 #ifdef DEF_CLAUDE_TESTING
 
+#include "agent_journal.h"
 #include "events.h"
 #include "game.h"
 #include "renderer.h"
@@ -11,12 +12,17 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace hb::client
 {
@@ -35,6 +41,160 @@ constexpr int max_would_block_spins = 100000;
 // Default backspaces the set_text command sends to clear the focused field before typing - large
 // enough to empty any client textbox (extra backspaces on a shorter field are harmless no-ops).
 constexpr int default_field_clear_backspaces = 64;
+
+// wait_for safety bounds. A pending wait is answered from a later poll, so every one of these
+// exists to keep a runaway caller from turning the bridge into a leak or a hang:
+//  - the count cap bounds how many waits can accumulate at once (8 is ample for one agent);
+//  - the timeout ceiling means an unbounded wait is impossible (an unbounded wait is a hung agent);
+//  - the condition cap bounds the per-frame evaluation work of a single wait.
+constexpr std::size_t max_pending_waits = 8;
+constexpr int max_wait_timeout_ms = 60000;
+constexpr int default_wait_timeout_ms = 5000;
+constexpr std::size_t max_wait_conditions = 16;
+
+// Reads one OPTIONAL argument of a known type. An absent or null key leaves `fallback` in place, so
+// every argument that was optional before stays optional and behaves identically; an argument that is
+// PRESENT but of the wrong JSON type is reported through `error` instead of throwing
+// nlohmann::type_error out of the command and unwinding into the frame pump.
+//
+// This is a per-argument check rather than a try/catch around each command body on purpose: a
+// catch-all would also report a genuine bug inside a command as a bad request and hide it, and it
+// could not name WHICH argument the caller got wrong. The catch in dispatch_line is a backstop for
+// what this cannot see, not the first line of defence.
+//
+// Numbers stay deliberately lenient - any JSON number is accepted for an integer argument and
+// truncated, exactly as args.value<int> did before, so a caller that computed a coordinate as 320.5
+// keeps working. Booleans are strict, because nlohmann threw on {"shift": 1} rather than coercing it,
+// and a number silently reading as "flag set" would be a worse answer than saying so.
+template <typename value_type>
+[[nodiscard]] bool read_arg(const json& args, const char* key, value_type fallback, value_type& out,
+                            std::string& error)
+{
+	out = std::move(fallback);
+	const auto found = args.find(key);
+	if (found == args.end() || found->is_null())
+	{
+		return true;
+	}
+	bool type_ok = false;
+	const char* expected = "";
+	if constexpr (std::is_same_v<value_type, bool>)
+	{
+		type_ok = found->is_boolean();
+		expected = "a boolean";
+	}
+	else if constexpr (std::is_same_v<value_type, std::string>)
+	{
+		type_ok = found->is_string();
+		expected = "a string";
+	}
+	else
+	{
+		static_assert(std::is_integral_v<value_type>, "read_arg handles bool, integers and strings");
+		type_ok = found->is_number();
+		expected = "a number";
+	}
+	if (!type_ok)
+	{
+		error = std::string(key) + " must be " + expected;
+		return false;
+	}
+	out = found->get<value_type>();
+	return true;
+}
+
+// Validates the request envelope before any command reads through it. A `cmd` that is not a string
+// and an `args` that is an array or a string would each throw where they are read, ahead of the
+// per-argument checks inside the command, so they are answered here.
+[[nodiscard]] bool read_envelope(const json& request, std::string& out_cmd, json& out_args,
+                                 std::string& error)
+{
+	if (!request.is_object())
+	{
+		error = "request must be a JSON object";
+		return false;
+	}
+	if (!read_arg(request, "cmd", std::string{}, out_cmd, error))
+	{
+		return false;
+	}
+	const auto found = request.find("args");
+	if (found == request.end() || found->is_null())
+	{
+		out_args = json::object();
+		return true;
+	}
+	if (!found->is_object())
+	{
+		error = "args must be an object";
+		return false;
+	}
+	out_args = *found;
+	return true;
+}
+
+// Serializes one reply line. dump() THROWS on invalid UTF-8 anywhere in the object, and a reply
+// carries text that originated outside this file (journal payloads, echoed request fields), so the
+// replacing handler is used for every reply: a replacement character on the wire is a strictly
+// better outcome than an exception in the frame pump. The first two arguments are dump's own
+// defaults - no indent, space fill - restated only to reach the handler.
+[[nodiscard]] std::string dump_reply(const json& reply)
+{
+	return reply.dump(-1, ' ', false, json::error_handler_t::replace);
+}
+
+// Parses an event's stored `data` text back into an object. The journal's builder is the only
+// producer and it escapes properly, so a failure here means a bug - answer with an empty object
+// rather than discarding the whole reply.
+[[nodiscard]] json parse_event_data(const std::string& text)
+{
+	json parsed = json::parse(text, nullptr, false);
+	if (parsed.is_discarded() || !parsed.is_object())
+	{
+		return json::object();
+	}
+	return parsed;
+}
+
+// One journal event in the wire envelope (design/plans/agent_bridge_streaming.md).
+[[nodiscard]] json journal_event_json(const journal_event& recorded)
+{
+	json out;
+	out["seq"] = recorded.seq;
+	out["t_ms"] = recorded.t_ms;
+	out["frame"] = recorded.frame;
+	out["channel"] = std::string(journal_channel_name(recorded.channel));
+	out["type"] = recorded.type;
+	out["data"] = parse_event_data(recorded.data);
+	return out;
+}
+
+// Reads a `channels` array of prefix selectors. Absent means "every channel"; anything that is not
+// an array of strings is a caller error rather than something to guess at.
+[[nodiscard]] bool read_channel_selectors(const json& args, std::vector<std::string>& out,
+                                          std::string& error)
+{
+	const auto found = args.find("channels");
+	if (found == args.end() || found->is_null())
+	{
+		return true;
+	}
+	if (!found->is_array())
+	{
+		error = "channels must be an array of channel prefixes";
+		return false;
+	}
+	for (const json& entry : *found)
+	{
+		if (!entry.is_string())
+		{
+			error = "channels must be an array of channel prefixes";
+			return false;
+		}
+		out.push_back(entry.get<std::string>());
+	}
+	return true;
+}
 
 // Maps an agent key name to the client key_code vocabulary (events.h). Unknown -> nullopt.
 std::optional<key_code> key_from_name(std::string_view name)
@@ -119,15 +279,24 @@ void inject_mouse(game& active_game, event_type type, int x, int y, mouse_button
 // HIGH_PIXEL_DENSITY). A screenshot is always captured at the output resolution, so its pixels are output
 // pixels; letting the caller click what it sees regardless of DPI / letterbox / active-screen width.
 // Anything else (the default) is treated as already-logical (the 640x480 / ui_width space).
-void resolve_xy(const json& args, renderer& target, int& out_x, int& out_y)
+//
+// This is where x, y and space are read for four commands at once (probe_point, mouse_move, click,
+// wheel), so it is also the single most valuable place to check their types: false here means the
+// request named one of them wrongly and `error` says which.
+[[nodiscard]] bool resolve_xy(const json& args, renderer& target, int& out_x, int& out_y,
+                              std::string& error)
 {
-	out_x = args.value("x", 0);
-	out_y = args.value("y", 0);
-	const std::string space = args.value("space", std::string{});
+	std::string space;
+	if (!read_arg(args, "x", 0, out_x, error) || !read_arg(args, "y", 0, out_y, error) ||
+	    !read_arg(args, "space", std::string{}, space, error))
+	{
+		return false;
+	}
 	if (space == "window" || space == "output" || space == "screenshot")
 	{
 		target.output_to_logical(out_x, out_y, out_x, out_y);
 	}
+	return true;
 }
 
 } // namespace
@@ -141,6 +310,28 @@ bool agent_bridge::start(std::uint16_t port)
 	}
 	log::info("agent bridge: listening on port {} (debug testing hook)", port);
 	return true;
+}
+
+void agent_bridge::drop_client(const char* reason)
+{
+	log::info("agent bridge: {}", reason);
+	m_client.close();
+	m_inbound.clear();
+	// every held wait dies with the socket: answering one into a closed connection is worse than
+	// never answering it, because the next client would read a reply to a request it never sent
+	m_pending_waits.clear();
+}
+
+bool agent_bridge::send_reply(const json& reply)
+{
+	std::string line = dump_reply(reply);
+	line.push_back('\n');
+	if (send_all(m_client, line))
+	{
+		return true;
+	}
+	drop_client("reply send failed - dropping client");
+	return false;
 }
 
 void agent_bridge::poll(game& active_game, renderer& target)
@@ -160,6 +351,7 @@ void agent_bridge::poll(game& active_game, renderer& target)
 		}
 		m_client = std::move(incoming);
 		m_inbound.clear();
+		m_pending_waits.clear();  // a fresh connection inherits nothing from the last one
 		log::info("agent bridge: client connected");
 	}
 
@@ -178,13 +370,12 @@ void agent_bridge::poll(game& active_game, renderer& target)
 			break;
 		}
 		// ok-with-zero-bytes, closed, or error: the peer is gone
-		log::info("agent bridge: client disconnected");
-		m_client.close();
-		m_inbound.clear();
+		drop_client("client disconnected");
 		return;
 	}
 
-	// dispatch each complete '\n'-terminated line, answering one reply line each
+	// dispatch each complete '\n'-terminated line. Every command answers here except wait_for, which
+	// registers itself and is answered by settle_waits on this or a later poll.
 	std::size_t newline = m_inbound.find('\n');
 	while (newline != std::string::npos)
 	{
@@ -197,21 +388,25 @@ void agent_bridge::poll(game& active_game, renderer& target)
 		if (!line.empty())
 		{
 			std::string reply;
-			dispatch_line(line, active_game, target, reply);
-			reply.push_back('\n');
-			if (!send_all(m_client, reply))
+			if (dispatch_line(line, active_game, target, reply))
 			{
-				log::info("agent bridge: reply send failed - dropping client");
-				m_client.close();
-				m_inbound.clear();
-				return;
+				reply.push_back('\n');
+				if (!send_all(m_client, reply))
+				{
+					drop_client("reply send failed - dropping client");
+					return;
+				}
 			}
 		}
 		newline = m_inbound.find('\n');
 	}
+
+	// one pass over the held waits: a check, never a wait. A wait registered above whose state
+	// condition is already true is answered right here rather than hanging for its timeout.
+	settle_waits(active_game);
 }
 
-void agent_bridge::dispatch_line(const std::string& line, game& active_game, renderer& target,
+bool agent_bridge::dispatch_line(const std::string& line, game& active_game, renderer& target,
                                  std::string& out_reply)
 {
 	json request;
@@ -222,15 +417,54 @@ void agent_bridge::dispatch_line(const std::string& line, game& active_game, ren
 	catch (const std::exception&)
 	{
 		out_reply = R"({"ok":false,"error":"invalid json"})";
-		return;
+		return true;
 	}
 
-	const std::string cmd = request.value("cmd", std::string{});
-	const json args = request.value("args", json::object());
-
+	std::string cmd;
+	json args = json::object();
 	json result = json::object();
 	std::string error;
+	if (read_envelope(request, cmd, args, error))
+	{
+		try
+		{
+			if (!run_command(cmd, request, args, active_game, target, result, error))
+			{
+				return false;  // registered for a later poll (wait_for): nothing is owed yet
+			}
+		}
+		catch (const std::exception& failure)
+		{
+			// Backstop, NOT the guard: every command checks its own argument types, so reaching here
+			// means a conversion nobody anticipated. It still has to come back as an error REPLY,
+			// because the one thing this bridge must never do is let a badly formed request unwind
+			// into the frame loop and take down the client under test.
+			result = json::object();
+			error = "command '" + cmd + "' failed: " + failure.what();
+		}
+	}
 
+	json reply;
+	// a non-object request carries no id to echo, and reading one off it would throw in exactly the
+	// place the checks above exist to protect
+	reply["id"] = request.is_object() ? request.value("id", json(nullptr)) : json(nullptr);
+	if (error.empty())
+	{
+		reply["ok"] = true;
+		reply["result"] = result;
+	}
+	else
+	{
+		reply["ok"] = false;
+		reply["error"] = error;
+	}
+	out_reply = dump_reply(reply);
+	return true;
+}
+
+bool agent_bridge::run_command(const std::string& cmd, const json& request, const json& args,
+                               game& active_game, renderer& target, json& result, std::string& error)
+{
 	if (cmd == "ping")
 	{
 		result["pong"] = true;
@@ -260,7 +494,10 @@ void agent_bridge::dispatch_line(const std::string& line, game& active_game, ren
 		// result (verifies the window->logical layer); `detail` is the active screen's answer (in-world:
 		// the world tile, any attackable creature, and HUD hit-tests). Lets the harness verify translation.
 		int x = 0, y = 0;
-		resolve_xy(args, target, x, y);
+		if (!resolve_xy(args, target, x, y, error))
+		{
+			return true;
+		}
 		result["logical"] = {x, y};
 		result["ui_width"] = target.ui_width();
 		// coordinate-space diagnostic: output (screenshot) pixels vs window points. Equal on a 1:1 display;
@@ -282,7 +519,11 @@ void agent_bridge::dispatch_line(const std::string& line, game& active_game, ren
 	}
 	else if (cmd == "screenshot")
 	{
-		const std::string path = args.value("path", std::string{});
+		std::string path;
+		if (!read_arg(args, "path", std::string{}, path, error))
+		{
+			return true;
+		}
 		if (path.empty())
 		{
 			error = "screenshot requires 'path'";
@@ -299,17 +540,24 @@ void agent_bridge::dispatch_line(const std::string& line, game& active_game, ren
 	else if (cmd == "mouse_move")
 	{
 		int x = 0, y = 0;
-		resolve_xy(args, target, x, y);
-		inject_mouse(active_game, event_type::mouse_move, x, y, mouse_button::other,
-		             args.value("shift", false), args.value("ctrl", false));
+		bool shift = false, ctrl = false;
+		if (!resolve_xy(args, target, x, y, error) || !read_arg(args, "shift", false, shift, error) ||
+		    !read_arg(args, "ctrl", false, ctrl, error))
+		{
+			return true;
+		}
+		inject_mouse(active_game, event_type::mouse_move, x, y, mouse_button::other, shift, ctrl);
 	}
 	else if (cmd == "click")
 	{
 		int x = 0, y = 0;
-		resolve_xy(args, target, x, y);
-		const bool shift = args.value("shift", false);
-		const bool ctrl = args.value("ctrl", false);
-		const mouse_button button = args.value("right", false) ? mouse_button::right : mouse_button::left;
+		bool shift = false, ctrl = false, right = false;
+		if (!resolve_xy(args, target, x, y, error) || !read_arg(args, "shift", false, shift, error) ||
+		    !read_arg(args, "ctrl", false, ctrl, error) || !read_arg(args, "right", false, right, error))
+		{
+			return true;
+		}
+		const mouse_button button = right ? mouse_button::right : mouse_button::left;
 		// move to the point first so hover state settles, then a full press/release
 		inject_mouse(active_game, event_type::mouse_move, x, y, mouse_button::other, shift, ctrl);
 		inject_mouse(active_game, event_type::mouse_button_down, x, y, button, shift, ctrl);
@@ -317,18 +565,27 @@ void agent_bridge::dispatch_line(const std::string& line, game& active_game, ren
 	}
 	else if (cmd == "wheel")
 	{
-		int x = 0, y = 0;
-		resolve_xy(args, target, x, y);
+		int x = 0, y = 0, notches = 0;
+		if (!resolve_xy(args, target, x, y, error) || !read_arg(args, "notches", 0, notches, error))
+		{
+			return true;
+		}
 		event ev;
 		ev.type = event_type::mouse_wheel;
 		ev.x = x;
 		ev.y = y;
-		ev.wheel = args.value("notches", 0);
+		ev.wheel = notches;
 		active_game.handle_event(ev);
 	}
 	else if (cmd == "key")
 	{
-		const std::string name = args.value("name", std::string{});
+		std::string name;
+		bool shift = false, ctrl = false;
+		if (!read_arg(args, "name", std::string{}, name, error) ||
+		    !read_arg(args, "shift", false, shift, error) || !read_arg(args, "ctrl", false, ctrl, error))
+		{
+			return true;
+		}
 		const std::optional<key_code> code = key_from_name(name);
 		if (!code)
 		{
@@ -339,8 +596,8 @@ void agent_bridge::dispatch_line(const std::string& line, game& active_game, ren
 			event ev;
 			ev.type = event_type::key_down;
 			ev.key = *code;
-			ev.shift = args.value("shift", false);
-			ev.ctrl = args.value("ctrl", false);
+			ev.shift = shift;
+			ev.ctrl = ctrl;
 			active_game.handle_event(ev);
 		}
 	}
@@ -348,7 +605,10 @@ void agent_bridge::dispatch_line(const std::string& line, game& active_game, ren
 	{
 		event ev;
 		ev.type = event_type::text_input;
-		ev.text = args.value("value", std::string{});
+		if (!read_arg(args, "value", std::string{}, ev.text, error))
+		{
+			return true;
+		}
 		active_game.handle_event(ev);
 	}
 	else if (cmd == "set_text")
@@ -356,11 +616,21 @@ void agent_bridge::dispatch_line(const std::string& line, game& active_game, ren
 		// replace the focused field's contents deterministically: move the caret to the end, clear with a
 		// run of backspaces (extra ones on a shorter field are harmless no-ops), then type the value. Fixes
 		// the append-only limitation of "text" against a prefilled field (e.g. a remembered login username).
+		//
+		// Both arguments are read BEFORE anything is injected: a bad `clear` must not leave the field
+		// half-cleared with no text typed into it.
+		int clear_count = default_field_clear_backspaces;
+		event ev;
+		ev.type = event_type::text_input;
+		if (!read_arg(args, "clear", default_field_clear_backspaces, clear_count, error) ||
+		    !read_arg(args, "value", std::string{}, ev.text, error))
+		{
+			return true;
+		}
 		event to_end;
 		to_end.type = event_type::key_down;
 		to_end.key = key_code::end;
 		active_game.handle_event(to_end);
-		const int clear_count = args.value("clear", default_field_clear_backspaces);
 		for (int i = 0; i < clear_count; ++i)
 		{
 			event backspace;
@@ -368,29 +638,395 @@ void agent_bridge::dispatch_line(const std::string& line, game& active_game, ren
 			backspace.key = key_code::backspace;
 			active_game.handle_event(backspace);
 		}
-		event ev;
-		ev.type = event_type::text_input;
-		ev.text = args.value("value", std::string{});
 		active_game.handle_event(ev);
+	}
+	else if (cmd == "journal_drain")
+	{
+		run_journal_drain(args, result, error);
+	}
+	else if (cmd == "journal_config")
+	{
+		run_journal_config(args, result, error);
+	}
+	else if (cmd == "wait_for")
+	{
+		// registers a wait answered by settle_waits - this or a later poll. Only a rejected request
+		// (a bad condition list, a bad argument type, or the pending cap) answers here and now.
+		if (register_wait(request, args, error))
+		{
+			return false;
+		}
 	}
 	else
 	{
 		error = "unknown cmd: " + cmd;
 	}
+	return true;
+}
 
-	json reply;
-	reply["id"] = request.value("id", json(nullptr));
-	if (error.empty())
+void agent_bridge::run_journal_drain(const json& args, json& result, std::string& error)
+{
+	std::vector<std::string> selectors;
+	if (!read_channel_selectors(args, selectors, error))
 	{
+		return;
+	}
+	// `since` omitted means "from the oldest event still retained" - seq 0 is never assigned, so 0
+	// selects everything the ring still holds. It is read SIGNED and floored at zero because reading a
+	// negative cursor as unsigned would wrap it far ahead of the ring and answer "nothing happened".
+	std::int64_t requested_since = 0;
+	std::int64_t requested_max = static_cast<std::int64_t>(journal_default_drain_max);
+	if (!read_arg(args, "since", static_cast<std::int64_t>(0), requested_since, error) ||
+	    !read_arg(args, "max", static_cast<std::int64_t>(journal_default_drain_max), requested_max,
+	              error))
+	{
+		return;
+	}
+	const auto since = static_cast<std::uint64_t>(std::max<std::int64_t>(0, requested_since));
+	// a drain is one reply LINE, so the cap is the ring itself; the caller pages with the cursor
+	const auto max_events = static_cast<std::size_t>(
+		std::clamp<std::int64_t>(requested_max, 1, static_cast<std::int64_t>(journal_max_capacity)));
+
+	std::vector<journal_event> drained;
+	const agent_journal::drain_result drain =
+		agent_journal::get().drain(since, max_events, selectors, drained);
+
+	json events = json::array();
+	for (const journal_event& recorded : drained)
+	{
+		events.push_back(journal_event_json(recorded));
+	}
+	result["cursor"] = drain.cursor;
+	result["dropped"] = drain.dropped;
+	result["truncated"] = drain.truncated;
+	result["events"] = std::move(events);
+}
+
+void agent_bridge::run_journal_config(const json& args, json& result, std::string& error)
+{
+	agent_journal& journal = agent_journal::get();
+	// A key is a PREFIX SELECTOR, so {"net": false} switches off net.packet, net.warnings and
+	// net.errors in one call, and {"net": false, "net.errors": true} silences the traffic while
+	// keeping the failures.
+	//
+	// Selectors are applied in KEY ORDER (a JSON object is a sorted map here), which is exactly the
+	// order that makes a narrow selector override a broad one: a prefix always sorts before the names
+	// that extend it, so "net" is applied before "net.errors" whatever order the caller wrote them in.
+	if (const auto found = args.find("channels"); found != args.end() && !found->is_null())
+	{
+		if (!found->is_object())
+		{
+			error = "channels must be an object of channel prefix -> bool";
+			return;
+		}
+		for (const auto& [selector, wanted] : found->items())
+		{
+			if (!wanted.is_boolean())
+			{
+				error = "channels must be an object of channel prefix -> bool";
+				return;
+			}
+			bool any = false;
+			for (const journal_channel channel : journal_channels)
+			{
+				if (journal_channel_matches(channel, selector))
+				{
+					journal.set_enabled(channel, wanted.get<bool>());
+					any = true;
+				}
+			}
+			if (!any)
+			{
+				error = "no channel matches selector: " + selector;
+				return;
+			}
+		}
+	}
+	// A wrong-typed capacity is REFUSED rather than skipped: silently ignoring a config write is the
+	// exact failure this command's resolved-configuration reply exists to rule out.
+	if (const auto found = args.find("capacity"); found != args.end() && !found->is_null())
+	{
+		if (!found->is_number())
+		{
+			error = "capacity must be a number";
+			return;
+		}
+		static_cast<void>(journal.set_capacity(static_cast<std::size_t>(
+			std::max<std::int64_t>(0, found->get<std::int64_t>()))));
+	}
+	// answer with the RESOLVED configuration - concrete channel names, never the selectors we were
+	// handed - so a caller never has to assume its write took
+	json channels = json::object();
+	for (const journal_channel channel : journal_channels)
+	{
+		channels[std::string(journal_channel_name(channel))] = journal.enabled(channel);
+	}
+	result["channels"] = std::move(channels);
+	result["capacity"] = journal.capacity();
+}
+
+bool agent_bridge::register_wait(const json& request, const json& args, std::string& error)
+{
+	if (m_pending_waits.size() >= max_pending_waits)
+	{
+		error = "too many pending waits (max " + std::to_string(max_pending_waits) + ")";
+		return false;
+	}
+	const auto conditions = args.find("conditions");
+	if (conditions == args.end() || !conditions->is_array() || conditions->empty())
+	{
+		error = "wait_for requires a non-empty 'conditions' array";
+		return false;
+	}
+	if (conditions->size() > max_wait_conditions)
+	{
+		error = "too many conditions (max " + std::to_string(max_wait_conditions) + ")";
+		return false;
+	}
+
+	pending_wait wait;
+	int index = 0;
+	for (const json& entry : *conditions)
+	{
+		if (!entry.is_object())
+		{
+			error = "condition " + std::to_string(index) + " is not an object";
+			return false;
+		}
+		wait_condition condition;
+		condition.source = entry;
+		if (const auto channel = entry.find("channel"); channel != entry.end() && channel->is_string())
+		{
+			condition.channel = channel->get<std::string>();
+			// the index is prefixed onto the read's own message, so a caller with sixteen conditions
+			// is told which one it wrote wrongly rather than just what a 'type' should be
+			if (!read_arg(entry, "type", std::string{}, condition.type, error))
+			{
+				error = "condition " + std::to_string(index) + ": " + error;
+				return false;
+			}
+			condition.match = entry.value("match", json::object());
+			if (!condition.match.is_object())
+			{
+				error = "condition " + std::to_string(index) + " has a non-object 'match'";
+				return false;
+			}
+		}
+		else if (const auto state = entry.find("state"); state != entry.end() && state->is_string())
+		{
+			const auto equals = entry.find("equals");
+			if (equals == entry.end())
+			{
+				error = "state condition " + std::to_string(index) + " needs 'equals'";
+				return false;
+			}
+			condition.is_state = true;
+			condition.state_key = state->get<std::string>();
+			condition.equals = *equals;
+		}
+		else
+		{
+			error = "condition " + std::to_string(index) + " is neither an event ('channel') nor a "
+			                                               "state ('state') condition";
+			return false;
+		}
+		wait.conditions.push_back(std::move(condition));
+		++index;
+	}
+
+	int requested_timeout_ms = default_wait_timeout_ms;
+	// signed and floored for the same reason as journal_drain's cursor: a negative `since` read as
+	// unsigned would wrap past the end of the ring and silently produce an empty trail
+	std::int64_t requested_since = 0;
+	if (!read_arg(args, "timeout_ms", default_wait_timeout_ms, requested_timeout_ms, error) ||
+	    !read_arg(args, "since", static_cast<std::int64_t>(0), requested_since, error))
+	{
+		return false;
+	}
+	const int timeout_ms = std::clamp(requested_timeout_ms, 0, max_wait_timeout_ms);
+	wait.request_id = request.value("id", json(nullptr));
+	wait.trail_since = static_cast<std::uint64_t>(std::max<std::int64_t>(0, requested_since));
+	// event conditions match what arrives from HERE on; the journal trail in the reply is what shows
+	// the caller whatever already happened before it asked
+	wait.scan_seq = agent_journal::get().next_seq();
+	wait.deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+	m_pending_waits.push_back(std::move(wait));
+	return true;
+}
+
+void agent_bridge::append_wait_trail(const pending_wait& wait, json& result)
+{
+	std::vector<journal_event> drained;
+	const agent_journal::drain_result drain = agent_journal::get().drain(
+		wait.trail_since, journal_default_drain_max, std::vector<std::string>{}, drained);
+	json events = json::array();
+	for (const journal_event& recorded : drained)
+	{
+		events.push_back(journal_event_json(recorded));
+	}
+	result["cursor"] = drain.cursor;
+	result["dropped"] = drain.dropped;
+	result["truncated"] = drain.truncated;
+	result["events"] = std::move(events);
+}
+
+void agent_bridge::settle_waits(game& active_game)
+{
+	if (m_pending_waits.empty())
+	{
+		return;
+	}
+
+	// One peek for ALL pending waits, from the oldest scan point, into reused scratch - so the
+	// per-frame cost of holding waits does not scale with how many are held. The peek is bounded, and
+	// what it could not reach this frame is reached on the next one.
+	std::uint64_t lowest_scan = m_pending_waits.front().scan_seq;
+	for (const pending_wait& wait : m_pending_waits)
+	{
+		lowest_scan = std::min(lowest_scan, wait.scan_seq);
+	}
+	m_wait_events.clear();
+	const std::uint64_t scanned_through =
+		agent_journal::get().peek(lowest_scan, journal_default_drain_max, m_wait_events);
+
+	// the event payloads are parsed once here, not once per wait per condition
+	std::vector<json> event_data;
+	event_data.reserve(m_wait_events.size());
+	for (const journal_event& recorded : m_wait_events)
+	{
+		event_data.push_back(parse_event_data(recorded.data));
+	}
+
+	// the state snapshot is read at most ONCE per poll - by a state condition being tested, or by a
+	// settling wait including it in its reply
+	bool state_read = false;
+	json state = json::object();
+	const auto current_state = [&]() -> const json&
+	{
+		if (!state_read)
+		{
+			state_read = true;
+			state = json::parse(active_game.agent_state_json(), nullptr, false);
+			if (state.is_discarded() || !state.is_object())
+			{
+				state = json::object();
+			}
+		}
+		return state;
+	};
+
+	const auto now = std::chrono::steady_clock::now();
+	std::vector<json> outgoing;
+	for (pending_wait& wait : m_pending_waits)
+	{
+		int matched_index = -1;
+		const wait_condition* matched = nullptr;
+		// WHAT satisfied the wait, not just which condition did: an event condition hands back the
+		// whole journal event, a state condition the value actually read. Mutually exclusive, so which
+		// one is present also says which KIND of condition fired. Without this a satisfied caller has
+		// to make a second call to learn what happened - the exact round trip this feature removes.
+		const journal_event* matched_event = nullptr;
+		json observed_value;
+		bool observed_valid = false;
+		for (std::size_t c = 0; c < wait.conditions.size() && matched == nullptr; ++c)
+		{
+			const wait_condition& condition = wait.conditions[c];
+			if (condition.is_state)
+			{
+				const json& snapshot = current_state();
+				const auto found = snapshot.find(condition.state_key);
+				if (found != snapshot.end() && *found == condition.equals)
+				{
+					matched_index = static_cast<int>(c);
+					matched = &condition;
+					observed_value = *found;
+					observed_valid = true;
+				}
+				continue;
+			}
+			for (std::size_t e = 0; e < m_wait_events.size(); ++e)
+			{
+				const journal_event& recorded = m_wait_events[e];
+				if (recorded.seq < wait.scan_seq)
+				{
+					continue;  // older than this wait: another wait asked for it
+				}
+				if (!journal_channel_matches(recorded.channel, condition.channel))
+				{
+					continue;
+				}
+				if (!condition.type.empty() && condition.type != recorded.type)
+				{
+					continue;
+				}
+				bool fields_agree = true;
+				for (const auto& [key, value] : condition.match.items())
+				{
+					const auto found = event_data[e].find(key);
+					if (found == event_data[e].end() || *found != value)
+					{
+						fields_agree = false;
+						break;
+					}
+				}
+				if (fields_agree)
+				{
+					matched_index = static_cast<int>(c);
+					matched = &condition;
+					matched_event = &recorded;
+					break;
+				}
+			}
+		}
+
+		const bool expired = now >= wait.deadline;
+		if (matched == nullptr && !expired)
+		{
+			wait.scan_seq = std::max(wait.scan_seq, scanned_through);
+			continue;  // still waiting: one check, no blocking, nothing else spent
+		}
+
+		json result = json::object();
+		// a timeout is a NORMAL outcome, not an error: "this never happened" is frequently the thing
+		// being verified, so it comes back ok with satisfied false
+		result["satisfied"] = matched != nullptr;
+		if (matched != nullptr)
+		{
+			json info = json::object();
+			info["index"] = matched_index;
+			info["condition"] = matched->source;
+			if (matched_event != nullptr)
+			{
+				info["event"] = journal_event_json(*matched_event);
+			}
+			else if (observed_valid)
+			{
+				info["observed"] = observed_value;
+			}
+			result["matched"] = std::move(info);
+		}
+		// the state at the moment the wait SETTLED, on both outcomes: after a match the caller usually
+		// wants the resulting state, and after a timeout it wants to know how far things got. Cheap
+		// beside the trail, and it removes a follow-up get_state either way.
+		result["state"] = current_state();
+		append_wait_trail(wait, result);
+
+		json reply;
+		reply["id"] = wait.request_id;
 		reply["ok"] = true;
-		reply["result"] = result;
+		reply["result"] = std::move(result);
+		outgoing.push_back(std::move(reply));
+		wait.settled = true;
 	}
-	else
+
+	std::erase_if(m_pending_waits, [](const pending_wait& wait) { return wait.settled; });
+	for (const json& reply : outgoing)
 	{
-		reply["ok"] = false;
-		reply["error"] = error;
+		if (!send_reply(reply))
+		{
+			return;  // the socket is gone; drop_client already cleared the rest
+		}
 	}
-	out_reply = reply.dump();
 }
 
 } // namespace hb::client

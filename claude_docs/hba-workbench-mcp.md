@@ -37,11 +37,12 @@ or add to the project's `.mcp.json`:
 }
 ```
 
-The port is configurable and **this install uses 4000**, not the app's `8787` default - 8787 belongs to
-the hb-kanban board (see `CLAUDE.md`) and the two collided: the board binds it first, the
-Workbench then silently binds nothing at all, and its MCP server is simply absent with no error. Do not
-put it back on 8787. The token is per-install, stored next to the exe. Once registered, the agent
-auto-connects whenever the app is up.
+The port is configurable and **this install uses 4000**, not the app's `8787` default. Leave it there:
+`.mcp.json` registers the server at `http://127.0.0.1:4000/mcp`, so moving the app's port without
+moving that URL leaves the tools quietly absent. Note the failure mode if the port is ever taken -
+whoever binds it first wins, the Workbench then silently binds nothing at all, and its MCP server is
+simply missing with no error to explain it. The token is per-install, stored next to the exe. Once
+registered, the agent auto-connects whenever the app is up.
 
 **Launch from the agent** — start the app with the server already on (and optionally open a file):
 

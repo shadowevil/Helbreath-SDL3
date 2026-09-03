@@ -374,6 +374,8 @@ private:
 	// --- combat / world audio (data-bound via sound_bindings) ---
 	// Plays a sound at an entity's tile centre, so the mixer pans and attenuates it against the
 	// camera-centre listener. An empty id is a no-op, which is how an unbound event stays silent.
+	// The subject is also passed as the sound's EMITTER, so the mixer's per-sound voice cap is counted
+	// per entity - one player running cannot hold every footstep voice in the world.
 	void play_sound_at(const hb::shared::game::entity& subject, std::string_view sound_id);
 	// The creature's voice for an action, resolved from its world.db internal_name through the
 	// creatures cache. Silent for players and for the 27 creatures the original never gave sounds.
@@ -456,6 +458,14 @@ private:
 	// The topmost streamed object whose art bounds contain the UI-logical point (draw order: greater
 	// tile y, then x, wins). 0 when the point hits no object.
 	[[nodiscard]] std::uint32_t object_at_cursor(int ui_x, int ui_y) const;
+
+	// Agent journal (agent_journal.h): records the stance the player just switched TO. Both stance
+	// toggles (Tab and the HUD button) call it, so the event exists once rather than per call site.
+	void journal_stance_changed();
+	// Agent journal: compares the mirrored vitals/stats against the live ones and records one
+	// player_stat_changed per field that moved. Run once per network pump - the state channel carries
+	// DELTAS, and this catches every message that can move a stat from a single place.
+	void journal_stat_deltas();
 
 	// the debug overlays (grid/path/tints/overview), the free-cam, run latch, and the camera/minimap zoom now
 	// live in game_settings (m_context.game), the single source of truth shared by the Settings Debug tab and
@@ -589,6 +599,13 @@ private:
 		int defense_cap_pct = 80;
 	};
 	stat_state m_stats;
+#ifdef DEF_CLAUDE_TESTING
+	// What the agent journal last reported, so state.player can carry DELTAS rather than a snapshot.
+	// They start at the struct defaults, so world entry reads as 0 -> the real value: an agent that
+	// drains from the beginning learns the values without a separate snapshot command.
+	vitals m_journal_vitals;
+	stat_state m_journal_stats;
+#endif
 	// the Character sheet's two stat-column category selections, persisted here (the dialog is recreated each
 	// open, so it seeds from these and reports switches back). Defaults: Attributes (0) + Combat (1).
 	int m_sheet_cat_left = 0;

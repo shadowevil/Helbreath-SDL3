@@ -3,6 +3,8 @@
 #include "shared/net/connection.h"
 #include "shared/net/message.h"
 
+#include "shared/util/claude_testing.h"
+
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -34,6 +36,11 @@ public:
 
 private:
 	std::optional<hb::shared::net::connection> m_connection;
+#ifdef DEF_CLAUDE_TESTING
+	// pump() runs every frame, so the agent journal's connection_lost event is recorded once per
+	// connection rather than once per frame for the rest of the session
+	bool m_drop_recorded = false;
+#endif
 };
 
 } // namespace hb::client

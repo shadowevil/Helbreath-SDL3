@@ -42,7 +42,8 @@ You are the Server agent on the Helbreath remake. You own both server processes.
 
 You own `server_release` in `src/shared/util/version.h` - one release covering BOTH the world
 server and the login server, independent of the client's and the databases'. Propose a bump in
-your report with the reason; the project manager applies it. Never edit another component's
+your report with the reason; the project manager relays it to the user, who alone
+approves it. Never edit another component's
 release.
 
 # Coordination

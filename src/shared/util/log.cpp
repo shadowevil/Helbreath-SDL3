@@ -121,6 +121,10 @@ struct logger_state
 	// The component whose release a crash report quotes - set by initialize().
 	shared::component built_component = shared::component::server;
 	bool console_colors = false;
+
+	// The optional observer (log::set_observer), read under the mutex but INVOKED outside it.
+	log::observer_fn observer = nullptr;
+	void* observer_context = nullptr;
 };
 
 logger_state& get_state()
@@ -180,36 +184,59 @@ void log::write(level entry_level, std::string_view message)
 	}
 
 	logger_state& state = get_state();
+
+	// The observer is captured under the lock but called after it drops, so an observer is free to
+	// log without deadlocking on a non-recursive mutex (log.h, set_observer).
+	log::observer_fn observer = nullptr;
+	void* observer_context = nullptr;
+	{
+		const std::scoped_lock lock(state.mutex);
+
+		const timestamps stamp = current_timestamps();
+
+		std::string console_line;
+		if (state.console_colors)
+		{
+			console_line = std::format("[{}] {}[{}]{} {}", stamp.brief, level_color(entry_level),
+			                           level_name(entry_level), color_reset, message);
+		}
+		else
+		{
+			console_line = std::format("[{}] [{}] {}", stamp.brief, level_name(entry_level), message);
+		}
+
+		// Console when present (a headless/GUI process without one makes these writes no-ops).
+		if (entry_level >= level::warning)
+		{
+			std::cerr << console_line << '\n';
+		}
+		else
+		{
+			std::cout << console_line << '\n';
+		}
+
+		// Flush every line: a crash must never eat the messages leading up to it.
+		if (state.file.is_open())
+		{
+			state.file << std::format("[{}] [{}] {}", stamp.full, level_name(entry_level), message) << std::endl;
+		}
+
+		observer = state.observer;
+		observer_context = state.observer_context;
+	}
+
+	if (observer != nullptr)
+	{
+		observer(observer_context, entry_level, message);
+	}
+}
+
+void log::set_observer(observer_fn observer, void* context)
+{
+	logger_state& state = get_state();
 	const std::scoped_lock lock(state.mutex);
-
-	const timestamps stamp = current_timestamps();
-
-	std::string console_line;
-	if (state.console_colors)
-	{
-		console_line = std::format("[{}] {}[{}]{} {}", stamp.brief, level_color(entry_level),
-		                           level_name(entry_level), color_reset, message);
-	}
-	else
-	{
-		console_line = std::format("[{}] [{}] {}", stamp.brief, level_name(entry_level), message);
-	}
-
-	// Console when present (a headless/GUI process without one makes these writes no-ops).
-	if (entry_level >= level::warning)
-	{
-		std::cerr << console_line << '\n';
-	}
-	else
-	{
-		std::cout << console_line << '\n';
-	}
-
-	// Flush every line: a crash must never eat the messages leading up to it.
-	if (state.file.is_open())
-	{
-		state.file << std::format("[{}] [{}] {}", stamp.full, level_name(entry_level), message) << std::endl;
-	}
+	state.observer = observer;
+	state.observer_context = context;
 }
 
 void log::report_crash(std::string_view what)

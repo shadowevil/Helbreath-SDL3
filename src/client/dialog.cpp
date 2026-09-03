@@ -12,6 +12,8 @@
 
 #include "shared/util/log.h"
 
+#include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
+
 #include <algorithm>
 #include <cmath>
 #include <format>
@@ -680,6 +682,14 @@ void dialog_manager::install(std::unique_ptr<dialog> window)
 {
 	close_by_id(window->id());    // re-opening brings a fresh instance to the front (captures the old position)
 	window->m_broker = &m_broker; // wire the source-side drag helpers (begin/end_item_drag)
+#ifdef DEF_CLAUDE_TESTING
+	// install() is the single funnel for every window that opens - registry-opened by id and
+	// spawned in code alike - so one event here covers both
+	journal_record(journal_channel::ui_window, "window_opened", [&](journal_fields& fields)
+	{
+		fields.add("window", dialog_id_name(window->id()));
+	});
+#endif
 	if (m_ctx != nullptr)
 	{
 		prime(*window, *m_ctx); // size + place BEFORE the first render; if m_ctx is not set yet (a dialog
@@ -771,6 +781,12 @@ void dialog_manager::close_by_id(dialog_id id)
 	if (const dialog* window = find(id); window != nullptr)
 	{
 		m_last_placement[id] = {window->panel().x, window->panel().y, true};
+#ifdef DEF_CLAUDE_TESTING
+		journal_record(journal_channel::ui_window, "window_closed", [&](journal_fields& fields)
+		{
+			fields.add("window", dialog_id_name(id)).add("via", "close");
+		});
+#endif
 	}
 	std::erase_if(m_dialogs, [id](const std::unique_ptr<dialog>& window) { return window->id() == id; });
 }
@@ -826,6 +842,12 @@ void dialog_manager::reap()
 		if (window->wants_close())
 		{
 			m_last_placement[window->id()] = {window->panel().x, window->panel().y, true};
+#ifdef DEF_CLAUDE_TESTING
+			journal_record(journal_channel::ui_window, "window_closed", [&](journal_fields& fields)
+			{
+				fields.add("window", dialog_id_name(window->id())).add("via", "dismissed");
+			});
+#endif
 		}
 	}
 	std::erase_if(m_dialogs, [](const std::unique_ptr<dialog>& window) { return window->wants_close(); });

@@ -80,6 +80,21 @@ bool parse_entry(const nlohmann::json& node, bool lean_music, sound_def& out)
 	{
 		out.cooldown_ms = node.at("cooldown_ms").get<int>();
 	}
+	if (node.contains("max_voices") && !node.at("max_voices").is_null())
+	{
+		const int authored = node.at("max_voices").get<int>();
+		if (authored < 1)
+		{
+			// 0 or negative would silence the sound outright rather than mean "unlimited", which is
+			// almost certainly not the intent - keep the default and say what was ignored.
+			log::warning("sound catalog: '{}' has max_voices {} (must be >= 1) - keeping {}", out.id,
+			             authored, out.max_voices);
+		}
+		else
+		{
+			out.max_voices = authored;
+		}
+	}
 	if (node.contains("gain") && !node.at("gain").is_null())
 	{
 		out.gain = node.at("gain").get<float>();

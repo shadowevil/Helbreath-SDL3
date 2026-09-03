@@ -53,6 +53,7 @@
   <ItemGroup>
     <ClCompile Include="account_create_screen.cpp" />
     <ClCompile Include="agent_bridge.cpp" />
+    <ClCompile Include="agent_journal.cpp" />
     <ClCompile Include="ambient_director.cpp" />
     <ClCompile Include="application.cpp" />
     <ClCompile Include="asset_archives.cpp" />
@@ -164,6 +165,7 @@
   <ItemGroup>
     <ClInclude Include="account_create_screen.h" />
     <ClInclude Include="agent_bridge.h" />
+    <ClInclude Include="agent_journal.h" />
     <ClInclude Include="ambient_director.h" />
     <ClInclude Include="application.h" />
     <ClInclude Include="asset_archives.h" />

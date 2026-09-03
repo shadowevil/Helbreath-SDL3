@@ -1,5 +1,7 @@
 #include "in_game_screen.h"
 
+#include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
+
 #include "asset_ids.h"
 #include "content_cache.h"
 #include "graphics_settings.h"
@@ -1292,8 +1294,21 @@ void in_game_screen::apply_spawn(const hb::shared::net::world_enter_response& sp
 	m_player.set_engagement(static_cast<game::engagement>(spawn.engagement));
 	m_player.set_criminal_count(spawn.criminal_count);
 	m_map_damage_allowed = spawn.damage_allowed != 0;
+#ifdef DEF_CLAUDE_TESTING
+	const std::string previous_map = m_map_name;
+#endif
 	m_map_name = spawn.map_name;
 	m_phase = phase::entered;
+#ifdef DEF_CLAUDE_TESTING
+	journal_record(journal_channel::state_map, "map_changed", [&](journal_fields& fields)
+	{
+		fields.add("from", previous_map)
+			.add("to", m_map_name)
+			.add("x", spawn.x)
+			.add("y", spawn.y)
+			.add("reason", "entry");
+	});
+#endif
 	m_dialogs.close(dialog_id::entering); // we are in the world now: dismiss the "entering" popup
 	hb::log::info("entered world '{}' as '{}' (object {}) at ({},{})", spawn.map_name, spawn.name,
 	              spawn.object_id, spawn.x, spawn.y);
@@ -1358,8 +1373,23 @@ void in_game_screen::apply_warp(const hb::shared::net::world_warp& warp)
 		m_player_dead = false;
 		m_dialogs.close(dialog_id::revive);
 	}
+#ifdef DEF_CLAUDE_TESTING
+	const std::string previous_map = m_map_name;
+#endif
 	m_map_name = warp.map_name;
 	m_map_damage_allowed = warp.damage_allowed != 0;
+#ifdef DEF_CLAUDE_TESTING
+	// recorded at the fade MIDPOINT, where the swap actually happens - the same instant the
+	// player's authoritative tile moves, so the event and the visible world agree
+	journal_record(journal_channel::state_map, "map_changed", [&](journal_fields& fields)
+	{
+		fields.add("from", previous_map)
+			.add("to", m_map_name)
+			.add("x", warp.x)
+			.add("y", warp.y)
+			.add("reason", "warp");
+	});
+#endif
 
 	load_world_map(); // loads m_map + tile atlas + minimap + objects.pak art for the new map
 	hb::log::info("warped to '{}' at ({},{})", m_map_name, warp.x, warp.y);
@@ -1409,13 +1439,20 @@ void in_game_screen::load_world_map()
 	// still stands, just without ground - so this never throws out of the spawn path.
 	try
 	{
+		// Tile sheet pixels are decoded lazily, per sheet, and this is the one place that is allowed to
+		// happen: everything the atlas needs is decoded inside this scope, so the saving is decoding
+		// FEWER sheets during the load rather than deferring any of them into a frame. A decode that
+		// escapes this scope is reported as a fault (tile_sheet_set.h).
+		const tile_sheet_load_scope load_scope;
+
 		const std::filesystem::path map_path =
 			m_context.asset_root / "data" / "maps" / (m_map_name + ".map");
 #ifdef DEF_CLAUDE_TESTING
 		const auto load_t0 = std::chrono::steady_clock::now();
 #endif
 		m_map = hb::shared::game::load_map(map_path);
-		// decode the tile sheets for the atlas (the minimap loads its own pre-baked group separately)
+		// the tile sheet group's directory for the atlas: frames + dimensions, no pixels yet (the minimap
+		// loads its own pre-baked group separately)
 		tile_sheet_set sheets(m_context.archives, "sprites/tiles");
 
 		// the active holiday (server-driven later; off by default) re-skins the building-interior ground.
@@ -1442,8 +1479,11 @@ void in_game_screen::load_world_map()
 		const auto load_t2 = std::chrono::steady_clock::now();
 		const auto as_ms = [](auto from, auto to)
 		{ return std::chrono::duration<double, std::milli>(to - from).count(); };
-		hb::log::info("map load timing: read+pak {:.1f} ms, atlas build {:.1f} ms", as_ms(load_t0, load_t1),
-		              as_ms(load_t1, load_t2));
+		// The two spans mean what they say now: sheet decode used to hide inside the first one (the
+		// group loaded eagerly), and since it is per sheet it belongs to the atlas build that asks for it.
+		hb::log::info("map load timing: map read + sheet directory {:.1f} ms, atlas build (incl. sheet "
+		              "decode) {:.1f} ms",
+		              as_ms(load_t0, load_t1), as_ms(load_t1, load_t2));
 #endif
 		if (!m_map_ready)
 		{
@@ -3743,6 +3783,12 @@ void in_game_screen::update_damage_numbers(double step_seconds)
 void in_game_screen::spawn_damage_number(int amount, double foot_world_x, double foot_world_y, bool is_heal)
 {
 	m_damage_numbers.push_back(damage_number{amount, foot_world_x, foot_world_y, 0.0, is_heal});
+#ifdef DEF_CLAUDE_TESTING
+	journal_record(journal_channel::visual_damage, "damage_number", [&](journal_fields& fields)
+	{
+		fields.add("amount", amount).add("heal", is_heal).add("x", foot_world_x).add("y", foot_world_y);
+	});
+#endif
 }
 
 const game::entity* in_game_screen::creature_at_cursor(int logical_x, int logical_y)
@@ -3991,6 +4037,20 @@ void in_game_screen::advance_along_path()
 		                     m_context.archives);
 	}
 	++m_path_index;
+#ifdef DEF_CLAUDE_TESTING
+	// a DELTA, at the tile boundary where the step is decided - not a per-frame position snapshot,
+	// which would fill the ring in seconds and say nothing get_state cannot
+	journal_record(journal_channel::state_player, "player_moved", [&](journal_fields& fields)
+	{
+		fields.add("from_x", from_x)
+			.add("from_y", from_y)
+			.add("to_x", next.x)
+			.add("to_y", next.y)
+			.add("direction", static_cast<int>(dir))
+			.add("running", running)
+			.add("predicted", true);
+	});
+#endif
 	if (m_networked)
 	{
 		send_move_request(from_x, from_y, next.x, next.y, dir, running);
@@ -4634,6 +4694,10 @@ void in_game_screen::reconcile_reject(int x, int y, std::uint8_t direction)
 {
 	// the server refused a predicted step: snap to its authoritative tile/facing and stop predicting.
 	// Snap (not lerp) so a reject/warp never drags the view across intervening tiles.
+#ifdef DEF_CLAUDE_TESTING
+	const int rejected_from_x = m_player.tile_x();
+	const int rejected_from_y = m_player.tile_y();
+#endif
 	m_player.set_tile(static_cast<std::int16_t>(x), static_cast<std::int16_t>(y));
 	m_player.set_direction(direction);
 	m_player.start_action(game::entity_action::stand_peace);
@@ -4642,6 +4706,20 @@ void in_game_screen::reconcile_reject(int x, int y, std::uint8_t direction)
 	m_has_move_goal = false;
 	m_unconfirmed_moves = 0;
 	hb::log::info("move rejected by server - snapped to authoritative tile ({},{})", x, y);
+#ifdef DEF_CLAUDE_TESTING
+	// the same event type as a predicted step, flagged so an agent can tell a snap from a walk
+	journal_record(journal_channel::state_player, "player_moved", [&](journal_fields& fields)
+	{
+		fields.add("from_x", rejected_from_x)
+			.add("from_y", rejected_from_y)
+			.add("to_x", x)
+			.add("to_y", y)
+			.add("direction", static_cast<int>(direction))
+			.add("running", false)
+			.add("predicted", false)
+			.add("reason", "move_reject");
+	});
+#endif
 }
 
 #ifdef DEF_CLAUDE_TESTING
@@ -5411,7 +5489,10 @@ void in_game_screen::play_sound_at(const game::entity& subject, std::string_view
 	}
 	const double world_x = subject.tile_x() * tile_pixels + tile_pixels / 2.0;
 	const double world_y = subject.tile_y() * tile_pixels + tile_pixels / 2.0;
-	m_context.audio.play(sound_id, world_x, world_y);
+	// tag the trigger with the entity that raised it: the mixer counts its per-sound voice cap per
+	// emitter, so every character's footfalls get their own allowance instead of the whole world
+	// sharing one (sound_manager::sound_source_id).
+	m_context.audio.play(sound_id, world_x, world_y, subject.id());
 }
 
 void in_game_screen::play_creature_sound(const remote_entity& remote, sound_bindings::creature_sound action)
@@ -5681,6 +5762,9 @@ void in_game_screen::handle_event(const event& incoming)
 	{
 		m_player.set_combat_stance(!m_player.is_combat_stance());
 		hb::log::info("stance {}", m_player.is_combat_stance() ? "combat" : "peace");
+#ifdef DEF_CLAUDE_TESTING
+		journal_stance_changed();
+#endif
 		return;
 	}
 #ifdef DEF_CLAUDE_TESTING
@@ -5798,6 +5882,9 @@ void in_game_screen::handle_event(const event& incoming)
 					{
 						m_context.audio.play_ui_click();
 						m_player.set_combat_stance(!m_player.is_combat_stance());
+#ifdef DEF_CLAUDE_TESTING
+						journal_stance_changed();
+#endif
 					}
 				}
 				else
@@ -6744,6 +6831,19 @@ void in_game_screen::poll_network()
 					hb::log::info("remote {} appeared: object {} (display {}) at ({},{})",
 					              is_creature ? "creature" : "player", appeared->object_id,
 					              appeared->display_id, appeared->x, appeared->y);
+#ifdef DEF_CLAUDE_TESTING
+					journal_record(journal_channel::state_entity, "entity_appeared", [&](journal_fields& fields)
+					{
+						fields.add("object_id", appeared->object_id)
+							.add("kind", is_creature ? "creature" : "player")
+							.add("display_id", appeared->display_id)
+							.add("name", remote.display_name)
+							.add("creature_id", remote.creature_id)
+							.add("x", appeared->x)
+							.add("y", appeared->y)
+							.add("dead", appeared->dead != 0);
+					});
+#endif
 				}
 			}
 			else if (id == hb::shared::net::message_id::entity_moved)
@@ -6774,6 +6874,12 @@ void in_game_screen::poll_network()
 						// removes it when the fade completes) rather than popping it instantly
 						found->second.fade_elapsed = 0.0;
 						hb::log::info("remote entity {} retired (corpse fading)", vanished->object_id);
+#ifdef DEF_CLAUDE_TESTING
+						journal_record(journal_channel::state_entity, "entity_left", [&](journal_fields& fields)
+						{
+							fields.add("object_id", vanished->object_id).add("reason", "retired");
+						});
+#endif
 					}
 					else
 					{
@@ -6781,6 +6887,12 @@ void in_game_screen::poll_network()
 						// Its footstep watch rides on the entity, so it goes with it.
 						m_remote_entities.erase(vanished->object_id);
 						hb::log::info("remote entity vanished: object {}", vanished->object_id);
+#ifdef DEF_CLAUDE_TESTING
+						journal_record(journal_channel::state_entity, "entity_left", [&](journal_fields& fields)
+						{
+							fields.add("object_id", vanished->object_id).add("reason", "out_of_view");
+						});
+#endif
 					}
 				}
 			}
@@ -7299,6 +7411,11 @@ void in_game_screen::poll_network()
 #endif
 		}
 	}
+#ifdef DEF_CLAUDE_TESTING
+	// ONE place catches every path that can move a stat (entry, entity_hp, vitals_update,
+	// entity_experience, an accepted allocate) instead of four hand-maintained emission sites
+	journal_stat_deltas();
+#endif
 	if (!alive && m_phase == phase::connecting)
 	{
 		hb::log::warning("world connection dropped before entry");
@@ -8625,6 +8742,70 @@ void in_game_screen::render(renderer& target)
 }
 
 #ifdef DEF_CLAUDE_TESTING
+void in_game_screen::journal_stance_changed()
+{
+	journal_record(journal_channel::state_player, "stance_changed", [this](journal_fields& fields)
+	{
+		const bool combat = m_player.is_combat_stance();
+		fields.add("stance", combat ? "combat" : "peace").add("combat", combat);
+	});
+}
+
+void in_game_screen::journal_stat_deltas()
+{
+	agent_journal& journal = agent_journal::get();
+	if (!journal.enabled(journal_channel::state_player))
+	{
+		// the mirror deliberately stays where it was: switching the channel back on then reports every
+		// stat that moved while it was off, as one delta each, rather than losing them
+		return;
+	}
+	// the seven primary attributes, in the wire order the server streams them
+	static constexpr std::array<std::string_view, 7> attribute_names{"str", "vit", "dex", "int",
+	                                                                 "mag", "spi", "agi"};
+	const auto report = [](std::string_view stat, std::int64_t value, std::int64_t previous)
+	{
+		journal_record(journal_channel::state_player, "player_stat_changed", [&](journal_fields& fields)
+		{
+			fields.add("stat", stat).add("value", value).add("previous", previous);
+		});
+	};
+	const auto compare_int = [&](std::string_view stat, int live, int& mirrored)
+	{
+		if (live != mirrored)
+		{
+			report(stat, live, mirrored);
+			mirrored = live;
+		}
+	};
+	compare_int("hp", m_vitals.hp, m_journal_vitals.hp);
+	compare_int("max_hp", m_vitals.max_hp, m_journal_vitals.max_hp);
+	compare_int("mp", m_vitals.mp, m_journal_vitals.mp);
+	compare_int("max_mp", m_vitals.max_mp, m_journal_vitals.max_mp);
+	compare_int("sp", m_vitals.sp, m_journal_vitals.sp);
+	compare_int("max_sp", m_vitals.max_sp, m_journal_vitals.max_sp);
+	compare_int("hunger", m_vitals.hunger, m_journal_vitals.hunger);
+	compare_int("max_hunger", m_vitals.max_hunger, m_journal_vitals.max_hunger);
+	compare_int("level", m_vitals.level, m_journal_vitals.level);
+	compare_int("unspent_points", m_stats.unspent_points, m_journal_stats.unspent_points);
+	if (m_vitals.experience != m_journal_vitals.experience)
+	{
+		report("experience", static_cast<std::int64_t>(m_vitals.experience),
+		       static_cast<std::int64_t>(m_journal_vitals.experience));
+		m_journal_vitals.experience = m_vitals.experience;
+	}
+	if (m_vitals.experience_next != m_journal_vitals.experience_next)
+	{
+		report("experience_next", static_cast<std::int64_t>(m_vitals.experience_next),
+		       static_cast<std::int64_t>(m_journal_vitals.experience_next));
+		m_journal_vitals.experience_next = m_vitals.experience_next;
+	}
+	for (std::size_t i = 0; i < attribute_names.size(); ++i)
+	{
+		compare_int(attribute_names[i], m_stats.attributes[i], m_journal_stats.attributes[i]);
+	}
+}
+
 std::string in_game_screen::agent_probe(int logical_x, int logical_y)
 {
 	nlohmann::json probe;

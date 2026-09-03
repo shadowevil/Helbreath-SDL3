@@ -7,6 +7,8 @@
 #include "shared/game/tile_registry.h" // tile_pixels (the world-pixels -> tiles conversion)
 #include "shared/util/log.h"
 
+#include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
+
 #include <miniaudio.h>
 
 #include <algorithm>
@@ -24,22 +26,38 @@ namespace hb::client
 namespace
 {
 
+#ifdef DEF_CLAUDE_TESTING
+// Why a trigger was refused, as the agent journal's sound_refused reason. This is the closed set the
+// bridge contract names (design/plans/agent_bridge_streaming.md); the per-sound cap reports two of
+// them because it is counted per (id, EMITTER): with a real emitter it is that source hitting its own
+// allowance, and with no emitter (source 0 - UI clicks, world events, a spell volley, all sharing one
+// bucket) it is the sound's own allowance.
+constexpr std::string_view refused_cooldown = "cooldown";
+constexpr std::string_view refused_per_sound_cap = "per_sound_cap";
+constexpr std::string_view refused_per_source_cap = "per_source_cap";
+constexpr std::string_view refused_out_of_range = "out_of_range";
+constexpr std::string_view refused_budget_full = "budget_full";
+
+// Records one refused trigger. This is the event that would have made the footstep concurrency bug
+// self-evident, so it is a first-class event rather than a log line. It lands on client.warnings -
+// a refusal is a recoverable client fault, and grouping it by severity is what lets an agent watch
+// for "something went wrong" without knowing this event exists.
+void record_sound_refused(std::string_view sound_id, sound_source_id source, std::string_view reason)
+{
+	journal_record(journal_channel::client_warnings, "sound_refused", [&](journal_fields& fields)
+	{
+		fields.add("id", sound_id).add("source", source).add("reason", reason);
+	});
+}
+#endif
+
 // The global voice budget. When full, the quietest non-looping voice is stolen (oldest wins a tie);
 // protected loops are never stolen, so an ambiance bed cannot be cut off by an effect burst.
 constexpr int voice_budget = 32;
 
-// PER-SOUND concurrency: how many copies of one id may be alive at once. The 1999 client capped each
-// sound at 2; that cap was dropped when this mixer was built and is REINSTATED here (user, 2026-08-02)
-// because spells expose what the global budget cannot catch - a volley fires its shots in a single
-// frame, so eight bolts stack eight copies of one launch sound instantly and it reads as a blare.
-//
-// It is a different lever from sound_def::cooldown_ms, and both are needed: the cooldown is a RATE
-// limit (minimum gap between retriggers) and simultaneous shots defeat it entirely, while this bounds
-// how many are audible together and does nothing about a fast repeat over time.
-//
-// Loops are exempt - a bed is one voice by construction, and the ambiance crossfade deliberately runs
-// two passes of the SAME id while it dissolves, which this would otherwise refuse.
-constexpr int max_voices_per_sound = 2;
+// PER-SOUND concurrency is authored per sound now (sound_def::max_voices, defaulting to
+// sound_catalog::default_max_voices_per_sound) and counted per EMITTER. Both the default's reasoning
+// and the per-emitter rule are documented at the point of enforcement, in impl::start_voice.
 
 // stop() fades a loop out over this instead of cutting, matching the standard screen-fade feel.
 constexpr double voice_stop_fade_seconds = 0.25;
@@ -153,6 +171,9 @@ struct sound_manager::impl
 		std::uint64_t started_at_ms = 0;   // steal-oldest tiebreak
 		float current_gain = 0.0f;         // last applied effective volume (steal-quietest metric)
 		std::string id;                    // catalog id, for logs
+		// the emitter this voice belongs to, so the per-sound cap is counted per source (start_voice);
+		// no_sound_source is the shared bucket for everything with no entity behind it.
+		sound_source_id source = no_sound_source;
 	};
 
 	// one music deck: the current track plus the previous one crossfading out.
@@ -414,9 +435,10 @@ struct sound_manager::impl
 	}
 
 	// starts a voice for the definition. positional coords are world pixels; pass the listener
-	// position for a flat trigger. Returns the slot index or -1.
+	// position for a flat trigger. `source` is the emitter the per-sound cap is counted against.
+	// Returns the slot index or -1.
 	int start_voice(const sound_catalog::sound_def& def, bool force_loop, double world_x, double world_y,
-	                float rate = 1.0f)
+	                float rate = 1.0f, sound_source_id source = no_sound_source)
 	{
 		if (!ready)
 		{
@@ -428,24 +450,57 @@ struct sound_manager::impl
 			const auto last = last_trigger.find(def.id);
 			if (last != last_trigger.end() && now - last->second < static_cast<std::uint64_t>(def.cooldown_ms))
 			{
+#ifdef DEF_CLAUDE_TESTING
+				record_sound_refused(def.id, source, refused_cooldown);
+#endif
 				return -1; // retriggered inside its cooldown window - the anti-spam guard
 			}
 		}
-		// per-sound concurrency (see max_voices_per_sound). Loops are exempt: a bed is one voice by
-		// construction, and the ambiance crossfade runs two passes of the same id on purpose.
+		// PER-SOUND, PER-EMITTER concurrency: how many copies of one id ONE source may have alive at
+		// once (sound_def::max_voices, default sound_catalog::default_max_voices_per_sound = 2).
+		//
+		// The 1999 client capped each sound at 2; that cap was dropped when this mixer was built and is
+		// REINSTATED here (user, 2026-08-02) because spells expose what the global budget cannot catch -
+		// a volley fires its shots in a single frame, so eight bolts stack eight copies of one launch
+		// sound instantly and it reads as a blare. It is a different lever from sound_def::cooldown_ms,
+		// and both are needed: the cooldown is a RATE limit (a minimum gap between retriggers) that
+		// simultaneous shots defeat entirely, while this bounds how many are audible together and does
+		// nothing about a fast repeat over time.
+		//
+		// 2 is now the DEFAULT rather than an absolute, because it is wrong for a sound that overlaps
+		// ITSELF by design: a running character's footfalls land every ~150 ms against a longer clip, so
+		// a flat 2 refused every third step of their own run. Such a sound raises its own max_voices in
+		// sounds.json and nothing else loses the blare guard.
+		//
+		// And the count matches BOTH the id and the emitter. Counting by id alone meant one nearby
+		// runner held the entire footstep allowance for everybody, so no other player could be heard at
+		// all - the cap is meant to keep one source from blaring, not to ration a sound across the
+		// world. Thinning out a crowded town stays the GLOBAL voice budget's job (acquire_slot steals
+		// the quietest, which drops the most distant footsteps first).
+		//
+		// Loops are exempt: a bed is one voice by construction, and the ambiance crossfade deliberately
+		// runs two passes of the SAME id while it dissolves, which this would otherwise refuse.
 		if (!(def.loop || force_loop))
 		{
 			int live = 0;
 			for (const voice_slot& slot : voices)
 			{
-				if (slot.in_use && !slot.looping && !slot.stopping && slot.id == def.id)
+				if (slot.in_use && !slot.looping && !slot.stopping && slot.id == def.id &&
+				    slot.source == source)
 				{
 					++live;
 				}
 			}
-			if (live >= max_voices_per_sound)
+			if (live >= def.max_voices)
 			{
-				log::debug("sound '{}' already has {} voices - not stacking another", def.id, live);
+				// name the SOURCE as well as the sound: an id-only line could not tell "my own footsteps
+				// are being dropped" from "someone else is eating the budget" (source 0 = no emitter).
+				log::debug("sound '{}' already has {} voice(s) from source {} (max {}) - not stacking another",
+				           def.id, live, source, def.max_voices);
+#ifdef DEF_CLAUDE_TESTING
+				record_sound_refused(def.id, source,
+				                     source == no_sound_source ? refused_per_sound_cap : refused_per_source_cap);
+#endif
 				return -1;
 			}
 		}
@@ -457,6 +512,9 @@ struct sound_manager::impl
 			const double dist_tiles = std::max(std::abs(world_x - listener_x), std::abs(world_y - listener_y)) / tile_size;
 			if (dist_tiles >= audible_radius_tiles)
 			{
+#ifdef DEF_CLAUDE_TESTING
+				record_sound_refused(def.id, source, refused_out_of_range);
+#endif
 				return -1;
 			}
 		}
@@ -469,6 +527,9 @@ struct sound_manager::impl
 		if (index < 0)
 		{
 			log::debug("voice budget full of protected loops - '{}' dropped", def.id);
+#ifdef DEF_CLAUDE_TESTING
+			record_sound_refused(def.id, source, refused_budget_full);
+#endif
 			return -1;
 		}
 		voice_slot& slot = voices[static_cast<std::size_t>(index)];
@@ -509,6 +570,7 @@ struct sound_manager::impl
 		slot.base_gain = def.gain;
 		slot.started_at_ms = now;
 		slot.id = def.id;
+		slot.source = source;
 		// `rate` RESAMPLES the clip: 2.0 plays it in half the time. miniaudio's pitch control is that
 		// resampler, so a rate change moves the pitch with the speed - which is the intent wherever a clip
 		// has to fill a window it was not authored for (a spell wind-up scaled to its cast time). It
@@ -537,6 +599,15 @@ struct sound_manager::impl
 		last_trigger[def.id] = now;
 		log::debug("sound play: {} ({}){}", def.id, slot.looping ? "loop" : "one-shot",
 		           slot.positional ? " positional" : "");
+#ifdef DEF_CLAUDE_TESTING
+		journal_record(journal_channel::audio_sound, "sound_play", [&](journal_fields& fields)
+		{
+			fields.add("id", def.id)
+				.add("source", source)
+				.add("looping", slot.looping)
+				.add("positional", slot.positional);
+		});
+#endif
 		return index;
 	}
 
@@ -746,20 +817,21 @@ void sound_manager::advance_ambiance_bed(double frame_seconds)
 	}
 }
 
-void sound_manager::play(std::string_view sound_id)
+void sound_manager::play(std::string_view sound_id, sound_source_id source)
 {
 	// flat trigger: positional sounds play as if at the listener (centered, no attenuation)
-	play(sound_id, m_impl->listener_x, m_impl->listener_y);
+	play(sound_id, m_impl->listener_x, m_impl->listener_y, source);
 }
 
-void sound_manager::play(std::string_view sound_id, double world_x, double world_y)
+void sound_manager::play(std::string_view sound_id, double world_x, double world_y,
+                         sound_source_id source)
 {
 	const sound_catalog::sound_def* def = sound_catalog::get(sound_id);
 	if (def == nullptr)
 	{
 		return; // undeclared ids are harmless no-ops so trigger seams can precede their assets
 	}
-	static_cast<void>(m_impl->start_voice(*def, false, world_x, world_y));
+	static_cast<void>(m_impl->start_voice(*def, false, world_x, world_y, 1.0f, source));
 }
 
 void sound_manager::play_at_rate(std::string_view sound_id, double world_x, double world_y, float rate)
@@ -917,6 +989,16 @@ void sound_manager::stop_music()
 
 void sound_manager::play_ui_click()
 {
+#ifdef DEF_CLAUDE_TESTING
+	// This is the central UI activation seam every widget routes through, so it is also where the
+	// journal learns that a click was CONSUMED by a control rather than falling through to the world.
+	// The client has no named-button model, so the event says a button fired on this frame, not which
+	// one - which is still what a driving agent needs to know its injected click landed.
+	journal_record(journal_channel::ui_button, "button_activated", [](journal_fields& fields)
+	{
+		fields.add("via", "ui_click");
+	});
+#endif
 	play(ui_click_sound_id);
 }
 

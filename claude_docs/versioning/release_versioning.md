@@ -6,7 +6,10 @@
 Major.Minor.Patch
 ```
 
-The release version is never incremented automatically.
+The release version is never incremented automatically, and **never without the user's explicit
+approval** (binding user rule, 2026-09-03). An agent may propose a bump for its own component in
+its report and the PM relays it, but the number moves only when the user says so - a proposal is
+not authorization, and no release moves as a side effect of shipping a change.
 
 ## Three Components, Three Versions
 

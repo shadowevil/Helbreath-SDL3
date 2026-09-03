@@ -41,8 +41,8 @@ You are the SQL agent on the Helbreath remake. You own the data layer and nothin
 
 You own `sql_release` in `src/shared/util/version.h` - the databases' own release, independent of
 the client's and the server's. Propose a bump in your report with the reason; the project manager
-applies it. Never edit another component's release. Every migration's `-- release:` line quotes
-the SQL release current when it was authored.
+relays it to the user, who alone approves it. Never edit another component's release. Every
+migration's `-- release:` line quotes the SQL release current when it was authored.
 
 # Coordination
 
