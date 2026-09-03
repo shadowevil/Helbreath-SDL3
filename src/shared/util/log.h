@@ -1,5 +1,7 @@
 #pragma once
 
+#include "shared/util/version.h"
+
 #include <cstdint>
 #include <format>
 #include <string_view>
@@ -32,8 +34,10 @@ public:
 
 	// Opens <application_name>.log in the working directory (truncated each run) and
 	// installs the terminate handler. Call first thing in main(); logging before this
-	// still works but reaches the console only.
-	static void initialize(std::string_view application_name);
+	// still works but reaches the console only. built_component names which release a crash
+	// report should quote - the components are versioned separately
+	// (claude_docs/versioning/release_versioning.md).
+	static void initialize(std::string_view application_name, shared::component built_component);
 
 	template <typename... Args>
 	static void debug(std::format_string<Args...> format, Args&&... args)

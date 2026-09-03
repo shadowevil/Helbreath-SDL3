@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- Item defense: a defense value on the item definition, contributed to the wearer when the piece is equipped.
 -- RULE (server-enforced at load, both the gameplay loader and the client-cache loader): ONLY item_type = armor
 -- (2) items carry defense. A non-zero defense on any other item type is ignored (zeroed + logged) - a

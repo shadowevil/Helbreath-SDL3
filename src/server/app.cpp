@@ -13,12 +13,12 @@
 #include "shared/db/database.h"
 #include "shared/db/schemas.h"
 #include "shared/game/spawn.h"
-#include "shared/game/version.h"
 #include "shared/net/ports.h"
 #include "shared/net/tcp_socket.h"
 #include "shared/util/claude_testing.h"
 #include "shared/util/config.h"
 #include "shared/util/log.h"
+#include "shared/util/version.h"
 
 #include <filesystem>
 #include <string>
@@ -206,7 +206,12 @@ bool run_self_test(const map_service& maps)
 
 int run(int argc, char** argv)
 {
-	log::info("Helbreath World Server {}", hb::shared::build_description());
+	log::info("Helbreath World Server {}", hb::shared::version_string(hb::shared::component::server));
+	log::info("source state: {} ({})", hb::shared::commit_sha(),
+	          hb::shared::source_clean() ? "clean" : "dirty working tree, build id is a fingerprint");
+	// The databases are versioned apart from the servers (claude_docs/versioning/release_versioning.md),
+	// so the release the shipped migrations belong to is worth stating alongside.
+	log::info("database release {}", hb::shared::release_version(hb::shared::component::sql));
 
 	// "--run-seconds <n>": exit after n seconds. "--self-test": run the in-process spawn /
 	// reservation checks and exit. Both are test/automation only.

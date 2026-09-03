@@ -5,6 +5,7 @@
 #include <functional>
 #include <map>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -23,6 +24,42 @@ using row = std::map<std::string, value>;
 // A simple AND-combined equality condition set: where{{"name", name}, {"realm", 1}}.
 // (Richer comparisons arrive when a system needs them.)
 using where = std::map<std::string, value>;
+
+// The table every database carries recording which migrations have been applied to it. Created
+// and written by the migration runner alone - call sites read it, never write it
+// (claude_docs/versioning/database_versioning.md).
+inline constexpr std::string_view migration_table = "schema_migrations";
+
+// Recorded when a migration file declares no "-- release:" header line.
+inline constexpr std::string_view unspecified_release = "unspecified";
+
+// One row of the migration table: the record of a migration applied to this database.
+struct applied_migration
+{
+	// NNNN filename prefix - the schema version this migration stamps into PRAGMA user_version.
+	int version = 0;
+
+	// The hand-assigned release the migration shipped in, from its "-- release:" header line
+	// (claude_docs/versioning/release_versioning.md). unspecified_release when it declared none.
+	std::string release_version;
+
+	// Filename text after the NNNN_ prefix.
+	std::string description;
+
+	// FNV-1a 64 of the migration file's bytes, lowercase hex - detects a migration edited after
+	// it was applied, which append-only authoring forbids.
+	std::string checksum;
+
+	// UTC "YYYY-MM-DD HH:MM:SS". Not a real time on a backfilled row.
+	std::string applied_at;
+
+	// Full version string of the binary that applied it, e.g. "0.0.1-alpha:DEV.40648+50811".
+	std::string applied_by_build;
+
+	// True when the row was reconstructed on open for a migration applied before this table
+	// existed: its version and checksum are real, its timestamp and build are not.
+	bool backfilled = false;
+};
 
 // A SQLite database with a structured access layer (design/decisions.md, server data
 // architecture): call sites never write SQL - they use explicit insert / update /
@@ -66,6 +103,10 @@ public:
 
 	[[nodiscard]] std::int64_t count(const std::string& table, const where& condition);
 
+	// Every migration applied to this database, oldest first - the answer to "what is in here
+	// and which release did it come from". Empty before open().
+	[[nodiscard]] std::vector<applied_migration> migration_history();
+
 	// RAII transaction: commit() or destruction rolls back.
 	class transaction
 	{
@@ -85,6 +126,7 @@ public:
 
 private:
 	[[nodiscard]] bool exec_raw(const char* sql);
+	[[nodiscard]] bool ensure_migration_table();
 	[[nodiscard]] bool apply_migrations(const std::filesystem::path& migrations_dir);
 	[[nodiscard]] int get_schema_version();
 

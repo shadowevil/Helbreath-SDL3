@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- player.db schema v2: characters.
 -- One row per character, owned by an account. Per-character data hangs off this table
 -- in sub-tables (position, future items/skills) to keep any one table from bloating;

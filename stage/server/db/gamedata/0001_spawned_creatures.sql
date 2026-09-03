@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- gamedata.db schema v1: live spawned creature/NPC instances - the world's runtime population.
 -- Unlike the original Helbreath, creature state PERSISTS across reboots and long offline periods:
 -- the world server loads this table at boot and resumes the population (a damaged creature stays

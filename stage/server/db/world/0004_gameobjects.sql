@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- world.db schema v4: static world objects (the "gameobjects" plane).
 -- Each row is ONE placed object at a tile, identified by a SINGLE stable store id
 -- (object_id) - exactly like a map tile carries a single tile_id. That id addresses the

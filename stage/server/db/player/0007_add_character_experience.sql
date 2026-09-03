@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- player.db schema v7: persisted experience progress.
 -- Per-level storage: `experience` is the experience earned INTO the current level (it resets to the
 -- overflow on each level-up), NOT a cumulative total. The level itself lives in the existing `level`

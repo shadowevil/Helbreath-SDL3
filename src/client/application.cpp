@@ -2,9 +2,9 @@
 
 #include "screen.h" // simulation tick constants (shared with screens)
 
-#include "shared/game/version.h"
 #include "shared/net/tcp_socket.h"
 #include "shared/util/log.h"
+#include "shared/util/version.h"
 
 #include <charconv>
 #include <chrono>
@@ -126,7 +126,9 @@ application_config parse_arguments(int argc, char** argv)
 
 application::application(const application_config& config, game& active_game)
 	: m_config(config),
-	  m_window(std::format("Helbreath {}", hb::shared::build_description()), m_config.graphics),
+	  // the canonical version carries the channel, so a DEV or TEST window can never be mistaken
+	  // for a production one (claude_docs/versioning/version_display.md)
+	  m_window(std::format("Helbreath {}", hb::shared::version_string(hb::shared::component::client)), m_config.graphics),
 	  m_renderer(m_window, m_config.graphics, native_width, native_height),
 	  m_game(active_game)
 {
@@ -135,8 +137,10 @@ application::application(const application_config& config, game& active_game)
 int application::run()
 {
 	log::info("Helbreath Client {} - {}x{}, renderer: {}",
-	          hb::shared::build_description(), native_width, native_height,
+	          hb::shared::version_string(hb::shared::component::client), native_width, native_height,
 	          m_renderer.get_backend_name());
+	log::info("source state: {} ({})", hb::shared::commit_sha(),
+	          hb::shared::source_clean() ? "clean" : "dirty working tree, build id is a fingerprint");
 
 	// network screens (account creation, login) open sockets on demand
 	if (!hb::shared::net::tcp_socket::startup())

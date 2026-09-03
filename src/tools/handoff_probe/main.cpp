@@ -197,7 +197,7 @@ int main(int argc, char** argv)
 	static_cast<void>(argv);
 	return 0;
 #else
-	hb::log::initialize("handoff_probe");
+	hb::log::initialize("handoff_probe", hb::shared::component::server);
 	std::string login_host = "127.0.0.1";
 	std::string account = "probe";
 	std::string password = "probe123";

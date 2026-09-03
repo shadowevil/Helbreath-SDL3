@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- world.db schema v12: per-map combat damage permission.
 -- damage_allowed = 1 means combat damage is permitted anywhere on the map (wilderness, dungeons, towns
 -- by default); = 0 marks a whole map as a safe zone (buildings/shop interiors) where a swing animates but

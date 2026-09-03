@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- world.db schema v34: the first CLOTHING garments + the first RESOURCE drops, plus the per-item sex
 -- restriction that gates gender-locked garments (the Skirt is female-only). Enum codes (item_type
 -- clothing/resource, item_sub_type feet/shirt/leggings, material_type cloth/leather, sex_requirement)

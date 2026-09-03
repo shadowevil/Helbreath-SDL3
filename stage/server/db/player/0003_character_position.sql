@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- player.db schema v3: per-character world position (a sub-table off characters).
 -- One row per character. map_name is the map's stable internal name (a player.db ->
 -- world.db numeric reference cannot be enforced across separate databases, so the name

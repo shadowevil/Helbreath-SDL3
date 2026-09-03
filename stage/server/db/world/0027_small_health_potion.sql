@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- world.db schema v27: the third item - the Small Health Potion (the first consumable, adds to the
 -- items from 0023/0024). display_id 33 = the small-health-potion model (client display catalog). Not
 -- worn (equip_position 0), made of glass (material 3), a consumable (item_type 3) of sub-type potion

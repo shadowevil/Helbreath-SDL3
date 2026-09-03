@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- world.db schema v41: seed the two shipping shops (docs/plans/shop-dialog.md, phase 2b) and price the
 -- catalog. Marta (creature 'shopkeeper_weapon') is a plain shopkeeper (buy + sell); Tom (creature 'tom',
 -- the smithy) is the blacksmith and the ONLY repair-capable shop (buy + sell + repair).

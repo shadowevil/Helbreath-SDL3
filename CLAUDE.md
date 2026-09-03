@@ -4,7 +4,7 @@ Ground-up C++20 remake of the 1999 Helbreath MMORPG.
 
 - `src/` — all our MSBuild projects (shared, client, server, loginserver, tools) + `props/common.props`.
 - `design/` — living design docs: `decisions.md` (the decisions ledger - architecture, asset pipeline, fidelity strategy; update it when decisions land) plus `decisions/` deep-dives, `plans/`, `combat_design.md`, and `effects.md` (the ONLY spec for the effect/spell JSON schema, staged effects, tile patterns and pivot authoring - read it before editing `effects.json` or `spells.json`).
-- `claude_docs/` — stable working rules: `environment.md` (build/run/verify, the shells, the deploy chain, the DBs - read before running anything), `assets.md` (all game data lives inside the `.hba` archives; the archive→data map, the edit loop, pivot authoring), `coding_standards.md` (full standards, incl. the UI-kit reuse rules §14 and window-resolution UI layout §15; summary below), `changelog_format.md` (exact `changelog.md` entry format; summarized under git/backups below), `agent_bridge_playbook.md` (drive the RUNNING client over the MCP bridge - read before driving it), and `hba-workbench-mcp.md` (drive the HBA Workbench to edit `.hba` archives). The kanban board documents itself at `GET /api/docs` - see the kanban section below.
+- `claude_docs/` — stable working rules: `environment.md` (build/run/verify, the shells, the deploy chain, the DBs - read before running anything), `assets.md` (all game data lives inside the `.hba` archives; the archive→data map, the edit loop, pivot authoring), `coding_standards.md` (full standards, incl. the UI-kit reuse rules §14 and window-resolution UI layout §15; summary below), `versioning/` (the versioning standard - release numbering, Build IDs, and the per-environment build rules; see below), `changelog_format.md` (exact entry format for the two changelogs; summarized under git/backups below), `team_workflow.md` (the SQL / Server / Client agent split, who owns what, how they coordinate - read before dispatching or accepting work; see below), `agent_bridge_playbook.md` (drive the RUNNING client over the MCP bridge - read before driving it), and `hba-workbench-mcp.md` (drive the HBA Workbench to edit `.hba` archives). The kanban board documents itself at `GET /api/docs` - see the kanban section below.
 - `stage/` — the durable source asset tree the build deploys from (`client/data/*.hba`, `server/db`, `shared/maps`).
 - `bin/` — the self-contained runtime (`bin/client`, `bin/server`); each build deploys assets here. Run the game from here. NOTE the exe deploy is asymmetric: the CLIENT exe refreshes every build, but the server/loginserver exes move only when `dev_servers.ps1` restarts — see `claude_docs/environment.md` §2.
 - `build/` — throw-away build output (obj + bin); fully regenerable, never committed.
@@ -22,7 +22,60 @@ Build: `& "C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current
 - **Screenshot hygiene**: `build/screenshots/` gets cleared when it exceeds ~20MB, unless the current task is expected to produce many screenshots. Check size when adding captures. Prune only your own renders — the user's recordings live here too.
 - **One `.hba` open at a time** in the Workbench; always pass `archive` explicitly to `save_archive` (its default is the ACTIVE archive, not the one you edited); close the app with the `quit` tool, never `taskkill`. Verify a save by re-reading the value from disk — a success message is not proof the bytes changed.
 - **Never blanket-kill `client.exe`** — a running one may be the user testing. Track the PIDs you launch and stop only those; a build failing with `LNK1168` means the exe is locked, so ask the user to close it.
-- **Maintain `changelog.md`** (repo root) for every completed change: it always holds exactly **one living entry** for everything pending since the last commit (run `git status --porcelain` first — clean tree -> fresh entry; dirty tree with a non-empty file -> merge into the existing entry, never stack a second). **Keep it short and concise** — terse one-sentence bullets and a brief one-to-two-sentence summary; record what changed for a non-coder, never how it was built. Exact entry format and rationale in `claude_docs/changelog_format.md`.
+- **Maintain the two changelogs** (repo root) for every completed change, as two steps. `user-changelog.md` is the end-user record — generalized fixes, additions and changes under `**Fixed**` / `**Added**` / `**Changed**` / `**Removed**`, no jargon or paths. `dev-changelog.md` is the technical record of the same set, split `### SQL` / `### Server (login/world)` / `### Client` / `### Project`, each with the same category sub-groups. Both hold exactly **one living entry**, share a title, and are **cleared at each commit** (run `git status --porcelain` first — clean tree -> fresh entries; dirty tree with a non-empty file -> merge into the existing entry, never stack a second). Write the dev entry first, then generalize it into the user entry. Terse one-sentence bullets throughout. `changelog.md` is retired. Exact format and rationale in `claude_docs/changelog_format.md`.
+
+## the team (binding — full rules in `claude_docs/team_workflow.md`)
+
+**You are the project manager.** Implementation is split across three specialist agents; the main
+session scopes, dispatches, builds, verifies, and owns everything the user sees. Agent definitions
+live in `.claude/agents/{sql,server,client}.md`.
+
+- **`sql`** owns `stage/server/db/**` and `src/shared/db/**` — schema, migrations, seed data, the
+  access layer. **`server`** owns `src/server/**` + `src/loginserver/**` and the server side of the
+  wire protocol. **`client`** owns `src/client/**`, the `.hba` assets and the client side of the wire
+  protocol. Anything owned by none of them — docs, build, versioning, tooling, kanban — is **project**
+  work and stays with the PM.
+- **Every agent may READ the whole repo; an agent may only WRITE inside its own area.** A change that
+  crosses a boundary is coordinated, never reached across.
+- **Two coordination pairs, and only two**: client <-> server share the packet contract (any new
+  field, changed size or changed meaning is agreed BEFORE either side is written, and both sides land
+  in the same change set); server <-> sql share the schema contract (columns and types agreed first,
+  SQL writes the migration, Server states the migration number its code now requires). **Client and
+  SQL have no direct channel** — data-shaped work goes through Server.
+- Agents do not spawn agents; only the PM dispatches, and independent agents go out in one message so
+  they run concurrently. If two agents disagree on a contract, neither implements — it goes to the PM.
+- Each agent reports its own **dev-changelog bullets**; the PM merges them and writes both changelogs.
+  Agents never edit `user-changelog.md` or `dev-changelog.md`.
+- Sub-agents write to kanban as `claude-helbreath/<job>` and are assigned as `claude/<job>`.
+- **PM-only, never delegated**: the user conversation and any blocking question, the `backup.ps1`
+  change set (taken BEFORE dispatching, purged after the user confirms), the build and its honest
+  result, both changelogs, kanban writes, and applying a release bump an agent proposed.
+
+## versioning (binding — full standard in `claude_docs/versioning/`)
+
+- **Version format**: `Major.Minor.Patch[-alpha|-beta]:<CHANNEL>.<High>+<Low>`, e.g.
+  `0.0.1-alpha:DEV.36941+45247`. Production alone omits its channel label.
+- **The two halves are different things.** `Major.Minor.Patch` + `alpha`/`beta` describe the
+  SIGNIFICANCE of a release and are assigned BY HAND in `src/shared/util/version.h` — never
+  incremented automatically, and never as a side effect of a change. The `<High>+<Low>` Build ID
+  identifies the SOURCE STATE and is generated per build; it never goes into tracked source.
+- **There is NO project-wide version — three components version independently**: `client_release`,
+  `server_release` (world + login as one) and `sql_release` (the databases), each its own line in
+  `version.h`. Bumping one never touches the others, and each agent owns its own. Every accessor
+  names its component (`version_string(component::client)`); there is no no-argument form. The
+  Build ID is NOT split — one build, one source state, so all three share it.
+- **DEV is the only environment stood up.** It is the default, may build from a dirty tree, and
+  fingerprints that tree deterministically. TEST and PROD are implemented and enforced but have
+  nothing to build for: both refuse a dirty tree, a non-Release configuration, or a missing
+  fresh-source assertion. **Environment rules must never leak into one another.**
+- Build IDs come from `src/tools/scripts/gen_build_id.ps1` via `shared.vcxproj`'s `GenerateBuildId`
+  target, into `build/generated/build_id_generated.h` (gitignored). Read
+  `claude_docs/versioning/implementation.md` before touching any of it.
+- **Databases carry the standard too.** Every migration declares the release it ships in with a
+  `-- release: <Major.Minor.Patch[-stage]>` header line, and every applied migration is recorded in the
+  `schema_migrations` table present in world, player and gamedata — version, release, description,
+  checksum, when it was applied and the Build ID that applied it. Migrations are **append-only**: never
+  edit, renumber or delete one, correct it with a new one.
 
 ## kanban board — bugs, issues, and who they are assigned to
 

@@ -6,7 +6,7 @@
 #include "screen_manager.h"
 
 #include "shared/game/sprite_sheet.h"
-#include "shared/game/version.h"
+#include "shared/util/version.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -132,8 +132,9 @@ void loading_screen::render(renderer& target)
 	m_context.font_regular.draw_text_shadowed(target, status, text_x, text_y, loading_text_color,
 	                                          loading_text_shadow);
 
-	// process-constant; formatted once instead of every frame
-	static const std::string version_line = std::format("client {}", hb::shared::build_description());
+	// The menu footer is a sanctioned place for the exact build (version_display.md), and a
+	// non-production build has to say so on sight. Process-constant, so it is formatted once.
+	static const std::string version_line = std::format("client {}", hb::shared::version_string(hb::shared::component::client));
 	m_context.font_regular.draw_text(target, version_line, version_x, version_y, version_color);
 }
 

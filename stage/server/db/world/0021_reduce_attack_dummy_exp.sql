@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- world.db schema v21: trim the Attack-Dummy's experience from 20-50 down to 20-30.
 -- Rather than inflate the whole stat-derived roster further to lift wild Slimes (13-28 at the v20 K=6 scale)
 -- up to the old 20-50 Attack-Dummy, bring the Attack-Dummy down to meet them. The reward ladder reads: the

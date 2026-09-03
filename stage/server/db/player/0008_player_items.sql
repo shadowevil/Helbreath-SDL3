@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- player.db schema v8: player-owned item instances (inventory / equipped / storage).
 -- One row per item instance a player owns. Follows the per-character sub-table convention from
 -- 0002_characters.sql (ON DELETE CASCADE) so deleting a character removes the items they carry.

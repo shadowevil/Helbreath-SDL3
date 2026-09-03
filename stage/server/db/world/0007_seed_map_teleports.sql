@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- world.db schema v7: seed map_teleports from the original per-map server config
 -- (original/Files/MAPDATA/<map>.txt "teleport-loc = sx sy DestMap dx dy dir"). dx/dy = -1
 -- means "use the destination map's initial spawn point" (resolved at warp time). Generated

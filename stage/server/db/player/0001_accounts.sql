@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- player.db schema v1: accounts.
 -- One row per registered account. Passwords are stored as a one-way hash plus a
 -- per-account salt (the server-side pepper lives in config, never here).

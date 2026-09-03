@@ -6,7 +6,7 @@
 
 int main(int argc, char** argv)
 {
-	hb::log::initialize("loginserver");
+	hb::log::initialize("loginserver", hb::shared::component::server);
 	try
 	{
 		return hb::server::login::run(argc, argv);

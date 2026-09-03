@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- player.db schema v9: per-instance usage charges on owned items (the item use-effect system).
 -- usage_count is how many activations the ACTIVE unit of this instance has already spent. When it
 -- reaches the item's max_usage (world.db items.max_usage) one unit is consumed - the stack quantity

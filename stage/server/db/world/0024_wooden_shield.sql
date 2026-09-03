@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- world.db schema v24: the second item - the Wooden Shield (adds to the items defined in 0023).
 -- display_id 22 = the 'woodshield' model (client display catalog). A left-hand (equip_position 7, the
 -- off-hand / shield slot) wood (material 2) armor (item_type 2) of sub-type shield (2); equippable,

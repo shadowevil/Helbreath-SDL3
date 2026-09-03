@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- The Aresden town-guard spawns were mis-seeded to the 'Tom' creature (corrected in world.db migration
 -- 0025). Any guards already spawned into the live population from those five spawns (creature_spawns
 -- 53-57) are stale Toms held in this cache; drop them so the world server re-rolls them from the corrected

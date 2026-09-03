@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- world.db schema v28: character-creation archetype presets. Dev-authored static content: the starting
 -- stat distributions the creation screen offers (Warrior/Mage/Archer/Support/Battlemage). A preset is a
 -- pure client-side convenience that pre-fills the steppers; the player may then freely edit within the

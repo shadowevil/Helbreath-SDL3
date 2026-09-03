@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- world.db schema v11: a stationary, harmless training Dummy a few tiles from the 'default' map's initial
 -- spawn point (134,37), so melee / dash / critical can be practiced right after entering the world. The
 -- Dummy creature is non-aggressive, deals no damage and has 20-90 HP; the seed pins it (wander 0) so it

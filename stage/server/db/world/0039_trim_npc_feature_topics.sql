@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- world.db schema v39: trim the NPC talk topics that promise unbuilt systems (shop / buy / sell / repair
 -- / train / quest / bounties / service). The 0038 seed carried these labels over from the old placeholder
 -- text; until those systems exist the buttons read as broken features, so they are removed for now. Only

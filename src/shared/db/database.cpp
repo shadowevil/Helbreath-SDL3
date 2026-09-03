@@ -1,14 +1,18 @@
 #include "shared/db/database.h"
 
+#include "shared/db/cell_readers.h"
 #include "shared/util/log.h"
+#include "shared/util/version.h"
 
 #include <sqlite/sqlite3.h>
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <fstream>
 #include <format>
 #include <iterator>
+#include <unordered_map>
 #include <vector>
 
 namespace hb::shared::db
@@ -158,13 +162,103 @@ private:
 	sqlite3_stmt* m_statement = nullptr;
 };
 
-// One discovered migration file: version parsed from its NNNN_ filename prefix.
+// One discovered migration file: version parsed from its NNNN_ filename prefix, release and
+// checksum taken from its contents once read.
 struct migration_file
 {
 	int version = 0;
 	std::filesystem::path path;
 	std::string description;
+	std::string release_version;
+	std::string checksum;
+	std::string sql;
 };
+
+// The header line a migration declares its release with, e.g. "-- release: 0.0.1-alpha"
+// (claude_docs/versioning/database_versioning.md).
+constexpr std::string_view release_marker = "-- release:";
+
+// Strips leading and trailing spaces, tabs and carriage returns.
+std::string_view trim(std::string_view text)
+{
+	constexpr std::string_view blanks = " \t\r";
+	const std::size_t first = text.find_first_not_of(blanks);
+	if (first == std::string_view::npos)
+	{
+		return {};
+	}
+	return text.substr(first, text.find_last_not_of(blanks) - first + 1);
+}
+
+// FNV-1a 64, rendered as 16 lowercase hex digits. Not a security hash - it exists to notice a
+// migration file whose bytes changed after it was applied.
+std::string content_checksum(std::string_view data)
+{
+	constexpr std::uint64_t offset_basis = 14695981039346656037ULL;
+	constexpr std::uint64_t prime = 1099511628211ULL;
+
+	std::uint64_t hash = offset_basis;
+	for (const char c : data)
+	{
+		hash ^= static_cast<std::uint64_t>(static_cast<std::uint8_t>(c));
+		hash *= prime;
+	}
+	return std::format("{:016x}", hash);
+}
+
+// Reads the "-- release:" declaration out of a migration's leading comment block. Returns
+// unspecified_release when the block ends without one - a missing declaration is a warning,
+// never a reason to refuse an otherwise valid migration.
+std::string parse_release_declaration(std::string_view sql)
+{
+	std::size_t start = 0;
+	while (start < sql.size())
+	{
+		std::size_t end = sql.find('\n', start);
+		if (end == std::string_view::npos)
+		{
+			end = sql.size();
+		}
+		const std::string_view line = trim(sql.substr(start, end - start));
+		if (line.starts_with(release_marker))
+		{
+			const std::string_view declared = trim(line.substr(release_marker.size()));
+			if (!declared.empty())
+			{
+				return std::string(declared);
+			}
+		}
+		else if (!line.empty() && !line.starts_with("--"))
+		{
+			break; // past the header block - the statements have started
+		}
+		start = end + 1;
+	}
+	return std::string(unspecified_release);
+}
+
+// UTC, second resolution: "2026-09-03 13:07:42".
+std::string utc_now()
+{
+	const auto now = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
+	return std::format("{:%Y-%m-%d %H:%M:%S}", now);
+}
+
+// The schema_migrations row for a migration. backfilled marks a row reconstructed on open for a
+// migration that ran before the table existed: its timestamp and build are this open, not the
+// original application, and the flag says so rather than letting the row read as fact.
+fields migration_row(const migration_file& step, bool backfilled)
+{
+	return fields{
+		{"version", static_cast<std::int64_t>(step.version)},
+		{"release_version", step.release_version},
+		{"description", step.description},
+		{"checksum", step.checksum},
+		{"applied_at", utc_now()},
+		{"applied_by_build", std::string(hb::shared::version_string(hb::shared::component::sql))},
+		{"backfilled", static_cast<std::int64_t>(backfilled ? 1 : 0)},
+	};
+}
 
 // Parses the leading decimal version from a stem like "0003_character_position".
 // Returns false when there is no leading digit (the file is skipped, not fatal).
@@ -197,6 +291,69 @@ bool read_text_file(const std::filesystem::path& path, std::string& out)
 	return !file.bad();
 }
 
+bool reconcile_history(database& db, const std::string& database_name,
+                       const std::vector<migration_file>& steps, int current)
+{
+	const std::string table(migration_table);
+	const std::vector<row> recorded = db.select(table, {"version", "checksum"}, {});
+
+	// A database migrated before this table existed has a schema version but no history. Its
+	// rows are reconstructed from the files it must already have run; backfilled = 1 marks them,
+	// because only the version and checksum are recoverable - the original time is not.
+	if (recorded.empty() && current > 0)
+	{
+		database::transaction guard(db);
+		for (const migration_file& step : steps)
+		{
+			if (step.version > current)
+			{
+				break; // sorted by version
+			}
+			if (db.insert(table, migration_row(step, true)) < 0)
+			{
+				log::error("{}: cannot backfill migration {} ({})", database_name, step.version,
+				           step.description);
+				return false;
+			}
+		}
+		if (!guard.commit())
+		{
+			log::error("{}: cannot backfill migration history", database_name);
+			return false;
+		}
+		log::info("{}: backfilled migration history through schema {}", database_name, current);
+		return true;
+	}
+
+	// Everything already applied should still hash to what is on disk. Migrations are
+	// append-only, so a mismatch means one was edited after it ran and the database no longer
+	// matches its own history - loud, but not fatal: the data is what it is.
+	std::unordered_map<int, std::string> by_version;
+	for (const row& entry : recorded)
+	{
+		by_version.emplace(static_cast<int>(cell_int(entry, "version")), cell_text(entry, "checksum"));
+	}
+	for (const migration_file& step : steps)
+	{
+		if (step.version > current)
+		{
+			break;
+		}
+		const auto found = by_version.find(step.version);
+		if (found == by_version.end())
+		{
+			log::warning("{}: migration {} ({}) is applied but has no history row", database_name,
+			             step.version, step.description);
+		}
+		else if (found->second != step.checksum)
+		{
+			log::warning("{}: migration {} ({}) changed since it was applied ({} -> {})", database_name,
+			             step.version, step.description, found->second, step.checksum);
+		}
+	}
+	return true;
+}
+
 } // namespace
 
 database::~database()
@@ -214,6 +371,23 @@ bool database::exec_raw(const char* sql)
 		return false;
 	}
 	return true;
+}
+
+bool database::ensure_migration_table()
+{
+	// Created by the runner rather than by a migration of its own: it has to exist before the
+	// first migration can be recorded, in every database, at whatever version it is already at
+	// (claude_docs/versioning/database_versioning.md).
+	return exec_raw(std::format("CREATE TABLE IF NOT EXISTS {} ("
+	                            "version INTEGER PRIMARY KEY, "
+	                            "release_version TEXT NOT NULL, "
+	                            "description TEXT NOT NULL, "
+	                            "checksum TEXT NOT NULL, "
+	                            "applied_at TEXT NOT NULL, "
+	                            "applied_by_build TEXT NOT NULL, "
+	                            "backfilled INTEGER NOT NULL DEFAULT 0)",
+	                            migration_table)
+	                    .c_str());
 }
 
 int database::get_schema_version()
@@ -251,13 +425,14 @@ bool database::open(const std::filesystem::path& path, const std::filesystem::pa
 		return false;
 	}
 
-	if (!apply_migrations(migrations_dir))
+	if (!ensure_migration_table() || !apply_migrations(migrations_dir))
 	{
 		close();
 		return false;
 	}
 
-	log::info("{}: open (schema {})", m_name, get_schema_version());
+	log::info("{}: open (schema {}, {} migrations recorded)", m_name, get_schema_version(),
+	          count(std::string(migration_table), {}));
 	return true;
 }
 
@@ -310,7 +485,31 @@ bool database::apply_migrations(const std::filesystem::path& migrations_dir)
 		}
 	}
 
+	// Every file is read up front: the pending ones need their statements, and the ones already
+	// applied need their release and checksum so history can be backfilled and drift noticed.
+	for (migration_file& step : steps)
+	{
+		if (!read_text_file(step.path, step.sql))
+		{
+			log::error("{}: cannot read migration {}", m_name, step.path.filename().string());
+			return false;
+		}
+		step.release_version = parse_release_declaration(step.sql);
+		step.checksum = content_checksum(step.sql);
+		if (step.release_version == unspecified_release)
+		{
+			log::warning("{}: migration {} ({}) declares no \"{}\" header - recorded as {}", m_name,
+			             step.version, step.description, release_marker, unspecified_release);
+		}
+	}
+
 	const int current = get_schema_version();
+	if (!reconcile_history(*this, m_name, steps, current))
+	{
+		return false;
+	}
+
+	const std::string table(migration_table);
 	for (const migration_file& step : steps)
 	{
 		if (step.version <= current)
@@ -318,24 +517,46 @@ bool database::apply_migrations(const std::filesystem::path& migrations_dir)
 			continue;
 		}
 
-		std::string sql;
-		if (!read_text_file(step.path, sql))
-		{
-			log::error("{}: cannot read migration {}", m_name, step.path.filename().string());
-			return false;
-		}
-
+		// The history row lands inside the migration's own transaction: a database can never
+		// end up migrated but unrecorded, or recorded but not migrated.
 		transaction guard(*this);
-		if (!exec_raw(sql.c_str()) ||
-		    !exec_raw(std::format("PRAGMA user_version = {}", step.version).c_str()) || !guard.commit())
+		if (!exec_raw(step.sql.c_str()) ||
+		    !exec_raw(std::format("PRAGMA user_version = {}", step.version).c_str()) ||
+		    insert(table, migration_row(step, false)) < 0 || !guard.commit())
 		{
 			log::error("{}: migration {} ({}) failed - refusing to run", m_name, step.version,
 			           step.description);
 			return false;
 		}
-		log::info("{}: migrated to schema {} ({})", m_name, step.version, step.description);
+		log::info("{}: migrated to schema {} ({}, release {})", m_name, step.version, step.description,
+		          step.release_version);
 	}
 	return true;
+}
+
+std::vector<applied_migration> database::migration_history()
+{
+	std::vector<applied_migration> history;
+	if (!is_open())
+	{
+		return history;
+	}
+
+	for (const row& entry : select(std::string(migration_table), {}, {}))
+	{
+		applied_migration record;
+		record.version = static_cast<int>(cell_int(entry, "version"));
+		record.release_version = cell_text(entry, "release_version");
+		record.description = cell_text(entry, "description");
+		record.checksum = cell_text(entry, "checksum");
+		record.applied_at = cell_text(entry, "applied_at");
+		record.applied_by_build = cell_text(entry, "applied_by_build");
+		record.backfilled = cell_int(entry, "backfilled") != 0;
+		history.push_back(std::move(record));
+	}
+
+	std::ranges::sort(history, {}, &applied_migration::version);
+	return history;
 }
 
 void database::close()

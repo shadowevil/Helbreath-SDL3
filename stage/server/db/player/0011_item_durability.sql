@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- player.db schema v11: per-instance item durability (docs/plans/shop-dialog.md, phase 2a). Wear is
 -- decremented by combat, restored by a shop repair; 0 on a wearable item = BROKEN (auto-unequipped,
 -- cannot be equipped or used until repaired). -1 = "not yet initialized": the server heals it to the

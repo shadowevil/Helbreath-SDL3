@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- player.db schema v10: the seven-stat rework + the level-up point pool.
 -- The lineup changed from the 1999 six (str/vit/dex/int/mag/charisma) to seven: charisma was dropped as
 -- a dump stat and Spirit + Agility were added (see docs/plans/progression-and-stats.md). We ALTER rather

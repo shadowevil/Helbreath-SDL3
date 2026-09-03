@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- world.db schema v35: the Gold currency + the first FOOD items (Meat, Bread) and the satiate-hunger use
 -- effect they run. Enum codes (item_type currency/food, item_sub_type meat/bread, item_effect satiate_hunger)
 -- live in projects/shared/game/item.h - the single source of truth shared by client and server.

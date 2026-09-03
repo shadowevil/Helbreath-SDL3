@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- world.db schema v31: normalize the creatures name column to the project convention - a lowercase
 -- snake_case INTERNAL name (like items.item_name / maps.internal_name), with the human-readable name moved
 -- into the unified localization table (key 'creature.<internal_name>.name'). The old display_name held a

@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- world.db schema v9: the creature/npc ROSTER (static templates), translated from the
 -- original HGServer NPC.cfg by gen_creatures_seed.ps1 (do not hand-edit; re-run the
 -- generator). Where each creature SPAWNS is seeded separately in 0010 (per-map MAPDATA).

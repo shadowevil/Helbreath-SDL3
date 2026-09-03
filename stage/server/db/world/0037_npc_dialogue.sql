@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- world.db schema v37: NPC dialogue (interactable NPCs, their offerings, rollable greetings, talk tree).
 -- Structure only, locale-free. NO raw display text here: greeting/node bodies + choice labels are
 -- authored as `localization` rows and delivered through the content cache, like item/creature names.

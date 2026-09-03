@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- world.db schema v40: shop data model (docs/plans/shop-dialog.md, phase 2b) + item pricing/durability
 -- columns (phase 2a). Rules: sell_price 0 = not sellable (what the SHOP pays the player); buy_price -1 =
 -- not buyable, 0 = free, > 0 = priced (what the PLAYER pays the shop); max_durability 0 = indestructible

@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- world.db schema v16: the inner barracks rooms (*brk21 / *brk22) drill players against the MOBILE
 -- Attack-Dummy, not the passive Dummy. The outer rooms (*brk11 / *brk12) keep the passive Dummy as a still
 -- target. The 0010 seed spawned the Dummy (display_id 24, the first creature matching that art) on all four

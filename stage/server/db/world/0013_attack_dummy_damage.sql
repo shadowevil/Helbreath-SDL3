@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- world.db schema v13: give the Attack-Dummy its bite.
 -- The roster seed (0009) translated BOTH practice dummies with 0 damage. That is correct for the passive
 -- Dummy (creature id 7) - a harmless target beginners level on in the barracks - but wrong for the

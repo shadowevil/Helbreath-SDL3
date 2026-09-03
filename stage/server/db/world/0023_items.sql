@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- world.db schema v23: base item definitions + their localized text.
 -- Static content - the gameplay DEFINITION of every item. `display_id` points at the CLIENT display
 -- catalog (assets/client/data/items.json); the server never validates it (it is visual only) - an

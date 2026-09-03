@@ -27,6 +27,14 @@ working/tahoma.ttf
 # Claude's own scratch area under working/ (never versioned)
 working/.claude-working/
 
+# working/ is the scratch and work-in-progress area: source PNGs, font downloads, capture logs,
+# half-finished experiments. None of it is consumed by the build, and a `git add -A` was quietly
+# sweeping zips and PNG dumps into commits. Ignored wholesale. NOTE this does not untrack what is
+# already committed under working/ - existing tracked files stay tracked and keep working
+# normally; the rule only stops NEW scratch from being picked up. To version something here
+# deliberately, force it: `git add -f working/<path>`.
+working/
+
 # Self-contained runtime under bin/ (authored *.json configs ARE tracked; everything the build
 # regenerates is not). build/ is throw-away; each build's deploy pulls the freshly built exe +
 # runtime dlls out of it, plus the staged assets, into bin/<side>.

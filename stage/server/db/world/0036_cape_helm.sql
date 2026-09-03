@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- world.db schema v36: a Cape (back slot) and a Wizard Hat (head slot) - armor pieces that show on the
 -- character AND on the head portrait, so the portrait's helm/cape/chest compositing can be verified. Enum
 -- codes (item_type armor, item_sub_type cape/hat, material cloth, equip_position back/head) live in

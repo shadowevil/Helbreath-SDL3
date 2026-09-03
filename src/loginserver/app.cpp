@@ -5,7 +5,6 @@
 
 #include "shared/db/database.h"
 #include "shared/db/schemas.h"
-#include "shared/game/version.h"
 #include "shared/net/cache_service.h"
 #include "shared/net/connection.h"
 #include "shared/net/ports.h"
@@ -15,6 +14,7 @@
 #include "shared/util/config.h"
 #include "shared/util/log.h"
 #include "shared/util/password.h"
+#include "shared/util/version.h"
 
 #include <array>
 #include <chrono>
@@ -194,7 +194,12 @@ void dispatch(hb::shared::net::connection& client, const hb::shared::net::messag
 
 int run(int argc, char** argv)
 {
-	log::info("Helbreath Login Server {}", hb::shared::build_description());
+	log::info("Helbreath Login Server {}", hb::shared::version_string(hb::shared::component::server));
+	log::info("source state: {} ({})", hb::shared::commit_sha(),
+	          hb::shared::source_clean() ? "clean" : "dirty working tree, build id is a fingerprint");
+	// The databases are versioned apart from the servers (claude_docs/versioning/release_versioning.md),
+	// so the release the shipped migrations belong to is worth stating alongside.
+	log::info("database release {}", hb::shared::release_version(hb::shared::component::sql));
 
 	// "--run-seconds <n>": exit after n seconds (agent/test automation)
 	double run_seconds = 0.0;

@@ -13,6 +13,7 @@
 
 #include "shared/game/sprite_sheet.h"
 #include "shared/util/log.h"
+#include "shared/util/version.h"
 
 #include <algorithm>
 #include <array>
@@ -20,7 +21,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <format>
+#include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace hb::client
@@ -45,6 +49,22 @@ constexpr std::size_t button_settings = 2;
 constexpr std::size_t button_exit = 3;
 constexpr std::array<std::string_view, button_count> button_labels{"menu.login", "menu.new_account",
                                                                    "menu.settings", "menu.exit"};
+
+// The menu footer carries the canonical version (claude_docs/versioning/version_display.md). The
+// window title also carries it, but that is invisible in fullscreen, and a DEV or TEST build must
+// never be mistakable for a production one. Coloured to match the loading screen's line.
+//
+// It is drawn in OUTPUT space, so it hugs the WINDOW's bottom-left corner rather than the centred
+// 4:3 view's: this screen keeps the classic view (fills_ui() is false), so on a widescreen window
+// the view is pillarboxed and a stamp pinned inside it would float in from the true edge. The
+// margin is in logical units and scaled up with everything else, so the inset looks the same at
+// every resolution (coding_standards.md section 15).
+constexpr color version_color{140, 150, 165, 255};
+constexpr color version_shadow{12, 10, 8, 255};
+constexpr int version_margin = 8;
+
+// the original's three-pass drop shadow (font::draw_text_shadowed), which has no scaled variant
+constexpr std::array<std::pair<int, int>, 3> version_shadow_offsets{{{0, 1}, {1, 1}, {1, 0}}};
 
 // the two wall lanterns, located in the 16:9 gate image (1920x1080) in SOURCE-IMAGE pixels; the glow is
 // centered on each flame and follows the image through the cover fit, so it stays on the lantern as the
@@ -334,6 +354,28 @@ void main_menu_screen::render(renderer& target)
 		draw_kit_button(target, buttons, m_context.font_label, button_rect(i), lang::get(button_labels[i]),
 		                ui_widgets::kit_btn_l_normal, i == m_focus, static_cast<int>(i) == m_pressed);
 	}
+
+	// the version stamp, in the WINDOW's bottom-left corner (see version_margin). Output space
+	// measures in real pixels, so the run is drawn at logical_scale() to come out the size it would
+	// have been in the view. Process-constant, so it is formatted once instead of every frame.
+	static const std::string version_line = std::format("client {}", hb::shared::version_string(hb::shared::component::client));
+	const float pixel_scale = target.logical_scale();
+	const float footer_x = static_cast<float>(version_margin) * pixel_scale;
+	const float footer_y =
+		static_cast<float>(out_h)
+		- static_cast<float>(version_margin + m_context.font_regular.get_line_height()) * pixel_scale;
+
+	target.begin_overlay();
+	for (const auto& [shadow_dx, shadow_dy] : version_shadow_offsets)
+	{
+		m_context.font_regular.draw_text_scaled(target, version_line,
+		                                        footer_x + static_cast<float>(shadow_dx) * pixel_scale,
+		                                        footer_y + static_cast<float>(shadow_dy) * pixel_scale,
+		                                        pixel_scale, version_shadow);
+	}
+	m_context.font_regular.draw_text_scaled(target, version_line, footer_x, footer_y, pixel_scale,
+	                                        version_color);
+	target.end_overlay();
 }
 
 } // namespace hb::client

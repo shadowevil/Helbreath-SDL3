@@ -6,8 +6,8 @@
 #include "game.h"
 #include "renderer.h"
 
-#include "shared/game/version.h"
 #include "shared/util/log.h"
+#include "shared/util/version.h"
 
 #include <nlohmann/json.hpp>
 
@@ -234,7 +234,13 @@ void agent_bridge::dispatch_line(const std::string& line, game& active_game, ren
 	if (cmd == "ping")
 	{
 		result["pong"] = true;
-		result["build"] = hb::shared::build_description();
+		// structured, so automation can assert the channel and source state it is driving
+		result["build"] = hb::shared::version_string(hb::shared::component::client);
+		result["release"] = hb::shared::release_version(hb::shared::component::client);
+		result["channel"] = hb::shared::channel_name();
+		result["build_id"] = hb::shared::build_id();
+		result["source_clean"] = hb::shared::source_clean();
+		result["commit"] = hb::shared::commit_sha();
 	}
 	else if (cmd == "get_state")
 	{

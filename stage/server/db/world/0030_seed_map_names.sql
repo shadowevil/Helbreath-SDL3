@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- world.db schema v30: seed the map display names into the unified localization table (key
 -- 'map.<internal_name>.name'). Map display names are SERVER-authored content (the map registry lives in
 -- world.db), so they belong here, not in the client's lang.json - the wire already carries the raw internal

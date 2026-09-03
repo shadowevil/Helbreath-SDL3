@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- world.db schema v38: seed the NPC dialogue content for the 7 named town keepers (gail, gandalf,
 -- howard, kennedy, shopkeeper_weapon [Marta], tom, william). Each keeper becomes interactable and gets:
 -- a role line (localization 'creature.<name>.role', riding the existing loc_creature cache slice), 3

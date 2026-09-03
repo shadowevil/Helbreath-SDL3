@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- world.db schema v2: seed the first converted map.
 -- 'default' (the central wilderness) is registered active. Its initial spawn point
 -- (134, 37) comes from the original default.txt (initial-point = 1 134 37); direction 4

@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- world.db schema v26: item use-effects - the effect catalog, its localized templates, and the
 -- per-item effect columns. Static content (the gameplay DEFINITION of what an item does on use).
 -- Enum codes (effect_trigger, item_effect, effect_text_field) live in projects/shared/game/item.h -

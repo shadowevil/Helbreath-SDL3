@@ -32,7 +32,9 @@
   <Import Project="$(SolutionDir)external\stb\stb.props" />
   <ItemDefinitionGroup>
     <ClCompile>
-      <AdditionalIncludeDirectories>$(SolutionDir)src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <!-- build\generated holds build_id_generated.h, written by the GenerateBuildId target below
+           and never tracked (claude_docs/versioning/build_id.md) -->
+      <AdditionalIncludeDirectories>$(SolutionDir)src;$(SolutionDir)build\generated;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
@@ -46,7 +48,6 @@
     <ClCompile Include="game\pathfinding.cpp" />
     <ClCompile Include="game\relationship.cpp" />
     <ClCompile Include="game\tile_registry.cpp" />
-    <ClCompile Include="game\version.cpp" />
     <ClCompile Include="util\compression.cpp">
       <!-- compiles the stb single-header zlib codec (internal linkage); third-party
            headers build at a relaxed warning level via this per-file setting, never
@@ -60,6 +61,7 @@
     <ClCompile Include="net\tcp_socket.cpp" />
     <ClCompile Include="util\config.cpp" />
     <ClCompile Include="util\log.cpp" />
+    <ClCompile Include="util\version.cpp" />
     <ClCompile Include="util\password.cpp">
       <!-- password hashing is deliberately slow via its iteration count, not via
            build flavor; unoptimized debug code turns the intended fraction of a
@@ -104,7 +106,6 @@
     <ClInclude Include="game\shop.h" />
     <ClInclude Include="game\tile_registry.h" />
     <ClInclude Include="game\spawn.h" />
-    <ClInclude Include="game\version.h" />
     <ClInclude Include="net\cache_service.h" />
     <ClInclude Include="net\connection.h" />
     <ClInclude Include="net\message.h" />
@@ -119,6 +120,18 @@
     <ClInclude Include="util\log.h" />
     <ClInclude Include="util\password.h" />
     <ClInclude Include="util\rng.h" />
+    <ClInclude Include="util\version.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <!-- Build ID injection (claude_docs/versioning/build_id.md). The generator derives the id from the
+       current source state and writes build/generated/build_id_generated.h before anything compiles;
+       build/ is gitignored, so a generated id never reaches tracked source. It rewrites the header
+       only when the id actually changes, so an unchanged source state does not force a recompile and
+       relink. Every project in the solution references shared, so generating here covers the client
+       and both servers with no parallel-build race. $(HbEnvironment) defaults to DEV in
+       props/common.props; TEST and PROD additionally require a clean tree, a Release configuration,
+       and the explicit fresh-source assertion that $(HbFreshSourceSwitch) carries. -->
+  <Target Name="GenerateBuildId" BeforeTargets="ClCompile">
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(SolutionDir)src\tools\scripts\gen_build_id.ps1&quot; -Environment $(HbEnvironment) -Configuration $(Configuration) -Output &quot;$(SolutionDir)build\generated\build_id_generated.h&quot;$(HbFreshSourceSwitch)" />
+  </Target>
 </Project>

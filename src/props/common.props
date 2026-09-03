@@ -13,6 +13,22 @@
     <IntDir>$(SolutionDir)build\obj\$(ProjectName)\$(Platform)\$(Configuration.ToLower())\</IntDir>
   </PropertyGroup>
 
+  <!--
+    Build environment (claude_docs/versioning/). DEV is the only environment stood up today; TEST
+    and PROD are defined so their rules exist and cannot leak into DEV, and neither can be built
+    from a developer working directory. Override per build:
+
+      /p:HbEnvironment=TEST /p:Configuration=Release /p:HbFreshSourceSwitch=" -FreshSource"
+
+    HbFreshSourceSwitch is appended verbatim to the generator's command line - it is how the
+    operator asserts the "source freshly obtained from Git" requirement that nothing on disk can
+    prove. It stays empty for DEV, where a dirty working tree is allowed.
+  -->
+  <PropertyGroup>
+    <HbEnvironment Condition="'$(HbEnvironment)'==''">DEV</HbEnvironment>
+    <HbFreshSourceSwitch Condition="'$(HbFreshSourceSwitch)'==''"></HbFreshSourceSwitch>
+  </PropertyGroup>
+
   <ItemDefinitionGroup>
     <ClCompile>
       <LanguageStandard>stdcpp20</LanguageStandard>

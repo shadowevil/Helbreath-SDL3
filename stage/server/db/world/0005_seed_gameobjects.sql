@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- world.db schema v5: seed the gameobjects table from the per-map object placements.
 -- object_id holds the SINGLE stable store id (the registry display_id) that addresses
 -- objects.pak by arithmetic; the original sprite band id + frame are resolved away here

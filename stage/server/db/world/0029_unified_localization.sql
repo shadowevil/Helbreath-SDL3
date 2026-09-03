@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- world.db schema v29: the UNIFIED localization table - one home for every server-authored display string,
 -- replacing the per-system item_localization + effect_localization tables. It is a flat key -> text store:
 -- every row is keyed by a dotted, fully-qualified name '<identifier>.<entity>.<field>' - the IDENTIFIER is

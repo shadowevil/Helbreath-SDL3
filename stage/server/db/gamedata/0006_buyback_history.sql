@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- gamedata.db schema v6: the per-character buy-back pool (docs/plans/shop-dialog.md, phase 2c). One row
 -- per tracked sale; the pool is capped at 12 per character in code (a 13th sale still sells but is not
 -- tracked). gamedata.db is regenerable runtime state, so item_id / account_id / character_id are

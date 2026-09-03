@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- world.db schema v3: register every converted map ACTIVE, with initial spawn points
 -- parsed from the original per-map server config (original/Files/MAPDATA/<map>.txt,
 -- "initial-point = <index> <x> <y>"). The originals carry no facing, so direction = 4

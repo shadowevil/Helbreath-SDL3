@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- world.db schema v15: finish authoring the two barracks practice dummies.
 -- Both were translated as Neutral (faction 1) with zero defense. Corrections:
 --  * faction -> 2 (Enemy): a training target should be freely attackable (a Neutral needs a Ctrl-held swing).

@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- world.db schema v6: per-map teleport tiles (server-authoritative warps).
 -- Each row links a SOURCE tile on one map to a DESTINATION on another (or the same) map. When a
 -- player steps onto a source tile the server checks requirements (none yet) and, if allowed, warps

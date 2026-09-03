@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- gamedata.db schema v3: live ground items - items lying on the world's tiles, waiting to be picked up.
 -- Transient runtime world state (like spawned_creatures): the world server loads this at boot and resumes
 -- the items. Unlike creatures, ground items are NOT regenerable from world.db (a drop is player-created,

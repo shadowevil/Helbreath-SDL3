@@ -23,7 +23,7 @@ Repo root = `$(SolutionDir)`, contains `helbreath.slnx`.
 |---|---|
 | `src/` | **all our MSBuild projects**: `shared/` (static lib: net, game, util, db), `client/`, `server/`, `loginserver/` (deliberately separate), `tools/` (`handoff_probe`, `scripts`), `props/common.props` (shared MSBuild settings) |
 | `design/` | living design docs: `decisions.md` (this file), `decisions/` deep-dives, `plans/`, `combat_design.md` |
-| `claude_docs/` | stable working rules: `coding_standards.md`, `changelog_format.md` |
+| `claude_docs/` | stable working rules: `coding_standards.md`, `changelog_format.md`, `team_workflow.md` (the PM + sql/server/client agent split), `versioning/` |
 | `external/` | third-party libs (opt-in via per-lib `external/<lib>/<lib>.props` import) + `external/hba/` = the `.hba` archive library as a VENDORED prebuilt (headers + `hba.lib`/`zstd.lib`), NOT built here |
 | `stage/` | source assets, split for 100% client/server separation: `client/data/*.hba` (the archive set), `server/db/` (migrations), `shared/maps/` (`.map` tiles - each side deploys its own copy). Pipeline/analysis intermediates live under `reference/analysis/`, never here |
 | `bin/` | self-contained runtime (`bin/client`, `bin/server`): each build deploys assets here and pulls the built exe + dlls out of `build/`; configs/logs persist across rebuilds |
@@ -33,7 +33,9 @@ Repo root = `$(SolutionDir)`, contains `helbreath.slnx`.
 
 **Root hygiene rule**: build output goes only under `build/`; durable source assets only under
 `stage/`; the runtime only under `bin/`; nothing new ever lands at repo root. C++ include root is
-`$(SolutionDir)src` - includes look like `"shared/game/version.h"`.
+`$(SolutionDir)src` - includes look like `"shared/util/version.h"`. `shared` also resolves
+`$(SolutionDir)build\generated`, which holds only the per-build generated Build ID header
+(`claude_docs/versioning/`).
 
 ## toolchain & stack
 

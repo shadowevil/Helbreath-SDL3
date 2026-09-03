@@ -1,5 +1,7 @@
 #include "shared/util/log.h"
 
+#include "shared/util/version.h"
+
 #include <chrono>
 #include <exception>
 #include <fstream>
@@ -115,6 +117,9 @@ struct logger_state
 	std::mutex mutex;
 	std::ofstream file;
 	std::string application_name;
+
+	// The component whose release a crash report quotes - set by initialize().
+	shared::component built_component = shared::component::server;
 	bool console_colors = false;
 };
 
@@ -154,13 +159,14 @@ log& log::get()
 	return instance;
 }
 
-void log::initialize(std::string_view application_name)
+void log::initialize(std::string_view application_name, shared::component built_component)
 {
 	get();
 	logger_state& state = get_state();
 	const std::scoped_lock lock(state.mutex);
 
 	state.application_name = application_name;
+	state.built_component = built_component;
 	state.file.open(std::format("{}.log", application_name), std::ios::trunc);
 	state.console_colors = enable_console_colors();
 	std::set_terminate(terminate_handler);
@@ -216,6 +222,10 @@ void log::report_crash(std::string_view what)
 	std::ofstream crash_file(std::string{crash_log_file_name}, std::ios::trunc);
 	crash_file << std::format("[{}] application: {}\n", current_timestamps().full,
 	                          state.application_name.empty() ? "(uninitialized)" : state.application_name);
+	// a crash report that cannot name the build it came from cannot be acted on
+	// (claude_docs/versioning/version_display.md)
+	crash_file << std::format("version: {}\ncommit: {} ({})\n", shared::version_string(state.built_component),
+	                          shared::commit_sha(), shared::source_clean() ? "clean" : "dirty");
 	crash_file << what << '\n';
 }
 

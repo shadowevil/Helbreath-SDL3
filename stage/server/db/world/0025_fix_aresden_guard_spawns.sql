@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- The Aresden town-guard spawns (creature_spawns 53-57, seeded in 0010) selected their creature by
 -- display_id = 14, which is the 'Tom' NPC sprite - not a guard. Three creatures share the guard sprite
 -- (display_id 11: Guard-Aresden / Guard-Elvine / Guard-Neutral), so the seed should have picked by name the

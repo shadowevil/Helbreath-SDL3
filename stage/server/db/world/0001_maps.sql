@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- world.db schema v1: the map registry (developer-authored static definitions).
 -- Every map is registered here with an on/off switch; the world server loads and admits
 -- players only to active maps. Initial spawn points live in their own table keyed by map

@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- world.db schema v20: lift the stat-derived experience to the Dummy floor (global scale K=6).
 -- v19 derived exp = round(effective_hp^0.5), which left the weakest field mobs stingy (Slime 2-5).
 -- The hand-authored Dummy (10-30) is the intended beginner-reward floor, so multiply the formula by 6

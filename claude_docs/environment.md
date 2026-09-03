@@ -24,6 +24,24 @@ Two shells are available and they are not interchangeable.
 
 Output lands in `build/bin/x64/debug/`. `zstd.lib` LNK4099 warnings are pre-existing noise.
 
+**Every build stamps itself.** `shared.vcxproj`'s `GenerateBuildId` target runs
+`src/tools/scripts/gen_build_id.ps1` before anything compiles, deriving the Build ID from the
+current source state and writing `build/generated/build_id_generated.h`. It prints one line:
+
+```
+build id: DEV.36941+45247 (dirty source state, head 9ec8c67b)
+```
+
+`DEV` is the default and the only environment stood up - `$(HbEnvironment)` in
+`src/props/common.props`. TEST and PROD builds stop unless the tree is clean, the configuration is
+Release, and `/p:HbFreshSourceSwitch=" -FreshSource"` asserts a fresh checkout. Full rules and
+wiring: `claude_docs/versioning/` (start at `versioning_standards.md`, then `implementation.md`).
+
+Two consequences worth knowing. The generated header is rewritten only when the id actually
+changes, so an unchanged source state does not force a relink. And "dirty" is scoped to `src/`,
+`stage/`, `external/` and `helbreath.slnx` - editing a doc or leaving scratch under `working/`
+does not change the Build ID.
+
 **The deploy is asymmetric, and this matters.**
 
 | Side | What the build deploys | How the exe gets to `bin/` |

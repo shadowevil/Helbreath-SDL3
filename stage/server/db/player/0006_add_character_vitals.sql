@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- player.db schema v6: persisted current vital pools (HP / MP / SP).
 -- The MAX pools are derived from stats at world-enter; these store the CURRENT values so a character that
 -- logs out hurt logs back in hurt (regen continues from there) instead of always re-entering at full HP.

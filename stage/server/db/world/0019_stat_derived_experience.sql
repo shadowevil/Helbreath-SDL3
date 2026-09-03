@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- world.db schema v19: derive every (non-dummy) creature's experience from its stats.
 -- exp = round( effective_hp ^ 0.5 ),  effective_hp = hp * (1 + defense/50)  -- "effort to kill",
 -- square-root-compressed so the roster's ~9.5-million-fold difficulty range maps onto a sane

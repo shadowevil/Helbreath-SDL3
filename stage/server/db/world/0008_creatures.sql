@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- world.db schema v8: creature / NPC definitions and their map spawns (developer-authored
 -- static data). A "creatures" row is a gameplay TEMPLATE addressed by its own id; display_id
 -- tells the client how it looks (the entity_registry handle -> sprites/entities/<name>.pak) and

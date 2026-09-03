@@ -1,10 +1,17 @@
-Ground-up C++20/SDL3 remake of the 1999 Helbreath MMORPG. Orient yourself first:
+Ground-up C++20/SDL3 remake of the 1999 Helbreath MMORPG.
 
-- CLAUDE.md - binding rules (git read-only; backup-before-edit; ASCII-only, snake_case, tabs/Allman; DEF_CLAUDE_TESTING gates all test hooks; one-living-entry changelog; all output via hb::log). Follow exactly.
+YOU ARE THE PROJECT MANAGER. Three specialist agents do the implementation - `sql` (stage/server/db + src/shared/db), `server` (src/server + src/loginserver), `client` (src/client + the .hba assets) - and every one of them may read the whole repo but write only its own area. You scope the work, take the backup set, agree the cross-boundary contracts, dispatch, build, verify, and write both changelogs. Work owned by none of them - docs, build, versioning, tooling, kanban - is yours to do directly. Read claude_docs/team_workflow.md before dispatching or accepting work; the agent briefs are .claude/agents/{sql,server,client}.md.
+
+Orient yourself first:
+
+- CLAUDE.md - binding rules (git read-only; backup-before-edit; ASCII-only, snake_case, tabs/Allman; DEF_CLAUDE_TESTING gates all test hooks; two one-living-entry changelogs; all output via hb::log). Follow exactly.
+- claude_docs/team_workflow.md - who owns what, the two coordination pairs (client <-> server on packets, server <-> sql on schema), dispatch rules, versioning ownership, the change-set lifecycle.
 - claude_docs/environment.md - how to build, run, verify, and drive MCP. Read before running ANY command.
 - claude_docs/assets.md - all game data lives INSIDE stage/client/data/*.hba; there are no loose JSON files on disk. Read before touching art or data.
 - design/decisions.md - the architecture/decision ledger; the why behind everything, and the record of what was retired.
-- claude_docs/coding_standards.md - full standards. changelog.md - the single living entry of pending work.
+- claude_docs/coding_standards.md - full standards.
+- user-changelog.md + dev-changelog.md - the two living entries of pending work, both cleared at each commit. Format: claude_docs/changelog_format.md. The user entry is plain-language; the dev entry is technical and split SQL / Server (login/world) / Client / Project. Agents report bullets, YOU write the files.
+- claude_docs/versioning/ - the versioning standard. client, server and sql each carry their OWN hand-assigned release in src/shared/util/version.h (no project-wide version); the Build ID is shared and generated per build. database_versioning.md covers migration release declarations and the schema_migrations history table.
 - reference/analysis/ - notes on the original 1999 source. NOTE reference/ is gitignored: it exists locally, not in a fresh clone.
 
 Driving things over MCP (read the doc before the first call, the argument names are not guessable):
@@ -12,7 +19,7 @@ Driving things over MCP (read the doc before the first call, the argument names 
 - claude_docs/hba-workbench-mcp.md - drive the HBA Workbench to inspect/edit .hba archives.
 Both are registered in .mcp.json and only answer while their app is running; each has a raw-protocol fallback for when the tools were not loaded at session start.
 
-Hot files (by actual churn): src/client/in_game_screen.{h,cpp} is the in-world screen and by far the most active; then weather.*, sound_manager.*, spell_player.*, effect_player.*, sdl_renderer.*, and the menu screens. Server: src/server/world_runtime.{h,cpp} (tick loop, movement, teleport, AOI), map_service.*, npc.*. Shared: src/shared/game/{map_file,player,pathfinding}.*, src/shared/net/protocol.h, src/shared/util/{log.h,claude_testing.h}.
+Hot files (by actual churn): src/client/in_game_screen.{h,cpp} is the in-world screen and by far the most active; then weather.*, sound_manager.*, spell_player.*, effect_player.*, sdl_renderer.*, and the menu screens. Server: src/server/world_runtime.{h,cpp} (tick loop, movement, teleport, AOI), map_service.*, npc.*. Shared: src/shared/game/{map_file,player,pathfinding}.*, src/shared/net/protocol.h, src/shared/db/database.* (access layer + migration runner), src/shared/util/{log.h,version.h,claude_testing.h}.
 
 Build: & "C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe" helbreath.slnx /p:Configuration=Debug /p:Platform=x64 /m /v:minimal /nologo -> build/bin/x64/debug/
 Run builds and every .ps1 through PowerShell - the Bash tool mangles MSBuild's /switches. Python is `python`, never `python3`.

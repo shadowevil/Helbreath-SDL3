@@ -14,7 +14,7 @@
 // Everything else belongs in the application, window, or game layers.
 int main(int argc, char** argv)
 {
-	hb::log::initialize("client");
+	hb::log::initialize("client", hb::shared::component::client);
 	try
 	{
 		hb::client::application_config config = hb::client::parse_arguments(argc, argv);

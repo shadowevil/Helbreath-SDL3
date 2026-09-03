@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- world.db schema v14: restore the missing Elvine barracks entrance.
 -- The original 1999 data is asymmetric: arefarm.txt has a farm->barracks teleport (arefarm 53-55,132-133 ->
 -- arebrk11 28,43) but elvfarm.txt has NO barracks teleport at all - so on the Elvine side the barracks door

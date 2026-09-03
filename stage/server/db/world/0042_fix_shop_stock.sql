@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- world.db schema v42: correct the shop stock + item price rules to the authored intent (0041 seeded a
 -- placeholder mix). Marta (shop 1) sells consumables + clothing; Tom (shop 2, the blacksmith) sells the
 -- weapon + shield. Food is buyable from Marta but NOT sellable back to a shop, and slime jelly is a

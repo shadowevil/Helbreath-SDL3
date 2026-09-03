@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- Weapon damage: a per-item min/max melee damage range on the item definition. When a weapon is equipped
 -- the attack roll uses ITS range instead of the bare-hand range (worldserver.json combat.hand_damage). Kept
 -- deliberately simple for now - a flat uniform roll, no stat/skill/crit scaling; those are a later slice

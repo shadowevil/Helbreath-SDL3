@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- world.db schema v10: real per-map creature spawns, translated from the original HGServer
 -- MAPDATA by gen_creature_spawns_seed.ps1 (do not hand-edit; re-run the generator). Simple
 -- spawns from spot-mob-generator; multi (random-mob) spawns + their weighted member pools

@@ -1,3 +1,4 @@
+-- release: 0.0.1-alpha
 -- player.db schema v5: per-character combat identity (team + PvP state).
 -- faction is the character's team (0 = traveler/unaffiliated; 3 = Aresden, 4 = Elvine once choosable);
 -- engagement is the PvP opt-in (0 = civilian, 1 = combatant); is_criminal is the criminal counter
