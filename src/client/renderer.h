@@ -466,7 +466,7 @@ public:
 	virtual void pop_scale() = 0;
 
 #ifdef DEF_CLAUDE_TESTING
-	// Saves the current frame to a PNG (agent/test tooling; see --screenshot).
+	// Saves the current frame to a PNG (the agent bridge's hb_screenshot command).
 	virtual bool save_screenshot(const std::filesystem::path& output_path) = 0;
 
 	// Scales all subsequent drawing coordinates and sizes by (scale_x, scale_y) until reset to

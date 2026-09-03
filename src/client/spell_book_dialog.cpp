@@ -63,6 +63,12 @@ void spell_book_dialog::clear_hover()
 	m_hover_button = -1;
 }
 
+void spell_book_dialog::clear_selection()
+{
+	m_selected_row[effects_page] = -1;
+	m_selected_row[magic_page] = -1;
+}
+
 std::vector<std::string> spell_book_dialog::tab_labels() const
 {
 	return {"Effects", "Magic"};

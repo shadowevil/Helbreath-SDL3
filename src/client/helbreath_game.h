@@ -38,7 +38,7 @@ public:
 	                              std::function<void()> persist_settings, game_settings& game,
 	                              std::function<void()> persist_game,
 	                              std::function<void()> apply_display, sound_settings& sound,
-	                              std::function<void()> persist_sound, bool disable_audio) override;
+	                              std::function<void()> persist_sound) override;
 
 	void handle_event(const event& incoming) override;
 	void update(double step_seconds) override;
@@ -57,7 +57,7 @@ public:
 	}
 
 private:
-	// The four TrueType bindings screen_context hands out at ONE density. Just a way to name them
+	// The five TrueType bindings screen_context hands out at ONE density. Just a way to name them
 	// together - the fonts themselves live in m_fonts, and these are references into it.
 	struct bound_fonts
 	{
@@ -65,10 +65,11 @@ private:
 		font& bold;
 		font& label;
 		font& icon;
+		font& title;
 	};
 
-	// Pins the four bindings at `density` (see font_cache::pin) and returns them. Idempotent: the same
-	// density always resolves to the same four entries, baking only on the first call.
+	// Pins the five bindings at `density` (see font_cache::pin) and returns them. Idempotent: the same
+	// density always resolves to the same five entries, baking only on the first call.
 	[[nodiscard]] bound_fonts pin_fonts(font_density density);
 
 	// Re-targets the dialog-density font bindings to the current display scale * UI scale, so dialog text
@@ -80,9 +81,10 @@ private:
 	// stay valid while the cache re-bakes them in place on a resolution or UI-scale change. Constructed
 	// in initialize() once the renderer is known.
 	std::optional<font_cache> m_fonts;
-	// The original's calligraphic SPRITE font (titles, names). Not in the cache: it is fixed-resolution
-	// pixel art loaded from an archive bank, with no size to ask for and nothing to re-bake.
-	std::unique_ptr<font> m_font_medieval;
+	// The floating combat numbers' decorative face, pinned at SCREEN density so the numbers rasterize at
+	// the display's own resolution. The sprite-font bank this replaced was fixed pixel art that magnified
+	// with the world, so it could only ever be crisp at one zoom.
+	font* m_font_damage = nullptr;
 	// the mounted .hba asset set (data/*.hba), the drop-in replacement for the loose .pak tree.
 	// Constructed in initialize() once asset_root is known; shared via screen_context so every
 	// screen/renderer loads its sprites from the archives. File-backed and lazy (see asset_archives).

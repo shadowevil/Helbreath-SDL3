@@ -123,10 +123,9 @@ re-path only on block or interval), capped A\*, per-tick time-slice of A\* queri
 foundation (Phases 0-6).
 
 **Movement - BUILT (P0-P7).** The phased plan (Part A P0-P3, Part B P4, Part C P5, Part D P6-P7)
-is complete and verified - solo phases via the DEF_CLAUDE_TESTING `ingame-test:` harness
-(`autowalk` / `autorun` / `pathto`), networked phases via the server harness
-(`move_protocol_verify.ps1`, `move_two_clients_verify.ps1`, `move_npc_verify.ps1`). Current state,
-by layer:
+is complete and verified - solo phases by driving the client directly, networked phases via the
+server harness (`move_protocol_verify.ps1`, `move_two_clients_verify.ps1`, `move_npc_verify.ps1`).
+Current state, by layer:
 
 - **Interpolation + tile-true logic.** The main loop computes `interpolation_alpha` and plumbs it to
   screens via `screen_context`; sim-tick constants live in `screen.h` (one source of truth). A move
@@ -166,8 +165,8 @@ by layer:
   facing-matches-delta, destination passable, an anti-speedhack floor (0.18 s, below the run cadence),
   and tile occupancy, then confirms or rejects with its tile. The client predicts optimistically, caps
   unconfirmed steps at 6 (the in-flight window), retires on confirm, and on reject SNAPS (not lerps) to
-  the authoritative tile. (Networked tests must run in REAL TIME, not `--frames`, or the
-  faster-than-wall-clock sim trips the anti-speedhack floor.)
+  the authoritative tile. (Networked tests must run in REAL TIME - a faster-than-wall-clock sim trips
+  the anti-speedhack floor.)
 - **Remote entities + AOI + tile-claim (P6).** Protocol: `entity_appeared` / `entity_moved` /
   `entity_vanished`. The server keeps a per-connection interest set; the interest CENTER is locked to
   the player's own authoritative position (anti-maphack; a role-gated open center for admin/observer is

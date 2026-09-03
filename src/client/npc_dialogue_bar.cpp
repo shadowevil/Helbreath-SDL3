@@ -312,7 +312,7 @@ void npc_dialogue_bar::rebuild_layout(renderer& target, int anchor_bottom)
 
 	font& body = m_context.font_regular;
 	layout.lines = body.wrap_text(m_body_text, layout.msg_w);
-	const int name_h = m_context.font_medieval.get_line_height();
+	const int name_h = m_context.font_title.get_line_height();
 	const int line_h = body.get_line_height();
 
 	// size each button to the smallest kit frame that fits its label (the art draws at NATIVE size and
@@ -522,11 +522,11 @@ void npc_dialogue_bar::render(renderer& target, int anchor_bottom)
 	}
 
 	// name + role share the first line
-	m_context.font_medieval.draw_text_shadowed(target, m_name_text, m_layout.text_x, m_layout.name_y,
+	m_context.font_title.draw_text_shadowed(target, m_name_text, m_layout.text_x, m_layout.name_y,
 	                                           ui_colors::gold_title, ui_colors::text_shadow);
 	m_context.font_label.draw_text_shadowed(
 		target, m_role_text,
-		m_layout.text_x + m_context.font_medieval.measure_text(m_name_text) + bar_role_gap,
+		m_layout.text_x + m_context.font_title.measure_text(m_name_text) + bar_role_gap,
 		m_layout.name_y + bar_role_baseline_nudge, role_color, ui_colors::text_shadow);
 
 	// the message, wrapped, revealed by the typewriter; the caret block trails the reveal head and

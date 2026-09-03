@@ -143,7 +143,7 @@ three modes (soft / crisp-soft / crisp) with a live visual toggle, and verify ac
   draws the in-world bearing ray toward the sun, the player's exact shadow ray (direction/stretch/fade),
   a sun ground marker, a fixed readout (time + phase name, sun map position, height + live wobble %,
   bearing, stretch, strength), and a sun marker on the map-overview debug view (edge-clamped when the
-  sun sits off-map). Headless capture poses the hour via `HB_LIGHT=<time>[,<wobble>[,overlay]]`.
+  sun sits off-map).
   Verified by screenshot across the cycle: morning (sun far east, long west-pointing x1.29 shadows),
   noon (sun over map center, x0.17 nubs pointing radially away), evening (east-pointing x2.92 at 5%
   strength - dusk dissolving), night (sun sunk, no shadows), wobble live in the readout.
@@ -314,7 +314,7 @@ three modes (soft / crisp-soft / crisp) with a live visual toggle, and verify ac
   glow in the light layer (faded by day like every night light) - **the GLOW was REMOVED 2026-07-28
   (lighting-rework 1a); the bugs still fly, blink and draw exactly as described.** Verified by capture: banded trees
   show no seams, frame-to-frame diffs confirm the sway, and a blinking bug + glow is visible on the
-  crown at night (ingame-test:default,trees,x,y seeds a grove server-lessly).
+  crown at night.
 - **Clouds + weather (2026-07-04, user).** Client-side sky (weather.h/.cpp): the SERVER will own WHAT
   the sky does (cloud density Clear/Light/Cloudy/Dense + weather None/Drizzle/Rainy/Heavy/Thunder,
   per map), the client owns HOW it looks - cloud positions, drop timing, and strike moments are
@@ -353,7 +353,7 @@ three modes (soft / crisp-soft / crisp) with a live visual toggle, and verify ac
   LEVEL (after the ground, before the sorted objects/entities pass): the world occludes the rain
   and the light layer shades it - dark rain at night, lamplit rain in the pools. SHELTERED maps
   (indoor/night in map_environments.json) ignore weather entirely. First strike of a storm lands
-  at a fixed 4s (deterministic captures; HB_WEATHER=<clouds>,<weather>[,strobe]).
+  at a fixed 4s.
 - **The server owns the sky (2026-07-04, user).** sky_service (src/server): ONE global
   day-night clock + an independent weather sim PER MAP, streamed via two new messages (world_clock:
   t as u16, pushed every clock_push_seconds + on entry; map_weather: clouds/weather u8 levels, on
@@ -369,8 +369,8 @@ three modes (soft / crisp-soft / crisp) with a live visual toggle, and verify ac
   toward it per sim tick (gradual, never instant), and DWELL a rolled hold at each reached goal -
   fronts settle, then move on. The client's tier tunings became ANCHORS interpolated across the
   continuous levels (weather.cpp weather_tuning_at/cloud_tuning_at; lightning above 0.85), and the
-  Debug-tab sky steering was REMOVED (server-owned) - HB_LIGHT/HB_WEATHER env hooks remain the
-  capture override, taking precedence over server pushes in dev builds. The clouds are a
+  Debug-tab sky steering was REMOVED (server-owned), so the sky is whatever the server pushes -
+  there is no client-side override. The clouds are a
   PERSISTENT FIELD: the full dense-sky set of clusters seeds ONCE and drifts forever; each carries
   the cover level at which it materializes (thresholds from the inverted cluster-count curve), and
   a sliding level GROWS clouds up from nothing (smoothstepped presence over a 0.06 band scaling

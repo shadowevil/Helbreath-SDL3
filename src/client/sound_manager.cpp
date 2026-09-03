@@ -24,10 +24,22 @@ namespace hb::client
 namespace
 {
 
-// The global voice budget: the ONLY hard concurrency limit (the 1999 per-sound cap of 2 is
-// deliberately not re-imposed). When full, the quietest non-looping voice is stolen (oldest wins a
-// tie); protected loops are never stolen, so an ambiance bed cannot be cut off by an effect burst.
+// The global voice budget. When full, the quietest non-looping voice is stolen (oldest wins a tie);
+// protected loops are never stolen, so an ambiance bed cannot be cut off by an effect burst.
 constexpr int voice_budget = 32;
+
+// PER-SOUND concurrency: how many copies of one id may be alive at once. The 1999 client capped each
+// sound at 2; that cap was dropped when this mixer was built and is REINSTATED here (user, 2026-08-02)
+// because spells expose what the global budget cannot catch - a volley fires its shots in a single
+// frame, so eight bolts stack eight copies of one launch sound instantly and it reads as a blare.
+//
+// It is a different lever from sound_def::cooldown_ms, and both are needed: the cooldown is a RATE
+// limit (minimum gap between retriggers) and simultaneous shots defeat it entirely, while this bounds
+// how many are audible together and does nothing about a fast repeat over time.
+//
+// Loops are exempt - a bed is one voice by construction, and the ambiance crossfade deliberately runs
+// two passes of the SAME id while it dissolves, which this would otherwise refuse.
+constexpr int max_voices_per_sound = 2;
 
 // stop() fades a loop out over this instead of cutting, matching the standard screen-fade feel.
 constexpr double voice_stop_fade_seconds = 0.25;
@@ -403,7 +415,8 @@ struct sound_manager::impl
 
 	// starts a voice for the definition. positional coords are world pixels; pass the listener
 	// position for a flat trigger. Returns the slot index or -1.
-	int start_voice(const sound_catalog::sound_def& def, bool force_loop, double world_x, double world_y)
+	int start_voice(const sound_catalog::sound_def& def, bool force_loop, double world_x, double world_y,
+	                float rate = 1.0f)
 	{
 		if (!ready)
 		{
@@ -416,6 +429,24 @@ struct sound_manager::impl
 			if (last != last_trigger.end() && now - last->second < static_cast<std::uint64_t>(def.cooldown_ms))
 			{
 				return -1; // retriggered inside its cooldown window - the anti-spam guard
+			}
+		}
+		// per-sound concurrency (see max_voices_per_sound). Loops are exempt: a bed is one voice by
+		// construction, and the ambiance crossfade runs two passes of the same id on purpose.
+		if (!(def.loop || force_loop))
+		{
+			int live = 0;
+			for (const voice_slot& slot : voices)
+			{
+				if (slot.in_use && !slot.looping && !slot.stopping && slot.id == def.id)
+				{
+					++live;
+				}
+			}
+			if (live >= max_voices_per_sound)
+			{
+				log::debug("sound '{}' already has {} voices - not stacking another", def.id, live);
+				return -1;
 			}
 		}
 		const bool positional = def.positional && has_listener;
@@ -478,11 +509,18 @@ struct sound_manager::impl
 		slot.base_gain = def.gain;
 		slot.started_at_ms = now;
 		slot.id = def.id;
-		slot.pitch = 1.0f;
+		// `rate` RESAMPLES the clip: 2.0 plays it in half the time. miniaudio's pitch control is that
+		// resampler, so a rate change moves the pitch with the speed - which is the intent wherever a clip
+		// has to fill a window it was not authored for (a spell wind-up scaled to its cast time). It
+		// composes with the per-sound jitter rather than replacing it.
+		slot.pitch = rate;
 		if (def.pitch_jitter > 0.0f)
 		{
 			std::uniform_real_distribution<float> jitter(-def.pitch_jitter, def.pitch_jitter);
-			slot.pitch = 1.0f + jitter(rng);
+			slot.pitch = rate * (1.0f + jitter(rng));
+		}
+		if (slot.pitch != 1.0f)
+		{
 			ma_sound_set_pitch(&slot.sound, slot.pitch);
 		}
 		if (slot.looping)
@@ -662,15 +700,10 @@ struct sound_manager::impl
 // sound_manager - the public face
 //=============================================================================
 
-sound_manager::sound_manager(const asset_archives& archives, bool disable_device)
+sound_manager::sound_manager(const asset_archives& archives)
 	: m_impl(std::make_unique<impl>())
 {
 	m_impl->archives = &archives;
-	if (disable_device)
-	{
-		log::info("audio disabled (--no-audio) - running silent");
-		return;
-	}
 	// NON-FATAL by design: the 1999 client disabled audio when DirectSound failed; a headless or
 	// device-less machine plays on silently rather than failing the boot.
 	ma_engine_config engine_config = ma_engine_config_init();
@@ -727,6 +760,16 @@ void sound_manager::play(std::string_view sound_id, double world_x, double world
 		return; // undeclared ids are harmless no-ops so trigger seams can precede their assets
 	}
 	static_cast<void>(m_impl->start_voice(*def, false, world_x, world_y));
+}
+
+void sound_manager::play_at_rate(std::string_view sound_id, double world_x, double world_y, float rate)
+{
+	const sound_catalog::sound_def* def = sound_catalog::get(sound_id);
+	if (def == nullptr)
+	{
+		return;
+	}
+	static_cast<void>(m_impl->start_voice(*def, false, world_x, world_y, std::max(0.01f, rate)));
 }
 
 voice_handle sound_manager::play_loop(std::string_view sound_id)

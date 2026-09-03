@@ -16,19 +16,26 @@ namespace hb::client
 
 class asset_archives;
 
-// Which shipped TrueType face a cache entry is cut from. The client carries four: the body face and
-// its bold companion (all text), the monochrome UI icon face, and the COLOUR emoji face. A face is
-// the TTF BYTES plus how they rasterize - the SIZE is not part of it, which is the whole point of
-// this cache.
+// Which shipped TrueType face a cache entry is cut from. The client carries six: the body face and
+// its bold companion (all text), the monochrome UI icon face, the COLOUR emoji face, and two
+// decorative script faces - `title` for panel and dialog titles, `damage` for the floating combat
+// numbers. A face is the TTF BYTES plus how they rasterize - the SIZE is not part of it, which is the
+// whole point of this cache.
+//
+// The two decorative faces replaced the original's pre-rendered sprite-font banks, which were fixed
+// pixel art that magnified with the world and so could never be crisp at an arbitrary display scale.
+// Being ordinary text faces, they bake per size like everything else here.
 enum class font_face
 {
 	body,
 	body_bold,
 	icons,
 	emoji,
+	title,  // avqest - dialog and panel titles
+	damage, // black_chancery - floating combat numbers
 };
 
-inline constexpr std::size_t font_face_count = 4; // body, body_bold, icons, emoji
+inline constexpr std::size_t font_face_count = 6; // body, body_bold, icons, emoji, title, damage
 
 // Which LIVE scale a pinned binding follows. The client presents UI at exactly two densities: screen
 // density (the display magnification on its own) and dialog density (that times the UI-scale scope the

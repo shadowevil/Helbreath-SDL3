@@ -74,8 +74,14 @@ struct screen_context
 	effect_player& effects;
 	font& font_regular;
 	font& font_bold;
-	font& font_medieval; // the original's calligraphic sprite font (titles, names)
-	font& font_label;    // the small (11px) face for kit button labels - loaded once, not per screen
+	// The decorative title face (avqest), for panel and dialog titles and for NPC names. A TrueType face
+	// baked per size like every other, so a title is crisp at any display scale - the sprite-font bank it
+	// replaced was fixed pixel art. Use dialog_font_title inside a dialog, which bakes at dialog density.
+	font& font_title;
+	// The floating combat numbers' decorative face (black_chancery), pinned at screen density so the
+	// numbers rasterize on the display's own pixel grid rather than magnifying with the world.
+	font& font_damage;
+	font& font_label; // the small (11px) face for kit button labels - loaded once, not per screen
 	// The UI icon face (Material Icons Outlined), drawn by CODEPOINT via font::draw_icon - see
 	// ui_icons.h. Only the codepoints ui_icons lists are baked.
 	font& font_icon;
@@ -135,6 +141,7 @@ struct screen_context
 	font& dialog_font_bold;
 	font& dialog_font_label;
 	font& dialog_font_icon;
+	font& dialog_font_title;
 	// re-targets the dialog-density bindings above to a new UI scale; the settings dialog calls this when
 	// ui_scale changes. May be empty (tests / non-game contexts).
 	std::function<void()> apply_ui_scale;

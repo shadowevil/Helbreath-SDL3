@@ -126,8 +126,12 @@ graphics_settings load_graphics_settings(const std::filesystem::path& config_pat
 		                               settings.aspect);
 		settings.shadow = parse_shadow(graphics.value("shadow_mode", shadow_name(settings.shadow)),
 		                               settings.shadow);
-		settings.damage_numbers_sprite_font =
-			graphics.value("damage_numbers_sprite_font", settings.damage_numbers_sprite_font);
+		// the retired "damage_numbers_sprite_font" key is READ as a one-way fallback (same pattern as
+		// fps_cap above): the toggle outlived the sprite font it was named for, so a settings file written
+		// before the TrueType switch keeps the player's choice. Only the new key is ever written back.
+		settings.damage_numbers_decorative =
+			graphics.value("damage_numbers_decorative",
+			               graphics.value("damage_numbers_sprite_font", settings.damage_numbers_decorative));
 		settings.antialiasing = graphics.value("antialiasing", settings.antialiasing);
 		settings.tree_sway = graphics.value("tree_sway", settings.tree_sway);
 		settings.light_screen_blend = graphics.value("light_screen_blend", settings.light_screen_blend);
@@ -168,7 +172,7 @@ bool save_graphics_settings(const graphics_settings& settings, const std::filesy
 	graphics["vsync"] = settings.vsync;
 	graphics["aspect_mode"] = aspect_name(settings.aspect);
 	graphics["shadow_mode"] = shadow_name(settings.shadow);
-	graphics["damage_numbers_sprite_font"] = settings.damage_numbers_sprite_font;
+	graphics["damage_numbers_decorative"] = settings.damage_numbers_decorative;
 	graphics["antialiasing"] = settings.antialiasing;
 	graphics["tree_sway"] = settings.tree_sway;
 	graphics["light_screen_blend"] = settings.light_screen_blend;

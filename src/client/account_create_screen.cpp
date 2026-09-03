@@ -69,7 +69,7 @@ account_create_screen::account_create_screen(screen_context& context)
 	  m_password(rect{field_x, field_ys[1], field_width, field_height}, context.font_regular, true, password_max),
 	  m_confirm(rect{field_x, field_ys[2], field_width, field_height}, context.font_regular, true, password_max),
 	  m_email(rect{field_x, field_ys[3], field_width, field_height}, context.font_regular, false, email_max),
-	  m_overlay(context.font_regular, context.ui_widgets[ui_widgets::content_box])
+	  m_overlay(context.font_regular, context.font_title, context.ui_widgets[ui_widgets::content_box])
 {
 	m_boxes.add(m_username);
 	m_boxes.add(m_password);
@@ -235,7 +235,7 @@ void account_create_screen::render(renderer& target)
 	                                   .bottom_ornament = true});
 
 	// the screen title, centered on the header's label plate
-	draw_content_box_title(target, box, panel_area, m_context.font_regular, lang::get("account.title"));
+	draw_content_box_title(target, box, panel_area, m_context.font_title, lang::get("account.title"));
 
 	font& regular = m_context.font_regular;
 	const std::string_view labels[4] = {lang::get("account.username"), lang::get("account.password"),

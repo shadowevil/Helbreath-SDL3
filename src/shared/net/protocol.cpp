@@ -1706,6 +1706,7 @@ message attack_event::serialize() const
 	writer.write_u8(attack_type);
 	writer.write_u8(hit);
 	writer.write_u8(killed);
+	writer.write_u8(stance);
 	writer.write_i32(damage);
 	return writer.take();
 }
@@ -1719,6 +1720,7 @@ std::optional<attack_event> attack_event::deserialize(const message& received)
 		value.attack_type = reader.read_u8();
 		value.hit = reader.read_u8();
 		value.killed = reader.read_u8();
+		value.stance = reader.read_u8();
 		value.damage = reader.read_i32();
 	});
 }

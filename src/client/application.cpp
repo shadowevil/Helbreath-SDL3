@@ -162,7 +162,7 @@ int application::run()
 	auto apply_display = [this]() { m_window.apply_display(m_config.graphics); };
 	if (!m_game.initialize(m_renderer, asset_root, boot_screen, m_config.graphics, std::move(persist_settings),
 	                       m_config.game, std::move(persist_game), std::move(apply_display), m_config.sound,
-	                       std::move(persist_sound), false))
+	                       std::move(persist_sound)))
 	{
 		log::error("game initialization failed");
 		return 1;

@@ -46,22 +46,26 @@ only through the settings, never by dragging the window. Mouse/event coordinates
 the 640x480 logical space (`SDL_RenderCoordinatesFromWindow`) so hit-testing keeps working; the
 font/text re-bake keys off the OUTPUT pixel size (`SDL_GetRenderOutputSize`), not the window size.
 
-**Text: TTF stays crisp and 1:1; bitmap/sprite fonts upscale with the world.** The TTF glyph atlas
-is RE-BAKED at the output pixel height (the `font` ctor already takes a free pixel size) and
-`draw_text` multiplies the logical cursor/baseline by the device scale and rounds AFTER the multiply;
-`measure_text`/`wrap_text`/centering stay in 640x480 logical units so layout and caret math are
-untouched. Same-pixel drop-shadow/emboss offsets are scaled deliberately so a 1px shadow stays ~1px.
-The fixed glyph atlas must grow with the bake size. The original sprite fonts (medieval/outlined) are
-fixed-resolution pixel art and ride the world's nearest-neighbor look - NOT held to vector crispness.
+**Text: every face is TTF and stays crisp and 1:1.** The glyph atlas is RE-BAKED at the output pixel
+height and `draw_text` multiplies the logical cursor/baseline by the device scale and rounds AFTER the
+multiply; `measure_text`/`wrap_text`/centering stay in 640x480 logical units so layout and caret math
+are untouched. Same-pixel drop-shadow offsets are scaled deliberately so a 1px shadow stays ~1px.
+The fixed glyph atlas must grow with the bake size.
+
+**SUPERSEDED (HB-0021):** this originally read "bitmap/sprite fonts upscale with the world", because
+the decorative faces were pre-rendered sprite banks (medieval/outlined) that were fixed-resolution
+pixel art and rode the world's nearest-neighbour look. They are gone. Their TrueType originals -
+`avqest` (titles) and `black_chancery` (damage numbers) - are ordinary cache faces now, so the same
+lettering is held to vector crispness like everything else.
 
 **In-world text = crisp TTF in the native overlay, world-positioned (user choice).** Names, floating
 combat numbers, chat, etc. are drawn in the native UI pass at the display's resolution, positioned by
 running the entity's world tile through the camera->logical->native transform, so they are
 razor-crisp and follow the entity. Consequence: this layer is always ON TOP of the world (it cannot
 be occluded by world geometry); for the cases where occlusion IS wanted, a deferred depth/occlusion
-"hacky" pass is acknowledged now and handled at implementation. In-world text that should look
-authentically 1999 instead uses the bitmap/sprite font in the WORLD layer (block-magnifies with
-everything else).
+"hacky" pass is acknowledged now and handled at implementation. The "draw it in the WORLD layer with
+the sprite font to look authentically 1999" alternative is no longer available - see the superseded
+note above; every face is a cache-baked TTF drawn in the native overlay.
 
 **The graphics settings object (user directive).** All graphically-tunable settings live in ONE
 client-side settings object (a `graphics_settings` plain-data struct), persisted in the client config

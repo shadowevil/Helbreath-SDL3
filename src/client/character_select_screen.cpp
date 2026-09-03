@@ -237,7 +237,7 @@ character_select_screen::character_select_screen(screen_context& context)
 	  m_old_password(password_field_rects[0], context.font_regular, true, password_max),
 	  m_new_password(password_field_rects[1], context.font_regular, true, password_max),
 	  m_confirm_password(password_field_rects[2], context.font_regular, true, password_max),
-	  m_overlay(context.font_regular, context.ui_widgets[ui_widgets::content_box])
+	  m_overlay(context.font_regular, context.font_title, context.ui_widgets[ui_widgets::content_box])
 {
 	m_password_boxes.add(m_old_password);
 	m_password_boxes.add(m_new_password);
@@ -707,7 +707,7 @@ void character_select_screen::render_delete_confirm(renderer& target)
 
 	// title on the header label plate
 	font& body = m_context.font_regular;
-	draw_content_box_title(target, box, area, body, lang::get("charselect.delete_title"));
+	draw_content_box_title(target, box, area, m_context.font_title, lang::get("charselect.delete_title"));
 
 	// name line + question, vertically centred between the header plate and the buttons
 	const std::string_view name_label = lang::get("charselect.delete_name_label");
@@ -749,7 +749,7 @@ void character_select_screen::render_password_change(renderer& target)
 
 	font& body = m_context.font_regular;
 	// title on the header label plate
-	draw_content_box_title(target, box, area, body, lang::get("charselect.password_title"));
+	draw_content_box_title(target, box, area, m_context.font_title, lang::get("charselect.password_title"));
 
 	for (int row = 0; row < 4; ++row)
 	{
@@ -807,7 +807,7 @@ void character_select_screen::render(renderer& target)
 
 	// the title on a standalone label plate riding fully above the panel's top edge
 	font& body = m_context.font_regular;
-	draw_standalone_title_plate(target, box, body, lang::get("charselect.title"),
+	draw_standalone_title_plate(target, box, m_context.font_title, lang::get("charselect.title"),
 	                            grid_panel.x + grid_panel.width / 2, grid_panel.y, title_gap);
 
 	sprite& glow = m_context.ui_widgets[ui_widgets::select_glow];

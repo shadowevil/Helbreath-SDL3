@@ -17,8 +17,8 @@ agent (MCP host)  <--stdio JSON-RPC-->  agent_mcp.py  <--localhost TCP-->  debug
 - The bridge is **on by default** in a live debug run. Disable with `--no-agent-bridge`; move it
   off port 8791 with `--agent-bridge-port N` (also honored by the server via `HB_AGENT_PORT`).
 
-This bridge is the ONLY client testing method - the old `--frames`/`--screenshot` batch capture, the
-`HB_*` env hooks, and the autotest specs were all removed (2026-07-10).
+This bridge is the ONLY client testing method (user rule, 2026-07-10). It replaced the earlier
+batch/injection harnesses; any new testing capability hangs off the bridge rather than beside it.
 
 ## Use it
 

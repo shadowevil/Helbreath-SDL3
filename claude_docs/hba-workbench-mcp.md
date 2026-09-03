@@ -19,7 +19,7 @@ URL**, and **Copy bearer token**.
 **Register with the agent** (once) — either:
 
 ```bash
-claude mcp add --transport http hba-workbench http://127.0.0.1:8787/mcp \
+claude mcp add --transport http hba-workbench http://127.0.0.1:4000/mcp \
   --header "Authorization: Bearer <TOKEN>"
 ```
 
@@ -30,15 +30,18 @@ or add to the project's `.mcp.json`:
   "mcpServers": {
     "hba-workbench": {
       "type": "http",
-      "url": "http://127.0.0.1:8787/mcp",
+      "url": "http://127.0.0.1:4000/mcp",
       "headers": { "Authorization": "Bearer <TOKEN>" }
     }
   }
 }
 ```
 
-Default port is `8787` (configurable); the token is per-install, stored next to the exe. Once
-registered, the agent auto-connects whenever the app is up.
+The port is configurable and **this install uses 4000**, not the app's `8787` default - 8787 belongs to
+the hb-kanban board (see `CLAUDE.md`) and the two collided: the board binds it first, the
+Workbench then silently binds nothing at all, and its MCP server is simply absent with no error. Do not
+put it back on 8787. The token is per-install, stored next to the exe. Once registered, the agent
+auto-connects whenever the app is up.
 
 **Launch from the agent** — start the app with the server already on (and optionally open a file):
 
@@ -55,7 +58,7 @@ window instead of spawning a duplicate.
 this machine:
 - Exe (its OWN repo, not Helbreath):
   `C:\Users\ShadowEvil\source\repos4\hba-workshop\src\Hba.Workbench\bin\publish\helbreath_archive_workbench.exe`
-- Endpoint `http://127.0.0.1:8787/mcp`; port + token live in `bin/publish/settings.json`
+- Endpoint `http://127.0.0.1:4000/mcp`; port + token live in `bin/publish/settings.json`
   (`IntegrationPort` / `IntegrationToken`) and are re-printed on every `--mcp` launch.
 - **The server only listens while the app is running, launched PROPERLY.** `settings.json` persists
   `IntegrationMode: Off`, so a `--mcp` launch (which forces integration on for that run) is required each
@@ -76,8 +79,8 @@ settings pane (that pane is for remote/OAuth connectors); project MCP servers su
 | Mode | What's available |
 |------|------------------|
 | **Off** | Server stopped. |
-| **Observe** | Read + navigate + screenshots (14 tools). No content changes, no disk writes. |
-| **Full** | Everything, incl. edit/save/delete/extract (27 tools). |
+| **Observe** | Read + navigate + screenshots (18 tools). No content changes, no disk writes. |
+| **Full** | Everything, incl. edit/save/delete/extract (44 tools — the 18 above plus 26 more). |
 
 Mutation tools are **hidden and refused** in Observe (`tools/list` shows only what the current mode
 allows; calling a higher-mode tool returns a JSON-RPC error). Check the mode with `ping` or
@@ -109,6 +112,8 @@ string }` (failures set the MCP `isError` flag); `screenshot` returns image bloc
 | `export_frames_json` | `destFile`, `path?` | Write a sheet's whole frame table to a JSON file (bulk-edit externally, then re-import). |
 | `view_animation` | `backdrop?`, `speedMs?`, `play?`, `guides?`, `onion?` | Open the animation preview for the current sheet. `guides` = pixel grid + anchor crosshair; `onion` = the previous frame faint underneath (shows motion + pivot drift). |
 | `animation_control` | `action`, `frame?`, `speedMs?` | `play`/`pause`/`close`/`next`/`prev`/`first`/`last`/`goto`(+`frame`)/`guides_on`/`guides_off`/`onion_on`/`onion_off`. Stepping pauses playback and reports the current frame. |
+| `reload_archive` | `archive?`, `force?` | Re-open from disk, replacing the in-memory copy (validates trailer + content hashes). Refuses if dirty unless `force`, which needs Full. |
+| `quit` | `force?` | Graceful exit — **the only sanctioned way for automation to close the app**. Refuses mid-save, and on unsaved changes unless `force` (which needs Full). |
 
 ### Full — mutate content (marks the archive dirty; save is explicit)
 | Tool | Args | Purpose |
@@ -122,6 +127,7 @@ string }` (failures set the MCP `isError` flag); `screenshot` returns image bloc
 | `delete_all_frames` | `path?` | Drop every frame rect (pixels kept). |
 | `center_pivot` | `index?` | Snap a frame's pivot to its centre. |
 | `center_all_pivots` | `path?` | Snap EVERY frame's pivot to its centre. **Destroys authored animation alignment** — see §5. |
+| `distribute_pivots` | `anchor`, `fromY`, `toY`, `path?`, `horizontal?`, `constantX?`, `fromX?`, `toX?`, `easing?` | Author a whole animation's motion path in one call: spread the pivots along a line, walking a chosen reference point (`centre`/`bottom`/`top`) on each frame — **not** the raw pivot. **Overwrites every pivot on the sheet** — see §5. |
 | `auto_rectangle` | `path?` | Detect frame rects from pixels (8-connected blobs, overlaps merged, reading order). Additive on an existing sheet; promotes a plain image to a sheet. |
 | `arrange_frames` | `tight?`,`columns?`,`spacing?`,`margin?`,`maxWidth?`,`maxHeight?`,`path?` | Repack a sheet's pixels + frame table (shelf-pack or grid). |
 | `import_frames_json` | `sourceFilePath`, `path?` | Replace a whole frame table from JSON — **the bulk-edit path** (pair with `export_frames_json`). |
@@ -133,9 +139,7 @@ string }` (failures set the MCP `isError` flag); `screenshot` returns image bloc
 | `replace_entry` | `path`, `sourceFilePath` | Replace content in place (images decode to RGBA + update dims). |
 | `rename_entry` | `oldPath`, `newPath` | Rename/move an entry or a folder prefix. |
 | `delete_entry` | `path` | Delete an entry or a whole folder prefix. |
-| `save_archive` | `archive?` | **Durable** write: returns only after the bytes are flushed and atomically swapped, and reports each file's path, size, and a **sha256 re-read from disk** as proof. Dirty clears only on success. |
-| `reload_archive` | `archive?`, `force?` | Re-open from disk, replacing the in-memory copy (validates trailer + content hashes). |
-| `quit` | `force?` | Graceful exit — **the only sanctioned way for automation to close the app**. Refuses mid-save, and on unsaved changes unless `force`. |
+| `save_archive` | `archive?` | **Durable** write: returns only after the bytes are flushed and atomically swapped, and reports the number of `entries` written plus each file's path, size, and a **sha256 re-read from disk** as proof. Dirty clears only on success. |
 | `extract_entry` | `path`, `destFile`, `format?` | Export one entry (images re-encoded png/webp; else raw). |
 | `extract_all` | `destDir`, `archive?` | Export the whole archive to a folder. |
 | `set_setting` | `key`, `value` | `autoSave`(bool), `compressionLevel`(1-22), `extractImageFormat`(png/webp), `backdrop`. |
@@ -202,6 +206,19 @@ that worked (energy_ball_3, 2026-07-25):
   authored sheet flattens its motion to a blob pulsing in place - reach for it only on a sheet whose
   pivots were never authored. Nothing is lost by an accident here: edits are in-memory, `undo` has
   per-entry history, and only `save_archive` touches the file.
+- **`distribute_pivots` is the tool that AUTHORS that motion path** - the constructive counterpart to
+  `center_all_pivots`. It rewrites **every** pivot on the sheet in one undoable step, so on an already
+  authored sheet it replaces the existing motion just as thoroughly; read the sheet with `get_frames`
+  first if the current pivots matter. What makes it the right tool rather than a loop of
+  `update_frame` is *what* it interpolates: a reference point you choose on each frame - its `centre`,
+  `bottom` or `top` edge - and **not** the raw pivot. The pivot is the frame's top-left offset, and
+  these sheets are tight crops of varying size, so lerping the pivot directly makes a taller frame sit
+  higher at the same intended position, which is exactly the per-frame jitter you are trying to remove.
+  `anchor: "bottom", fromY: 0, toY: 0` pins every frame's bottom edge to the ground line regardless of
+  its height (art that grows upward without drifting); `anchor: "centre"` with `fromY`/`toY` walks the
+  centre from one to the other (an effect that travels). Rounding is half-to-**even**, identical to
+  `center_pivot`, so the two agree on every frame. The call returns the frame table it produced, so
+  there is no need to follow it with `get_frames`.
 - **Reading a sheet's pivot state** (as of 2026-07-25: 117 unauthored / 30 authored / 1 fixed here):
   the assetpack bake **strips every pivot to 0,0** and leaves them to be hand-authored per effect
   afterwards (`reference/historical/projects/assetpack/main.cpp:221-224` and the recipe's own

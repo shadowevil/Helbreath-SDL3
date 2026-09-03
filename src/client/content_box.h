@@ -63,12 +63,12 @@ void draw_content_box_title(renderer& target, sprite& box, const rect& area, fon
 // type-1 header has no separate label plate; its parchment IS the title spot). A title too wide for the
 // band is SHRUNK to fit.
 //
-// It takes the size cache and a LOGICAL HEIGHT rather than a ready-made font, and resolves the body BOLD
+// It takes the size cache and a LOGICAL HEIGHT rather than a ready-made font, and resolves the TITLE
 // face itself for the measure and for both draw paths. Two reasons. First, the shrink ratio is only known
 // AFTER measuring in here: a shrunk title is post-scaled, so it lands at the active scale scope's density
-// times that ratio, which no caller can resolve in advance. Second, taking a font& made "must be the bold
-// face" an unenforceable contract - hand it the regular face and a short title drew regular while a long
-// one drew bold, from the same call. Layout is unaffected: font_cache reports metrics in LOGICAL units, so
+// times that ratio, which no caller can resolve in advance. Second, taking a font& made "must be the title
+// face" an unenforceable contract - hand it the body face and a short title drew body while a long one
+// drew title, from the same call. Layout is unaffected: font_cache reports metrics in LOGICAL units, so
 // the measuring and the centring are identical whichever atlas backs the glyphs.
 void draw_content_box_header1_title(renderer& target, sprite& box, const rect& area, font_cache& fonts,
                                     float title_height, std::string_view title);

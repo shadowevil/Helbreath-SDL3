@@ -2666,6 +2666,9 @@ void world_runtime::handle_attack(client_session& session, const hb::shared::net
 	event.attack_type = request.attack_type;
 	event.hit = no_damage ? 0 : 1; // peace basic / no-damage zone: no landed hit -> no damage number
 	event.killed = killed ? 1 : 0;
+	// echo the stance, not no_damage: observers need to know which MOTION played, and a combat swing in a
+	// no-damage zone is still a real swing (it just harms nobody)
+	event.stance = request.stance;
 	event.damage = damage;
 	broadcast_attack(event, session.map_name, session.entity.tile_x(), session.entity.tile_y(),
 	                 target->entity.tile_x(), target->entity.tile_y());

@@ -29,8 +29,8 @@ constexpr int dot_count = 3;
 
 } // namespace
 
-overlay::overlay(font& body_font, sprite& content_box_sprite)
-	: m_body_font(body_font), m_content_box(content_box_sprite)
+overlay::overlay(font& body_font, font& title_font, sprite& content_box_sprite)
+	: m_body_font(body_font), m_title_font(title_font), m_content_box(content_box_sprite)
 {
 }
 
@@ -118,7 +118,7 @@ void overlay::render(renderer& target)
 	// the title on the header's label plate
 	if (!m_title.empty())
 	{
-		draw_content_box_title(target, m_content_box, area, m_body_font, m_title);
+		draw_content_box_title(target, m_content_box, area, m_title_font, m_title);
 	}
 
 	// nothing escapes the panel even if a message is absurdly long

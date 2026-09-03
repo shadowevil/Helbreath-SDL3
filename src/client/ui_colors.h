@@ -14,18 +14,6 @@ namespace hb::client::ui_colors
 // (0,+1), (+1,+1), (+1,0) under the text color (Game.cpp::PutString)
 inline constexpr color text_shadow{5, 5, 5, 255};
 
-// ORIGINAL: sprite-font headline on the stone message panel - PutString_SprFont
-// ("Connection Lost!", 7,0,0): pure-black glyph art + (7,0,0) in 5-bit add units
-// = (56,0,0) in 8-bit terms (Game.cpp::UpdateScreen_OnConnectionLost; Sprite.cpp::
-// PutSpriteRGB add-tables; glyph art sampled pure black)
-inline constexpr color sprfont_headline{56, 0, 0, 255};
-
-// ORIGINAL: the sprite font's emboss under-pass at (+1, 0) - colors are the main
-// pass shifted by (+11,+7,+6) 5-bit units = (+88,+56,+48): for the headline that is
-// (144,56,48); for black sprite-font text it is (88,56,48) (Game.cpp::PutString_SprFont)
-inline constexpr color sprfont_headline_emboss{144, 56, 48, 255};
-inline constexpr color sprfont_black_emboss{88, 56, 48, 255};
-
 // REMAKE: light body text used on the stone panel for readability (the original drew
 // plain black with no shadow there - the legibility complaint this palette fixes);
 // the shadow under it is the ORIGINAL text_shadow value

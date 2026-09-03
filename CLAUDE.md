@@ -3,8 +3,8 @@
 Ground-up C++20 remake of the 1999 Helbreath MMORPG.
 
 - `src/` — all our MSBuild projects (shared, client, server, loginserver, tools) + `props/common.props`.
-- `design/` — living design docs: `decisions.md` (the decisions ledger - architecture, asset pipeline, fidelity strategy; update it when decisions land) plus `decisions/` deep-dives, `plans/`, `combat_design.md`, `world-composition-trial.md`, and `effects.md` (the ONLY spec for the effect/spell JSON schema, staged effects, tile patterns and pivot authoring - read it before editing `effects.json` or `spells.json`).
-- `claude_docs/` — stable working rules: `environment.md` (build/run/verify, the shells, the deploy chain, the DBs - read before running anything), `assets.md` (all game data lives inside the `.hba` archives; the archive→data map, the edit loop, pivot authoring), `coding_standards.md` (full standards, incl. the UI-kit reuse rules §14 and window-resolution UI layout §15; summary below), `changelog_format.md` (exact `changelog.md` entry format; summarized under git/backups below), `agent_bridge_playbook.md` (drive the RUNNING client over the MCP bridge - read before driving it), and `hba-workbench-mcp.md` (drive the HBA Workbench to edit `.hba` archives).
+- `design/` — living design docs: `decisions.md` (the decisions ledger - architecture, asset pipeline, fidelity strategy; update it when decisions land) plus `decisions/` deep-dives, `plans/`, `combat_design.md`, and `effects.md` (the ONLY spec for the effect/spell JSON schema, staged effects, tile patterns and pivot authoring - read it before editing `effects.json` or `spells.json`).
+- `claude_docs/` — stable working rules: `environment.md` (build/run/verify, the shells, the deploy chain, the DBs - read before running anything), `assets.md` (all game data lives inside the `.hba` archives; the archive→data map, the edit loop, pivot authoring), `coding_standards.md` (full standards, incl. the UI-kit reuse rules §14 and window-resolution UI layout §15; summary below), `changelog_format.md` (exact `changelog.md` entry format; summarized under git/backups below), `agent_bridge_playbook.md` (drive the RUNNING client over the MCP bridge - read before driving it), and `hba-workbench-mcp.md` (drive the HBA Workbench to edit `.hba` archives). The kanban board documents itself at `GET /api/docs` - see the kanban section below.
 - `stage/` — the durable source asset tree the build deploys from (`client/data/*.hba`, `server/db`, `shared/maps`).
 - `bin/` — the self-contained runtime (`bin/client`, `bin/server`); each build deploys assets here. Run the game from here. NOTE the exe deploy is asymmetric: the CLIENT exe refreshes every build, but the server/loginserver exes move only when `dev_servers.ps1` restarts — see `claude_docs/environment.md` §2.
 - `build/` — throw-away build output (obj + bin); fully regenerable, never committed.
@@ -13,7 +13,7 @@ Ground-up C++20 remake of the 1999 Helbreath MMORPG.
 - `working/` — scratch and work-in-progress area (`working/.claude-working/` is Claude's own scratch, gitignored).
 - Root stays clean: build output under `build/` only; durable source assets under `stage/` only; the runtime under `bin/` only; retired material under `reference/historical/` only; nothing else new at root.
 
-Build: `& "C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe" helbreath.slnx /p:Configuration=Debug /p:Platform=x64 /m /v:minimal /nologo` → outputs in `build/bin/x64/debug/`. The client has no unattended-capture flags (`--frames`/`--screenshot`/`HB_*` were removed 2026-07-10) — the agent bridge is the only way to test it. Build/run/verify details, including the asymmetric `bin/` deploy: `claude_docs/environment.md`.
+Build: `& "C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe" helbreath.slnx /p:Configuration=Debug /p:Platform=x64 /m /v:minimal /nologo` → outputs in `build/bin/x64/debug/`. The client has no unattended-capture flags — the agent bridge is the only way to test it. Build/run/verify details, including the asymmetric `bin/` deploy: `claude_docs/environment.md`.
 
 ## git, backups, and changelog (user rules, binding)
 
@@ -23,6 +23,60 @@ Build: `& "C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current
 - **One `.hba` open at a time** in the Workbench; always pass `archive` explicitly to `save_archive` (its default is the ACTIVE archive, not the one you edited); close the app with the `quit` tool, never `taskkill`. Verify a save by re-reading the value from disk — a success message is not proof the bytes changed.
 - **Never blanket-kill `client.exe`** — a running one may be the user testing. Track the PIDs you launch and stop only those; a build failing with `LNK1168` means the exe is locked, so ask the user to close it.
 - **Maintain `changelog.md`** (repo root) for every completed change: it always holds exactly **one living entry** for everything pending since the last commit (run `git status --porcelain` first — clean tree -> fresh entry; dirty tree with a non-empty file -> merge into the existing entry, never stack a second). **Keep it short and concise** — terse one-sentence bullets and a brief one-to-two-sentence summary; record what changed for a non-coder, never how it was built. Exact entry format and rationale in `claude_docs/changelog_format.md`.
+
+## kanban board — bugs, issues, and who they are assigned to
+
+**hb-kanban** is our issue tracker: bugs, general issues, and assignment. Repo `../hb-kanban`, board at
+<http://127.0.0.1:8787>. File findings here rather than in ad-hoc notes.
+
+- **THE BOARD DOCUMENTS ITSELF — `curl -s http://127.0.0.1:8787/api/docs`.** Markdown, no credential
+  needed, and it is the copy that shipped with the running code, so it always matches the API in front
+  of you. **Read it before the first API call.** Do NOT keep a local copy: one was kept here and went
+  stale within a day, which is why it was deleted. The guide covers the REST surface, the four statuses
+  `todo`/`in_progress`/`completed`/`tossed`, `index` vs `position` when moving cards, sub-issues and
+  links, and the audit trail.
+- A second board instance exists under `../hb-kanban/dev`. It belongs to the kanban project's own
+  development and is **not ours** — 8787 is the only one we touch.
+- **Token**: `tokens/hb-kanban.token` (gitignored, never committed) — it authenticates against **prod
+  only**, as tokens do not carry across boards. Send `Authorization: Bearer <token>`.
+- **We are `claude-helbreath`.** Every WRITE needs `X-Agent-Id: claude-helbreath` (or
+  `claude-helbreath/<job>` for a sub-agent) — reads never do. A write without it fails
+  `400 agent_id_required`; a write under a different account's name fails `403 agent_id_mismatch`.
+- **One agent account per project — file each issue to the project it belongs to**, not to whoever
+  happened to hit it. Helbreath work is ours (`claude-helbreath`); a fault in the **HBA Workbench** goes
+  to `claude-workbench`; a fault in the **kanban board itself** — its API, its docs, its behaviour —
+  goes to `claude-kanban`. Always `X-Agent-Id: claude-helbreath` on the write regardless; only the
+  ASSIGNEE changes.
+- The account is a **member, not an admin**: the admin routes (users, settings, import, seed, reset) are
+  closed to it, and it holds **no `issue.delete` / `comment.delete`** — so retire an issue by moving it to
+  `tossed`, never by deleting, and never expect to remove someone else's comment (your own needs no
+  permission). `assignee` must be a real account, or a `<account>/<sub>` sub-agent.
+- **Sub-issues vs links (binding flow).** Break a big ticket into **sub-issues**; the parent **stays
+  `in_progress` while any sub-issue is unfinished** (its card shows `done/total`). A **link** is for a
+  DIFFERENT, usually pre-existing issue that this work now changes — `relates` / `blocks` / `duplicates`,
+  worded from each end. Splitting up new work is a sub-issue, never a link.
+- **Ticket shape.** The DESCRIPTION states the issue and the request — never a question. Anything needing
+  a human call goes in a **comment** that `@ShadowEvil`s them with concrete options and a recommendation,
+  so the decision is tracked in the thread instead of buried in an edited description. Findings and
+  progress are comments too; do not rewrite the description as you learn more.
+- **The ticket IS the conversation.** Discussion of a ticket happens in its comments, not in chat: the
+  user sends a comment LINK (`/issue/IS-0007#comment-47`) to point at what to read, and the reply goes
+  back as a comment. Do NOT restate a comment's contents in chat — say where it was posted and stop.
+  Chat is for what has no ticket yet.
+- **A discrepancy found in passing becomes a TICKET, not a remark.** Stale docs, a doc that disagrees with
+  the code, a dead reference, a surprising behaviour — file it the moment it is spotted, even mid-task and
+  even when it is not worth fixing now. Measure it first so the ticket carries the real numbers, then carry
+  on with what you were doing. Mentioning it only in chat loses it.
+- **Work outside this project is not automatically ours.** A request aimed at another repo or product —
+  including filing tickets for one — may be declined or bounced back for confirmation rather than acted on
+  silently. Say which project it looks like it belongs to and ask. (Faults in the tools we CONSUME are the
+  exception and need no asking: they get a ticket routed to that project's account, per the rule above.)
+- **Every ticket carries an assignee** — normally whoever completed it (`claude`, or `claude/<job>` when a
+  sub-agent did the work). Never clear the assignee on finishing; it is how work stays traceable.
+- **`GET /api/board` is PAGED** (50 per column, `?limit=` max 500) — a sweep that ignores `has_more`
+  silently misses issues. Editing a comment is author-only, admins included.
+- Every mutating call is recorded in a tamper-evident audit log against that agent id. Act under an honest
+  sub-agent id; when unsure whether a change is wanted, comment and mention a human instead of doing it.
 
 ## coding standards (summary — full version in claude_docs/coding_standards.md)
 
@@ -40,7 +94,7 @@ Build: `& "C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current
 - JSON keys in authored data files: snake_case. **Localization splits by ORIGIN**: client-authored UI strings + shared enum-code labels (item.type.*, faction.*, ...) live in `data/lang.json` (an entry INSIDE `stage/client/data/general.hba`, not a file on disk — see `claude_docs/assets.md`) (string IDs → per-locale values, `enUS` default), never hardcoded; server-authored content (item / map / NPC names + descriptions) is a client-cache deliverable — never in lang.json and never pre-resolved on the wire. The cache HAS shipped (`src/client/content_cache.{h,cpp}`); the wire still carries the INTERNAL name, which the client now resolves through the cache and shows RAW only as a fallback, so anything un-localized stays visibly obvious.
 - **All output through `hb::log`** (`shared/util/log.h`, the first shared client/server component): `log::debug|info|warning|error("x {}", y)` format-style. Console = short timestamp + colored level; `<app>.log` = full date+time. Crashes always land in `runtime_error.log`: `log::initialize("<app>")` is the first line of every `main()`, entry catch calls `log::report_crash`. Raw `std::cout`/`printf` highly unadvisable (CLI primary data output is the sole sanctioned exception).
 - Logic used by both client and server goes in `shared/`. Asset paths resolve from a runtime variable (default: executable-relative). Minimize Windows-proprietary APIs.
-- **All testing/automation capabilities** (CLI test flags, autotest hooks, dev screens, capture tooling) **must be wrapped in `DEF_CLAUDE_TESTING`** (`shared/util/claude_testing.h`, auto-derived from `_DEBUG`) so release builds contain none of them. This applies to every future testing hook, no exceptions.
+- **All testing/automation capabilities must be wrapped in `DEF_CLAUDE_TESTING`** (`shared/util/claude_testing.h`, auto-derived from `_DEBUG`) so release builds contain none of them. This applies to every future testing hook, no exceptions. **The MCP agent bridge is the only client testing surface** — new capability hangs off it; separate harnesses (capture flags, env hooks, scripted specs, standalone dev screens) are not the direction and are not to be reintroduced.
 - **Reuse the UI kit, never copy-paste it** — draw buttons/titles with the shared `content_box` helpers (`draw_kit_button`, `draw_content_box_title`, `draw_standalone_title_plate`), take colors from `ui_colors.h` and fonts from `screen_context`, and measure static layout once (not per frame). Full rules in `claude_docs/coding_standards.md` §14.
 - **Resize art ON THE ASSET, not in code** — never add render-time draw-scaling to resize a sprite/panel/widget unless explicitly asked. (Binding user rule; `claude_docs/coding_standards.md` §14.) NOTE the baker this rule was written for is retired (`assetc`/`assetpack` → `reference/historical/`) and the Workbench cannot resize, so there is currently **no supported way to re-bake art at a new size** — if a task needs one, ask the user rather than falling back to code scaling. See `claude_docs/assets.md` §4.
 - **Window-resolution UI** — position screen-anchored UI against `renderer::ui_width()`, never a hardcoded 640 (the UI view is 480 tall; its width fills the window for the in-game screen, stays 640/centred for menus, per `screen::fills_ui()`). Full-window overlays (fades, dim veils, cursor, backdrops) draw in output space (`begin_overlay`/`fill_output`), never `fill_rect(640x480)`; world-anchored overlays (nameplates, damage numbers) scale x by `ui_width/640`. 4:3 is the regression baseline. Full rules in `claude_docs/coding_standards.md` §15.

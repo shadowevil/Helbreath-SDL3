@@ -6,6 +6,7 @@
 #include "shared/game/direction.h" // the 8-way facing (same one the player turns by)
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <random>
 #include <string>
@@ -35,6 +36,13 @@ class spell_player
 {
 public:
 	explicit spell_player(effect_player& effects) : m_effects(effects) {}
+
+	// Where a cast's sounds go. A sink rather than a sound_manager reference: the spell layer decides
+	// WHEN a sound belongs (the cast, a layer beginning) and the screen owns the mixer, so this keeps
+	// the two apart and leaves spell_player playable with no audio at all. An empty id is a no-op, so
+	// an unbound spell simply stays silent.
+	using sound_sink = std::function<void(std::string_view sound_id, double world_x, double world_y)>;
+	void set_sound_sink(sound_sink sink) { m_sound_sink = std::move(sink); }
 
 	// Load data/spells.json (data-driven spell construction). False if the file is absent/empty.
 	bool load(asset_archives& archives);
@@ -435,6 +443,10 @@ private:
 		double flight_seconds = 0.0;
 		double start_delay = 0.0;    // volley stagger (seconds after the cast this instance begins)
 		double elapsed = 0.0;        // seconds since the CAST
+		// The SPELL's impact sound, carried on the instance rather than looked up when it fires: by then
+		// only the layer is in hand, and a layer does not know which spell spawned it. Empty on a
+		// projectile - only the impact phase sounds - and empty when the spell binds no impact.
+		std::string impact_sound;
 		std::uint32_t seed = 0;      // per-instance shape seed (a beam re-rolls from seed ^ flicker step)
 		int layer_order = 0;         // this layer's index in its authored group; the world pass's tie-break
 		// THE BOLT'S GEOMETRY, BUILT ONCE PER FRAME AND READ TWICE - by the light that runs along the
@@ -550,12 +562,26 @@ private:
 	// Spawn one layer's emitter instances (its position offsets x count, each + scatter) into m_live, as
 	// projectile or impact. `start_delay` is when the instance begins - for an impact that is the whole of
 	// its wait - and `flight` is a PROJECTILE's travel time, which an impact passes as 0 (see cast()).
+	// sound_on_first is stamped onto the FIRST instance this call lays and no other: an emitter can lay a
+	// dozen instances of one event, and they should sound once between them.
 	void spawn_layer_instances(const effect_layer& layer, int layer_order, bool is_projectile,
 	                           hb::shared::game::direction dir,
 	                           double from_x, double from_y, double to_x, double to_y, double flight,
-	                           double start_delay, double cast_launch_height);
+	                           double start_delay, double cast_launch_height,
+	                           std::string_view sound_on_first = {});
+
+	// Hand `sound_id` to the sink at a world point, if there is a sink and an id. The one place that
+	// checks both, so no caller has to.
+	void emit_sound(std::string_view sound_id, double world_x, double world_y) const
+	{
+		if (m_sound_sink && !sound_id.empty())
+		{
+			m_sound_sink(sound_id, world_x, world_y);
+		}
+	}
 
 	effect_player& m_effects;
+	sound_sink m_sound_sink;
 	mutable std::unique_ptr<texture> m_beam_texture; // the shared beam strip, built on first bolt
 	std::unordered_map<std::string, spell_def> m_defs;
 	std::vector<spell_entry> m_list; // authored order, for the spell book Magic tab

@@ -160,8 +160,7 @@ creature), so the client reads each creature's REAL per-action frame counts from
 authored DURATION over the real frame count (`period = total / real_frames`). `action_duration` stays 0.52s
 (server stays in lockstep, no DB/registry/wire change) but `frame_index` strides by the true width so
 `block == direction` exactly. `creature` holds a per-instance timing array; the player is unaffected (its table
-already matches its body pak). A `dir<N>` token was added to the (testing-gated) entity-test screen for
-directional capture.
+already matches its body pak).
 
 **Creature clustering (FIXED 2026-06-16, server-only).** A populous spawn collapsed into a knot: every creature
 used `spawn.point_x/y` (the ONE shared anchor) as its wander centre + return target + leash centre, so they all
@@ -495,9 +494,10 @@ fractional `device_scale`, each glyph's logical `y_offset` (= baked_yoff / devic
 per-glyph round landed each letter's baseline a different fraction of a pixel high/low - visible as wobbling,
 uneven text (e.g. a character name where letters don't share a line). Fix: round the baseline + pen ONCE in
 DEVICE pixels and add each glyph's baked offset (`y_offset * scale` recovers the integer stbtt yoff), so every
-glyph on a line shares the exact same baseline and snaps to a real device pixel (also crisper). Sprite fonts
-(scale 1.0, ascent 0) are unaffected. This is general - it improves all UI/nameplate/damage text, not just
-the reported name box.
+glyph on a line shares the exact same baseline and snaps to a real device pixel (also crisper). This is
+general - it improves all UI/nameplate/damage text, not just the reported name box. (It originally noted
+that sprite fonts, at scale 1.0 with ascent 0, were unaffected; those banks are gone as of HB-0021, so
+every face now goes through this path.)
 
 **Ctrl required for non-hostile attacks + peace dash (user 2026-06-17).** (1) **Ctrl gate:** a swing at a
 non-hostile target (relationship != enemy: neutral wildlife/dummy, town guards, same-faction) now REQUIRES
@@ -569,15 +569,18 @@ is ready.** All client-side (no wire/server change):
 - **Floating DAMAGE NUMBERS** (`in_game_screen::spawn_damage_number` + a small rise list): anchored at the
   target's head world position, animated POP-in (ease-out-back scale overshoot, ~0.16s) -> graceful SLIDE
   up (ease-out-cubic) -> FADE over the tail, via a new `font::draw_text_scaled` (smooth sub-pixel scale).
-  No combat yet, so a `DEF_CLAUDE_TESTING` click trigger (click a creature's silhouette) + an
-  `HB_DAMAGE_DEMO` capture hook spawn test numbers; Phase 4 feeds real damage outcomes into the same call.
+  No combat yet, so a `DEF_CLAUDE_TESTING` click trigger (click a creature's silhouette) spawns test
+  numbers; Phase 4 feeds real damage outcomes into the same call.
 - **Colour (faithful, NOT red - user correction).** The original's damage text is colour-table entry [13]
   `RGB(85,85,8)` ("Yellow"), packed to RGB565, drawn at x2 brightness in 565-space (its colour "hack"):
   RGB(85,85,8) -> 565 components (10,21,1) -> x2 (20,42,2) -> bit-replicated to RGBA8888 = **(165,170,16)**,
   slightly alpha-blended (peak ~224/255). The 1:1 conversion preserves the original's luminosity loss; it
   is the authored value, not a guess (reference/original/Client/Game.cpp:727, Misc.cpp ColorTransfer, DXC_ddraw.cpp).
-- **FONT toggle:** the numbers render through the original sprite font (`sprite_fonts.pak`) OR the default
-  TTF - a persisted `graphics_settings.damage_numbers_sprite_font`, toggled in-world with `u`.
+- **FONT toggle:** the numbers render through the decorative script face (`black_chancery.ttf`) OR the
+  default bold TTF - a persisted `graphics_settings.damage_numbers_decorative`, toggled in-world with `u`.
+  This was the original SPRITE font until the sprite banks were retired: black_chancery is the TrueType
+  original the 1999 art was pre-rendered from, so the lettering is unchanged, but it now bakes per size
+  at SCREEN density instead of block-magnifying with the world.
 - **NAMES:** a creature's `internal_name` (registry, by display_id) shown BELOW it and ONLY while the
   cursor targets it - the original's hover-to-see-the-name behaviour, kept faithful (the proper localised
   name cache is later; internal names for now).

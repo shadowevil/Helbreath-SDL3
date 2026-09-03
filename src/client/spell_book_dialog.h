@@ -37,6 +37,12 @@ public:
 	void on_open(screen_context& ctx) override;
 	void clear_hover() override;
 
+	// Drop the armed row on both tabs. Called when the SCREEN disarms on its own - a cast consumes its
+	// spell, so the book must stop showing it as armed or the highlight claims a state the screen no
+	// longer holds. Fires no callback: the screen already knows, and re-entering through on_select_spell
+	// would start a fresh wind-up.
+	void clear_selection();
+
 protected:
 	[[nodiscard]] std::vector<std::string> tab_labels() const override;
 	[[nodiscard]] int page_content_height(int page) const override;

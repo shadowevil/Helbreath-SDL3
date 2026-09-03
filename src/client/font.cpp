@@ -1,8 +1,5 @@
 #include "font.h"
 
-#include "asset_archives.h"
-
-#include "shared/game/sprite_sheet.h"
 #include "shared/util/log.h"
 
 // MUST precede stb_truetype: it redefines stb's vertex type, and every TU that sees stb_truetype has
@@ -113,7 +110,7 @@ void font::rebake(renderer& target, float device_scale)
 {
 	if (m_ttf_data.empty())
 	{
-		return; // sprite font: fixed-resolution art, magnifies with the world - nothing to re-bake
+		return; // no face bytes held (a font that failed to load): nothing to re-bake
 	}
 	if (!m_sparse_codepoints.empty())
 	{
@@ -507,62 +504,6 @@ void font::bake_truetype(renderer& target, float pixel_height, float device_scal
 	           m_ttf_label, pixel_height, device_scale, m_line_height);
 }
 
-font::font(renderer& target, const asset_archives& archives, std::string_view prefix,
-           std::size_t sprite_index, int first_char, std::span<const std::uint8_t> advances,
-           int default_advance)
-{
-	const std::vector<loaded_sprite> bank = archives.load_group(prefix);
-	if (sprite_index >= bank.size() || bank[sprite_index].empty())
-	{
-		throw std::runtime_error(std::format("sprite font: group '{}' has no sprite {}",
-		                                     std::string(prefix), sprite_index));
-	}
-	const loaded_sprite& sheet = bank[sprite_index];
-	// the archive hands back an already-decoded RGBA sheet, so upload it directly - no PNG decode
-	init_sprite_font(target, sheet.rgba.data(), sheet.width, sheet.height, sheet.frames, first_char,
-	                 advances, default_advance, std::string(prefix));
-}
-
-void font::init_sprite_font(renderer& target, const std::uint8_t* rgba, int width, int height,
-                            std::span<const hb::shared::sprite_sheet::sprite_frame> frames, int first_char,
-                            std::span<const std::uint8_t> advances, int default_advance,
-                            std::string_view source_label)
-{
-	m_atlas = target.create_texture(rgba, width, height);
-	m_atlas_bytes = static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * rgba_bytes;
-
-	// sprite fonts draw from the glyph's top-left: no baseline shift
-	m_ascent = 0.0f;
-
-	// characters without a frame (space, anything past the bank) advance by the
-	// original's fixed default
-	for (glyph& entry : m_glyphs)
-	{
-		entry.advance = static_cast<float>(default_advance);
-	}
-
-	int tallest = 0;
-	for (std::size_t i = 0; i < frames.size(); ++i)
-	{
-		glyph* destination = find_glyph(first_char + static_cast<int>(i));
-		if (destination == nullptr)
-		{
-			continue;
-		}
-		const hb::shared::sprite_sheet::sprite_frame& frame = frames[i];
-		destination->source = rect{frame.x, frame.y, frame.width, frame.height};
-		destination->x_offset = 0.0f;
-		destination->y_offset = 0.0f;
-		destination->advance = (i < advances.size()) ? static_cast<float>(advances[i])
-		                                             : static_cast<float>(frame.width + 1);
-		tallest = std::max(tallest, static_cast<int>(frame.height));
-	}
-	m_line_height = tallest;
-
-	log::debug("sprite font loaded: {} ({} glyph(s), line height {})", source_label, frames.size(),
-	           m_line_height);
-}
-
 void font::draw_glyph_run(renderer& target, std::string_view text, float x, float y, float scale,
                           const color& text_color, bool additive)
 {
@@ -668,14 +609,6 @@ void font::draw_text_shadowed(renderer& target, std::string_view text, int x, in
 	draw_text(target, text, x, y + 1, shadow_color);
 	draw_text(target, text, x + 1, y + 1, shadow_color);
 	draw_text(target, text, x + 1, y, shadow_color);
-	draw_text(target, text, x, y, text_color);
-}
-
-void font::draw_text_embossed(renderer& target, std::string_view text, int x, int y,
-                              const color& text_color, const color& emboss_color)
-{
-	// the original sprite-font under-pass at (+1, 0) (Game.cpp::PutString_SprFont)
-	draw_text(target, text, x + 1, y, emboss_color);
 	draw_text(target, text, x, y, text_color);
 }
 

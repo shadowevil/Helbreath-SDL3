@@ -723,13 +723,13 @@ void settings_screen::render_preview(renderer& target)
 		// glyph atlases are NEAREST-sampled, so text is only crisp when its bake density equals the density it
 		// is drawn at. Everything between push_scale_about and pop_scale below lands at the DIALOG density, so
 		// it must use the dialog_font_* set; the screen-density `body` above would be resampled by 1/s and lose
-		// whole pixel rows. (font_medieval is a sprite font with no bake density - it is correct either side.)
+		// whole pixel rows - which is why the title uses the DIALOG-density title binding here too.
 		font& dialog_body = m_context.dialog_font_regular;
 		target.push_scale_about(s, ui_w / 2, preview_dialog_cy);
 		draw_content_box(target, kit, native,
 		                 content_box_style{.thick_frame = true, .header = 2, .show_label = true,
 		                                   .bottom_ornament = true});
-		draw_content_box_title(target, kit, native, m_context.font_medieval,
+		draw_content_box_title(target, kit, native, m_context.dialog_font_title,
 		                       lang::get("settings.preview_window_title"));
 		for (int i = 0; i < 3; ++i)
 		{
@@ -1030,7 +1030,7 @@ void settings_screen::render_content(renderer& target)
 	const int ui_w = m_context.target.ui_width();
 
 	// the title plate, centred at the top, and the Back button at the bottom
-	draw_standalone_title_plate(target, kit, m_context.font_medieval, lang::get("settings.title"), ui_w / 2,
+	draw_standalone_title_plate(target, kit, m_context.font_title, lang::get("settings.title"), ui_w / 2,
 	                            title_y + content_box_label_height(kit), 0);
 	draw_kit_button(target, m_context.ui_widgets[ui_widgets::buttons], m_context.font_label, back_button_rect(),
 	                lang::get("settings.back"), ui_widgets::kit_btn_l_normal, m_back_hover != 0, false);

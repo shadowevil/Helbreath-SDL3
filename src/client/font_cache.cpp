@@ -28,11 +28,17 @@ constexpr std::string_view body_face_path = "fonts/open_sans.ttf";
 constexpr std::string_view body_bold_face_path = "fonts/open_sans_bold.ttf";
 constexpr std::string_view icon_face_path = "fonts/material_icons_outlined.ttf";
 constexpr std::string_view emoji_face_path = "fonts/noto_emoji_colr.ttf";
+// The decorative script faces. Both are the TrueType originals of sprite-font banks the client used
+// to carry, so they are the same lettering the 1999 art was pre-rendered from.
+constexpr std::string_view title_face_path = "fonts/avqest.ttf";
+constexpr std::string_view damage_face_path = "fonts/black_chancery.ttf";
 
 constexpr std::string_view body_face_label = "open_sans.ttf";
 constexpr std::string_view body_bold_face_label = "open_sans_bold.ttf";
 constexpr std::string_view icon_face_label = "material_icons_outlined.ttf";
 constexpr std::string_view emoji_face_label = "noto_emoji_colr.ttf";
+constexpr std::string_view title_face_label = "avqest.ttf";
+constexpr std::string_view damage_face_label = "black_chancery.ttf";
 
 constexpr std::size_t bytes_per_kibibyte = 1024;
 // Anything at or below this is not a scale a font can bake at; treat it as a caller error and keep the
@@ -48,6 +54,8 @@ constexpr double milliseconds_per_second = 1000.0;
 		case font_face::body_bold: return body_bold_face_label;
 		case font_face::icons: return icon_face_label;
 		case font_face::emoji: return emoji_face_label;
+		case font_face::title: return title_face_label;
+		case font_face::damage: return damage_face_label;
 		default: return body_face_label;
 	}
 }
@@ -106,6 +114,16 @@ bool font_cache::load_faces(const asset_archives& archives)
 	body_bold.ttf = archives.read_data(body_bold_face_path);
 	body_bold.label = std::string(body_bold_face_label);
 	body_bold.kind = face_kind::text;
+
+	face_source& title = m_faces[static_cast<std::size_t>(font_face::title)];
+	title.ttf = archives.read_data(title_face_path);
+	title.label = std::string(title_face_label);
+	title.kind = face_kind::text;
+
+	face_source& damage = m_faces[static_cast<std::size_t>(font_face::damage)];
+	damage.ttf = archives.read_data(damage_face_path);
+	damage.label = std::string(damage_face_label);
+	damage.kind = face_kind::text;
 
 	face_source& icons = m_faces[static_cast<std::size_t>(font_face::icons)];
 	icons.ttf = archives.read_data(icon_face_path);

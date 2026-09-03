@@ -504,7 +504,7 @@ void effect_player::spawn(std::string_view id, double world_x, double world_y,
 }
 
 void effect_player::spawn_once(std::string_view id, double world_x, double world_y, renderer& target,
-                               asset_archives& archives)
+                               asset_archives& archives, double total_seconds, bool ground_level)
 {
 	const auto def_it = m_defs.find(std::string(id));
 	if (def_it == m_defs.end())
@@ -516,9 +516,21 @@ void effect_player::spawn_once(std::string_view id, double world_x, double world
 	{
 		return;
 	}
+	// pace the sheet to the caller's duration when it asked for one: the whole animation spread over
+	// total_seconds, so the art fills the window rather than finishing early and holding
+	double frame_ms_override = 0.0;
+	if (total_seconds > 0.0 && def_it->second.frame_count > 0)
+	{
+		frame_ms_override = total_seconds * 1000.0 / def_it->second.frame_count;
+	}
 	// one_shot = true: plays through its frames once (see update's per-instance lifetime), then retires
 	m_instances.push_back(instance{&def_it->second, art, def_it->first, world_x, world_y, 0.0,
-	                               def_it->second.default_blend, true});
+	                               def_it->second.default_blend, true, frame_ms_override, ground_level});
+}
+
+bool effect_player::world_sprite_ground_level(std::size_t index) const
+{
+	return index < m_instances.size() && m_instances[index].ground_level;
 }
 
 void effect_player::update(double step_seconds)
@@ -536,7 +548,7 @@ void effect_player::update(double step_seconds)
 			return true;
 		}
 		const double lifetime =
-			live.one_shot ? live.def->frame_count * live.def->frame_ms / 1000.0 : preview_seconds;
+			live.one_shot ? live.def->frame_count * instance_frame_ms(live) / 1000.0 : preview_seconds;
 		return live.elapsed >= lifetime;
 	});
 }
@@ -889,7 +901,7 @@ int effect_player::current_frame(const instance& live) const
 	const int total = static_cast<int>(live.art->frames.size());
 	const int start = std::clamp(live.def->frame_start, 0, total > 0 ? total - 1 : 0);
 	const int count = std::clamp(live.def->frame_count, 1, total - start);
-	const int elapsed_frames = static_cast<int>(live.elapsed * 1000.0 / live.def->frame_ms);
+	const int elapsed_frames = static_cast<int>(live.elapsed * 1000.0 / instance_frame_ms(live));
 	return start + (live.one_shot ? std::min(elapsed_frames, count - 1) : elapsed_frames % count);
 }
 

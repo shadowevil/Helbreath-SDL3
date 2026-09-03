@@ -183,7 +183,7 @@ character_create_screen::character_create_screen(screen_context& context)
 	: screen(context),
 	  m_preview_doll(m_preview, preview_x, preview_y), m_panel_doll("doll"),
 	  m_name(name_rect, context.font_regular, false, name_max_length),
-	  m_overlay(context.font_regular, context.ui_widgets[ui_widgets::content_box])
+	  m_overlay(context.font_regular, context.font_title, context.ui_widgets[ui_widgets::content_box])
 {
 
 	m_boxes.add(m_name);
@@ -593,8 +593,8 @@ void character_create_screen::render(renderer& target)
 	font& body_font = m_context.font_regular;
 
 	// the title on a standalone label plate above the panels (same spot as character select)
-	draw_standalone_title_plate(target, box, body_font, lang::get("charcreate.title"), 640 / 2, top_panel_y,
-	                            title_gap);
+	draw_standalone_title_plate(target, box, m_context.font_title, lang::get("charcreate.title"), 640 / 2,
+	                            top_panel_y, title_gap);
 
 	// the name label + input box
 	body_font.draw_text(target, lang::get("charcreate.name"), name_label_x, 110, ink);

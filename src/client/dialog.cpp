@@ -242,8 +242,8 @@ void dialog::render_background(renderer& target, screen_context& ctx)
 	draw_content_box(target, kit, m_panel, style);
 	if (!m_title.empty())
 	{
-		// the modern TTF (rebaked at the dialog scale), not the old calligraphic sprite font
-		font& title_font = ctx.dialog_font_bold;
+		// the decorative title face, rebaked at the dialog scale so it stays crisp as dialogs scale
+		font& title_font = ctx.dialog_font_title;
 		if (header == 1)
 		{
 			// The ornate header takes the size cache and a logical HEIGHT instead of a face: a title too

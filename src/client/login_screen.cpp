@@ -121,7 +121,7 @@ login_screen::login_screen(screen_context& context)
 	            hb::shared::net::account_name_size),
 	  m_password(rect{field_x, password_field_y, field_width, field_height}, context.font_regular, true,
 	             hb::shared::net::account_password_size),
-	  m_overlay(context.font_regular, context.ui_widgets[ui_widgets::content_box])
+	  m_overlay(context.font_regular, context.font_title, context.ui_widgets[ui_widgets::content_box])
 {
 	m_boxes.add(m_account);
 	m_boxes.add(m_password);
@@ -442,7 +442,7 @@ void login_screen::render(renderer& target)
 	                                   .bottom_ornament = true});
 
 	// the title on the header's label plate
-	draw_content_box_title(target, box, panel_area, m_context.font_regular, lang::get("login.title"));
+	draw_content_box_title(target, box, panel_area, m_context.font_title, lang::get("login.title"));
 
 	// field labels + boxes
 	font& regular = m_context.font_regular;

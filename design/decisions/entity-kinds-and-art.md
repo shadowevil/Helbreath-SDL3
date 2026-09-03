@@ -65,11 +65,9 @@ sprite = `action*8 + direction` with 4 animation frames each. Standard monster =
 -> `stage/client/sprites/entities/amphis.pak` (5 sheets x 8 dirs x 4 frames). Remaining 81 entities
 roll out via a recipe generator (deferred; the registry is the input).
 
-**Client-side `entity_test_screen` (DEF_CLAUDE_TESTING).** `--start-screen entity-test:<name>[,<action>[,move]]`
-drives a real entity through the production path (registry -> `make_entity` -> shared
-`animation_frame` -> `creature_renderer` + projected shadow + tile movement on real ground) to
-verify each entity's art, animation, directions, shadow and motion before it is wired to a live
-server entity. A new `DEF_CLAUDE_TESTING` capture-mode hook hides the drawn cursor on any
-`--screenshot` run so captures are never mistaken for an entity. Verified: player unchanged
-(12-action test screen + real login spawn both render correctly), server boot + enter-game still
-pass, amphis renders/animates/casts a shadow and walks tile to tile.
+**Entity art is verified through the production path** - registry -> `make_entity` -> shared
+`animation_frame` -> `creature_renderer` + projected shadow + tile movement on real ground - so each
+entity's art, animation, directions, shadow and motion are checked before it is wired to a live
+server entity. Verified: player unchanged (real login spawn renders correctly), server boot +
+enter-game still pass, amphis renders/animates/casts a shadow and walks tile to tile. (The standalone
+entity test screen this was first done on is retired; drive the running client over the agent bridge.)

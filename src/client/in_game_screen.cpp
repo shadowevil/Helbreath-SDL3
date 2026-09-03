@@ -120,6 +120,28 @@ constexpr double run_wet_ground_threshold = 0.15;
 // now (the player); a per-caster height can replace it once creatures cast.
 constexpr int caster_body_height = 80;
 constexpr double cast_launch_fraction = 0.75;
+
+// --- the spell charge (the pre-cast wind-up) ---------------------------------------------------------
+// How long a cast takes to charge - THE ORIGINAL'S OWN NUMBER, not a guess. The 1999 client gives the
+// magic action 16 frames at a 40ms period (MapData.cpp:36-37, m_sMaxFrame 15 + m_sFrameTime 40), and a
+// player advances a frame only every OTHER period (the sprite-omit toggle, MapData.cpp:1830-1836), so
+// the wind-up runs 16 x 80ms = 1.28s. There is no separate cast timer in the original: the animation IS
+// the cast, which is why anything longer than it shows as dead air at the end.
+//
+// The original also SPEEDS THIS UP with magic mastery - at mastery 100 the per-frame delay drops by 17ms
+// (MapData.cpp:1808-1810), giving 16 x 46ms = 0.74s. That belongs to the server once it owns cast time.
+//
+// INTERIM: the server will author this per spell and the client will honour what it is told (see the
+// cast-protocol ticket), so it lives here as ONE named constant. Deliberately not spells.json's
+// `cast_seconds`, a different quantity: that one roots the caster AFTER a cast while its visuals stream.
+constexpr double spell_charge_seconds = 1.28;
+// Played at the caster's feet for the whole charge, paced to fill it whatever the art was authored at.
+constexpr std::string_view spell_charge_effect = "energy_ball_8";
+// How long the wind-up CLIP itself runs (character/spellcast.ogg). The sound is not named here: it comes
+// from the character binding table like every other player voice line (sound_bindings character_sound::
+// cast), so the manifest stays the one place a sound is chosen. This is only the clip's natural length,
+// which is what a rate scaled to the cast has to be computed against.
+constexpr double spell_charge_sound_seconds = 2.0;
 constexpr int cursor_frame_actionable = 6;  // an interactable keeper (shop/quest)
 constexpr int cursor_frame_hourglass = 8;   // input blocked (warps/transitions)
 // the grab hand flips between its two frames every this many seconds while hovering a ground item
@@ -1255,6 +1277,11 @@ void in_game_screen::apply_spawn(const hb::shared::net::world_enter_response& sp
 	m_stats.attack_swing_ms = static_cast<int>(spawn.attack_swing_ms);
 	m_stats.defense_k = static_cast<int>(spawn.defense_k);
 	m_stats.defense_cap_pct = static_cast<int>(spawn.defense_cap_pct);
+	// WARM THE WIND-UP CLIP. An ogg is decoded whole on first use, so leaving it to the first cast pays
+	// that decode exactly when the sound is supposed to start - which is the late start. Asking for its
+	// length here forces and caches the decode, and hands back the real length for the rate math.
+	m_cast_voice_seconds = m_context.audio.sound_length_seconds(
+		sound_bindings::character(sound_bindings::character_sound::cast, m_player.look().sex));
 	// time the player's swing animation + pacing to the server's authoritative swing speed, so the
 	// animation lasts exactly one swing and the client never swings faster than a hit can land
 	m_player.set_attack_swing_seconds(static_cast<double>(spawn.attack_swing_ms) / 1000.0);
@@ -1986,7 +2013,9 @@ void in_game_screen::build_draw_items(double extra_seconds)
 		draw_item d;
 		d.tile_y = static_cast<int>(std::floor(world_y / tile_pixels));
 		d.tile_x = static_cast<int>(std::floor(world_x / tile_pixels));
-		d.tie = air_draw_tie;
+		// a ground-level instance sorts with the decals (tie 0) so the entity standing on the tile draws
+		// IN FRONT of it - an effect at a caster's own feet must not cover the caster
+		d.tie = m_effects.world_sprite_ground_level(e) ? 0 : air_draw_tie;
 		d.effect_index = static_cast<int>(e);
 		items.push_back(d);
 	}
@@ -2687,6 +2716,10 @@ void in_game_screen::register_dialogs()
 	// placement the user ruled out, and re-loading would re-run the per-pixel bake on every map change.
 	m_spells.load(m_context.archives);  // data/spells.json (inside effects.hba) -> the Magic tab + casting
 	m_spells.preload(m_context.target, m_context.archives); // load the effects the spells compose, up front
+	// a cast's sounds come back out here, at the world point that raised them, so they attenuate and pan
+	// like any other world sound. The spell layer decides WHEN; the screen owns the mixer.
+	m_spells.set_sound_sink([this](std::string_view sound_id, double world_x, double world_y)
+	                        { m_context.audio.play(sound_id, world_x, world_y); });
 	m_dialogs.register_dialog(dialog_id::entering, []() { return std::make_unique<entering_dialog>(); });
 	m_dialogs.register_dialog(dialog_id::drop_confirm, [this]()
 	                          { return std::make_unique<drop_confirm_dialog>(
@@ -2782,18 +2815,158 @@ std::unique_ptr<dialog> in_game_screen::make_spell_book_dialog()
 	};
 	callbacks.on_select_spell = [this](const std::string& spell_id)
 	{
+		// ORDER MATTERS: cancel FIRST. cancel_spell_charge disarms, so arming before it would wipe the
+		// spell we just picked and leave begin_spell_charge with nothing to start.
+		cancel_spell_charge(); // re-picking mid-charge restarts on the new spell rather than stacking
 		m_cast_spell_id = spell_id;
 		m_cast_effect_id.clear();
+		// SELECTING the spell starts the wind-up - it is not a separate click. That is the original's
+		// shape: UseMagic() sets the magic command the moment a spell is chosen and only then opens
+		// pointing mode for the target (Game.cpp:41938-41962, 32490-32499). Choose, charge, then click
+		// the target: two clicks, not three.
+		begin_spell_charge();
 	};
 	callbacks.on_clear = [this]()
 	{
 		m_cast_effect_id.clear();
 		m_cast_spell_id.clear();
+		cancel_spell_charge(); // disarming mid-wind-up abandons it rather than leaving it stranded
 	};
 	callbacks.on_set_blend = [this](std::optional<effect_player::blend_mode> blend)
 	{ m_cast_blend_override = blend; };
 	return std::make_unique<spell_book_dialog>(m_effects.ids(), std::move(spell_ids), std::move(spell_names),
 	                                           std::move(callbacks));
+}
+
+//=============================================================================
+// Spell charge - the pre-cast wind-up
+//=============================================================================
+
+void in_game_screen::begin_spell_charge()
+{
+	if (is_charging_spell() || !m_charged_spell_id.empty() || m_cast_spell_id.empty())
+	{
+		return; // already in flight, or nothing armed
+	}
+	m_charged_spell_id = m_cast_spell_id;
+	m_charge_total_seconds = spell_charge_seconds;
+	m_charge_seconds_left = spell_charge_seconds;
+
+	// rooted for the wind-up: drop any walk in progress so the caster stops where they stand
+	m_has_move_goal = false;
+	m_path.clear();
+	m_path_index = 0;
+	m_player.start_action(game::entity_action::spell_charge);
+
+	// the feet effect, paced to fill the charge however the sheet was authored
+	const double feet_x = m_player.tile_x() * tile_pixels + tile_pixels / 2.0;
+	const double feet_y = m_player.tile_y() * tile_pixels + tile_pixels / 2.0;
+	// ground_level: it plays at the caster's own feet, so it draws UNDER them - in the air it covers the
+	// very character casting it
+	m_effects.spawn_once(spell_charge_effect, feet_x, feet_y, m_context.target, m_context.archives,
+	                     m_charge_total_seconds, true);
+
+	// The wind-up voice line, through the same character binding every other player sound uses (the
+	// manifest already binds `cast` -> char_spellcast for both sexes), at a rate that makes the clip fill
+	// the charge: a 1s cast plays the 2s clip twice as fast. It is a resample, so a faster cast is also a
+	// higher one - which is what "play it at the speed of the cast" asks for.
+	//
+	// NOTE it is not silenced by a cancel: a one-shot has no handle to stop, so an abandoned charge plays
+	// its wind-up out. That needs a stoppable one-shot - IS-0011.
+	const std::string_view cast_voice =
+		sound_bindings::character(sound_bindings::character_sound::cast, m_player.look().sex);
+	// rate = clip length / charge length. The numerator is the clip's MEASURED length (warmed at world
+	// entry), not an assumed one, so the fit stays right if the asset is ever re-cut.
+	const double clip_seconds = m_cast_voice_seconds > 0.0 ? m_cast_voice_seconds
+	                                                       : spell_charge_sound_seconds;
+	m_context.audio.play_at_rate(cast_voice, feet_x, feet_y,
+	                             static_cast<float>(clip_seconds
+	                                                / std::max(0.01, m_charge_total_seconds)));
+}
+
+void in_game_screen::release_charged_spell(int screen_x, int screen_y)
+{
+	if (m_charged_spell_id.empty())
+	{
+		return;
+	}
+	const game::tile_coord tile = tile_at_screen(screen_x, screen_y);
+	// the missile launches from the caster's tile toward the target; the facing is computed the same
+	// way the player turns (direction_to) - the server will broadcast it later.
+	const game::direction dir = game::direction_to(m_player.tile_x(), m_player.tile_y(), tile.x, tile.y);
+	const double from_x = m_player.tile_x() * tile_pixels + tile_pixels / 2.0;
+	const double from_y = m_player.tile_y() * tile_pixels + tile_pixels / 2.0;
+	const double to_x = tile.x * tile_pixels + tile_pixels / 2.0;
+	const double to_y = tile.y * tile_pixels + tile_pixels / 2.0;
+	m_spells.cast(m_charged_spell_id, dir, from_x, from_y, to_x, to_y,
+	              cast_launch_fraction * caster_body_height);
+	// a streamed cast holds the player still for its cast_length (0 for an instant spell, or one that
+	// authors cast_seconds 0): stop any current walk and lock movement until it finishes launching.
+	m_cast_lock_seconds = m_spells.cast_length(m_charged_spell_id);
+	if (m_cast_lock_seconds > 0.0)
+	{
+		m_has_move_goal = false;
+		m_path.clear();
+		m_path_index = 0;
+	}
+	m_charged_spell_id.clear();
+	m_charge_total_seconds = 0.0;
+	// A CAST CONSUMES THE ARM. Casting does not leave the spell loaded for another click - the original
+	// works the same way (the magic command is set once by UseMagic and reset to DEF_OBJECTSTOP the moment
+	// it fires, Game.cpp:32499), so casting again means choosing the spell again. Without this the cast
+	// cursor stays up and the next world click silently starts a fresh wind-up.
+	disarm_spell();
+}
+
+void in_game_screen::disarm_spell()
+{
+	m_cast_spell_id.clear();
+	if (dialog* book = m_dialogs.find(dialog_id::spell_book); book != nullptr)
+	{
+		static_cast<spell_book_dialog*>(book)->clear_selection();
+	}
+}
+
+void in_game_screen::cancel_spell_charge()
+{
+	if (m_charged_spell_id.empty() && m_charge_seconds_left <= 0.0)
+	{
+		return;
+	}
+	const bool was_charging = is_charging_spell();
+	m_charged_spell_id.clear();
+	m_charge_seconds_left = 0.0;
+	m_charge_total_seconds = 0.0;
+	// NOTE: the wind-up sound keeps playing to its end on a cancel - a one-shot cannot be stopped without
+	// a voice handle, which lands with the rate work (see begin_spell_charge).
+	if (was_charging)
+	{
+		m_player.start_rest(); // settle out of the charge pose (a charged-and-held caster is already standing)
+	}
+	// cancelling throws the spell away entirely, so it disarms exactly like a cast does - a right click
+	// leaves you with nothing loaded rather than a live arm the next click would re-charge
+	disarm_spell();
+}
+
+void in_game_screen::update_spell_charge(double step_seconds)
+{
+	if (!is_charging_spell())
+	{
+		return;
+	}
+	m_charge_seconds_left = std::max(0.0, m_charge_seconds_left - step_seconds);
+	if (m_charge_seconds_left > 0.0)
+	{
+		return;
+	}
+	// the wind-up is done: the caster stands and is free to walk again, still holding the spell
+	m_player.start_rest();
+	// a right button ALREADY HELD at this instant cancels immediately - "hold right to cancel the moment
+	// it is ready". A press-and-release DURING the charge is not held now, so it correctly does nothing.
+	if (m_right_held)
+	{
+		cancel_spell_charge();
+	}
 }
 
 std::unique_ptr<dialog> in_game_screen::make_shop_dialog()
@@ -3208,6 +3381,12 @@ int in_game_screen::cursor_frame() const
 	{
 		return cursor_frame_hourglass;
 	}
+	// winding up a cast: the caster is rooted and every world command is swallowed, so show the same wait
+	// cursor a warp does. A CHARGED spell falls through to the cast cursor below - that one is actionable.
+	if (is_charging_spell())
+	{
+		return cursor_frame_hourglass;
+	}
 	if (m_phase != phase::entered)
 	{
 		return cursor_frame_default;
@@ -3480,17 +3659,21 @@ void in_game_screen::draw_entity_overlays(renderer& target, double extra_seconds
 	}
 
 	// floating damage numbers above the head: POP in (scale up with a slight overshoot), then SLIDE up
-	// gracefully and FADE out. Bigger hits (>= the prominent threshold) use the chosen font (original sprite
-	// font or default bold UI font); small hits use a smaller, plainer TTF (same color, less prominent) in
-	// BOTH font modes - low damage should not shout.
+	// gracefully and FADE out. Bigger hits (>= the prominent threshold) use the chosen font (the decorative
+	// script face or the default bold UI font); small hits use a smaller, plainer TTF (same color, less
+	// prominent) in BOTH font modes - low damage should not shout.
+	//
+	// The decorative face is a pinned SCREEN-density binding, so the numbers rasterize on the display's own
+	// pixel grid. The sprite bank it replaced was fixed-resolution art that magnified with the world, so it
+	// was only ever crisp at one zoom.
 	for (const damage_number& number : m_damage_numbers)
 	{
 		const double age = number.age_seconds;
 		const double life_t = std::clamp(age / damage_number_lifetime_seconds, 0.0, 1.0);
 
 		const bool prominent = number.amount >= damage_number_prominent_threshold;
-		font& number_font = prominent ? (m_context.graphics.damage_numbers_sprite_font
-		                                     ? m_context.font_medieval
+		font& number_font = prominent ? (m_context.graphics.damage_numbers_decorative
+		                                     ? m_context.font_damage
 		                                     : m_context.font_bold)
 		                              : m_context.font_regular;
 		const double value_scale = prominent ? 1.0 : damage_number_low_scale;
@@ -3674,6 +3857,10 @@ void in_game_screen::issue_move_to(int tile_x, int tile_y)
 	{
 		return; // locked while a spell cast streams out (the caster must stand still for its cast_length)
 	}
+	if (is_charging_spell())
+	{
+		return; // rooted for the pre-cast wind-up (freed the moment it completes, still holding the spell)
+	}
 	// a move onto the tile we already stand on is a STOP, not a move: clear the goal + path so a held repath
 	// that lands on the player's own tile (after arriving under the cursor) settles cleanly instead of leaving a
 	// lingering empty-path goal that pins the walk pose. (Fixes the 1-tile "walk animation never ends".)
@@ -3718,6 +3905,11 @@ void in_game_screen::advance_along_path()
 	}
 	// casting: no stepping while a spell cast streams out - the caster stays put for its cast_length
 	if (m_cast_lock_seconds > 0.0)
+	{
+		return;
+	}
+	// nor while a cast is winding up - the caster is committed until the charge completes
+	if (is_charging_spell())
 	{
 		return;
 	}
@@ -5290,8 +5482,12 @@ void in_game_screen::play_attack_sounds(const hb::shared::net::attack_event& eve
 		{
 			play_creature_sound(*attacker_remote, sound_bindings::creature_sound::attack);
 		}
-		else
+		else if (event.stance != stance_peace)
 		{
+			// PEACE STANCE HAS NO SWING TO HEAR. The peace attack is a restrained bow, not a weapon
+			// motion, so a wielded weapon must stay silent through it - the pose never swings the thing.
+			// Gated on the STANCE the event carries, not on `hit`: a combat swing inside a no-damage zone
+			// also reports hit 0, and that one is a real swing that should still be heard.
 			play_sound_at(*attacker, sound_bindings::weapon_swing(weapon_class_of(event.attacker_id)));
 			// a critical adds the attacker's exertion voice OVER the swing (the original layered it
 			// the same way) rather than replacing it
@@ -5516,14 +5712,14 @@ void in_game_screen::handle_event(const event& incoming)
 		hb::log::info("{}", shadow_mode_label(next));
 		return;
 	}
-	// 'u' toggles the floating damage-number font: the original-style sprite font <-> the default UI font.
+	// 'u' toggles the floating damage-number font: the decorative script face <-> the default UI font.
 	// A persisted graphics setting; the change shows on the next damage number drawn.
 	if (incoming.type == event_type::key_down && incoming.key == key_code::u)
 	{
-		m_context.graphics.damage_numbers_sprite_font = !m_context.graphics.damage_numbers_sprite_font;
+		m_context.graphics.damage_numbers_decorative = !m_context.graphics.damage_numbers_decorative;
 		m_context.persist_graphics_settings();
 		hb::log::info("damage number font: {}",
-		              m_context.graphics.damage_numbers_sprite_font ? "sprite" : "default");
+		              m_context.graphics.damage_numbers_decorative ? "decorative" : "default");
 		return;
 	}
 #ifdef DEF_CLAUDE_TESTING
@@ -5679,28 +5875,21 @@ void in_game_screen::handle_event(const event& incoming)
 		// spell-book casting CONSUMES the click - no move, no held-follow (m_left_held stays clear), so the
 		// character never budges while casting (user directive). A spell and a raw effect are mutually
 		// exclusive; the spell wins if somehow both are set.
-		if (!m_cast_spell_id.empty())
+		//
+		// A spell is TWO clicks now: the first winds it up, the second releases it. That is what stops the
+		// old behaviour of a click firing the same spell again and again.
+		if (!m_cast_spell_id.empty() || !m_charged_spell_id.empty())
 		{
-			const game::tile_coord tile = tile_at_screen(incoming.x, incoming.y);
-			// the missile launches from the caster's tile toward the target; the facing is computed the same
-			// way the player turns (direction_to) - the server will broadcast it later.
-			const game::direction dir =
-				game::direction_to(m_player.tile_x(), m_player.tile_y(), tile.x, tile.y);
-			const double from_x = m_player.tile_x() * tile_pixels + tile_pixels / 2.0;
-			const double from_y = m_player.tile_y() * tile_pixels + tile_pixels / 2.0;
-			const double to_x = tile.x * tile_pixels + tile_pixels / 2.0;
-			const double to_y = tile.y * tile_pixels + tile_pixels / 2.0;
-			m_spells.cast(m_cast_spell_id, dir, from_x, from_y, to_x, to_y,
-			              cast_launch_fraction * caster_body_height);
-			// a streamed cast holds the player still for its cast_length (0 for an instant spell, or one that
-			// authors cast_seconds 0): stop any current walk and lock movement until it finishes launching.
-			m_cast_lock_seconds = m_spells.cast_length(m_cast_spell_id);
-			if (m_cast_lock_seconds > 0.0)
+			if (is_charging_spell())
 			{
-				m_has_move_goal = false;
-				m_path.clear();
-				m_path_index = 0;
+				return; // winding up: the caster is committed until it completes (click swallowed)
 			}
+			if (!m_charged_spell_id.empty())
+			{
+				release_charged_spell(incoming.x, incoming.y); // charged and held: this click casts it
+				return;
+			}
+			begin_spell_charge();
 			return;
 		}
 		if (!m_cast_effect_id.empty())
@@ -5768,6 +5957,18 @@ void in_game_screen::handle_event(const event& incoming)
 	{
 		m_right_held = true;
 		m_facing_timer_seconds = 0.0;
+		// a cast in flight OWNS the right button: charged -> this cancels it; still winding up -> swallowed
+		// (cancel is only offered once the charge completes, and update_spell_charge honours a button still
+		// held at that moment). Either way it never falls through to a facing turn or a stationary attack.
+		if (is_charging_spell())
+		{
+			return;
+		}
+		if (!m_charged_spell_id.empty())
+		{
+			cancel_spell_charge();
+			return;
+		}
 		// a right click on your own character also initiates a pickup (consumed, never a facing/move)
 		if (pointer_on_self(incoming.x, incoming.y))
 		{
@@ -5978,6 +6179,7 @@ void in_game_screen::update(double step_seconds)
 	// swing cannot start until this clears (gated in engage_target / the queued + repeat fires below).
 	m_player_flinch_seconds = std::max(0.0, m_player_flinch_seconds - step_seconds); // stagger timer (move lock)
 	m_cast_lock_seconds = std::max(0.0, m_cast_lock_seconds - step_seconds); // spell cast hold (stationary lock)
+	update_spell_charge(step_seconds); // the pre-cast wind-up (roots the caster, then frees them holding it)
 	m_pickup_cooldown_seconds = std::max(0.0, m_pickup_cooldown_seconds - step_seconds); // pickup anti-spam
 	m_notice_seconds = std::max(0.0, m_notice_seconds - step_seconds); // action-rejection notice fade-out
 	// while a button is held, the action FOLLOWS the cursor (re-selected each frame; the per-mode blocks below

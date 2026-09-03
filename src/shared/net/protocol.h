@@ -1311,6 +1311,13 @@ struct attack_event
 	std::uint8_t attack_type = 0;
 	std::uint8_t hit = 0;    // 1 = landed, 0 = missed
 	std::uint8_t killed = 0; // 1 = this blow dropped the target to 0 HP
+	// The attacker's STANCE, echoed from their request (0 = peace, 1 = combat). The motion differs, not
+	// just the damage: a peace attack is a restrained bow, so it has no weapon swing to be heard. The
+	// client cannot infer this - it does not track a remote player's stance, and the attacker's own swing
+	// animation may already have ended by the time this event arrives - so the fact travels with the event
+	// that causes the sound. Distinct from `hit`: a combat swing in a no-damage zone also reports hit 0,
+	// and that one IS a real swing.
+	std::uint8_t stance = 0;
 	std::int32_t damage = 0;
 
 	[[nodiscard]] message serialize() const;

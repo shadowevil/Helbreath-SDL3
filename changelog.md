@@ -1,48 +1,26 @@
-## The original game's sounds are back, and the two Settings menus finally agree
+## Spells now charge before they cast, plus a kanban board and a sweep of retired testing tools
 
 **Added**
-- Every sound and music track from the 1999 game now ships with the game, filed by what each one is: creature, character, spell, interface, ambient or music.
-- Creatures make noise again: 72 of them move, attack, take a hit and die with their own voices, and you hear them from where they are.
-- Weapons sound: a swing when you strike, matched to the kind of weapon you are holding, and a separate impact on whoever it lands on.
-- Characters cry out when hurt, when killed and on a critical blow, and footsteps land as you walk or run.
-- Picking up, dropping and using an item all sound now, as does levelling up and equipping your own gear.
-- Each map plays its own music again, and dawn and nightfall announce themselves.
-- Resting the mouse on any setting's name now explains what it changes, marked by a small info icon.
-- A Refresh rate setting controlling how often the game redraws: Unlimited, then the common rates up to 360, plus whatever your monitor natively runs at. It replaces the old FPS cap, which was the same thing under another name; an existing cap carries over.
-- The settings pages are now grouped under headings - Display, Interface, Quality, Numeric, Confirmations - instead of one long list.
-- The game now ships its own fonts, an icon set and a colour emoji set, with every licence it uses collected in one readable file beside the game.
-- Colour emoji can now be drawn in the interface, rendered from a Noto Color Emoji font shipped with the game.
+- Casting a spell now takes a moment to gather. Choosing a spell begins the charge at once: your character stands still, holds the casting pose, and a glow pulses at their feet while a wait cursor shows. A click then releases the spell at whatever you point at.
+- A gathering spell can be thrown away with a right click. Casting it or cancelling it both clear the spell, so it no longer stays loaded for a stray click to fire again.
+- Your character now cries out as they gather a spell, the cry stretched or squeezed to match how long the cast takes.
+- Spells can have voices of their own for the first time: one as the spell leaves the caster and one where it lands, each played from the spot it happens so it carries the right distance and side. Magic Missile is the first bound, using the two sounds the 1999 game played for it.
+- The same sound can no longer stack more than twice at once. A volley firing eight bolts in one instant used to pile eight copies of one noise on top of each other; the original game had the same limit for the same reason.
+
+- Panel and dialog titles across the whole game - the login and account screens, character select and creation, the settings screen and every movable window - now use a decorative script lettering instead of the plain body text, and NPC names in the dialogue bar match.
+- Damage numbers now draw at the screen's own resolution. They were pre-drawn pictures of letters that had to be blown up with the world, so they softened as you zoomed; the same lettering is now drawn fresh at whatever size it appears, and stays sharp.
 
 **Fixed**
-- Text in the in-game windows was blurry and sat unevenly, some letters a pixel higher than their neighbours. The text was being drawn at three quarters of the size it was prepared at, so nothing landed cleanly on a pixel. The same fault is fixed in the action bar, the settings size preview, and the world-map header.
-- Five more places drew text at a size it had not been prepared at, so it read soft: the numbers on the action bar, the name that floats over whatever the mouse is pointing at, the count on a stack of items, the "Sell Item" prompt over a shop, and a window title too long to fit its banner. Nothing moved or changed size - only sharpness.
-- Interface icons went blurry after changing resolution, and stayed that way until the game was restarted.
-- Leaving a letterboxed fullscreen for windowed kept the black bars, even though a window is already exactly the size you picked.
-- Playing in a window permanently erased your fullscreen letterbox/widescreen choice. A window still fills its own size, but the choice is now remembered for the next time you go fullscreen.
-- The prompt asking whether to keep a new display setting offered a close button that did nothing when clicked. Keep and Revert are now the only ways out of it.
-- The sound tick boxes were backwards - a ticked box meant silenced. Ticked now means the sound plays, as it does everywhere else.
-- Footsteps were almost entirely silent: they only played when the character happened to be facing north.
-- The loading screen read "loading.step_effects" instead of "effects" while it loaded them, because that piece of text was never written.
-- The Settings menu on the title screen was missing eleven settings the in-game one had, and named several of the shared ones differently.
-- Long settings pages ran past the bottom of their panel and over the buttons beneath; they now scroll inside it.
-- On the action bar, the hunger gauge sat a pixel outside its groove and the experience bar's green fill stopped two pixels short of the end when full.
-- Tooltips - the note explaining a setting, and the panel describing an item - were a quarter larger than the window they belonged to and ignored the interface size setting entirely. They now match their window at every size, their text is drawn sharp instead of resized, and one near the edge of the screen sits against it rather than stopping short.
-
-**Changed**
-- Text can now be prepared at whatever size a part of the game asks for, instead of only the handful of sizes built when the game starts. Nothing looks different today - every screen still uses the sizes it always did - but the blurry-text fault that has been fixed one screen at a time can now be fixed everywhere at once.
-- The game's text is now set in Open Sans. Tahoma, which shipped before, is Microsoft's and was never ours to distribute; its licence forbids bundling it in a game. Bold, italic, semi-bold and light weights now ship too.
-- Resolutions on offer are now the standard 4:3, 16:9 and ultrawide sizes up to your monitor's own, instead of every odd size the display reported.
-- Display mode is now a straight three-way choice - Window, Fullscreen Borderless Window, Fullscreen Exclusive - with the aspect ratio split out as its own setting rather than being folded into it. Only Fullscreen Exclusive takes the monitor over; the other two leave it to Windows.
-- Both Settings menus are now built from one shared list, so they can no longer drift apart in what they offer or what they call it.
-- Settings labels are left-aligned with every control - tick boxes included - lined up down the right edge, and each group's heading now stands apart from the settings under it.
-- Settings are ordered System, Graphics, Game, Sound, and Debug for developers.
-- Blades and arrows now sound different from fists when they land. The original game could only ever play the bare-fist thud, because the information needed to pick the right one never reached it.
-- How far you can hear now follows how far you can see, instead of a fixed distance that was set for the much smaller 1999 window and cut off creatures in plain view.
-- Sound now falls away far more steeply with distance, so something across the screen is genuinely faint rather than merely quieter.
-- The button click is now the original game's click, replacing the placeholder.
-- One sound was filed under the wrong name: it was recorded for an ice storm, and the only place the original still played it was a leftover joke screen.
+- The glow that plays at a caster's feet was pinned to the wrong point and sat off-centre. It now uses the original game's own alignment, so it pulses squarely underneath them, and it is paced to fill the cast however long that is.
+- That same glow drew over the top of the caster, hiding them behind their own spell. It now passes behind them.
+- Taking a hit was far louder than anything else in the world and turning the effects volume down did not help, because it lowered everything together. Sounds happening to you are the only ones that carry no distance to soften them, and the moment you are struck plays two at once - the blow and your own cry. Both are quieter now.
+- Attacking in peace stance while carrying a weapon played a swing sound, even though the peace pose is a restrained bow that never swings the weapon. It is silent now, while a real swing that happens to do no harm - inside a town, say - still sounds.
+- The game claimed a command-line option for turning sound off that it never accepted. The option had been dropped, but the message advising it stayed behind, along with the unused machinery. Turning sound off is what the sound settings are for.
 
 **Docs**
-- The developer notes on running the game for testing no longer suggest running it with no window on screen: the new graphics backend needs a real window, and going without one quietly swaps in a lesser renderer while still looking like it worked.
+- Bugs, tasks and who they are assigned to are now tracked on a shared kanban board. The board hands out its own guide, so the working rules point straight at it instead of keeping a copy that could drift out of date.
+- Some compiled Python files had been committed by mistake, including one belonging to a tool that no longer exists. They are gone, and that kind of file is now ignored so it cannot be committed again.
+- The developer notes no longer explain how to use testing tools that were retired last month - capture options, environment switches and standalone test screens that no longer exist. Driving the running game is now the only method described, and the notes say plainly that nothing else is coming back.
+- The notes on the shelved seamless-world experiment moved to the archive alongside the map editor they described, which a separate finished tool has replaced.
 
-Summary: The original game's sound set now ships with the game and plays in the world - creatures, weapons, footsteps, items, music and time of day - and how far sound carries now follows the view. The two Settings menus are now generated from one shared list, so they offer the same settings under the same names, grouped under headings, with an explanation on every row. Spell sounds are deliberately left unbound; they are being matched to spells one at a time by ear. (2026-07-31)
+Summary: Spells now gather for a moment before they can be cast, with a charging pose, a glow at the caster's feet, a matching cry, and a right click to abandon one - all timed to the original game's own casting speed. Alongside that, bugs and issues moved onto a shared kanban board and the developer notes were swept clean of retired testing tools. (2026-08-01)

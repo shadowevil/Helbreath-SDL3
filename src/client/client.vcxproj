@@ -260,7 +260,6 @@
     <ClInclude Include="splash_screen.h" />
     <ClInclude Include="sprite.h" />
     <ClInclude Include="sprite_collection.h" />
-    <ClInclude Include="sprite_font_tables.h" />
     <ClInclude Include="stb_config.h" />
     <ClInclude Include="tile_atlas.h" />
     <ClInclude Include="tile_sheet_set.h" />

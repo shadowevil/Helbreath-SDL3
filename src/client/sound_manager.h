@@ -26,10 +26,10 @@ constexpr voice_handle invalid_voice_handle = 0;
 // steal-quietest, per-sound cooldowns, and the 1999 positional model (pan by world x, attenuate by
 // tile distance from the camera-center listener; design/plans/sound-system.md).
 //
-// Init is NON-FATAL: when no audio device exists (headless runs, CI) or --no-audio was passed, the
-// engine runs silent - every play call is a safe no-op, mirroring how the 1999 client disabled sound
-// on init failure. Playing an id absent from sounds.json is likewise a harmless no-op, so trigger
-// seams can land before their assets do.
+// Init is NON-FATAL: when no audio device exists (headless runs, CI) the engine runs silent - every
+// play call is a safe no-op, mirroring how the 1999 client disabled sound on init failure. Playing an
+// id absent from sounds.json is likewise a harmless no-op, so trigger seams can land before their
+// assets do.
 //
 // miniaudio state lives behind an impl pointer so only sound_manager.cpp compiles the (very large)
 // miniaudio header; screens include this lightweight view.
@@ -38,8 +38,7 @@ class sound_manager
 public:
 	// archives: the mounted archive set every ogg is decoded from ("sounds/<f>.ogg" / "music/<f>.ogg").
 	// The reference must outlive the sound_manager (owned by helbreath_game, like the manager).
-	// disable_device: skip audio device init entirely and run silent (the --no-audio path).
-	sound_manager(const asset_archives& archives, bool disable_device);
+	explicit sound_manager(const asset_archives& archives);
 	~sound_manager();
 
 	sound_manager(const sound_manager&) = delete;
@@ -53,6 +52,12 @@ public:
 	// flagged non-positional ignores the position. Unknown ids no-op.
 	void play(std::string_view sound_id);
 	void play(std::string_view sound_id, double world_x, double world_y);
+
+	// One-shot at a playback RATE: 2.0 plays the clip in half its natural time, 0.5 stretches it to
+	// double. It is a resample, so the pitch moves with the speed - use it where a clip has to fill a
+	// window it was not authored for (a spell wind-up scaled to its cast time), not as a volume-neutral
+	// tempo control. Composes with the sound's own pitch_jitter. Unknown ids no-op as always.
+	void play_at_rate(std::string_view sound_id, double world_x, double world_y, float rate);
 
 	// Looping voices (ambiance beds). stop() fades the voice out briefly, then frees it; a stale or
 	// invalid handle no-ops.
@@ -111,7 +116,7 @@ public:
 	// voice and all future ones. The settings Sound tab calls this on any change (live apply).
 	void apply_settings(const sound_settings& settings);
 
-	// False when running silent (no device / init failure / --no-audio); play calls no-op.
+	// False when running silent (no device / init failure); play calls no-op.
 	[[nodiscard]] bool device_ready() const;
 
 private:

@@ -326,7 +326,7 @@ void draw_content_box_header1_title(renderer& target, sprite& box, const rect& a
 	int line_height = 0;
 	{
 		// measured through the cache and immediately let go - the reference is never stored (font_cache.h)
-		font& measure_font = fonts.at(font_face::body_bold, title_height, scope_scale);
+		font& measure_font = fonts.at(font_face::title, title_height, scope_scale);
 		text_w = measure_font.measure_text(title);
 		line_height = measure_font.get_line_height();
 	}
@@ -340,7 +340,7 @@ void draw_content_box_header1_title(renderer& target, sprite& box, const rect& a
 	// belong in the chain, which is why the draw resolves its own atlas. Unshrunk (scale 1) this is the
 	// same lookup the measure just made. font_cache reports LOGICAL metrics, so the shrink ratio and the
 	// centring above hold whichever atlas backs the glyphs.
-	font& draw_font = fonts.at(font_face::body_bold, title_height, scope_scale * scale);
+	font& draw_font = fonts.at(font_face::title, title_height, scope_scale * scale);
 	if (scale < 0.999f)
 	{
 		draw_font.draw_text_scaled(target, title, tx, ty, scale, ui_colors::title_on_label);

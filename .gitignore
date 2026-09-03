@@ -7,8 +7,22 @@
 # net until changes are verified and committed; never version these
 .backups/
 
+# Local API tokens / credentials - secrets, never version these
+tokens/
+
 # Build output — fully regenerable, never committed
 build/
+
+# Python bytecode - regenerated on every run, never committed. Four of these had been tracked,
+# including one belonging to a tool whose source had since been deleted (HB-0020).
+__pycache__/
+*.pyc
+
+# Tahoma is Microsoft's and carries no redistribution grant - it is the licence problem that moved
+# the client to Open Sans. The local reference copy stays on disk, but it was tracked once already
+# (HB-0020 / HB-0022) and, now untracked, a `git add -A` would quietly put it back. Ignored so it
+# cannot.
+working/tahoma.ttf
 
 # Claude's own scratch area under working/ (never versioned)
 working/.claude-working/

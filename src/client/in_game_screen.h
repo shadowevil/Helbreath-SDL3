@@ -767,6 +767,27 @@ private:
 	// live owned/equipped items, which carry per-instance durability and the cache sell price.
 	[[nodiscard]] std::unique_ptr<dialog> make_shop_dialog();
 	[[nodiscard]] std::unique_ptr<dialog> make_spell_book_dialog(); // dev: the effect-preview list
+
+	// --- spell charge (see m_charged_spell_id) --------------------------------------------------------
+	// Begin the wind-up for the armed spell: root the caster, start the charge animation, and run the feet
+	// effect + the charge sound for the window. No-op if a cast is already charging or charged - one
+	// charge per cast, which is what stops a held click firing the same spell over and over.
+	void begin_spell_charge();
+	// Release the charged spell at the clicked point (the actual cast), then clear the charge state.
+	void release_charged_spell(int screen_x, int screen_y);
+	// Abandon a charge or a held charged spell without casting: stops the sound, drops the state, and
+	// settles the caster back to its stand pose.
+	void cancel_spell_charge();
+	// Tick the wind-up. On completion the caster is freed and left holding the spell - and a right button
+	// ALREADY DOWN at that moment cancels it immediately, which is what makes holding right through the
+	// charge read as "cancel the instant it is ready".
+	void update_spell_charge(double step_seconds);
+	// Whether a cast is winding up right now (the caster is rooted and cannot act).
+	[[nodiscard]] bool is_charging_spell() const { return m_charge_seconds_left > 0.0; }
+	// Drop the armed spell AND the spell book's highlight together. Both ends of a cast disarm - casting
+	// consumes the spell, cancelling throws it away - and the book has to stop showing a row as armed
+	// either way, or the highlight claims a state the screen no longer holds.
+	void disarm_spell();
 	// One shop ware / buy-back row as a display item, resolved from the items cache (raw internal name -
 	// the shop surfaces localize at render exactly like the inventory tooltip).
 	[[nodiscard]] panel_item make_shop_panel_item(std::uint32_t item_id, int quantity) const;
@@ -984,7 +1005,7 @@ private:
 	// future click-to-attack target.
 	std::uint32_t m_hovered_creature_id = 0;
 	// floating combat damage numbers: each rises from a foot world position and fades over its lifetime.
-	// The font (original sprite font vs default TrueType) is the live graphics setting, read each draw.
+	// The font (decorative script face vs default bold TTF) is the live graphics setting, read each draw.
 	struct damage_number
 	{
 		int amount = 0;
@@ -1024,6 +1045,23 @@ private:
 	// (issue_move_to + advance_along_path); counts down in update(). 0 = free to move - either an unjittered
 	// instant spell, or one that authors cast_seconds 0 to stay castable on the move.
 	double m_cast_lock_seconds = 0.0;
+	// --- spell charge (the pre-cast wind-up) ----------------------------------------------------------
+	// A cast is TWO phases, and these three carry the first. CHARGING: m_charge_seconds_left > 0 - the
+	// caster is rooted, plays entity_action::spell_charge, the wait cursor shows and the feet effect + the
+	// charge sound run for exactly the charge window. CHARGED: the countdown has reached 0 and
+	// m_charged_spell_id is set - the caster is free to move again but is holding the spell, and must
+	// either cast it (left click) or cancel it (right click). Both empty/0 = no cast in flight.
+	//
+	// This is NOT m_cast_lock_seconds above. That one roots the caster AFTER a cast, while the spell's
+	// visuals stream out; this one runs BEFORE the cast exists at all. Keeping them apart is deliberate -
+	// they root the player for different reasons at opposite ends of the same action.
+	std::string m_charged_spell_id;      // the spell being charged, then held charged (empty = none)
+	double m_charge_seconds_left = 0.0;  // > 0 = still winding up; hits 0 -> charged and holding
+	double m_charge_total_seconds = 0.0; // the window this charge was started with (paces art + sound)
+	// The wind-up clip's REAL decoded length, measured once at world entry. Two jobs: asking for it forces
+	// the decode up front (an ogg decodes whole on first use, and paying that at the first cast is exactly
+	// the late start you hear), and it gives the rate its true numerator instead of an assumed 2s.
+	double m_cast_voice_seconds = 0.0;
 	// dead: killed and awaiting a player-triggered revive. The dying animation plays out (one-shot, holds its
 	// final frame) and the player is immovable + cannot act until the Settings "Revive" button warps them home
 	// (cleared in apply_warp). Detected from the killing attack_event, backed by an hp<=0 update.

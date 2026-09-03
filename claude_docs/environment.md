@@ -58,9 +58,9 @@ rather than trusting the build log.
 - `--asset-root <path>`
 - `--start-screen <name>`, `--no-agent-bridge`, `--agent-bridge-port <n>` (all `DEF_CLAUDE_TESTING` only)
 
-Anything else logs `unknown argument`. There is **no** `--frames`, `--screenshot`, `--run-seconds` or
-`HB_*` environment hook - those were removed on 2026-07-10 (`design/decisions.md`). Docs or comments
-that still mention them are stale; the only client testing path is the agent bridge.
+Anything else logs `unknown argument` - that list is exhaustive, so a flag not on it does not exist.
+The only client testing path is the agent bridge; there is no capture flag or environment hook, and
+none is coming back.
 
 `--start-screen` takes a closed set (`helbreath_game.cpp`): `menu, loading, account, settings, exit,
 login, charselect, charcreate`. There is **no value that boots straight into the world** - reaching it

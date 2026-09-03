@@ -126,8 +126,19 @@ public:
 
 	// Play an effect ONCE (through its frames, then retire) at a world position, using its own default blend -
 	// for a gameplay one-shot like the level-up burst, as opposed to the spell-book's looping preview.
+	//
+	// total_seconds > 0 PACES the whole animation to fill exactly that long, instead of running at the
+	// effect's authored frame_ms: the caller owns a duration (a spell's cast time) and the art has to match
+	// it, whatever it was authored at. 0 keeps the authored speed.
+	//
+	// ground_level draws it UNDER the entities on its tile rather than in the air over them - for an effect
+	// playing at a character's own feet, which otherwise covers the character it belongs to.
 	void spawn_once(std::string_view id, double world_x, double world_y, renderer& target,
-	                asset_archives& archives);
+	                asset_archives& archives, double total_seconds = 0.0, bool ground_level = false);
+
+	// Whether a live instance draws at ground level (under entities). Read by the world pass when it
+	// assigns each renderable its co-located tie.
+	[[nodiscard]] bool world_sprite_ground_level(std::size_t index) const;
 
 	// Advance every live instance; retire ones that reach the preview cap.
 	void update(double step_seconds);
@@ -290,7 +301,26 @@ private:
 		double elapsed = 0.0;                       // seconds since spawn
 		blend_mode blend = blend_mode::additive;    // the caster's chosen blend for this instance
 		bool one_shot = false;                      // true = play the frames ONCE then retire (no 5s loop)
+		// Per-frame delay for THIS instance, overriding the effect's authored frame_ms. 0 = use the def's.
+		// Set when a caller needs the animation to fill a duration it owns rather than the one the art was
+		// authored at - a spell charge paces its feet effect to the cast time, so the same sheet reads as a
+		// 2s wind-up or a fast one without a second copy of the art.
+		double frame_ms_override = 0.0;
+		// Draw this instance at GROUND level - under the entities on its tile - instead of in the air over
+		// them. An effect playing at a caster's own feet is the case: in the air it covers the very
+		// character it belongs to, and the glow reads as being in front of them rather than around them.
+		// Per-INSTANCE and not per-effect, because the same sheet can legitimately be both: a burst at the
+		// feet is ground, the same burst thrown at a target is in the air.
+		bool ground_level = false;
 	};
+
+	// The per-frame delay an instance actually plays at. The ONE place that resolves the override, because
+	// two consumers read it (the retire test and the current-frame index) and they must not disagree about
+	// how fast an instance is running.
+	[[nodiscard]] static double instance_frame_ms(const instance& live)
+	{
+		return live.frame_ms_override > 0.0 ? live.frame_ms_override : live.def->frame_ms;
+	}
 
 	const loaded_effect* ensure_loaded(const std::string& id, const effect_def& def, renderer& target,
 	                                   asset_archives& archives);

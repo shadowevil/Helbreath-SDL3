@@ -2,8 +2,6 @@
 
 #include "renderer.h"
 
-#include "shared/game/sprite_sheet.h"
-
 #include <array>
 #include <cstddef>
 #include <filesystem>
@@ -17,12 +15,9 @@
 namespace hb::client
 {
 
-class asset_archives;
-
-// A glyph-atlas font: either a TrueType face baked at one pixel size, or one of the
-// original's sprite-font banks loaded from sprite_fonts.pak. Glyphs are white-on-
-// transparent; draw_text tints them, so one atlas serves every text color. Usage is
-// identical either way - only the loading differs (design/decisions.md).
+// A glyph-atlas font: a TrueType face baked at one pixel size. Glyphs are white-on-
+// transparent; draw_text tints them, so one atlas serves every text color. Sizes are
+// minted and re-baked through font_cache, never constructed per surface.
 class font
 {
 public:
@@ -66,16 +61,8 @@ public:
 	     float pixel_height, float device_scale, std::span<const int> codepoints,
 	     sparse_face kind = sparse_face::icon);
 
-	// Loads a sprite-font bank from a mounted archive group ("<prefix>/NN"): frame i = character
-	// (first_char + i), advances from the original's table (frame width + 1 beyond it); characters
-	// without a frame (e.g. space) advance by default_advance. The archive hands back a decoded RGBA
-	// sheet, so this skips the PNG decode.
-	font(renderer& target, const asset_archives& archives, std::string_view prefix, std::size_t sprite_index,
-	     int first_char, std::span<const std::uint8_t> advances, int default_advance);
-
-	// Re-bakes a TrueType font's atlas at a new device scale (crisp text after a resolution /
-	// fullscreen change), updating this font IN PLACE so existing references stay valid. No-op for
-	// sprite fonts (fixed-resolution pixel art that magnifies with the world).
+	// Re-bakes the atlas at a new device scale (crisp text after a resolution / fullscreen change),
+	// updating this font IN PLACE so existing references stay valid.
 	void rebake(renderer& target, float device_scale);
 
 	// Draws with (x, y) as the TOP-LEFT of the text line.
@@ -96,11 +83,6 @@ public:
 	// (0,+1), (+1,+1), (+1,0), then the text on top.
 	void draw_text_shadowed(renderer& target, std::string_view text, int x, int y,
 	                        const color& text_color, const color& shadow_color);
-
-	// The original sprite-font emboss (PutString_SprFont): one emboss_color pass at
-	// (+1, 0) under the text. Pair with the ui_colors sprfont_* values.
-	void draw_text_embossed(renderer& target, std::string_view text, int x, int y,
-	                        const color& text_color, const color& emboss_color);
 
 	// Centers one line inside [left, left + width) - the x math every centered
 	// label shares: left + (width - measured) / 2.
@@ -137,7 +119,7 @@ public:
 		return m_line_height;
 	}
 
-	// The logical glyph height this font was baked at (the constructor's pixel_height). 0 for sprite fonts.
+	// The logical glyph height this font was baked at (the constructor's pixel_height).
 	// Used to scale text to an exact pixel size (e.g. 12px bar numbers from the 14px body font).
 	[[nodiscard]] float get_pixel_height() const
 	{
@@ -185,14 +167,6 @@ private:
 	void draw_glyph_run(renderer& target, std::string_view text, float x, float y, float scale,
 	                    const color& text_color, bool additive);
 
-	// Shared setup for both sprite-font constructors: uploads the already-decoded RGBA sheet as the atlas
-	// and fills the glyph table from the bank's frames (frame i = character first_char + i). source_label
-	// is only used for the load-summary log line.
-	void init_sprite_font(renderer& target, const std::uint8_t* rgba, int width, int height,
-	                      std::span<const hb::shared::sprite_sheet::sprite_frame> frames, int first_char,
-	                      std::span<const std::uint8_t> advances, int default_advance,
-	                      std::string_view source_label);
-
 	// Bakes (or re-bakes) the TrueType atlas + metrics at pixel_height * device_scale. Glyph source
 	// rects are atlas pixels; offsets/advances/ascent/line height are stored in LOGICAL units
 	// (atlas value / device_scale) so layout is scale-independent.
@@ -219,14 +193,13 @@ private:
 	sparse_face m_sparse_face = sparse_face::icon; // which rasterizer built m_sparse_glyphs
 	float m_ascent = 0.0f;
 	int m_line_height = 0;
-	// atlas pixels per logical pixel: device_scale for TrueType fonts, 1.0 for sprite fonts (which
-	// are fixed-resolution pixel art and block-magnify with the world). draw_text divides source
-	// sizes by this so a glyph occupies its logical box while sampling the atlas 1:1.
+	// atlas pixels per logical pixel (the device scale the atlas was baked at). draw_text divides
+	// source sizes by this so a glyph occupies its logical box while sampling the atlas 1:1.
 	float m_atlas_scale = 1.0f;
-	// TrueType source kept resident so the atlas can be re-baked at a new device scale; empty for
-	// sprite fonts. The face is loaded from the archive VFS, so the bytes are held rather than a path.
+	// TrueType source kept resident so the atlas can be re-baked at a new device scale. The face is
+	// loaded from the archive VFS, so the bytes are held rather than a path.
 	std::vector<std::uint8_t> m_ttf_data;
-	std::string m_ttf_label; // face name for load logs (the pak/sprite path or the archive entry name)
+	std::string m_ttf_label; // face name for load logs (the archive entry name)
 	float m_pixel_height = 0.0f;
 	std::size_t m_atlas_bytes = 0; // the committed atlas's RGBA byte size - see atlas_bytes()
 };

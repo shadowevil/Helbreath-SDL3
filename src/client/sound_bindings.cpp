@@ -1,6 +1,7 @@
 #include "sound_bindings.h"
 
 #include "asset_archives.h"
+#include "sound_catalog.h" // to warn when a binding names an id the catalog never declared
 
 #include "shared/util/log.h"
 
@@ -32,6 +33,13 @@ struct music_track
 	bool fallback = false;
 };
 
+// one spell's phase sounds; either may be empty (that phase is silent)
+struct spell_row
+{
+	std::string launch;
+	std::string impact;
+};
+
 struct binding_store
 {
 	std::unordered_map<std::string, creature_row> creatures;
@@ -42,6 +50,15 @@ struct binding_store
 	std::unordered_map<std::string, weapon_class> weapon_by_model;
 	std::unordered_map<std::string, std::string> events;
 	std::vector<music_track> music;
+	// A spell's own two-phase shape: what it sounds like leaving the caster, and what its impact
+	// sounds like. This is the 1999 arrangement - a bolt raised one sound as it flew and another when
+	// it burst - and it is what most spells need.
+	std::unordered_map<std::string, spell_row> spells;
+	// Per-EFFECT voices, for a spell whose layers each want their own. Keyed on the effect id rather
+	// than a layer position because the effect IS the layer's identity: an index would silently
+	// re-point when layers are reordered or inserted, and the `random` / `order` layer modes pick a
+	// different layer per cast, so there is no stable index to bind to in the first place.
+	std::unordered_map<std::string, std::string> effect_sounds;
 };
 
 binding_store& store()
@@ -251,6 +268,55 @@ void load_music(const asset_archives& archives, binding_store& data)
 
 } // namespace
 
+// data/spell_sounds.json: TWO tables, and they answer different questions.
+//   "spells"  - a spell's own phases (launch as it leaves the caster, impact when it lands)
+//   "effects" - a voice attached to an EFFECT, so a multi-layer projectile or impact sounds per layer
+// A row naming a sound the catalog does not declare is reported here rather than left as silence:
+// play() no-ops on an unknown id, which is right for a seam landing before its asset but means a typo
+// in a binding is otherwise invisible.
+void load_spells(const asset_archives& archives, binding_store& data)
+{
+	const nlohmann::json document = parse_manifest(archives, "data/spell_sounds.json");
+	const auto check = [](const std::string& id, std::string_view where)
+	{
+		if (!id.empty() && sound_catalog::get(id) == nullptr)
+		{
+			log::warning("sound bindings: {} names '{}', which sounds.json does not declare", where, id);
+		}
+	};
+	if (document.contains("spells"))
+	{
+		for (const auto& entry : document.at("spells"))
+		{
+			if (!entry.contains("spell"))
+			{
+				continue;
+			}
+			const std::string spell = entry.at("spell").get<std::string>();
+			spell_row row;
+			if (entry.contains("launch")) row.launch = first_sound(entry.at("launch"), "spell " + spell);
+			if (entry.contains("impact")) row.impact = first_sound(entry.at("impact"), "spell " + spell);
+			check(row.launch, "spell '" + spell + "' launch");
+			check(row.impact, "spell '" + spell + "' impact");
+			data.spells[spell] = std::move(row);
+		}
+	}
+	if (document.contains("effects"))
+	{
+		for (const auto& entry : document.at("effects"))
+		{
+			if (!entry.contains("effect") || !entry.contains("sound"))
+			{
+				continue;
+			}
+			const std::string effect = entry.at("effect").get<std::string>();
+			std::string sound = first_sound(entry.at("sound"), "effect " + effect);
+			check(sound, "effect '" + effect + "'");
+			data.effect_sounds[effect] = std::move(sound);
+		}
+	}
+}
+
 bool load(const asset_archives& archives)
 {
 	binding_store& data = store();
@@ -259,11 +325,30 @@ bool load(const asset_archives& archives)
 	load_character(archives, data);
 	load_events(archives, data);
 	load_music(archives, data);
-	// spell_sounds.json is deliberately unbound for now - spells are wired one at a time against a
-	// listening test, because the bulk 1999 effect-id join produced roles our spells do not share.
-	log::info("sound bindings loaded: {} creature(s), {} event(s), {} music track(s)",
-	          data.creatures.size(), data.events.size(), data.music.size());
+	load_spells(archives, data);
+	log::info("sound bindings loaded: {} creature(s), {} event(s), {} music track(s), {} spell(s), "
+	          "{} effect voice(s)",
+	          data.creatures.size(), data.events.size(), data.music.size(), data.spells.size(),
+	          data.effect_sounds.size());
 	return !data.creatures.empty() || !data.events.empty();
+}
+
+std::string_view spell_launch(std::string_view spell_id)
+{
+	const auto found = store().spells.find(std::string{spell_id});
+	return found == store().spells.end() ? std::string_view{} : std::string_view{found->second.launch};
+}
+
+std::string_view spell_impact(std::string_view spell_id)
+{
+	const auto found = store().spells.find(std::string{spell_id});
+	return found == store().spells.end() ? std::string_view{} : std::string_view{found->second.impact};
+}
+
+std::string_view effect_voice(std::string_view effect_id)
+{
+	const auto found = store().effect_sounds.find(std::string{effect_id});
+	return found == store().effect_sounds.end() ? std::string_view{} : std::string_view{found->second};
 }
 
 std::string_view creature(std::string_view internal_name, creature_sound action)

@@ -87,6 +87,19 @@ enum class weapon_class : std::uint8_t
 // ("item_drop", "daybreak"). One namespace, since the caller always knows which it wants.
 [[nodiscard]] std::string_view event(std::string_view event_name);
 
+// A SPELL's own two phases: what it sounds like leaving the caster, and what its impact sounds like.
+// The 1999 arrangement (a bolt raised one sound as it flew, another when it burst) and what most
+// spells need. Empty = that phase is silent.
+[[nodiscard]] std::string_view spell_launch(std::string_view spell_id);
+[[nodiscard]] std::string_view spell_impact(std::string_view spell_id);
+
+// A voice attached to an EFFECT, so a multi-layer projectile or impact can sound per layer. Keyed on
+// the effect id and not a layer position: the effect IS the layer's identity, whereas an index
+// silently re-points when layers are reordered, and the `random` / `order` layer modes choose a
+// different layer per cast so no stable index exists to bind to. Empty = this effect has no voice,
+// which is the default for every effect.
+[[nodiscard]] std::string_view effect_voice(std::string_view effect_id);
+
 // The music track for a map, matched on the .map INTERNAL NAME by prefix, first match winning -
 // the original's rule (memcmp against m_cCurLocation). Falls back to the track flagged `fallback`
 // when nothing matches, so every map has a theme.

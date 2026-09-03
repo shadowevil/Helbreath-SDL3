@@ -18,7 +18,6 @@
 #include "sound_bindings.h"
 #include "sound_catalog.h"
 #include "splash_screen.h"
-#include "sprite_font_tables.h"
 
 #include "shared/util/claude_testing.h"
 #include "shared/util/log.h"
@@ -46,8 +45,11 @@ constexpr float label_text_height = 11.0f; // the small kit button label font, s
 // read as an annotation on the words rather than as another word.
 constexpr float icon_height = 9.0f;
 
-// bank order inside sprite_fonts.pak (recipes/sprite_fonts.json)
-constexpr std::size_t sprite_font_bank_medieval = 0;
+// The two decorative script faces. Both sit at 20 logical px because that is the glyph box the
+// sprite-font banks they replaced were pre-rendered at (bank 00 was a uniform 20px), so titles and
+// damage numbers keep the on-screen size they have always had - only their crispness changes.
+constexpr float title_text_height = 20.0f;
+constexpr float damage_text_height = 20.0f;
 
 } // namespace
 
@@ -60,8 +62,7 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
                                 std::string_view debug_start_screen, graphics_settings& settings,
                                 std::function<void()> persist_settings, game_settings& game_cfg,
                                 std::function<void()> persist_game, std::function<void()> apply_display,
-                                sound_settings& sound_cfg, std::function<void()> persist_sound,
-                                bool disable_audio)
+                                sound_settings& sound_cfg, std::function<void()> persist_sound)
 {
 	// Mount the shipping .hba asset set (data/*.hba) - the drop-in replacement for the loose .pak
 	// tree. File-backed and lazy, so mounting every archive (incl. the split minimaps) is cheap.
@@ -84,10 +85,11 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 	// registered from the archive VFS (general.hba: fonts/*.ttf) and each SIZE bakes on demand, so a
 	// surface asks for the size it wants instead of resampling whichever fixed size happened to exist.
 	//
-	// Open Sans replaced Tahoma, which is a proprietary Microsoft font with no redistribution grant -
-	// shipping it inside the archive was a licence violation. Open Sans is SIL OFL 1.1; its licence
-	// travels in stage/client/licenses, which the client deploy copies next to the exe. The icon face is
-	// Material Icons Outlined (Apache 2.0) and the emoji face Noto Color Emoji COLRv1 (OFL 1.1).
+	// Every face here is redistributable, and no proprietary font is loaded or shipped: the body face is
+	// Open Sans (SIL OFL 1.1), the icon face Material Icons Outlined (Apache 2.0), the emoji face Noto
+	// Color Emoji COLRv1 (OFL 1.1). Their licences travel in stage/client/licenses, which the client
+	// deploy copies next to the exe. (Open Sans took over from Tahoma, which is Microsoft's and carries
+	// no redistribution grant - shipping that inside the archive had been a licence violation.)
 	//
 	// The dialog bindings pin at the EFFECTIVE ui scale, not the raw setting: the dialogs render through
 	// effective_ui_scale (the raw value times ui_scale_reference), so pinning at the raw value would leave
@@ -128,17 +130,16 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 		return false;
 	}
 
+	// The damage face is pinned at SCREEN density: the numbers are drawn in the UI overlay pass, so this
+	// puts them on the display's own pixel grid instead of magnifying with the world the way the
+	// fixed-resolution sprite bank did.
 	try
 	{
-		m_font_medieval = std::make_unique<font>(target, *m_assets, "sprites/sprite_fonts",
-		                                         sprite_font_bank_medieval,
-		                                         sprite_font::medieval_first_char,
-		                                         sprite_font::medieval_advances,
-		                                         sprite_font::default_advance);
+		m_font_damage = &m_fonts->pin(font_face::damage, damage_text_height, font_density::screen);
 	}
 	catch (const std::exception& error)
 	{
-		log::error("sprite font load failed: {}", error.what());
+		log::error("damage font load failed: {}", error.what());
 		return false;
 	}
 	const std::vector<std::uint8_t> lang_bytes = m_assets->read_data("data/lang.json");
@@ -157,12 +158,12 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 	m_content_cache.emplace(asset_root / "cache");
 	// the sound-engine device init is NON-FATAL (a device-less machine runs silent, the 1999 behavior); its
 	// manifests + catalog verify load later on the loading screen. Volumes apply now (catalog-independent).
-	m_sound_manager.emplace(*m_assets, disable_audio);
+	m_sound_manager.emplace(*m_assets);
 	m_sound_manager->apply_settings(sound_cfg);
 	m_screen_context.emplace(screen_context{m_ui_screens, m_ui_widgets, m_item_atlases, m_object_sprites,
 	                                        m_object_shadows, m_effect_player, screen_faces->regular,
-	                                        screen_faces->bold, *m_font_medieval, screen_faces->label,
-	                                        screen_faces->icon, *m_fonts,
+	                                        screen_faces->bold, screen_faces->title, *m_font_damage,
+	                                        screen_faces->label, screen_faces->icon, *m_fonts,
 	                                        m_screen_manager,
 	                                        target, asset_root, *m_assets, m_session, *m_content_cache,
 	                                        [this]() { m_quit_requested = true; }, *m_entities,
@@ -171,6 +172,7 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 	                                        game_cfg, std::move(persist_game), std::move(apply_display),
 		                                        dialog_faces->regular, dialog_faces->bold,
 		                                        dialog_faces->label, dialog_faces->icon,
+		                                        dialog_faces->title,
 		                                        [this]() { retarget_dialog_fonts(); },
 		                                        *m_sound_manager, sound_cfg, std::move(persist_sound),
 		                                        [this, &sound_cfg]() { m_sound_manager->apply_settings(sound_cfg); }, m_loading_stages});
@@ -325,7 +327,8 @@ helbreath_game::bound_fonts helbreath_game::pin_fonts(font_density density)
 	return bound_fonts{m_fonts->pin(font_face::body, body_text_height, density),
 	                   m_fonts->pin(font_face::body_bold, body_text_height, density),
 	                   m_fonts->pin(font_face::body, label_text_height, density),
-	                   m_fonts->pin(font_face::icons, icon_height, density)};
+	                   m_fonts->pin(font_face::icons, icon_height, density),
+	                   m_fonts->pin(font_face::title, title_text_height, density)};
 }
 
 void helbreath_game::on_display_changed(float logical_scale)
@@ -338,8 +341,8 @@ void helbreath_game::on_display_changed(float logical_scale)
 	// font::rebake commits atomically, so the old atlas survives and the session keeps playing with the
 	// previous-scale text (this runs from the main loop, outside the entry-point try/catch).
 	//
-	// The medieval sprite font is fixed-resolution pixel art that magnifies with the world, so it is not
-	// in the cache and has nothing to re-bake.
+	// Every face is now in the cache, including the two decorative ones, so a display change re-bakes all
+	// of them - there is no longer a fixed-resolution font sitting outside it.
 	if (!m_screen_context.has_value())
 	{
 		return;

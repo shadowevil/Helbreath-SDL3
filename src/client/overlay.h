@@ -20,8 +20,9 @@ namespace hb::client
 class overlay
 {
 public:
-	// content_box_sprite: the ui_widgets::content_box slice sprite the panel is composed from
-	overlay(font& body_font, sprite& content_box_sprite);
+	// content_box_sprite: the ui_widgets::content_box slice sprite the panel is composed from.
+	// title_font is the decorative title face; the body keeps the plain one, so the two differ here.
+	overlay(font& body_font, font& title_font, sprite& content_box_sprite);
 
 	void show_busy(std::string_view title, std::string_view text);
 	void show_message(std::string_view title, std::string_view text,
@@ -45,6 +46,7 @@ private:
 	          std::function<void()> on_dismiss);
 
 	font& m_body_font;
+	font& m_title_font;
 	sprite& m_content_box;
 	state m_state = state::hidden;
 	std::string m_title;

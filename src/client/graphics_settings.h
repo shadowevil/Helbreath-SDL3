@@ -144,9 +144,12 @@ struct graphics_settings
 	// refresh_rate (load_graphics_settings); it is deliberately not a member, so it is never re-saved.
 	aspect_mode aspect = aspect_mode::letterbox;
 	shadow_mode shadow = shadow_mode::crisp; // object/entity shadow style (default = the authentic crisp look)
-	// floating combat damage numbers: true = the original-style sprite font (sprite_fonts.pak), false =
-	// the default TrueType UI font. Toggleable in-world (default = the sprite font, closest to 1999).
-	bool damage_numbers_sprite_font = true;
+	// floating combat damage numbers: true = the decorative script face (black_chancery, the TrueType
+	// original of the art the 1999 numbers were pre-rendered from), false = the default bold UI font.
+	// Toggleable in-world (default = decorative, closest to 1999).
+	// NOTE: the retired "damage_numbers_sprite_font" key is still READ from client.json as a one-way
+	// fallback for this (load_graphics_settings); only the new key is ever written back.
+	bool damage_numbers_decorative = true;
 	// anti-aliasing for the magnified WORLD only: full bilinear filtering when the world render target is
 	// scaled up to the window (a softened look) versus the crisp default. The UI is unaffected. Some
 	// players prefer the softened look, so it is a real Graphics toggle.

@@ -44,7 +44,8 @@ constexpr double beam_min_channel_half_width = 38.0;
 constexpr double max_beam_light_width_per_length = 0.4;
 }
 #include "renderer.h"
-#include "ui_effects.h" // make_beam (the bolt's soft-edged strip)
+#include "sound_bindings.h" // which sound a spell phase / an effect raises
+#include "ui_effects.h"     // make_beam (the bolt's soft-edged strip)
 
 #include "shared/game/tile_registry.h" // tile_pixels
 #include "shared/util/log.h"
@@ -1326,7 +1327,7 @@ void spell_player::tile_step_offset(const std::pair<int, int>& step, hb::shared:
 void spell_player::spawn_layer_instances(const effect_layer& layer, int layer_order, bool is_projectile,
                                          hb::shared::game::direction dir, double from_x, double from_y,
                                          double to_x, double to_y, double flight, double start_delay,
-                                         double cast_launch_height)
+                                         double cast_launch_height, std::string_view sound_on_first)
 {
 	if (!layer_spawns(layer))
 	{
@@ -1428,6 +1429,13 @@ void spell_player::spawn_layer_instances(const effect_layer& layer, int layer_or
 		// itself, and in EVEN mode (random would re-draw and desync the pair).
 		fx.start_delay = start_delay + layer.position.jitter.delay_of(k, m_rng);
 		fx.elapsed = 0.0;
+		// ONE impact sound per shot, on the first instance only. An emitter can lay a dozen instances
+		// (a scattered burst, a tile pattern) and they are one event, not a dozen - sounding each would
+		// be a blare that the concurrency cap would then have to paper over.
+		if (k == 0)
+		{
+			fx.impact_sound = std::string{sound_on_first};
+		}
 		m_live.push_back(fx);
 	}
 }
@@ -1441,6 +1449,12 @@ void spell_player::cast(std::string_view spell_id, hb::shared::game::direction d
 		return; // unknown spell - harmless no-op
 	}
 	const spell_def& def = it->second;
+	// The launch sounds ONCE for the whole cast, at the caster - not per shot. A volley is one throw of
+	// several bolts, and the original raised its launch sound from the effect's creation rather than per
+	// missile. The impact is resolved here too but carried on the instances, since it must not sound
+	// until the burst it belongs to actually begins (see live_fx::impact_sound).
+	emit_sound(sound_bindings::spell_launch(spell_id), from_x, from_y);
+	const std::string_view impact_sound = sound_bindings::spell_impact(spell_id);
 	// resolve the once-per-cast layer pick for order / random_cast (advances the group's round-robin)
 	const auto cast_pick = [&](const layer_group& group)
 	{
@@ -1615,6 +1629,7 @@ void spell_player::cast(std::string_view spell_id, hb::shared::game::direction d
 		}
 		// the impact is held back until its cause has arrived, in its start delay (a same-tile cast still
 		// shows the brief travel, because the travel timer has a floor)
+		bool shot_impact_sounded = false;
 		for (const effect_layer* layer : active_layers(def.impact, i, impact_pick))
 		{
 			const int order = static_cast<int>(layer - def.impact.layers.data());
@@ -1630,8 +1645,13 @@ void spell_player::cast(std::string_view spell_id, hb::shared::game::direction d
 			// it appeared, and a burst shorter than its flight - lightning's is 8 frames at 18 ms against a
 			// travel timer several times that - never lit at all. flight_seconds now means what its name
 			// says, a projectile's travel, and only a projectile reads it.
+			// the spell's impact voice goes to the first impact LAYER of this shot: a burst built from
+			// rock plus dust plus a flash is one landing, not three. A layer wanting its own voice binds
+			// it per effect instead (sound_bindings::effect_voice).
+			const std::string_view shot_sound = shot_impact_sounded ? std::string_view{} : impact_sound;
+			shot_impact_sounded = true;
 			spawn_layer_instances(*layer, order, false, shot_dir, from_x, from_y, shot_to_x, shot_to_y, 0.0,
-			                      delay + layer_wait, launch_height);
+			                      delay + layer_wait, launch_height, shot_sound);
 		}
 	}
 }
@@ -1640,7 +1660,22 @@ void spell_player::update(double step_seconds)
 {
 	for (live_fx& fx : m_live)
 	{
+		const bool was_waiting = fx.elapsed < fx.start_delay;
 		fx.elapsed += step_seconds;
+		// A layer BEGINS here, not at cast: an impact is held back by start_delay until whatever causes
+		// it has arrived, and a volley staggers its shots. Sounding it on this edge is what makes an
+		// impact land with the burst rather than with the cast that will eventually produce it.
+		if (was_waiting && fx.elapsed >= fx.start_delay)
+		{
+			double ground_x = 0.0;
+			double ground_y = 0.0;
+			instance_ground(fx, 0.0, ground_x, ground_y);
+			emit_sound(sound_bindings::effect_voice(fx.layer->effect), ground_x, ground_y);
+			if (!fx.is_projectile)
+			{
+				emit_sound(fx.impact_sound, ground_x, ground_y);
+			}
+		}
 		// the bolt's channel, rebuilt here so it exists before ANYTHING reads it - the light declaration
 		// runs before the draw, and used to find no geometry at all
 		rebuild_bolt_geometry(fx, fx.elapsed - fx.start_delay);

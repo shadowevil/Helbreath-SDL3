@@ -609,9 +609,14 @@ and several screen-local color sets. Reusing the kit is now the standard, not an
 - **Colors live in `ui_colors.h`** - `button_label`, `button_label_shadow`, `title_on_label`,
   `dialog_good`, `dialog_bad`, the panel inks, and so on. Reference them; never redeclare a
   color literal inside a screen `.cpp`. A new shared shade goes in `ui_colors.h`, once.
-- **Fonts come from `screen_context`** - `font_regular`, `font_bold`, `font_medieval`,
-  `font_label`. They are loaded once per process and rebaked on rescale centrally. Never load
-  a per-screen font (no screen-local `m_label_font` and its rescale plumbing).
+- **Fonts come from `screen_context`** - `font_regular`, `font_bold`, `font_title`, `font_damage`,
+  `font_label`, `font_icon` (and the `dialog_font_*` set at dialog density). They are pinned
+  `font_cache` entries, baked once per process and rebaked in place on rescale. Never load a
+  per-screen font (no screen-local `m_label_font` and its rescale plumbing). A size no pinned
+  binding covers is asked for through `ctx.fonts` (the cache), never resampled from a near one.
+- **Panel and dialog titles use `font_title`** (avqest), not the body face - `draw_content_box_title`
+  and `draw_standalone_title_plate` take it explicitly, and `draw_content_box_header1_title`
+  resolves it itself from the cache.
 
 ### Measure once, draw many
 

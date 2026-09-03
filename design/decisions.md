@@ -22,7 +22,7 @@ Repo root = `$(SolutionDir)`, contains `helbreath.slnx`.
 | path | purpose |
 |---|---|
 | `src/` | **all our MSBuild projects**: `shared/` (static lib: net, game, util, db), `client/`, `server/`, `loginserver/` (deliberately separate), `tools/` (`handoff_probe`, `scripts`), `props/common.props` (shared MSBuild settings) |
-| `design/` | living design docs: `decisions.md` (this file), `decisions/` deep-dives, `plans/`, `combat_design.md`, `world-composition-trial.md` |
+| `design/` | living design docs: `decisions.md` (this file), `decisions/` deep-dives, `plans/`, `combat_design.md` |
 | `claude_docs/` | stable working rules: `coding_standards.md`, `changelog_format.md` |
 | `external/` | third-party libs (opt-in via per-lib `external/<lib>/<lib>.props` import) + `external/hba/` = the `.hba` archive library as a VENDORED prebuilt (headers + `hba.lib`/`zstd.lib`), NOT built here |
 | `stage/` | source assets, split for 100% client/server separation: `client/data/*.hba` (the archive set), `server/db/` (migrations), `shared/maps/` (`.map` tiles - each side deploys its own copy). Pipeline/analysis intermediates live under `reference/analysis/`, never here |
@@ -480,10 +480,9 @@ and a preloaded metadata file binding via display id. The remake improves on it:
 ## agent test harness
 
 Claude drives the running CLIENT for testing EXCLUSIVELY through the MCP "agent bridge" (user rule,
-2026-07-10). The old batch/injection paths are gone - no `--frames`/`--screenshot` capture, no `HB_*`
-env hooks, no scripted `autotest.h` / `login-test:` / `ingame-test:` specs, and no client verify
-scripts. The bridge is the single client testing surface, so tests run against a real window the way a
-person would. As built:
+2026-07-10). It replaced the earlier batch/injection paths, which are gone and are NOT to be
+reintroduced: any new client testing capability hangs off the bridge. The bridge is the single client
+testing surface, so tests run against a real window the way a person would. As built:
 - **Invisible to release builds**: the bridge is wrapped in `DEF_CLAUDE_TESTING`
   (`shared/util/claude_testing.h`, auto-derived from `_DEBUG`). Debug builds carry it; Release builds
   compile none of it. No separate build configuration - the binding rule in `coding_standards.md` / `CLAUDE.md`.
@@ -503,11 +502,10 @@ person would. As built:
   sizes). The bridge drives the full game loop end to end - login, account / character creation, entering
   the world, movement, and combat. Full guide: `claude_docs/agent_bridge_playbook.md`.
 - The **server** keeps its own in-process test entry points (`--run-seconds`, `--self-test` in
-  `server/app.cpp`) - a separate domain from the client bridge; the DB-warmup `--self-test` is a
-  documented workflow (see the verify scripts under `src/tools/scripts/`).
-- The **server** follows the same in-process pattern (`--run-seconds`, `--self-test` in
-  `server/app.cpp`); richer test commands (spawn / teleport / give-item) extend the same
-  flag/self-test mechanism.
+  `server/app.cpp`) - a separate domain from the client bridge, deliberately left as it is; the
+  DB-warmup `--self-test` is a documented workflow (see the verify scripts under
+  `src/tools/scripts/`), and richer test commands (spawn / teleport / give-item) would extend the
+  same flag/self-test mechanism.
 
 ## prior work (reference only â€” never used directly)
 
@@ -576,9 +574,10 @@ Full detail in [decisions/creatures-and-npcs.md](decisions/creatures-and-npcs.md
 
 ## map data & .map format (go-forward 2026-06-13; world-composition trial shelved)
 
-**The seamless-world composition experiment and the `reference/historical/src/mapedit` editor are
-shelved for a later update** â€” full state, the tile-pattern generation engine, and the
-resume backlog live in `design/world-composition-trial.md`. The one piece promoted to a firm
+**The seamless-world composition experiment and the in-repo `mapedit` editor are RETIRED** (2026-08-01).
+Map editing is done in the standalone **hb-mapworkshop** repo, which finished and superseded them; the
+trial's full state, tile-pattern generation engine and resume backlog are archived at
+`reference/historical/design/world-composition-trial.md`. The one piece promoted to a firm
 decision is the compiled **`.map` map format** below. Detailed `.amd` byte analysis:
 `reference/analysis/refined/asset-formats.md` Â§1.
 
@@ -823,16 +822,21 @@ plus a master**: every sound declares its channel; effective gain = master-mute-
 channel * channel-mute * per-sound gain * positional * fades, all recomputed live so settings
 changes are heard immediately. The **master mute is a GLOBAL gate** - when on it silences the whole
 mix regardless of the per-channel volumes/mutes (retained, just inaudible until it unmutes).
-Concurrency = ONE global **32-voice budget** with steal-quietest (loops protected; the 1999
-per-sound cap of 2 deliberately dropped) + per-sound `cooldown_ms`; optional round-robin
+Concurrency = a global **32-voice budget** with steal-quietest (loops protected) + per-sound
+`cooldown_ms` + a **per-sound cap of 2 concurrent voices** (`max_voices_per_sound`). That cap is the
+1999 client's, dropped when this mixer was built and REINSTATED 2026-08-02 (user) once spells exposed
+what the global budget cannot catch: a volley fires its shots in one frame, so N bolts stack N copies
+of one launch sound instantly. It is a different lever from `cooldown_ms` and both are needed - the
+cooldown is a RATE limit that simultaneous shots defeat entirely, the cap bounds how many are audible
+together. Loops are exempt (a bed is one voice, and the ambiance crossfade runs two passes of the same
+id on purpose); optional round-robin
 `variations` + `pitch_jitter` per sound. **Positional audio ports the 1999 model** (PlaySound
 ~Game.cpp:20881): listener = the camera center, Chebyshev tile distance, -2 dB per tile
 (10^(-d/10)), dropped at >= 10 tiles, pan 0.08/tile - `positional` defaults true on effect/ambiance
 and false on ui/music, per-sound overridable. **Everything is data**: `sounds.json` + `music.json`
 (lean track list) under `stage/client/data/` map symbolic ids -> files (ids assigned at load,
 item_catalog-style); undeclared ids and a device-less machine are safe NO-OPS, and `ma_engine` init
-failure runs the game silent (non-fatal, the 1999 behavior; `--no-audio` + `HB_AUDIO_SELFTEST`
-under DEF_CLAUDE_TESTING). **Settings**: `sound_settings` (master volume + global master mute, plus
+failure runs the game silent (non-fatal, the 1999 behavior). **Settings**: `sound_settings` (master volume + global master mute, plus
 per-channel volume 0..100 + per-channel mute) persists to client.json's `"audio"` section via the
 same read-modify-write as graphics/game, wired through `screen_context` as the
 `persist_sound_settings` / `apply_audio_settings` pair; the Settings dialog gained a **Sound tab**
