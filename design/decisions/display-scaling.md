@@ -1,9 +1,9 @@
 # display scaling, upscaling, and the graphics settings object (DECIDED 2026-06-15)
 
-_Split out of `design/decisions.md` to keep the ledger lean; this is still part of the decisions ledger - update it here when this decision evolves._
+_Split out of `design/decisions.md` to keep the ledger lean; this is still part of the decisions ledger - update it here when this decision evolves. Index: `design/decisions.md`._
 
 
-How the true-640x480 logical view (see *rendering & engine direction*) reaches modern displays.
+How the true-640x480 logical view (see `rendering.md`) reaches modern displays.
 Resolves the long-open "aspect-ratio policy deferred" item. SDL is 3.4.10 (vendored); every API
 below was verified present in `external/sdl3/include/SDL3` - no GPU-backend switch, no custom
 shaders. BUILT 2026-06-15 (verified by headless screenshots at the 2x default and a

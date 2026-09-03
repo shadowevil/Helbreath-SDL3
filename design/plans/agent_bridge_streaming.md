@@ -1,20 +1,48 @@
-# agent bridge: journal, wait_for, and MCP notifications (PLANNED 2026-09-03, user-directed)
+# agent bridge: journal, wait_for, and MCP notifications (PARTLY BUILT, phase 2 open)
 
-STATUS: contract agreed, not yet built. This file is the CONTRACT three implementations must match
-byte for byte - the in-client bridge (`src/client/agent_bridge.*`, client agent), the MCP server
-(`src/tools/agent_mcp/agent_mcp.py`, project), and the shared log sink (`src/shared/util/log.*`,
-project). Nothing is authored against a remembered version of this schema; read it here.
+**Why this is still in `design/plans/` and not retired:** parts 1-4 shipped on 2026-09-03, but
+widget discovery is open work the user selected, and this file is also the LIVE CONTRACT that three
+implementations must match. A plan folder holds a file until its work is done; this one is not.
 
-## Why
+STATUS: **parts 1-4 BUILT and verified against a live client** (commit `e33ab7b`). Phase 2 is
+partly built and partly open - see the phase 2 section. This file remains the LIVE CONTRACT three
+implementations must match byte for byte: the in-client bridge (`src/client/agent_bridge.*` plus
+`agent_journal.*`, client agent), the MCP server (`src/tools/agent_mcp/agent_mcp.py`, project), and
+the shared log sink (`src/shared/util/log.*`, project). It is kept open rather than retired for
+that reason - nothing is authored against a remembered version of this schema; read it here.
 
-The bridge is strictly request/response today: `agent_bridge::poll` answers each command line inside
-the same frame, one reply per request, and `hb_wait` is not a bridge command at all - it is
-`time.sleep` in the MCP server. So every observation is a poll, and **anything that happens between
-two polls is invisible**. The footstep concurrency bug is the proof: triggers 150ms apart cannot be
+| part | state |
+|---|---|
+| 1. frame journal (ring, drain, config, 15 channels) | BUILT |
+| 2. `wait_for` held across frames | BUILT |
+| 3. MCP notifications, resources, subscriptions, grep filter | BUILT |
+| 4. shared log observer hook | BUILT |
+| phase 2: `hb_batch` (the latency fix) | BUILT |
+| phase 2: widget discovery | OPEN - the user's pick, not yet started |
+| phase 2: drag, held modifiers incl. Alt, spell-cast firing | DEFERRED, mechanisms pinned down |
+
+Two deviations from the contract as written, both accepted: the client added `truncated` to the
+`journal_drain` and `wait_for` replies (load-bearing - on truncation the cursor is only
+`last_returned_seq + 1`, so without the flag a caller cannot tell a full page from the end of the
+ring), and `net.errors` has real emission sites (`connect_failed`, `connection_lost`) where the
+contract expected it to be declared but silent.
+
+Verified in the built system: all 15 channels declared, prefix selectors correct on the real client
+(`net` disables all three net channels and leaves `state.player` alone), a held `wait_for` satisfied
+by a real footstep event carrying its full envelope, a timeout reporting the state it settled in,
+and the whole login-to-world sequence driven in a single `hb_batch` call in 0.62 s.
+
+## Why (the state this replaced)
+
+The bridge was strictly request/response: `agent_bridge::poll` answered each command line inside
+the same frame, one reply per request, and `hb_wait` was not a bridge command at all - it was
+`time.sleep` in the MCP server. So every observation was a poll, and **anything that happened
+between two polls was invisible**. The footstep concurrency bug is the proof: triggers 150ms apart cannot be
 seen at any polling cadence an agent would realistically use, and it was found by reading
 `client.log` by hand instead.
 
-`hb_get_state` is also thinner than its name suggests - screen id, transition flag, cursor, mouse
+`hb_get_state` is also thinner than its name suggests (still true, and still a limitation:
+a `wait_for` STATE condition can only test what it reports) - screen id, transition flag, cursor, mouse
 position and font-cache stats (`helbreath_game::agent_state_json`). It carries **no world state at
 all**; position and creatures come only from `hb_probe`, one point per call.
 

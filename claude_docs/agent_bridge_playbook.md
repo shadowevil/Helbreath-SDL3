@@ -5,10 +5,22 @@ state - without relaunching it per check. This captures the hard-won specifics (
 combat quirks, screen layouts, test fixtures) so you do not rediscover them.
 
 - **Tool reference** (schemas, install): `src/tools/agent_mcp/README.md`.
-- **Architecture / why**: `design/decisions.md` "agent test harness".
+- **Architecture / why**: `design/decisions/agent-test-harness.md`.
 - This file is the **operational playbook**: launch -> log in -> create a character -> play.
 
 ---
+
+**Contents** (kept whole on purpose - this is an operational playbook, and sections 4 and 7 are the
+ones that cost time when skipped):
+
+1. **How it fits together** - the client, the bridge, the MCP server.
+2. **Launch a client to drive** - the commands, the flags, and what to check first.
+3. **The tools (11)** - one line each.
+4. **Coordinates (READ THIS)** - logical vs output pixels; the single most expensive mistake here.
+5. **End-to-end** - log in -> world -> combat.
+6. **Known-good coordinates** - logical 640x480 menu positions.
+7. **Gotchas** - the expensive discoveries, including what the bridge CANNOT do.
+8. **Test fixtures + direct-wire check** - the raw-socket fallback when the MCP tools are absent.
 
 ## 1. How it fits together
 

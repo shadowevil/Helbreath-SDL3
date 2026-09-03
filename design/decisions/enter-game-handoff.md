@@ -1,6 +1,6 @@
 # enter-game handoff, db roles, and map pipeline (2026-06-13)
 
-_Split out of `design/decisions.md` to keep the ledger lean; this is still part of the decisions ledger - update it here when this decision evolves._
+_Split out of `design/decisions.md` to keep the ledger lean; this is still part of the decisions ledger - update it here when this decision evolves. Index: `design/decisions.md`._
 
 
 The character enter-game feature (login -> world handoff) drives these decisions and the
@@ -9,7 +9,7 @@ first implementation slice. Where they revise earlier sections, they supersede t
 **DB roles (settled here, 2026-06-13).** This enter-game work finalized the three-database
 roles - `player.db` (durable player data: accounts, characters, sub-tables), `world.db`
 (developer-authored static definitions + the map registry), `gamedata.db` (live runtime state,
-regenerable). The canonical table is in *server data architecture* above (it already
+regenerable). The canonical table is in `server-data.md` (it already
 incorporates this correction). Key rule retained here: every `player.db` child table carries
 `<parent>_id ... ON DELETE CASCADE`.
 
@@ -57,7 +57,7 @@ repository indexes name -> file and treats a duplicate name as fatal; out-of-bou
 as blocked. The converter self-verifies a full round-trip against the source, gated by
 `src/tools/scripts/map_convert_verify.ps1`. `default.amd` (170x170) is the first map
 converted -> `stage/shared/maps/default.map` (283 KB -> 14.2 KB, ~95% smaller, now HBM1 v2 - see
-*map tile registry + single tile_id encoding*); the remaining 78 maps are added one at a time
+`tile-registry.md`); the remaining 78 maps are added one at a time
 later (the code is general, only default is exercised now). The
 earlier "mapinfo.json sidecar" idea was dropped (identity is in the header; spawn points are
 authored as world.db seed data).
@@ -77,8 +77,9 @@ is synchronous for now (enter-game is rare and the world is co-located); the asy
 the seam if worlds move off-box.
 
 Known follow-ups, separate from the enter-game logic: (1) full map-tile rendering - DONE (now
-BUILT; see *map tile registry + single tile_id encoding*, H1-H3); (2) a player-sprite
+BUILT; see `tile-registry.md`, H1-H3); (2) a player-sprite
 layer-offset in the shared entity compositor at certain stand frames (a rendering/asset detail
 surfaced on the in-world screen - the test screen validates general player rendering); (3)
-save-on-logout position writeback - DONE (see *player position persistence*); duplicate-login
+save-on-logout position writeback - DONE (see `world-objects/movement-and-pathfinding.md`);
+duplicate-login
 enforcement - still open; (4) login<->world channel auth hardening (shared secret) - still open.

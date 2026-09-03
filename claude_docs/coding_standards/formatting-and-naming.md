@@ -1,0 +1,270 @@
+# formatting and naming (sections 1-3)
+
+_Split out of `claude_docs/coding_standards.md` to keep lookups cheap. Section numbers are UNCHANGED, so an existing citation like "coding_standards.md sect. 14" still resolves - here. Index + quick reference: `claude_docs/coding_standards.md`._
+
+## 1. Encoding, Indentation & Whitespace
+
+- **ASCII only** in all source files â€” code, comments, and string literals. No unicode
+  characters, ever (em dashes, curly quotes, accented letters, emoji). Console/log output is
+  therefore ASCII by construction; user-facing text is data in `data/lang.json` (an entry inside
+  `stage/client/data/general.hba` - see `claude_docs/assets.md`), not
+  literals. (`common.props` compiles with `/utf-8` so any stray byte is well-defined rather
+  than locale-dependent, but the standard is: there are no such bytes.)
+- **Tabs** for indentation (single `\t` character).
+- No trailing whitespace.
+- Blank line between method definitions.
+- Blank line between logical sections within a method.
+- Space after keywords: `if (`, `for (`, `while (`, `switch (`, `return `.
+- Space around binary operators: `a + b`, `x == y`, `i < count`.
+- No space after unary operators: `!flag`, `++i`, `*ptr`.
+- No space inside parentheses: `foo(a, b)` not `foo( a, b )`.
+
+---
+
+## 2. Braces
+
+**Allman style** for all bodies â€” classes, functions, namespaces, control flow:
+
+```cpp
+class weather_manager
+{
+	void set_weather(bool start, char effect_type);
+};
+
+void weather_manager::set_weather(bool start, char effect_type)
+{
+	if (start)
+	{
+		m_is_active = true;
+		m_effect_type = effect_type;
+	}
+	else
+	{
+		m_is_active = false;
+	}
+}
+
+namespace hb::client::combat
+{
+
+void resolve_attack()
+{
+	// ...
+}
+
+} // namespace hb::client::combat
+```
+
+Single-statement bodies **may** omit braces only if both the condition and body fit on one line:
+
+```cpp
+if (ptr == nullptr) return false;
+```
+
+Multi-line conditions or bodies always use braces.
+
+---
+
+## 3. Naming Conventions
+
+### Classes & Structs
+
+**`snake_case`**, no prefix.
+
+```cpp
+class weather_manager;       // Not WeatherManager, not CWeatherManager
+class combat_system;         // Not CombatSystem
+struct player_appearance;    // No prefix
+struct sprite_frame;         // Not SpriteFrame
+```
+
+When porting from `reference/original/`, the legacy `C`-prefixed / Hungarian names are renamed at the port boundary: `CSprite` becomes `sprite`, `DXC_ddraw` functionality lands in `hb::client::render`.
+
+### Interfaces (Abstract Base Classes)
+
+**`snake_case`**, no prefix. The name describes the abstraction. Implementations get descriptive names.
+
+```cpp
+class renderer;              // Abstract interface (not IRenderer)
+class game_screen;           // Abstract interface
+class dialog_box;            // Abstract interface
+
+class sdl_renderer;          // Concrete implementation
+class login_screen;          // Concrete implementation
+```
+
+If disambiguation is genuinely needed, suffix with `_base` or `_interface`:
+
+```cpp
+class renderer_base;         // Only if 'renderer' alone is ambiguous
+```
+
+### Methods & Free Functions
+
+**`snake_case`**, no Hungarian return-type prefixes.
+
+```cpp
+bool initialize();           // Not Initialize(), not bInitialize()
+int get_map_index();         // Not GetMapIndex(), not iGetMapIndex()
+void process_entities();     // Not ProcessEntities()
+uint32_t get_item_count();   // Not GetItemCount(), not dwGetItemCount()
+void draw();                 // Not Draw()
+void update(uint32_t time);  // Not Update()
+```
+
+### Member Variables
+
+**`m_` prefix + `snake_case`**. No type encoding.
+
+```cpp
+class player
+{
+	int m_position_x;                // Not m_iPositionX
+	bool m_is_visible;               // Not m_bIsVisible
+	uint32_t m_last_time;            // Not m_dwLastTime
+	std::unique_ptr<item> m_weapon;  // Not m_pWeapon
+	std::string m_guild_name;        // Not m_guildName (camelCase)
+};
+```
+
+### Struct Data Members (Non-Class)
+
+Plain data structs (no private state; trivial accessors are fine) use **`snake_case`** without `m_` prefix:
+
+```cpp
+struct weather_particle
+{
+	short x = 0;             // Not sX
+	short y = 0;             // Not sY
+	short base_x = 0;        // Not sBX
+	char step = 0;           // Not cStep
+};
+
+struct sprite_frame
+{
+	uint16_t x = 0;
+	uint16_t y = 0;
+	uint16_t width = 0;
+	uint16_t height = 0;
+	int16_t pivot_x = 0;     // Not pvx
+	int16_t pivot_y = 0;
+};
+```
+
+### Parameters & Local Variables
+
+**`snake_case`**. No Hungarian prefixes.
+
+```cpp
+void apply_damage(int target_id, int damage_amount, bool is_critical)
+{
+	int final_damage = damage_amount * multiplier;
+	bool target_alive = true;
+}
+
+void enable_dialog(int box_id, int type, int value1, int value2, char* text)
+{
+	// Not (int iBoxID, int cType, int sV1, int sV2, char* pString)
+}
+```
+
+**Names must be self-documenting.** Expand abbreviations: `mouse_x` not `ms_x`, `direction` not `dir`, `current_time` not `time`. A reader should understand what a variable holds from its name alone, without needing type prefixes or surrounding context.
+
+### Constants
+
+**`constexpr`** preferred. **`snake_case`** name within appropriate scope. No `k` prefix, no `SCREAMING_CASE` (that is reserved for macros, which new code should not need).
+
+```cpp
+// Class-scoped
+class player
+{
+	static constexpr int max_inventory_slots = 50;
+	static constexpr int max_bank_slots = 1000;
+};
+
+// Namespace-scoped
+namespace hb::shared::limits
+{
+	constexpr int max_players = 2000;
+	constexpr int view_range_x = 25;
+	constexpr int view_range_y = 17;
+}
+```
+
+Never `#define` for constants. Every constant ported from a `DEF_` macro or a bare literal in `reference/original/` gets a named `constexpr` (the no-magic-numbers rule in `design/decisions.md`).
+
+### Enums
+
+**Namespace-wrapped unscoped enum** with explicit underlying type and **`snake_case`** values when implicit conversion to int is wanted (e.g. values that flow into packets or indexing):
+
+```cpp
+namespace attack_type
+{
+	enum type : int
+	{
+		normal = 1,
+		strong = 20,
+		super_attack = 30,
+		critical = 40,
+	};
+}
+
+int attack = attack_type::normal;   // auto-converts, works in switch
+```
+
+For enums that should **not** implicitly convert (type safety matters more), use `enum class`:
+
+```cpp
+enum class screen_type : uint8_t
+{
+	splash,
+	main_menu,
+	login,
+	on_game,
+};
+// Requires static_cast for conversion â€” intentional.
+```
+
+### Namespaces
+
+**`snake_case`**, structured as `hb::<scope>::<name>`:
+
+```cpp
+namespace hb::shared::net      { }  // Shared networking
+namespace hb::shared::limits   { }  // Shared game limits
+namespace hb::client::combat   { }  // Client combat system
+namespace hb::client::ui       { }  // Client UI
+namespace hb::server::entity   { }  // Server entity management
+namespace hb::tools::pak       { }  // Tooling (asset pipeline, paktool, gamedriver)
+```
+
+Scopes:
+- `hb::shared::` â€” code used by both client and server (lives in `shared/`)
+- `hb::client::` â€” client-only code
+- `hb::server::` â€” server-only code (game server and login server)
+- `hb::tools::` â€” offline tooling under `tools/`
+
+### Files
+
+**`snake_case`**, always lowercase (the repo-wide lowercase rule), with system prefixes for categorized files:
+
+```
+screen_login.cpp              // Screen implementations
+dialog_box_inventory.cpp      // Dialog implementations
+network_messages_combat.cpp   // Network handler categories
+```
+
+Standalone systems use plain `snake_case`:
+
+```
+weather_manager.cpp
+combat_system.cpp
+audio_manager.cpp
+pakformat.cpp
+```
+
+### Globals
+
+Minimize globals. When unavoidable, prefix with `g_`. New code should use dependency injection or singleton access patterns instead.
+
+---

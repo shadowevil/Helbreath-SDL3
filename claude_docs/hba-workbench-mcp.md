@@ -7,6 +7,19 @@ mouse or keyboard.
 
 ---
 
+**Contents** (kept whole on purpose - section 5 is where the archive-corrupting mistakes are
+documented, and it is the part most likely to be skipped):
+
+1. **Connect** - endpoint, bearer token, and the raw JSON-RPC fallback when the MCP tools are absent.
+2. **Permission modes** - what the app will and will not allow unattended.
+3. **Tools** - the full tool surface with arguments.
+4. **How to work (the loop)** - open -> read -> write -> save -> re-read to verify.
+5. **Notes & gotchas** - one archive at a time, `save_archive` needs an explicit `archive`, quit with
+   the `quit` tool, and a success message is not proof the bytes changed.
+
+The asset-side view - which archive holds which data file, and the edit loop in project terms - is
+`claude_docs/assets.md`.
+
 ## 1. Connect
 
 The app hosts a **local-only MCP server** (loopback `127.0.0.1`, bearer-token gated — nothing leaves

@@ -15,6 +15,24 @@ Terminology is split so "combat" is never overloaded:
 
 ---
 
+**Contents** (this file is kept whole on purpose: the sections resolve each other's edge cases, so a
+real combat question usually spans several. Section numbers are cited from source comments.)
+
+1. **Identity model** - what is stored: faction, stance, engagement, criminal counter.
+2. **relationship(viewer -> target)** - the runtime computation, and its rule order.
+3. **Targetability & AI** - what may be targeted, and how creatures pick.
+4. **Attacks (phase 4a)** - the swing, reach, timing and hit resolution.
+5. **Damage, HP/MP/SP, regen** - the reduced-but-faithful phase 4a trajectory.
+6. **Zones** - `damage_allowed` and where combat is legal.
+7. **Cursor & pickup** - client-side intent display (new system).
+8. **Wire protocol additions** - explicit fields, deliberately not a bitfield.
+9. **Phasing** - what lands in which slice.
+10. **Edge-case resolutions** - from the adversarial design review; resolves the sections above.
+11. **Client HUD / debugging UI**.
+
+What was actually BUILT against this spec is recorded in
+`design/decisions/creatures-and-npcs.md` (indexed by phase).
+
 ## 1. Identity model (what is stored)
 
 ### faction (byte, every entity)
