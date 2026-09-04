@@ -17,8 +17,9 @@ constexpr const char* category_names[] = {"general",  "items",  "entities",
                                           "tiles",    "sounds", "minimaps",
                                           "effects"}; // spell/combat effect sheets (effects.hba)
 
-// Parses a sprite group's numeric leaf ("00", "07", "100"); returns -1 when not a plain integer.
-[[nodiscard]] long parse_index(std::string_view text)
+} // namespace
+
+long sprite_group_index(std::string_view text)
 {
 	if (text.empty())
 	{
@@ -32,8 +33,6 @@ constexpr const char* category_names[] = {"general",  "items",  "entities",
 	}
 	return value;
 }
-
-} // namespace
 
 asset_archives::asset_archives(std::filesystem::path data_dir) : m_data_dir(std::move(data_dir))
 {
@@ -138,7 +137,7 @@ std::vector<sprite_sheet_slot> asset_archives::load_group_slots(std::string_view
 			{
 				continue; // a deeper path, not a direct "<prefix>/NN" sprite
 			}
-			const long index = parse_index(leaf);
+			const long index = sprite_group_index(leaf);
 			if (index < 0)
 			{
 				continue;

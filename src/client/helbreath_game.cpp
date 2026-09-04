@@ -156,6 +156,10 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 	m_entities.emplace(target, *m_assets);
 	m_creatures.emplace(target, *m_assets, m_entity_registry);
 	m_content_cache.emplace(asset_root / "cache");
+#ifdef DEF_CLAUDE_TESTING
+	// the live pivot reload derives its default watch directory from the runtime root (pivot_reload.h)
+	m_pivot_reload.configure(asset_root);
+#endif
 	// the sound-engine device init is NON-FATAL (a device-less machine runs silent, the 1999 behavior); its
 	// manifests + catalog verify load later on the loading screen. Volumes apply now (catalog-independent).
 	m_sound_manager.emplace(*m_assets);
@@ -369,6 +373,11 @@ void helbreath_game::retarget_dialog_fonts()
 void helbreath_game::update(double step_seconds)
 {
 	m_screen_manager.update(step_seconds);
+#ifdef DEF_CLAUDE_TESTING
+	// live pivot reload: an mtime poll that rate-limits itself to pivot_watch_interval and then runs the
+	// SAME reload the bridge's reload_pivots command runs. A convenience trigger, not a second mechanism.
+	m_pivot_reload.poll(pivot_groups());
+#endif
 }
 
 void helbreath_game::poll_network()
@@ -467,6 +476,24 @@ std::string helbreath_game::agent_state_json()
 std::string helbreath_game::agent_probe(int logical_x, int logical_y)
 {
 	return m_screen_manager.current_screen_probe(logical_x, logical_y);
+}
+
+std::vector<pivot_reload_group> helbreath_game::pivot_groups()
+{
+	// The static, process-lifetime sheet groups: the map object art (and the shadow bakes derived from
+	// it, which are measured in the same anchor space), the two UI groups, and the item icon sheets.
+	return {
+		pivot_reload_group{"sprites/objects", &m_object_sprites, &m_object_shadows},
+		pivot_reload_group{"sprites/ui_widgets", &m_ui_widgets, nullptr},
+		pivot_reload_group{"sprites/ui_screens", &m_ui_screens, nullptr},
+		pivot_reload_group{"sprites/item_atlases", &m_item_atlases, nullptr},
+	};
+}
+
+std::string helbreath_game::agent_reload_pivots(std::string_view archive, std::string_view entry,
+                                                std::string_view dir)
+{
+	return pivot_reload_json(m_pivot_reload.reload(pivot_groups(), archive, entry, dir));
 }
 #endif
 

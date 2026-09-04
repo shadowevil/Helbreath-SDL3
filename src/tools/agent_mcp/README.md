@@ -44,6 +44,16 @@ batch/injection harnesses; any new testing capability hangs off the bridge rathe
 | `hb_set_text` `{value}` | replace the focused field's contents (clear, then type) |
 | `hb_wheel` `{x,y,space?,notches}` | scroll the mouse wheel (minimap / camera zoom in-world) |
 | `hb_wait` `{ms}` | let an animation/transition settle (server-side sleep) |
+| `hb_batch` `{steps:[{tool,arguments}]}` | run a SEQUENCE in one call; stops at the first failure |
+| `hb_wait_for` `{conditions,timeout_ms,since?}` | block until the game says it is ready, instead of guessing a sleep |
+| `hb_journal_drain` `{since?,max?,channels?}` | read recorded events since a cursor |
+| `hb_journal_config` `{channels?,capacity?}` | enable/disable event classes, resize the ring |
+| `hb_subscribe` `{enabled,channels?,filter?,exclude?}` | choose what reaches you while streaming |
+| `hb_stream` `{enabled}` | live event notifications on/off |
+
+**Use `hb_batch` by default for anything longer than one action.** The bridge answers each command
+within a frame (~16ms), so the cost of driving the client is the number of TOOL CALLS, not the number
+of actions - ten clicks in one batch are effectively free next to ten separate calls.
 
 ## Coordinates
 
@@ -64,13 +74,71 @@ before clicking - it also reports `output_size` vs `window_size` so you can see 
 camera is player-locked, so a fixed screen pixel maps to a *different* tile after the player moves -
 re-`hb_probe` (or re-screenshot) between moves rather than reusing a stale coordinate.
 
+## Events and the journal
+
+The client records what happens into a ring buffer; you either PULL it (`hb_journal_drain`) or have
+it PUSHED (`hb_stream` + `hb_subscribe`). This is how you answer "did the game actually do it"
+without screenshotting and guessing.
+
+**Channels.** Observational: `state.player`, `state.map`, `state.entity`, `audio.sound`,
+`visual.damage`, `visual.effect`, `net.packet`, `chat.message`, `ui.screen`, `ui.window`,
+`ui.button`. Diagnostic: `client.warnings`, `client.errors`, `net.warnings`, `net.errors`. A selector
+matches by **dotted-segment prefix**, so `net` takes `net.packet` and both `net` diagnostics, while
+`stat` matches nothing (it is not a whole segment of `state.player`).
+`['client.errors','net.errors']` is a standing watch on everything that goes wrong.
+`chat.message` and `net.warnings` are declared but silent - there is no chat system yet - and packet
+events cover the WORLD socket only, so login and character-select traffic never appears.
+
+**The row shape.** `{seq, t_ms, frame, channel, type, data}`. A run of CONSECUTIVE events with
+identical `channel`, `type` and `data` collapses into ONE row that adds `count`, `seq_last` and
+`t_ms_last`; a run of one carries none of those and looks exactly as it always did. This exists
+because a busy scene blew the tool's output cap - 155,616 characters at `max:2000` - and a filtered
+drain of a repetitive scene measured 17,195 -> 296 characters once collapsed.
+
+**`count` is authoritative and cannot be derived.** A filtered drain coalesces the FILTERED
+sequence, so a run's seqs are not contiguous: a 104-event footstep run spanned seq 751..1263.
+`seq_last - seq + 1` would say 513. Always read `count`.
+
+Three things that have cost real time:
+
+- **`max` counts RAW events, not rows**, so paging and the cursor mean exactly what they did before
+  coalescing existed. A `max:5` page returns 5 raw events however few rows that is.
+- **A FILTERED drain consumes the cursor for the channels it excluded** - deliberately, since "it
+  asked not to see them". So you cannot come back for a different channel over the same window.
+  Decide the channel set before you drain, or drain unfiltered and filter your side. Note `dropped`
+  will not flag this: `dropped` counts EVICTIONS from the ring. Truncation has its own `truncated`
+  field.
+- **Once streaming is on, this server drains in the background on the SAME cursor.** The pump polls
+  every `JOURNAL_POLL_SECONDS` (0.25s) and folds manual drains in via `note_external_drain`; without
+  that fold the two "fight over the same cursor and each sees half the events". **The pump only
+  starts once a host subscribes** (`hb_subscribe` / `hb_stream`, or setting a log level) - a session
+  that never enables streaming has no pump at all and its manual drains are a private stream. Know
+  which case you are in before attributing missing events to the pump.
+
+**`hb_journal_config` cannot be used as a pure read** - called with no arguments it errors rather
+than returning the current config, so there is no way to list channels from the bridge. The channel
+list lives in `src/client/agent_journal.h`.
+
 ## Known limitations (and how to work around them)
 
 - **No "click creature by id".** `hb_probe` reports the attackable creature under a *point*, so you
   still find a creature by probing/screenshotting its on-screen position, then click that pixel. A
   future "attack creature `<id>`" command (bypassing pixel-picking) would remove the last bit of
   screen-space search for a moving target.
-- **Screenshots are full-window PNGs (~3.7 MB each).** Prune `build/screenshots` periodically.
+- **Screenshots are full-window PNGs (~3.7 MB each).** `build/screenshots/` has a hard 20MB cap
+  (user rule); prune back under it before finishing, and only your own captures.
+- **No sustained mouse-down, so no drag.** `hb_click` injects move + press + release atomically and
+  there is no separate down/up command, so anything that renders only while a button is held is
+  unreachable - notably the bag window's item tooltip, which is drawn mid-drag only.
+- **The arrow keys do not move the player.** They are accepted and do nothing in-world; movement is
+  click-only. A consequence: walking into a wall to provoke a server `move_reject` has no reachable
+  input path, because click-to-move pre-filters blocked tiles client-side.
+- **`hb_wait_for`'s EVENT condition has no known working shape.** Its schema says
+  `{class, type, match?}` but the live tool rejects both `class` and `channel` as the key and rejects
+  a string `match`. Poll with `hb_journal_drain` until this is pinned down.
+- **No sky/light state and no sub-tile position anywhere** (probe, get_state or journal).
+  `state.player`'s movement event is a tile-boundary DELTA by design, not a per-frame position, so
+  render-smoothness questions are not answerable from here at any sampling rate.
 
 Resolved by later additions: field replacement -> `hb_set_text`; clicking what you see + verifying
 translation -> `space:"window"` + `hb_probe`.

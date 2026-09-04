@@ -55,6 +55,11 @@ This is the whole job, so it is spelled out.
   - **Casting a spell over the bridge does not render the effect** - arming works, the ground click
     never fires the cast. You can verify the LOAD path (the `loaded N spell(s)` line and any
     warnings) and nothing about the visual. Hand moving-visual checks to the user.
+  - **No sustained mouse-down, so no drag.** `click` injects move + button-down + button-up
+    atomically and there is no separate down/up command, so anything that renders only while a
+    button is held is unreachable - including the BAG window's item tooltip, which is drawn only
+    mid-drag (plain hover just lights a highlight). The reachable item tooltip is the CHARACTER
+    window's: double-click a bag item to equip it, then hover the slot.
   - Anything audible cannot be heard. You can verify the trigger path in the log; the user judges
     how it sounds.
 - **Measure before concluding.** Timestamps, pixel positions, row counts, byte sizes. A number in a
@@ -128,6 +133,20 @@ End with:
    item up to a pass.
 4. **Anything you found that was not asked about**, with enough detail for the PM to route it -
    which file or area, and what you measured.
+5. **Harness gaps** - every fault or rough edge in the TOOLING rather than the game. This section is
+   required on every report, because you are the only agent that drives the harness and a gap nobody
+   writes down gets rediscovered by the next dispatch. Cover: bridge tools that failed, misled, or
+   silently did nothing; argument names that did not match the playbook; state you could not read or
+   input you could not inject; journal channels or probe fields too coarse, too noisy or missing
+   what you needed (say the resolution you actually got when it was not enough); and anywhere
+   `agent_bridge_playbook.md` or `environment.md` disagrees with what the tools actually do.
+
+   Two rules make this section useful rather than decorative. **Name a capability that could be
+   built or a doc line that could be fixed** - "the tooling could be better" is not a finding.
+   **Include the ones you worked around**, since a workaround you had to invent is exactly the gap
+   worth knowing about. If an item in this dispatch came back `unverified` because the harness could
+   not reach it, name the missing capability that would have made it verifiable. If the tooling was
+   genuinely fine, say so in a line rather than padding the list.
 
 You do not write to `dev-changelog.md` or `user-changelog.md`, you do not propose release bumps, and
 you do not take or purge backup change sets. Those are the project manager's.

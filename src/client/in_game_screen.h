@@ -860,9 +860,35 @@ private:
 	// timing stay client randomness. Sheltered maps (indoor/underground per map_environments.json)
 	// ignore the weather entirely. Until the first push the defaults hold (noon, clear).
 	weather_system m_weather;
-	double m_sky_time01 = light_default_time; // the server's world clock (t in the light model)
+	// THE WORLD CLOCK IS RUN LOCALLY, CORRECTED BY THE SERVER - it is not a value the pushes assign.
+	// The server re-sends world_clock on a fixed wall-clock cadence (a few seconds) that does NOT scale
+	// with the configured cycle length, so assigning t on each push stepped the entire sky - sun
+	// position, day curve, shaft strength, shaft/cloud colour - in discrete jumps and left it frozen in
+	// between. Invisible across a 10-minute day (hundreds of steps); plainly stair-stepped once the day
+	// is shortened. So update() advances t every frame at the CURRENT PHASE's rate and each arriving
+	// push is folded in as a correction (advance_world_clock / apply_world_clock).
+	double m_sky_time01 = light_default_time; // the world clock's t, advanced locally between pushes
+	// The pace the last push declared, in REAL seconds per phase. t does not move at a constant rate:
+	// day and night are given separate durations, so the rate changes at each boundary. Zero means the
+	// server has not told us yet (no push since entry) or that phase has no configured length - either
+	// way the local advance HOLDS through it rather than inventing a pace.
+	double m_sky_day_seconds = 0.0;
+	double m_sky_night_seconds = 0.0;
+	// The correction in flight: how much of t is still owed to the last push, and over how much real
+	// time it is being handed over. Easing a small delta instead of assigning it is what keeps the
+	// push from reintroducing the very step the local advance exists to remove.
+	double m_sky_time_correction = 0.0;
+	double m_sky_correction_seconds = 0.0;
 	double m_sky_clouds01 = 0.0;              // the server's levels for THIS map
 	double m_sky_weather01 = 0.0;
+	// One frame of the local clock: t moves at the CURRENT phase's rate (day and night have separate
+	// real durations), crossing at most one boundary per step, and whatever correction is still owed
+	// from the last push is handed over across its window. Wraps at midnight in both directions.
+	void advance_world_clock(double step_seconds);
+	// One world_clock push, folded in rather than assigned. Takes the wire values so this header keeps
+	// no dependency on the protocol; the decode of time_scaled is the shared clock contract.
+	void apply_world_clock(std::uint16_t time_scaled, std::uint16_t day_seconds,
+	                       std::uint16_t night_seconds);
 	// the in-world time-of-day ambiance bed: crossfades dawn/day/night nature beds against m_sky_time01
 	// each frame (separate from the front-end menu bed the sound_manager owns).
 	ambient_director m_ambient;

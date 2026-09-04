@@ -271,4 +271,20 @@ hb::shared::sprite_sheet::sprite_frame sprite::get_frame(std::size_t frame_index
 	return {};
 }
 
+#ifdef DEF_CLAUDE_TESTING
+bool sprite::set_pivots(const std::vector<hb::shared::sprite_sheet::sprite_frame>& source)
+{
+	if (source.size() != m_frames.size())
+	{
+		return false;
+	}
+	for (std::size_t i = 0; i < m_frames.size(); ++i)
+	{
+		m_frames[i].pivot_x = source[i].pivot_x;
+		m_frames[i].pivot_y = source[i].pivot_y;
+	}
+	return true;
+}
+#endif
+
 } // namespace hb::client

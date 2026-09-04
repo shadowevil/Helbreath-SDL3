@@ -1532,6 +1532,8 @@ message world_clock::serialize() const
 {
 	payload_writer writer(id);
 	writer.write_u16(time_scaled);
+	writer.write_u16(day_seconds);
+	writer.write_u16(night_seconds);
 	return writer.take();
 }
 
@@ -1540,6 +1542,8 @@ std::optional<world_clock> world_clock::deserialize(const message& received)
 	return read_message<world_clock>(received, [](payload_reader& reader, auto& clock)
 	{
 		clock.time_scaled = reader.read_u16();
+		clock.day_seconds = reader.read_u16();
+		clock.night_seconds = reader.read_u16();
 	});
 }
 

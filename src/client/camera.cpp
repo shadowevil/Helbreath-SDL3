@@ -29,12 +29,12 @@ world_point entity_render_center(const hb::shared::game::entity& subject, double
                                  int tile_pixels)
 {
 	const double tile_center = tile_pixels / 2.0;
-	// Only a MOVING entity (or one mid dash-LUNGE) slides between tiles. A standing (or plain attacking,
-	// etc.) entity sits exactly on its tile. Lerping a non-moving entity would replay its last from->to
-	// slide using the new action's clock - which restarts at 0 - making the view snap back a tile and
-	// re-slide forward when a walk stops. Guarding on is_moving()/is_lunging() keeps a stop crisp while
-	// letting the dash travel its tile during the swing (the original's blended attack-move).
-	if (!subject.is_moving() && !subject.is_lunging())
+	// Only an entity with a render slide still in flight (or one mid dash-LUNGE, which is paced off the
+	// swing's frames instead) is drawn between tiles; everything else sits exactly on its tile. The slide
+	// is gated on its OWN clock rather than on the action, so it survives an action change: a step
+	// interrupted by a flinch keeps gliding into its destination while the hit animation snaps. A slide
+	// that has run out is already exactly on the tile, so a stop stays crisp.
+	if (!subject.is_sliding() && !subject.is_lunging())
 	{
 		return world_point{static_cast<double>(subject.tile_x()) * tile_pixels + tile_center,
 		                   static_cast<double>(subject.tile_y()) * tile_pixels + tile_center};
@@ -51,8 +51,10 @@ world_point entity_render_center(const hb::shared::game::entity& subject, double
 		                            0.0, 1.0);
 		progress = 1.0 - (1.0 - t) * (1.0 - t);
 	}
-	const double from_x = static_cast<double>(subject.from_tile_x());
-	const double from_y = static_cast<double>(subject.from_tile_y());
+	// the origin is FRACTIONAL: a slide that began while another was still on screen starts from that
+	// sub-tile position, so consecutive steps read as one continuous glide instead of a pop per step
+	const double from_x = subject.slide_from_x();
+	const double from_y = subject.slide_from_y();
 	const double to_x = static_cast<double>(subject.tile_x());
 	const double to_y = static_cast<double>(subject.tile_y());
 	const double render_tile_x = from_x + (to_x - from_x) * progress;

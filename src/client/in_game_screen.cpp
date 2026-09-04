@@ -35,6 +35,7 @@
 #include "ui_effects.h" // make_glow (the shared radial falloff every soft light draws with)
 
 #include "shared/game/creature.h"
+#include "shared/game/day_cycle.h" // the day-night clock contract the server paces its pushes against
 #include "shared/game/dialogue.h"
 #include "shared/game/entity_registry.h"
 #include "shared/game/item.h"
@@ -107,6 +108,66 @@ constexpr int cursor_frame_grab_2 = 2;      // grab hand, animation frame B
 constexpr int cursor_frame_sword = 3;       // attack an attackable target
 constexpr int cursor_frame_friendly = 4;    // a friendly ally (no attack)
 constexpr int cursor_frame_cast = 5;        // an armed spell-book effect (a click casts, not moves)
+
+// --- the world clock, RUN LOCALLY and corrected by the server -----------------------------------
+// The world time t is a POINT ON A CIRCLE: it wraps at midnight, so a plain subtraction of two times
+// is wrong across the wrap (0.01 and 0.99 are 0.02 apart, not 0.98). Half a cycle is the farthest two
+// times can ever be, which is what the fold in clock_shortest_delta below is measured against.
+constexpr double clock_full_cycle = 1.0;
+constexpr double clock_half_cycle = clock_full_cycle / 2.0;
+// How many phase segments one frame's advance may walk. An ordinary step crosses at most one boundary,
+// which takes two segments (finish this phase, start the next), so this only bites when step_seconds
+// arrives huge - a stall, a loading hitch, a debugger break. There the walk simply stops early and the
+// clock is left short; the next push corrects it, which is exactly what a push is for. Grinding
+// through phase after phase to "catch up" would burn frames replaying a day nobody watched.
+constexpr int clock_phase_walk_limit = 2;
+// HOW FAR OFF THE SERVER COUNTS AS A RESYNC RATHER THAN DRIFT, in REAL seconds of world time - NOT in
+// t. t is the wrong unit: the same 0.01 of t is a third of a second on a ten-second day and half a
+// minute on a ten-minute one, so a fixed t threshold would snap constantly on the first and never on
+// the second. In real seconds the number means the same thing at every configured cycle length.
+// One push interval. Below it lies everything ordinary timing can explain - frame jitter, network
+// latency, the 1/65535 quantization of t on the wire - and all of that eases in invisibly. At or above
+// it the server's clock has genuinely MOVED: a warp onto a time-pinned map and back, a server restart,
+// a checkpoint reload. That is not drift to be caught up with smoothly, it is a different hour.
+constexpr double clock_resync_seconds = 2.0;
+// How long an eased correction takes to hand over. Deliberately shorter than the push cadence, so each
+// correction has fully landed before the next push arrives and two of them can never queue up or pull
+// against each other; long enough that even the largest eased delta is spread across tens of frames
+// instead of landing as the single visible step this whole mechanism exists to remove.
+constexpr double clock_correction_seconds = 0.5;
+
+// The SIGNED SHORTEST distance from one world time to another around the circle, in t: positive when
+// the target is ahead (later in the day), negative when it is behind. This is the only correct way to
+// compare two world times - the naive difference reads a step across midnight as almost a whole day
+// backwards, which would turn every midnight into a full-speed rewind of the sky.
+[[nodiscard]] constexpr double clock_shortest_delta(double from, double to)
+{
+	double delta = to - from;
+	if (delta > clock_half_cycle)
+	{
+		delta -= clock_full_cycle;
+	}
+	else if (delta < -clock_half_cycle)
+	{
+		delta += clock_full_cycle;
+	}
+	return delta;
+}
+
+// Folds a world time back into [0, 1). Both directions on purpose: the local advance only ever runs
+// forward, but a correction is signed and can carry t back through midnight.
+[[nodiscard]] constexpr double clock_wrapped(double time01)
+{
+	if (time01 >= clock_full_cycle)
+	{
+		return time01 - clock_full_cycle;
+	}
+	if (time01 < 0.0)
+	{
+		return time01 + clock_full_cycle;
+	}
+	return time01;
+}
 
 // what a running step kicks up, played straight through the effect player (no spell involved): dust on
 // dry ground, a water splash once it is raining. Offset this far to alternating sides so successive
@@ -6090,6 +6151,117 @@ void in_game_screen::handle_event(const event& incoming)
 #endif
 }
 
+void in_game_screen::advance_world_clock(double step_seconds)
+{
+	// THE LOCAL ADVANCE - the sky's actual motion. t is walked phase by phase because the rate CHANGES
+	// at each boundary: the day crosses day_phase_span over day_seconds of real time and the night
+	// crosses night_phase_span over night_seconds, and the two durations are configured independently.
+	// One averaged rate would run the sky fast through one phase and slow through the other, and would
+	// arrive at each boundary at the wrong moment - visible as the sun still climbing after sunset.
+	//
+	// THE NIGHT SEGMENT IS DISCONTINUOUS IN t: it runs 0.75 -> 1.0 -> 0.25, so it is walked in the
+	// UNWRAPPED coordinate as 0.75 -> 1.25 and folded back, exactly as the server walks it. Treating
+	// night as two separate stretches ending at 1.0 and at 0.25 instead is what produces the classic
+	// midnight fault - a stall at the wrap, or a jump straight to dawn.
+	double remaining = step_seconds;
+	int walk = clock_phase_walk_limit;
+	while (remaining > 0.0 && walk-- > 0)
+	{
+		const bool in_day = game::is_day_phase(m_sky_time01);
+		const double phase_seconds = in_day ? m_sky_day_seconds : m_sky_night_seconds;
+		if (phase_seconds <= 0.0)
+		{
+			// no pace for this phase: either no push has arrived yet, or the phase genuinely has no
+			// configured length (day_percent 0). HOLD rather than invent a rate - a phase with no
+			// duration is the server's business to cross, and the next push says where we came out.
+			break;
+		}
+		const double rate = (in_day ? game::day_phase_span : game::night_phase_span) / phase_seconds;
+		// where the phase we are in ends, in the unwrapped coordinate. Each boundary belongs to the
+		// phase it OPENS (is_day_phase is half-open the same way), so the distance is never zero and
+		// the walk always makes progress.
+		const double phase_end = in_day ? game::day_phase_end
+		                                : (m_sky_time01 >= game::day_phase_end
+		                                       ? clock_full_cycle + game::day_phase_start
+		                                       : game::day_phase_start);
+		const double distance = phase_end - m_sky_time01;
+		const double step = remaining * rate;
+		if (step < distance)
+		{
+			m_sky_time01 += step;
+			remaining = 0.0;
+		}
+		else
+		{
+			// land exactly on the boundary and carry the leftover REAL time into the next phase, where
+			// it is spent at that phase's own rate
+			m_sky_time01 = phase_end;
+			remaining -= distance / rate;
+		}
+		m_sky_time01 = clock_wrapped(m_sky_time01);
+	}
+	// THE CORRECTION still owed to the last push, handed over in slices across its window instead of
+	// assigned. Linear because it is the one shape that can neither overshoot nor leave a tail: the
+	// delta remaining and the time remaining reach zero together, whatever the frame rate.
+	if (m_sky_correction_seconds > 0.0)
+	{
+		const double slice = std::min(step_seconds, m_sky_correction_seconds);
+		const double applied = m_sky_time_correction * (slice / m_sky_correction_seconds);
+		m_sky_time_correction -= applied;
+		m_sky_correction_seconds -= slice;
+		m_sky_time01 = clock_wrapped(m_sky_time01 + applied);
+		if (m_sky_correction_seconds <= 0.0)
+		{
+			m_sky_time_correction = 0.0;
+			m_sky_correction_seconds = 0.0;
+		}
+	}
+}
+
+void in_game_screen::apply_world_clock(std::uint16_t time_scaled, std::uint16_t day_seconds,
+                                       std::uint16_t night_seconds)
+{
+	const double authoritative = time_scaled / game::clock_time_scale_max;
+	// a pace we have never been told is a clock that has never run locally, so there is no drift to
+	// ease - the first push simply says what time it is
+	const bool had_pace = m_sky_day_seconds > 0.0 || m_sky_night_seconds > 0.0;
+	m_sky_day_seconds = day_seconds;
+	m_sky_night_seconds = night_seconds;
+	// the disagreement, measured the only way two points on a circle can be
+	const double delta = clock_shortest_delta(m_sky_time01, authoritative);
+	// converted to REAL seconds through the rate of the phase the CLIENT believes it is in - that is
+	// the phase whose pacing produced the disagreement, so it is the rate the disagreement is worth
+	const bool in_day = game::is_day_phase(m_sky_time01);
+	const double phase_seconds = in_day ? m_sky_day_seconds : m_sky_night_seconds;
+	const double phase_span = in_day ? game::day_phase_span : game::night_phase_span;
+	const double drift_seconds =
+		phase_seconds > 0.0 ? std::abs(delta) * phase_seconds / phase_span : 0.0;
+	// A PHASE DISAGREEMENT ALWAYS SNAPS, however small the delta. The local advance must never be
+	// counting out a different phase than the server is in: it would then be pacing against the wrong
+	// duration, so the error would GROW every frame instead of shrinking, and easing toward the right
+	// time at the wrong speed is a lie that outlives the correction. Snapping costs nothing where it
+	// fires harmlessly - two times either side of a boundary are a hair apart, so nothing visibly moves.
+	const bool phase_disagrees = game::is_day_phase(authoritative) != in_day;
+	const bool resync = !had_pace || phase_disagrees || phase_seconds <= 0.0
+	    || drift_seconds >= clock_resync_seconds;
+	if (resync)
+	{
+		if (had_pace && drift_seconds >= clock_resync_seconds)
+		{
+			hb::log::debug("sky: clock resync, t {:.4f} -> {:.4f} ({:.1f}s of world time)", m_sky_time01,
+			               authoritative, drift_seconds);
+		}
+		m_sky_time01 = authoritative;
+		m_sky_time_correction = 0.0;
+		m_sky_correction_seconds = 0.0;
+		return;
+	}
+	// drift: ease onto the server's value over the window. Replaces any correction still in flight -
+	// that one was aimed at an older truth, and this push is the newer one.
+	m_sky_time_correction = delta;
+	m_sky_correction_seconds = clock_correction_seconds;
+}
+
 void in_game_screen::update(double step_seconds)
 {
 	// the positional-audio listener rides the camera center (the followed local player), so world
@@ -6108,10 +6280,13 @@ void in_game_screen::update(double step_seconds)
 	constexpr double pulse_speed = 3.6; // rad/s
 	m_hud_pulse_phase += step_seconds * pulse_speed;
 	m_hud_pulse = 0.5 + 0.5 * std::sin(m_hud_pulse_phase);
-	// the world light: advance the smooth altitude wobble, then apply the SERVER's world clock
-	// (world_clock pushes land in m_sky_time01). Indoor maps pin to plain noon and always-night
-	// maps to the moonlit dark - exempt from the clock entirely.
+	// the world light: advance the smooth altitude wobble AND the world clock, then steer the light
+	// model with the clock. The clock RUNS HERE, every frame, at the day's own speed - the server's
+	// world_clock pushes correct it, they do not animate it (advance_world_clock). Indoor maps pin to
+	// plain noon and always-night maps to the moonlit dark - exempt from the clock entirely, though it
+	// keeps turning underneath them so stepping back outside lands on the right hour.
 	m_light.advance(step_seconds);
+	advance_world_clock(step_seconds);
 	m_ambient_life_seconds += step_seconds; // the tree-sway / firefly clock
 	if (m_map_light == map_environment::map_light::indoor)
 	{
@@ -7136,11 +7311,13 @@ void in_game_screen::poll_network()
 			}
 			else if (id == hb::shared::net::message_id::world_clock)
 			{
-				// the server's day-night clock; update() feeds it into the light model each frame
+				// the server's day-night clock. This is a periodic CORRECTION, not the animation: the
+				// push cadence is a fixed few seconds regardless of how long the configured day is, so
+				// assigning t here stepped the whole sky and left it still in between. update() walks t
+				// every frame at the current phase's rate; this folds each push into that.
 				if (const auto clock = hb::shared::net::world_clock::deserialize(incoming))
 				{
-					constexpr double time_scale_max = 65535.0;
-					m_sky_time01 = clock->time_scaled / time_scale_max;
+					apply_world_clock(clock->time_scaled, clock->day_seconds, clock->night_seconds);
 				}
 			}
 			else if (id == hb::shared::net::message_id::map_weather)

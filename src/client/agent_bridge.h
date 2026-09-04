@@ -80,6 +80,7 @@ private:
 		std::vector<wait_condition> conditions;
 		std::uint64_t trail_since = 0;  // the `since` the reply's journal trail is drained from
 		std::uint64_t scan_seq = 0;     // the next journal seq this wait has yet to examine
+		std::uint64_t match_from = 0;   // where matching STARTED; scan_seq walks on from it, this does not
 		std::chrono::steady_clock::time_point deadline;
 		bool settled = false;           // answered this pass; retired after the sweep
 	};

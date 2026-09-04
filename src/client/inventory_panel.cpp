@@ -22,20 +22,42 @@ namespace
 
 constexpr int view_height = 480; // the in-game UI view is 480 tall; its width fills the window
 
-// the item tooltip is deliberately minimal: a thin-bordered dark strip (no full panel chrome) with small
-// text - a compact name and a smaller, lightly-greyed description (it is just flavour for now). Sizes are in
-// logical pixels; the text is drawn scaled down from the body fonts so it stays crisp from a dense atlas.
-constexpr float tooltip_name_scale = 0.82f;    // the name (white, bold)
-constexpr float tooltip_stat_scale = 0.74f;    // the stat rows (type / subtype / material / equip)
-constexpr float tooltip_desc_scale = 0.72f;    // the description, smallest + de-emphasised
-constexpr int tooltip_pad_x = 8;               // horizontal inner padding
-constexpr int tooltip_pad_y = 6;               // vertical inner padding (top + bottom)
-constexpr int tooltip_section_gap = 4;         // gap between the name / stats / description blocks
-constexpr int tooltip_stat_gap = 16;           // min gap between the type-subtype (left) and material (right)
-constexpr int tooltip_desc_wrap = 170;         // description column width (logical display px)
-constexpr int tooltip_max_content_width = 240; // overall content cap (logical display px)
-constexpr int tooltip_cursor_offset = 16;      // offset from the cursor so the pointer never covers the text
-constexpr int tooltip_corner_radius = 4;       // rounded-corner radius
+// the item tooltip is deliberately minimal: a thin-bordered dark strip (no full panel chrome) with compact
+// text - the name, a stat block, and a smaller, lightly-greyed description. Sizes are in logical pixels; the
+// text is drawn at a post-scale off the body fonts, each baked at exactly that density (bind_tooltip_fonts),
+// so a post-scale above or below 1.0 is equally crisp - it is the atlas density that decides sharpness here,
+// not the direction of the scale.
+
+// The whole tooltip is enlarged by this factor: the original metrics were hard to read at 100% UI scale.
+// EVERY metric that defines the content box moves together - the three text post-scales AND the paddings,
+// gaps and column widths - so the block grows uniformly. Scaling only the text would leave the description
+// wrapping in an unchanged column, which makes the tooltip taller and narrower rather than more readable.
+// The two survivors are called out at their own lines below.
+constexpr float tooltip_readability_scale = 1.25f;
+constexpr float tooltip_metric_rounding = 0.5f; // round-to-nearest for the integer metrics below
+
+// The integer metrics are enlarged at COMPILE time (every result below is a constant), so the enlargement
+// costs nothing per frame and the base value each one came from stays readable in the source.
+constexpr int enlarged_metric(int base)
+{
+	return static_cast<int>(static_cast<float>(base) * tooltip_readability_scale + tooltip_metric_rounding);
+}
+
+constexpr float tooltip_name_scale = 0.82f * tooltip_readability_scale; // the name (white, bold): 1.025
+constexpr float tooltip_stat_scale = 0.74f * tooltip_readability_scale; // the stat rows: 0.925
+constexpr float tooltip_desc_scale = 0.72f * tooltip_readability_scale; // the description, smallest: 0.90
+constexpr int tooltip_pad_x = enlarged_metric(8);               // horizontal inner padding: 10
+constexpr int tooltip_pad_y = enlarged_metric(6);               // vertical inner padding (top + bottom): 8
+constexpr int tooltip_section_gap = enlarged_metric(4);         // gap between name / stats / description: 5
+constexpr int tooltip_stat_gap = enlarged_metric(16);           // min gap type-subtype (left) to material (right): 20
+constexpr int tooltip_desc_wrap = enlarged_metric(170);         // description column width (logical display px): 213
+constexpr int tooltip_max_content_width = enlarged_metric(240); // overall content cap (logical display px): 300
+// NOT enlarged: this is the clearance the CURSOR needs, not a property of the tooltip. Growing it would
+// push the box further from the pointer for no reason and clamp it against the view edge sooner.
+constexpr int tooltip_cursor_offset = 16; // offset from the cursor so the pointer never covers the text
+// NOT enlarged: the radius is chrome, so moving it changes the LOOK rather than the size, and it is the
+// same 4 the settings hint tooltip rounds its identical backing by (content_box.cpp).
+constexpr int tooltip_corner_radius = 4; // rounded-corner radius
 constexpr color tooltip_fill_color{18, 16, 15, 230};      // ~90% opaque dark backing
 constexpr color tooltip_border_color{150, 138, 116, 245}; // thin warm-grey rounded border
 constexpr color tooltip_divider_color{96, 90, 78, 255};   // the rule between the stats and the description

@@ -41,6 +41,15 @@ sprite& sprite_collection::operator[](std::size_t index)
 	return get_empty_sprite();
 }
 
+sprite* sprite_collection::find(std::size_t index)
+{
+	if (index >= m_slots.size())
+	{
+		return nullptr;
+	}
+	return m_slots[index].get();
+}
+
 bool sprite_collection::load_group(renderer& target, const asset_archives& archives,
                                    std::string_view prefix, std::size_t first_slot, bool smooth,
                                    float render_density)

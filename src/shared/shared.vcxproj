@@ -89,6 +89,7 @@
     <ClInclude Include="game\animation.h" />
     <ClInclude Include="game\appearance.h" />
     <ClInclude Include="game\creature.h" />
+    <ClInclude Include="game\day_cycle.h" />
     <ClInclude Include="game\dialogue.h" />
     <ClInclude Include="game\direction.h" />
     <ClInclude Include="game\entity.h" />

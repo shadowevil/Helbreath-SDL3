@@ -169,6 +169,65 @@ template <typename value_type>
 	return out;
 }
 
+// A run must be at least this long before it collapses: a run of one IS a lone event and serializes
+// exactly as it always has.
+constexpr std::size_t min_coalesced_run = 2;
+
+// Are these two events the same REPEAT? Channel, type and payload must all match. The payload is
+// compared as the STORED TEXT rather than as parsed JSON: journal_fields is its only producer and
+// writes keys in the order the emission site added them, so two genuinely identical events always
+// produce byte-identical text - and a string compare costs nothing next to parsing both sides.
+[[nodiscard]] bool journal_events_repeat(const journal_event& first, const journal_event& second)
+{
+	return first.channel == second.channel && first.type == second.type && first.data == second.data;
+}
+
+// The `events` array of a drain reply, with each run of CONSECUTIVE identical events collapsed into
+// one row. A collapsed row keeps the FIRST event's seq / t_ms / frame and gains `count` (how many raw
+// events it stands for), `seq_last` and `t_ms_last` (so the run's end is still addressable and its
+// real duration survives). A run of one gains none of those three and is byte-for-byte the row it has
+// always been, which is what lets a reader that knows nothing about counted rows keep working.
+//
+// This happens HERE, at serialization, and deliberately nowhere else. The ring still stores every raw
+// event and drain's `max` still counts raw events, so `cursor`, `truncated` and `dropped` keep the
+// exact meaning every existing pager was written against - only the text handed back gets denser.
+// Coalescing in the ring, or counting collapsed rows against `max`, would silently change what a
+// cursor means.
+//
+// Runs are consecutive-only: never reordered, never merged across a gap. The sequence a reader sees
+// is still the sequence that happened.
+//
+// "Consecutive" means consecutive IN THIS REPLY, i.e. after the drain's channel filter has run - two
+// identical sound events with a packet event between them collapse in an audio-only drain and stay
+// apart in an unfiltered one. That is the behaviour a filtered drain wants, and it is why `count` is
+// the only count: `seq_last - seq + 1` is NOT the run length under a filter (measured: a 104-event
+// footstep run spanning seq 751..1263), so a reader counts with `count` and uses seq_last only to
+// address the run's end.
+[[nodiscard]] json journal_events_json(const std::vector<journal_event>& drained)
+{
+	json events = json::array();
+	for (std::size_t start = 0; start < drained.size();)
+	{
+		std::size_t past_run = start + 1;
+		while (past_run < drained.size() && journal_events_repeat(drained[start], drained[past_run]))
+		{
+			++past_run;
+		}
+		json row = journal_event_json(drained[start]);
+		const std::size_t count = past_run - start;
+		if (count >= min_coalesced_run)
+		{
+			const journal_event& last = drained[past_run - 1];
+			row["count"] = count;
+			row["seq_last"] = last.seq;
+			row["t_ms_last"] = last.t_ms;
+		}
+		events.push_back(std::move(row));
+		start = past_run;
+	}
+	return events;
+}
+
 // Reads a `channels` array of prefix selectors. Absent means "every channel"; anything that is not
 // an array of strings is a caller error rather than something to guess at.
 [[nodiscard]] bool read_channel_selectors(const json& args, std::vector<std::string>& out,
@@ -517,6 +576,31 @@ bool agent_bridge::run_command(const std::string& cmd, const json& request, cons
 			result["detail"] = json::object();
 		}
 	}
+	else if (cmd == "reload_pivots")
+	{
+		// LIVE PIVOT RELOAD (pivot_reload.h): re-read the frame pivots of the loaded sheets from the
+		// watched .hba tree and write them into those sheets in place, so an anchor authored in the HBA
+		// Workbench shows up without restarting. All three arguments are optional; empty means
+		// "everything". The client's own mtime watcher calls this exact hook, so there is one
+		// implementation and the command is the sanctioned surface for it.
+		std::string archive;
+		std::string entry;
+		std::string dir;
+		if (!read_arg(args, "archive", std::string{}, archive, error) ||
+		    !read_arg(args, "entry", std::string{}, entry, error) ||
+		    !read_arg(args, "dir", std::string{}, dir, error))
+		{
+			return true;
+		}
+		try
+		{
+			result = json::parse(active_game.agent_reload_pivots(archive, entry, dir));
+		}
+		catch (const std::exception&)
+		{
+			error = "pivot reload serialization failed";
+		}
+	}
 	else if (cmd == "screenshot")
 	{
 		std::string path;
@@ -688,17 +772,18 @@ void agent_bridge::run_journal_drain(const json& args, json& result, std::string
 		std::clamp<std::int64_t>(requested_max, 1, static_cast<std::int64_t>(journal_max_capacity)));
 
 	std::vector<journal_event> drained;
-	const agent_journal::drain_result drain =
-		agent_journal::get().drain(since, max_events, selectors, drained);
+	const agent_journal::drain_result drain = agent_journal::get().drain(
+		since, max_events, selectors, drained, journal_drain_accounting::consume);
 
-	json events = json::array();
-	for (const journal_event& recorded : drained)
-	{
-		events.push_back(journal_event_json(recorded));
-	}
+	json events = journal_events_json(drained);
 	result["cursor"] = drain.cursor;
 	result["dropped"] = drain.dropped;
 	result["truncated"] = drain.truncated;
+	// How many RAW events the rows stand for. `events.size()` is ROWS and a row may be a collapsed
+	// run, so without this a reader that ignores `count` silently under-reads a repetitive window and
+	// concludes the events never happened - which is exactly how a working coalescer reads as a
+	// missing one. Stating both numbers makes the collapse impossible to miss.
+	result["raw"] = drained.size();
 	result["events"] = std::move(events);
 }
 
@@ -845,10 +930,20 @@ bool agent_bridge::register_wait(const json& request, const json& args, std::str
 	}
 	const int timeout_ms = std::clamp(requested_timeout_ms, 0, max_wait_timeout_ms);
 	wait.request_id = request.value("id", json(nullptr));
-	wait.trail_since = static_cast<std::uint64_t>(std::max<std::int64_t>(0, requested_since));
-	// event conditions match what arrives from HERE on; the journal trail in the reply is what shows
-	// the caller whatever already happened before it asked
+	// event conditions match what arrives from HERE on - a wait answers "did this happen next", not
+	// "has this ever happened" - and the reply carries this seq back as `scan_from` so the trail
+	// beside it is never mistaken for the window that was actually matched against.
 	wait.scan_seq = agent_journal::get().next_seq();
+	wait.match_from = wait.scan_seq;
+	// The trail's start is a SEPARATE clock from the matcher's, and defaults to the same point: with
+	// no `since` it used to start at 0, so a reply could time out while its own trail replayed a
+	// matching event recorded minutes before the wait was ever registered. That reads as a broken
+	// matcher and was reported as one. A caller that genuinely wants the earlier history back asks for
+	// it by naming a `since`.
+	const auto given_since = args.find("since");
+	wait.trail_since = (given_since == args.end() || given_since->is_null())
+		? wait.scan_seq
+		: static_cast<std::uint64_t>(std::max<std::int64_t>(0, requested_since));
 	wait.deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
 	m_pending_waits.push_back(std::move(wait));
 	return true;
@@ -857,16 +952,26 @@ bool agent_bridge::register_wait(const json& request, const json& args, std::str
 void agent_bridge::append_wait_trail(const pending_wait& wait, json& result)
 {
 	std::vector<journal_event> drained;
-	const agent_journal::drain_result drain = agent_journal::get().drain(
-		wait.trail_since, journal_default_drain_max, std::vector<std::string>{}, drained);
-	json events = json::array();
-	for (const journal_event& recorded : drained)
-	{
-		events.push_back(journal_event_json(recorded));
-	}
+	// OBSERVE, not consume: this trail is a courtesy beside the answer, not the caller's own paging
+	// read, so it must not swallow the dropped counter. The MCP server fires a zero-timeout wait after
+	// every single tool call to tap client errors, so a consuming trail meant an explicit
+	// journal_drain essentially always reported dropped: 0 - the eviction warning that drain's own
+	// contract tells a caller to always check.
+	const agent_journal::drain_result drain =
+		agent_journal::get().drain(wait.trail_since, journal_default_drain_max,
+		                           std::vector<std::string>{}, drained,
+		                           journal_drain_accounting::observe);
+	// same envelope, so the same collapse: a wait trail is a drain reply in every respect, and it draws
+	// its own limit from journal_default_drain_max, so leaving it raw would make this reply the widest
+	// uncoalesced one on the bridge
+	json events = journal_events_json(drained);
 	result["cursor"] = drain.cursor;
 	result["dropped"] = drain.dropped;
 	result["truncated"] = drain.truncated;
+	result["raw"] = drained.size();
+	// where MATCHING began, which is not where the trail began: a caller comparing a timeout against
+	// the trail beside it needs both numbers to read the answer correctly
+	result["scan_from"] = wait.match_from;
 	result["events"] = std::move(events);
 }
 

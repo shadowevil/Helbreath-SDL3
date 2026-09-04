@@ -654,15 +654,33 @@ struct server_time_response
 	[[nodiscard]] static std::optional<server_time_response> deserialize(const message& received);
 };
 
-// Server -> client: the world's day-night time. time_scaled spans one full cycle (0 = midnight wrap,
-// 32768 ~ noon) as the client light model's t in 1/65535 steps; the server paces it through its
-// configured day/night lengths and pushes every few seconds, so the client just applies it (the
-// steps are far below visible ambient change).
+// Server -> client: the world's day-night time, plus the PACE it advances at. time_scaled spans one
+// full cycle (0 = midnight wrap, 32768 ~ noon) as the light model's t in 1/65535 steps.
+//
+// The push is a periodic RESYNC, not the animation. The server re-sends this every few seconds on a
+// fixed wall-clock cadence that does not scale with the configured cycle length, so a client that
+// only applied time_scaled would step the whole sky - sun position, ambient, light shafts - in
+// discrete jumps and sit still in between (invisible on a long day, visible stair-stepping on a
+// short one). The client advances t LOCALLY between pushes and treats each arriving push as the
+// authoritative correction.
+//
+// t does NOT advance at a constant rate, which is why both durations are on the wire and a single
+// client-side rate will not do: the day phase (t hb::shared::game::day_phase_start ->
+// day_phase_end) takes day_seconds of real time and the night phase (the rest of t, wrapping through
+// midnight) takes night_seconds, so t moves at day_phase_span / day_seconds through the day and at
+// night_phase_span / night_seconds through the night. Those spans and boundaries are
+// shared/game/day_cycle.h - both sides read them from there.
+//
+// Both durations are REAL seconds, clamped to the u16 ceiling (65535 ~ 18.2h per phase) on the way
+// out; the server logs a warning if a configured cycle would have overflowed. A zero duration means
+// that phase has no configured length: do not advance locally through it, wait for the next push.
 struct world_clock
 {
 	static constexpr message_id id = message_id::world_clock;
 
-	std::uint16_t time_scaled = 0;
+	std::uint16_t time_scaled = 0;   // t in 1/65535 steps
+	std::uint16_t day_seconds = 0;   // real seconds the DAY phase takes end to end
+	std::uint16_t night_seconds = 0; // real seconds the NIGHT phase takes end to end
 
 	[[nodiscard]] message serialize() const;
 	[[nodiscard]] static std::optional<world_clock> deserialize(const message& received);

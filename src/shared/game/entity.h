@@ -88,30 +88,50 @@ public:
 	// the DESTINATION (the original snaps logical position on the step; the slide is render-only).
 	std::int16_t tile_x() const { return m_tile_x; }
 	std::int16_t tile_y() const { return m_tile_y; }
-	// teleport/snap: place at a tile with no slide (from == to)
-	void set_tile(std::int16_t x, std::int16_t y) { m_tile_x = x; m_tile_y = y; m_from_tile_x = x; m_from_tile_y = y; }
+	// teleport/snap: place at a tile and DROP any render slide, so the entity appears there instantly.
+	// This is the deliberate snap path - a warp, a spawn, and the authoritative snap-back when the server
+	// rejects a predicted step.
+	void set_tile(std::int16_t x, std::int16_t y)
+	{
+		m_tile_x = x;
+		m_tile_y = y;
+		end_slide();
+	}
 
-	// the tile the current move is sliding FROM (== tile_x/y when at rest)
-	std::int16_t from_tile_x() const { return m_from_tile_x; }
-	std::int16_t from_tile_y() const { return m_from_tile_y; }
+	// Origin of the render slide, in FRACTIONAL tile units (== tile_x/y at rest). Fractional on purpose: a
+	// slide that begins while the previous one is still on screen starts from the CURRENT interpolated
+	// position rather than from the logical tile, so back-to-back steps never pop the sprite forward onto
+	// its tile before sliding on.
+	[[nodiscard]] double slide_from_x() const { return m_slide_from_x; }
+	[[nodiscard]] double slide_from_y() const { return m_slide_from_y; }
+
+	// Whether a render slide is still on screen. It runs on its OWN clock, independent of the action: a
+	// walk interrupted by a one-shot (the flinch on being hit) keeps gliding into its destination tile
+	// while the new animation snaps - animation snaps, position does not.
+	[[nodiscard]] bool is_sliding() const
+	{
+		return m_slide_duration > 0.0 && m_slide_elapsed < m_slide_duration;
+	}
 
 	// Starts a one-tile step in dir: logical tile jumps to the destination immediately (tile-true),
-	// from_tile records the origin for the render slide, and the walk/run action clock restarts.
+	// the render slide starts from wherever the entity is currently DRAWN, and the walk/run clock restarts.
 	void start_move(direction dir, bool running);
 
-	// Slides to an ABSOLUTE destination tile (from the current tile), restarting the walk/run clock.
-	// For remote entities the server streams each step's destination directly, so this is driven by
-	// the authoritative tile rather than a local delta.
+	// Slides to an ABSOLUTE destination tile, restarting the walk/run clock. For remote entities the
+	// server streams each step's destination directly, so this is driven by the authoritative tile rather
+	// than a local delta - and those steps arrive on network cadence, so this is the path that most often
+	// begins a slide while the previous one is still on screen.
 	void slide_to(std::int16_t to_x, std::int16_t to_y, direction dir, bool running);
 
 	// Starts a one-tile LUNGE in dir while playing `action` (the dash: the character travels one tile WHILE
 	// swinging, the original's blended attack-move). Like start_move it jumps the logical tile to the
-	// destination and records from_tile for the slide, but it plays the given (attack) action instead of a
-	// walk gait, and flags m_lunging so the renderer slides it across the action's duration even though an
+	// destination and begins the render slide, but it plays the given (attack) action instead of a walk
+	// gait, and flags m_lunging so the renderer paces the slide off the swing's frames even though an
 	// attack is not a "moving" action. The flag clears on the next start_action (e.g. the post-swing rest).
 	void start_lunge(direction dir, std::uint8_t action);
 
-	// Whether a dash lunge is sliding the entity across a tile (renderer interpolates from_tile -> tile).
+	// Whether a dash lunge is sliding the entity across a tile (renderer interpolates slide_from -> tile
+	// on the swing's frame phase rather than on the slide's linear clock).
 	[[nodiscard]] bool is_lunging() const { return m_lunging; }
 
 	[[nodiscard]] bool is_moving() const { return is_moving_action(m_action); }
@@ -124,8 +144,9 @@ public:
 		return run_action() != walk_action() && m_action == run_action();
 	}
 
-	// Fraction [0,1] of the current step's slide completed; extra_seconds lets the renderer sample a
-	// little past the last sim step (interpolation_alpha * step) for smooth sub-frame motion.
+	// Fraction [0,1] of the current slide completed, on the slide's OWN clock; extra_seconds lets the
+	// renderer sample a little past the last sim step (interpolation_alpha * step) for smooth sub-frame
+	// motion. 1.0 when no slide is in flight.
 	[[nodiscard]] double move_progress(double extra_seconds = 0.0) const;
 
 	// the current action, an opaque index into THIS entity kind's action set
@@ -221,6 +242,26 @@ protected:
 	}
 
 private:
+	// Where the entity is drawn RIGHT NOW, in fractional tiles, on the slide's linear clock. Used to seed
+	// the next slide's origin so motion stays continuous across steps. Exact for every slide except a dash
+	// mid-swing, which the renderer draws on an eased frame phase instead (camera.cpp); a step commanded
+	// during a dash therefore seeds from slightly behind the drawn sprite rather than ahead of it.
+	[[nodiscard]] double slide_position_x() const;
+	[[nodiscard]] double slide_position_y() const;
+
+	// Begins a render slide from an explicit fractional origin to the (already updated) logical tile over
+	// duration_seconds. Snaps instead when the gap is too big to be jitter - see entity.cpp.
+	void begin_slide(double origin_x, double origin_y, double duration_seconds);
+
+	// Drops any render slide: the entity is drawn exactly on its logical tile from here on.
+	void end_slide()
+	{
+		m_slide_from_x = static_cast<double>(m_tile_x);
+		m_slide_from_y = static_cast<double>(m_tile_y);
+		m_slide_elapsed = 0.0;
+		m_slide_duration = 0.0;
+	}
+
 	std::uint32_t m_id = 0;
 	std::uint16_t m_display_id = 0; // entity_registry handle (0 = not a registry entity, e.g. a player)
 	faction m_faction = faction::traveler; // team; creatures set theirs from the template, players from the row
@@ -229,19 +270,25 @@ private:
 	std::uint8_t m_direction = static_cast<std::uint8_t>(direction::south); // face the camera by default
 	std::int16_t m_tile_x = 0;
 	std::int16_t m_tile_y = 0;
-	std::int16_t m_from_tile_x = 0; // origin of the current slide (== m_tile when at rest)
-	std::int16_t m_from_tile_y = 0;
+	// origin of the current render slide, in FRACTIONAL tiles (== m_tile when at rest). Fractional so a
+	// slide can start mid-tile, from wherever the previous one had got to on screen.
+	double m_slide_from_x = 0.0;
+	double m_slide_from_y = 0.0;
 	std::uint8_t m_action = 0; // action index 0 is the rest/stand action for every kind
-	// Two clocks. m_action_elapsed is the per-STEP slide clock: it resets every tile-step so
-	// move_progress is a correct [0,1] ramp across each tile. m_anim_elapsed is the animation phase: it
-	// runs CONTINUOUSLY within an action and resets only on a real action CHANGE (mirroring the 1999
-	// client's global frame counter), so a looping walk/run cycle flows unbroken across tile seams
+	// Three clocks. m_slide_elapsed/m_slide_duration are the render slide, which belongs to the STEP and
+	// not to the action: it is restarted by start_move/slide_to/start_lunge only, so an action change
+	// mid-step (a flinch) snaps the animation without snapping the position. m_action_elapsed is the
+	// action's own clock, driving one-shot completion. m_anim_elapsed is the animation phase: it runs
+	// CONTINUOUSLY within an action and resets only on a real action CHANGE to a one-shot (mirroring the
+	// 1999 client's global frame counter), so a looping walk/run cycle flows unbroken across tile seams
 	// instead of being re-snapped to frame 0 every step (which read as a per-tile hitch on run).
+	double m_slide_elapsed = 0.0;
+	double m_slide_duration = 0.0; // 0 = no slide in flight (drawn on the logical tile)
 	double m_action_elapsed = 0.0;
 	double m_anim_elapsed = 0.0;
 	bool m_action_finished = false;
 	// true only while a dash lunge slides the entity across a tile during a (non-moving) attack action; set
-	// by start_lunge, cleared by the next start_action. Lets the renderer interpolate from_tile -> tile.
+	// by start_lunge, cleared by the next start_action. Tells the renderer to pace the slide off the swing.
 	bool m_lunging = false;
 	// optional frame hold (the dash): the current action dwells on m_hold_frame for m_hold_extra EXTRA
 	// periods. m_hold_extra 0 = no hold. Cleared by start_action.

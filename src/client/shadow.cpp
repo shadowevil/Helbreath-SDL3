@@ -430,4 +430,34 @@ void shadow_caster::draw_silhouette(renderer& target, std::size_t sheet, std::si
 	                          sy + shape.pivot_y, tint);
 }
 
+#ifdef DEF_CLAUDE_TESTING
+bool shadow_caster::set_pivots(std::size_t sheet_index,
+                               const std::vector<hb::shared::sprite_sheet::sprite_frame>& source)
+{
+	if (sheet_index >= m_sheets.size())
+	{
+		return false;
+	}
+	alpha_sheet& sheet = m_sheets[sheet_index];
+	if (sheet.frames.size() != source.size())
+	{
+		return false;
+	}
+	for (std::size_t i = 0; i < sheet.frames.size(); ++i)
+	{
+		sheet.frames[i].pivot_x = source[i].pivot_x;
+		sheet.frames[i].pivot_y = source[i].pivot_y;
+	}
+	// Both caches key on (sheet << 32) | frame, so this sheet's entries are exactly the ones whose high
+	// word matches. They rebuild lazily on the next draw of each affected frame.
+	const auto owned_by_sheet = [sheet_index](const auto& item)
+	{
+		return static_cast<std::size_t>(item.first >> 32) == sheet_index;
+	};
+	std::erase_if(m_cache, owned_by_sheet);
+	std::erase_if(m_silhouettes, owned_by_sheet);
+	return true;
+}
+#endif
+
 } // namespace hb::client

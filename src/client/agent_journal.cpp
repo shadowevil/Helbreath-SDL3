@@ -262,7 +262,8 @@ void agent_journal::append(journal_channel channel, std::string_view type, std::
 
 agent_journal::drain_result agent_journal::drain(std::uint64_t since, std::size_t max_events,
                                                  const std::vector<std::string>& selectors,
-                                                 std::vector<journal_event>& out)
+                                                 std::vector<journal_event>& out,
+                                                 journal_drain_accounting accounting)
 {
 	drain_result result;
 	const std::lock_guard<std::mutex> guard(m_mutex);
@@ -298,9 +299,16 @@ agent_journal::drain_result agent_journal::drain(std::uint64_t since, std::size_
 	// be skipped forever. An untruncated one consumes everything recorded so far, including events the
 	// caller's channel filter excluded (it asked not to see them).
 	result.cursor = result.truncated ? last_returned + 1 : m_next_seq;
+	// The dropped count is REPORTED either way - an observing read that hid it would be worse than
+	// one that repeats it - but only a consuming drain clears it and moves the read mark. Leaving the
+	// mark where the paging caller put it also keeps note_evicted conservative: an eviction a side
+	// read had already seen still counts as unread, which errs toward warning rather than silence.
 	result.dropped = m_dropped_unread;
-	m_dropped_unread = 0;
-	m_read_cursor = result.cursor;
+	if (accounting == journal_drain_accounting::consume)
+	{
+		m_dropped_unread = 0;
+		m_read_cursor = result.cursor;
+	}
 	return result;
 }
 

@@ -2,6 +2,7 @@
 
 #include "shadow.h" // shadow_projection
 
+#include "shared/game/day_cycle.h" // the SHARED day-night boundaries (the client no longer declares its own)
 #include "shared/util/claude_testing.h"
 
 #include <algorithm>
@@ -36,8 +37,19 @@ namespace hb::client
 // shadows FADE IN PLACE through a WIDE transition centered on each boundary - the ambient, the sun's
 // shadows, and the moon's shadows all glide across the same dawn/dusk window instead of snapping in
 // the last few percent (user: "right now it's like a 5% from day to night").
-inline constexpr double light_cycle_day_start = 0.25;       // sunrise (transition centers here)
-inline constexpr double light_cycle_day_end = 0.75;         // sunset (transition centers here)
+//
+// THE BOUNDARIES ARE NOT DECLARED HERE ANY MORE, they are ALIASED from the shared clock contract
+// (shared/game/day_cycle.h). They used to be an independent second declaration of the same two
+// numbers the server paces its clock against, agreeing only by coincidence of authorship - harmless
+// while the client merely displayed whatever t the server pushed, but the client now ADVANCES t
+// locally between pushes and paces each phase against these edges. Two declarations would mean the
+// client counting the day out against a boundary the server is not using the moment either moved.
+// The client-facing names stay, because every call site below reads as sunrise/sunset rather than as
+// a wire contract - what is gone is the second DEFINITION.
+// Note the 50/50 above is a split of t, not of real time: the two phases are given separate real
+// durations (world_clock carries both), so equal spans of t can take very unequal seconds.
+inline constexpr double light_cycle_day_start = hb::shared::game::day_phase_start; // sunrise (transition centers here)
+inline constexpr double light_cycle_day_end = hb::shared::game::day_phase_end;     // sunset (transition centers here)
 inline constexpr double light_cycle_transition_half = 0.07; // half-width of each dawn/dusk crossfade
 inline constexpr double light_cycle_edge_phase = 1.0 / 7.0; // the approved sub-arc's ends on the sine
 inline constexpr double light_cycle_travel_half = 3.0; // map widths east/west of center at the horizons

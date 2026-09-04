@@ -858,9 +858,15 @@ void world_runtime::service_clients(double now)
 				inventory.items = client->inventory;
 				client->conn.queue_message(inventory.serialize());
 				// the sky as it stands right now: the world clock + this map's weather, so the
-				// newcomer's first frame already lives under the correct light and rain
+				// newcomer's first frame already lives under the correct light and rain. the phase
+				// durations ride along so the client can pace its own advance from the first frame
+				// instead of waiting for the first periodic push.
+				const sky_service::phase_durations phases = m_sky.wire_phase_durations();
 				client->conn.queue_message(
-					hb::shared::net::world_clock{.time_scaled = m_sky.time_scaled()}.serialize());
+					hb::shared::net::world_clock{.time_scaled = m_sky.time_scaled(),
+					                             .day_seconds = phases.day_seconds,
+					                             .night_seconds = phases.night_seconds}
+						.serialize());
 				hb::shared::net::map_weather weather;
 				weather.map_name = client->map_name;
 				const sky_service::sky_levels levels = m_sky.levels_of(client->map_name);
@@ -4976,8 +4982,14 @@ int world_runtime::run(double run_seconds)
 		m_sky.update(now);
 		if (now - m_last_clock_push_seconds >= m_sky.clock_push_seconds())
 		{
+			// the same phase durations the enter snapshot carries: the push is a RESYNC of a clock the
+			// client is already advancing itself, so both sites must describe the same pace
+			const sky_service::phase_durations phases = m_sky.wire_phase_durations();
 			const hb::shared::net::message clock =
-				hb::shared::net::world_clock{.time_scaled = m_sky.time_scaled()}.serialize();
+				hb::shared::net::world_clock{.time_scaled = m_sky.time_scaled(),
+				                             .day_seconds = phases.day_seconds,
+				                             .night_seconds = phases.night_seconds}
+					.serialize();
 			for (client_session& session : m_clients)
 			{
 				if (session.entered)

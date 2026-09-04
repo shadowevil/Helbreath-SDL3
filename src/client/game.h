@@ -69,6 +69,21 @@ public:
 		static_cast<void>(logical_y);
 		return "{}";
 	}
+
+	// Agent-bridge live pivot reload (agent_bridge.h reload_pivots command; pivot_reload.h): re-read the
+	// frame PIVOTS of the loaded sheets from a .hba on disk and write them into those sheets in place,
+	// so an anchor authored in the HBA Workbench appears without restarting the client. An empty
+	// argument means "everything": archive = every .hba in the watched directory, entry = every sheet,
+	// dir = the directory already resolved. Returns a JSON OBJECT (as a string) saying what it applied,
+	// so a caller can tell a no-op from a real reload. Default "{}" (a game holding no live sheets).
+	[[nodiscard]] virtual std::string agent_reload_pivots(std::string_view archive, std::string_view entry,
+	                                                      std::string_view dir)
+	{
+		static_cast<void>(archive);
+		static_cast<void>(entry);
+		static_cast<void>(dir);
+		return "{}";
+	}
 #endif
 
 	// Polled by the application each frame; true ends the run loop cleanly.

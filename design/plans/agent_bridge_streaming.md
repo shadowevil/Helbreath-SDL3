@@ -99,6 +99,30 @@ Every event, every channel, has exactly this shape:
 - `channel` - a dotted name from the table below. `type` - the specific event within it.
 - `data` - per-type payload; keys are snake_case, same as every other JSON we author.
 
+**Coalesced runs (added 2026-09-03).** A run of CONSECUTIVE events with identical `channel`, `type`
+and `data` is collapsed by the reply serializer into ONE row, which keeps the FIRST event's `seq`,
+`t_ms` and `frame` and adds three fields:
+
+```json
+{ "count": 104, "seq_last": 1263, "t_ms_last": 283188 }
+```
+
+- `count` - how many events the row stands for. **Authoritative and not derivable**: a filtered
+  drain coalesces the FILTERED sequence, so a run's seqs are not contiguous (measured: a 104-event
+  footstep run spanning seq 751..1263 on an `audio.sound`-only drain). Never compute a length from
+  `seq_last - seq + 1`.
+- `seq_last` / `t_ms_last` - the run's end, so its real duration and mean rate survive the collapse.
+
+A run of ONE carries none of the three and is byte-identical to the shape above, so a reader that
+ignores them still works. This exists because the drain's failure mode was the output cap: a busy
+scene measured 155,616 characters at `max:2000`, and a filtered drain of a repetitive scene went
+17,195 -> 296 characters once collapsed.
+
+The collapse happens at REPLY SERIALIZATION only. The ring stores raw events and `max` counts RAW
+events, so `cursor`, `truncated` and `dropped` keep their exact meaning and existing pagers are
+unaffected. The only information a run loses is the intra-run per-event timestamps; multiplicity,
+duration and both endpoints all survive, which is why there is no opt-out flag.
+
 ### The channels
 
 Channels are hierarchical rather than a flat set of four (revised 2026-09-03, user-directed) so the

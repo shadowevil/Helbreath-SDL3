@@ -52,10 +52,16 @@ WAIT_FOR_MAX_CONDITIONS = 16
 # retains events in its ring buffer, so a slow pump delays a notification but never loses an event -
 # which is exactly what an agent polling get_state could not say.
 JOURNAL_POLL_SECONDS = 0.25
-JOURNAL_DRAIN_MAX = 256
+# Matches the client's journal_default_drain_max. Affordable at this size because the client
+# collapses a run of consecutive identical events into ONE row carrying `count` - a filtered
+# drain of a repetitive scene measured 17,195 -> 296 characters. `max` still counts RAW events
+# on the client, so this is 1000 events, not 1000 rows.
+JOURNAL_DRAIN_MAX = 1000
 
 # What the pump keeps for resources/read. The client's ring is the real buffer; this is a window on
 # the recent past so a resource read does not have to consume events the transcript already showed.
+# Counts ROWS, and a row may be a coalesced run, so this window now spans more real events than it
+# used to for the same number.
 JOURNAL_CACHE_EVENTS = 512
 
 JOURNAL_RESOURCE_URI = "hb://journal/recent"
@@ -652,7 +658,14 @@ TOOLS = [
 		               "carries seq, t_ms and frame, so you can read real intervals between them. Pass the cursor from "
 		               "the previous reply as 'since' to continue; omit it to start from the oldest retained event. "
 		               "ALWAYS check 'dropped' in the reply - a non-zero count means events were evicted from the "
-		               "client's ring buffer before you read them, so the trail is incomplete.",
+		               "client's ring buffer before you read them, so the trail is incomplete. A run of CONSECUTIVE "
+		               "events with identical channel, type and data collapses into ONE row carrying 'count' (how "
+		               "many it stands for), 'seq_last' and 't_ms_last' (the run's end); a run of one carries none "
+		               "of those and looks exactly as it always did. Use 'count' - it cannot be derived, because a "
+		               "filtered drain coalesces the filtered sequence and a run's seqs are not contiguous. 'max' "
+		               "counts RAW events, not rows, so paging and the cursor are unaffected. Note a filtered drain "
+		               "also CONSUMES the cursor for the channels it excluded, so you cannot come back for a "
+		               "different channel over the same window.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
@@ -724,6 +737,31 @@ TOOLS = [
 			"required": ["enabled"],
 		},
 	},
+	{
+		"name": "hb_reload_pivots",
+		"description": "Re-read sprite-sheet PIVOTS from the watched .hba tree and apply them to the running "
+		               "client's loaded sheets in place, so an anchor authored in the HBA Workbench appears "
+		               "without a restart. Debug builds only. Pixels and frame rects are never touched: a sheet "
+		               "whose rects or frame count changed is skipped and reported, not half-applied - that is a "
+		               "texture re-upload, which this deliberately does not do. The client also watches the tree "
+		               "itself every 500ms and runs this same path, so a save usually applies on its own; call "
+		               "this to force a reload or to read back exactly which pivots moved.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"archive": {"type": "string",
+				            "description": "archive base or file name ('tiles' or 'tiles.hba'); omit for every "
+				                           ".hba in the watched directory"},
+				"entry": {"type": "string",
+				          "description": "an exact entry path ('sprites/objects/03') or a group prefix "
+				                         "('sprites/objects'); omit for every sheet"},
+				"dir": {"type": "string",
+				        "description": "override the watched directory; omit to use the one already resolved "
+				                       "(default <asset_root>/../../stage/client/data). A directory given here "
+				                       "is remembered for the auto-watch too."},
+			},
+		},
+	},
 ]
 
 # The journal, exposed as an MCP resource so a host can subscribe instead of calling a tool.
@@ -777,9 +815,22 @@ def event_subject(event):
 
 
 def format_event(event):
-	"""One event as a single readable line: the timestamp, what it was, and its payload."""
-	return "[{}ms f{}] {}".format(
-		event.get("t_ms", "?"), event.get("frame", "?"), event_subject(event))
+	"""One event as a single readable line: the timestamp, what it was, and its payload.
+
+	A COALESCED row - the client collapses a run of consecutive events with identical channel, type
+	and data into one - carries `count`, `seq_last` and `t_ms_last`. It renders as `xN` plus the run's
+	end time, because the DURATION a run covers is what a reader would otherwise lose when only the
+	first event's timestamp survives. A run of one carries none of those fields and renders exactly as
+	it always did.
+
+	`count` is authoritative and cannot be derived: `seq_last - seq + 1` is NOT the run length,
+	because a filtered drain coalesces the FILTERED sequence and those seqs are not contiguous (a
+	104-event run spanning seq 751..1263 was measured on an audio.sound-only drain).
+	"""
+	count = event.get("count") or 1
+	run = "" if count < 2 else " x{} ->{}ms".format(count, event.get("t_ms_last", "?"))
+	return "[{}ms f{}{}] {}".format(
+		event.get("t_ms", "?"), event.get("frame", "?"), run, event_subject(event))
 
 
 def channel_matches(selector, channel):
@@ -793,6 +844,40 @@ def channel_matches(selector, channel):
 	want = selector.split(".")
 	have = (channel or "").split(".")
 	return len(have) >= len(want) and have[:len(want)] == want
+
+
+def format_reload_pivots(result):
+	"""Render a pivot reload. A no-op has to be obviously distinguishable from a real reload, and a
+	SKIPPED sheet has to be loud - it means the art changed in a way this cannot apply, so the client
+	is still drawing the old geometry and the author would otherwise think the edit landed."""
+	lines = []
+	scanned = result.get("sheets_scanned", 0)
+	changed = result.get("sheets_changed", 0)
+	moved = result.get("pivots_changed", 0)
+	where = result.get("dir")
+	lines.append("{} pivot(s) moved across {} of {} sheet(s) scanned{}".format(
+		moved, changed, scanned, "  [{}]".format(where) if where else ""))
+	if not moved and not result.get("skipped"):
+		lines.append("no change - the sheets on disk match what the client already has")
+	for sheet in result.get("sheets") or []:
+		if not sheet.get("moved"):
+			continue
+		lines.append("  {}/{}  slot {}  {} frame(s), {} moved{}".format(
+			sheet.get("archive", "?"), sheet.get("entry", "?"), sheet.get("slot", "?"),
+			sheet.get("frames", "?"), sheet.get("moved", 0),
+			"  (shadow bakes dropped)" if sheet.get("shadows_dropped") else ""))
+		for change in sheet.get("changes") or []:
+			frm, to = change.get("from") or [], change.get("to") or []
+			lines.append("      frame {}: ({},{}) -> ({},{})".format(
+				change.get("frame", "?"), *(list(frm) + list(to))[:4]))
+		if sheet.get("changes_omitted"):
+			lines.append("      ... {} more not listed".format(sheet["changes_omitted"]))
+	for skip in result.get("skipped") or []:
+		lines.append("  SKIPPED {}/{}: {}".format(
+			skip.get("archive", "?"), skip.get("entry", "?"), skip.get("reason", "?")))
+	if result.get("read_error"):
+		lines.append("  read error: {}".format(result["read_error"]))
+	return "\n".join(lines)
 
 
 def format_journal(result):
@@ -1096,6 +1181,16 @@ def dispatch_tool(name, arguments):
 			return tool_error(error)
 		PUMP.note_external_drain(result)
 		return {"content": text_content(format_wait_for(result))}
+
+	if name == "hb_reload_pivots":
+		args = {}
+		for key in ("archive", "entry", "dir"):
+			if arguments.get(key):
+				args[key] = str(arguments[key])
+		result, error = require_bridge("reload_pivots", args)
+		if error:
+			return tool_error(error)
+		return {"content": text_content(format_reload_pivots(result))}
 
 	if name == "hb_journal_drain":
 		args = {}

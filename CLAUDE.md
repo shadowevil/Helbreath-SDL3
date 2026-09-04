@@ -51,9 +51,10 @@ damage, plus an index of what to read and when. Everything else lives one pointe
   (its default is the ACTIVE archive, not the one you edited); close the app with the `quit` tool,
   never `taskkill`. Verify a save by re-reading the value from disk - a success message is not proof
   the bytes changed.
-- **Screenshot hygiene**: `build/screenshots/` gets cleared when it exceeds ~20MB, unless the current
-  task is expected to produce many screenshots. Check size when adding captures. Prune only your own
-  renders - the user's recordings live here too.
+- **Screenshot hygiene**: **20MB is a hard cap on `build/screenshots/`** (user rule, restated
+  2026-09-03), not a threshold with an exemption for shot-heavy tasks. Check the size when adding
+  captures and prune back under it before finishing. Keep only the evidence for the change in flight;
+  everything there is gitignored and regenerable, recordings included, so nothing in it is precious.
 
 ## the team, and who may write where (binding)
 

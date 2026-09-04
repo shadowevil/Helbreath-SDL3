@@ -1,5 +1,6 @@
 #include "sky_service.h"
 
+#include "shared/game/day_cycle.h"
 #include "shared/util/log.h"
 
 #include <nlohmann/json.hpp>
@@ -7,6 +8,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <limits>
 
 namespace hb::server
 {
@@ -29,15 +31,36 @@ constexpr double weather_bands[5][2] = {
 	{0.85, 1.00}, // thunderstorm
 };
 
-// The client light model's day span: t in [0.25, 0.75] is daylight, the outer quarters are night.
-constexpr double clock_day_start = 0.25;
-constexpr double clock_day_end = 0.75;
-constexpr double clock_span = 0.5; // each phase crosses half of t's full range
+// The day-night parameterization is the SHARED contract (shared/game/day_cycle.h): the client paces
+// its local advance against the same boundaries, so neither side may declare its own.
+using hb::shared::game::clock_time_scale_max;
+using hb::shared::game::day_phase_end;
+using hb::shared::game::day_phase_span;
+using hb::shared::game::day_phase_start;
+using hb::shared::game::is_day_phase;
+using hb::shared::game::night_phase_span;
 
-constexpr double time_scale_max = 65535.0; // the wire's u16 resolution
+// The u16 ceiling on a phase duration carried by world_clock (~18.2 hours per phase).
+constexpr double phase_seconds_wire_max =
+	static_cast<double>(std::numeric_limits<std::uint16_t>::max());
 
 // a level counts as arrived at its goal within this much (of the 0..1 range)
 constexpr double goal_epsilon = 0.002;
+
+// Rounds a phase duration onto the wire, clamping (loudly, once - this runs at construction) rather
+// than letting a user-configured day_cycle_seconds wrap silently into a nonsense pace.
+[[nodiscard]] std::uint16_t to_wire_phase_seconds(double seconds, const char* phase)
+{
+	const double rounded = std::round(std::max(0.0, seconds));
+	if (rounded > phase_seconds_wire_max)
+	{
+		log::warning("sky config: the {} phase lasts {:.0f}s, past the {:.0f}s world_clock can carry; "
+		             "clients will pace it as {:.0f}s",
+		             phase, rounded, phase_seconds_wire_max, phase_seconds_wire_max);
+		return std::numeric_limits<std::uint16_t>::max();
+	}
+	return static_cast<std::uint16_t>(rounded);
+}
 
 [[nodiscard]] double read_positive(const nlohmann::json& block, const char* key, double fallback)
 {
@@ -130,6 +153,15 @@ sky_service::sky_service(const sky_config& config, hb::shared::db::database& gam
 		log::info("sky config: day/night percents under 100; scaled to {:.1f}/{:.1f}", day, night);
 	}
 	m_day_fraction = day / 100.0;
+	// the two phase durations are fixed for the server's lifetime (nothing re-reads the config), so
+	// derive them once here: the clock's own pacing, the wire form and the overflow warning all come
+	// off these instead of being recomputed - and re-warned - at each call site
+	m_day_phase_seconds = m_config.day_cycle_seconds * m_day_fraction;
+	m_night_phase_seconds = m_config.day_cycle_seconds * (1.0 - m_day_fraction);
+	m_wire_phase_durations.day_seconds = to_wire_phase_seconds(m_day_phase_seconds, "day");
+	m_wire_phase_durations.night_seconds = to_wire_phase_seconds(m_night_phase_seconds, "night");
+	log::info("sky: day phase {:.0f}s, night phase {:.0f}s of a {:.0f}s cycle", m_day_phase_seconds,
+	          m_night_phase_seconds, m_config.day_cycle_seconds);
 }
 
 void sky_service::load(const std::vector<std::string>& map_names,
@@ -192,8 +224,8 @@ void sky_service::load(const std::vector<std::string>& map_names,
 
 void sky_service::update(double now_seconds)
 {
-	// the clock: paced nonlinearly so the configured day/night SECONDS map onto the client light
-	// model's fixed day span (0.25..0.75) and night span (0.75..1.25, wrapping)
+	// the clock: paced nonlinearly so the configured day/night SECONDS map onto the shared model's
+	// fixed day span (0.25..0.75) and night span (0.75..1.25, wrapping) - shared/game/day_cycle.h
 	if (m_last_update_seconds < 0.0)
 	{
 		m_last_update_seconds = now_seconds;
@@ -202,19 +234,18 @@ void sky_service::update(double now_seconds)
 	}
 	double elapsed = now_seconds - m_last_update_seconds;
 	m_last_update_seconds = now_seconds;
-	const double day_seconds = m_config.day_cycle_seconds * m_day_fraction;
-	const double night_seconds = m_config.day_cycle_seconds * (1.0 - m_day_fraction);
 	// advance in (at most a few) segment-bounded steps: within one phase t moves linearly; the
 	// remainder of the elapsed time carries into the next phase at ITS rate
 	int guard = 8; // elapsed spanning many whole phases (huge stall) still terminates
 	while (elapsed > 0.0 && guard-- > 0)
 	{
-		const bool in_day = m_time01 >= clock_day_start && m_time01 < clock_day_end;
-		const double phase_seconds = in_day ? day_seconds : night_seconds;
-		const double rate = phase_seconds > 0.0 ? clock_span / phase_seconds : 1.0; // t per second
-		const double phase_end = in_day ? clock_day_end
-		                                : (m_time01 >= clock_day_end ? 1.0 + clock_day_start
-		                                                             : clock_day_start);
+		const bool in_day = is_day_phase(m_time01);
+		const double phase_seconds = in_day ? m_day_phase_seconds : m_night_phase_seconds;
+		const double phase_span = in_day ? day_phase_span : night_phase_span;
+		const double rate = phase_seconds > 0.0 ? phase_span / phase_seconds : 1.0; // t per second
+		const double phase_end = in_day ? day_phase_end
+		                                : (m_time01 >= day_phase_end ? 1.0 + day_phase_start
+		                                                             : day_phase_start);
 		const double distance = phase_end - m_time01;
 		const double step = elapsed * rate;
 		if (step < distance)
@@ -312,7 +343,7 @@ double sky_service::roll_goal(const double* weights, std::size_t weight_count,
 std::uint16_t sky_service::time_scaled() const
 {
 	return static_cast<std::uint16_t>(
-		std::clamp(m_time01, 0.0, 1.0) * time_scale_max);
+		std::clamp(m_time01, 0.0, 1.0) * clock_time_scale_max);
 }
 
 sky_service::sky_levels sky_service::levels_of(std::string_view map_name) const

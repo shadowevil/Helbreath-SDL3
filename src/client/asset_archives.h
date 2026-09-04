@@ -13,6 +13,12 @@
 namespace hb::client
 {
 
+// The slot index a sprite-group leaf names ("00", "07", "100"), or -1 when the leaf is not a plain
+// non-negative integer. THE rule that maps an archive entry "<prefix>/NN" onto a collection slot, shared
+// rather than re-derived: the live-pivot reload reads that same mapping back out of a .hba on disk
+// (pivot_reload.h), and a second copy of it would be free to drift from the one the loader uses.
+[[nodiscard]] long sprite_group_index(std::string_view leaf);
+
 // One sheet's GEOMETRY - frame table and dimensions - WITHOUT its pixels, plus the handle needed to
 // read them later. Everything here comes from the archive's mounted DIRECTORY (entry meta), so a
 // whole group of these costs no pixel read at all: the expensive part is the decode, and it happens

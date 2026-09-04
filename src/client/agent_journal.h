@@ -136,10 +136,29 @@ constexpr std::size_t journal_default_capacity = 4096;
 constexpr std::size_t journal_min_capacity = 16;
 constexpr std::size_t journal_max_capacity = 65536;
 
-// How many events one drain returns when the caller names no limit, and the ceiling on what it may
-// ask for. A drain is one reply LINE on the bridge socket, so an unbounded one is a multi-megabyte
-// line; the caller pages with the returned cursor instead.
-constexpr std::size_t journal_default_drain_max = 512;
+// How many RAW events one drain returns when the caller names no limit. A drain is one reply LINE on
+// the bridge socket, so an unbounded one is a multi-megabyte line; the caller pages with the returned
+// cursor instead. The ceiling on what a caller may ask for is journal_max_capacity - the ring itself.
+//
+// 1000 rather than the original 512 because the reply now COALESCES runs of consecutive identical
+// events into one counted row (agent_bridge.cpp, journal_events_json): the text a busy scene produces
+// is dominated by the same creature emitting the same event over and over, and collapsing those is
+// what makes a wider window affordable. This still counts RAW events, so cursor arithmetic is
+// unchanged - only the text handed back is denser.
+constexpr std::size_t journal_default_drain_max = 1000;
+
+// Does a drain OWN the read accounting it touches, or is it only looking?
+//
+// The dropped counter is a ONE-SHOT warning: whoever reads it clears it, and the next reader is told
+// nothing happened. That is right for the caller pacing itself on the cursor and wrong for every side
+// read - a wait_for's trail, say - because a side read that clears it makes real data loss invisible
+// to the caller whose accounting it actually was. Measured on a 16-event ring: a drain reported 83
+// evictions, and after one intervening wait_for the caller's own drain reported 0.
+enum class journal_drain_accounting : std::uint8_t
+{
+	consume,  // the caller pages on this cursor: take the dropped counter and move the read mark
+	observe,  // a side read: report what is outstanding, clear nothing, move nothing
+};
 
 // One recorded event. `data` is a complete JSON OBJECT as text ("{...}"), built by journal_fields -
 // deliberately pre-serialized so an emission site pays no JSON-library cost and no header in the
@@ -228,9 +247,14 @@ public:
 	}
 
 	// Copies retained events with seq >= `since` that any of `selectors` matches (an empty selector
-	// list means every channel) into `out`, up to max_events, and CONSUMES the dropped counter.
+	// list means every channel) into `out`, up to max_events. The ring is NOT emptied by this - a
+	// cursor is where a caller got to, not where the data went, so the same window re-drains
+	// identically until eviction. `accounting` says whether this drain owns the dropped counter and
+	// the read mark (journal_drain_accounting); it is spelled at every call site because a bare bool
+	// there would hide which of the two a reply is doing.
 	drain_result drain(std::uint64_t since, std::size_t max_events,
-	                   const std::vector<std::string>& selectors, std::vector<journal_event>& out);
+	                   const std::vector<std::string>& selectors, std::vector<journal_event>& out,
+	                   journal_drain_accounting accounting);
 
 	// Like drain but observes nothing: the dropped counter and the read cursor are untouched. This is
 	// how a pending wait_for examines the events appended each frame without stealing them from the
