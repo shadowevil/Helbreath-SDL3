@@ -67,6 +67,29 @@ public:
 	// Called by entry-point catch blocks and the terminate handler.
 	static void report_crash(std::string_view what);
 
+	// A log observer: called for every line that passes the level filter, so something can carry
+	// log output somewhere else. The client's agent bridge registers one to fold warnings and
+	// errors into its event journal (design/plans/agent_bridge_streaming.md); nothing else
+	// observes today. A raw pointer pair rather than std::function so an unset observer costs one
+	// null test and the header stays free of <functional>.
+	//
+	// Two properties an observer must be written against:
+	//  - it runs with the logger's own lock RELEASED, so observing does not deadlock the logger,
+	//    but an observer that logs a level it observes still recurses forever - do not log from it;
+	//  - it may be called from ANY thread, because any thread may log. A single-threaded consumer
+	//    (the bridge journal is main-thread) must stage the line under its own lock and drain it
+	//    where it belongs.
+	using observer_fn = void (*)(void* context, level entry_level, std::string_view message);
+
+	// Installs (or with a null observer, removes) the observer. One at a time: a second call
+	// replaces the first, so a consumer that installs one owns the slot.
+	//
+	// Removal is not a barrier: because the observer is invoked with the lock released, a call
+	// already in flight on another thread can still land just after set_observer(nullptr, ...)
+	// returns. An observer whose context has a shorter life than the process must therefore
+	// outlive its own deregistration - clear the observer, then keep the context alive.
+	static void set_observer(observer_fn observer, void* context);
+
 private:
 	log() = default;
 

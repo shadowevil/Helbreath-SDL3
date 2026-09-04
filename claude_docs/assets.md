@@ -21,7 +21,8 @@ Verified by scanning the archives:
 Sprites live in the same archives under `sprites/<category>/<name>`.
 
 The schema for `effects.json` / `spells.json` - effect blocks, spell layers, staged effects, tile
-patterns, pivot authoring - is `design/effects.md`. Read it before editing either; it is the only spec
+patterns, pivot authoring - is `design/effects/schema.md` plus `design/effects/staged.md`
+(indexed from `design/effects.md`). Read them before editing either; they are the only spec
 and it is easy to miss because little else links to it.
 
 ## 2. Editing an archive

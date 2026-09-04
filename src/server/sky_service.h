@@ -5,6 +5,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -20,10 +21,12 @@ namespace hb::server
 //
 // The clock: one full day lasts day_cycle_seconds of real time, split day/night by the configured
 // percentages (normalized: if they sum past 100 the higher wins and the lower is culled to fit; on
-// a tie day is favored; a shortfall scales both up). The wire time t in [0,1) uses the client light
-// model's parameterization - day is the middle half (0.25 sunrise, 0.5 noon, 0.75 sunset), night
-// the outer quarters - so the server paces t NONLINEARLY: the day span crosses 0.25->0.75 over the
-// day seconds, the night span 0.75->1.25 (wrapping) over the night seconds.
+// a tie day is favored; a shortfall scales both up). The wire time t in [0,1) uses the SHARED
+// day-night parameterization (shared/game/day_cycle.h, which both this and the client's light model
+// read) - day is the middle half (0.25 sunrise, 0.5 noon, 0.75 sunset), night the outer quarters -
+// so the server paces t NONLINEARLY: the day span crosses 0.25->0.75 over the day seconds, the night
+// span 0.75->1.25 (wrapping) over the night seconds. world_clock carries BOTH real durations so the
+// client can advance t at the right rate between pushes instead of snapping on each one.
 //
 // The weather: each map runs two 0..1 levels (clouds, precipitation). For each level the sim rolls
 // a GOAL from weighted bands (the worldserver.json weights - more thunderstorm weight = stormier
@@ -66,11 +69,22 @@ public:
 	// runtime's monotonic clock.
 	void update(double now_seconds);
 
-	// The world time t in [0, 1) (the client light model's parameterization) and its wire form.
+	// The world time t in [0, 1) (the shared day-night parameterization) and its wire form.
 	[[nodiscard]] double time01() const { return m_time01; }
 	[[nodiscard]] std::uint16_t time_scaled() const;
 	// How often the runtime should re-send the clock to every client.
 	[[nodiscard]] double clock_push_seconds() const { return m_config.clock_push_seconds; }
+
+	// How long each phase lasts in REAL seconds, in the world_clock packet's u16 form (clamped at
+	// construction, which is also where an overflowing config is warned about - once). The client
+	// paces its own advance between pushes off these, so EVERY world_clock the runtime builds must
+	// carry them; take them from here rather than recomputing day_cycle_seconds * the day share.
+	struct phase_durations
+	{
+		std::uint16_t day_seconds = 0;
+		std::uint16_t night_seconds = 0;
+	};
+	[[nodiscard]] phase_durations wire_phase_durations() const { return m_wire_phase_durations; }
 
 	// A map's current levels (0..255 wire form); zeros for an unknown map.
 	struct sky_levels
@@ -108,6 +122,10 @@ private:
 
 	sky_config m_config;
 	double m_day_fraction = 0.5; // normalized day share of the cycle (the culling rule applied)
+	// derived from the config ONCE in the constructor (nothing re-reads it afterwards)
+	double m_day_phase_seconds = 0.0;
+	double m_night_phase_seconds = 0.0;
+	phase_durations m_wire_phase_durations;
 	hb::shared::db::database& m_gamedata;
 	std::unordered_map<std::string, map_sky> m_maps;
 	// building map -> its outdoor reference map (see load); levels_of resolves this chain outward

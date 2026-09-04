@@ -4,6 +4,7 @@
 #include "sprite.h"
 
 #include "shared/game/sprite_sheet.h"
+#include "shared/util/claude_testing.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -112,6 +113,16 @@ public:
 	{
 		return !m_sheets.empty();
 	}
+
+#ifdef DEF_CLAUDE_TESTING
+	// LIVE PIVOT RELOAD (pivot_reload.h, debug builds only): adopt fresh pivots for ONE source sheet and
+	// drop every bake derived from it. Both halves are required. The alpha masks are untouched, but a
+	// band and a silhouette are both measured in ANCHOR space (contact row = pivot_y + the row the art
+	// meets the ground on), so a cached one built around the old pivot would leave the shadow standing
+	// where the art used to be. Frame count must match; false, changing nothing, when it does not.
+	bool set_pivots(std::size_t sheet_index,
+	                const std::vector<hb::shared::sprite_sheet::sprite_frame>& source);
+#endif
 
 private:
 	// One source sheet's resident alpha (its colorkey already baked to alpha 0) plus its frame table.

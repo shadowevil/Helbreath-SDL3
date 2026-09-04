@@ -2,6 +2,8 @@
 
 #include "shared/util/log.h"
 
+#include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
+
 #include <algorithm>
 #include <cstdint>
 
@@ -25,6 +27,12 @@ bool screen_manager::apply_screen(std::unique_ptr<screen> next, bool force)
 	{
 		m_current = std::move(next);
 		m_pending.reset();
+#ifdef DEF_CLAUDE_TESTING
+		journal_record(journal_channel::ui_screen, "screen_changed", [this](journal_fields& fields)
+		{
+			fields.add("from", "none").add("to", current_screen_id());
+		});
+#endif
 		begin_fade_in();
 		return true;
 	}
@@ -80,8 +88,19 @@ void screen_manager::update(double step_seconds)
 
 	if (m_phase == fade_phase::out)
 	{
+#ifdef DEF_CLAUDE_TESTING
+		// the screen the agent bridge reports changes HERE, at the fade-out midpoint - not when the
+		// transition was requested - so the event lines up with what get_state answers from now on
+		const std::string previous_screen = current_screen_id();
+#endif
 		// old screen exits here (destructor = screen exit), successor enters
 		m_current = std::move(m_pending);
+#ifdef DEF_CLAUDE_TESTING
+		journal_record(journal_channel::ui_screen, "screen_changed", [&](journal_fields& fields)
+		{
+			fields.add("from", previous_screen).add("to", current_screen_id());
+		});
+#endif
 		begin_fade_in();
 	}
 	else

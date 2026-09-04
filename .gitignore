@@ -40,6 +40,20 @@ working/
 # runtime dlls out of it, plus the staged assets, into bin/<side>.
 bin/**/*.log
 bin/**/logs/
+
+# bin/client/client.json is the exception to "authored *.json configs ARE tracked": nothing authors
+# it. The client WRITES it at runtime from the live settings (application.cpp's persist callback),
+# so it carried the user's personal volumes, scales and window mode and left the tree permanently
+# dirty - every commit swept one machine's preferences in as though they were project defaults.
+# There is no stage/ copy and no shipped default; every field falls back in code when absent
+# (game_settings.cpp / graphics_settings.cpp all log "using default"), so an absent file is simply
+# a fresh-defaults client. Untracked 2026-09-03.
+bin/client/client.json
+
+# hb::log writes <app>.log into the WORKING DIRECTORY, so running a tools exe from the repo root
+# drops its log at root - which the root-hygiene rule forbids (design/decisions.md). Ignore those
+# rather than have a tool run dirty the tree.
+/*.log
 bin/**/*.exe
 bin/**/*.dll
 bin/**/*.pid

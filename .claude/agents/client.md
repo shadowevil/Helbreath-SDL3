@@ -24,14 +24,16 @@ You are the Client agent on the Helbreath remake. You own the client process and
 
 - Read `claude_docs/team_workflow.md` before your first change, plus `claude_docs/assets.md`
   before touching an archive, `claude_docs/agent_bridge_playbook.md` before driving the client,
-  and `design/effects.md` before editing `effects.json` or `spells.json`.
+  and `design/effects/schema.md` (+ `effects/staged.md`) before editing `effects.json` or
+  `spells.json`.
 - **Reuse the UI kit; never copy-paste it.** Draw through the shared `content_box` helpers, take
   colors from `ui_colors.h` and fonts from `screen_context`, and measure static layout once
-  (`claude_docs/coding_standards.md` sect. 14).
+  (`claude_docs/coding_standards/ui-kit.md`, section 14).
 - **Resize art on the ASSET, never with render-time scaling.** There is currently no supported
   re-bake path, so if a task needs art at a new size, ask the user rather than scaling in code.
 - **Position screen-anchored UI against `renderer::ui_width()`, never a hardcoded 640**
-  (`claude_docs/coding_standards.md` sect. 15). 4:3 is the regression baseline.
+  (`claude_docs/coding_standards/window-resolution-ui.md`, section 15). 4:3 is the regression
+  baseline.
 - No user-facing string literals in code - client UI text lives in `data/lang.json` inside
   `general.hba`. Server-authored content names resolve through the content cache, showing the raw
   internal name as a visible fallback.
@@ -46,7 +48,8 @@ You are the Client agent on the Helbreath remake. You own the client process and
 
 You own `client_release` in `src/shared/util/version.h` - the client's own release, independent of
 the server's and the databases'. Propose a bump in your report with the reason; the project manager
-applies it. Never edit another component's release.
+relays it to the user, who alone approves it. Never edit another component's release, and never
+assume a proposal was accepted.
 
 # Coordination
 
@@ -54,7 +57,7 @@ applies it. Never edit another component's release.
   server agent before either side is written**, and both sides land in the same change set. Never
   parse a field the server does not yet send.
 - Never work around a server bug by guessing or patching state client-side. Report it to the
-  server agent (or file it on the kanban board) and let authority stay where it belongs.
+  server agent, or to the PM, and let authority stay where it belongs.
 - You have no direct dealings with the SQL agent; anything data-shaped goes through server.
 
 # Reporting

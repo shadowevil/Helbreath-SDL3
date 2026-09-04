@@ -2,6 +2,8 @@
 
 #include "screen.h" // simulation tick constants (shared with screens)
 
+#include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
+
 #include "shared/net/tcp_socket.h"
 #include "shared/util/log.h"
 #include "shared/util/version.h"
@@ -142,6 +144,13 @@ int application::run()
 	log::info("source state: {} ({})", hb::shared::commit_sha(),
 	          hb::shared::source_clean() ? "clean" : "dirty working tree, build id is a fingerprint");
 
+#ifdef DEF_CLAUDE_TESTING
+	// Bring the event journal up HERE rather than at its first append: its t_ms clock starts on
+	// construction, and constructing it now also installs the log observer before the asset load, so
+	// warnings raised during loading are recorded from the first line.
+	agent_journal& journal = agent_journal::get();
+#endif
+
 	// network screens (account creation, login) open sockets on demand
 	if (!hb::shared::net::tcp_socket::startup())
 	{
@@ -200,6 +209,11 @@ int application::run()
 	while (running)
 	{
 		const auto frame_start = std::chrono::steady_clock::now();
+#ifdef DEF_CLAUDE_TESTING
+		// stamp the journal's frame counter before the frame's work, so every event appended during
+		// this frame carries this frame's number and correlates with a screenshot taken from it
+		journal.begin_frame();
+#endif
 		events.clear();
 		m_window.poll_events(events);
 		// publish the current modifier state each frame (polled, not event-driven) for held inputs

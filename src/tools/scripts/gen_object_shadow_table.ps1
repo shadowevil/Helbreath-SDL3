@@ -13,14 +13,17 @@
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
-$regPath = Join-Path $repoRoot 'docs\analysis\map_data\object_registry.json'
+$regPath = Join-Path $repoRoot 'reference\analysis\map_data\object_registry.json'
 $outPath = Join-Path $repoRoot 'src\client\object_shadow_table.h'
 
 # 'object'/'tree'-category display_ids that must NOT cast a shadow despite their category - flat walk-on
 # structures (bridges/platforms) and building tiles the registry mis-labelled as objects. There is no
 # reliable geometric/image signal separating these from real upright objects, so they are listed by id;
 # the list grows as review confirms more.
-$flatOverrides = @(268, 282) + @(812) + (902..913) + (915..926)
+# Remapped by the 2026-09-03 store re-mint: 268/282 sit below the first culled id and did not
+# move; 812 -> 493; and 902-926 (obj242/243/244) left the store entirely with the sliced
+# building art, so they are no longer overrides - there is nothing to override.
+$flatOverrides = @(268, 282, 493)
 
 $reg = Get-Content $regPath -Raw | ConvertFrom-Json
 $maxId = [int](($reg.objects.display_id | Measure-Object -Maximum).Maximum)

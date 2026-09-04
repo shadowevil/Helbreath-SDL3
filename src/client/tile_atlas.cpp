@@ -75,11 +75,8 @@ bool tile_atlas::build(renderer& target, tile_sheet_set& sheets,
 				hb::log::warning("tile atlas: tile_id {} maps to missing sheet {}", id, cell.sprite);
 				continue;
 			}
-			const decoded_tile_sheet* sheet = source_sheets->decoded(cell.sprite);
-			if (sheet == nullptr)
-			{
-				return false; // decode failure already logged
-			}
+			// Resolve the cell against the sheet DIRECTORY first: frame tables cost no pixel read, so a
+			// tile_id pointing at a frame the sheet does not have never pays for that sheet's decode.
 			const std::vector<hb::shared::sprite_sheet::sprite_frame>& sheet_frames = source_sheets->frames_at(cell.sprite);
 			if (cell.frame >= sheet_frames.size())
 			{
@@ -88,6 +85,14 @@ bool tile_atlas::build(renderer& target, tile_sheet_set& sheets,
 				continue;
 			}
 			const hb::shared::sprite_sheet::sprite_frame& frame = sheet_frames[cell.frame];
+
+			// ONLY NOW are this sheet's pixels worth reading. This call is the deferred decode, and it
+			// happens for exactly the sheets the map's tile_ids resolve to.
+			const decoded_tile_sheet* sheet = source_sheets->decoded(cell.sprite);
+			if (sheet == nullptr)
+			{
+				return false; // gap slot or decode failure, already logged
+			}
 
 			const int dest_x = (slot % columns) * tile_pixels;
 			const int dest_y = (slot / columns) * tile_pixels;

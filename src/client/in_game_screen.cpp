@@ -1,5 +1,7 @@
 #include "in_game_screen.h"
 
+#include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
+
 #include "asset_ids.h"
 #include "content_cache.h"
 #include "graphics_settings.h"
@@ -33,6 +35,7 @@
 #include "ui_effects.h" // make_glow (the shared radial falloff every soft light draws with)
 
 #include "shared/game/creature.h"
+#include "shared/game/day_cycle.h" // the day-night clock contract the server paces its pushes against
 #include "shared/game/dialogue.h"
 #include "shared/game/entity_registry.h"
 #include "shared/game/item.h"
@@ -105,6 +108,66 @@ constexpr int cursor_frame_grab_2 = 2;      // grab hand, animation frame B
 constexpr int cursor_frame_sword = 3;       // attack an attackable target
 constexpr int cursor_frame_friendly = 4;    // a friendly ally (no attack)
 constexpr int cursor_frame_cast = 5;        // an armed spell-book effect (a click casts, not moves)
+
+// --- the world clock, RUN LOCALLY and corrected by the server -----------------------------------
+// The world time t is a POINT ON A CIRCLE: it wraps at midnight, so a plain subtraction of two times
+// is wrong across the wrap (0.01 and 0.99 are 0.02 apart, not 0.98). Half a cycle is the farthest two
+// times can ever be, which is what the fold in clock_shortest_delta below is measured against.
+constexpr double clock_full_cycle = 1.0;
+constexpr double clock_half_cycle = clock_full_cycle / 2.0;
+// How many phase segments one frame's advance may walk. An ordinary step crosses at most one boundary,
+// which takes two segments (finish this phase, start the next), so this only bites when step_seconds
+// arrives huge - a stall, a loading hitch, a debugger break. There the walk simply stops early and the
+// clock is left short; the next push corrects it, which is exactly what a push is for. Grinding
+// through phase after phase to "catch up" would burn frames replaying a day nobody watched.
+constexpr int clock_phase_walk_limit = 2;
+// HOW FAR OFF THE SERVER COUNTS AS A RESYNC RATHER THAN DRIFT, in REAL seconds of world time - NOT in
+// t. t is the wrong unit: the same 0.01 of t is a third of a second on a ten-second day and half a
+// minute on a ten-minute one, so a fixed t threshold would snap constantly on the first and never on
+// the second. In real seconds the number means the same thing at every configured cycle length.
+// One push interval. Below it lies everything ordinary timing can explain - frame jitter, network
+// latency, the 1/65535 quantization of t on the wire - and all of that eases in invisibly. At or above
+// it the server's clock has genuinely MOVED: a warp onto a time-pinned map and back, a server restart,
+// a checkpoint reload. That is not drift to be caught up with smoothly, it is a different hour.
+constexpr double clock_resync_seconds = 2.0;
+// How long an eased correction takes to hand over. Deliberately shorter than the push cadence, so each
+// correction has fully landed before the next push arrives and two of them can never queue up or pull
+// against each other; long enough that even the largest eased delta is spread across tens of frames
+// instead of landing as the single visible step this whole mechanism exists to remove.
+constexpr double clock_correction_seconds = 0.5;
+
+// The SIGNED SHORTEST distance from one world time to another around the circle, in t: positive when
+// the target is ahead (later in the day), negative when it is behind. This is the only correct way to
+// compare two world times - the naive difference reads a step across midnight as almost a whole day
+// backwards, which would turn every midnight into a full-speed rewind of the sky.
+[[nodiscard]] constexpr double clock_shortest_delta(double from, double to)
+{
+	double delta = to - from;
+	if (delta > clock_half_cycle)
+	{
+		delta -= clock_full_cycle;
+	}
+	else if (delta < -clock_half_cycle)
+	{
+		delta += clock_full_cycle;
+	}
+	return delta;
+}
+
+// Folds a world time back into [0, 1). Both directions on purpose: the local advance only ever runs
+// forward, but a correction is signed and can carry t back through midnight.
+[[nodiscard]] constexpr double clock_wrapped(double time01)
+{
+	if (time01 >= clock_full_cycle)
+	{
+		return time01 - clock_full_cycle;
+	}
+	if (time01 < 0.0)
+	{
+		return time01 + clock_full_cycle;
+	}
+	return time01;
+}
 
 // what a running step kicks up, played straight through the effect player (no spell involved): dust on
 // dry ground, a water splash once it is raining. Offset this far to alternating sides so successive
@@ -1292,8 +1355,21 @@ void in_game_screen::apply_spawn(const hb::shared::net::world_enter_response& sp
 	m_player.set_engagement(static_cast<game::engagement>(spawn.engagement));
 	m_player.set_criminal_count(spawn.criminal_count);
 	m_map_damage_allowed = spawn.damage_allowed != 0;
+#ifdef DEF_CLAUDE_TESTING
+	const std::string previous_map = m_map_name;
+#endif
 	m_map_name = spawn.map_name;
 	m_phase = phase::entered;
+#ifdef DEF_CLAUDE_TESTING
+	journal_record(journal_channel::state_map, "map_changed", [&](journal_fields& fields)
+	{
+		fields.add("from", previous_map)
+			.add("to", m_map_name)
+			.add("x", spawn.x)
+			.add("y", spawn.y)
+			.add("reason", "entry");
+	});
+#endif
 	m_dialogs.close(dialog_id::entering); // we are in the world now: dismiss the "entering" popup
 	hb::log::info("entered world '{}' as '{}' (object {}) at ({},{})", spawn.map_name, spawn.name,
 	              spawn.object_id, spawn.x, spawn.y);
@@ -1358,8 +1434,23 @@ void in_game_screen::apply_warp(const hb::shared::net::world_warp& warp)
 		m_player_dead = false;
 		m_dialogs.close(dialog_id::revive);
 	}
+#ifdef DEF_CLAUDE_TESTING
+	const std::string previous_map = m_map_name;
+#endif
 	m_map_name = warp.map_name;
 	m_map_damage_allowed = warp.damage_allowed != 0;
+#ifdef DEF_CLAUDE_TESTING
+	// recorded at the fade MIDPOINT, where the swap actually happens - the same instant the
+	// player's authoritative tile moves, so the event and the visible world agree
+	journal_record(journal_channel::state_map, "map_changed", [&](journal_fields& fields)
+	{
+		fields.add("from", previous_map)
+			.add("to", m_map_name)
+			.add("x", warp.x)
+			.add("y", warp.y)
+			.add("reason", "warp");
+	});
+#endif
 
 	load_world_map(); // loads m_map + tile atlas + minimap + objects.pak art for the new map
 	hb::log::info("warped to '{}' at ({},{})", m_map_name, warp.x, warp.y);
@@ -1409,13 +1500,20 @@ void in_game_screen::load_world_map()
 	// still stands, just without ground - so this never throws out of the spawn path.
 	try
 	{
+		// Tile sheet pixels are decoded lazily, per sheet, and this is the one place that is allowed to
+		// happen: everything the atlas needs is decoded inside this scope, so the saving is decoding
+		// FEWER sheets during the load rather than deferring any of them into a frame. A decode that
+		// escapes this scope is reported as a fault (tile_sheet_set.h).
+		const tile_sheet_load_scope load_scope;
+
 		const std::filesystem::path map_path =
 			m_context.asset_root / "data" / "maps" / (m_map_name + ".map");
 #ifdef DEF_CLAUDE_TESTING
 		const auto load_t0 = std::chrono::steady_clock::now();
 #endif
 		m_map = hb::shared::game::load_map(map_path);
-		// decode the tile sheets for the atlas (the minimap loads its own pre-baked group separately)
+		// the tile sheet group's directory for the atlas: frames + dimensions, no pixels yet (the minimap
+		// loads its own pre-baked group separately)
 		tile_sheet_set sheets(m_context.archives, "sprites/tiles");
 
 		// the active holiday (server-driven later; off by default) re-skins the building-interior ground.
@@ -1442,8 +1540,11 @@ void in_game_screen::load_world_map()
 		const auto load_t2 = std::chrono::steady_clock::now();
 		const auto as_ms = [](auto from, auto to)
 		{ return std::chrono::duration<double, std::milli>(to - from).count(); };
-		hb::log::info("map load timing: read+pak {:.1f} ms, atlas build {:.1f} ms", as_ms(load_t0, load_t1),
-		              as_ms(load_t1, load_t2));
+		// The two spans mean what they say now: sheet decode used to hide inside the first one (the
+		// group loaded eagerly), and since it is per sheet it belongs to the atlas build that asks for it.
+		hb::log::info("map load timing: map read + sheet directory {:.1f} ms, atlas build (incl. sheet "
+		              "decode) {:.1f} ms",
+		              as_ms(load_t0, load_t1), as_ms(load_t1, load_t2));
 #endif
 		if (!m_map_ready)
 		{
@@ -3743,6 +3844,12 @@ void in_game_screen::update_damage_numbers(double step_seconds)
 void in_game_screen::spawn_damage_number(int amount, double foot_world_x, double foot_world_y, bool is_heal)
 {
 	m_damage_numbers.push_back(damage_number{amount, foot_world_x, foot_world_y, 0.0, is_heal});
+#ifdef DEF_CLAUDE_TESTING
+	journal_record(journal_channel::visual_damage, "damage_number", [&](journal_fields& fields)
+	{
+		fields.add("amount", amount).add("heal", is_heal).add("x", foot_world_x).add("y", foot_world_y);
+	});
+#endif
 }
 
 const game::entity* in_game_screen::creature_at_cursor(int logical_x, int logical_y)
@@ -3991,6 +4098,20 @@ void in_game_screen::advance_along_path()
 		                     m_context.archives);
 	}
 	++m_path_index;
+#ifdef DEF_CLAUDE_TESTING
+	// a DELTA, at the tile boundary where the step is decided - not a per-frame position snapshot,
+	// which would fill the ring in seconds and say nothing get_state cannot
+	journal_record(journal_channel::state_player, "player_moved", [&](journal_fields& fields)
+	{
+		fields.add("from_x", from_x)
+			.add("from_y", from_y)
+			.add("to_x", next.x)
+			.add("to_y", next.y)
+			.add("direction", static_cast<int>(dir))
+			.add("running", running)
+			.add("predicted", true);
+	});
+#endif
 	if (m_networked)
 	{
 		send_move_request(from_x, from_y, next.x, next.y, dir, running);
@@ -4634,6 +4755,10 @@ void in_game_screen::reconcile_reject(int x, int y, std::uint8_t direction)
 {
 	// the server refused a predicted step: snap to its authoritative tile/facing and stop predicting.
 	// Snap (not lerp) so a reject/warp never drags the view across intervening tiles.
+#ifdef DEF_CLAUDE_TESTING
+	const int rejected_from_x = m_player.tile_x();
+	const int rejected_from_y = m_player.tile_y();
+#endif
 	m_player.set_tile(static_cast<std::int16_t>(x), static_cast<std::int16_t>(y));
 	m_player.set_direction(direction);
 	m_player.start_action(game::entity_action::stand_peace);
@@ -4642,6 +4767,20 @@ void in_game_screen::reconcile_reject(int x, int y, std::uint8_t direction)
 	m_has_move_goal = false;
 	m_unconfirmed_moves = 0;
 	hb::log::info("move rejected by server - snapped to authoritative tile ({},{})", x, y);
+#ifdef DEF_CLAUDE_TESTING
+	// the same event type as a predicted step, flagged so an agent can tell a snap from a walk
+	journal_record(journal_channel::state_player, "player_moved", [&](journal_fields& fields)
+	{
+		fields.add("from_x", rejected_from_x)
+			.add("from_y", rejected_from_y)
+			.add("to_x", x)
+			.add("to_y", y)
+			.add("direction", static_cast<int>(direction))
+			.add("running", false)
+			.add("predicted", false)
+			.add("reason", "move_reject");
+	});
+#endif
 }
 
 #ifdef DEF_CLAUDE_TESTING
@@ -5411,7 +5550,10 @@ void in_game_screen::play_sound_at(const game::entity& subject, std::string_view
 	}
 	const double world_x = subject.tile_x() * tile_pixels + tile_pixels / 2.0;
 	const double world_y = subject.tile_y() * tile_pixels + tile_pixels / 2.0;
-	m_context.audio.play(sound_id, world_x, world_y);
+	// tag the trigger with the entity that raised it: the mixer counts its per-sound voice cap per
+	// emitter, so every character's footfalls get their own allowance instead of the whole world
+	// sharing one (sound_manager::sound_source_id).
+	m_context.audio.play(sound_id, world_x, world_y, subject.id());
 }
 
 void in_game_screen::play_creature_sound(const remote_entity& remote, sound_bindings::creature_sound action)
@@ -5681,6 +5823,9 @@ void in_game_screen::handle_event(const event& incoming)
 	{
 		m_player.set_combat_stance(!m_player.is_combat_stance());
 		hb::log::info("stance {}", m_player.is_combat_stance() ? "combat" : "peace");
+#ifdef DEF_CLAUDE_TESTING
+		journal_stance_changed();
+#endif
 		return;
 	}
 #ifdef DEF_CLAUDE_TESTING
@@ -5798,6 +5943,9 @@ void in_game_screen::handle_event(const event& incoming)
 					{
 						m_context.audio.play_ui_click();
 						m_player.set_combat_stance(!m_player.is_combat_stance());
+#ifdef DEF_CLAUDE_TESTING
+						journal_stance_changed();
+#endif
 					}
 				}
 				else
@@ -6003,6 +6151,117 @@ void in_game_screen::handle_event(const event& incoming)
 #endif
 }
 
+void in_game_screen::advance_world_clock(double step_seconds)
+{
+	// THE LOCAL ADVANCE - the sky's actual motion. t is walked phase by phase because the rate CHANGES
+	// at each boundary: the day crosses day_phase_span over day_seconds of real time and the night
+	// crosses night_phase_span over night_seconds, and the two durations are configured independently.
+	// One averaged rate would run the sky fast through one phase and slow through the other, and would
+	// arrive at each boundary at the wrong moment - visible as the sun still climbing after sunset.
+	//
+	// THE NIGHT SEGMENT IS DISCONTINUOUS IN t: it runs 0.75 -> 1.0 -> 0.25, so it is walked in the
+	// UNWRAPPED coordinate as 0.75 -> 1.25 and folded back, exactly as the server walks it. Treating
+	// night as two separate stretches ending at 1.0 and at 0.25 instead is what produces the classic
+	// midnight fault - a stall at the wrap, or a jump straight to dawn.
+	double remaining = step_seconds;
+	int walk = clock_phase_walk_limit;
+	while (remaining > 0.0 && walk-- > 0)
+	{
+		const bool in_day = game::is_day_phase(m_sky_time01);
+		const double phase_seconds = in_day ? m_sky_day_seconds : m_sky_night_seconds;
+		if (phase_seconds <= 0.0)
+		{
+			// no pace for this phase: either no push has arrived yet, or the phase genuinely has no
+			// configured length (day_percent 0). HOLD rather than invent a rate - a phase with no
+			// duration is the server's business to cross, and the next push says where we came out.
+			break;
+		}
+		const double rate = (in_day ? game::day_phase_span : game::night_phase_span) / phase_seconds;
+		// where the phase we are in ends, in the unwrapped coordinate. Each boundary belongs to the
+		// phase it OPENS (is_day_phase is half-open the same way), so the distance is never zero and
+		// the walk always makes progress.
+		const double phase_end = in_day ? game::day_phase_end
+		                                : (m_sky_time01 >= game::day_phase_end
+		                                       ? clock_full_cycle + game::day_phase_start
+		                                       : game::day_phase_start);
+		const double distance = phase_end - m_sky_time01;
+		const double step = remaining * rate;
+		if (step < distance)
+		{
+			m_sky_time01 += step;
+			remaining = 0.0;
+		}
+		else
+		{
+			// land exactly on the boundary and carry the leftover REAL time into the next phase, where
+			// it is spent at that phase's own rate
+			m_sky_time01 = phase_end;
+			remaining -= distance / rate;
+		}
+		m_sky_time01 = clock_wrapped(m_sky_time01);
+	}
+	// THE CORRECTION still owed to the last push, handed over in slices across its window instead of
+	// assigned. Linear because it is the one shape that can neither overshoot nor leave a tail: the
+	// delta remaining and the time remaining reach zero together, whatever the frame rate.
+	if (m_sky_correction_seconds > 0.0)
+	{
+		const double slice = std::min(step_seconds, m_sky_correction_seconds);
+		const double applied = m_sky_time_correction * (slice / m_sky_correction_seconds);
+		m_sky_time_correction -= applied;
+		m_sky_correction_seconds -= slice;
+		m_sky_time01 = clock_wrapped(m_sky_time01 + applied);
+		if (m_sky_correction_seconds <= 0.0)
+		{
+			m_sky_time_correction = 0.0;
+			m_sky_correction_seconds = 0.0;
+		}
+	}
+}
+
+void in_game_screen::apply_world_clock(std::uint16_t time_scaled, std::uint16_t day_seconds,
+                                       std::uint16_t night_seconds)
+{
+	const double authoritative = time_scaled / game::clock_time_scale_max;
+	// a pace we have never been told is a clock that has never run locally, so there is no drift to
+	// ease - the first push simply says what time it is
+	const bool had_pace = m_sky_day_seconds > 0.0 || m_sky_night_seconds > 0.0;
+	m_sky_day_seconds = day_seconds;
+	m_sky_night_seconds = night_seconds;
+	// the disagreement, measured the only way two points on a circle can be
+	const double delta = clock_shortest_delta(m_sky_time01, authoritative);
+	// converted to REAL seconds through the rate of the phase the CLIENT believes it is in - that is
+	// the phase whose pacing produced the disagreement, so it is the rate the disagreement is worth
+	const bool in_day = game::is_day_phase(m_sky_time01);
+	const double phase_seconds = in_day ? m_sky_day_seconds : m_sky_night_seconds;
+	const double phase_span = in_day ? game::day_phase_span : game::night_phase_span;
+	const double drift_seconds =
+		phase_seconds > 0.0 ? std::abs(delta) * phase_seconds / phase_span : 0.0;
+	// A PHASE DISAGREEMENT ALWAYS SNAPS, however small the delta. The local advance must never be
+	// counting out a different phase than the server is in: it would then be pacing against the wrong
+	// duration, so the error would GROW every frame instead of shrinking, and easing toward the right
+	// time at the wrong speed is a lie that outlives the correction. Snapping costs nothing where it
+	// fires harmlessly - two times either side of a boundary are a hair apart, so nothing visibly moves.
+	const bool phase_disagrees = game::is_day_phase(authoritative) != in_day;
+	const bool resync = !had_pace || phase_disagrees || phase_seconds <= 0.0
+	    || drift_seconds >= clock_resync_seconds;
+	if (resync)
+	{
+		if (had_pace && drift_seconds >= clock_resync_seconds)
+		{
+			hb::log::debug("sky: clock resync, t {:.4f} -> {:.4f} ({:.1f}s of world time)", m_sky_time01,
+			               authoritative, drift_seconds);
+		}
+		m_sky_time01 = authoritative;
+		m_sky_time_correction = 0.0;
+		m_sky_correction_seconds = 0.0;
+		return;
+	}
+	// drift: ease onto the server's value over the window. Replaces any correction still in flight -
+	// that one was aimed at an older truth, and this push is the newer one.
+	m_sky_time_correction = delta;
+	m_sky_correction_seconds = clock_correction_seconds;
+}
+
 void in_game_screen::update(double step_seconds)
 {
 	// the positional-audio listener rides the camera center (the followed local player), so world
@@ -6021,10 +6280,13 @@ void in_game_screen::update(double step_seconds)
 	constexpr double pulse_speed = 3.6; // rad/s
 	m_hud_pulse_phase += step_seconds * pulse_speed;
 	m_hud_pulse = 0.5 + 0.5 * std::sin(m_hud_pulse_phase);
-	// the world light: advance the smooth altitude wobble, then apply the SERVER's world clock
-	// (world_clock pushes land in m_sky_time01). Indoor maps pin to plain noon and always-night
-	// maps to the moonlit dark - exempt from the clock entirely.
+	// the world light: advance the smooth altitude wobble AND the world clock, then steer the light
+	// model with the clock. The clock RUNS HERE, every frame, at the day's own speed - the server's
+	// world_clock pushes correct it, they do not animate it (advance_world_clock). Indoor maps pin to
+	// plain noon and always-night maps to the moonlit dark - exempt from the clock entirely, though it
+	// keeps turning underneath them so stepping back outside lands on the right hour.
 	m_light.advance(step_seconds);
+	advance_world_clock(step_seconds);
 	m_ambient_life_seconds += step_seconds; // the tree-sway / firefly clock
 	if (m_map_light == map_environment::map_light::indoor)
 	{
@@ -6744,6 +7006,19 @@ void in_game_screen::poll_network()
 					hb::log::info("remote {} appeared: object {} (display {}) at ({},{})",
 					              is_creature ? "creature" : "player", appeared->object_id,
 					              appeared->display_id, appeared->x, appeared->y);
+#ifdef DEF_CLAUDE_TESTING
+					journal_record(journal_channel::state_entity, "entity_appeared", [&](journal_fields& fields)
+					{
+						fields.add("object_id", appeared->object_id)
+							.add("kind", is_creature ? "creature" : "player")
+							.add("display_id", appeared->display_id)
+							.add("name", remote.display_name)
+							.add("creature_id", remote.creature_id)
+							.add("x", appeared->x)
+							.add("y", appeared->y)
+							.add("dead", appeared->dead != 0);
+					});
+#endif
 				}
 			}
 			else if (id == hb::shared::net::message_id::entity_moved)
@@ -6774,6 +7049,12 @@ void in_game_screen::poll_network()
 						// removes it when the fade completes) rather than popping it instantly
 						found->second.fade_elapsed = 0.0;
 						hb::log::info("remote entity {} retired (corpse fading)", vanished->object_id);
+#ifdef DEF_CLAUDE_TESTING
+						journal_record(journal_channel::state_entity, "entity_left", [&](journal_fields& fields)
+						{
+							fields.add("object_id", vanished->object_id).add("reason", "retired");
+						});
+#endif
 					}
 					else
 					{
@@ -6781,6 +7062,12 @@ void in_game_screen::poll_network()
 						// Its footstep watch rides on the entity, so it goes with it.
 						m_remote_entities.erase(vanished->object_id);
 						hb::log::info("remote entity vanished: object {}", vanished->object_id);
+#ifdef DEF_CLAUDE_TESTING
+						journal_record(journal_channel::state_entity, "entity_left", [&](journal_fields& fields)
+						{
+							fields.add("object_id", vanished->object_id).add("reason", "out_of_view");
+						});
+#endif
 					}
 				}
 			}
@@ -7024,11 +7311,13 @@ void in_game_screen::poll_network()
 			}
 			else if (id == hb::shared::net::message_id::world_clock)
 			{
-				// the server's day-night clock; update() feeds it into the light model each frame
+				// the server's day-night clock. This is a periodic CORRECTION, not the animation: the
+				// push cadence is a fixed few seconds regardless of how long the configured day is, so
+				// assigning t here stepped the whole sky and left it still in between. update() walks t
+				// every frame at the current phase's rate; this folds each push into that.
 				if (const auto clock = hb::shared::net::world_clock::deserialize(incoming))
 				{
-					constexpr double time_scale_max = 65535.0;
-					m_sky_time01 = clock->time_scaled / time_scale_max;
+					apply_world_clock(clock->time_scaled, clock->day_seconds, clock->night_seconds);
 				}
 			}
 			else if (id == hb::shared::net::message_id::map_weather)
@@ -7299,6 +7588,11 @@ void in_game_screen::poll_network()
 #endif
 		}
 	}
+#ifdef DEF_CLAUDE_TESTING
+	// ONE place catches every path that can move a stat (entry, entity_hp, vitals_update,
+	// entity_experience, an accepted allocate) instead of four hand-maintained emission sites
+	journal_stat_deltas();
+#endif
 	if (!alive && m_phase == phase::connecting)
 	{
 		hb::log::warning("world connection dropped before entry");
@@ -8625,6 +8919,70 @@ void in_game_screen::render(renderer& target)
 }
 
 #ifdef DEF_CLAUDE_TESTING
+void in_game_screen::journal_stance_changed()
+{
+	journal_record(journal_channel::state_player, "stance_changed", [this](journal_fields& fields)
+	{
+		const bool combat = m_player.is_combat_stance();
+		fields.add("stance", combat ? "combat" : "peace").add("combat", combat);
+	});
+}
+
+void in_game_screen::journal_stat_deltas()
+{
+	agent_journal& journal = agent_journal::get();
+	if (!journal.enabled(journal_channel::state_player))
+	{
+		// the mirror deliberately stays where it was: switching the channel back on then reports every
+		// stat that moved while it was off, as one delta each, rather than losing them
+		return;
+	}
+	// the seven primary attributes, in the wire order the server streams them
+	static constexpr std::array<std::string_view, 7> attribute_names{"str", "vit", "dex", "int",
+	                                                                 "mag", "spi", "agi"};
+	const auto report = [](std::string_view stat, std::int64_t value, std::int64_t previous)
+	{
+		journal_record(journal_channel::state_player, "player_stat_changed", [&](journal_fields& fields)
+		{
+			fields.add("stat", stat).add("value", value).add("previous", previous);
+		});
+	};
+	const auto compare_int = [&](std::string_view stat, int live, int& mirrored)
+	{
+		if (live != mirrored)
+		{
+			report(stat, live, mirrored);
+			mirrored = live;
+		}
+	};
+	compare_int("hp", m_vitals.hp, m_journal_vitals.hp);
+	compare_int("max_hp", m_vitals.max_hp, m_journal_vitals.max_hp);
+	compare_int("mp", m_vitals.mp, m_journal_vitals.mp);
+	compare_int("max_mp", m_vitals.max_mp, m_journal_vitals.max_mp);
+	compare_int("sp", m_vitals.sp, m_journal_vitals.sp);
+	compare_int("max_sp", m_vitals.max_sp, m_journal_vitals.max_sp);
+	compare_int("hunger", m_vitals.hunger, m_journal_vitals.hunger);
+	compare_int("max_hunger", m_vitals.max_hunger, m_journal_vitals.max_hunger);
+	compare_int("level", m_vitals.level, m_journal_vitals.level);
+	compare_int("unspent_points", m_stats.unspent_points, m_journal_stats.unspent_points);
+	if (m_vitals.experience != m_journal_vitals.experience)
+	{
+		report("experience", static_cast<std::int64_t>(m_vitals.experience),
+		       static_cast<std::int64_t>(m_journal_vitals.experience));
+		m_journal_vitals.experience = m_vitals.experience;
+	}
+	if (m_vitals.experience_next != m_journal_vitals.experience_next)
+	{
+		report("experience_next", static_cast<std::int64_t>(m_vitals.experience_next),
+		       static_cast<std::int64_t>(m_journal_vitals.experience_next));
+		m_journal_vitals.experience_next = m_vitals.experience_next;
+	}
+	for (std::size_t i = 0; i < attribute_names.size(); ++i)
+	{
+		compare_int(attribute_names[i], m_stats.attributes[i], m_journal_stats.attributes[i]);
+	}
+}
+
 std::string in_game_screen::agent_probe(int logical_x, int logical_y)
 {
 	nlohmann::json probe;

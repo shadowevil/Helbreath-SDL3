@@ -17,8 +17,9 @@ constexpr const char* category_names[] = {"general",  "items",  "entities",
                                           "tiles",    "sounds", "minimaps",
                                           "effects"}; // spell/combat effect sheets (effects.hba)
 
-// Parses a sprite group's numeric leaf ("00", "07", "100"); returns -1 when not a plain integer.
-[[nodiscard]] long parse_index(std::string_view text)
+} // namespace
+
+long sprite_group_index(std::string_view text)
 {
 	if (text.empty())
 	{
@@ -32,8 +33,6 @@ constexpr const char* category_names[] = {"general",  "items",  "entities",
 	}
 	return value;
 }
-
-} // namespace
 
 asset_archives::asset_archives(std::filesystem::path data_dir) : m_data_dir(std::move(data_dir))
 {
@@ -59,14 +58,25 @@ asset_archives::asset_archives(std::filesystem::path data_dir) : m_data_dir(std:
 	}
 }
 
-loaded_sprite asset_archives::decode_sprite(const hb::hba::archive& archive,
-                                            const hb::hba::entry& item) const
+std::vector<std::uint8_t> sprite_sheet_slot::materialize_pixels() const
 {
-	loaded_sprite out;
+	if (source == nullptr)
+	{
+		return {}; // a gap slot has no entry to read
+	}
+	return source->materialize(source_path); // THE pixel read: everything else came from the mount
+}
+
+sprite_sheet_slot asset_archives::describe_sprite(const hb::hba::archive& archive,
+                                                  const hb::hba::entry& item)
+{
+	sprite_sheet_slot out;
 	if (item.type() != hb::hba::entry_type::spritesheet)
 	{
-		return out; // a non-sheet entry under a sprite prefix is not expected; render empty
+		return out; // a non-sheet entry under a sprite prefix is not expected; treat it as a gap
 	}
+	// Dimensions and the WHOLE frame table live in the entry meta, which arrives with the archive's
+	// directory at mount time. Nothing below reads a single pixel byte.
 	const auto& sheet = std::get<hb::hba::spritesheet_meta>(item.meta);
 	out.width = sheet.sheet_w;
 	out.height = sheet.sheet_h;
@@ -82,11 +92,26 @@ loaded_sprite asset_archives::decode_sprite(const hb::hba::archive& archive,
 		frame.pivot_y = f.pivot_y;
 		out.frames.push_back(frame);
 	}
-	out.rgba = archive.materialize(item.path); // read + decode the pixels from disk on demand
+	out.source = &archive;
+	out.source_path = item.path;
 	return out;
 }
 
-std::vector<loaded_sprite> asset_archives::load_group(std::string_view prefix) const
+loaded_sprite asset_archives::materialize_slot(sprite_sheet_slot&& slot)
+{
+	loaded_sprite out;
+	if (slot.is_gap())
+	{
+		return out; // stays empty, so loaded_sprite::empty() keeps meaning "gap slot"
+	}
+	out.width = slot.width;
+	out.height = slot.height;
+	out.rgba = slot.materialize_pixels(); // before the move: frames are gone afterwards, pixels are not
+	out.frames = std::move(slot.frames);
+	return out;
+}
+
+std::vector<sprite_sheet_slot> asset_archives::load_group_slots(std::string_view prefix) const
 {
 	const std::string dir = std::string(prefix) + "/";
 
@@ -112,7 +137,7 @@ std::vector<loaded_sprite> asset_archives::load_group(std::string_view prefix) c
 			{
 				continue; // a deeper path, not a direct "<prefix>/NN" sprite
 			}
-			const long index = parse_index(leaf);
+			const long index = sprite_group_index(leaf);
 			if (index < 0)
 			{
 				continue;
@@ -128,37 +153,50 @@ std::vector<loaded_sprite> asset_archives::load_group(std::string_view prefix) c
 	}
 
 	// Dense, gap-preserving slot list: a skipped sprite stays an empty slot at its own index.
-	std::vector<loaded_sprite> sprites(static_cast<std::size_t>(max_index) + 1);
+	std::vector<sprite_sheet_slot> slots(static_cast<std::size_t>(max_index) + 1);
 	for (const hit& h : hits)
 	{
-		sprites[static_cast<std::size_t>(h.index)] = decode_sprite(*h.archive, *h.item);
+		slots[static_cast<std::size_t>(h.index)] = describe_sprite(*h.archive, *h.item);
 	}
-	return sprites;
+	return slots;
 }
 
-std::vector<loaded_sprite> asset_archives::load_split_group(std::string_view base) const
+std::vector<sprite_sheet_slot> asset_archives::load_split_group_slots(std::string_view base) const
 {
-	std::vector<loaded_sprite> result;
+	std::vector<sprite_sheet_slot> result;
 	const std::string base_str(base);
 	bool any = false;
 	for (int part = 1;; ++part)
 	{
-		std::vector<loaded_sprite> group = load_group(base_str + std::to_string(part));
+		std::vector<sprite_sheet_slot> group = load_group_slots(base_str + std::to_string(part));
 		if (group.empty())
 		{
 			break;
 		}
 		any = true;
-		for (loaded_sprite& sprite : group)
+		for (sprite_sheet_slot& slot : group)
 		{
-			result.push_back(std::move(sprite));
+			result.push_back(std::move(slot));
 		}
 	}
 	if (!any)
 	{
-		return load_group(base); // single, un-split group
+		return load_group_slots(base); // single, un-split group
 	}
 	return result;
+}
+
+std::vector<loaded_sprite> asset_archives::load_group(std::string_view prefix) const
+{
+	// The eager loader IS the lazy one, materialized immediately - so the slot scan (indices, gaps,
+	// ordering) has exactly one implementation and the two paths cannot drift apart.
+	std::vector<sprite_sheet_slot> slots = load_group_slots(prefix);
+	std::vector<loaded_sprite> sprites(slots.size());
+	for (std::size_t i = 0; i < slots.size(); ++i)
+	{
+		sprites[i] = materialize_slot(std::move(slots[i]));
+	}
+	return sprites;
 }
 
 loaded_sprite asset_archives::load_sprite(std::string_view path) const
@@ -169,7 +207,7 @@ loaded_sprite asset_archives::load_sprite(std::string_view path) const
 	{
 		if (const hb::hba::entry* item = mount.archive.find(path))
 		{
-			return decode_sprite(mount.archive, *item);
+			return materialize_slot(describe_sprite(mount.archive, *item));
 		}
 	}
 	return {};

@@ -3,6 +3,7 @@
 #include "renderer.h"
 
 #include "shared/game/sprite_sheet.h"
+#include "shared/util/claude_testing.h"
 
 #include <memory>
 #include <string>
@@ -88,6 +89,18 @@ public:
 
 	// Zero-sized frame when out of range.
 	[[nodiscard]] hb::shared::sprite_sheet::sprite_frame get_frame(std::size_t frame_index) const;
+
+#ifdef DEF_CLAUDE_TESTING
+	// LIVE PIVOT RELOAD (pivot_reload.h, debug builds only): copy the pivots of `source` onto this
+	// sheet's frames in place. Only pivot_x / pivot_y are taken - the atlas rects, the design sizes, the
+	// pixels and the uploaded texture are all left exactly as they are, which is what makes this a poke
+	// at 4 bytes per frame rather than a reload.
+	//
+	// The frame COUNT must already match; a sheet whose count or rects moved is a texture re-upload, not
+	// this, and the caller is expected to have detected that and skipped the sheet. Returns false,
+	// changing nothing, when the count disagrees - the last line of defence, not the check that matters.
+	bool set_pivots(const std::vector<hb::shared::sprite_sheet::sprite_frame>& source);
+#endif
 
 private:
 	// Validates the frame index; reports (once per index) and returns nullptr when the

@@ -1,5 +1,7 @@
 # item systems roadmap, localization split, and the effects plan
 
+_Part of the decisions ledger - update it here when this decision evolves. Index: `design/decisions.md`._
+
 Parked design for the next three item-system slices, agreed 2026-06-30. The ground-item slice is
 being built now and folds its own summary into `decisions.md` when it lands; the localization audit
 and the effects system are PLANs captured here so they are not lost.
@@ -38,7 +40,7 @@ store keyed by a dotted `<identifier>.<entity>.<field>` (`item.dagger.name`, `ef
 system tables dropped; `item_service` routes rows by entity name. This is the single authoring home + future
 cache source. The cache DELIVERY (server -> client bulk cache, load + refresh, raw-name fallback) is
 planned in `design/plans/cache-system.md` (per-resource FNV-1a hash handshake; definition + localization
-caches in v1, spawn/teleport atlases deferred). Details in decisions.md rule 3.
+caches in v1, spawn/teleport atlases deferred). Details in `hard-rules.md` rule 3.
 
 ### localization audit (phase 2 task list)
 
@@ -49,7 +51,7 @@ caches in v1, spawn/teleport atlases deferred). Details in decisions.md rule 3.
   world.db map registry = server content -> cache candidate.
 - Confirm the enum-label keys (item.type.* etc.) correctly STAY in lang.json (client prettification
   of shared codes).
-- When the audit lands, update the `CLAUDE.md` / `decisions.md` summary of the lang.json rule to the
+- When the audit lands, update the `CLAUDE.md` / `hard-rules.md` summary of the lang.json rule to the
   origin-based wording above.
 
 ## effects system (phase 3 - LANDED 2026-06-30)

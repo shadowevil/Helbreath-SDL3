@@ -3,6 +3,8 @@
 #include "asset_archives.h"
 #include "camera.h"
 
+#include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
+
 // How hard a procedural bolt lights when the spell authors nothing. It cannot be derived - a bolt has no
 // sheet to measure - and lightning is the brightest thing in a storm, so the default has to be generous
 // rather than timid. A spell's own light block overrides it.
@@ -1449,6 +1451,18 @@ void spell_player::cast(std::string_view spell_id, hb::shared::game::direction d
 		return; // unknown spell - harmless no-op
 	}
 	const spell_def& def = it->second;
+#ifdef DEF_CLAUDE_TESTING
+	// one event for the whole cast, at the caster - a volley is one throw, not one per shot
+	journal_record(journal_channel::visual_effect, "spell_start", [&](journal_fields& fields)
+	{
+		fields.add("id", it->first)
+			.add("from_x", from_x)
+			.add("from_y", from_y)
+			.add("to_x", to_x)
+			.add("to_y", to_y)
+			.add("shots", def.count);
+	});
+#endif
 	// The launch sounds ONCE for the whole cast, at the caster - not per shot. A volley is one throw of
 	// several bolts, and the original raised its launch sound from the effect's creation rather than per
 	// missile. The impact is resolved here too but carried on the instances, since it must not sound

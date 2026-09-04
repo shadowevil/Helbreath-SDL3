@@ -11,6 +11,7 @@
 #include "client_session.h"
 #include "screen_manager.h"
 #include "effect_player.h"
+#include "pivot_reload.h"
 #include "shadow.h"
 #include "sound_manager.h"
 #include "sprite_collection.h"
@@ -49,6 +50,8 @@ public:
 #ifdef DEF_CLAUDE_TESTING
 	[[nodiscard]] std::string agent_state_json() override;
 	[[nodiscard]] std::string agent_probe(int logical_x, int logical_y) override;
+	[[nodiscard]] std::string agent_reload_pivots(std::string_view archive, std::string_view entry,
+	                                              std::string_view dir) override;
 #endif
 
 	[[nodiscard]] bool wants_quit() const override
@@ -75,6 +78,14 @@ private:
 	// Re-targets the dialog-density font bindings to the current display scale * UI scale, so dialog text
 	// stays crisp when the dialog windows scale. Called on UI-scale changes and on display-scale changes.
 	void retarget_dialog_fonts();
+
+#ifdef DEF_CLAUDE_TESTING
+	// The sprite groups the live pivot reload may write into (pivot_reload.h). Only groups THIS object
+	// owns for the whole process are listed, so the raw pointers are valid for exactly as long as the
+	// call they are handed to. Per-model art (player / creature / equipment paks) is deliberately absent:
+	// those collections come and go with what is on screen.
+	[[nodiscard]] std::vector<pivot_reload_group> pivot_groups();
+#endif
 
 	// Every TrueType size the client draws with. The faces are registered once and each size bakes on
 	// demand; the eight bindings screen_context hands out are PINNED entries in here, so their references
@@ -126,6 +137,11 @@ private:
 	std::vector<loading_stage> m_loading_stages;
 	std::optional<screen_context> m_screen_context;
 	bool m_quit_requested = false;
+#ifdef DEF_CLAUDE_TESTING
+	// live pivot reload + its mtime watcher (pivot_reload.h). Debug builds only, and the watcher is on
+	// its own half-second timer inside update(), not per-frame work.
+	pivot_reload m_pivot_reload;
+#endif
 };
 
 } // namespace hb::client

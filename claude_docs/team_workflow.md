@@ -7,19 +7,26 @@ may change what, how the specialists coordinate, and how a change set reaches th
 
 | Role | Agent id | Owns |
 | --- | --- | --- |
-| Project manager | the main session (no agent file) | Routing, scope, the changelogs, the kanban board, the user conversation |
+| Project manager | the main session (no agent file) | Routing, scope, the changelogs, the user conversation |
 | SQL | `sql` | `stage/server/db/**`, `src/shared/db/**`, schema, migrations, seed data |
 | Server | `server` | `src/server/**`, `src/loginserver/**`, server-side shared code and wire protocol |
 | Client | `client` | `src/client/**`, `stage/client/data/*.hba`, client-side shared code and wire protocol |
+| Test | `test` | Nothing in `src/`, `stage/` or `bin/` - it verifies and reports. Writes only `build/screenshots/` and `working/.claude-working/` |
 
-Definitions live in `.claude/agents/{sql,server,client}.md`. Each file is the agent's own
+Definitions live in `.claude/agents/{sql,server,client,test}.md`. Each file is the agent's own
 standing brief; this document is the contract between them.
+
+**`test` is not a fourth owner, it is the verifier.** It drives the debug client over the MCP
+bridge, runs the verify scripts, reads the logs and the server databases, and reports evidence. It
+fixes nothing: a tester that edits code becomes the author of what it is testing, and the ownership
+map stops meaning anything. Its findings come back to the PM, which routes each one to whoever owns
+that area.
 
 **Every agent may READ the whole repo. An agent may only WRITE inside the area it owns.** When a
 change needs to cross a boundary, it is coordinated (below), never reached across.
 
-Work that belongs to no specialist - documentation, build scripts, versioning, tooling, the
-kanban board, repo layout - is **project** work and is done by the project manager directly.
+Work that belongs to no specialist - documentation, build scripts, versioning, tooling, repo
+layout - is **project** work and is done by the project manager directly.
 
 ## The project manager
 
@@ -31,16 +38,12 @@ The PM alone:
 
 - talks to the user and asks the questions that block work;
 - writes `user-changelog.md` and merges the agents' bullets into `dev-changelog.md`;
-- files, comments on and closes kanban tickets (see `CLAUDE.md`, kanban board);
 - takes the `backup.ps1` change set BEFORE dispatching, and purges it once the user confirms;
 - runs the build and reports the result honestly, including failures, and verifies in the running
   game where the change is visible;
-- applies a release bump an agent proposed for its component (`claude_docs/versioning/`), and
-  never bumps one an agent did not ask for.
-
-Sub-agents identify themselves on kanban writes as `claude-helbreath/<job>` - for example
-`claude-helbreath/sql`. Assignees follow the same shape: `claude/sql`, `claude/server`,
-`claude/client`.
+- relays a release bump an agent proposed and applies it ONLY once the user has explicitly
+  approved it - a bump is the user's decision, not the PM's or the agent's
+  (`claude_docs/versioning/`).
 
 ## Dispatching
 
@@ -53,10 +56,15 @@ Sub-agents identify themselves on kanban writes as `claude-helbreath/<job>` - fo
 - The PM gives each agent the whole contract it needs up front - column names, packet layout,
   migration numbers - so the agent is not left guessing at a boundary it cannot cross.
 
-Mechanically: dispatch with the `Agent` tool and `subagent_type` set to `sql`, `server` or
-`client`; continue a live agent with `SendMessage` addressed to it, which keeps its context. A
+Mechanically: dispatch with the `Agent` tool and `subagent_type` set to `sql`, `server`, `client`
+or `test`; continue a live agent with `SendMessage` addressed to it, which keeps its context. A
 fresh `Agent` call starts that agent over with nothing. Independent agents go out as multiple tool
 uses in ONE message.
+
+**`test` is dispatched AFTER the change it verifies is built and deployed**, never alongside the
+agent writing it - there is nothing to verify yet, and both would be driving the same client. Give
+it what to check and what a pass looks like, not how to conclude. It reports `verified`, `failed` or
+`unverified (and why)`; an `unverified` is never rounded up to a pass, by it or by the PM.
 
 The PM does not implement inside an agent's area just because it would be quicker. A one-line
 change still goes to its owner - the ownership map is what keeps the areas honest, and the
@@ -97,7 +105,9 @@ lines in `src/shared/util/version.h`. There is no project-wide version.
 
 - An agent proposes a bump for ITS component only, in its report, with the reason
   (`claude_docs/versioning/release_versioning.md`: Major for overhauls, Minor for meaningful
-  additions, Patch for fixes and maintenance). The PM applies it.
+  additions, Patch for fixes and maintenance). **The PM relays the proposal to the user and applies
+  it only on explicit approval** (binding user rule, 2026-09-03) - a proposal is not authorization,
+  and no release moves as a side effect of shipping a change.
 - Never bump another component's release, and never bump one as a side effect of a change - a
   release number moves because someone decided it should.
 - The Build ID is shared: one build, one source state, all three components report the same
@@ -150,12 +160,13 @@ entry itself. Format and rules: `claude_docs/changelog_format.md`.
 
 ## Lifecycle of a change set
 
-1. PM scopes the work, asks any blocking question, and files or updates the kanban ticket.
+1. PM scopes the work and asks any blocking question.
 2. PM takes a `backup.ps1` change set covering every file to be touched.
 3. PM agrees the cross-boundary contracts and dispatches the agents.
 4. Agents implement inside their own areas and report back.
 5. PM builds, and verifies in the running game where the change is visible.
 6. PM writes `user-changelog.md` and `dev-changelog.md`.
-7. User reviews and commits. **The user owns every write to git**; agents and PM use read-only
-   git commands only.
+7. The PM may commit locally once the change set is coherent and verified - never mid-agent, never
+   a half-finished tree, never on `master`. **Pushing remains the user's alone** (granted
+   2026-09-03), as does any history rewrite. Agents never touch git at all.
 8. After the user confirms, PM purges the backup set and clears both changelogs at the commit.

@@ -76,9 +76,18 @@ public:
 
 	// Opens (creating if missing) and applies any pending versioned .sql migrations from
 	// migrations_dir (files named NNNN_<description>.sql; each whose version exceeds the
-	// stored schema version runs in a transaction, then the version is stamped). A missing
-	// migrations_dir is treated as "no migrations" (logged). Returns false after logging on
-	// any failure - a server must not run on a half-migrated database.
+	// stored schema version runs in a transaction, then the version is stamped).
+	//
+	// migrations_dir also declares whether this caller is the database's migration authority,
+	// and the two "nothing to apply" cases are deliberately not the same thing:
+	//  - EMPTY path: an explicit opt-out - the caller only reads a database another process owns
+	//    the migrations for (the login server reads world.db; the world server migrates it).
+	//    Nothing is applied, nothing is warned about (debug-logged only).
+	//  - NON-EMPTY path that is not a directory: a deployment fault - the caller meant to migrate
+	//    and its migrations are missing. Nothing is applied and it is logged as a warning.
+	// Both open successfully, which is what lets a database whose tables have not been authored
+	// yet still open. Returns false after logging on any failure - a server must not run on a
+	// half-migrated database.
 	[[nodiscard]] bool open(const std::filesystem::path& path,
 	                        const std::filesystem::path& migrations_dir);
 	void close();

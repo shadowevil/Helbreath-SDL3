@@ -5,10 +5,22 @@ state - without relaunching it per check. This captures the hard-won specifics (
 combat quirks, screen layouts, test fixtures) so you do not rediscover them.
 
 - **Tool reference** (schemas, install): `src/tools/agent_mcp/README.md`.
-- **Architecture / why**: `design/decisions.md` "agent test harness".
+- **Architecture / why**: `design/decisions/agent-test-harness.md`.
 - This file is the **operational playbook**: launch -> log in -> create a character -> play.
 
 ---
+
+**Contents** (kept whole on purpose - this is an operational playbook, and sections 4 and 7 are the
+ones that cost time when skipped):
+
+1. **How it fits together** - the client, the bridge, the MCP server.
+2. **Launch a client to drive** - the commands, the flags, and what to check first.
+3. **The tools (11)** - one line each.
+4. **Coordinates (READ THIS)** - logical vs output pixels; the single most expensive mistake here.
+5. **End-to-end** - log in -> world -> combat.
+6. **Known-good coordinates** - logical 640x480 menu positions.
+7. **Gotchas** - the expensive discoveries, including what the bridge CANNOT do.
+8. **Test fixtures + direct-wire check** - the raw-socket fallback when the MCP tools are absent.
 
 ## 1. How it fits together
 
@@ -78,6 +90,56 @@ Highlights:
 - **`hb_probe`** is your friend in-world (see next section).
 - `hb_key` names: `up down left right enter escape backspace delete home end tab` and letters
   `a c g h m o p r s u v w x z` and `plus minus`. `tab` toggles combat stance in-world.
+- **The arrow keys do NOT move the player.** They are accepted and do nothing in-world - measured
+  2026-09-03, 8 presses produced zero journal events of any kind, not even a rejection. **Movement
+  is click-only**, so anything needing sustained directional input (walking into a wall to provoke
+  a server `move_reject`) has no reachable input path: click-to-move pre-filters against the
+  client's own collision copy and never sends a step onto a blocked tile.
+
+## 3b. The journal (`hb_journal_drain`, `hb_subscribe`, `hb_stream`, `hb_journal_config`)
+
+The event ring. The design record is `design/plans/agent_bridge_streaming.md`; what follows is only
+what has actually bitten someone. All of it was measured 2026-09-03.
+
+- **A FILTERED drain consumes the cursor for the channels it filtered OUT.** This is the one that
+  looks like data loss and is not. `drain` walks oldest -> newest and returns the OLDEST `max`
+  matching events; when it truncates it sets `truncated: true` and rewinds the cursor to
+  `last_returned + 1`, so nothing matching your selector is ever skipped
+  (`agent_journal.cpp:289-300`). But an UNtruncated drain sets `cursor = m_next_seq` - deliberately
+  consuming the events your channel filter excluded, because "it asked not to see them". Measured:
+  `since:6422, max:5` returned 5 events and advanced the cursor by 381; the other 376 were on
+  channels the caller had filtered out, not events it lost.
+  **The consequence that bites:** after a filtered drain you cannot go back and drain a DIFFERENT
+  channel for that same window - its events are behind the cursor. Decide the channel set for a
+  window before you drain it, or drain unfiltered and filter client-side.
+  Note `dropped` will not flag this: `dropped` counts EVICTIONS. The truncation signal is the
+  separate `truncated` field, which the bridge does return.
+- **ONCE STREAMING IS ON, the MCP server drains behind your back on the same cursor.**
+  `src/tools/agent_mcp/agent_mcp.py` runs a background pump that calls `journal_drain` every
+  `JOURNAL_POLL_SECONDS` (0.25s) and folds any manual drain into its own cursor via
+  `note_external_drain`; without that fold "the pump and an explicit drain fight over the same
+  cursor and each sees half the events". **But the pump only starts once a host has subscribed** -
+  `hb_subscribe` or `hb_stream`, or setting a log level (`agent_mcp.py:272`, thread started in
+  `set_subscription`). A session that never enables streaming has NO pump, and its manual drains are
+  a private stream. Check which world you are in before blaming the pump for missing events - an
+  earlier revision of this bullet asserted the pump always runs, and that sent a tester chasing a
+  red herring.
+- **A large `max` blows the tool's output cap.** `max:2000` in a busy scene returned 155,616
+  characters and hard-failed on the token limit, spilling to a file that then needs `grep`. A slime
+  swarm generates 15-20 events/sec. Repeated identical events now collapse into one row carrying
+  `count` / `seq_last` / `t_ms_last` (a single event still serializes exactly as before), which is
+  what makes the 1000-event default affordable.
+- **`drain` has no regex filter**, only whole-channel selection - unlike `hb_subscribe`, which takes
+  `filter`/`exclude`. Narrowing to a couple of packet types means pulling a whole channel and
+  filtering client-side.
+- **`hb_journal_config` with no arguments errors** ("needs 'channels' and/or 'capacity'") rather than
+  reading back the current config, so there is no way to list the channels from the bridge. The
+  channel list is in `src/client/agent_journal.h`; read it there.
+- **`hb_wait_for`'s EVENT condition has no known working shape.** Its own description says
+  `{class, type, match?}`, but the live tool rejects both `class` and `channel` as the key and
+  rejects a string `match` ("condition 0 has a non-object 'match'"). Every attempted shape was
+  refused. Until this is pinned down, poll with `hb_journal_drain` instead. Unresolved - if you find
+  the shape that works, write it here.
 
 ## 4. Coordinates (READ THIS)
 
@@ -179,6 +241,13 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
   any warnings) and hand the visual check to the user.
 - **Passwords are hashed** in `player.db` - you cannot recover an existing account's password. Make a
   fresh account via the New Account page when you need known credentials.
+- **No sustained mouse-down, so no drag.** `agent_bridge.cpp`'s `click` injects move + button-down +
+  button-up atomically and there is no separate down/up command, so nothing that renders only while a
+  button is held is reachable. That includes the BAG window's item tooltip, which
+  `inventory_dialog.cpp::render_cursor_overlay` draws only while `m_drag_guid != 0` - plain hover just
+  lights a highlight. The reachable item tooltip is the CHARACTER window's, drawn on hover of an
+  equipped slot; double-click a bag item to equip it and hover the slot. Anything needing a drag (a
+  tooltip carried to a screen edge, cross-window item drags) is a user check.
 - **Screenshots are ~3.7 MB** full-window PNGs; prune `build/screenshots` when it grows (the 20 MB
   hygiene rule is suspended during a shot-heavy session, but clean up after).
 - **HUD clicks are consumed** before world commands; a click just outside a button falls through to the
@@ -188,6 +257,13 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
 
 - **Login (created via the bridge, persists in `bin/server/data/player.db`):** account `botprobe` /
   password `botpass1`, character `Botfighter` (warrior), spawns on the town map.
+- **Items:** `Botfighter` carries a 9-item inventory kit covering every optional tooltip row -
+  `dagger` x2 (damage + durability), `cape` / `wizard_hat` / `shirt` (defense + equip slot +
+  durability), `meat` x20 and `bread` x20 (use-effect line), `gold` x99605 and `slime_jelly` x50
+  (quantity line). Seeded 2026-09-03 into `player_items` by copying the `probehero` kit, because the
+  character shipped empty and that made every item-facing check unverifiable: no shop NPC is
+  reachable from the town spawn either (`tom`, the only interactable shop keeper, spawns on the
+  `bsmith_*` interiors), so an empty inventory means no way to raise an item tooltip at all.
 - **Attack target:** the `dummy` at tile (138,37) near the town spawn.
 - **Server DBs:** `bin/server/data/{player,world,gamedata}.db` (SQLite; read with Python `sqlite3`).
   **Open them WITH their `-wal`/`-shm` sidecars** - `player.db`'s main file is months stale and all recent

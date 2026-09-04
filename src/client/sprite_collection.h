@@ -37,6 +37,11 @@ public:
 	// Always-valid access; missing index -> one-time report + empty fallback sprite.
 	[[nodiscard]] sprite& operator[](std::size_t index);
 
+	// The sprite in `index`, or NULLPTR when that slot is a gap or out of range - the QUIET counterpart
+	// of operator[], which reports and substitutes the shared empty sprite. For a caller ASKING whether a
+	// slot is loaded rather than about to draw it, where a gap is an ordinary answer and not a fault.
+	[[nodiscard]] sprite* find(std::size_t index);
+
 	// Number of loaded slots (= sprite/action-sheet count of the group). 0 before load_group.
 	[[nodiscard]] std::size_t slot_count() const { return m_slots.size(); }
 

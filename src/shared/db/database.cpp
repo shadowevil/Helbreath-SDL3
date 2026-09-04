@@ -438,11 +438,23 @@ bool database::open(const std::filesystem::path& path, const std::filesystem::pa
 
 bool database::apply_migrations(const std::filesystem::path& migrations_dir)
 {
+	if (migrations_dir.empty())
+	{
+		// An EMPTY path is the deliberate opt-out: this caller reads the database but is not its
+		// migration authority, so it must not migrate it (the login server reads world.db for the
+		// char-select cache while the world server owns world.db's migrations - a second migrator
+		// races the owner at startup). Nothing is misconfigured, so this must never warn.
+		log::debug("{}: no migrations directory given - this process is not its migration authority",
+		           m_name);
+		return true;
+	}
+
 	std::error_code ec;
 	if (!std::filesystem::is_directory(migrations_dir, ec))
 	{
-		// No directory == no migrations. Legitimate for a database whose tables have not
-		// been authored yet; a server that needs tables will fail later, loudly.
+		// A NAMED directory that does not resolve is a deployment fault: the caller means to
+		// migrate and cannot. Legitimate only for a database whose tables have not been authored
+		// yet; a server that needs tables will fail later, loudly.
 		log::warning("{}: migrations directory not found: {} (no migrations applied)", m_name,
 		             migrations_dir.string());
 		return true;
