@@ -136,6 +136,29 @@ constexpr int armor_wear_per_hit = 1;
 // a stored current_durability below zero (the migration default -1) means "not yet initialized": the
 // instance predates the durability column and enters play at its definition's full durability.
 constexpr int durability_uninitialized = -1;
+// chat (design/plans/chat_system.md). Bytes stripped from BOTH ends of a line before it is judged
+// empty, so a wall of spaces is not a message.
+constexpr std::string_view chat_trim_bytes = " \t\r\n\v\f";
+// The printable ASCII window a chat line may carry, checked byte by byte after trimming. The whole
+// path is ASCII by design - emoji cross the wire as their literal ":shortcode:" text, never as
+// codepoints - so a byte outside this window means a malformed or hostile client, not a player.
+// Control bytes are refused alongside the high ones: an embedded newline would let a crafted line
+// forge a second "[Name]:" row in the faction log, which is exactly what the overlay's hanging
+// indent exists to prevent.
+constexpr unsigned char chat_printable_min = 0x20; // space
+constexpr unsigned char chat_printable_max = 0x7E; // '~'
+
+// Strip chat_trim_bytes from both ends of a chat line. Returns an empty view when nothing survives.
+[[nodiscard]] std::string_view trim_chat_text(std::string_view text)
+{
+	const std::size_t first = text.find_first_not_of(chat_trim_bytes);
+	if (first == std::string_view::npos)
+	{
+		return {};
+	}
+	return text.substr(first, text.find_last_not_of(chat_trim_bytes) - first + 1);
+}
+
 [[nodiscard]] bool known_contains(const std::vector<std::uint32_t>& ids, std::uint32_t id)
 {
 	return std::find(ids.begin(), ids.end(), id) != ids.end();
@@ -194,11 +217,12 @@ std::array<std::uint16_t, hb::shared::net::character_stat_count> to_wire_stats(c
 world_runtime::world_runtime(hb::shared::db::database& player, hb::shared::db::database& gamedata,
                              hb::shared::db::database& world, map_service& maps, creature_service& creatures,
                              item_service& items, dialogue_service& dialogue, shop_service& shops,
-                             sky_service& sky, const combat_config& combat, const leveling_config& leveling,
-                             const ground_item_config& ground, std::uint16_t interserver_port,
-                             std::uint16_t game_port, std::size_t max_players)
+                             sky_service& sky, chat_log& chat, const combat_config& combat,
+                             const leveling_config& leveling, const ground_item_config& ground,
+                             std::uint16_t interserver_port, std::uint16_t game_port,
+                             std::size_t max_players)
 	: m_player(player), m_gamedata(gamedata), m_world(world), m_maps(maps), m_creatures(creatures),
-	  m_items(items), m_dialogue(dialogue), m_shops(shops), m_sky(sky), m_combat(combat),
+	  m_items(items), m_dialogue(dialogue), m_shops(shops), m_sky(sky), m_chat_log(chat), m_combat(combat),
 	  m_leveling(leveling), m_ground(ground), m_interserver_port(interserver_port), m_game_port(game_port),
 	  m_max_players(max_players)
 {
@@ -840,6 +864,28 @@ void world_runtime::service_clients(double now)
 						handle_shop_repair(*client, *req);
 					}
 				}
+				else if (id == hb::shared::net::message_id::chat_send_request)
+				{
+					// the player said something: validate + rate-limit it, then broadcast it back out to
+					// everyone entitled to hear it (this speaker included - the client never self-echoes)
+					if (const auto req = hb::shared::net::chat_send_request::deserialize(incoming))
+					{
+						handle_chat(*client, *req, now);
+					}
+				}
+#ifdef DEF_CLAUDE_TESTING
+				else if (id == hb::shared::net::message_id::debug_kill_request)
+				{
+					// DEBUG: "kill the character I am playing", so that anything gated on death can be
+					// reached at all. Only from an entered session (this whole chain is the entered branch -
+					// pre-entry accepts nothing but world_enter_request) and only from a LIVING one; a corpse
+					// asking to die again is ignored. Debug builds only, both sides.
+					if (hb::shared::net::debug_kill_request::deserialize(incoming) && !client->dead)
+					{
+						handle_debug_kill(*client, now);
+					}
+				}
+#endif
 				continue;
 			}
 			// pre-entry: only a valid world-enter is accepted; anything else is ignored
@@ -3036,6 +3082,51 @@ void world_runtime::kill_player(client_session& session, double now)
 	log::info("player {} ({}) was killed and awaits revive", session.entity.id(), session.name);
 }
 
+#ifdef DEF_CLAUDE_TESTING
+void world_runtime::handle_debug_kill(client_session& session, double now)
+{
+	// DEBUG-ONLY death on request (debug_kill_request). Every line here mirrors the tail of creature_attack:
+	// the same hp zeroing, the same attack_event, the same entity_hp push, the same kill_player call. Nothing
+	// about the death itself is duplicated - the dead flag, the voided teleport, the dying pose and the log
+	// line all stay inside kill_player, which is what makes the resulting state indistinguishable from a
+	// creature's lethal blow. A parallel death routine would be worse than useless: it would test a path no
+	// real death takes.
+	//
+	// There is no attacker - nothing struck this player - so the event carries the "no entity" id, the same
+	// sentinel chat_message uses for a speaker that is not a visible entity. A client that cannot resolve the
+	// attacker plays no swing, which is exactly right here: the victim just dies, on their own screen and on
+	// every observer's.
+	constexpr std::uint32_t attacker_none = 0;
+	constexpr std::uint8_t flag_yes = 1; // attack_event's hit / killed flags
+
+	const int damage = session.current_hp; // the blow takes exactly what is left, so the number adds up
+	session.current_hp = 0;
+
+	hb::shared::net::attack_event event;
+	event.attacker_id = attacker_none;
+	event.target_id = session.entity.id();
+	event.attack_type = attack_type_basic;
+	event.hit = flag_yes;
+	event.killed = flag_yes;
+	event.damage = damage;
+	broadcast_attack(event, session.map_name, session.entity.tile_x(), session.entity.tile_y(),
+	                 session.entity.tile_x(), session.entity.tile_y());
+
+	// the victim's own hp bar, pushed exactly as a creature's killing blow pushes it
+	hb::shared::net::entity_hp hp;
+	hp.object_id = session.entity.id();
+	hp.hp = session.current_hp;
+	hp.max_hp = session.max_hp;
+	session.conn.queue_message(hp.serialize());
+
+	// say so loudly: a character that dies with no creature anywhere near it is otherwise an unexplainable
+	// line in the log, and this is the only thing that produces one.
+	log::debug("testing kill honoured for player {} ('{}') on request - no attacker, {} hp removed",
+	           session.entity.id(), session.name, damage);
+	kill_player(session, now);
+}
+#endif
+
 map_teleport world_runtime::revive_destination(const client_session& session) const
 {
 	namespace game = hb::shared::game;
@@ -4053,6 +4144,229 @@ void world_runtime::wear_item(client_session& session, hb::shared::net::inventor
 	          item.guid);
 }
 
+// --- chat (design/plans/chat_system.md) ---
+
+void world_runtime::handle_chat(client_session& session, const hb::shared::net::chat_send_request& request,
+                                double now)
+{
+	namespace net = hb::shared::net;
+	namespace game = hb::shared::game;
+	// EVERY rejection below drops the line, logs at debug, records it in the moderation log AND sends the
+	// speaker a chat_rejected naming the rule that refused it. The client mirrors most of these rules
+	// locally - it caps its input at chat_text_size, consumes the channel prefix itself, refuses a
+	// traveler's faction line and holds a 2 s send cooldown - so a legitimate player should trip none of
+	// them. The notice goes out anyway, for exactly that reason: one that ARRIVES is proof the client's
+	// own gate is missing, and that proof is the whole point. A rule enforced on one side only fails
+	// invisibly, and the player watches their words vanish with nothing said. The checks here are the
+	// authority either way.
+	//
+	// The moderation log takes every path too, rejections included - a spam or abuse investigation wants
+	// to see what was throttled, and it is the cheapest signal there is. The text recorded is RAW (never
+	// the trimmed copy), because a rejection is only interesting for what was actually sent. The notice
+	// and the log are different jobs: the log is read by a human months later, the notice by the speaker
+	// now, and they keep separate reason vocabularies.
+	const auto channel_byte = static_cast<std::uint8_t>(request.channel);
+	if (request.channel != net::chat_channel::say && request.channel != net::chat_channel::faction)
+	{
+		// the channel rides the wire as a raw byte, so an unknown value is reachable and must never
+		// fall through into the routing below
+		log::debug("chat dropped from '{}': unknown channel {}", session.name,
+		           static_cast<unsigned>(request.channel));
+		reject_chat(session, channel_byte, request.text, chat_reject_reason::bad_channel);
+		return;
+	}
+	if (request.text.size() > net::chat_text_size)
+	{
+		log::debug("chat dropped from '{}': {} bytes over the {}-byte cap", session.name,
+		           request.text.size(), net::chat_text_size);
+		reject_chat(session, channel_byte, request.text, chat_reject_reason::too_long);
+		return;
+	}
+	const std::string_view trimmed = trim_chat_text(request.text);
+	if (trimmed.empty())
+	{
+		log::debug("chat dropped from '{}': nothing left after trimming", session.name);
+		reject_chat(session, channel_byte, request.text, chat_reject_reason::empty);
+		return;
+	}
+	for (const char raw : trimmed)
+	{
+		const auto byte = static_cast<unsigned char>(raw);
+		if (byte < chat_printable_min || byte > chat_printable_max)
+		{
+			log::debug("chat dropped from '{}': byte 0x{:02x} is outside printable ASCII", session.name,
+			           static_cast<unsigned>(byte));
+			reject_chat(session, channel_byte, request.text, chat_reject_reason::not_printable);
+			return;
+		}
+	}
+	// --- who may speak (strongest gate first) ---
+	if (session.dead)
+	{
+		// A dead player says NOTHING - both channels, no exception (the user's call, 2026-09-04, over a
+		// proposal to allow faction so a corpse could call for a rez). Every other in-world handler already
+		// refuses a corpse; chat was the last one that did not. The client now mirrors this rule as well -
+		// the chat overlay refuses Enter while dead and shows a muted DEAD chip - so like every other gate
+		// here the notice is unreachable in normal play, and only a modified client can provoke one.
+		log::debug("chat dropped from '{}': a dead player may not speak on any channel", session.name);
+		reject_chat(session, channel_byte, request.text, chat_reject_reason::dead);
+		return;
+	}
+	const game::faction side = session.entity.get_faction();
+	if (request.channel == net::chat_channel::faction && side == game::faction::traveler)
+	{
+		// a traveler READS both faction channels and speaks on neither; the input line already says so,
+		// so reaching here means the client ignored it
+		log::debug("chat dropped from '{}': a traveler may not speak on the faction channel", session.name);
+		reject_chat(session, channel_byte, request.text, chat_reject_reason::traveler_faction);
+		return;
+	}
+	if (!take_chat_token(session, now))
+	{
+		log::debug("chat dropped from '{}': rate limited (1 line per {}s, burst {})", session.name,
+		           chat_rate_period_seconds, chat_rate_burst);
+		reject_chat(session, channel_byte, request.text, chat_reject_reason::rate_limited);
+		return;
+	}
+	net::chat_message line;
+	line.speaker_id = session.entity.id(); // always the real entity id - a receiver that does not know
+	                                       // it simply draws no bubble
+	line.speaker_name = session.name;      // RAW: server-authored content is never localized on the wire
+	line.channel = request.channel;
+	line.speaker_side = static_cast<std::uint8_t>(side);
+	line.text = std::string(trimmed); // shortcodes stay unresolved - substitution is a client render step
+	const int recipients = broadcast_chat(session, line);
+	// logged AFTER the broadcast so the record carries the real reach; the accepted text is the TRIMMED
+	// line, which is what actually crossed the wire to the recipients
+	log_chat_line(session, channel_byte, line.text, chat_reject_reason::accepted, recipients);
+}
+
+void world_runtime::reject_chat(client_session& session, std::uint8_t channel, std::string_view raw_text,
+                                chat_reject_reason reason)
+{
+	namespace net = hb::shared::net;
+	if (reason == chat_reject_reason::accepted)
+	{
+		return; // not a refusal - an accepted line is logged by handle_chat with its real reach
+	}
+	log_chat_line(session, channel, raw_text, reason, 0);
+	// The moderation log's vocabulary and the wire's are deliberately separate: the log's names are read
+	// by a human months later and are a contract with whatever parses those files, the wire's are read by
+	// the client now. This switch is the only bridge between them, and it is written out in full rather
+	// than defaulted so a reason added on either side shows up here as a missing case in review.
+	net::chat_rejected notice;
+	switch (reason)
+	{
+	case chat_reject_reason::rate_limited:
+		notice.reason = net::chat_reject::rate_limited;
+		break;
+	case chat_reject_reason::too_long:
+		notice.reason = net::chat_reject::too_long;
+		break;
+	case chat_reject_reason::not_printable:
+		notice.reason = net::chat_reject::not_printable;
+		break;
+	case chat_reject_reason::empty:
+		notice.reason = net::chat_reject::empty;
+		break;
+	case chat_reject_reason::traveler_faction:
+		// the log names the RULE that fired, the wire names what the speaker lacks: one refusal, two
+		// audiences, which is why neither vocabulary is derived from the other
+		notice.reason = net::chat_reject::no_faction;
+		break;
+	case chat_reject_reason::bad_channel:
+		notice.reason = net::chat_reject::bad_channel;
+		break;
+	case chat_reject_reason::dead:
+		notice.reason = net::chat_reject::dead;
+		break;
+	case chat_reject_reason::accepted:
+	default:
+		return; // unreachable (guarded above), and an unmapped reason tells the speaker nothing false
+	}
+	// THE SPEAKER ONLY. A refusal is not content: nobody else needs to know, and broadcasting one would
+	// hand a spammer an amplifier. It carries the reason and no text - the client still has what it typed.
+	session.conn.queue_message(notice.serialize());
+}
+
+int world_runtime::broadcast_chat(const client_session& speaker, const hb::shared::net::chat_message& line)
+{
+	const hb::shared::net::message serialized = line.serialize();
+	const std::uint32_t speaker_id = speaker.entity.id();
+	const hb::shared::game::faction speaker_side = speaker.entity.get_faction();
+	int recipients = 0;
+	for (client_session& observer : m_clients)
+	{
+		if (!observer.entered)
+		{
+			continue;
+		}
+		bool hears = false;
+		if (line.channel == hb::shared::net::chat_channel::say)
+		{
+			// A say bubble is an on-character overlay, so a recipient can only render it if it already
+			// KNOWS the speaker's entity - the same gate broadcast_equipment_change uses for the other
+			// on-character visual. That known set is the interest radius itself, reconciled by stream_to
+			// on every step, so this reuses the existing notion of visibility rather than inventing a
+			// second one. Faction is irrelevant here: say is the one channel both sides share.
+			hears = &observer == &speaker || known_contains(observer.known_ids, speaker_id);
+		}
+		else
+		{
+			// faction: server-wide, never limited by map or sight. The speaker's own side hears it (which
+			// covers the speaker), and a traveler reads BOTH sides' channels.
+			const hb::shared::game::faction side = observer.entity.get_faction();
+			hears = side == speaker_side || side == hb::shared::game::faction::traveler;
+		}
+		if (hears)
+		{
+			observer.conn.queue_message(serialized);
+			++recipients;
+		}
+	}
+	log::debug("chat from '{}' on channel {}: {} recipient(s)", speaker.name,
+	           static_cast<unsigned>(line.channel), recipients);
+	return recipients;
+}
+
+void world_runtime::log_chat_line(const client_session& session, std::uint8_t channel,
+                                  std::string_view text, chat_reject_reason reason, int recipients)
+{
+	chat_log_entry entry;
+	// The ACCOUNT id is the field that matters: bans are per account, and a character name is the
+	// first thing a bad actor changes.
+	entry.account_id = session.account_id;
+	entry.character_id = session.character_id;
+	entry.character = session.name;
+	entry.side = session.entity.get_faction();
+	entry.channel = channel;
+	entry.map = session.map_name;
+	entry.x = session.entity.tile_x();
+	entry.y = session.entity.tile_y();
+	entry.text = std::string(text);
+	entry.reason = reason;
+	entry.recipients = recipients;
+	m_chat_log.write(entry);
+}
+
+bool world_runtime::take_chat_token(client_session& session, double now)
+{
+	if (session.chat_tokens_seconds <= 0.0)
+	{
+		session.chat_tokens_seconds = now; // first line of the session: the bucket is already full
+	}
+	const double elapsed = std::max(0.0, now - session.chat_tokens_seconds);
+	session.chat_tokens_seconds = now;
+	session.chat_tokens = std::min(static_cast<double>(chat_rate_burst),
+	                               session.chat_tokens + elapsed / chat_rate_period_seconds);
+	if (session.chat_tokens < 1.0)
+	{
+		return false;
+	}
+	session.chat_tokens -= 1.0;
+	return true;
+}
+
 world_runtime::client_session* world_runtime::nearest_player(const npc& subject, int radius)
 {
 	client_session* best = nullptr;
@@ -5020,6 +5334,11 @@ int world_runtime::run(double run_seconds)
 			m_sky.save(); // the periodic checkpoint IS the crash tolerance (no shutdown signal)
 		}
 
+		// the chat moderation log: push the buffered records to the OS on its own ~1s cadence and roll
+		// the day file at UTC midnight. Cheap per tick - it does real work about once a second, and
+		// never fsyncs, so the chat path never waits on a disk.
+		m_chat_log.update(now);
+
 		// fire teleports whose mover finished sliding on the 2ms POLL (not the 50ms sim tick): a teleport that
 		// is ready otherwise waited up to a full tick for the warp to land. Cheap (a timestamp check per
 		// session); the warp + AOI it queues flush in the service_clients pass immediately below.
@@ -5052,6 +5371,7 @@ int world_runtime::run(double run_seconds)
 	save_all_players();   // flush every live player position on a clean shutdown
 	save_all_creatures(); // and the live creature population
 	m_sky.save();         // and the clock + per-map weather, so the sky resumes where it left off
+	m_chat_log.flush();   // and every buffered moderation record (the destructor flushes too, belt and braces)
 	m_clients.clear();
 	m_peers.clear();
 	m_game_listener.close();

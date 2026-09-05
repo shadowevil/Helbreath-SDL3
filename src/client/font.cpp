@@ -614,46 +614,16 @@ void font::draw_text_shadowed(renderer& target, std::string_view text, int x, in
 
 std::vector<std::string> font::wrap_text(std::string_view text, int max_width) const
 {
-	std::vector<std::string> lines;
-	std::string current;
+	return wrap_text_hanging(text, max_width, max_width);
+}
 
-	std::size_t position = 0;
-	while (position < text.size())
-	{
-		// take the next word (or run of spaces collapses to the break)
-		std::size_t word_end = text.find(' ', position);
-		if (word_end == std::string_view::npos)
-		{
-			word_end = text.size();
-		}
-		const std::string_view word = text.substr(position, word_end - position);
-		position = (word_end < text.size()) ? word_end + 1 : word_end;
-
-		std::string candidate = current.empty() ? std::string(word)
-		                                        : current + " " + std::string(word);
-		if (measure_text(candidate) <= max_width || current.empty())
-		{
-			// force-break a single word that is wider than the whole line
-			while (measure_text(candidate) > max_width && candidate.size() > 1)
-			{
-				std::size_t cut = candidate.size() - 1;
-				while (cut > 1 && measure_text(std::string_view(candidate).substr(0, cut)) > max_width)
-				{
-					--cut;
-				}
-				lines.push_back(candidate.substr(0, cut));
-				candidate = candidate.substr(cut);
-			}
-			current = std::move(candidate);
-		}
-		else
-		{
-			lines.push_back(std::move(current));
-			current = word;
-		}
-	}
-	lines.push_back(std::move(current));
-	return lines;
+std::vector<std::string> font::wrap_text_hanging(std::string_view text, int first_width,
+                                                 int continuation_width) const
+{
+	// the shared algorithm (font.h), measured through this face. The chat surfaces run the same one with
+	// an emoji-aware measurer, so the two can never wrap the same line differently.
+	return wrap_text_measured(text, first_width, continuation_width,
+	                          [this](std::string_view candidate) { return measure_text(candidate); });
 }
 
 int font::measure_text(std::string_view text) const

@@ -15,7 +15,7 @@ ones that cost time when skipped):
 
 1. **How it fits together** - the client, the bridge, the MCP server.
 2. **Launch a client to drive** - the commands, the flags, and what to check first.
-3. **The tools (11)** - one line each.
+3. **The tools (21)** - one line each, then the testing kill (3a) and the journal (3b).
 4. **Coordinates (READ THIS)** - logical vs output pixels; the single most expensive mistake here.
 5. **End-to-end** - log in -> world -> combat.
 6. **Known-good coordinates** - logical 640x480 menu positions.
@@ -78,16 +78,19 @@ appear as `mcp__helbreath-client__hb_*` and the workbench tools. Key facts:
   one JSON object per line (see section 8). (Direct-wire is a fallback, not the normal path - drive via
   the `mcp__helbreath-client__*` tools once they are loaded.)
 
-## 3. The tools (11)
+## 3. The tools (21)
 
 `hb_ping`, `hb_get_state`, `hb_probe`, `hb_screenshot {name?}`, `hb_mouse_move {x,y,space?}`,
-`hb_click {x,y,space?,right?,shift?,ctrl?}`, `hb_key {name,shift?,ctrl?}`, `hb_text {value}`,
-`hb_set_text {value}`, `hb_wheel {x,y,space?,notches}`, `hb_wait {ms}`. Full schemas in the README.
+`hb_click {x,y,space?,right?,shift?,ctrl?}`, `hb_mouse_down` / `hb_mouse_up` (same arguments as
+`hb_click`), `hb_key {name,shift?,ctrl?,repeat?}`, `hb_text {value}`, `hb_set_text {value}`,
+`hb_wheel {x,y,space?,notches}`, `hb_wait {ms}`, `hb_kill_player`. Full schemas in the README.
 
 Highlights:
 - **`hb_screenshot`** auto-saves to `build/screenshots/` AND returns the PNG inline. Optional `name` stem.
 - **`hb_set_text`** clears then types - use it, not `hb_text`, for a field that may be prefilled.
 - **`hb_probe`** is your friend in-world (see next section).
+- **`hb_kill_player`** is the only route to a death-gated behaviour - it ASKS the server to kill you
+  (section 3a), it does not fake death locally.
 - `hb_key` names: `up down left right enter escape backspace delete home end tab` and letters
   `a c g h m o p r s u v w x z` and `plus minus`. `tab` toggles combat stance in-world.
 - **The arrow keys do NOT move the player.** They are accepted and do nothing in-world - measured
@@ -95,6 +98,37 @@ Highlights:
   is click-only**, so anything needing sustained directional input (walking into a wall to provoke
   a server `move_reject`) has no reachable input path: click-to-move pre-filters against the
   client's own collision copy and never sends a step onto a blocked tile.
+
+## 3a. Dying on purpose (`hb_kill_player`)
+
+**Why it exists:** without it, nothing gated on player death is testable at all. The server sets
+`client_session::dead` only when a creature lands a lethal blow, there is no HP-set and no god-mode
+anywhere, and reaching a monster from the town spawn is a multi-map walk with no return teleport - so
+the server's dead chat gate, the revive flow, corpse rendering for observers and the death UI were all
+unreachable from a test. This is the one way in.
+
+**It is a REQUEST, not a local state change.** `hb_kill_player` makes the client send
+`debug_kill_request` (`0x00F1`, no payload) and set nothing at all. The server kills through its own
+existing `kill_player` path and pushes back the ordinary `attack_event{attacker_id = 0, target_id =
+<self>, hit = 1, killed = 1, damage = <hp removed>}` followed by `entity_hp{hp = 0}` - the same two
+messages a creature's killing blow sends - and THOSE are what put the client into the dead state. So
+the dead state you get is a real one; the two sides cannot disagree about whether the player is dead,
+which a client-side "pretend I died" would have guaranteed they did. `attacker_id = 0` is the "no
+entity" sentinel (the same one `chat_message` uses): nothing struck the player, the client resolves the
+attacker to `nullptr`, and so no swing pose and no swing sound play for the victim or any observer.
+
+Both halves are `DEF_CLAUDE_TESTING` - a release build contains neither the send nor the handling.
+
+Using it:
+- **It returns when the request is SENT, not when the player is dead.** Allow a round-trip - a
+  `hb_wait {ms:500}` - before `hb_get_state` or a screenshot, or you will capture a living character.
+- **Only from the entered world, and only while alive.** The client refuses otherwise
+  (`kill_player needs an entered world with a live server connection`) and the server ignores a
+  corpse asking to die again.
+- What lands: the dying pose (held on its final frame), the "You have died" window, the chat
+  overlay's muted `DEAD` chip with Enter refused, and `client_session::dead` server-side. Get back up
+  with the window's **Revive** button, exactly as after a real death.
+- It is batchable, so `kill -> wait -> screenshot` is one `hb_batch` call.
 
 ## 3b. The journal (`hb_journal_drain`, `hb_subscribe`, `hb_stream`, `hb_journal_config`)
 
@@ -241,22 +275,44 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
   any warnings) and hand the visual check to the user.
 - **Passwords are hashed** in `player.db` - you cannot recover an existing account's password. Make a
   fresh account via the New Account page when you need known credentials.
-- **No sustained mouse-down, so no drag.** `agent_bridge.cpp`'s `click` injects move + button-down +
-  button-up atomically and there is no separate down/up command, so nothing that renders only while a
-  button is held is reachable. That includes the BAG window's item tooltip, which
-  `inventory_dialog.cpp::render_cursor_overlay` draws only while `m_drag_guid != 0` - plain hover just
-  lights a highlight. The reachable item tooltip is the CHARACTER window's, drawn on hover of an
-  equipped slot; double-click a bag item to equip it and hover the slot. Anything needing a drag (a
-  tooltip carried to a screen edge, cross-window item drags) is a user check.
-- **Screenshots are ~3.7 MB** full-window PNGs; prune `build/screenshots` when it grows (the 20 MB
-  hygiene rule is suspended during a shot-heavy session, but clean up after).
+- **A drag is `hb_mouse_down` -> `hb_mouse_move` -> `hb_mouse_up`, in ONE `hb_batch`.** `click` still
+  injects move + button-down + button-up atomically, so it can never express a drag; the two halves
+  are their own commands (`mouse_down` / `mouse_up` on the wire, same `x,y,space,right,shift,ctrl`).
+  Batch the whole gesture: between two tool calls the client sits holding the button, and a release
+  that never arrives leaves the next test driving a client mid-drag. Nothing tracks the button on the
+  bridge side - the screens hold that state, exactly as they do for a real mouse - so an unmatched
+  `mouse_down` is YOUR unmatched press to release. This is what makes the drag-only surfaces
+  reachable: the chat resize grip (drag the corner, watch the clamps), and the BAG window's item
+  tooltip, which `inventory_dialog.cpp::render_cursor_overlay` draws only while `m_drag_guid != 0`
+  (plain hover just lights a highlight). Example, dragging the chat grip 60 logical px right and down:
+  ```json
+  [{"tool":"hb_mouse_down","arguments":{"x":381,"y":110}},
+   {"tool":"hb_mouse_move","arguments":{"x":411,"y":140}},
+   {"tool":"hb_mouse_move","arguments":{"x":441,"y":170}},
+   {"tool":"hb_mouse_up","arguments":{"x":441,"y":170}}]
+  ```
+  Move in SEVERAL steps, not one: a grip that tracks the pointer per motion event gets one sample from
+  a single jump, and a drag that must cross a threshold may never register it.
+- **Screenshots are ~3.7 MB** full-window PNGs, so five of them exhaust a quarter of the budget.
+  **The 20 MB cap on `build/screenshots` is HARD and has no shot-heavy exemption** - a binding user
+  rule, restated 2026-09-03 in `CLAUDE.md`. This line previously claimed the rule was suspended during
+  a shot-heavy session; it was stale and wrong. Crop to the region you are asserting on rather than
+  keeping full frames, and prune as you go rather than at the end - passes have peaked at 190 MB and
+  300 MB by deferring it.
 - **HUD clicks are consumed** before world commands; a click just outside a button falls through to the
   world (probe reports `on_hud` / `on_stance_button` so you can tell).
 
 ## 8. Test fixtures + direct-wire check
 
 - **Login (created via the bridge, persists in `bin/server/data/player.db`):** account `botprobe` /
-  password `botpass1`, character `Botfighter` (warrior), spawns on the town map.
+  password `botpass1`, characters `Botfighter` (warrior, **traveler**, the kitted one), `Corwin`
+  (**Elvine**), `Isolde` (**Elvine**) and `Sigrun` (**Aresden**). The account is now 4/4 slots - a
+  further test character needs a new account. The three factioned ones were minted by hand
+  (`stage/server/db/dev/player_chat_faction_fixture.sql`) because faction selection is unbuilt and
+  `characters.faction` has no writer in the codebase; two Elvine on purpose, since a lone member of a
+  side can only ever see its own echo, which tests nothing. `Botfighter` is deliberately LEFT a
+  traveler: a factioned character's Escape-recall goes to its home town, which would move it off the
+  `default` map where the practice dummy lives.
 - **Items:** `Botfighter` carries a 9-item inventory kit covering every optional tooltip row -
   `dagger` x2 (damage + durability), `cape` / `wizard_hat` / `shirt` (defense + equip slot +
   durability), `meat` x20 and `bread` x20 (use-effect line), `gold` x99605 and `slime_jelly` x50
@@ -265,6 +321,34 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
   reachable from the town spawn either (`tom`, the only interactable shop keeper, spawns on the
   `bsmith_*` interiors), so an empty inventory means no way to raise an item tooltip at all.
 - **Attack target:** the `dummy` at tile (138,37) near the town spawn.
+- **A first-character-sensitive behaviour needs that character in its OWN `hb_text` call.** A
+  multi-character `hb_text` arrives as ONE text-input event, so per-keystroke logic never runs on the
+  head of the string: `hb_text "!hello"` leaves a literal bang in the chat field on the SAY channel,
+  while `hb_text "!"` then `hb_text "hello"` consumes it and flips to FACTION. This has produced a
+  false "invoker consumption is broken" finding twice now. The same trap applies to anything keyed on
+  position zero, and to paste.
+- **There is no way to inject a raw WIRE packet into a connected GUI client.** The bridge injects
+  synthetic input only, so a server message the client cannot be provoked into causing - a
+  `chat_rejected` whose reason the client gates locally - can be seen on a raw socket but never seen
+  RENDERING. A standalone game-wire client is the workaround:
+  `working/.claude-working/raw_wire_client.py` is one, built by reverse-engineering the login ->
+  enter_game -> world_enter handshake and the `fixed_string` vs length-prefixed `string` framing out
+  of `protocol.cpp`.
+- **Character-select slot order is NOT the order anyone lists the characters in.** It is
+  `Botfighter` slot0 (136,142), `Corwin` slot1 (319,142), `Sigrun` slot2 (502,142), `Isolde` slot3
+  (136,222) - note Sigrun and Isolde are the other way round from every prose list of them. Selecting
+  the wrong character silently gives you the wrong faction, which invalidates a whole routing test.
+- **Drive an extra client over ONE long-lived socket, not a `python -c` per command.** Spawning a
+  process per call costs real seconds, which repeatedly ate into a say bubble's 6-second life and
+  produced false "the bubble is already gone" readings. One persistent connection per client.
+- **Multi-instance testing: never share a screenshot between clients.** Two clients launched with
+  identical arguments came up at DIFFERENT window sizes (1440x1080 and 1920x1080; cause unidentified,
+  possibly `bin/client/client.json` being absent). A `space:"window"` pixel measured off one client's
+  screenshot therefore aims at the wrong logical point in another, silently - it does not error, it
+  just clicks the wrong thing. That is what produced a wrong character selection and, from there,
+  bug 0004. Take a screenshot PER CLIENT, or use bare LOGICAL coordinates for menu screens:
+  `character_select_screen.cpp::entry_rect()` gives the slot centres as slot0 (136,142),
+  slot1 (319,142), slot2 (502,142), slot3 (136,222).
 - **Server DBs:** `bin/server/data/{player,world,gamedata}.db` (SQLite; read with Python `sqlite3`).
   **Open them WITH their `-wal`/`-shm` sidecars** - `player.db`'s main file is months stale and all recent
   state lives in the WAL, so a copied file or an `immutable=1` open silently returns old data (this has
@@ -288,4 +372,5 @@ print(call("get_state"))
 print(call("probe_point", {"x": 960, "y": 540, "space": "window"}))
 ```
 Client-side command names map to the tools (`probe_point` = `hb_probe`, `set_text` = `hb_set_text`,
+`kill_player` = `hb_kill_player` (no arguments; replies `{"sent": true}`),
 `mouse_move`/`click`/`wheel`/`key`/`text`/`screenshot`/`get_state`/`ping`).

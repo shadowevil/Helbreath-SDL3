@@ -136,6 +136,11 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 	try
 	{
 		m_font_damage = &m_fonts->pin(font_face::damage, damage_text_height, font_density::screen);
+		// The COLOUR emoji face, also at SCREEN density. Chat is its per-frame consumer (the log, the
+		// input line, the picker and the say bubbles), and a lazily minted full-colour atlas is one the
+		// cache's LRU may evict while a caller still holds the reference - so it is pinned, which also
+		// mints it under the loading screen instead of on the first line somebody types.
+		m_font_emoji = &m_fonts->pin(font_face::emoji, emoji_store::emoji_face_height, font_density::screen);
 	}
 	catch (const std::exception& error)
 	{
@@ -167,7 +172,7 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 	m_screen_context.emplace(screen_context{m_ui_screens, m_ui_widgets, m_item_atlases, m_object_sprites,
 	                                        m_object_shadows, m_effect_player, screen_faces->regular,
 	                                        screen_faces->bold, screen_faces->title, *m_font_damage,
-	                                        screen_faces->label, screen_faces->icon, *m_fonts,
+	                                        screen_faces->label, screen_faces->icon, *m_font_emoji, *m_fonts,
 	                                        m_screen_manager,
 	                                        target, asset_root, *m_assets, m_session, *m_content_cache,
 	                                        [this]() { m_quit_requested = true; }, *m_entities,
@@ -324,10 +329,14 @@ helbreath_game::bound_fonts helbreath_game::pin_fonts(font_density density)
 	// The four faces every screen draws with, at one density. The label face is the same body face at a
 	// smaller logical size - which is the point of a size cache: a size is an argument, not a font.
 	//
-	// The COLOUR emoji face is deliberately NOT pinned. Pinning it cost ~25 ms of boot, half a mebibyte
-	// of VRAM and a full re-bake on every resolution AND UI-scale change, for a face nothing draws in a
-	// release build - and the lazy path (fonts.at(font_face::emoji, ...)) exists for exactly this. It
-	// goes back on this list when chat emoji ships and there is a per-frame consumer to justify it.
+	// The COLOUR emoji face is NOT on this list, but it is no longer unpinned either: chat emoji shipped,
+	// so it is pinned once at SCREEN density in initialize() beside the damage face. It is not here
+	// because this function is called for BOTH densities and the emoji face has no dialog-density
+	// consumer - the say bubbles draw at screen density and the scaled chat block resolves its own size
+	// through the cache. MEASURED at the 1920x1080 default (x2.25 device scale, 60 authored codepoints):
+	// 12.79 ms and a 256x256 colour atlas at 256 KiB, once at boot and again on a resolution change.
+	// That is well under the ~25 ms / half a mebibyte the old note quoted for pinning it at BOTH
+	// densities, and it now buys a face something draws every frame.
 	return bound_fonts{m_fonts->pin(font_face::body, body_text_height, density),
 	                   m_fonts->pin(font_face::body_bold, body_text_height, density),
 	                   m_fonts->pin(font_face::body, label_text_height, density),
@@ -494,6 +503,11 @@ std::string helbreath_game::agent_reload_pivots(std::string_view archive, std::s
                                                 std::string_view dir)
 {
 	return pivot_reload_json(m_pivot_reload.reload(pivot_groups(), archive, entry, dir));
+}
+
+bool helbreath_game::agent_debug_kill()
+{
+	return m_screen_manager.current_screen_debug_kill();
 }
 #endif
 

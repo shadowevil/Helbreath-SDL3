@@ -29,6 +29,23 @@ This convention is **only** for packed protocol structures. All other structs fo
   matching the code that reads them.
 - All file and directory names lowercase (repo-wide rule; see `design/decisions.md`).
 
+### Shared label namespaces in `lang.json`
+
+Some labels name a SHARED enum code rather than one screen's wording, and those live in one
+namespace that every consumer reads - never a private copy per feature. Two keys for one word is two
+places to translate and one more thing that can drift.
+
+- **`world.faction.*`** is the faction namespace. The bare town names `world.faction.aresden` and
+  `world.faction.elvine` are the canonical labels: use them for anything that has to name a side.
+  The compound forms beside them (`world.faction.aresden_civilian` / `_combatant` / `_criminal`, plus
+  `traveler`, `neutral`, `enemy`) are the hover nameplate's own phrasing and are deliberately whole
+  strings - do NOT recompose them from the bare names, because word order varies by language.
+- Added 2026-09-04 when the chat system minted a private `chat.side.*` pair for the same two words.
+  It was deleted and pointed here. Anything that needs a side's name next joins this namespace.
+
+The test for whether a label belongs here: would a second, unrelated feature need the same word for
+the same enum value? If yes it is shared; if it is this screen's phrasing, it is not.
+
 ---
 
 ## 13. Logging

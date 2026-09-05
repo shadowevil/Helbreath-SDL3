@@ -75,9 +75,17 @@ constexpr float action_bar_scale_reference = 0.95f;
 // stays put. It scales the dialog windows ONLY - NOT the action bar (which keeps its own
 // action_bar_scale), the HUD/minimap, or the full-screen menu screens. Same sanctioned render-time
 // draw-scale exception as action_bar_scale (the user drives it live, so it cannot be baked on the asset).
-// 100% applies NO scaling (native size); 50% is half, 200% is double.
+// 100% applies NO scaling (native size); 50% is half, 150% is half again.
+//
+// The CEILING IS 150%, not 200% (user's call, 2026-09-04). At 200% the chat block with the emoji picker
+// open ran ~16 logical px past the bottom of the 480-tall view, which falls straight out of chat's own
+// "scale about the anchor corner so it grows down and right" rule - flipping the picker above the input
+// to dodge it would contradict the pivot, so the ceiling moved instead. This is a GLOBAL setting, so it
+// caps every dialog window and not just chat: anything that only broke above 150% is now unreachable.
+// A stored 1.75 / 2.0 from an older client.json is clamped here on load (load_graphics_settings) and
+// lands exactly on the 150% preset, so a stale file never falls off the option list.
 constexpr float min_ui_scale = 0.5f;
-constexpr float max_ui_scale = 2.0f;
+constexpr float max_ui_scale = 1.5f;
 constexpr float ui_scale_step = 0.25f;
 constexpr float default_ui_scale = 1.0f;
 
@@ -85,6 +93,15 @@ constexpr float default_ui_scale = 1.0f;
 // so the slider's "100%" maps to 75% of the native size on screen - a clean uniform 25% reduction that keeps
 // a 100% default reading correctly, applied at render only (no rebake). See effective_ui_scale.
 constexpr float ui_scale_reference = 0.75f;
+
+// The CHAT overlay (the faction log, the input line and the emoji picker) rides the same ui_scale slider
+// but takes its own reference of 1.0, not the dialogs' 0.75. The 0.75 exists so baked dialog ART reads
+// right at a 100% default; chat has no baked art at all - every number in it is authored directly in
+// logical px (design/plans/chat_system.md) - so borrowing that factor would render the whole block a
+// quarter smaller than the sizes the spec names. Same precedent as action_bar_scale_reference, which
+// carries its own 0.95 for the mirror-image reason. The SAY BUBBLES are outside this entirely: they
+// belong to a character in the world, like the HUD and the minimap.
+constexpr float chat_scale_reference = 1.0f;
 
 // The stored UI scale clamped to the supported range. This is the USER-FACING value (what the Settings
 // dropdown shows / persists); the value actually applied at render time is effective_ui_scale below.
@@ -114,6 +131,15 @@ constexpr float default_cursor_scale = 1.0f;
 // "100%" on the cursor slider renders at half the native bake (see the comment above) - applied at render
 // only, no rebake. See effective_cursor_scale.
 constexpr float cursor_scale_reference = 0.5f;
+
+// The live scale ACTUALLY APPLIED to the chat overlay: the same clamped user value the dialogs read,
+// times chat's own reference. Resolved through one helper for the same reason effective_ui_scale is -
+// the draw scope, the pointer hit-test that pulls a click back through it, and the font atlas the block
+// resolves all have to agree, and a mismatch there means clicks landing where nothing is drawn.
+[[nodiscard]] inline float effective_chat_scale(float ui_scale)
+{
+	return clamp_ui_scale(ui_scale) * chat_scale_reference;
+}
 
 [[nodiscard]] inline float effective_action_bar_scale(float action_bar_scale)
 {

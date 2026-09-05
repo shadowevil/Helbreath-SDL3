@@ -108,9 +108,15 @@ This is the whole job, so it is spelled out.
 
 # Fixtures
 
-- Account `botprobe` / password `botpass1`, character `Botfighter` (warrior), spawns on the town map.
-  Passwords in `player.db` are hashed, so an existing account's password cannot be recovered - make a
-  fresh account through the New Account page if you need different credentials.
+- Account `botprobe` / password `botpass1`, four characters: `Botfighter` (warrior, **traveler**,
+  carries the item kit), `Corwin` (**Elvine**), `Isolde` (**Elvine**), `Sigrun` (**Aresden**). Pick at
+  character select. The account is full at 4/4 - another character needs a new account. Passwords in
+  `player.db` are hashed, so an existing account's password cannot be recovered - make a fresh account
+  through the New Account page if you need different credentials.
+- **Faction is a hand-placed fixture, not something the game sets.** Faction selection is unbuilt and
+  `characters.faction` has no writer anywhere, so the values came from
+  `stage/server/db/dev/player_chat_faction_fixture.sql` (idempotent, re-runnable, servers may stay
+  up). A character already in the world keeps the faction its session loaded - log out and back in.
 - A practice `dummy` at tile **(138,37)** near the town spawn, attackable. Real monsters spawn on
   other maps.
 - **Peace stance deals ZERO damage** and plays a bow motion; only combat stance lands hits. Toggle

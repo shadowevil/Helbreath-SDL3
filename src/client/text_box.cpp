@@ -1,7 +1,9 @@
 #include "text_box.h"
 
 #include "clipboard.h"
+#include "emoji_text.h"
 #include "panel.h"
+#include "ui_colors.h"
 
 #include <algorithm>
 #include <utility>
@@ -31,7 +33,7 @@ bool is_printable_ascii(char character)
 } // namespace
 
 text_box::text_box(rect bounds, font& text_font, bool masked, std::size_t max_length)
-	: m_bounds(bounds), m_font(text_font), m_masked(masked), m_max_length(max_length)
+	: m_bounds(bounds), m_font(&text_font), m_masked(masked), m_max_length(max_length)
 {
 }
 
@@ -77,10 +79,41 @@ std::string text_box::display_string() const
 	return std::string(m_value.size(), mask_character);
 }
 
+bool text_box::emoji_tokens() const
+{
+	// a masked field shows one star per byte, so a shortcode inside it is not a glyph and must not
+	// become one edit unit either - the star count would stop matching the password
+	return m_emoji_face != nullptr && !m_masked;
+}
+
+int text_box::measure_display(std::string_view shown) const
+{
+	return emoji_tokens() ? emoji_text::measure(*m_font, *m_emoji_face, shown)
+	                      : m_font->measure_text(shown);
+}
+
+std::size_t text_box::step_back(std::size_t index) const
+{
+	if (index == 0)
+	{
+		return 0;
+	}
+	return emoji_tokens() ? emoji_text::previous_edit_index(m_value, index) : index - 1;
+}
+
+std::size_t text_box::step_forward(std::size_t index) const
+{
+	if (index >= m_value.size())
+	{
+		return m_value.size();
+	}
+	return emoji_tokens() ? emoji_text::next_edit_index(m_value, index) : index + 1;
+}
+
 int text_box::caret_pixel(std::size_t index) const
 {
 	const std::string shown = display_string();
-	return m_font.measure_text(std::string_view{shown.data(), std::min(index, shown.size())});
+	return measure_display(std::string_view{shown.data(), std::min(index, shown.size())});
 }
 
 std::size_t text_box::index_from_pixel(int local_x) const
@@ -88,15 +121,19 @@ std::size_t text_box::index_from_pixel(int local_x) const
 	const std::string shown = display_string();
 	const int target = local_x + m_scroll - text_pad_x;
 	int width = 0;
-	for (std::size_t i = 0; i < shown.size(); ++i)
+	std::size_t at = 0;
+	while (at < shown.size())
 	{
-		const int next = m_font.measure_text(std::string_view{shown.data(), i + 1});
-		const int middle = (width + next) / 2;
-		if (target < middle)
+		// stepping by EDIT UNIT rather than by byte is what stops a click landing inside a shortcode: a
+		// press over an emoji resolves to whichever of its two edges is nearer
+		const std::size_t next_index = step_forward(at);
+		const int next = measure_display(std::string_view{shown.data(), next_index});
+		if (target < (width + next) / 2)
 		{
-			return i;
+			return at;
 		}
 		width = next;
+		at = next_index;
 	}
 	return shown.size();
 }
@@ -150,6 +187,24 @@ void text_box::insert_text(std::string_view text)
 	m_anchor = m_caret;
 	ensure_caret_visible();
 	reset_blink();
+}
+
+bool text_box::replace_range(std::size_t begin, std::size_t end, std::string_view text)
+{
+	begin = std::min(begin, m_value.size());
+	end = std::clamp(end, begin, m_value.size());
+	// the cap counts the BYTES THAT WILL BE SENT, so a shortcode costs its own length here exactly as it
+	// does when typed a character at a time - a picker insert can never smuggle a line past the limit
+	if (m_value.size() - (end - begin) + text.size() > m_max_length)
+	{
+		return false;
+	}
+	m_value.replace(begin, end - begin, text);
+	m_caret = begin + text.size();
+	m_anchor = m_caret;
+	ensure_caret_visible();
+	reset_blink();
+	return true;
 }
 
 void text_box::move_caret(std::size_t index, bool keep_selection)
@@ -250,7 +305,7 @@ void text_box::handle_event(const event& incoming)
 		case key_code::left:
 			if (m_caret > 0)
 			{
-				move_caret(m_caret - 1, incoming.shift);
+				move_caret(step_back(m_caret), incoming.shift);
 			}
 			else if (!incoming.shift)
 			{
@@ -258,7 +313,7 @@ void text_box::handle_event(const event& incoming)
 			}
 			break;
 		case key_code::right:
-			move_caret(m_caret + 1, incoming.shift);
+			move_caret(step_forward(m_caret), incoming.shift);
 			break;
 		case key_code::home:
 			move_caret(0, incoming.shift);
@@ -273,8 +328,11 @@ void text_box::handle_event(const event& incoming)
 			}
 			else if (m_caret > 0)
 			{
-				m_value.erase(m_caret - 1, 1);
-				--m_caret;
+				// one edit unit, so a backspace over an emoji takes the WHOLE ":shortcode:" and never
+				// leaves half of one behind (design/plans/chat_system.md, emoji)
+				const std::size_t from = step_back(m_caret);
+				m_value.erase(from, m_caret - from);
+				m_caret = from;
 				m_anchor = m_caret;
 			}
 			ensure_caret_visible();
@@ -287,7 +345,7 @@ void text_box::handle_event(const event& incoming)
 			}
 			else if (m_caret < m_value.size())
 			{
-				m_value.erase(m_caret, 1);
+				m_value.erase(m_caret, step_forward(m_caret) - m_caret);
 			}
 			ensure_caret_visible();
 			reset_blink();
@@ -317,15 +375,18 @@ void text_box::update(double step_seconds)
 
 void text_box::render(renderer& target)
 {
-	target.fill_rect(m_bounds, field_color);
-	draw_outline(target, m_bounds, m_active ? border_active : border_inactive);
+	if (!m_chromeless) // a chromeless field is text only - it sits on a transparent overlay
+	{
+		target.fill_rect(m_bounds, field_color);
+		draw_outline(target, m_bounds, m_active ? border_active : border_inactive);
+	}
 
 	const rect inner{m_bounds.x + 1, m_bounds.y + 1, m_bounds.width - 2, m_bounds.height - 2};
 	target.push_clip(inner);
 
 	const std::string shown = display_string();
 	const int text_x = m_bounds.x + text_pad_x - m_scroll;
-	const int text_y = m_bounds.y + (m_bounds.height - m_font.get_line_height()) / 2;
+	const int text_y = m_bounds.y + (m_bounds.height - m_font->get_line_height()) / 2;
 
 	if (has_selection())
 	{
@@ -338,7 +399,22 @@ void text_box::render(renderer& target)
 		                 selection_color);
 	}
 
-	m_font.draw_text(target, shown, text_x, text_y, text_color);
+	if (emoji_tokens())
+	{
+		// the mixed run: text with the three-offset shadow, each authored ":shortcode:" as one colour
+		// glyph carrying its own palette (emoji_text.h)
+		emoji_text::draw_shadowed(target, *m_font, *m_emoji_face, shown, text_x, text_y,
+		                          m_chromeless ? m_ink : text_color, ui_colors::text_shadow);
+	}
+	else if (m_chromeless)
+	{
+		// the original three-offset shadow, so the text reads over whatever the overlay lets through
+		m_font->draw_text_shadowed(target, shown, text_x, text_y, m_ink, ui_colors::text_shadow);
+	}
+	else
+	{
+		m_font->draw_text(target, shown, text_x, text_y, text_color);
+	}
 
 	if (m_active && m_caret_visible)
 	{

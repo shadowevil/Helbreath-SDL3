@@ -85,10 +85,14 @@ struct screen_context
 	// The UI icon face (Material Icons Outlined), drawn by CODEPOINT via font::draw_icon - see
 	// ui_icons.h. Only the codepoints ui_icons lists are baked.
 	font& font_icon;
-	// NOTE there is deliberately no pinned emoji binding. The COLOUR emoji face (Noto Color Emoji COLRv1,
-	// drawn by CODEPOINT via font::draw_emoji - see emoji_store.h) bakes a full-colour atlas and nothing
-	// draws it every frame yet, so it is minted through the LAZY path instead:
-	// fonts.at(font_face::emoji, emoji_store::emoji_face_height). Pin it when chat emoji ships.
+	// The COLOUR emoji face (Noto Color Emoji COLRv1, drawn by CODEPOINT via font::draw_emoji - see
+	// emoji_store.h), pinned at SCREEN density and emoji_store::emoji_face_height. It went from lazy to
+	// pinned when chat emoji shipped, exactly as the note here said it would: the chat surfaces draw it
+	// every frame, and a full-colour atlas minted lazily is one an LRU eviction can take away underneath
+	// a caller. The say bubbles draw through THIS binding directly (they sit outside every scale scope,
+	// so screen density is their density); the scaled chat block asks the cache for its own size instead
+	// and lands back here whenever the scale is 1.
+	font& font_emoji;
 	// The size cache the faces above (and the dialog_font_* set below) are bound to. Every accessor in
 	// this struct is a PINNED entry in it, so nothing here changed - but a surface that needs a size no
 	// pinned binding covers asks for it here instead of resampling one that is close, which is the
@@ -260,6 +264,16 @@ public:
 		static_cast<void>(logical_x);
 		static_cast<void>(logical_y);
 		return "{}";
+	}
+
+	// Agent-bridge testing kill (agent_bridge.h kill_player command): ASK THE SERVER to kill this
+	// character, so that anything gated on player death is reachable from a test at all. The screen
+	// sends net::debug_kill_request and sets NOTHING locally - death comes back over the wire by the
+	// same route a creature's lethal blow takes. Returns true when the request was sent; false when
+	// this screen cannot send one (no world, no server connection). Debug/testing builds only.
+	[[nodiscard]] virtual bool agent_debug_kill()
+	{
+		return false;
 	}
 #endif
 

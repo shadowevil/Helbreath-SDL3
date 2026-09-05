@@ -75,6 +75,7 @@
     <ClCompile Include="character_create_screen.cpp" />
     <ClCompile Include="character_select_screen.cpp" />
     <ClCompile Include="character_sheet_dialog.cpp" />
+    <ClCompile Include="chat_overlay.cpp" />
     <ClCompile Include="content_cache.cpp" />
     <ClCompile Include="portrait.cpp" />
     <ClCompile Include="bigmap_dialog.cpp" />
@@ -99,6 +100,7 @@
     <ClCompile Include="item_catalog.cpp" />
     <ClCompile Include="item_hitmask.cpp" />
     <ClCompile Include="emoji_store.cpp" />
+    <ClCompile Include="emoji_text.cpp" />
     <ClCompile Include="item_text.cpp" />
     <ClCompile Include="lang.cpp" />
     <ClCompile Include="map_environment.cpp" />
@@ -123,6 +125,7 @@
     <ClCompile Include="ogg_decode.cpp" />
     <ClCompile Include="overlay.cpp" />
     <ClCompile Include="screen_manager.cpp" />
+    <ClCompile Include="say_bubbles.cpp" />
     <ClCompile Include="sdl_renderer.cpp" />
     <ClCompile Include="server_request.cpp" />
     <ClCompile Include="shadow.cpp" />
@@ -174,6 +177,7 @@
     <ClInclude Include="character_create_screen.h" />
     <ClInclude Include="character_select_screen.h" />
     <ClInclude Include="character_sheet_dialog.h" />
+    <ClInclude Include="chat_overlay.h" />
     <ClInclude Include="content_cache.h" />
     <ClInclude Include="portrait.h" />
     <ClInclude Include="bigmap_dialog.h" />
@@ -201,6 +205,7 @@
     <ClInclude Include="item_ui_constants.h" />
     <ClInclude Include="fireflies.h" />
     <ClInclude Include="emoji_store.h" />
+    <ClInclude Include="emoji_text.h" />
     <ClInclude Include="lang.h" />
     <ClInclude Include="map_environment.h" />
     <ClInclude Include="object_tree_table.h" />
@@ -252,6 +257,7 @@
     <ClInclude Include="renderer.h" />
     <ClInclude Include="screen.h" />
     <ClInclude Include="screen_manager.h" />
+    <ClInclude Include="say_bubbles.h" />
     <ClInclude Include="sdl_renderer.h" />
     <ClInclude Include="server_request.h" />
     <ClInclude Include="shadow.h" />

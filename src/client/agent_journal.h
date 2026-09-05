@@ -51,7 +51,7 @@ enum class journal_channel : std::uint8_t
 	visual_damage,    // damage_number
 	visual_effect,    // effect_start, spell_start
 	net_packet,       // packet_in, packet_out - ordinary traffic is observational, not diagnostic
-	chat_message,     // chat_line - DECLARED but silent: the client has no chat system yet
+	chat_message,     // chat_line (a broadcast arrived, own lines included), chat_send (the input line sent)
 	ui_screen,        // screen_changed
 	ui_window,        // window_opened, window_closed
 	ui_button,        // button_activated

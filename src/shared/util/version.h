@@ -49,8 +49,8 @@ struct release
 
 // THE RELEASE NUMBERS. These three lines are the only place they are assigned, and they move
 // only by hand. A change to one component does not touch the others.
-inline constexpr release client_release{0, 0, 2, version_maturity::alpha};
-inline constexpr release server_release{0, 0, 2, version_maturity::alpha};
+inline constexpr release client_release{0, 1, 0, version_maturity::alpha};
+inline constexpr release server_release{0, 0, 3, version_maturity::alpha};
 inline constexpr release sql_release{0, 0, 2, version_maturity::alpha};
 
 // The release a component is at, e.g. client_release for component::client.

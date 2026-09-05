@@ -42,6 +42,38 @@ public:
 		m_digits_only = restricted;
 	}
 
+	// Draws with NO field fill and NO border - just the text (in `ink`, with the standard three-offset
+	// shadow so it reads on anything), the selection and the caret. For a field that sits on a
+	// TRANSPARENT overlay rather than in a panel: the chat input line, which is a channel chip plus a
+	// gold hairline and nothing else (design/plans/chat_system.md). Off by default - every other field
+	// keeps the boxed look, so this changes nothing anywhere else.
+	void set_chromeless(bool chromeless, const color& ink)
+	{
+		m_chromeless = chromeless;
+		m_ink = ink;
+	}
+
+	// Re-points the field at a different BAKED SIZE of the same face. For a surface drawn inside a live
+	// scale scope, which resolves its atlas per frame through font_cache and must never store the
+	// reference across one (font_cache.h) - the chat input line, whose block rides ui_scale. Metrics come
+	// back in logical units either way, so this cannot move the caret or the box.
+	void set_font(font& text_font)
+	{
+		m_font = &text_font;
+	}
+
+	// Opts in to EMOJI TOKENS: a ":shortcode:" naming an authored emoji draws as one colour glyph and
+	// edits as ONE unit - one backspace takes the whole thing, the caret never rests inside it, and a
+	// click snaps to its nearer edge. The stored value is unchanged ASCII, so the max_length cap still
+	// counts the bytes that will be SENT rather than the glyphs that are shown
+	// (design/plans/chat_system.md, emoji). nullptr turns it off, which is the default and what every
+	// other field in the client keeps. Never stored across a frame by the caller: pass it again whenever
+	// the surface re-resolves its atlas.
+	void set_emoji_face(font* emoji_face)
+	{
+		m_emoji_face = emoji_face;
+	}
+
 	[[nodiscard]] bool is_active() const
 	{
 		return m_active;
@@ -51,6 +83,18 @@ public:
 	{
 		return m_value;
 	}
+
+	// Where the caret sits, as a BYTE index into the value. The emoji picker needs it to know which
+	// ":shortcode:" is being typed - it scans back from here for the opening colon.
+	[[nodiscard]] std::size_t get_caret() const
+	{
+		return m_caret;
+	}
+
+	// Replaces [begin, end) with `text` and leaves the caret after it. REFUSED (returns false, nothing
+	// changes) when the result would exceed max_length - which is what makes the emoji picker's insert
+	// obey the same byte budget as typing the shortcode by hand.
+	bool replace_range(std::size_t begin, std::size_t end, std::string_view text);
 
 	void set_value(std::string value);
 	void clear();
@@ -68,6 +112,14 @@ public:
 
 private:
 	[[nodiscard]] std::string display_string() const;
+	// The width of a prefix of the displayed string - emoji-aware when the token mode is on.
+	[[nodiscard]] int measure_display(std::string_view shown) const;
+	// Whether emoji tokens apply at all: opted in AND not masked (a password shows stars, not glyphs).
+	[[nodiscard]] bool emoji_tokens() const;
+	// One EDIT UNIT before / after a byte index - a whole emoji token when one is adjacent, otherwise a
+	// character. Backspace, delete, the arrows and the click hit-test all move through these.
+	[[nodiscard]] std::size_t step_back(std::size_t index) const;
+	[[nodiscard]] std::size_t step_forward(std::size_t index) const;
 	[[nodiscard]] int caret_pixel(std::size_t index) const;
 	[[nodiscard]] std::size_t index_from_pixel(int local_x) const;
 	[[nodiscard]] bool has_selection() const;
@@ -79,10 +131,13 @@ private:
 	void reset_blink();
 
 	rect m_bounds;
-	font& m_font;
+	font* m_font;                      // never null; a pointer so set_font can re-seat the baked size
+	font* m_emoji_face = nullptr;      // non-null = emoji token mode (see set_emoji_face)
 	bool m_masked;
 	bool m_alphanumeric_only = false;
 	bool m_digits_only = false;
+	bool m_chromeless = false;         // no field fill, no border - see set_chromeless
+	color m_ink{230, 230, 230, 255};   // the chromeless text colour (ignored in the boxed look)
 	std::size_t m_max_length;
 
 	std::string m_value;

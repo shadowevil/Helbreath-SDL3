@@ -39,6 +39,8 @@ batch/injection harnesses; any new testing capability hangs off the bridge rathe
 | `hb_screenshot` `{name?}` | capture the current frame: returned inline as PNG **and** auto-saved to `build/screenshots` |
 | `hb_mouse_move` `{x,y,space?}` | move the cursor |
 | `hb_click` `{x,y,space?,right?,shift?,ctrl?}` | move + press/release (in-world: ground=walk, creature=attack) |
+| `hb_mouse_down` `{x,y,space?,right?,shift?,ctrl?}` | move + press and HOLD (half a click - always pair it with a release) |
+| `hb_mouse_up` `{x,y,space?,right?,shift?,ctrl?}` | move + release, ending a drag at this point |
 | `hb_key` `{name,shift?,ctrl?}` | press a named key (e.g. `tab` toggles combat stance in-world) |
 | `hb_text` `{value}` | type text into the focused field (APPENDS) |
 | `hb_set_text` `{value}` | replace the focused field's contents (clear, then type) |
@@ -50,6 +52,7 @@ batch/injection harnesses; any new testing capability hangs off the bridge rathe
 | `hb_journal_config` `{channels?,capacity?}` | enable/disable event classes, resize the ring |
 | `hb_subscribe` `{enabled,channels?,filter?,exclude?}` | choose what reaches you while streaming |
 | `hb_stream` `{enabled}` | live event notifications on/off |
+| `hb_kill_player` | ask the SERVER to kill the character being played (the only way to reach a death-gated behaviour) |
 
 **Use `hb_batch` by default for anything longer than one action.** The bridge answers each command
 within a frame (~16ms), so the cost of driving the client is the number of TOOL CALLS, not the number
@@ -73,6 +76,28 @@ Injected input runs through the same event path as real input (see `src/client/e
 before clicking - it also reports `output_size` vs `window_size` so you can see the DPI factor. Note the
 camera is player-locked, so a fixed screen pixel maps to a *different* tile after the player moves -
 re-`hb_probe` (or re-screenshot) between moves rather than reusing a stale coordinate.
+
+## Killing the player on purpose (`hb_kill_player`)
+
+Debug builds only, both sides. It exists because otherwise **nothing gated on player death is testable
+at all**: the server sets `client_session::dead` only when a creature lands a lethal blow, and reaching
+a creature from the town spawn is a multi-map walk with no return teleport - which leaves the dead chat
+gate, the revive flow, corpse rendering for observers and the death UI unreachable.
+
+The client sends `debug_kill_request` (message `0x00F1`, no payload) and **sets nothing locally**. The
+server kills through its own existing `kill_player` path and pushes the ordinary
+`attack_event{attacker_id=0, killed=1, damage=<hp removed>}` + `entity_hp{hp=0}` back, which is what
+puts the client into the dead state. So the resulting state is a real death, not a simulated one, and
+the two sides can never disagree about whether the player is dead. `attacker_id=0` is the "no entity"
+sentinel: nothing struck the player, so no swing pose or swing sound plays for anyone.
+
+Practical notes:
+- The tool returns when the request is **sent**, not when the player is dead - allow a round-trip
+  (`hb_wait {ms:500}`) before reading `hb_get_state` or taking a screenshot.
+- Only an entered, LIVING session is honoured; the server ignores a corpse asking again, and the
+  client refuses outright when it is not in the world (`kill_player needs an entered world with a
+  live server connection`).
+- Get back up with the **Revive** button on the death window, exactly as after a real death.
 
 ## Events and the journal
 
@@ -127,9 +152,12 @@ list lives in `src/client/agent_journal.h`.
   screen-space search for a moving target.
 - **Screenshots are full-window PNGs (~3.7 MB each).** `build/screenshots/` has a hard 20MB cap
   (user rule); prune back under it before finishing, and only your own captures.
-- **No sustained mouse-down, so no drag.** `hb_click` injects move + press + release atomically and
-  there is no separate down/up command, so anything that renders only while a button is held is
-  unreachable - notably the bag window's item tooltip, which is drawn mid-drag only.
+- **A drag is `hb_mouse_down` -> `hb_mouse_move` (as many as it needs) -> `hb_mouse_up`.** `hb_click`
+  still presses and releases at ONE point in one frame and can never express a drag; the two halves
+  are separate commands for that. Put the whole gesture in ONE `hb_batch` - between two tool calls the
+  client is left holding the button, and anything that fires on a release (or on losing focus) can go
+  off in the gap. The pair is what makes the drag-only surfaces reachable: the chat resize grip, the
+  bag window's item tooltip (drawn mid-drag only), and cross-window item drags.
 - **The arrow keys do not move the player.** They are accepted and do nothing in-world; movement is
   click-only. A consequence: walking into a wall to provoke a server `move_reject` has no reachable
   input path, because click-to-move pre-filters blocked tiles client-side.

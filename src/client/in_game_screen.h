@@ -2,6 +2,7 @@
 
 #include "ambient_director.h"
 #include "camera.h"
+#include "chat_overlay.h"
 #include "creature_hitmask.h"
 #include "dialog.h"
 #include "entity_renderer.h" // equipped_visual (the worn-piece unit build_worn yields)
@@ -16,6 +17,7 @@
 #include "spell_player.h"  // the data-driven magic layer (spells composed from effect blocks)
 #include "minimap.h"
 #include "portrait.h"
+#include "say_bubbles.h" // the overhead say lines (chat phase 5) - fed off chat_overlay::on_say
 #include "screen.h"
 #include "light_controller.h" // the frame's emitter list - what every light declares itself to
 #include "light_field.h"      // the per-sprite sampling of the same emitters the light layer draws
@@ -137,6 +139,11 @@ public:
 	// tile_at_screen), any attackable creature there, and the HUD hit-test - plus the player's tile and
 	// stance. Lets the external harness verify coordinate translation and aim clicks. Debug builds only.
 	[[nodiscard]] std::string agent_probe(int logical_x, int logical_y) override;
+	// Agent-bridge testing kill: queue net::debug_kill_request and touch NOTHING else. The death that
+	// follows arrives as the server's ordinary attack_event + entity_hp, which already drive
+	// mark_local_player_dead - so the hook exercises the real death path instead of faking its result.
+	// False when the world link cannot carry the request (local test, or not entered yet).
+	[[nodiscard]] bool agent_debug_kill() override;
 #endif
 
 private:
@@ -772,6 +779,26 @@ private:
 	// the conversation bar itself (non-modal, rides above the HUD action bar); driven by the
 	// npc_interact_open / npc_talk_state / npc_interact_end handlers in poll_network
 	npc_dialogue_bar m_npc_bar{m_context};
+
+	// --- chat (design/plans/chat_system.md, phases 3 + 4) ---
+	// The top-left faction log and the input line under it. Fed by the chat_message handler in
+	// poll_network, sends through send_chat_request, and draws UNDER the HUD and the dialog windows.
+	// Say lines never reach it: they are handed straight to m_say through its on_say seam.
+	chat_overlay m_chat{m_context};
+	void send_chat_request(hb::shared::net::chat_channel channel, const std::string& text);
+	// --- say bubbles (design/plans/chat_system.md, phase 5) ---
+	// The overhead say lines, one queue per speaker. Drawn in the WORLD overlay pass beside the
+	// nameplates and the damage numbers, so everything from the chat log upward covers them.
+	say_bubbles m_say{m_context};
+	// The point a speaker's bubble hangs from THIS FRAME: the entity's horizontal centre and its foot
+	// anchor, in UI-logical units (the same camera / ui_width mapping the nameplate uses). False when
+	// we do not know that entity - the local player included before it has an id.
+	bool say_anchor(std::uint32_t speaker_id, double extra_seconds, float& center_x, float& foot_y);
+	// Where an entity's FOOT ANCHOR lands in the crisp UI-overlay pass this frame, in UI-logical units.
+	// THE ONE mapping every overlay anchored to a character goes through - the hover nameplate and the
+	// say bubble both call it, so neither can drift from the sprite or from each other.
+	void entity_overlay_anchor(const hb::shared::game::entity& subject, double extra_seconds,
+	                           float& center_x, float& foot_y) const;
 
 	// --- shop (design/plans/shop-dialog.md, phase 3) ---
 	// The kind of one of an NPC's offerings, resolved from the dialogue cache (the bar reports only the

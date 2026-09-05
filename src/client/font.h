@@ -2,6 +2,7 @@
 
 #include "renderer.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <filesystem>
@@ -14,6 +15,80 @@
 
 namespace hb::client
 {
+
+// The word-wrap ALGORITHM, parameterised by how a candidate string is measured. font::wrap_text_hanging
+// is this with the face's own measure_text; the chat surfaces pass a measurer that also counts what an
+// authored ":shortcode:" draws as (emoji_text.h). One algorithm, two measurers - so a line carrying
+// emoji can never wrap by one set of rules and draw by another.
+//
+// `first_width` is the column the FIRST line may take and `continuation_width` every line after it (the
+// hanging indent); pass the same value twice for a plain wrap. Never returns an empty vector.
+template <typename measure_fn>
+[[nodiscard]] std::vector<std::string> wrap_text_measured(std::string_view text, int first_width,
+                                                          int continuation_width, measure_fn measure)
+{
+	std::vector<std::string> lines;
+	std::string current;
+	// a degenerate column would loop forever on the force-break below
+	first_width = std::max(first_width, 1);
+	continuation_width = std::max(continuation_width, 1);
+
+	// the width the line BEING BUILT may take: the first line's until one has been emitted
+	const auto line_width = [&]() { return lines.empty() ? first_width : continuation_width; };
+
+	// Starts a line with `candidate`, FORCE-BREAKING it at the column edge for as long as it is wider
+	// than the line will take - a single word wider than the whole column has nowhere else to break -
+	// and leaves the remainder as the line being built.
+	//
+	// It is a helper rather than an inline loop because only ONE of the two paths below ran it: a word
+	// too wide for a whole line escaped the break entirely whenever it was not the first word of its
+	// line, so "look at this <120 chars>" emitted one row nearly three times the column's width. Both
+	// paths go through here.
+	const auto place = [&](std::string candidate)
+	{
+		while (measure(std::string_view(candidate)) > line_width() && candidate.size() > 1)
+		{
+			const int width = line_width();
+			std::size_t cut = candidate.size() - 1;
+			while (cut > 1 && measure(std::string_view(candidate).substr(0, cut)) > width)
+			{
+				--cut;
+			}
+			lines.push_back(candidate.substr(0, cut));
+			candidate = candidate.substr(cut);
+		}
+		current = std::move(candidate);
+	};
+
+	std::size_t position = 0;
+	while (position < text.size())
+	{
+		// take the next word (or run of spaces collapses to the break)
+		std::size_t word_end = text.find(' ', position);
+		if (word_end == std::string_view::npos)
+		{
+			word_end = text.size();
+		}
+		const std::string_view word = text.substr(position, word_end - position);
+		position = (word_end < text.size()) ? word_end + 1 : word_end;
+
+		std::string candidate = current.empty() ? std::string(word) : current + " " + std::string(word);
+		if (measure(std::string_view(candidate)) <= line_width() || current.empty())
+		{
+			place(std::move(candidate));
+		}
+		else
+		{
+			// the word does not fit beside what is already there: close this line and start the next one
+			// with the word alone - which may itself be wider than a whole line
+			lines.push_back(std::move(current));
+			current.clear();
+			place(std::string(word));
+		}
+	}
+	lines.push_back(std::move(current));
+	return lines;
+}
 
 // A glyph-atlas font: a TrueType face baked at one pixel size. Glyphs are white-on-
 // transparent; draw_text tints them, so one atlas serves every text color. Sizes are
@@ -113,6 +188,14 @@ public:
 	// Word-wraps text to fit max_width: breaks at spaces, force-breaks words wider
 	// than a full line. Never returns an empty vector.
 	[[nodiscard]] std::vector<std::string> wrap_text(std::string_view text, int max_width) const;
+
+	// The same wrap with a HANGING INDENT: the first line gets first_width, every continuation line
+	// gets continuation_width (the caller then draws rows 1..n indented by the difference). The chat
+	// log needs this as a SECURITY control rather than as typography - a continuation row starting at
+	// column zero can be crafted to read as a fresh "[Name]:" line from another player, so only a
+	// message's first row may touch the left edge (design/plans/chat_system.md).
+	[[nodiscard]] std::vector<std::string> wrap_text_hanging(std::string_view text, int first_width,
+	                                                         int continuation_width) const;
 
 	[[nodiscard]] int get_line_height() const
 	{
