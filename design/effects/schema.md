@@ -1,70 +1,101 @@
-# the effects.json schema: base sheets + composed choreography (section 6)
+# the effects/spells schema: base sheets + spell choreography (section 6)
 
 _Split out of `design/effects.md` to keep lookups cheap. Section numbers are UNCHANGED, so an existing citation like "design/effects.md 10c" still resolves - here. Index: `design/effects.md`._
 
-## 6. `effects.json` schema - two layers: base sheets + composed choreography
+> **Rewritten 2026-09-04.** This section previously described a three-layer design - `fx.<name>`
+> recipes made of `phases`, six named motion primitives (`at_caster` / `at_target` / `travel` /
+> `overhead` / `on_ground` / `follow`), a `kind` field per base effect, and per-spell `override`
+> blocks. **None of it was ever built.** A grep across `effect_player.cpp` and `spell_player.cpp`
+> returns zero matches for `fx.`, `phases`, `motion`, `kind` or `override`. What shipped instead is
+> the TWO-layer system below, which is more capable in some ways (procedural beams, layer selection
+> modes, per-layer physics) and less in others (nothing can follow a moving entity).
+>
+> This mattered because `CLAUDE.md` names this file as the only spec for the schema, so every agent
+> was being sent to read a design nobody implemented. If you built something against the old text,
+> that is why it did not fit.
 
-Goal: describe an effect's **motion/mechanics as DATA** so we can build "spawn at the caster, travel to the
-target tile, then explode" without coding movement per spell. The movement is a small set of engine
-**motion primitives** (coded once); every usable effect is a data **recipe** that references base effects.
-Two layers:
+## 6. The schema, as BUILT - two layers
 
-**Layer 1 - base effect sheets** (`effect.<name>`): one baked sheet + how it plays. `kind` records its
-intrinsic motion role (how the piece naturally wants to move), which the composer uses.
+**Layer 1 - `data/effects.json`**, read by `effect_player` (`src/client/effect_player.h`, parsed at
+`effect_player.cpp:56-220`). One record per effect: a baked sheet in `effects.hba` and how it plays.
 
-```json
-"effect.bolt_impact":   { "sheet": "sprites/effects/bolt_impact",   "frames": 15, "frame_ms": 55, "blend": "add", "kind": "burst" },
-"effect.magic_missile": { "sheet": "sprites/effects/magic_missile", "frames": 32, "frame_ms": 40, "blend": "add", "loop": true, "kind": "projectile" }
-```
+| key | what it does |
+| --- | --- |
+| `sheet` | the `effects.hba` entry |
+| `frame_start` / `frames` | which slice of a SHARED sheet this effect is - several effects, one sheet, no re-bake |
+| `frame_ms` | per-frame delay, authored to match the original's `m_dwFrameTime`. **A single number** - the loader does not accept a per-frame array, whatever the old text claimed |
+| `frames_per_direction` | greater than 0 marks a directional sheet (8 facings x N frames) |
+| `blend` | `add` / `alpha` / `none` |
+| `tint` | sprite colour multiply - a green poison recolour of a shared sheet, no re-bake |
+| `shadow` | draw a sun-directional drop shadow of the sprite |
+| `one_per_tile` | a second cast on the same tile refreshes rather than stacks |
+| `stages` | named frame spans (`ignite` / `burn` / `die`), each optionally `repeat` |
+| `light` | the emitter: `threshold`, `gain`, `tint`, `height`, `produces_shadows` |
 
-- `kind`: `projectile` (meant to travel) | `burst` (impact / one-shot at a point) | `overhead` (over an
-  entity) | `ground` (flat on a tile) | `aura` (loops on/follows an entity).
-- `blend`: `add` | `blend`.
-- `frame_ms`: the per-frame delay, authored to **match the original's `m_dwFrameTime`** for that effect
-  (the 1999 client uses ONE uniform delay per effect, observed ~10-90 ms) - normally a single value; a
-  per-frame array is allowed if an effect ever needs non-uniform timing.
-- Optional: `loop`, `source` (pak/sprite provenance, for auditing).
+**Layer 2 - `data/spells.json`**, read by `spell_player` (`src/client/spell_player.h`, parsed at
+`spell_player.cpp:330-800`). One record per spell, composing layer-1 effects into choreography.
 
-**Layer 2 - composed effects** (`fx.<name>`): a **sequence of phases**, each = a base effect + a **motion
-primitive** + timing. This is what gameplay triggers; the engine runs the phases, so a new spell effect is
-authored, not coded. Your example, verbatim:
+Spell level:
 
-```json
-"fx.magic_missile": {
-  "phases": [
-    { "effect": "effect.magic_missile", "motion": "travel",    "from": "caster", "to": "target", "speed_px_ms": 0.6 },
-    { "effect": "effect.bolt_impact",   "motion": "at_target" }
-  ]
-}
-```
+- `speed_tiles` - flight speed, and the impact's wait.
+- `count` - volley size.
+- `jitter_ms` - an even step, or a random `{min,max}` window.
+- `cast_ms` - the post-cast movement lock.
+- `spread` - how each shot re-aims: an explicit `tiles` pattern in world or facing space, a `radius`
+  disk, a `width` x `height` rectangle, or `path_width` along the caster-to-target line.
 
-**Motion primitives** (engine-provided, referenced by data - coded ONCE):
-- `at_caster` - play at the caster.
-- `at_target` - play at the target tile (impact / burst).
-- `travel` - spawn at `from`, move to `to` over `speed`/`duration`, then end (hands off to the next phase).
-- `overhead` - play above an entity (gold, confusion).
-- `on_ground` - play flat on a tile (aura, footprints).
-- `follow` - track an entity for the duration (buff aura).
+Two layer GROUPS, `projectile` and `impact`. Each is a single object, a bare array, or
+`{ "mode": ..., "layers": [...] }` with mode `all` / `single` / `order` / `random` / `random_cast`.
 
-Phases can also **overlap** (a `layers` form) for composites drawn together, e.g. Mass-Fire-Strike =
-`effect.mass_fire_strike` + `effect.mass_fire_strike_nova` at the same point and time.
+Per layer: `effect`, `frame_start` / `frames`, `frame_ms`, `blend`, `tint`, a `light` override,
+`repeat`, `spawn_height`, `fall_ms` (constant-acceleration drop on its own clock), `spawn_point`
+(`caster` or `target` - the ice-falls-from-the-sky case), a `stages` selection with `duration_ms` on
+the repeating one, and a `position` emitter: `offsets`, `count`, `tiles` (+ `space: facing`),
+`along_path` + `start_tiles`, `scatter` (elliptical, as a fraction of the effect's own sprite radius),
+and its own `jitter_ms`.
 
-So: **base sheets = the art**, **composed `fx.<name>` = the choreography**. Gameplay triggers `fx.*`; the
-catalog's `kind` per base effect tells the composer how each piece naturally moves. (This is also why the
-catalog records each effect's likely motion role - see the `kind`/notes per row.)
+Any layer may carry a full procedural lightning `beam`: both endpoints anchored to caster or target
+with a pixel offset, `splits` / `wander` / `roughness` / `forks`, `core_width` / `glow_width`, three
+colours, and a four-phase strike (leader, surge, hold, fade) with its own millisecond timings.
 
-**Layer 3 - spell overrides.** An `fx.<name>` recipe is a reusable DEFAULT. A magic spell definition (later,
-in the magic system) references an `fx` and may **override / tweak** any parameter without redefining it -
-`speed`, `scale`, `tint`/color, `frame_ms`, `blend`, phase timing, or even swap a phase's base effect. So
-one `fx.fireball` serves a small Fire Bolt and a giant Great Fireball through per-spell tweaks.
+So: **layer 1 is the art and how one piece plays; layer 2 is the choreography.** There is no
+intermediate `fx.*` recipe layer and no override mechanism - a spell composes effects directly.
 
-```json
-"spell.great_fireball": {
-  "fx": "fx.fireball",
-  "override": { "speed": 0.8, "scale": 1.6, "phases": { "impact": { "tint": [255, 170, 110] } } }
-}
-```
+### What this actually achieves
 
-Design implication: every effect/phase parameter is data and **overridable at invocation** - the engine
-plays an `fx` with a merged parameter set (recipe defaults <- spell overrides). Base effects and `fx`
-stay generic and reusable; the spell definition is where the per-spell tweaks live.
+66 spells compose ~150 baked sheets with **zero per-spell C++**:
+
+- **Blizzard** - 24 shots on a 3-tile-wide path spread, each a randomly chosen ice shard spawning
+  220 px above its own landing point and falling for 269 ms, with a three-layer impact.
+- **Earth Shock Wave** - two layers of ten instances stepped along the cast line from one tile out.
+- **Fire Wall** - one staged effect on five facing-space tiles, holding its `burn` stage for 30 s.
+
+None of that is code.
+
+### What still needs CODE (verified by grep - zero matches)
+
+1. **Attaching an effect to a moving entity.** No `follow`, no aura motion. Every instance spawns at
+   a fixed world point and stays there; `spell_player::cast()` takes pixels, not entities. A buff that
+   should ride a walking player cannot be expressed at all.
+2. **Modifying an ENTITY sprite.** `entity_renderer` offers `draw_with_alpha` and nothing else, so a
+   blue-shifted frozen body has no path.
+3. **Anchoring a SPRITE to a silhouette.** The nameplate and floating damage numbers do this for text;
+   nothing does it for art.
+4. **A per-entity effect registry.** Instances are a flat vector with no owner, so nothing can answer
+   "is this entity already burning".
+5. **An externally driven clock.** `cast()` runs to completion on its own - no way to add a beat
+   later, truncate a cast in flight, or place one at a time the server chose.
+6. **Camera shake.** None in the codebase; 1999 shook it for Earth Shock Wave.
+
+Items 1-4 are the status work; item 5 is the multi-hit work; item 6 is polish.
+
+### Where the authoritative spec lives
+
+**This document.** The header comment inside `data/spells.json` was the de-facto spec while this file
+described something else; it is now a pointer back here. When the schema changes, this file changes
+with it in the same change set - a schema documented only in the data it describes is a schema nobody
+outside the file can find.
+
+Related: `design/plans/spell_rendering.md` (what the renderer must be TOLD, and the multi-hit render
+contract), `design/plans/spell_decisions.md` (the settled vocabulary: **effect** = visual,
+**outcome** = what a cast does, **status** = a timed state on an entity).

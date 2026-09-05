@@ -88,6 +88,7 @@ enum class setting_id : std::uint16_t
 	fps_readout,
 	show_minimap,
 	ground_names,
+	chat_resizable,
 	dont_warn_drop,
 	dont_warn_sell,
 

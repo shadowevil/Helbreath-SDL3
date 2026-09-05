@@ -80,6 +80,11 @@ struct event
 	key_code key = key_code::other;
 	bool shift = false;
 	bool ctrl = false;
+	// key_down only: this press came from the keyboard's AUTO-REPEAT while the key was held, not from
+	// a fresh press. SDL reports it directly (SDL_KeyboardEvent::repeat), so nothing here has to guess
+	// at it by timing. A handler that treats a held key as a decision - the chat line's channel clear,
+	// which must never be reached by holding backspace - tests this and ignores the repeats.
+	bool repeat = false;
 	// UTF-8 text for text_input events (textboxes filter to printable ASCII)
 	std::string text;
 	// mouse_wheel: vertical notches, positive = scroll up / zoom in

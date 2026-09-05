@@ -99,6 +99,13 @@ public:
 	{
 		return m_current != nullptr ? m_current->agent_probe(logical_x, logical_y) : std::string("{}");
 	}
+
+	// Agent bridge: forward a testing kill request (see screen::agent_debug_kill) to the active screen.
+	// False when there is no screen, or the screen cannot ask a server to kill the player.
+	[[nodiscard]] bool current_screen_debug_kill()
+	{
+		return m_current != nullptr && m_current->agent_debug_kill();
+	}
 #endif
 
 private:

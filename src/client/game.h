@@ -84,6 +84,13 @@ public:
 		static_cast<void>(dir);
 		return "{}";
 	}
+
+	// Agent-bridge testing kill (agent_bridge.h kill_player command): forward "kill the character I am
+	// playing" to the active screen, which SENDS net::debug_kill_request and changes nothing locally.
+	// Death then arrives over the wire exactly as a creature's lethal blow does, so the client and the
+	// server can never disagree about whether the player is dead. Returns false when there is no screen
+	// that can ask (anything but the entered world). Default false.
+	[[nodiscard]] virtual bool agent_debug_kill() { return false; }
 #endif
 
 	// Polled by the application each frame; true ends the run loop cleanly.

@@ -95,6 +95,21 @@ struct game_settings
 	// whether the shop's sell confirmation is skipped ("Skip this dialog" ticked on a sell confirm);
 	// persisted like the drop warning so the choice survives the session.
 	bool shop_skip_sell_confirm = false;
+	// whether the chat log offers its bottom-right RESIZE GRIP. Default on. Turning it off hides the grip
+	// and LOCKS the log at whatever size it currently has - it deliberately does NOT snap back to the
+	// default, because losing a size someone set on purpose is worse than keeping one they cannot change
+	// (design/plans/chat_system.md).
+	bool chat_resizable = true;
+	// The chat log's SIZE in LOGICAL px, as the grip left it. 0 means "never set" and the overlay uses its
+	// own default (375 x 104) - which is why the numbers are not repeated here: chat_overlay.h owns the
+	// default and the 200-512 x 39-260 bounds, and clamps whatever it reads back out of this on LOAD, so
+	// a hand-edited or stale value can never produce a box the grip could not have made.
+	//
+	// Written when a resize drag ENDS and on the double-click reset, never per frame while dragging.
+	// Independent of chat_resizable above: turning resizing off locks the size, and the stored size still
+	// applies at boot, so "off" preserves the player's choice instead of reverting it.
+	int chat_log_width = 0;
+	int chat_log_height = 0;
 
 	// --- dev-only (DEF_CLAUDE_TESTING) view-state, session-only (never persisted to client.json) ---
 	// The Settings Debug tab and the keyboard shortcuts both drive these; the in-game screen reads them

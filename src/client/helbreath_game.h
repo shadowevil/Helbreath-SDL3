@@ -52,6 +52,7 @@ public:
 	[[nodiscard]] std::string agent_probe(int logical_x, int logical_y) override;
 	[[nodiscard]] std::string agent_reload_pivots(std::string_view archive, std::string_view entry,
 	                                              std::string_view dir) override;
+	[[nodiscard]] bool agent_debug_kill() override;
 #endif
 
 	[[nodiscard]] bool wants_quit() const override
@@ -96,6 +97,10 @@ private:
 	// the display's own resolution. The sprite-font bank this replaced was fixed pixel art that magnified
 	// with the world, so it could only ever be crisp at one zoom.
 	font* m_font_damage = nullptr;
+	// The COLOUR emoji face, pinned at SCREEN density (emoji_store::emoji_face_height). Pinned rather
+	// than minted lazily because the chat surfaces now draw it every frame and a lazy full-colour atlas
+	// is one an LRU eviction can pull out from under a live reference. See the cost note in pin_fonts.
+	font* m_font_emoji = nullptr;
 	// the mounted .hba asset set (data/*.hba), the drop-in replacement for the loose .pak tree.
 	// Constructed in initialize() once asset_root is known; shared via screen_context so every
 	// screen/renderer loads its sprites from the archives. File-backed and lazy (see asset_archives).

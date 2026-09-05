@@ -1,5 +1,6 @@
 #pragma once
 
+#include "chat_log.h"
 #include "combat_config.h"
 #include "creature_service.h"
 #include "dialogue_service.h"
@@ -34,6 +35,15 @@ namespace hb::server
 // from 1 - or creature guids at creature_guid_base). The ground_instance_id doubles as the wire id.
 inline constexpr std::uint32_t ground_item_id_base = 0x30000000;
 
+// Chat rate limit (design/plans/chat_system.md): a per-player token bucket - one message every
+// chat_rate_period_seconds, with up to chat_rate_burst tokens held in hand. The client holds its own
+// 2 s cooldown on the send key, so a legitimate player never reaches this; a breach means a modified
+// client, and the line is dropped - with a chat_rejected notice back to the speaker, because a
+// refusal a player cannot see is a rule that fails invisibly. These live in the header rather than
+// beside the other tick tunables because a fresh session starts with a full bucket.
+inline constexpr double chat_rate_period_seconds = 2.0;
+inline constexpr int chat_rate_burst = 3;
+
 // Ground-item + inventory tunables, from the worldserver.json "ground_items" block (so non-technical
 // edits need no rebuild). Defaults applied when a key is missing.
 struct ground_item_config
@@ -55,7 +65,7 @@ public:
 	world_runtime(hb::shared::db::database& player, hb::shared::db::database& gamedata,
 	              hb::shared::db::database& world, map_service& maps, creature_service& creatures,
 	              item_service& items, dialogue_service& dialogue, shop_service& shops, sky_service& sky,
-	              const combat_config& combat, const leveling_config& leveling,
+	              chat_log& chat, const combat_config& combat, const leveling_config& leveling,
 	              const ground_item_config& ground, std::uint16_t interserver_port,
 	              std::uint16_t game_port, std::size_t max_players);
 
@@ -154,6 +164,12 @@ private:
 		// (leave, range break, combat, warp, NPC death, disconnect) - so every shop action is implicitly
 		// range-guarded by the same rules a conversation is.
 		std::uint32_t shop_id = 0;
+		// chat rate limiting (design/plans/chat_system.md), NEVER persisted: the tokens this player holds
+		// and the monotonic time the bucket was last refilled. The bucket starts FULL so a player may speak
+		// the moment they enter, refills at one token per chat_rate_period_seconds, and is capped at
+		// chat_rate_burst. A zero timestamp means the player has not spoken yet - the first line seeds it.
+		double chat_tokens = static_cast<double>(chat_rate_burst);
+		double chat_tokens_seconds = 0.0;
 	};
 
 	// A live item lying on a world tile (gamedata.db ground_items). A tile holds a stack ordered by z; the
@@ -461,6 +477,16 @@ private:
 	// Recall a LIVE player to a random spawn point of their faction-home town (debug convenience, Escape). Reuses
 	// the warp path; hp/death are untouched. A no-op message for a dead player (they must revive first).
 	void recall_player(client_session& session);
+#ifdef DEF_CLAUDE_TESTING
+	// DEBUG (debug_kill_request): kill the requesting player on demand, because otherwise nothing gated on
+	// player death can be reached at all - the dead chat gate, the revive flow, corpse rendering for
+	// observers and the death UI all need a corpse, and the only way to make one is a creature's lethal blow
+	// several maps from the town spawn. This is NOT a second death routine: it zeroes hp, emits the ordinary
+	// attack_event (killed = 1) and the entity_hp push a lethal blow sends, then calls kill_player - so the
+	// resulting state is indistinguishable from a real death, which is the whole value of the hook. Caller
+	// gates it: entered sessions only, and never one already dead. Debug builds only.
+	void handle_debug_kill(client_session& session, double now);
+#endif
 	// Retire creatures whose dying linger has elapsed: tell every observer that knows them they vanished and
 	// erase them from the live population. (Respawn on the spawn timer is a later slice.)
 	void reap_dead_creatures(double now);
@@ -537,6 +563,33 @@ private:
 	// notice + snapshot + observer re-skin).
 	void wear_item(client_session& session, hb::shared::net::inventory_item& item, int amount);
 
+	// --- chat (design/plans/chat_system.md) ---
+	// One line a player claims to have said: validate it (known channel, within the byte cap, non-empty
+	// after trimming, printable ASCII only, and never faction from a traveler), spend a rate-limit token,
+	// then broadcast it to everyone entitled to hear it - THE SPEAKER INCLUDED, because the client never
+	// echoes its own line. Every failure DROPS the line, logs at debug, records it in the moderation log
+	// and sends the speaker a chat_rejected saying which rule refused it.
+	void handle_chat(client_session& session, const hb::shared::net::chat_send_request& request, double now);
+	// Refuse one line: record it in the moderation log AND tell the speaker why. The two are one call so
+	// that a rejection path added later cannot log the refusal and forget the notice - a refusal the
+	// player cannot see is exactly the invisible failure this notice exists to end. `raw_text` is the
+	// untrimmed line, which is what the log wants; the notice carries no text at all.
+	void reject_chat(client_session& session, std::uint8_t channel, std::string_view raw_text,
+	                 chat_reject_reason reason);
+	// Route one validated line by its channel: say reaches every observer that already knows the speaker's
+	// entity (plus the speaker), faction reaches the speaker's whole side plus every traveler, server-wide.
+	// Returns how many players it actually reached (the moderation log's "recipients").
+	[[nodiscard]] int broadcast_chat(const client_session& speaker, const hb::shared::net::chat_message& line);
+	// Refill this player's chat bucket for the elapsed time and take one token. False when the bucket is
+	// empty, which is the rate-limit breach - the caller drops the line.
+	[[nodiscard]] bool take_chat_token(client_session& session, double now);
+	// Record one line in the moderation log (design/plans/chat_system.md phase 8) - EVERY line, accepted
+	// or refused, because a spam or abuse investigation wants to see what was throttled. `channel` is the
+	// raw wire byte (so an unknown value is recorded as such) and `text` is RAW, exactly as it arrived.
+	// recipients is 0 for a rejection. Buffered, never fsync'd, and its failure never affects delivery.
+	void log_chat_line(const client_session& session, std::uint8_t channel, std::string_view text,
+	                   chat_reject_reason reason, int recipients);
+
 	[[nodiscard]] std::size_t population() const;
 
 	// Force-push driver (design/plans/cache-system.md, phase 4): re-read the world-enter cache resources from
@@ -556,6 +609,7 @@ private:
 	dialogue_service& m_dialogue;  // static NPC dialogue definitions (offerings / greetings / talk tree)
 	shop_service& m_shops;         // static shop definitions (capability flags + buyable listings)
 	sky_service& m_sky;            // the server-owned day-night clock + per-map weather simulation
+	chat_log& m_chat_log;          // the JSONL moderation record; never read by the game, never sent to a player
 	combat_config m_combat;        // tunable HP/MP/SP pool formulas, hand damage, regen, caps
 	leveling_config m_leveling;    // the exp-curve shape + the curve/reward multipliers
 	ground_item_config m_ground;   // ground-item + inventory tunables (per-tile cap, lifetime, owner window, cap)

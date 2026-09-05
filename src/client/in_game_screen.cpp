@@ -1228,6 +1228,17 @@ in_game_screen::in_game_screen(screen_context& context, std::string world_host,
 	m_npc_bar.on_choice = [this](std::uint32_t guid, std::uint32_t id)
 	{ send_npc_choice_request(guid, id); };
 	m_npc_bar.on_leave = [this](std::uint32_t guid) { send_npc_leave_request(guid); };
+	// the chat input line goes straight to the wire; nothing is echoed locally, so a sent line only
+	// appears once the server broadcasts it back (design/plans/chat_system.md)
+	m_chat.on_send = [this](hb::shared::net::chat_channel channel, const std::string& text)
+	{ send_chat_request(channel, text); };
+	// say never enters the log - it goes over the speaker's head instead, anchored to their entity
+	m_chat.on_say = [this](const hb::shared::net::chat_message& line) { m_say.speak(line); };
+	// the dead speak on neither channel: the server refuses it outright, so the input line's chip says so
+	// and Enter is refused locally rather than starting a cooldown on a line nobody will ever receive.
+	// A predicate rather than a pushed flag - death and revive are set in a dozen places here, and a chip
+	// that missed one of them would be worse than no chip at all.
+	m_chat.viewer_dead = [this]() { return m_player_dead; };
 	if (!m_connection.begin(world_host, world_port))
 	{
 		mark_enter_failed();
@@ -1354,6 +1365,9 @@ void in_game_screen::apply_spawn(const hb::shared::net::world_enter_response& sp
 	m_player.set_faction(static_cast<game::faction>(spawn.faction));
 	m_player.set_engagement(static_cast<game::engagement>(spawn.engagement));
 	m_player.set_criminal_count(spawn.criminal_count);
+	// the chat log needs the same identity: the id/name decide which lines are OURS, and the side
+	// decides whether a faction line carries the traveler's "[Aresden]" / "[Elvine]" tag at all
+	m_chat.set_viewer(m_player.id(), m_character, m_player.get_faction());
 	m_map_damage_allowed = spawn.damage_allowed != 0;
 #ifdef DEF_CLAUDE_TESTING
 	const std::string previous_map = m_map_name;
@@ -1410,6 +1424,9 @@ void in_game_screen::apply_warp(const hb::shared::net::world_warp& warp)
 	// across the teleport and float over the destination when it fades in - the swap must reveal a clean scene.
 	m_damage_numbers.clear();
 	m_pending_impacts.clear();
+	// Same reasoning for the overhead say lines: every one of them is anchored to an entity on the map
+	// being left, and m_remote_entities has just been emptied out from under them.
+	m_say.clear();
 	// Same reasoning for live spell/effect instances: they are anchored to ABSOLUTE world pixels on the
 	// map being left, and they light the scene and claim casters' shadows while they run. A short burst
 	// hid this (the longest is about a second, inside the warp fade), but a sustained effect would keep
@@ -3651,6 +3668,47 @@ void in_game_screen::draw_ground_item_labels(renderer& target)
 	}
 }
 
+bool in_game_screen::say_anchor(std::uint32_t speaker_id, double extra_seconds, float& center_x,
+                                float& foot_y)
+{
+	// The speaker has to be an entity we can actually see. The local player is not in
+	// m_remote_entities - the server broadcasts a say line back to its speaker like anyone else, so
+	// this is the path a player's own bubble takes.
+	const game::entity* subject = nullptr;
+	if (speaker_id != 0 && speaker_id == m_player.id())
+	{
+		subject = &m_player;
+	}
+	else if (const auto found = m_remote_entities.find(speaker_id); found != m_remote_entities.end())
+	{
+		subject = found->second.sim.get();
+	}
+	if (subject == nullptr)
+	{
+		return false; // we do not know this entity: no bubble (design/plans/chat_system.md)
+	}
+	// the INTERPOLATED foot position, so the bubble slides with the sprite rather than snapping from
+	// tile to tile; say_bubble_foot_offset lifts the text off it to where the original put it
+	entity_overlay_anchor(*subject, extra_seconds, center_x, foot_y);
+	return true;
+}
+
+void in_game_screen::entity_overlay_anchor(const game::entity& subject, double extra_seconds,
+                                           float& center_x, float& foot_y) const
+{
+	// entity_render_center IS the expression draw_world_sorted places the SPRITE at, sampled at the same
+	// instant - so an overlay anchored through here cannot drift from the art it belongs to during a
+	// slide, a flinch, a stop or a death fade. It is one function rather than two identical copies for
+	// exactly that reason: two call sites computing "where is this character drawn" separately is how a
+	// nameplate or a say bubble ends up a tile behind its own character, and the copies read as correct
+	// right up until one of them is changed.
+	const world_point foot = entity_render_center(subject, extra_seconds, tile_pixels);
+	// to_screen_x/zoom is a 640-logical x; the world fills the window, so scale it to the UI width to
+	// keep the overlay over the entity in widescreen (identity at 4:3 / letterbox, ui_width == 640)
+	center_x = static_cast<float>(m_camera.to_screen_x(foot.x)) / m_camera_zoom * overlay_scale();
+	foot_y = static_cast<float>(m_camera.to_screen_y(foot.y)) / m_camera_zoom;
+}
+
 void in_game_screen::draw_entity_overlays(renderer& target, double extra_seconds)
 {
 	const float zoom = m_camera_zoom;
@@ -3717,13 +3775,12 @@ void in_game_screen::draw_entity_overlays(renderer& target, double extra_seconds
 				// below still read in the same LOGICAL units and the plate measures and sits where it did.
 				font& plate_font = m_context.fonts.at(font_face::body, label_font.get_pixel_height(), name_scale);
 				const float scaled_line = line_height * name_scale + nameplate_line_gap_pixels;
-				const world_point foot = entity_render_center(subject, extra_seconds, tile_pixels);
-				// to_screen_x/zoom is a 640-logical x; the world fills the window, so scale it to the UI width
-				// to keep the plate over the entity in widescreen (identity at 4:3 / letterbox, ui_width == 640)
-				const float overlay_scale = this->overlay_scale();
-				const float center_x = static_cast<float>(m_camera.to_screen_x(foot.x)) / zoom * overlay_scale;
-				const float top_y = static_cast<float>(m_camera.to_screen_y(foot.y)) / zoom +
-				                    creature_name_gap_pixels;
+				// the SAME anchor the say bubble hangs from (entity_overlay_anchor) - the plate sits just
+				// below the foot, the bubble well above the head, and neither may drift from the sprite
+				float center_x = 0.0f;
+				float foot_y = 0.0f;
+				entity_overlay_anchor(subject, extra_seconds, center_x, foot_y);
+				const float top_y = foot_y + creature_name_gap_pixels;
 
 				// a centered, shadowed line helper
 				const auto draw_line = [&](const std::string& text, float y, color tint)
@@ -4685,6 +4742,18 @@ void in_game_screen::send_npc_leave_request(std::uint32_t npc_guid)
 	}
 	hb::shared::net::npc_leave_request request;
 	request.npc_guid = npc_guid;
+	m_connection.queue(request.serialize());
+}
+
+void in_game_screen::send_chat_request(hb::shared::net::chat_channel channel, const std::string& text)
+{
+	if (!m_networked)
+	{
+		return; // chat is server-routed; a local test has nobody to broadcast it
+	}
+	hb::shared::net::chat_send_request request;
+	request.channel = channel;
+	request.text = text;
 	m_connection.queue(request.serialize());
 }
 
@@ -5775,6 +5844,13 @@ void in_game_screen::handle_event(const event& incoming)
 	{
 		return;
 	}
+	// chat comes next, BEFORE every world hotkey: an open input line owns the keyboard, so typing "map"
+	// cannot toggle the big map, and Escape puts the line away rather than recalling the player. Gated
+	// on being in the world - there is nobody to talk to behind the "entering the world" popup.
+	if (m_phase == phase::entered && m_chat.handle_event(incoming))
+	{
+		return;
+	}
 	if (incoming.type == event_type::key_down && incoming.key == key_code::escape && m_npc_bar.active())
 	{
 		// an open NPC conversation owns Escape: leave it (the recall convenience below stays untouched
@@ -6275,6 +6351,8 @@ void in_game_screen::update(double step_seconds)
 	update_footstep_sounds(); // fires on animation-frame transitions, so it must run every frame
 	m_dialogs.update(step_seconds, m_context);
 	m_npc_bar.update(step_seconds); // typewriter reveal + caret clock + live localization refresh
+	m_chat.update(step_seconds);    // line ages, the scrollbar's hover fade, the local send cooldown
+	m_say.update(step_seconds);     // the overhead lines: ages the live one, then puts the next queued up
 	// gentle brightness "breathe" for the action-bar Character button while stat points are unspent (mirrors
 	// the Level-Up button pulse in the sheet); ~1.7s period, m_hud_pulse rides 0..1.
 	constexpr double pulse_speed = 3.6; // rad/s
@@ -7562,6 +7640,25 @@ void in_game_screen::poll_network()
 					              open->shop_id, open->npc_guid, open->stock.size(), open->sold.size());
 				}
 			}
+			else if (id == hb::shared::net::message_id::chat_message)
+			{
+				// a broadcast line, OUR OWN INCLUDED - the client never echoes locally, so this is the
+				// single path every message renders through (design/plans/chat_system.md)
+				if (const auto line = hb::shared::net::chat_message::deserialize(incoming))
+				{
+					m_chat.receive(*line);
+				}
+			}
+			else if (id == hb::shared::net::message_id::chat_rejected)
+			{
+				// the line WE sent was refused, and this says why - to the speaker only, never broadcast.
+				// The log renders it as a muted notice; see chat_overlay::reject for why every reason is
+				// shown even when the client believed it had already prevented that one.
+				if (const auto notice = hb::shared::net::chat_rejected::deserialize(incoming))
+				{
+					m_chat.reject(notice->reason);
+				}
+			}
 			else if (id == hb::shared::net::message_id::shop_state)
 			{
 				// the buy-back pool changed (a sell / buy-back landed): adopt the new list; the item and
@@ -8579,6 +8676,14 @@ void in_game_screen::render(renderer& target)
 			draw_entity_overlays(target, extra_seconds);
 			// Alt-revealed ground-item name labels, in the same crisp UI overlay layer
 			draw_ground_item_labels(target);
+			// the overhead SAY bubbles, anchored to their speakers and drawn here - in the world pass,
+			// before the chat log, the HUD, the minimap and every dialog window - so a player who walks
+			// their own speech under the chrome has it CLIPPED by whatever draws over it. Nothing dodges
+			// the action bar: its height is a live 50-200% scale about its bottom-centre, so no gap rule
+			// could be right at every setting (design/plans/chat_system.md, draw order).
+			m_say.render(target, [this, extra_seconds](std::uint32_t speaker_id, float& center_x,
+			                                           float& foot_y)
+			{ return say_anchor(speaker_id, extra_seconds, center_x, foot_y); });
 #ifdef DEF_CLAUDE_TESTING
 			if (m_context.game.debug_object_ids)
 			{
@@ -8642,6 +8747,11 @@ void in_game_screen::render(renderer& target)
 		}
 
 		// the minimap is now a draggable dialog (minimap_dialog) drawn with the other windows below.
+
+		// the chat overlay (top-left faction log + the input line under it) sits above the world and
+		// BELOW the chrome - the draw order in design/plans/chat_system.md is world, say bubbles, chat,
+		// action bar / HUD / minimap, dialog windows, cursor and fades.
+		m_chat.render(target);
 
 		// all normal-tier windows (the Settings, Character, the inventory, and the minimap dialogs) render UNDER the
 		// HUD so the action bar stays on top of them; modal dialogs render OVER the HUD afterwards. Focus /
@@ -9014,6 +9124,24 @@ std::string in_game_screen::agent_probe(int logical_x, int logical_y)
 		}
 	}
 	return probe.dump();
+}
+
+bool in_game_screen::agent_debug_kill()
+{
+	if (!m_networked || m_phase != phase::entered)
+	{
+		return false; // nobody to ask: a local test has no server, and a pre-entry session has no character yet
+	}
+	// Deliberately the whole implementation. Nothing local is set - not m_player_dead, not the dying
+	// action, not the revive dialog - because the server answers this with the ordinary attack_event
+	// (attacker 0, killed) and entity_hp (hp 0) a creature's lethal blow sends, and those already call
+	// mark_local_player_dead. Anticipating the death here would test the half that already works while
+	// hiding whether the server's gate was ever reached, and would put the client into a dead state the
+	// server might not share.
+	const hb::shared::net::debug_kill_request request;
+	m_connection.queue(request.serialize());
+	hb::log::info("testing kill requested - asking the server to kill the local player");
+	return true;
 }
 #endif
 

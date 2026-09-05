@@ -114,6 +114,10 @@ enum class message_id : std::uint16_t
 	shop_buyback_request = 0x00EB, // client: buy this buy-back pool row back
 	shop_repair_request = 0x00EC,  // client: repair one owned item (guid), or everything damaged (a flag)
 	shop_state = 0x00ED,           // server: the buy-back pool changed (after a sell / buy-back) - the new list
+	chat_send_request = 0x00EE,    // client: I said this, on this channel
+	chat_message = 0x00EF,         // server: someone said this - to everyone entitled to hear it, sender included
+	chat_rejected = 0x00F0,        // server: your line was refused, and why
+	debug_kill_request = 0x00F1,   // client: kill me (DEF_CLAUDE_TESTING on BOTH sides; see the struct)
 	// internal login <-> world server channel (never sent by clients)
 	preload_request = 0x0100,
 	preload_response = 0x0101,
@@ -148,6 +152,12 @@ inline constexpr std::size_t ticket_hex_size = 32;
 inline constexpr std::size_t host_name_size = 64;
 // map internal name on the wire (lowercase [a-z0-9_], <= 31 chars; matches the .map header).
 inline constexpr std::size_t map_name_size = 32;
+
+// One chat message, in BYTES. Chosen so a full message wraps to six lines in the say bubble's 210
+// logical-px column, which is two three-line segments - see design/plans/chat_system.md. Emoji cross
+// the wire as their ASCII ":shortcode:", never as a codepoint, so they cost this budget what their
+// shortcode costs and the whole path stays ASCII.
+inline constexpr std::size_t chat_text_size = 192;
 // upper bound on the items carried in one inventory_update snapshot. Comfortably above the gameplay
 // inventory cap (worn items count toward it too), and far under the 16 KB payload at ~25 bytes/item. The
 // count rides the wire as a u16; both the writer and the reader clamp to this.
@@ -978,6 +988,111 @@ struct shop_state
 
 	[[nodiscard]] message serialize() const;
 	[[nodiscard]] static std::optional<shop_state> deserialize(const message& received);
+};
+
+//============================================================================
+// chat (design/plans/chat_system.md)
+//============================================================================
+
+// Which channel a line belongs to. The channel decides BOTH who receives it and where the client
+// draws it, and the two never overlap: faction goes to the top-left log and never over a head, say
+// goes over the speaker's head and never into the log.
+enum class chat_channel : std::uint8_t
+{
+	say = 0,     // everyone who can SEE the speaker, whatever their faction
+	faction = 1, // the speaker's faction, plus travelers (who read both and may not send)
+};
+
+// Client -> server: I said this. The client never renders its own line locally - it waits for the
+// broadcast to come back, so there is one authority on what a message says and one code path that
+// renders it.
+//
+// The leading '!' that selects the faction channel is consumed by the INPUT LINE and never reaches
+// here; `channel` carries the choice instead. A traveler may not send on `faction` and the server
+// drops it if they try.
+struct chat_send_request
+{
+	static constexpr message_id id = message_id::chat_send_request;
+
+	chat_channel channel = chat_channel::say;
+	std::string text; // <= chat_text_size, ASCII; variable-length on the wire, not a padded field
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<chat_send_request> deserialize(const message& received);
+};
+
+// Server -> client: someone said this. Broadcast to everyone entitled to hear it, THE SPEAKER
+// INCLUDED. Filtering is entirely server-side - the client renders whatever arrives and never
+// decides who was allowed to hear it.
+//
+// speaker_id is always the speaker's real entity id, so a say bubble can anchor to the sprite and
+// follow it while it lives. The receiver may not know that entity - a faction line from across the
+// map is the normal case - and then no bubble is drawn; the log line still renders from the name.
+//
+// speaker_side exists for one job: a traveler reads BOTH faction channels and needs the
+// '[Aresden]' / '[Elvine]' tag to tell them apart. A factioned player only ever receives their own
+// side's lines and renders no faction tag at all. Faction is carried by that tag text and never by
+// colour - both sides share one red.
+// Why a line was refused. The client mirrors most of these rules locally so a legitimate player
+// rarely sees one - but "rarely" is not "never", and the dead case proved the cost of silence: a
+// rule that exists on ONE side only fails invisibly, and the player watches their words vanish with
+// nothing said. This notice is what stops client/server drift from being unobservable.
+enum class chat_reject : std::uint8_t
+{
+	rate_limited = 0,   // the token bucket refused it
+	dead = 1,           // the dead speak on neither channel
+	no_faction = 2,     // a traveler on the faction channel: they read both and speak on neither
+	too_long = 3,       // over chat_text_size
+	empty = 4,          // nothing but whitespace
+	not_printable = 5,  // a byte outside 0x20-0x7E
+	bad_channel = 6,    // a channel value that is neither say nor faction
+};
+
+// Server -> the SPEAKER ONLY: the line you just sent was not delivered, and this is why. Never
+// broadcast - nobody else needs to know, and a refusal is not content.
+struct chat_rejected
+{
+	static constexpr message_id id = message_id::chat_rejected;
+
+	chat_reject reason = chat_reject::rate_limited;
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<chat_rejected> deserialize(const message& received);
+};
+
+// DEBUG aid: "kill the character I am playing", so that anything gated on player death can be
+// tested at all. Today nothing can: `client_session::dead` is set only by a creature landing a lethal
+// blow, reaching a monster from the town spawn is a multi-map walk with no return teleport, and there
+// is no HP-set or god-mode anywhere - which leaves the server's dead chat gate, the revive flow,
+// corpse rendering for observers and the death UI all untestable.
+//
+// The id lives here unconditionally, the way `creature_spawn_region` does, while both the send and
+// the handling are `DEF_CLAUDE_TESTING` - a release build contains neither.
+//
+// It carries NO payload and the client sets NOTHING locally. The client asks; the server kills
+// through its own existing `kill_player` path and pushes the ordinary death events back. Death then
+// arrives at the client by exactly the route a real death uses, so the two sides can never disagree
+// about whether the player is dead - which a client-side "pretend I died" would guarantee they did.
+struct debug_kill_request
+{
+	static constexpr message_id id = message_id::debug_kill_request;
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<debug_kill_request> deserialize(const message& received);
+};
+
+struct chat_message
+{
+	static constexpr message_id id = message_id::chat_message;
+
+	std::uint32_t speaker_id = 0; // entity id, or 0 when the speaker is not a visible entity
+	std::string speaker_name;     // <= character_name_size, RAW (server-authored, never localized)
+	chat_channel channel = chat_channel::say;
+	std::uint8_t speaker_side = 0; // hb::shared::game::faction, as a plain value (0 = traveler)
+	std::string text;              // <= chat_text_size, ASCII, shortcodes unresolved
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<chat_message> deserialize(const message& received);
 };
 
 //============================================================================

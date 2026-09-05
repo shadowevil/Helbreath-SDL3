@@ -251,6 +251,9 @@ void window::poll_events(std::vector<event>& out_events)
 			pressed.key = translate_key(sdl_event.key.key);
 			pressed.shift = (sdl_event.key.mod & SDL_KMOD_SHIFT) != 0;
 			pressed.ctrl = (sdl_event.key.mod & SDL_KMOD_CTRL) != 0;
+			// SDL's own held-key flag, carried through rather than re-derived: a handler that must
+			// distinguish a deliberate press from auto-repeat has the real answer, not a timing guess.
+			pressed.repeat = sdl_event.key.repeat;
 			out_events.push_back(pressed);
 			break;
 		}

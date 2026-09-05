@@ -339,9 +339,9 @@ void inject_mouse(game& active_game, event_type type, int x, int y, mouse_button
 // pixels; letting the caller click what it sees regardless of DPI / letterbox / active-screen width.
 // Anything else (the default) is treated as already-logical (the 640x480 / ui_width space).
 //
-// This is where x, y and space are read for four commands at once (probe_point, mouse_move, click,
-// wheel), so it is also the single most valuable place to check their types: false here means the
-// request named one of them wrongly and `error` says which.
+// This is where x, y and space are read for every pointer command at once (probe_point, mouse_move,
+// click, mouse_down, mouse_up, wheel), so it is also the single most valuable place to check their
+// types: false here means the request named one of them wrongly and `error` says which.
 [[nodiscard]] bool resolve_xy(const json& args, renderer& target, int& out_x, int& out_y,
                               std::string& error)
 {
@@ -647,6 +647,34 @@ bool agent_bridge::run_command(const std::string& cmd, const json& request, cons
 		inject_mouse(active_game, event_type::mouse_button_down, x, y, button, shift, ctrl);
 		inject_mouse(active_game, event_type::mouse_button_up, x, y, button, shift, ctrl);
 	}
+	// The two HALVES of a click, so a caller can hold the button across other commands:
+	// mouse_down -> mouse_move (any number) -> mouse_up IS a drag. "click" presses and releases at one
+	// point in one frame and can therefore never express one, which left every drag-shaped feature
+	// (the chat resize grip, an item carried between windows, a tooltip dragged to a screen edge)
+	// unreachable from a test. Both take the same x/y/space/right/shift/ctrl "click" does; each is
+	// exactly the event "click" injects, on its own.
+	//
+	// The button is NOT tracked here on purpose: the game's own screens hold the drag state (they see
+	// the real down/up pair), so a bridge-side mirror could only ever disagree with them. An unmatched
+	// mouse_down therefore leaves the client holding the button, exactly as a real one would - the
+	// caller releases it.
+	else if (cmd == "mouse_down" || cmd == "mouse_up")
+	{
+		int x = 0, y = 0;
+		bool shift = false, ctrl = false, right = false;
+		if (!resolve_xy(args, target, x, y, error) || !read_arg(args, "shift", false, shift, error) ||
+		    !read_arg(args, "ctrl", false, ctrl, error) || !read_arg(args, "right", false, right, error))
+		{
+			return true;
+		}
+		const mouse_button button = right ? mouse_button::right : mouse_button::left;
+		const bool press = cmd == "mouse_down";
+		// move first, exactly as "click" does: a press has to land on hover state that has already
+		// settled at the point, and a release at a NEW point is what a drag's last leg looks like.
+		inject_mouse(active_game, event_type::mouse_move, x, y, mouse_button::other, shift, ctrl);
+		inject_mouse(active_game, press ? event_type::mouse_button_down : event_type::mouse_button_up, x,
+		             y, button, shift, ctrl);
+	}
 	else if (cmd == "wheel")
 	{
 		int x = 0, y = 0, notches = 0;
@@ -661,12 +689,17 @@ bool agent_bridge::run_command(const std::string& cmd, const json& request, cons
 		ev.wheel = notches;
 		active_game.handle_event(ev);
 	}
+	// `repeat` marks the press as AUTO-REPEAT from a held key rather than a fresh one - the same flag
+	// SDL sets on the presses a real held key generates (events.h). It is the only way to drive a
+	// held-key rule from a test: the chat line's channel clear ignores repeats on purpose, so a
+	// sequence of `repeat: true` backspaces must leave the channel exactly where it was.
 	else if (cmd == "key")
 	{
 		std::string name;
-		bool shift = false, ctrl = false;
+		bool shift = false, ctrl = false, repeat = false;
 		if (!read_arg(args, "name", std::string{}, name, error) ||
-		    !read_arg(args, "shift", false, shift, error) || !read_arg(args, "ctrl", false, ctrl, error))
+		    !read_arg(args, "shift", false, shift, error) || !read_arg(args, "ctrl", false, ctrl, error) ||
+		    !read_arg(args, "repeat", false, repeat, error))
 		{
 			return true;
 		}
@@ -682,6 +715,7 @@ bool agent_bridge::run_command(const std::string& cmd, const json& request, cons
 			ev.key = *code;
 			ev.shift = shift;
 			ev.ctrl = ctrl;
+			ev.repeat = repeat;
 			active_game.handle_event(ev);
 		}
 	}
@@ -715,14 +749,37 @@ bool agent_bridge::run_command(const std::string& cmd, const json& request, cons
 		to_end.type = event_type::key_down;
 		to_end.key = key_code::end;
 		active_game.handle_event(to_end);
+		// The clear run is ONE HELD BACKSPACE, not N deliberate presses: the first press is fresh and
+		// every one after it carries the repeat flag, exactly as a real held key does. That is what
+		// keeps "extra ones on a shorter field are harmless no-ops" true now that a surface can act on
+		// a backspace the field had nothing left to eat - the chat line's channel clear, which is
+		// reachable by two discrete presses and never by holding the key.
 		for (int i = 0; i < clear_count; ++i)
 		{
 			event backspace;
 			backspace.type = event_type::key_down;
 			backspace.key = key_code::backspace;
+			backspace.repeat = i > 0;
 			active_game.handle_event(backspace);
 		}
 		active_game.handle_event(ev);
+	}
+	else if (cmd == "kill_player")
+	{
+		// TESTING KILL: ask the SERVER to kill the character being played (net::debug_kill_request), and
+		// set nothing locally. Without it nothing gated on player death is reachable from a test -
+		// the server's dead chat gate, the revive flow, corpse rendering for observers, the death UI -
+		// because a real death needs a creature's lethal blow and the town spawn is a multi-map walk
+		// from anything that can land one. The reply says only that the request went out; the death
+		// itself arrives frames later as the ordinary attack_event + entity_hp, and is observed there.
+		if (active_game.agent_debug_kill())
+		{
+			result["sent"] = true;
+		}
+		else
+		{
+			error = "kill_player needs an entered world with a live server connection";
+		}
 	}
 	else if (cmd == "journal_drain")
 	{

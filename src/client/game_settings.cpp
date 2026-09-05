@@ -132,6 +132,10 @@ game_settings load_game_settings(const std::filesystem::path& config_path)
 			game.value("ground_names", ground_names_mode_name(settings.ground_names)), settings.ground_names);
 		settings.warn_before_dropping = game.value("warn_before_dropping", settings.warn_before_dropping);
 		settings.shop_skip_sell_confirm = game.value("shop_skip_sell_confirm", settings.shop_skip_sell_confirm);
+		settings.chat_resizable = game.value("chat_resizable", settings.chat_resizable);
+		// carried raw; the chat overlay owns the bounds and clamps these on load
+		settings.chat_log_width = game.value("chat_log_width", settings.chat_log_width);
+		settings.chat_log_height = game.value("chat_log_height", settings.chat_log_height);
 	}
 	catch (const std::exception& error)
 	{
@@ -170,6 +174,9 @@ bool save_game_settings(const game_settings& settings, const std::filesystem::pa
 	game["ground_names"] = ground_names_mode_name(settings.ground_names);
 	game["warn_before_dropping"] = settings.warn_before_dropping;
 	game["shop_skip_sell_confirm"] = settings.shop_skip_sell_confirm;
+	game["chat_resizable"] = settings.chat_resizable;
+	game["chat_log_width"] = settings.chat_log_width;
+	game["chat_log_height"] = settings.chat_log_height;
 	document["game"] = std::move(game);
 
 	std::ofstream file(config_path);

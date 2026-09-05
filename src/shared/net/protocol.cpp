@@ -1138,6 +1138,81 @@ std::optional<shop_state> shop_state::deserialize(const message& received)
 }
 
 //============================================================================
+// chat (design/plans/chat_system.md)
+//============================================================================
+
+// The text is variable-length rather than a padded field: a chat_message is broadcast to everyone
+// who may hear it, and a fixed 192-byte field would put ~180 wasted bytes on every recipient's wire
+// for a typical line. The NAME stays a fixed field - it is a 1999-style capped value.
+
+message chat_send_request::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u8(static_cast<std::uint8_t>(channel));
+	writer.write_string(text);
+	return writer.take();
+}
+
+std::optional<chat_send_request> chat_send_request::deserialize(const message& received)
+{
+	return read_message<chat_send_request>(received, [](payload_reader& reader, auto& request)
+	{
+		request.channel = static_cast<chat_channel>(reader.read_u8());
+		request.text = reader.read_string();
+	});
+}
+
+message chat_rejected::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u8(static_cast<std::uint8_t>(reason));
+	return writer.take();
+}
+
+std::optional<chat_rejected> chat_rejected::deserialize(const message& received)
+{
+	return read_message<chat_rejected>(received, [](payload_reader& reader, auto& notice)
+	{
+		notice.reason = static_cast<chat_reject>(reader.read_u8());
+	});
+}
+
+message debug_kill_request::serialize() const
+{
+	payload_writer writer(id);
+	return writer.take();
+}
+
+std::optional<debug_kill_request> debug_kill_request::deserialize(const message& received)
+{
+	return read_message<debug_kill_request>(received, [](payload_reader&, auto&) {});
+}
+
+message chat_message::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(speaker_id);
+	writer.write_fixed_string(speaker_name, character_name_size);
+	writer.write_u8(static_cast<std::uint8_t>(channel));
+	writer.write_u8(speaker_side);
+	writer.write_string(text);
+	return writer.take();
+}
+
+std::optional<chat_message> chat_message::deserialize(const message& received)
+{
+	return read_message<chat_message>(received, [](payload_reader& reader, auto& line)
+	{
+		line.speaker_id = reader.read_u32();
+		line.speaker_name = reader.read_fixed_string(character_name_size);
+		line.channel = static_cast<chat_channel>(reader.read_u8());
+		line.speaker_side = reader.read_u8();
+		line.text = reader.read_string();
+	});
+}
+
+
+//============================================================================
 // client cache (design/plans/cache-system.md)
 //============================================================================
 

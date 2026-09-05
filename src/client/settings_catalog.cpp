@@ -55,8 +55,12 @@ constexpr apply_flags session_only = apply_flags::none;
 // the two lived in separate files (once per surface) where nothing stopped them drifting into two
 // different values for the same visible label.
 
-// the UI-scale dropdown presets (the action-bar and cursor scales use sliders instead); 100% = native
-constexpr std::array<float, 7> ui_scale_presets = {0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f};
+// the UI-scale dropdown presets (the action-bar and cursor scales use sliders instead); 100% = native.
+// The list STOPS AT 150% (max_ui_scale, graphics_settings.h): 175% and 200% were dropped because the
+// chat block overflowed the 480-tall view at 200% with the emoji picker open. A stored value from an
+// older config is clamped to max_ui_scale on load and then lands on the nearest entry below, so a stale
+// 1.75 / 2.0 resolves to this list's last option rather than falling off it.
+constexpr std::array<float, 5> ui_scale_presets = {0.5f, 0.75f, 1.0f, 1.25f, 1.5f};
 
 // the stored refresh rate meaning "leave the display at whatever rate it is running" (option 0)
 constexpr int unlimited_refresh_rate = 0;
@@ -280,7 +284,7 @@ constexpr std::array<entry, 12> graphics_entries{{
 	 live_graphics},
 }};
 
-constexpr std::array<entry, 9> game_entries{{
+constexpr std::array<entry, 10> game_entries{{
 	{setting_id::show_minimap, kind::toggle, "settings.row_show_minimap", "settings.hint_show_minimap",
 	 section_interface,
 	 [](const settings_bundle& values) { return setting_value::from_bool(values.game.show_minimap); },
@@ -305,6 +309,14 @@ constexpr std::array<entry, 9> game_entries{{
 	 [](settings_bundle& values, setting_value chosen) {
 		 values.game.ground_names = static_cast<ground_names_mode>(chosen.as_index());
 	 },
+	 save_game},
+
+	// The chat log's resize grip. The overlay reads this live every frame, so there is nothing to
+	// re-apply - just save it. Turning it OFF locks the current size rather than resetting it.
+	{setting_id::chat_resizable, kind::toggle, "settings.row_chat_resizable",
+	 "settings.hint_chat_resizable", section_interface,
+	 [](const settings_bundle& values) { return setting_value::from_bool(values.game.chat_resizable); },
+	 [](settings_bundle& values, setting_value chosen) { values.game.chat_resizable = chosen.as_bool(); },
 	 save_game},
 
 	{setting_id::stat_format, kind::dropdown, "settings.row_stat_format", "settings.hint_stat_format",
@@ -472,10 +484,10 @@ constexpr std::array<std::string_view, 2> aspect_options{
 constexpr std::array<std::string_view, 4> shadow_options{
 	{"settings.opt_shadow_off", "settings.opt_shadow_crisp", "settings.opt_shadow_crisp_soft",
 	 "settings.opt_shadow_soft"}};
-// ui_scale_presets: 50 / 75 / 100 / 125 / 150 / 175 / 200 percent
-constexpr std::array<std::string_view, 7> ui_scale_options{
+// ui_scale_presets: 50 / 75 / 100 / 125 / 150 percent. 175 and 200 are gone with the 150% ceiling.
+constexpr std::array<std::string_view, 5> ui_scale_options{
 	{"settings.opt_scale_50", "settings.opt_scale_75", "settings.opt_scale_100", "settings.opt_scale_125",
-	 "settings.opt_scale_150", "settings.opt_scale_175", "settings.opt_scale_200"}};
+	 "settings.opt_scale_150"}};
 static_assert(ui_scale_options.size() == ui_scale_presets.size(),
               "one option per preset - the index IS the value");
 // stat_value_format: numeric / current-max / percentage

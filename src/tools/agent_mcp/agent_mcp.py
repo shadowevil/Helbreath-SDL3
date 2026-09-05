@@ -562,6 +562,43 @@ TOOLS = [
 		},
 	},
 	{
+		"name": "hb_mouse_down",
+		"description": "Press and HOLD a mouse button at a position, without releasing it. The other half of a "
+		               "drag: hb_mouse_down -> hb_mouse_move (any number) -> hb_mouse_up. Coords are logical "
+		               "(640x480 / ui_width) by default; pass space='window' for output pixels read off a "
+		               "screenshot. The button stays down until hb_mouse_up - always release it.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"x": {"type": "integer"},
+				"y": {"type": "integer"},
+				"space": {"type": "string", "enum": ["logical", "window"], "description": "coordinate space (default logical)"},
+				"right": {"type": "boolean", "description": "right button instead of left (default false)"},
+				"shift": {"type": "boolean", "description": "hold shift (default false)"},
+				"ctrl": {"type": "boolean", "description": "hold ctrl (default false)"},
+			},
+			"required": ["x", "y"],
+		},
+	},
+	{
+		"name": "hb_mouse_up",
+		"description": "Release a held mouse button at a position (moves there first, so this is the last leg "
+		               "of a drag). Pair it with hb_mouse_down; the button it releases must be the one pressed. "
+		               "Coords are logical by default; pass space='window' for output pixels off a screenshot.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"x": {"type": "integer"},
+				"y": {"type": "integer"},
+				"space": {"type": "string", "enum": ["logical", "window"], "description": "coordinate space (default logical)"},
+				"right": {"type": "boolean", "description": "right button instead of left (default false)"},
+				"shift": {"type": "boolean", "description": "hold shift (default false)"},
+				"ctrl": {"type": "boolean", "description": "hold ctrl (default false)"},
+			},
+			"required": ["x", "y"],
+		},
+	},
+	{
 		"name": "hb_key",
 		"description": "Press a named key. Names: up down left right enter escape backspace delete home end tab, "
 		               "the letters a c g h m o p r s u v w x z, and plus minus.",
@@ -652,8 +689,9 @@ TOOLS = [
 		               "map, entities), audio and visual events (sound triggers, damage numbers, effects), world-socket "
 		               "packets by type, UI events (screen changes, dialogs, button activations), and the diagnostic "
 		               "channels client.warnings / client.errors / net.errors (which carry sound refusals, every log "
-		               "warning or error, and connection failures). Note chat.message and net.warnings are declared "
-		               "but silent - the client has no chat system yet - and packet events cover the WORLD socket "
+		               "warning or error, and connection failures). Note net.warnings is declared but silent; chat.message "
+		               "is LIVE (chat_send, chat_line, say_message, say_dropped, say_anchor, picker_open/filter/insert/close, "
+		               "chat_resize). Packet events cover the WORLD socket "
 		               "only, so login and character-select traffic does not appear. Each event "
 		               "carries seq, t_ms and frame, so you can read real intervals between them. Pass the cursor from "
 		               "the previous reply as 'since' to continue; omit it to start from the oldest retained event. "
@@ -761,6 +799,20 @@ TOOLS = [
 				                       "is remembered for the auto-watch too."},
 			},
 		},
+	},
+	{
+		"name": "hb_kill_player",
+		"description": "TESTING KILL: ask the SERVER to kill the character being played, so that anything "
+		               "gated on player death can be tested at all - the dead chat gate, the revive flow, "
+		               "corpse rendering for observers, the death UI. Without it none of that is reachable: "
+		               "a real death needs a creature's lethal blow, and the town spawn is a multi-map walk "
+		               "from anything that can land one. Debug builds only, on both sides. The client sets "
+		               "NOTHING locally - it sends a request and the server kills through its ordinary "
+		               "kill_player path, so death arrives by exactly the route a real death uses. Only "
+		               "works in the entered world (a corpse asking again is ignored by the server). "
+		               "Returns as soon as the request is SENT: the death itself lands a round-trip later, "
+		               "so observe it with hb_journal_drain / hb_screenshot after a short hb_wait.",
+		"inputSchema": {"type": "object", "properties": {}},
 	},
 ]
 
@@ -960,8 +1012,9 @@ BATCH_MAX_TOTAL_SECONDS = 180.0
 # actions and have no business inside a sequence.
 BATCH_ALLOWED = {
 	"hb_ping", "hb_get_state", "hb_probe", "hb_screenshot", "hb_mouse_move", "hb_click",
+	"hb_mouse_down", "hb_mouse_up",
 	"hb_key", "hb_text", "hb_set_text", "hb_wheel", "hb_wait", "hb_wait_for",
-	"hb_journal_drain",
+	"hb_journal_drain", "hb_kill_player",
 }
 
 
@@ -1192,6 +1245,17 @@ def dispatch_tool(name, arguments):
 			return tool_error(error)
 		return {"content": text_content(format_reload_pivots(result))}
 
+	if name == "hb_kill_player":
+		# The request only leaves the client here; the death arrives from the server frames later, as the
+		# ordinary attack_event + entity_hp. Say so in the reply so nobody reads "ok" as "already dead"
+		# and screenshots the living character.
+		_sent, error = require_bridge("kill_player")
+		if error:
+			return tool_error(error)
+		return {"content": text_content(
+			"kill request sent to the server - death arrives on the wire (attack_event killed=1 + "
+			"entity_hp hp=0), so allow a round-trip before reading the state")}
+
 	if name == "hb_journal_drain":
 		args = {}
 		for key in ("since", "max"):
@@ -1289,11 +1353,31 @@ def dispatch_tool(name, arguments):
 		return {"content": text_content("{}-clicked ({}, {}) [{}]".format(
 			button, args["x"], args["y"], arguments.get("space", "logical")))}
 
+	# The two halves of a click. They share everything but the wire command, so they share the body:
+	# a drag is mouse_down, then any number of hb_mouse_move steps, then mouse_up.
+	if name in ("hb_mouse_down", "hb_mouse_up"):
+		args = with_space(arguments, {
+			"x": int(arguments.get("x", 0)),
+			"y": int(arguments.get("y", 0)),
+			"right": bool(arguments.get("right", False)),
+			"shift": bool(arguments.get("shift", False)),
+			"ctrl": bool(arguments.get("ctrl", False)),
+		})
+		command = "mouse_down" if name == "hb_mouse_down" else "mouse_up"
+		_, error = require_bridge(command, args)
+		if error:
+			return tool_error(error)
+		button = "right" if args["right"] else "left"
+		verb = "pressed" if command == "mouse_down" else "released"
+		return {"content": text_content("{} {} at ({}, {}) [{}]".format(
+			verb, button, args["x"], args["y"], arguments.get("space", "logical")))}
+
 	if name == "hb_key":
 		args = {
 			"name": str(arguments.get("name", "")),
 			"shift": bool(arguments.get("shift", False)),
 			"ctrl": bool(arguments.get("ctrl", False)),
+			"repeat": bool(arguments.get("repeat", False)),
 		}
 		_, error = require_bridge("key", args)
 		if error:
