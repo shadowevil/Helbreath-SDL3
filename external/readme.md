@@ -28,8 +28,6 @@ so keep it honest - it is the difference between a complete notices file and a f
 | nlohmann_json | single header (vendored)  | MIT                      | client   | `nlohmann_json/include/nlohmann/json.hpp` |
 | hba           | prebuilt (our own lib)    | ours; links **zstd** (BSD-3-Clause) | client | `hba/include/hba/*.h`, `hba/lib/x64/<config>/hba.lib + zstd.lib` |
 | sqlite        | amalgamation (vendored)   | Public Domain            | server   | `sqlite/…` |
-| imgui         | source (vendored)         | MIT                      | *nothing* | `imgui/…` |
-| ffmpeg        | prebuilt binaries         | LGPL-2.1+ / GPL          | *nothing* | `ffmpeg/…` (gitignored, ~97 MB) |
 
 `colr_truetype` is an EXTENSION to stb_truetype, not a standalone library: it compiles into
 stb_truetype's own translation unit and uses its internal types. That has two consequences a
@@ -46,10 +44,12 @@ Per rule 4, every library carries its licence text in its own folder. `stb` keep
 licence at the END OF EACH HEADER; the `LICENSE.txt` there is a copy for discoverability. `zstd`'s
 licence sits in `hba/` because that is where `zstd.lib` ships from.
 
-`imgui` and `ffmpeg` are vendored but **no `.vcxproj` links either**, so their terms attach to
-nothing this project distributes - ffmpeg's especially, since LGPL/GPL would place real conditions
-on shipping the game. `ffmpeg/LICENSE-NOTE.txt` records that, and what must happen if it is ever
-actually used. Both are candidates for removal.
+Both `imgui` and `ffmpeg` were vendored here and linked by **no `.vcxproj`**, so their terms
+attached to nothing this project distributes. Both were removed on 2026-09-05 at the user's
+direction: `imgui` (tracked, 3.0 MB) and `ffmpeg` (untracked, ~98 MB, prebuilt binaries whose
+LGPL/GPL terms would have placed real conditions on shipping the game had anything linked them).
+Re-vendor either only alongside a project that actually consumes it, and restore its licence
+file in the same change set.
 
 ### Generating the end-user notices
 

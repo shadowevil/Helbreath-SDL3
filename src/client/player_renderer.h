@@ -30,12 +30,19 @@ public:
 
 	void draw(const hb::shared::game::entity& subject, int x, int y) override;
 
+	// The layered character faded uniformly - a slain player's corpse fading out, the same treatment a
+	// creature's body gets. Without this override the base discarded the alpha and drew the body at full
+	// opacity, so a dead player held solid for the whole fade and then popped.
+	void draw_with_alpha(const hb::shared::game::entity& subject, int x, int y, std::uint8_t alpha) override;
+
 	void draw_equipment(const hb::shared::game::appearance& look, std::span<const equipped_visual> worn,
-	                    std::uint8_t action, std::size_t frame, int x, int y, std::uint8_t facing) override;
+	                    std::uint8_t action, std::size_t frame, int x, int y, std::uint8_t facing,
+	                    std::uint8_t alpha) override;
 
 	void draw_equipment_under_body(const hb::shared::game::appearance& look,
 	                               std::span<const equipped_visual> worn, std::uint8_t action,
-	                               std::size_t frame, int x, int y, std::uint8_t facing) override;
+	                               std::size_t frame, int x, int y, std::uint8_t facing,
+	                               std::uint8_t alpha) override;
 
 	// Faithful to the original, the shadow is cast from the BODY sprite alone (the dominant
 	// silhouette); hair and equipment do not cast their own. A no-op when the mode is off.
@@ -72,7 +79,9 @@ private:
 	std::size_t worn_item_sprite(const hb::shared::game::appearance& look, std::uint8_t action) const;
 
 	// draws one worn piece's model sheet at the shared body pose (no-op when it has no pak / no art here).
-	void draw_worn_piece(const equipped_visual& piece, std::size_t item_sprite, std::size_t frame, int x, int y);
+	// `alpha` 255 is the plain opaque blit; anything less fades the piece with the body it belongs to.
+	void draw_worn_piece(const equipped_visual& piece, std::size_t item_sprite, std::size_t frame, int x,
+	                     int y, std::uint8_t alpha);
 
 	// The equipment counterpart of sex_set::body_shadow: the white footprint bakes for one model's sheets,
 	// loaded from the SAME archive group its sprite_collection came from and keyed the same way, so a piece

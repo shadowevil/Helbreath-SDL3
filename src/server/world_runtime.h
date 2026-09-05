@@ -79,6 +79,20 @@ public:
 		const hb::shared::net::preload_request& request, double now);
 
 private:
+	// One live PvP aggression mark: "<aggressor_id> struck me first, and until <expires_at_seconds> I may
+	// strike back - up to and including killing them - with no criminal brand." Held on the player who was
+	// STRUCK and keyed by the striker, because the exemption has to be earned against a specific person:
+	// keyed any looser, being punched once would license killing anyone.
+	//
+	// Transient by design and never persisted. It describes a fight in progress, not character state, so a
+	// relog is not a way to launder an exemption OR to escape one - and there is nothing here for the SQL
+	// agent to store (no migration, no column).
+	struct aggression_mark
+	{
+		std::uint32_t aggressor_id = 0;
+		double expires_at_seconds = 0.0;
+	};
+
 	// One game-port connection: a client that has connected and may or may not have claimed
 	// its ticket yet. Once entered, the spawned player entity lives here.
 	struct client_session
@@ -93,6 +107,12 @@ private:
 		double last_move_seconds = 0.0;   // monotonic time of the last accepted step (anti-speedhack floor)
 		double settled_at_seconds = 0.0;  // time the player's current step finishes sliding onto its tile;
 		                                  // creatures only strike a target that is fully settled (not gliding)
+		// a step of this player has been streamed to observers and no stop has been sent for it yet. The
+		// move stream carries steps, not stops, so without an explicit entity_stopped a remote that stops
+		// mid-journey keeps walking on every other screen (the 1999 server broadcast DEF_OBJECTSTOP for
+		// exactly this). settle_stopped_players sends it once settled_at_seconds passes. Mirrors the
+		// creature-side npc::moving_streamed.
+		bool moving_streamed = false;
 		double flinch_until = 0.0;        // staggered by a hit until this time: moves are rejected while it plays
 		bool dead = false;                // killed and awaiting a player-triggered revive: immovable, cannot act,
 		                                  // and never persisted as a death state (save writes the revived state)
@@ -121,6 +141,8 @@ private:
 		double last_run_seconds = 0.0;
 		int spawn_x = 0, spawn_y = 0;     // the character's enter tile (its respawn point for now)
 		double last_attack_seconds = 0.0; // monotonic time of the last melee swing (attack-cooldown floor)
+		double last_stance_change_seconds = 0.0; // monotonic time of the last ACCEPTED explicit stance change
+		                                         // (stance_change_min_interval_seconds bounds the broadcast)
 		// object ids this connection has been told about (its current interest set). The interest
 		// CENTER is the player's own authoritative position - locked there for normal players so a
 		// client cannot ask to stream a distant region (anti-maphack). A future role gate opens it for
@@ -170,6 +192,11 @@ private:
 		// chat_rate_burst. A zero timestamp means the player has not spoken yet - the first line seeds it.
 		double chat_tokens = static_cast<double>(chat_rate_burst);
 		double chat_tokens_seconds = 0.0;
+		// who has attacked THIS player recently, and until when (see aggression_mark). Read only when a
+		// player kills a player, to answer "was this retaliation?". Expired entries are dropped lazily as
+		// the list is walked, so a long session cannot grow it without bound: it can only ever hold one
+		// entry per player who is currently in a fight with this one.
+		std::vector<aggression_mark> aggressors;
 	};
 
 	// A live item lying on a world tile (gamedata.db ground_items). A tile holds a stack ordered by z; the
@@ -222,8 +249,26 @@ private:
 	bool stream_to(client_session& observer, std::uint32_t subject_id, const std::string& subject_map,
 	               const hb::shared::game::entity& subject, const std::string& subject_name,
 	               hb::shared::net::entity_kind kind, int attack_delay_ms = 0);
+	// THE one notion of visibility for anything about an ENTITY: queue a message to every entered session
+	// whose STREAMED interest set (known_ids) already holds subject_id. Using geometry instead can address
+	// an observer that was never told about the subject, which is a bug by construction - the receiver has
+	// no entity to apply the message to. Geometry belongs only to events about a PLACE (a ground-item drop,
+	// a future explosion), which have their own call sites. include_subject also sends it to the subject's
+	// own session, which never appears in its own known_ids.
+	void broadcast_to_observers_of(std::uint32_t subject_id, const hb::shared::net::message& packed,
+	                               bool include_subject);
 	// After mover stepped: reconcile every other player AND every npc against the mover and vice-versa.
 	void broadcast_move(client_session& mover);
+	// A player's streamed step finished and no further step followed: return the authoritative pose to rest
+	// and tell every observer that knows them (entity_stopped), so the remote leaves its walk animation.
+	// The player counterpart of broadcast_npc_stopped - without it a remote who stops walking mid-journey
+	// keeps walking on every other screen.
+	void broadcast_player_stopped(client_session& mover);
+	// Per-poll sweep: send the stop for every player whose last streamed step finished sliding and was not
+	// followed by another within player_stop_grace_seconds (a player walks CONTINUOUSLY, so without that
+	// grace this would fire between every pair of steps). Runs on the 2ms network poll rather than the 50ms
+	// sim tick for the same reason teleports do - a stop that waits a full tick is a visible extra stride.
+	void settle_stopped_players(double now);
 	// After an npc stepped: reconcile every player's view of it.
 	void broadcast_npc_move(npc& subject);
 	// After an npc went idle (path exhausted, last slide finished): tell every observer that knows it to
@@ -316,6 +361,42 @@ private:
 	// Tell every observer who already sees this player that its worn equipment changed (full replace). The
 	// player itself is skipped - it gets its own inventory_update. Called after an equip/unequip.
 	void broadcast_equipment_change(client_session& player);
+	// Push a player's current/max HP to the player AND to every observer that already sees them. Every
+	// site that changes a player's HP calls this - an observer that can see a damage NUMBER but never how
+	// much is left cannot read a fight at all, which is the single largest hole in the outbound stream.
+	void broadcast_entity_hp(client_session& subject);
+	// Stream a player's whole MUTABLE identity + pose state (faction, engagement, criminal count, combat
+	// stance, dead) to the player and every observer that knows them. entity_appeared carries the same set
+	// once, at first sighting, and had no update channel afterwards - so death, revive, a drawn weapon and
+	// a criminal brand were all invisible to anyone already watching. Sent whole, never as a delta: it is
+	// rare, it is our own channel, and a full set cannot desync.
+	void broadcast_status(const client_session& subject);
+	// Adopt a peace/combat pose as the server's authoritative one, streaming the change when it actually
+	// flips. Two callers, and they are not redundant: handle_stance_change (the explicit request) and
+	// handle_attack (the per-swing latch on attack_request.stance). The latch stays because a client that
+	// swings while claiming a stance is telling the truth about the stance whether or not its explicit
+	// message arrived - it is the safety net for a refused or dropped stance_change_request.
+	void adopt_combat_stance(client_session& session, bool combat);
+	// The client drew or sheathed its weapon (stance_change_request). Validated against the same state gates
+	// a swing passes, then adopted and broadcast. The server is authoritative: a refusal is silent to the
+	// wire but the client's pose stays whatever the last entity_status_changed said, because the client
+	// renders what comes back rather than adopting its own request.
+	void handle_stance_change(client_session& session, const hb::shared::net::stance_change_request& request,
+	                          double now);
+
+	// --- the criminal brand (design/combat_design.md section 1 + Resolved fork 1) ---
+	// Record that `aggressor` has just damaged `victim`, opening (or refreshing) the mutual-combat window
+	// that lets the victim hit back without a brand. Suppressed when the striker is ITSELF retaliating
+	// inside a live mark, which is what keeps the exemption one-sided: if both sides earned a mark, the
+	// player who threw the first punch would be exempt too and "first attacker is the criminal" would mean
+	// nothing.
+	void note_pvp_aggression(client_session& victim, client_session& aggressor, double now);
+	// Whether `subject` currently holds a live mark naming `aggressor_id` - i.e. that player struck them
+	// first and the window has not closed. Drops expired marks as it walks the list.
+	[[nodiscard]] bool is_retaliating_against(client_session& subject, std::uint32_t aggressor_id, double now);
+	// Judge one player-vs-player KILL and brand the killer if it was murder. The brand is decided here and
+	// nowhere else; every other site only reads criminal_count.
+	void judge_player_kill(client_session& killer, client_session& victim, double now);
 
 	// --- ground items (drop / pickup / streaming / despawn) ---
 	// Load the persisted ground items (gamedata.ground_items) into the live list at boot; resolve each
@@ -414,9 +495,10 @@ private:
 	[[nodiscard]] npc* find_npc(std::uint32_t object_id);
 
 	// --- combat (melee core) ---
-	// Resolve a player's melee attack: validate the target (a live, vulnerable creature within reach) and
-	// the attacker's cooldown, roll hand damage minus the creature's defense (min 1), apply it, broadcast
-	// the swing to nearby clients, and kill the creature when it drops to 0. now is the loop time in seconds.
+	// Resolve a player's melee attack against a creature OR another player: validate the target (live,
+	// vulnerable, on this map, within reach), the attacker's cooldown and the PvP permission gates, roll
+	// hand damage minus the target's defense (min 1), apply it, broadcast the swing to every observer that
+	// can see either party, and kill the target when it drops to 0. now is the loop time in seconds.
 	void handle_attack(client_session& session, const hb::shared::net::attack_request& request, double now);
 	// Applies percentage defense mitigation to a raw damage figure: mitigation = min(defense_cap,
 	// defense/(defense + defense_k)), so defense scales a FRACTION off the hit (never a flat wall) and is
@@ -433,9 +515,11 @@ private:
 	// A creature strikes another creature (a guard hitting a monster): roll damage minus the victim's
 	// defense, apply it, broadcast the swing, let the victim retaliate, and kill it at 0 hp.
 	void creature_attack_creature(npc& subject, npc& victim, double now);
-	// Broadcast an attack_event to every entered client that can see the attacker or the target tile.
-	void broadcast_attack(const hb::shared::net::attack_event& event, const std::string& map, int ax, int ay,
-	                      int tx, int ty);
+	// Broadcast an attack_event to every entered client that already knows the ATTACKER or the TARGET (plus
+	// those two themselves - neither appears in its own known_ids). A union of two streamed sets, NOT a
+	// geometric test: the old geometry could address an observer within range of the target tile but not of
+	// the attacker, handing it an event naming an entity it had never been told about.
+	void broadcast_attack(const hb::shared::net::attack_event& event);
 	// Mark a creature dead at `now`: clear its AI/path and stamp dead_since so the dying linger can elapse
 	// before reap_dead_creatures retires it. The dying animation itself is driven on clients by the killed
 	// flag of the attack_event that dropped it.

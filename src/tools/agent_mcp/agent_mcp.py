@@ -10,6 +10,12 @@ Launch is handled by the host from .mcp.json; this script is never run by hand. 
 already be running a debug build (the bridge listens on 127.0.0.1:8791 by default). If nothing is
 listening, tool calls return a friendly error rather than failing hard.
 
+SEVERAL clients at once. Each debug client is its own LISTENER on its own port
+(`--agent-bridge-port N`), and this server dials out to each one, so driving 6-8 characters at the
+same time is a matter of registering their ports here - no client change. Every tool takes an
+optional `client` handle; omit it and the call goes to the single registered client (or the session
+default when there are several), which is exactly what it has always done.
+
 Wire protocol to the client (newline-delimited JSON, one object each way):
     -> {"id": <n>, "cmd": "<name>", "args": {...}}
     <- {"id": <n>, "ok": true, "result": {...}}  |  {"id": <n>, "ok": false, "error": "..."}
@@ -27,7 +33,20 @@ import time
 # --- configuration -----------------------------------------------------------------------------
 
 BRIDGE_HOST = "127.0.0.1"
-BRIDGE_PORT = int(os.environ.get("HB_AGENT_PORT", "8791"))
+
+# The port the FIRST client is expected on, and the base of a discovery scan. A single-client
+# session never has to think about ports at all: this one is registered at startup as handle "c1".
+BRIDGE_DEFAULT_PORT = int(os.environ.get("HB_AGENT_PORT", "8791"))
+
+# How many consecutive ports hb_clients {action:"discover"} walks, starting at BRIDGE_DEFAULT_PORT.
+# Eight because the multi-player tests this exists for run 6-8 characters at once and each client
+# owns exactly one port (the client accepts ONE bridge connection at a time, by design).
+DISCOVER_PORT_SPAN = 8
+
+# A discovery probe waits this long for a client to answer. Shorter than an ordinary command: a port
+# that is listening but is not our bridge would otherwise hold the scan for the full command timeout.
+# (The probes run concurrently, so a whole scan costs one of these, not eight.)
+DISCOVER_PING_SECONDS = 2.0
 
 # How long an ordinary command may take. Generous for a per-frame reply, and unrelated to a
 # wait_for's own deadline, which the caller passes explicitly.
@@ -104,7 +123,9 @@ class bridge_client:
 	handed the drain's reply to whoever asked first.
 	"""
 
-	def __init__(self):
+	def __init__(self, host, port):
+		self.host = host
+		self.port = port
 		self._sock = None
 		self._buffer = b""
 		self._next_id = 1
@@ -114,13 +135,16 @@ class bridge_client:
 		self._reader = None
 		self._generation = 0                 # bumped on every drop, so stale readers exit quietly
 
+	def address(self):
+		return "{}:{}".format(self.host, self.port)
+
 	# --- connection lifecycle ---
 
 	def _connect_locked(self):
 		"""Open the socket and start a reader thread. Caller holds _send_lock."""
 		if self._sock is not None:
 			return
-		sock = socket.create_connection((BRIDGE_HOST, BRIDGE_PORT), timeout=BRIDGE_CONNECT_SECONDS)
+		sock = socket.create_connection((self.host, self.port), timeout=BRIDGE_CONNECT_SECONDS)
 		# No socket timeout once connected: the reader thread blocks on recv indefinitely and each
 		# caller enforces its OWN deadline on its event. A socket timeout here would abort a
 		# legitimately long wait_for.
@@ -130,9 +154,18 @@ class bridge_client:
 		self._generation += 1
 		self._reader = threading.Thread(
 			target=self._read_loop, args=(sock, self._generation), daemon=True,
-			name="hb-bridge-reader")
+			name="hb-bridge-reader-{}".format(self.port))
 		self._reader.start()
-		log("connected to client bridge at {}:{}".format(BRIDGE_HOST, BRIDGE_PORT))
+		log("connected to client bridge at {}".format(self.address()))
+
+	def ensure_connected(self):
+		"""Open the socket now if it is not already open.
+
+		hb_parallel calls this BEFORE its barrier: a TCP handshake inside the release window would
+		show up as dispatch skew that has nothing to do with the clients.
+		"""
+		with self._send_lock:
+			self._connect_locked()
 
 	def _drop(self, reason):
 		"""Close the socket and fail every waiting caller, so nobody blocks on a dead bridge."""
@@ -231,8 +264,9 @@ class bridge_client:
 			raise RuntimeError("bridge reply was lost")
 		return reply
 
-
-BRIDGE = bridge_client()
+	def shutdown(self):
+		"""Close the socket for good (a client being forgotten). Safe to call twice."""
+		self._drop("client forgotten")
 
 
 # --- stdout: one writer, one lock --------------------------------------------------------------
@@ -271,9 +305,14 @@ class journal_pump:
 
 	Only runs once a host has subscribed (or set a log level), so a session that never asks for
 	events pays nothing and no client connection is held open needlessly.
+
+	One pump per client: each client has its own ring buffer and its own read cursor, so a shared
+	pump would have had to interleave two cursors and would have got both wrong.
 	"""
 
-	def __init__(self):
+	def __init__(self, bridge, handle):
+		self._bridge = bridge
+		self._handle = handle
 		self._thread = None
 		self._stop = threading.Event()
 		self._lock = threading.Lock()
@@ -340,16 +379,22 @@ class journal_pump:
 	def _ensure_running(self, want):
 		if want and self._thread is None:
 			self._stop.clear()
-			self._thread = threading.Thread(target=self._run, daemon=True, name="hb-journal-pump")
+			self._thread = threading.Thread(
+				target=self._run, daemon=True, name="hb-journal-pump-{}".format(self._handle))
 			self._thread.start()
-			log("journal pump started")
+			log("journal pump started for {}".format(self._handle))
 		elif not want and self._thread is not None:
 			self._stop.set()
 			self._thread = None
-			log("journal pump stopped")
+			log("journal pump stopped for {}".format(self._handle))
 
 	def is_running(self):
 		return self._thread is not None
+
+	def shutdown(self):
+		"""Stop the pump thread (a client being forgotten)."""
+		self._stop.set()
+		self._thread = None
 
 	# --- the cache, for resources/read ---
 
@@ -388,7 +433,7 @@ class journal_pump:
 				with self._lock:
 					if self._cursor is not None:
 						args["since"] = self._cursor
-				reply = BRIDGE.request("journal_drain", args)
+				reply = self._bridge.request("journal_drain", args)
 			except RuntimeError:
 				continue  # no client, or it went away: try again next tick rather than dying
 			if not reply.get("ok", False):
@@ -425,7 +470,7 @@ class journal_pump:
 				WRITER.send({
 					"jsonrpc": "2.0",
 					"method": "notifications/resources/updated",
-					"params": {"uri": JOURNAL_RESOURCE_URI},
+					"params": {"uri": journal_uri(self._handle)},
 				})
 
 	@staticmethod
@@ -442,8 +487,13 @@ class journal_pump:
 			return "warning"
 		return "info"
 
-	@staticmethod
-	def _emit_log(level, payload):
+	def _emit_log(self, level, payload):
+		# The handle is folded into the payload ONLY when there is more than one client to tell
+		# apart - a single-client session's notifications stay byte-identical to what they have
+		# always been, and the moment a second client exists every event says which one it is from.
+		if REGISTRY.count() > 1:
+			payload = dict(payload)
+			payload["client"] = self._handle
 		WRITER.send({
 			"jsonrpc": "2.0",
 			"method": "notifications/message",
@@ -451,7 +501,257 @@ class journal_pump:
 		})
 
 
-PUMP = journal_pump()
+# --- the error tap ---------------------------------------------------------------------------------
+# Failures must reach the driving agent IN THE MOMENT, attached to whatever it was doing, rather than
+# waiting to be found by a later drain or a hand-read of client.log (user-directed 2026-09-03).
+#
+# It reads through wait_for with a zero timeout and a never-matching condition, because that path is
+# NON-CONSUMING - verified against a live client. journal_drain would be catastrophic here: an
+# untruncated drain sets the client's read cursor to m_next_seq and resets the dropped counter, so it
+# consumes EVERY event including the ones a channel filter excluded. A tap built on it would silently
+# eat the agent's own journal. (A dedicated journal_peek command would be cleaner; this works today.)
+TAP_CHANNELS = ("client.errors", "net.errors")
+TAP_NEVER_MATCHES = {"channel": "tap.never_matches"}
+TAP_MAX_REPORTED = 8
+
+
+class error_tap:
+	"""One per client - the cursor it holds is a position in THAT client's ring buffer."""
+
+	def __init__(self, bridge):
+		self._bridge = bridge
+		self._cursor = None
+		self._lock = threading.Lock()
+
+	def arm(self):
+		"""Set the cursor to now, so a tap reports only what happens from here on."""
+		with self._lock:
+			if self._cursor is not None:
+				return
+		try:
+			reply = self._bridge.request("wait_for", {"conditions": [TAP_NEVER_MATCHES], "timeout_ms": 0})
+		except RuntimeError:
+			return
+		result = reply.get("result") or {}
+		with self._lock:
+			self._cursor = result.get("cursor")
+
+	def collect(self):
+		"""Return error events since the last check, or [] - never raises, never blocks."""
+		try:
+			with self._lock:
+				since = self._cursor
+			args = {"conditions": [TAP_NEVER_MATCHES], "timeout_ms": 0}
+			if since is not None:
+				args["since"] = since
+			reply = self._bridge.request("wait_for", args, timeout=BRIDGE_TIMEOUT_SECONDS)
+			if not reply.get("ok", False):
+				return []
+			result = reply.get("result") or {}
+			with self._lock:
+				self._cursor = result.get("cursor", since)
+			if since is None:
+				return []  # first call only established the cursor
+			return [event for event in (result.get("events") or [])
+			        if (event.get("channel") or "") in TAP_CHANNELS]
+		except Exception:
+			return []  # a diagnostic must never be the thing that breaks the call it rode along with
+
+
+# --- the client registry -------------------------------------------------------------------------
+# A running client is a LISTENER on its own port and this server dials out to it, so N clients is N
+# ports and N connections - nothing on the client side had to change. Everything that used to be a
+# module-level singleton (the socket, the journal pump, the error tap) now hangs off one of these.
+
+
+class unknown_client(Exception):
+	"""A handle that names no registered client. Carries the message shown to the caller."""
+
+
+def handle_for_port(port):
+	"""The stable auto handle for a port: c1 for the default port, c2 for the next, and so on.
+
+	Stable matters more than pretty here - c3 stays c3 whether or not c1 is running, so a handle
+	written down in a test recipe keeps meaning the same client.
+	"""
+	offset = port - BRIDGE_DEFAULT_PORT
+	if 0 <= offset < DISCOVER_PORT_SPAN:
+		return "c{}".format(offset + 1)
+	return "p{}".format(port)
+
+
+class agent_client:
+	"""One running debug client: where it listens, its connection, its pump and its error tap."""
+
+	def __init__(self, handle, host, port, auto):
+		self.handle = handle
+		self.host = host
+		self.port = port
+		# auto = registered by the startup bootstrap or a discovery scan rather than by hand. Only
+		# auto entries are pruned by a later scan; a handle someone named themselves is theirs.
+		self.auto = auto
+		self.bridge = bridge_client(host, port)
+		self.pump = journal_pump(self.bridge, handle)
+		self.tap = error_tap(self.bridge)
+
+	def address(self):
+		return "{}:{}".format(self.host, self.port)
+
+	def close(self):
+		self.pump.shutdown()
+		self.bridge.shutdown()
+
+
+class client_registry:
+	"""Which clients this session knows about, and which one an unqualified call goes to."""
+
+	def __init__(self):
+		self._lock = threading.RLock()
+		self._clients = {}   # handle -> agent_client
+		self._order = []     # registration order; the listing order too
+		self._default = None
+
+	def bootstrap(self):
+		"""Seed the default client, so a one-client session never touches hb_clients at all."""
+		self.register(handle_for_port(BRIDGE_DEFAULT_PORT), BRIDGE_HOST, BRIDGE_DEFAULT_PORT, auto=True)
+
+	def register(self, handle, host, port, auto=False):
+		with self._lock:
+			existing = self._clients.get(handle)
+			if existing is not None:
+				if existing.host == host and existing.port == port:
+					if not auto:
+						existing.auto = False  # naming it by hand promotes it out of pruning
+					return existing
+				self._remove_locked(handle)
+			client = agent_client(handle, host, port, auto)
+			self._clients[handle] = client
+			self._order.append(handle)
+			if self._default is None:
+				self._default = handle
+			return client
+
+	def _remove_locked(self, handle):
+		client = self._clients.pop(handle, None)
+		if client is None:
+			return None
+		self._order.remove(handle)
+		if self._default == handle:
+			self._default = self._order[0] if self._order else None
+		client.close()
+		return client
+
+	def forget(self, handle):
+		with self._lock:
+			return self._remove_locked(handle)
+
+	def get(self, handle):
+		with self._lock:
+			client = self._clients.get(handle)
+			if client is not None:
+				return client
+			known = ", ".join("{} ({})".format(name, self._clients[name].address())
+			                  for name in self._order) or "(none)"
+		raise unknown_client(
+			"unknown client handle '{}'. Registered: {}. Add one with hb_clients "
+			"{{action:'register', client:'{}', port:<N>}}, or find the running clients with "
+			"hb_clients {{action:'discover'}}.".format(handle, known, handle))
+
+	def all(self):
+		with self._lock:
+			return [self._clients[name] for name in self._order]
+
+	def find_by_address(self, host, port):
+		"""The client already registered on this address, whatever handle it was given.
+
+		A discovery scan asks this first: registering a SECOND handle for a port someone already
+		named would open a second socket to a client that accepts one at a time, and the newcomer
+		would sit unanswered in the accept backlog and be reported dead.
+		"""
+		with self._lock:
+			for handle in self._order:
+				client = self._clients[handle]
+				if client.host == host and client.port == port:
+					return client
+		return None
+
+	def count(self):
+		with self._lock:
+			return len(self._order)
+
+	def default_handle(self):
+		with self._lock:
+			return self._default
+
+	def set_default(self, handle):
+		client = self.get(handle)
+		with self._lock:
+			self._default = handle
+		return client
+
+	def implicit(self):
+		"""The client an omitted selector means.
+
+		One registered client -> that one, which is the entire single-client world and must stay
+		byte-for-byte what it was. Several -> the session default (the bootstrap client until
+		hb_clients {action:'default'} moves it).
+		"""
+		with self._lock:
+			if len(self._order) == 1:
+				return self._clients[self._order[0]]
+			if self._default is not None and self._default in self._clients:
+				return self._clients[self._default]
+			if self._order:
+				return self._clients[self._order[0]]
+		raise unknown_client(
+			"no client is registered. Register one with hb_clients {action:'register', port:<N>} "
+			"or scan for running clients with hb_clients {action:'discover'}.")
+
+
+REGISTRY = client_registry()
+REGISTRY.bootstrap()
+
+
+def resolve_client(arguments, fallback=None):
+	"""Pick the client a call addresses: an explicit 'client' handle, else the implicit one."""
+	handle = arguments.get("client")
+	if handle:
+		return REGISTRY.get(str(handle))
+	if fallback is not None:
+		return fallback
+	return REGISTRY.implicit()
+
+
+def resolve_clients(arguments, fallback=None):
+	"""Same, but '*' means every registered client. Only the session-state tools accept it."""
+	handle = arguments.get("client")
+	if handle and str(handle) == "*":
+		clients = REGISTRY.all()
+		if not clients:
+			raise unknown_client("no client is registered, so '*' selects nothing.")
+		return clients
+	return [resolve_client(arguments, fallback)]
+
+
+def label(client):
+	"""'[c2] ' once several clients are registered, '' while there is only one.
+
+	The single-client transcript stays exactly what it has always been - the playbook and a lot of
+	muscle memory depend on that - and the moment a second client exists every line names its source.
+	"""
+	return "[{}] ".format(client.handle) if REGISTRY.count() > 1 else ""
+
+
+def headed(client, text):
+	"""Name the client on its own line above a multi-line render, leaving the render untouched."""
+	if REGISTRY.count() <= 1:
+		return text
+	return "client {}\n{}".format(client.handle, text)
+
+
+def journal_uri(handle):
+	"""The per-client journal resource URI. The default client also answers the legacy bare URI."""
+	return "hb://journal/{}/recent".format(handle)
 
 
 # --- MCP tool definitions ----------------------------------------------------------------------
@@ -470,7 +770,11 @@ TOOLS = [
 		               "the name, click password, hb_set_text the password, hb_key enter, hb_wait_for "
 		               "{state:screen,equals:character_select_screen}, click the slot, click Start, hb_wait_for "
 		               "{state:screen,equals:in_game_screen}. Cannot nest, and cannot carry the streaming or "
-		               "subscription tools (those are session state, not actions).",
+		               "subscription tools (those are session state, not actions). MULTI-CLIENT: a batch runs "
+		               "against ONE client - the batch's own 'client', else the default - and a step may name a "
+		               "different 'client' to interleave several. Steps still run STRICTLY IN ORDER, one at a "
+		               "time, so a batch spanning clients is a sequence, never simultaneous and never atomic: "
+		               "use hb_parallel when two clients must act at the same moment.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
@@ -491,6 +795,75 @@ TOOLS = [
 		},
 	},
 	{
+		"name": "hb_parallel",
+		"description": "Make SEVERAL clients act at the SAME MOMENT - the two-players-onto-one-tile test and "
+		               "anything else where the interleaving is the thing under test. Each group is one client "
+		               "and its own steps (same step shape as hb_batch); every group's socket is connected and "
+		               "warmed FIRST, then all groups are released together from a barrier and run on their own "
+		               "threads. WHAT IS GUARANTEED: the first command of each group leaves this process within "
+		               "a measured spread, and the reply reports that spread in ms (single-digit ms typical on "
+		               "localhost) - so you get a NUMBER, not a promise. WHAT IS NOT: each client only acts when "
+		               "its own next frame pumps the bridge, which adds up to one frame (~16ms at 60fps) of "
+		               "independent per-client jitter, and the order the SERVER ends up processing them in is "
+		               "not controlled at all. If exact server-side ordering is what you are testing, this "
+		               "narrows the window - it does not decide the race. Not atomic: a group that fails stops "
+		               "its own steps while the others carry on, and every group's outcome is reported.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"groups": {
+					"type": "array",
+					"description": "one entry per client: {client: '<handle>', steps: [{tool, arguments}]}",
+					"items": {
+						"type": "object",
+						"properties": {
+							"client": {"type": "string", "description": "the client handle this group drives"},
+							"steps": {"type": "array", "items": {"type": "object"}},
+						},
+						"required": ["client", "steps"],
+					},
+				},
+				"clients": {
+					"type": "array",
+					"description": "shorthand: run the SAME top-level 'steps' on each of these handles "
+					               "(use 'groups' when the steps differ per client, which they must whenever "
+					               "a coordinate is involved - clients can come up at different window sizes)",
+					"items": {"type": "string"},
+				},
+				"steps": {
+					"type": "array",
+					"description": "the shared steps for the 'clients' shorthand",
+					"items": {"type": "object"},
+				},
+			},
+		},
+	},
+	{
+		"name": "hb_clients",
+		"description": "Manage the set of running clients this session can drive. Each debug client listens on "
+		               "its OWN port (launch extras with --agent-bridge-port N) and this server dials out to "
+		               "each, so several characters can be driven at once. Actions: 'list' (default) - every "
+		               "registered client, its port, whether it answers right now, and the screen it is on, "
+		               "which is usually how you tell them apart; 'discover' - scan the default port and the "
+		               "seven above it, register whatever answers, and drop auto-registered entries that no "
+		               "longer do; 'register' {port, client?} - add one by hand (the handle defaults to c1..c8 "
+		               "by port); 'forget' {client}; 'default' {client} - which client an omitted selector "
+		               "means. With exactly one client registered nothing needs a selector at all, which is "
+		               "the single-client case unchanged.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"action": {"type": "string", "enum": ["list", "discover", "register", "forget", "default"],
+				           "description": "default 'list'"},
+				"client": {"type": "string", "description": "handle, for register / forget / default"},
+				"port": {"type": "integer", "description": "port for 'register'"},
+				"host": {"type": "string", "description": "host for 'register' (default 127.0.0.1)"},
+				"ports": {"type": "array", "items": {"type": "integer"},
+				          "description": "explicit ports for 'discover'; omit to scan the default span"},
+			},
+		},
+	},
+	{
 		"name": "hb_ping",
 		"description": "Check the debug client is up and reachable through the bridge. Returns the build string.",
 		"inputSchema": {"type": "object", "properties": {}},
@@ -498,7 +871,9 @@ TOOLS = [
 	{
 		"name": "hb_get_state",
 		"description": "Read the live client state: which screen is active (e.g. login_screen, in_game_screen), "
-		               "whether a fade transition is in flight, cursor visibility, and the tracked mouse position.",
+		               "whether a fade transition is in flight, cursor visibility, and the tracked mouse position. "
+		               "In the world it also reports character (the character name) and object_id; both are "
+		               "absent on a menu screen, so they identify which character a client is playing.",
 		"inputSchema": {"type": "object", "properties": {}},
 	},
 	{
@@ -816,16 +1191,64 @@ TOOLS = [
 	},
 ]
 
-# The journal, exposed as an MCP resource so a host can subscribe instead of calling a tool.
-RESOURCES = [
-	{
+# Every tool takes the same optional client selector, added here rather than hand-copied into 21
+# schemas - one place to change, and no tool can be missed. hb_clients and hb_parallel address
+# clients through their own arguments and are left alone.
+CLIENT_SELECTOR_EXEMPT = {"hb_clients", "hb_parallel"}
+CLIENT_SELECTOR_DOC = ("which running client to drive (handle from hb_clients). Omit for the only "
+                       "registered client, or the session default when several are registered.")
+CLIENT_SELECTOR_ANY_DOC = CLIENT_SELECTOR_DOC + " '*' applies this to EVERY registered client."
+
+for _tool in TOOLS:
+	if _tool["name"] in CLIENT_SELECTOR_EXEMPT:
+		continue
+	_schema = _tool.setdefault("inputSchema", {"type": "object", "properties": {}})
+	_schema.setdefault("properties", {})["client"] = {
+		"type": "string",
+		"description": (CLIENT_SELECTOR_ANY_DOC if _tool["name"] in ("hb_stream", "hb_subscribe")
+		                else CLIENT_SELECTOR_DOC),
+	}
+
+
+def resource_list():
+	"""The journal, one resource per client, plus the legacy bare URI for the default client.
+
+	Built on demand rather than fixed at import: registering a client adds its journal, and a host
+	that re-lists after a discovery scan sees it.
+	"""
+	resources = [{
 		"uri": JOURNAL_RESOURCE_URI,
 		"name": "Recent game events",
 		"description": "The most recent events the client journal produced, newest last, as JSON. Subscribe to be "
-		               "notified when new events arrive.",
+		               "notified when new events arrive. Reads the DEFAULT client ({}).".format(
+			               REGISTRY.default_handle() or "none"),
 		"mimeType": "application/json",
-	},
-]
+	}]
+	for client in REGISTRY.all():
+		resources.append({
+			"uri": journal_uri(client.handle),
+			"name": "Recent game events ({})".format(client.handle),
+			"description": "The client journal for {} on {}, newest last, as JSON.".format(
+				client.handle, client.address()),
+			"mimeType": "application/json",
+		})
+	return resources
+
+
+def client_for_resource(uri):
+	"""Resolve a journal resource URI to a client, or None if it is not one of ours."""
+	if uri == JOURNAL_RESOURCE_URI:
+		return REGISTRY.implicit()
+	for client in REGISTRY.all():
+		if uri == journal_uri(client.handle):
+			return client
+	return None
+
+
+def announce_resource_list_changed():
+	"""Tell the host the resource list moved - a client was registered or forgotten."""
+	WRITER.send({"jsonrpc": "2.0", "method": "notifications/resources/list_changed"})
+
 
 TOOL_NAMES = {tool["name"] for tool in TOOLS}
 
@@ -841,14 +1264,15 @@ def tool_error(text):
 	return {"content": text_content(text), "isError": True}
 
 
-def require_bridge(cmd, args=None, timeout=None):
-	"""Run a bridge command, mapping a dead bridge to a readable message."""
+def require_bridge(client, cmd, args=None, timeout=None):
+	"""Run a bridge command on one client, mapping a dead bridge to a readable message."""
 	try:
-		reply = BRIDGE.request(cmd, args, timeout=timeout)
+		reply = client.bridge.request(cmd, args, timeout=timeout)
 	except RuntimeError as error:
-		return None, ("Client bridge not reachable at {}:{} ({}). Is a DEBUG client running? "
-		              "The bridge is on by default in debug; --no-agent-bridge disables it."
-		              .format(BRIDGE_HOST, BRIDGE_PORT, error))
+		return None, ("Client '{}' not reachable at {} ({}). Is a DEBUG client running there? "
+		              "The bridge is on by default in debug; --no-agent-bridge disables it and "
+		              "--agent-bridge-port N moves it. hb_clients {{action:'discover'}} lists what "
+		              "is answering.".format(client.handle, client.address(), error))
 	if not reply.get("ok", False):
 		return None, "Client rejected '{}': {}".format(cmd, reply.get("error", "unknown error"))
 	return reply.get("result", {}), None
@@ -1018,49 +1442,64 @@ BATCH_ALLOWED = {
 }
 
 
-def run_batch(arguments):
-	"""Execute a sequence of steps in order, stopping at the first failure.
+def validate_steps(steps, what):
+	"""Check a whole step list before any of it runs. Returns an error string, or None.
 
-	Returns one result listing every step's outcome. Stopping rather than pressing on is deliberate:
-	a click that missed leaves the client in a state the rest of the sequence was not written for,
-	and blundering through produces a confusing end state instead of a clear error.
+	A typo in step 9 should not leave the client half-driven through steps 1-8 - and for hb_parallel
+	it matters more still, because a group that fails validation after the barrier would have let the
+	other clients act alone.
 	"""
-	steps = arguments.get("steps")
 	if not isinstance(steps, list) or not steps:
-		return tool_error("hb_batch needs a non-empty 'steps' array")
+		return "{} needs a non-empty 'steps' array".format(what)
 	if len(steps) > BATCH_MAX_STEPS:
-		return tool_error("hb_batch takes at most {} steps ({} given)".format(BATCH_MAX_STEPS, len(steps)))
-
-	# Validate the WHOLE batch before running any of it: a typo in step 9 should not leave the
-	# client half-driven through steps 1-8.
+		return "{} takes at most {} steps ({} given)".format(what, BATCH_MAX_STEPS, len(steps))
 	for index, step in enumerate(steps):
 		if not isinstance(step, dict):
-			return tool_error("step {} is not an object".format(index))
+			return "{}: step {} is not an object".format(what, index)
 		tool = step.get("tool")
 		if tool not in BATCH_ALLOWED:
-			return tool_error(
-				"step {}: '{}' cannot be used in a batch. Allowed: {}".format(
-					index, tool, ", ".join(sorted(BATCH_ALLOWED))))
+			return "{} step {}: '{}' cannot be used in a batch. Allowed: {}".format(
+				what, index, tool, ", ".join(sorted(BATCH_ALLOWED)))
+		step_args = step.get("arguments") or step.get("args") or {}
+		if step_args.get("client"):
+			try:
+				REGISTRY.get(str(step_args["client"]))
+			except unknown_client as error:
+				return "{} step {}: {}".format(what, index, error)
+	return None
 
-	lines = []
+
+def execute_steps(steps, default_client, lines, tag="", marks=None):
+	"""Run a validated step list in order, stopping at the first failure.
+
+	Appends one line per step to `lines` and returns (failed_index or None, elapsed_seconds).
+	Stopping rather than pressing on is deliberate: a click that missed leaves the client in a state
+	the rest of the sequence was not written for, and blundering through produces a confusing end
+	state instead of a clear error.
+
+	`marks` collects a perf_counter reading as each step's reply lands - hb_parallel reads the first
+	of them, because when the client ANSWERED is when the client actually pumped the command, which
+	is the only per-client timing this process can observe at all.
+	"""
 	started = time.monotonic()
 	for index, step in enumerate(steps):
 		tool = step["tool"]
 		step_args = step.get("arguments") or step.get("args") or {}
 		elapsed = time.monotonic() - started
 		if elapsed > BATCH_MAX_TOTAL_SECONDS:
-			lines.append("step {} [{}]: ABORTED - batch exceeded its {:g}s budget".format(
-				index, tool, BATCH_MAX_TOTAL_SECONDS))
-			lines.append("")
-			lines.append("BATCH ABORTED at step {} of {}.".format(index, len(steps)))
-			return {"content": text_content("\n".join(lines)), "isError": True}
+			lines.append("{}step {} [{}]: ABORTED - sequence exceeded its {:g}s budget".format(
+				tag, index, tool, BATCH_MAX_TOTAL_SECONDS))
+			return index, time.monotonic() - started
 		try:
-			outcome = append_tapped_errors(dispatch_tool(tool, step_args))
-		except Exception as error:  # a step must not kill the batch or the server
-			lines.append("step {} [{}]: ERROR {}".format(index, tool, error))
-			lines.append("")
-			lines.append("BATCH FAILED at step {} of {}.".format(index, len(steps)))
-			return {"content": text_content("\n".join(lines)), "isError": True}
+			target = resolve_client(step_args, default_client)
+			target.tap.arm()
+			acted = dispatch_tool(tool, step_args, target)
+			if marks is not None:
+				marks.append(time.perf_counter())  # before the tap, which is a round trip of its own
+			outcome = append_tapped_errors(target, acted)
+		except Exception as error:  # a step must not kill the sequence or the server
+			lines.append("{}step {} [{}]: ERROR {}".format(tag, index, tool, error))
+			return index, time.monotonic() - started
 
 		text = ""
 		for block in outcome.get("content") or []:
@@ -1068,20 +1507,42 @@ def run_batch(arguments):
 				text = block.get("text", "")
 				break
 		if outcome.get("isError"):
-			lines.append("step {} [{}]: FAILED".format(index, tool))
+			lines.append("{}step {} [{}]: FAILED".format(tag, index, tool))
 			lines.append(indent_block(text))
-			lines.append("")
-			lines.append("BATCH FAILED at step {} of {} - the remaining {} step(s) were NOT run, so the "
-			             "client is left partway through the sequence.".format(
-				             index, len(steps), len(steps) - index - 1))
-			return {"content": text_content("\n".join(lines)), "isError": True}
+			return index, time.monotonic() - started
 
-		lines.append("step {} [{}]: ok".format(index, tool))
+		lines.append("{}step {} [{}]: ok".format(tag, index, tool))
 		if text:
 			lines.append(indent_block(text))
+	return None, time.monotonic() - started
 
+
+def run_batch(arguments):
+	"""Execute a sequence of steps in order against one client, stopping at the first failure.
+
+	The batch's own 'client' (else the session default) is the fallback for every step; a step may
+	name a different one. Steps still run strictly in order - a batch that spans clients is a
+	SEQUENCE, not a simultaneous action, and hb_parallel is what exists for the latter.
+	"""
+	steps = arguments.get("steps")
+	problem = validate_steps(steps, "hb_batch")
+	if problem:
+		return tool_error(problem)
+	try:
+		default_client = resolve_client(arguments)
+	except unknown_client as error:
+		return tool_error(str(error))
+
+	lines = []
+	failed, elapsed = execute_steps(steps, default_client, lines)
+	if failed is not None:
+		lines.append("")
+		lines.append("BATCH FAILED at step {} of {} - the remaining {} step(s) were NOT run, so the "
+		             "client is left partway through the sequence.".format(
+			             failed, len(steps), len(steps) - failed - 1))
+		return {"content": text_content("\n".join(lines)), "isError": True}
 	lines.append("")
-	lines.append("batch complete: {} step(s) in {:.2f}s".format(len(steps), time.monotonic() - started))
+	lines.append("batch complete: {} step(s) in {:.2f}s".format(len(steps), elapsed))
 	return {"content": text_content("\n".join(lines))}
 
 
@@ -1090,69 +1551,347 @@ def indent_block(text):
 	return "\n".join("    " + line for line in (text or "").splitlines())
 
 
-# --- the error tap ---------------------------------------------------------------------------------
-# Failures must reach the driving agent IN THE MOMENT, attached to whatever it was doing, rather than
-# waiting to be found by a later drain or a hand-read of client.log (user-directed 2026-09-03).
+# --- simultaneous dispatch across clients ----------------------------------------------------------
+# The capability the multi-player tests are actually for: "A and B both step onto the same tile".
 #
-# It reads through wait_for with a zero timeout and a never-matching condition, because that path is
-# NON-CONSUMING - verified against a live client. journal_drain would be catastrophic here: an
-# untruncated drain sets the client's read cursor to m_next_seq and resets the dropped counter, so it
-# consumes EVERY event including the ones a channel filter excluded. A tap built on it would silently
-# eat the agent's own journal. (A dedicated journal_peek command would be cleaner; this works today.)
-TAP_CHANNELS = ("client.errors", "net.errors")
-TAP_NEVER_MATCHES = {"channel": "tap.never_matches"}
-TAP_MAX_REPORTED = 8
+# What this can honestly offer is a NARROW, MEASURED window, not simultaneity. Every group's socket is
+# connected and warmed before anything is sent, so no TCP handshake or first-touch cost lands inside
+# the window; the groups then release from a barrier and each writes its first command immediately.
+# The reply reports the measured spread between those writes.
+#
+# What it cannot offer: the client only acts when its own next frame pumps the bridge, which is up to
+# one frame of independent per-client jitter (~16ms at 60fps), and the order the SERVER processes the
+# resulting packets in is not controlled by anything here. This narrows a race; it does not decide one.
+
+PARALLEL_MAX_GROUPS = 8
+PARALLEL_BARRIER_SECONDS = 30.0
+PARALLEL_JOIN_SLACK_SECONDS = 30.0
 
 
-class error_tap:
-	def __init__(self):
-		self._cursor = None
-		self._lock = threading.Lock()
+def parallel_groups(arguments):
+	"""Normalize hb_parallel's two input shapes into [(client, steps)]. Returns (groups, error)."""
+	raw = arguments.get("groups")
+	if not raw:
+		handles = arguments.get("clients")
+		shared = arguments.get("steps")
+		if not handles or not shared:
+			return None, ("hb_parallel needs either 'groups' [{client, steps}] or the shorthand "
+			              "'clients' [handles] + 'steps'")
+		raw = [{"client": handle, "steps": shared} for handle in handles]
+	if not isinstance(raw, list) or len(raw) < 2:
+		return None, ("hb_parallel needs at least 2 groups - with one client there is nothing to "
+		              "synchronize and hb_batch is the tool")
+	if len(raw) > PARALLEL_MAX_GROUPS:
+		return None, "hb_parallel takes at most {} groups ({} given)".format(PARALLEL_MAX_GROUPS, len(raw))
 
-	def arm(self):
-		"""Set the cursor to now, so a tap reports only what happens from here on."""
-		with self._lock:
-			if self._cursor is not None:
-				return
+	groups = []
+	seen = set()
+	for index, entry in enumerate(raw):
+		if not isinstance(entry, dict):
+			return None, "group {} is not an object".format(index)
+		handle = entry.get("client")
+		if not handle:
+			return None, "group {} has no 'client'".format(index)
 		try:
-			reply = BRIDGE.request("wait_for", {"conditions": [TAP_NEVER_MATCHES], "timeout_ms": 0})
-		except RuntimeError:
-			return
-		result = reply.get("result") or {}
-		with self._lock:
-			self._cursor = result.get("cursor")
+			client = REGISTRY.get(str(handle))
+		except unknown_client as error:
+			return None, str(error)
+		if client.handle in seen:
+			# Two groups on one client would run on two threads against ONE socket and one screen -
+			# an interleaving nobody could reason about. Put those steps in a single group.
+			return None, "client '{}' appears in more than one group".format(client.handle)
+		seen.add(client.handle)
+		steps = entry.get("steps")
+		problem = validate_steps(steps, "hb_parallel group {} ({})".format(index, client.handle))
+		if problem:
+			return None, problem
+		for step_index, step in enumerate(steps):
+			step_args = step.get("arguments") or step.get("args") or {}
+			named = step_args.get("client")
+			if named and str(named) != client.handle:
+				# A group is ONE client, on one thread. Letting a step reach across would put two
+				# threads on one socket for reasons nobody reading the call could reconstruct.
+				return None, ("hb_parallel group {} drives '{}' but step {} names '{}' - a group is "
+				              "one client; give that client its own group".format(
+					              index, client.handle, step_index, named))
+		groups.append((client, steps))
+	return groups, None
 
-	def collect(self):
-		"""Return error events since the last check, or [] - never raises, never blocks."""
+
+def run_parallel(arguments):
+	"""Release every group at one barrier, then report what each did and how far apart they went."""
+	groups, problem = parallel_groups(arguments)
+	if problem:
+		return tool_error(problem)
+
+	barrier = threading.Barrier(len(groups))
+	records = []
+	for client, _steps in groups:
+		records.append({"client": client, "lines": [], "released": None, "failed": None,
+		                "elapsed": 0.0, "error": None, "marks": []})
+
+	def worker(index, client, steps):
+		record = records[index]
 		try:
-			with self._lock:
-				since = self._cursor
-			args = {"conditions": [TAP_NEVER_MATCHES], "timeout_ms": 0}
-			if since is not None:
-				args["since"] = since
-			reply = BRIDGE.request("wait_for", args, timeout=BRIDGE_TIMEOUT_SECONDS)
+			# Everything that could cost time on the first command happens HERE, before the barrier:
+			# the TCP connect, one round trip through the client's frame pump, and the error tap's
+			# cursor. Leave any of it after the barrier and it is measured as dispatch skew.
+			client.bridge.ensure_connected()
+			reply = client.bridge.request("ping", {}, timeout=BRIDGE_TIMEOUT_SECONDS)
 			if not reply.get("ok", False):
-				return []
-			result = reply.get("result") or {}
-			with self._lock:
-				self._cursor = result.get("cursor", since)
-			if since is None:
-				return []  # first call only established the cursor
-			return [event for event in (result.get("events") or [])
-			        if (event.get("channel") or "") in TAP_CHANNELS]
-		except Exception:
-			return []  # a diagnostic must never be the thing that breaks the call it rode along with
+				raise RuntimeError(reply.get("error", "ping rejected"))
+			client.tap.arm()
+		except Exception as error:
+			record["error"] = "NOT DISPATCHED - warm-up failed: {}".format(error)
+			barrier.abort()  # nobody goes if anybody cannot: a half-released test is worse than none
+			return
+		try:
+			barrier.wait(timeout=PARALLEL_BARRIER_SECONDS)
+		except threading.BrokenBarrierError:
+			if record["error"] is None:
+				record["error"] = ("NOT DISPATCHED - another group could not be warmed up, so no "
+				                   "client was released")
+			return
+		record["released"] = time.perf_counter()
+		record["failed"], record["elapsed"] = execute_steps(
+			steps, client, record["lines"], tag="[{}] ".format(client.handle), marks=record["marks"])
+
+	threads = []
+	for index, (client, steps) in enumerate(groups):
+		thread = threading.Thread(target=worker, args=(index, client, steps), daemon=True,
+		                          name="hb-parallel-{}".format(client.handle))
+		threads.append(thread)
+		thread.start()
+	for thread in threads:
+		thread.join(BATCH_MAX_TOTAL_SECONDS + PARALLEL_JOIN_SLACK_SECONDS)
+
+	released = [record for record in records if record["released"] is not None]
+	lines = []
+	if not released:
+		lines.append("NOTHING WAS DISPATCHED - the warm-up failed, so no client acted:")
+		for record in records:
+			lines.append("  [{}] {}".format(record["client"].handle,
+			                                record["error"] or "no result (thread did not finish)"))
+		return {"content": text_content("\n".join(lines)), "isError": True}
+
+	earliest = min(record["released"] for record in released)
+	latest = max(record["released"] for record in released)
+	first = min(released, key=lambda record: record["released"])["client"].handle
+	last = max(released, key=lambda record: record["released"])["client"].handle
+	lines.append("released {} client(s) together from one barrier".format(len(released)))
+	lines.append("dispatch skew: {:.2f} ms (first {}, last {})".format(
+		(latest - earliest) * 1000.0, first, last))
+	for record in records:
+		if record["released"] is None:
+			continue
+		lines.append("  {} released at +{:.2f} ms".format(
+			record["client"].handle, (record["released"] - earliest) * 1000.0))
+	# The second number is the one that describes the CLIENTS rather than this process: a bridge
+	# command is answered by the frame that handled it, so the spread of first replies is the
+	# per-client frame jitter, measured rather than assumed. It is dispatch-to-ACK, so a first step
+	# that kicks off a heavy transition inflates it - measured 13 ms for a plain key press across 8
+	# clients, and 1060 ms when that press started a screen change on five of them.
+	acked = [record for record in released if record["marks"]]
+	if len(acked) > 1:
+		first_acks = [record["marks"][0] for record in acked]
+		ack_base = min(first_acks)
+		lines.append("first-reply spread: {:.2f} ms ({})".format(
+			(max(first_acks) - ack_base) * 1000.0,
+			", ".join("{} +{:.2f}".format(record["client"].handle,
+			                              (record["marks"][0] - ack_base) * 1000.0)
+			          for record in sorted(acked, key=lambda item: item["marks"][0]))))
+	lines.append("NOTE: the skew is when each group's FIRST command left THIS process. Each client "
+	             "acts on its own next frame pump, which the first-reply spread measures - about one "
+	             "frame (~13 ms measured across 8 clients) for a plain action, far more if that first "
+	             "step starts a heavy transition, since the spread is dispatch-to-ACK. The order the "
+	             "SERVER processes the resulting packets in is not controlled here at all. This "
+	             "narrows a race; it does not decide one.")
+
+	failed_any = False
+	for record in records:
+		handle = record["client"].handle
+		lines.append("")
+		if record["released"] is None:
+			failed_any = True
+			lines.append("[{}] {}".format(handle, record["error"] or "no result (thread did not finish)"))
+			continue
+		if record["failed"] is not None:
+			failed_any = True
+			lines.append("[{}] FAILED at step {} - its remaining steps did not run. The other "
+			             "clients were NOT rolled back: a parallel run is not atomic.".format(
+				             handle, record["failed"]))
+		else:
+			lines.append("[{}] all steps ok in {:.2f}s".format(handle, record["elapsed"]))
+		lines.extend(record["lines"])
+
+	outcome = {"content": text_content("\n".join(lines))}
+	if failed_any:
+		outcome["isError"] = True
+	return outcome
 
 
-TAP = error_tap()
+# --- the client registry, as a tool ----------------------------------------------------------------
 
 
-def append_tapped_errors(outcome):
-	"""Fold any errors that occurred during this call into its own result."""
-	events = TAP.collect()
+def client_status(client):
+	"""Ping a registered client through its OWN connection and read its screen.
+
+	Through its own connection on purpose: the client accepts ONE bridge connection at a time, so a
+	second probe socket to an already-connected client would sit unanswered in the accept backlog and
+	the client would be reported unreachable when it is fine.
+	"""
+	status = {"client": client, "ok": False, "detail": "", "screen": "", "build": ""}
+	try:
+		reply = client.bridge.request("ping", {}, timeout=DISCOVER_PING_SECONDS)
+	except RuntimeError as error:
+		status["detail"] = str(error)
+		return status
+	if not reply.get("ok", False):
+		status["detail"] = reply.get("error", "ping rejected")
+		return status
+	result = reply.get("result") or {}
+	status["ok"] = True
+	status["build"] = str(result.get("build", ""))
+	try:
+		state_reply = client.bridge.request("get_state", {}, timeout=DISCOVER_PING_SECONDS)
+		if state_reply.get("ok", False):
+			status["screen"] = str((state_reply.get("result") or {}).get("screen", ""))
+	except RuntimeError:
+		pass  # the ping already answered; a missing screen is cosmetic
+	return status
+
+
+def status_of_all(clients):
+	"""Status for several clients at once - a serial scan of 8 ports is 8 timeouts back to back."""
+	results = [None] * len(clients)
+
+	def probe(index, client):
+		results[index] = client_status(client)
+
+	threads = [threading.Thread(target=probe, args=(index, client), daemon=True)
+	           for index, client in enumerate(clients)]
+	for thread in threads:
+		thread.start()
+	for thread in threads:
+		thread.join(DISCOVER_PING_SECONDS * 3)
+	return [result or {"client": clients[index], "ok": False, "detail": "probe did not finish",
+	                   "screen": "", "build": ""}
+	        for index, result in enumerate(results)]
+
+
+def format_client_list(statuses):
+	default = REGISTRY.default_handle()
+	lines = ["{} client(s) registered, default '{}'".format(len(statuses), default or "none")]
+	for status in statuses:
+		client = status["client"]
+		mark = "*" if client.handle == default else " "
+		if status["ok"]:
+			lines.append("  {} {:<6} {:<20} ok            screen={:<24} build={}".format(
+				mark, client.handle, client.address(), status["screen"] or "?", status["build"] or "?"))
+		else:
+			lines.append("  {} {:<6} {:<20} UNREACHABLE   {}".format(
+				mark, client.handle, client.address(), status["detail"]))
+	lines.append("'*' is the client an omitted 'client' selector goes to. Launch another client with "
+	             "--agent-bridge-port N, then hb_clients {action:'discover'}.")
+	return "\n".join(lines)
+
+
+def run_clients(arguments):
+	action = str(arguments.get("action") or "list").lower()
+
+	if action == "list":
+		clients = REGISTRY.all()
+		if not clients:
+			return {"content": text_content(
+				"no clients registered. hb_clients {action:'discover'} scans ports {}-{}.".format(
+					BRIDGE_DEFAULT_PORT, BRIDGE_DEFAULT_PORT + DISCOVER_PORT_SPAN - 1))}
+		return {"content": text_content(format_client_list(status_of_all(clients)))}
+
+	if action == "discover":
+		ports = arguments.get("ports")
+		if ports:
+			ports = [int(port) for port in ports]
+		else:
+			ports = [BRIDGE_DEFAULT_PORT + offset for offset in range(DISCOVER_PORT_SPAN)]
+		# Register first, probe second: a client already registered keeps its live connection (the
+		# bridge accepts only one), and a new port gets a real connection it can then keep. A port
+		# already claimed under any handle keeps that handle rather than gaining a duplicate.
+		candidates = []
+		for port in ports:
+			existing = REGISTRY.find_by_address(BRIDGE_HOST, port)
+			candidates.append(existing if existing is not None else
+			                  REGISTRY.register(handle_for_port(port), BRIDGE_HOST, port, auto=True))
+		statuses = status_of_all(candidates)
+		pruned = []
+		for status in statuses:
+			client = status["client"]
+			if not status["ok"] and client.auto:
+				REGISTRY.forget(client.handle)
+				pruned.append(client.handle)
+		if REGISTRY.count() == 0:
+			REGISTRY.bootstrap()  # never leave the session with nothing to address
+		announce_resource_list_changed()
+		alive = [status for status in statuses if status["ok"]]
+		lines = ["scanned {} port(s): {}".format(len(ports), ", ".join(str(port) for port in ports))]
+		lines.append("answering: {}".format(
+			", ".join("{} ({})".format(status["client"].handle, status["client"].port)
+			          for status in alive) or "none"))
+		if pruned:
+			lines.append("dropped (no answer): {}".format(", ".join(pruned)))
+		lines.append("")
+		lines.append(format_client_list(status_of_all(REGISTRY.all())))
+		return {"content": text_content("\n".join(lines))}
+
+	if action == "register":
+		port = arguments.get("port")
+		if port is None:
+			return tool_error("hb_clients register needs a 'port' (the client's --agent-bridge-port)")
+		port = int(port)
+		host = str(arguments.get("host") or BRIDGE_HOST)
+		named = arguments.get("client")
+		handle = str(named) if named else handle_for_port(port)
+		client = REGISTRY.register(handle, host, port, auto=not named)
+		announce_resource_list_changed()
+		return {"content": text_content("registered '{}' -> {}\n{}".format(
+			handle, client.address(), format_client_list(status_of_all(REGISTRY.all()))))}
+
+	if action == "forget":
+		handle = arguments.get("client")
+		if not handle:
+			return tool_error("hb_clients forget needs a 'client' handle")
+		try:
+			REGISTRY.get(str(handle))
+		except unknown_client as error:
+			return tool_error(str(error))
+		REGISTRY.forget(str(handle))
+		if REGISTRY.count() == 0:
+			REGISTRY.bootstrap()
+		announce_resource_list_changed()
+		return {"content": text_content("forgot '{}'\n{}".format(
+			handle, format_client_list(status_of_all(REGISTRY.all()))))}
+
+	if action == "default":
+		handle = arguments.get("client")
+		if not handle:
+			return tool_error("hb_clients default needs a 'client' handle")
+		try:
+			REGISTRY.set_default(str(handle))
+		except unknown_client as error:
+			return tool_error(str(error))
+		return {"content": text_content("default client is now '{}' - calls that omit 'client' go "
+		                                "there.".format(handle))}
+
+	return tool_error("unknown hb_clients action '{}'. Use list, discover, register, forget or "
+	                  "default.".format(action))
+
+
+def append_tapped_errors(client, outcome):
+	"""Fold any errors that occurred on this client during this call into its own result."""
+	events = client.tap.collect()
 	if not events:
 		return outcome
-	lines = ["", "!! {} ERROR(S) OCCURRED IN THE CLIENT DURING THIS CALL:".format(len(events))]
+	lines = ["", "!! {}{} ERROR(S) OCCURRED IN THE CLIENT DURING THIS CALL:".format(
+		label(client), len(events))]
 	for event in events[:TAP_MAX_REPORTED]:
 		lines.append("   " + format_event(event))
 	if len(events) > TAP_MAX_REPORTED:
@@ -1168,47 +1907,82 @@ def append_tapped_errors(outcome):
 def call_tool(name, arguments):
 	"""Dispatch a tool and fold in any client errors that happened while it ran.
 
-	Batches tap per STEP (inside run_batch) so an error is attributed to the action that caused it;
-	everything else taps once here.
+	Sequences (hb_batch, hb_parallel) tap per STEP, inside their own runner, so an error is
+	attributed to the action that caused it; everything else taps once here, on its own client.
 	"""
-	if name == "hb_batch":
-		TAP.arm()
+	arguments = arguments or {}
+	# These address clients themselves - a batch per step, hb_parallel per group, hb_clients by
+	# handle, and the session-state pair which accept '*' for every client. They also touch no
+	# bridge command of their own, so there is nothing here for the tap to attribute.
+	if name in ("hb_batch", "hb_parallel", "hb_clients", "hb_stream", "hb_subscribe"):
 		return dispatch_tool(name, arguments)
-	TAP.arm()
-	return append_tapped_errors(dispatch_tool(name, arguments))
+	try:
+		target = resolve_client(arguments)
+	except unknown_client as error:
+		return tool_error(str(error))
+	target.tap.arm()
+	return append_tapped_errors(target, dispatch_tool(name, arguments, target))
 
 
-def dispatch_tool(name, arguments):
+def dispatch_tool(name, arguments, target=None):
+	"""Run one tool. `target` is the already-resolved client when the caller resolved it."""
 	arguments = arguments or {}
 
+	# The three that address clients themselves rather than being addressed AT one.
 	if name == "hb_batch":
 		return run_batch(arguments)
 
+	if name == "hb_parallel":
+		return run_parallel(arguments)
+
+	if name == "hb_clients":
+		return run_clients(arguments)
+
 	if name == "hb_wait":
+		# Handled here, not in the client, so it is the one action that needs no client at all.
 		milliseconds = max(0, min(int(arguments.get("ms", 0)), 10000))
 		time.sleep(milliseconds / 1000.0)
 		return {"content": text_content("waited {} ms".format(milliseconds))}
 
+	# The session-state pair take '*' for every client; everything else addresses exactly one.
+	if name in ("hb_subscribe", "hb_stream"):
+		try:
+			targets = resolve_clients(arguments, target)
+		except unknown_client as error:
+			return tool_error(str(error))
+	else:
+		try:
+			target = resolve_client(arguments, target)
+		except unknown_client as error:
+			return tool_error(str(error))
+
 	if name == "hb_subscribe":
 		channels = [str(item) for item in (arguments.get("channels") or []) if str(item) != "*"]
-		try:
-			PUMP.set_subscription(channels, arguments.get("filter"), arguments.get("exclude"))
-		except re.error as error:
-			# Name the fault: a bad pattern that silently matched nothing would look like a dead game.
-			return tool_error("bad regex: {}".format(error))
-		return {"content": text_content(
-			"subscription set\n" + json.dumps(PUMP.describe_subscription(), indent=2) +
-			"\n\nPatterns are matched against '<channel>/<type> <compact json data>'.")}
+		lines = []
+		for client in targets:
+			try:
+				client.pump.set_subscription(channels, arguments.get("filter"), arguments.get("exclude"))
+			except re.error as error:
+				# Name the fault: a bad pattern that silently matched nothing would look like a dead game.
+				return tool_error("bad regex: {}".format(error))
+			lines.append(headed(client, "subscription set\n" +
+			                    json.dumps(client.pump.describe_subscription(), indent=2)))
+		lines.append("\nPatterns are matched against '<channel>/<type> <compact json data>'.")
+		return {"content": text_content("\n".join(lines))}
 
 	if name == "hb_stream":
 		enabled = bool(arguments.get("enabled", False))
-		PUMP.set_streaming(enabled)
+		for client in targets:
+			client.pump.set_streaming(enabled)
+		# Naming the clients is only meaningful once there is more than one; a single-client session
+		# reads exactly what it always did.
+		who = (" for " + ", ".join(client.handle for client in targets)) if REGISTRY.count() > 1 else ""
 		if enabled:
 			return {"content": text_content(
-				"streaming on - draining the client journal every {:g}s and republishing each event as a "
+				"streaming on{} - draining the client journal every {:g}s and republishing each event as a "
 				"notification. The client's ring buffer remains the record, so nothing is lost between ticks."
-				.format(JOURNAL_POLL_SECONDS))}
-		return {"content": text_content("streaming off")}
+				.format(who, JOURNAL_POLL_SECONDS))}
+		return {"content": text_content("streaming off{}".format(who))}
 
 	if name == "hb_wait_for":
 		conditions = arguments.get("conditions") or []
@@ -1229,30 +2003,30 @@ def dispatch_tool(name, arguments):
 		# The client answers its own timeout, so allow slack beyond it before calling the transport
 		# dead - otherwise a wait that legitimately ran its full course reads as a broken bridge.
 		result, error = require_bridge(
-			"wait_for", args, timeout=(requested_ms / 1000.0) + WAIT_FOR_SLACK_SECONDS)
+			target, "wait_for", args, timeout=(requested_ms / 1000.0) + WAIT_FOR_SLACK_SECONDS)
 		if error:
 			return tool_error(error)
-		PUMP.note_external_drain(result)
-		return {"content": text_content(format_wait_for(result))}
+		target.pump.note_external_drain(result)
+		return {"content": text_content(headed(target, format_wait_for(result)))}
 
 	if name == "hb_reload_pivots":
 		args = {}
 		for key in ("archive", "entry", "dir"):
 			if arguments.get(key):
 				args[key] = str(arguments[key])
-		result, error = require_bridge("reload_pivots", args)
+		result, error = require_bridge(target, "reload_pivots", args)
 		if error:
 			return tool_error(error)
-		return {"content": text_content(format_reload_pivots(result))}
+		return {"content": text_content(headed(target, format_reload_pivots(result)))}
 
 	if name == "hb_kill_player":
 		# The request only leaves the client here; the death arrives from the server frames later, as the
 		# ordinary attack_event + entity_hp. Say so in the reply so nobody reads "ok" as "already dead"
 		# and screenshots the living character.
-		_sent, error = require_bridge("kill_player")
+		_sent, error = require_bridge(target, "kill_player")
 		if error:
 			return tool_error(error)
-		return {"content": text_content(
+		return {"content": text_content(label(target) +
 			"kill request sent to the server - death arrives on the wire (attack_event killed=1 + "
 			"entity_hp hp=0), so allow a round-trip before reading the state")}
 
@@ -1263,11 +2037,11 @@ def dispatch_tool(name, arguments):
 				args[key] = int(arguments[key])
 		if arguments.get("channels"):
 			args["channels"] = [str(item) for item in arguments["channels"]]
-		result, error = require_bridge("journal_drain", args)
+		result, error = require_bridge(target, "journal_drain", args)
 		if error:
 			return tool_error(error)
-		PUMP.note_external_drain(result)
-		return {"content": text_content(format_journal(result))}
+		target.pump.note_external_drain(result)
+		return {"content": text_content(headed(target, format_journal(result)))}
 
 	if name == "hb_journal_config":
 		args = {}
@@ -1277,29 +2051,30 @@ def dispatch_tool(name, arguments):
 			args["capacity"] = int(arguments["capacity"])
 		if not args:
 			return tool_error("hb_journal_config needs 'channels' and/or 'capacity'")
-		result, error = require_bridge("journal_config", args)
+		result, error = require_bridge(target, "journal_config", args)
 		if error:
 			return tool_error(error)
-		return {"content": text_content(json.dumps(result, indent=2))}
+		return {"content": text_content(headed(target, json.dumps(result, indent=2)))}
 
 	if name == "hb_ping":
-		result, error = require_bridge("ping")
+		result, error = require_bridge(target, "ping")
 		if error:
 			return tool_error(error)
-		return {"content": text_content("ok - build: {}".format(result.get("build", "unknown")))}
+		return {"content": text_content("{}ok - build: {}".format(
+			label(target), result.get("build", "unknown")))}
 
 	if name == "hb_get_state":
-		result, error = require_bridge("get_state")
+		result, error = require_bridge(target, "get_state")
 		if error:
 			return tool_error(error)
-		return {"content": text_content(json.dumps(result, indent=2))}
+		return {"content": text_content(headed(target, json.dumps(result, indent=2)))}
 
 	if name == "hb_probe":
 		args = with_space(arguments, {"x": int(arguments.get("x", 0)), "y": int(arguments.get("y", 0))})
-		result, error = require_bridge("probe_point", args)
+		result, error = require_bridge(target, "probe_point", args)
 		if error:
 			return tool_error(error)
-		return {"content": text_content(json.dumps(result, indent=2))}
+		return {"content": text_content(headed(target, json.dumps(result, indent=2)))}
 
 	if name == "hb_screenshot":
 		# the client writes the PNG to an absolute path we hand it (stbi_write_png does NOT create
@@ -1311,12 +2086,17 @@ def dispatch_tool(name, arguments):
 			return tool_error("could not create screenshot dir {}: {}".format(shot_dir, make_error))
 		requested = str(arguments.get("name", "")).strip()
 		stem = "".join(ch for ch in requested if ch.isalnum() or ch in ("_", "-")) or time.strftime("shot_%Y%m%d_%H%M%S")
+		# With several clients the handle goes IN THE FILENAME. Two clients captured in the same
+		# second otherwise differ only by a "_1" suffix, and a shot you cannot attribute to a client
+		# is evidence of nothing - never mind that they can come up at different window sizes.
+		if REGISTRY.count() > 1:
+			stem = "{}_{}".format(stem, target.handle)
 		shot_path = os.path.join(shot_dir, stem + ".png")
 		suffix = 1
 		while os.path.exists(shot_path):  # never clobber an existing capture (same second / same name)
 			shot_path = os.path.join(shot_dir, "{}_{}.png".format(stem, suffix))
 			suffix += 1
-		result, error = require_bridge("screenshot", {"path": shot_path})
+		result, error = require_bridge(target, "screenshot", {"path": shot_path})
 		if error:
 			return tool_error(error)
 		saved = result.get("path", shot_path)
@@ -1327,16 +2107,16 @@ def dispatch_tool(name, arguments):
 			return tool_error("client saved the screenshot but it could not be read: {}".format(read_error))
 		return {"content": [
 			{"type": "image", "data": encoded, "mimeType": "image/png"},
-			{"type": "text", "text": "saved: {}".format(saved)},
+			{"type": "text", "text": "{}saved: {}".format(label(target), saved)},
 		]}
 
 	if name == "hb_mouse_move":
 		args = with_space(arguments, {"x": int(arguments.get("x", 0)), "y": int(arguments.get("y", 0))})
-		_, error = require_bridge("mouse_move", args)
+		_, error = require_bridge(target, "mouse_move", args)
 		if error:
 			return tool_error(error)
-		return {"content": text_content("moved to ({}, {}) [{}]".format(
-			arguments.get("x"), arguments.get("y"), arguments.get("space", "logical")))}
+		return {"content": text_content("{}moved to ({}, {}) [{}]".format(
+			label(target), arguments.get("x"), arguments.get("y"), arguments.get("space", "logical")))}
 
 	if name == "hb_click":
 		args = with_space(arguments, {
@@ -1346,12 +2126,12 @@ def dispatch_tool(name, arguments):
 			"shift": bool(arguments.get("shift", False)),
 			"ctrl": bool(arguments.get("ctrl", False)),
 		})
-		_, error = require_bridge("click", args)
+		_, error = require_bridge(target, "click", args)
 		if error:
 			return tool_error(error)
 		button = "right" if args["right"] else "left"
-		return {"content": text_content("{}-clicked ({}, {}) [{}]".format(
-			button, args["x"], args["y"], arguments.get("space", "logical")))}
+		return {"content": text_content("{}{}-clicked ({}, {}) [{}]".format(
+			label(target), button, args["x"], args["y"], arguments.get("space", "logical")))}
 
 	# The two halves of a click. They share everything but the wire command, so they share the body:
 	# a drag is mouse_down, then any number of hb_mouse_move steps, then mouse_up.
@@ -1364,13 +2144,13 @@ def dispatch_tool(name, arguments):
 			"ctrl": bool(arguments.get("ctrl", False)),
 		})
 		command = "mouse_down" if name == "hb_mouse_down" else "mouse_up"
-		_, error = require_bridge(command, args)
+		_, error = require_bridge(target, command, args)
 		if error:
 			return tool_error(error)
 		button = "right" if args["right"] else "left"
 		verb = "pressed" if command == "mouse_down" else "released"
-		return {"content": text_content("{} {} at ({}, {}) [{}]".format(
-			verb, button, args["x"], args["y"], arguments.get("space", "logical")))}
+		return {"content": text_content("{}{} {} at ({}, {}) [{}]".format(
+			label(target), verb, button, args["x"], args["y"], arguments.get("space", "logical")))}
 
 	if name == "hb_key":
 		args = {
@@ -1379,22 +2159,24 @@ def dispatch_tool(name, arguments):
 			"ctrl": bool(arguments.get("ctrl", False)),
 			"repeat": bool(arguments.get("repeat", False)),
 		}
-		_, error = require_bridge("key", args)
+		_, error = require_bridge(target, "key", args)
 		if error:
 			return tool_error(error)
-		return {"content": text_content("pressed key '{}'".format(args["name"]))}
+		return {"content": text_content("{}pressed key '{}'".format(label(target), args["name"]))}
 
 	if name == "hb_text":
-		_, error = require_bridge("text", {"value": str(arguments.get("value", ""))})
+		_, error = require_bridge(target, "text", {"value": str(arguments.get("value", ""))})
 		if error:
 			return tool_error(error)
-		return {"content": text_content("typed {} chars".format(len(str(arguments.get("value", "")))))}
+		return {"content": text_content("{}typed {} chars".format(
+			label(target), len(str(arguments.get("value", "")))))}
 
 	if name == "hb_set_text":
-		_, error = require_bridge("set_text", {"value": str(arguments.get("value", ""))})
+		_, error = require_bridge(target, "set_text", {"value": str(arguments.get("value", ""))})
 		if error:
 			return tool_error(error)
-		return {"content": text_content("set field to '{}'".format(str(arguments.get("value", ""))))}
+		return {"content": text_content("{}set field to '{}'".format(
+			label(target), str(arguments.get("value", ""))))}
 
 	if name == "hb_wheel":
 		args = with_space(arguments, {
@@ -1402,10 +2184,11 @@ def dispatch_tool(name, arguments):
 			"y": int(arguments.get("y", 0)),
 			"notches": int(arguments.get("notches", 0)),
 		})
-		_, error = require_bridge("wheel", args)
+		_, error = require_bridge(target, "wheel", args)
 		if error:
 			return tool_error(error)
-		return {"content": text_content("wheel {} notch(es) at ({}, {})".format(args["notches"], args["x"], args["y"]))}
+		return {"content": text_content("{}wheel {} notch(es) at ({}, {})".format(
+			label(target), args["notches"], args["x"], args["y"]))}
 
 	return tool_error("unknown tool: {}".format(name))
 
@@ -1436,7 +2219,8 @@ def handle_request(message):
 			"capabilities": {
 				"tools": {},
 				"logging": {},
-				"resources": {"subscribe": True, "listChanged": False},
+				# listChanged: registering or forgetting a client adds/removes its journal resource.
+				"resources": {"subscribe": True, "listChanged": True},
 			},
 			"serverInfo": SERVER_INFO,
 		})
@@ -1450,31 +2234,46 @@ def handle_request(message):
 	if method == "logging/setLevel":
 		# A host setting a level is asking to receive events; treat anything but "emergency" as
 		# opting in. This is the hook that starts the pump for hosts that never call hb_stream.
+		# It is session-wide, so it applies to every registered client rather than guessing one.
 		level = str(params.get("level", "info"))
-		PUMP.set_streaming(level != "emergency")
+		for client in REGISTRY.all():
+			client.pump.set_streaming(level != "emergency")
 		return make_result(request_id, {})
 
 	if method == "resources/list":
-		return make_result(request_id, {"resources": RESOURCES})
+		return make_result(request_id, {"resources": resource_list()})
 
 	if method == "resources/read":
 		uri = params.get("uri")
-		if uri != JOURNAL_RESOURCE_URI:
+		try:
+			client = client_for_resource(uri)
+		except unknown_client as error:
+			return make_error(request_id, -32602, str(error))
+		if client is None:
 			return make_error(request_id, -32602, "unknown resource: {}".format(uri))
 		return make_result(request_id, {"contents": [{
-			"uri": JOURNAL_RESOURCE_URI,
+			"uri": uri,
 			"mimeType": "application/json",
-			"text": json.dumps(PUMP.snapshot(), indent=2),
+			"text": json.dumps(client.pump.snapshot(), indent=2),
 		}]})
 
 	if method == "resources/subscribe":
-		if params.get("uri") != JOURNAL_RESOURCE_URI:
+		try:
+			client = client_for_resource(params.get("uri"))
+		except unknown_client as error:
+			return make_error(request_id, -32602, str(error))
+		if client is None:
 			return make_error(request_id, -32602, "unknown resource: {}".format(params.get("uri")))
-		PUMP.set_subscribed(True)
+		client.pump.set_subscribed(True)
 		return make_result(request_id, {})
 
 	if method == "resources/unsubscribe":
-		PUMP.set_subscribed(False)
+		try:
+			client = client_for_resource(params.get("uri"))
+		except unknown_client:
+			client = None
+		if client is not None:
+			client.pump.set_subscribed(False)
 		return make_result(request_id, {})
 
 	if method == "tools/list":
@@ -1496,7 +2295,9 @@ def handle_request(message):
 
 
 def main():
-	log("starting (bridge target {}:{})".format(BRIDGE_HOST, BRIDGE_PORT))
+	log("starting (default client '{}' at {}:{}; ports {}-{} are scannable with hb_clients discover)"
+	    .format(REGISTRY.default_handle(), BRIDGE_HOST, BRIDGE_DEFAULT_PORT,
+	            BRIDGE_DEFAULT_PORT, BRIDGE_DEFAULT_PORT + DISCOVER_PORT_SPAN - 1))
 	stdin = sys.stdin.buffer
 	stdout = sys.stdout.buffer
 	while True:

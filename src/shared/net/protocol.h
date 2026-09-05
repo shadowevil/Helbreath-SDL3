@@ -84,6 +84,8 @@ enum class message_id : std::uint16_t
 	allocate_stats_request = 0x00B3, // client: apply this batch of per-stat point spends (from the unspent pool)
 	stats_updated = 0x00B4,          // server: authoritative stats + unspent points + recomputed vitals (allocate/level-up)
 	recall_request = 0x00B5,         // client: recall me to a random town spawn (debug convenience; live players)
+	entity_status_changed = 0x00B6,  // server: a visible entity's identity or combat stance changed
+	stance_change_request = 0x00B7,  // client: I drew or sheathed my weapon (peace/combat pose)
 	// client cache (design/plans/cache-system.md): the client hash-validates its locally cached copies of
 	// server-authored static content and pulls only what changed. Handshaken once per loading phase (login
 	// for char-select resources, world-enter for in-world resources); the server can also push a fresh copy
@@ -625,6 +627,34 @@ struct move_confirm
 	[[nodiscard]] static std::optional<move_confirm> deserialize(const message& received);
 };
 
+// WHY a step was refused. The client needs this to tell an OCCUPANCY loss (someone took the tile first -
+// re-path around them and keep walking) from an AUTHORITY CORRECTION (our simulation disagreed - accept the
+// snap and do not re-plan). Without it nine distinct causes collapse to one wordless position snap, and the
+// client cannot recover a journey it should have recovered.
+//
+// ONLY blocked_entity and blocked_terrain authorize a client re-path. Every other value is a correction the
+// client accepts as-is: the client decides nothing about the outcome, it only chooses whether to keep its
+// existing goal. `unspecified` is the safe default so an unclassified server path can never fake a re-path.
+enum class move_reject_reason : std::uint8_t
+{
+	unspecified = 0,     // not classified - treat as an authority correction
+	blocked_entity = 1,  // another entity holds the destination tile (the tile race) - re-path around it
+	blocked_terrain = 2, // the destination is not walkable - re-path
+	bad_origin = 3,      // the claimed origin disagreed with ours - accept and re-plan from the snap
+	too_fast = 4,        // the step arrived before the movement cooldown elapsed - accept, do not re-path
+	immobile = 5,        // this state forbids movement at all (dead, teleport pending)
+	out_of_range = 6,    // the destination is not adjacent to the origin, or is off-map
+	staggered = 7,       // a hit's flinch is still playing - accept, do not re-path. Split out of immobile
+	                     // because it is the one movement lock that expires on its own in well under a
+	                     // second: a client that wants to retry rather than drop the journey can only tell
+	                     // a transient stagger from a real state lock (dead / teleport) if they differ here.
+	bad_facing = 8,      // the claimed facing does not match the claimed step - a MALFORMED request, not a
+	                     // world state. Never a re-path (there is nothing to route around); the client
+	                     // adopts the authoritative facing carried in the reject.
+	map_unavailable = 9, // the session names a map this server does not hold - a server-side state fault.
+	                     // Never a re-path: a retry would fail identically.
+};
+
 // The step identified by sequence was refused (bad origin, blocked/occupied destination, too fast).
 // The client snaps to the authoritative tile/facing carried here and re-plans from there.
 struct move_reject
@@ -635,6 +665,7 @@ struct move_reject
 	std::int16_t x = 0;         // authoritative tile to snap back to
 	std::int16_t y = 0;
 	std::uint8_t direction = 0; // authoritative facing
+	move_reject_reason reason = move_reject_reason::unspecified; // whether the client may re-path
 
 	[[nodiscard]] message serialize() const;
 	[[nodiscard]] static std::optional<move_reject> deserialize(const message& received);
@@ -1411,6 +1442,54 @@ struct entity_stopped
 
 	[[nodiscard]] message serialize() const;
 	[[nodiscard]] static std::optional<entity_stopped> deserialize(const message& received);
+};
+
+// Client -> server: the player toggled their combat stance (drew or sheathed their weapon). The stance was
+// purely client-local until now, so the server could only infer it from attack_request.stance - meaning a
+// player who drew their weapon and simply STOOD THERE stayed in a peace pose on every other screen until
+// they swung at something. The pose is player state, so it belongs on the wire in its own right.
+//
+// The server is authoritative: it may refuse (dead, mid-swing, stunned) and it decides when the change is
+// broadcast, via entity_status_changed. The client asks and then renders what comes back - it does not
+// adopt the new pose locally on the strength of its own request.
+struct stance_change_request
+{
+	static constexpr message_id id = message_id::stance_change_request;
+
+	std::uint8_t combat_stance = 0; // 1 = draw the weapon (combat pose), 0 = sheathe it (peace pose)
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<stance_change_request> deserialize(const message& received);
+};
+
+// A visible entity's MUTABLE identity or combat stance changed after it was streamed in. entity_appeared
+// carries these same fields once, at first sighting, and there was no channel to update them afterwards -
+// so a player who went criminal mid-fight kept the nameplate colour they appeared with, and a player who
+// drew their weapon looked unchanged to everyone else.
+//
+// Sent to every observer that already knows the entity (the streamed known_ids set, NOT a geometric test -
+// an update naming an entity the receiver was never told about is a bug). Carries the whole mutable set
+// rather than a delta: it is our own internal channel, it is rare, and a full set cannot desync.
+//
+// NOTE the two different things called "stance" in this codebase, deliberately named apart here:
+// `engagement` is the civilian/combatant PvP flag (game::engagement, the civilian gate), while
+// `combat_stance` is the peace/combat POSE the renderer animates. They change independently.
+struct entity_status_changed
+{
+	static constexpr message_id id = message_id::entity_status_changed;
+
+	std::uint32_t object_id = 0;
+	std::uint8_t faction = 0;       // hb::shared::game::faction
+	std::uint8_t engagement = 0;    // hb::shared::game::engagement (players): the civilian PvP gate
+	std::int32_t criminal_count = 0; // players: > 0 = flagged (red nameplate, open target)
+	std::uint8_t combat_stance = 0;  // 1 = weapon drawn (combat pose), 0 = peace pose
+	std::uint8_t dead = 0;           // 1 = a corpse. There is no other channel for this: an observer who
+	                                 // missed the killing attack_event never learns the player died, and a
+	                                 // REVIVE was broadcast nowhere at all, so a revived player stayed a
+	                                 // corpse on every other screen for the rest of the session.
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<entity_status_changed> deserialize(const message& received);
 };
 
 // Client: I am attacking <target_id> (a creature or, later, a player). The server is authoritative - it

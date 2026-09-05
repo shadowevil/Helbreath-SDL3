@@ -70,7 +70,12 @@ nlohmann::json default_config()
 		  // STR melee-damage scaling (+100% of the roll at max STR) + percentage defense mitigation with an
 		  // 80% hard cap: mitigation = min(cap, def/(def+k)); tweak the cap/k here without a rebuild.
 		  {"str_damage_bonus_max", 1.0},
-		  {"defense", {{"k", 60}, {"cap", 0.80}}}}},
+		  {"defense", {{"k", 60}, {"cap", 0.80}}},
+		  // the two player-vs-player damage gates, both SYMMETRIC (see shared/game/relationship.h):
+		  // a traveler neither attacks nor is attacked by a player, and a civilian neither deals nor
+		  // takes damage from an enemy-faction player (a criminal is exempt - an open target is open
+		  // to everyone). Creature combat is untouched by both.
+		  {"pvp", {{"traveler_immunity", true}, {"civilian_immunity", true}}}}},
 		// leveling: a smooth power curve bracket(L) = base * L^exponent * curve_factor (per-level requirement)
 		// + a separate reward multiplier. curve_factor scales the requirement, gained_factor the exp per kill -
 		// both 1.0 = neutral. Per-creature exp is now DERIVED FROM STATS and authored in world.db (effort-to-kill,

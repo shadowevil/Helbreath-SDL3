@@ -41,8 +41,7 @@ Repo root = `$(SolutionDir)`, contains `helbreath.slnx`.
 - **nlohmann/json** â€” settings, game data tables, asset manifests. **Never** network packets.
 - **sqlite** â€” vendored amalgamation (`external/sqlite/sqlite3.c`); the persistence layer behind
   `shared/db`, linked into the shared static lib.
-- **stb_image** â€” PNG decode (header-only; client + tools). **Dear ImGui** â€” dev-tooling UI
-  (e.g. `mapedit`). Both vendored under `external/`.
+- **stb_image** - PNG decode (header-only; client + tools), vendored under `external/`.
 - Networking: own thin wrapper in `shared/net` over non-blocking TCP. No external net lib.
 - Windows-only **for now**, but minimize Windows-proprietary APIs (winsock isolated behind
   `shared/net`; everything else through SDL3/std).

@@ -8,6 +8,7 @@
 
 #include "shared/util/claude_testing.h" // DEF_CLAUDE_TESTING must be defined consistently for the struct
 
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <string>
@@ -264,6 +265,22 @@ public:
 		static_cast<void>(logical_x);
 		static_cast<void>(logical_y);
 		return "{}";
+	}
+
+	// Agent-bridge identity: WHICH character this client is playing. get_state could name the active
+	// SCREEN but never the player, so a multi-client run could not attribute a journal trail, a
+	// screenshot or a failure to a character - and eight identically-bodied characters standing on one
+	// tile are indistinguishable without it. Empty name / 0 id = this screen is not playing a character
+	// (menus, character select). Debug/testing builds only.
+	struct agent_identity
+	{
+		std::string character;       // the character name, as the world server knows it
+		std::uint32_t object_id = 0; // the local player's world object id (0 before spawn)
+	};
+
+	[[nodiscard]] virtual agent_identity agent_local_identity() const
+	{
+		return {};
 	}
 
 	// Agent-bridge testing kill (agent_bridge.h kill_player command): ASK THE SERVER to kill this

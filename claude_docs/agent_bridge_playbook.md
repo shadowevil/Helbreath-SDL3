@@ -15,7 +15,8 @@ ones that cost time when skipped):
 
 1. **How it fits together** - the client, the bridge, the MCP server.
 2. **Launch a client to drive** - the commands, the flags, and what to check first.
-3. **The tools (21)** - one line each, then the testing kill (3a) and the journal (3b).
+2a. **SEVERAL clients at once** - the multi-client recipe, and what "at the same moment" buys you.
+3. **The tools (23)** - one line each, then the testing kill (3a) and the journal (3b).
 4. **Coordinates (READ THIS)** - logical vs output pixels; the single most expensive mistake here.
 5. **End-to-end** - log in -> world -> combat.
 6. **Known-good coordinates** - logical 640x480 menu positions.
@@ -25,9 +26,15 @@ ones that cost time when skipped):
 ## 1. How it fits together
 
 ```
-agent (MCP host)  <-- stdio JSON-RPC -->  agent_mcp.py  <-- localhost TCP 8791 -->  debug client
-                                          (src/tools/agent_mcp)                     (src/client/agent_bridge.*)
+agent (MCP host)  <-- stdio JSON-RPC -->  agent_mcp.py  <-- localhost TCP 8791 -->  debug client "c1"
+                                          (src/tools/agent_mcp)   |                 (src/client/agent_bridge.*)
+                                                                  +-- TCP 8792 -->  debug client "c2"
+                                                                  +-- TCP 8793 -->  debug client "c3"  ...
 ```
+
+**The client is the LISTENER; the MCP server dials out.** Each client owns one port and accepts one
+bridge connection at a time, so N clients is N ports and N connections from the one MCP server - see
+section 2a. A single-client session never has to think about any of this.
 
 - The client half (`src/client/agent_bridge.*`) is compiled ONLY in debug builds (`DEF_CLAUDE_TESTING`)
   and is **on by default** in a live debug run. Disable `--no-agent-bridge`; move port
@@ -78,12 +85,74 @@ appear as `mcp__helbreath-client__hb_*` and the workbench tools. Key facts:
   one JSON object per line (see section 8). (Direct-wire is a fallback, not the normal path - drive via
   the `mcp__helbreath-client__*` tools once they are loaded.)
 
-## 3. The tools (21)
+## 2a. SEVERAL clients at once
+
+For anything that needs two or more characters in the world together - player-state sync, say bubbles
+seen by an observer, two players contesting a tile. Verified 2026-09-05 with **eight** real debug
+clients driven from one MCP server.
+
+**No client change is needed.** The client already parses `--agent-bridge-port N`
+(`application.cpp:112`) and listens on whatever it is given. All the addressing lives in
+`agent_mcp.py`.
+
+1. **Launch one client per port**, each from `bin/client`:
+   ```powershell
+   $root = Resolve-Path '.\bin\client'
+   foreach ($port in 8791..8796) {
+     Start-Process -FilePath "$root\client.exe" `
+       -ArgumentList '--start-screen','login','--agent-bridge-port',"$port" `
+       -WorkingDirectory $root -PassThru
+   }
+   ```
+   **Record the PIDs.** Stopping only your own is a binding rule - a `client.exe` you did not launch
+   may be the user testing.
+2. **`hb_clients {action:"discover"}`** - scans 8791-8798, registers whatever answers, and drops
+   auto-registered entries that no longer do. It reports each client's port, whether it answers, and
+   the **screen it is on**. Since 2026-09-05 `get_state` also reports `character` and `object_id`
+   once a client is in the world (both omitted on a menu screen), so a run with several clients can
+   attribute each one to the character it is playing without tracking that by hand.
+3. **Handles are `c1`..`c8`, fixed by port** (8791 -> `c1`), so `c3` means the same client whether or
+   not `c1` is running. `hb_clients {action:'register', client:'corwin', port:8793}` gives one a name
+   of your own; a later discovery scan leaves a hand-named handle alone.
+4. **Every tool takes an optional `client`.** Omit it and the call goes to the only registered client,
+   or to the session default (`hb_clients {action:'default', client:'c2'}`) when there are several.
+   **With one client registered, everything behaves exactly as it always has** - same arguments, same
+   reply text. Once a second exists, replies gain a `[c2]` tag and screenshots gain a `_c2` filename
+   suffix.
+
+**`hb_batch` across clients is a SEQUENCE, not a simultaneous action.** The batch's own `client` is
+the default for its steps and a step may name a different one, but steps still run strictly in order,
+one at a time. A batch spanning clients cannot be atomic and does not try to be.
+
+**`hb_parallel` is the same-moment tool.** Give it groups (`[{client, steps}]`, or the shorthand
+`clients: [...]` + shared `steps`). It connects and warms every socket first, then releases all
+groups from one barrier onto their own threads. What it can and cannot promise, measured 2026-09-05
+over 8 clients:
+- **Dispatch skew 0.08-0.39 ms** - the spread between the first commands leaving the MCP process.
+  Reported per run, so you get a number rather than a promise.
+- **First-reply spread ~13 ms** for a plain action - each client only acts when its own next frame
+  pumps the bridge, so this is the real per-client jitter, about one frame at 60 fps. It is measured
+  dispatch-to-ACK, so a first step that starts a heavy transition inflates it hugely (a screen change
+  measured 1060 ms). Put the cheap action first if you want the number to mean jitter.
+- **Server-side ordering is NOT controlled.** Nothing here decides which packet the world server
+  processes first. `hb_parallel` narrows the window; it does not decide the race. If a test needs a
+  guaranteed order, it needs a server-side hook, not this.
+- Not atomic: a group that fails stops its own steps while the others carry on, and every group's
+  outcome is reported. Two groups may not name the same client.
+
+**Restart the MCP host to get `hb_clients` / `hb_parallel`** - project MCP servers load their tool
+list at Claude Code session start.
+
+## 3. The tools (23)
 
 `hb_ping`, `hb_get_state`, `hb_probe`, `hb_screenshot {name?}`, `hb_mouse_move {x,y,space?}`,
 `hb_click {x,y,space?,right?,shift?,ctrl?}`, `hb_mouse_down` / `hb_mouse_up` (same arguments as
 `hb_click`), `hb_key {name,shift?,ctrl?,repeat?}`, `hb_text {value}`, `hb_set_text {value}`,
 `hb_wheel {x,y,space?,notches}`, `hb_wait {ms}`, `hb_kill_player`. Full schemas in the README.
+
+**Every one of them takes an optional `client` handle** (section 2a); omit it for the single-client
+case. Two tools address clients instead of being addressed at one: **`hb_clients`** (list / discover /
+register / forget / default) and **`hb_parallel`** (release several clients from one barrier).
 
 Highlights:
 - **`hb_screenshot`** auto-saves to `build/screenshots/` AND returns the PNG inline. Optional `name` stem.
@@ -267,9 +336,15 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
   `hb_probe`. Note `hb_probe` only returns anything IN THE WORLD - the in-game screen is the only one
   that implements it, so probing a menu returns `{}`. Its fields are nested under `detail`, and are
   conditional: `on_stance_button` appears only when `on_hud`, `world_tile`/`creature_id` only when not.
-- **Alt cannot be injected.** The bridge carries shift and ctrl only, and `alt_down` is read from real
-  keyboard state - so Alt-gated behaviour (critical attacks, Alt-held ground labels) is unreachable over
-  the bridge. Hand those to the user.
+- **NO held modifier can be injected - not shift, not ctrl, not alt.** Corrected 2026-09-05; this entry
+  previously claimed shift and ctrl worked and only Alt did not, and that was wrong. All three of
+  `screen_context::shift_down` / `ctrl_down` / `alt_down` are overwritten every frame from
+  `SDL_GetModState()` (`src/client/window.cpp:203-211`), so the bridge's `event.shift` / `event.ctrl`
+  reach only the three key CHORDS that read them and are erased everywhere else. Unreachable over the
+  bridge as a result: Alt criticals, Shift dash, Shift run, and held-Ctrl force attack.
+  **A key chord DOES work** - `hb_key {name:"a", ctrl:true}` is delivered, which is why force attack is a
+  latched Ctrl+A rather than a held modifier. Prefer a latch over a held modifier for anything that must
+  be testable; hand genuinely held-modifier behaviour to the user.
 - **Casting a spell over the bridge does not render the effect** - arming works, but the ground click
   never fires the cast. Use the bridge to verify the LOAD path (the log's `loaded N spell(s)` line and
   any warnings) and hand the visual check to the user.
@@ -338,27 +413,35 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
   `Botfighter` slot0 (136,142), `Corwin` slot1 (319,142), `Sigrun` slot2 (502,142), `Isolde` slot3
   (136,222) - note Sigrun and Isolde are the other way round from every prose list of them. Selecting
   the wrong character silently gives you the wrong faction, which invalidates a whole routing test.
-- **Drive an extra client over ONE long-lived socket, not a `python -c` per command.** Spawning a
-  process per call costs real seconds, which repeatedly ate into a say bubble's 6-second life and
-  produced false "the bubble is already gone" readings. One persistent connection per client.
+- **An extra client is addressed through the MCP tools now, not a hand-rolled socket.** Launch it on
+  its own `--agent-bridge-port`, `hb_clients {action:'discover'}`, then pass `client:'c2'` (section
+  2a). The MCP server holds one long-lived connection per client. This supersedes the old advice to
+  drive extras from a private script - which stood only because the tooling could address one client;
+  the underlying point still holds, that a `python -c` per command costs real seconds and once ate
+  into a say bubble's 6-second life, producing false "the bubble is already gone" readings.
 - **Multi-instance testing: never share a screenshot between clients.** Two clients launched with
   identical arguments came up at DIFFERENT window sizes (1440x1080 and 1920x1080; cause unidentified,
   possibly `bin/client/client.json` being absent). A `space:"window"` pixel measured off one client's
   screenshot therefore aims at the wrong logical point in another, silently - it does not error, it
   just clicks the wrong thing. That is what produced a wrong character selection and, from there,
-  bug 0004. Take a screenshot PER CLIENT, or use bare LOGICAL coordinates for menu screens:
-  `character_select_screen.cpp::entry_rect()` gives the slot centres as slot0 (136,142),
-  slot1 (319,142), slot2 (502,142), slot3 (136,222).
+  bug 0004. Take a screenshot PER CLIENT (with several registered, `hb_screenshot` puts the handle in
+  the filename - `trio_c2.png` - so a capture can always be attributed), or use bare LOGICAL
+  coordinates for menu screens: `character_select_screen.cpp::entry_rect()` gives the slot centres as
+  slot0 (136,142), slot1 (319,142), slot2 (502,142), slot3 (136,222). The same trap makes
+  `hb_parallel`'s `clients` + shared `steps` shorthand wrong for anything with a coordinate in it -
+  use the `groups` form and give each client its own measured point.
 - **Server DBs:** `bin/server/data/{player,world,gamedata}.db` (SQLite; read with Python `sqlite3`).
   **Open them WITH their `-wal`/`-shm` sidecars** - `player.db`'s main file is months stale and all recent
   state lives in the WAL, so a copied file or an `immutable=1` open silently returns old data (this has
   already produced one confident, wrong conclusion). Also `gamedata.db.spawned_creatures.map` holds the
   map's internal NAME (`'default'`), not its id - `where map = 1` returns nothing and reads as "empty".
 
-Drive the bridge directly (no MCP host), e.g. to smoke-test after a change. **The bridge accepts ONE
-connection at a time** - if the `helbreath-client` MCP server is attached it holds the socket for its
-whole process lifetime, so this snippet will just wait. Use one or the other, not both. Remember the
-wire argument names (`value`, `name`, `path`) differ from the tool schemas - see section 5.
+Drive the bridge directly (no MCP host), e.g. to smoke-test after a change. **Each client accepts ONE
+connection at a time** - if the `helbreath-client` MCP server has that client registered it holds that
+client's socket for its whole process lifetime, so this snippet will just wait. Use one or the other
+for a given client (a client the MCP server has never touched is free; a scan is what makes it touch
+one). Remember the wire argument names (`value`, `name`, `path`) differ from the tool schemas - see
+section 5.
 ```python
 import json, socket
 s = socket.create_connection(("127.0.0.1", 8791), timeout=5); buf = b""

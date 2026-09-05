@@ -88,7 +88,7 @@
     <ClCompile Include="npc_dialogue_bar.cpp" />
     <ClCompile Include="clipboard.cpp" />
     <ClCompile Include="exit_screen.cpp" />
-    <ClCompile Include="creature_hitmask.cpp" />
+    <ClCompile Include="entity_hitmask.cpp" />
     <ClCompile Include="creature_renderer.cpp" />
     <ClCompile Include="player_renderer.cpp" />
     <ClCompile Include="font.cpp" />
@@ -230,7 +230,7 @@
     <ClInclude Include="ui_effects.h" />
     <ClInclude Include="client_session.h" />
     <ClInclude Include="doll.h" />
-    <ClInclude Include="creature_hitmask.h" />
+    <ClInclude Include="entity_hitmask.h" />
     <ClInclude Include="creature_renderer.h" />
     <ClInclude Include="entity_renderer.h" />
     <ClInclude Include="player_renderer.h" />

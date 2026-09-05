@@ -67,6 +67,7 @@ constexpr int entry_inner_pad = 9; // a few px of breathing room so equipped dol
 constexpr int entry_w = (grid_interior.width - (grid_cols - 1) * entry_gap) / grid_cols;
 constexpr int entry_h = (grid_interior.height - (grid_rows - 1) * entry_gap) / grid_rows;
 // the standing doll's measured extent relative to its foot anchor (from the character art)
+constexpr std::uint8_t doll_opaque_alpha = 255; // the card dolls never fade (the corpse fade is an in-world thing)
 constexpr int doll_visible_h = 61;        // standing height in px
 constexpr int doll_top_above_anchor = 55; // visible top is this far above the foot anchor
 constexpr int doll_left_of_anchor = 11;   // visible left is this far left of the foot anchor
@@ -858,9 +859,11 @@ void character_select_screen::render(renderer& target)
 		const auto action = static_cast<std::uint8_t>(character.action());
 		const std::size_t frame = character.animation_frame();
 		const std::uint8_t facing = character.facing();
-		m_context.entities.draw_equipment_under_body(character.look(), worn, action, frame, doll_x, doll_y, facing);
+		m_context.entities.draw_equipment_under_body(character.look(), worn, action, frame, doll_x, doll_y,
+		                                             facing, doll_opaque_alpha);
 		m_slot_dolls[idx].render(m_context.entities);
-		m_context.entities.draw_equipment(character.look(), worn, action, frame, doll_x, doll_y, facing);
+		m_context.entities.draw_equipment(character.look(), worn, action, frame, doll_x, doll_y, facing,
+		                                  doll_opaque_alpha);
 
 		// the card text: big white name, then the smaller gray level and map lines stacked under it. map_name is
 		// the RAW internal map id (shown as-is until a map-name cache reaches the login phase).

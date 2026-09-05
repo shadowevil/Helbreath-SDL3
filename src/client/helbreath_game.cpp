@@ -465,6 +465,19 @@ std::string helbreath_game::agent_state_json()
 	state["screen"] = m_screen_manager.current_screen_id();
 	state["transitioning"] = m_screen_manager.is_transitioning();
 	state["cursor_visible"] = m_screen_manager.cursor_visible();
+	// WHICH character this client is playing. The screen id alone could not say, so a multi-client run
+	// (eight identically-bodied characters on one tile) had no way to attribute a state read, a journal
+	// trail or a screenshot to a character. Present only when a screen is actually playing one, so a menu
+	// client is still visibly a menu client rather than one with an empty name.
+	const screen::agent_identity identity = m_screen_manager.current_screen_identity();
+	if (!identity.character.empty())
+	{
+		state["character"] = identity.character;
+	}
+	if (identity.object_id != 0)
+	{
+		state["object_id"] = identity.object_id;
+	}
 	if (m_screen_context.has_value())
 	{
 		state["mouse_x"] = m_screen_context->mouse_x;

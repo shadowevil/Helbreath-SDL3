@@ -100,6 +100,13 @@ public:
 		return m_current != nullptr ? m_current->agent_probe(logical_x, logical_y) : std::string("{}");
 	}
 
+	// Agent bridge: the character the active screen is playing (see screen::agent_local_identity).
+	// Empty when there is no screen, or the screen is not playing one.
+	[[nodiscard]] screen::agent_identity current_screen_identity() const
+	{
+		return m_current != nullptr ? m_current->agent_local_identity() : screen::agent_identity{};
+	}
+
 	// Agent bridge: forward a testing kill request (see screen::agent_debug_kill) to the active screen.
 	// False when there is no screen, or the screen cannot ask a server to kill the player.
 	[[nodiscard]] bool current_screen_debug_kill()

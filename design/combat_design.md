@@ -214,8 +214,17 @@ something consumes them.
 | 6 | actionable / activated |
 | 8 | hourglass - input blocked (warps, transitions, scripted waits) |
 
-Ctrl held over a **same-faction or neutral** player forces frame 3 (sword) and enables the swing
-(friendly-fire / neutral attack). Ctrl never overrides traveler immunity or an `invulnerable` NPC.
+**Force-attack is required over ANY player target** (updated 2026-09-05) - enemy-faction and criminal
+players included, not only same-faction or neutral ones. It forces frame 3 (sword) and enables the swing.
+This matches the 1999 client, whose click gate tested the player body types AFTER the foe test and so was
+unconditional on players (`reference/original/Client/Game.cpp:31883-31884`). It also stops a mis-click
+during a mob fight from starting a duel. Force-attack is a **latched Ctrl+A**, not a held modifier.
+Force-attack never overrides traveler immunity, the civilian gate, or an `invulnerable` NPC.
+
+Note this is a CLIENT-side narrowing, deliberately: the server's `attack_permission_of` still permits an
+enemy-faction swing outright, because authority must not drop a legitimate PvP blow from a client that
+never set the flag. The client asks for strictly fewer swings than the server would allow, never one it
+would refuse - the conservative-affordance case `relationship.h` documents.
 Frame chosen from the `relationship` result. Built animation-ready (frames 1/2 cycling proves the path).
 
 ### pickup
@@ -297,8 +306,13 @@ Resolved with these defaults (flag any you disagree with):
 2. **Respawn:** at the player's **faction-home town** (Aresden->aresden, Elvine->elvine,
    traveler->start map) via a warp.
 3. **On-tile actions:** ONLY the **dash** attack may begin while moving (it is itself a 2-tile move).
-   Every other action - basic attack, critical attack, stance toggle, pickup - starts only when the
-   actor is **fully on a tile** (not mid-slide). Sub-tile actions break the animations badly.
+   Every other action - basic attack, critical attack, pickup - starts only when the actor is **fully on
+   a tile** (not mid-slide). Sub-tile actions break the animations badly.
+   **CORRECTION 2026-09-05: the stance toggle is NOT on that list, and never should have been.**
+   `player::set_combat_stance` was built to be mid-slide safe on purpose - it swaps a walk for its
+   same-timing counterpart, so the gait neither restarts nor snaps. Gating it here would mean a walking
+   player could never draw their weapon. The code is right and this line was stale; it is corrected here
+   rather than deleted so that anyone who built against the old text can see why it did not fit.
 
 ---
 
