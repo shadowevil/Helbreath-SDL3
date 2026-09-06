@@ -1,15 +1,21 @@
 # player interaction - the CLIENT side
 
+> **STATUS: BUILT** (moved to `design/plans/completed/` 2026-09-05). Shipped in commit `ce87667` - the client half of the same change set.
+> This file is the DESIGN RECORD of how that was decided and built - not a live to-do list.
+> Anything it marks as deferred or open BELOW is still deferred: shipping the headline work
+> did not close those, and they were not re-audited when this banner was added.
+> The landed architecture belongs in the decisions ledger (`design/decisions.md`), not here.
+
 *KEPT WHOLE (2026-09-04). This is one continuous argument, not a set of topics: section B's size
 verdict depends on section A's split, section F's phasing depends on both, and section E only makes
 sense once you know what a PvP test has to observe. Splitting it would make every question span
 three files. Read A -> B -> C before F.*
 
-Status: **PLAN**. Reviewed 2026-09-04 by the `client` agent. No production code was written for this
-review, and no client or server was launched - every statement below is read off the source at the
-line cited. See "What was not verified" at the end.
+Status: **PLAN**. Reviewed 2026-09-04 by the `client` agent. No production code had been written when this
+review was made, and no client or server was launched - every statement below was read off the source
+at the line cited, as it stood on 2026-09-04. The work has since shipped (see the banner above). See "What was not verified" at the end.
 
-**Companion document: `design/plans/player_interaction.md`** covers the SERVER side - what is
+**Companion document: `design/plans/completed/player_interaction.md`** covers the SERVER side - what is
 streamed, the PvP permission gates, and tile contention as the server resolves it. Where this
 document names a packet change it is a coordinated pair, and the server half lives there. Nothing
 here restates it.
@@ -291,7 +297,7 @@ Coordinated with server.
 feedback. Recommend leaving it, and see G6.
 
 **11. Say bubble attribution.** `chat_message.speaker_id` exists (`protocol.h:1088`), so a bubble is
-already attributable to a visible entity. `design/plans/chat_system.md` deliberately draws no name
+already attributable to a visible entity. `design/plans/completed/chat_system.md` deliberately draws no name
 in the bubble and justifies it by pointing at the hover nameplate. Fixing the pick is what makes
 that design whole; nothing in the chat work needs revisiting.
 
@@ -626,7 +632,7 @@ Stated plainly, because an unverified claim that reads as a measurement is worse
 - **The contents of `entity_registry.json` were not read** - it lives inside `general.hba` and the
   Workbench was not opened.
 - **The server's PvP damage gate was not read in this pass.** Whether a swing at a player would be
-  permitted today if the client ever sent one belongs to `design/plans/player_interaction.md`.
+  permitted today if the client ever sent one belongs to `design/plans/completed/player_interaction.md`.
 - **The 1999 reference was read for the client's targeting and naming only** (`Game.cpp` around
   `DrawObjects`, `DrawObjectName`, `_iGetFOE`, and the two force-attack gates). The original's
   server-side PvP rules were not examined.

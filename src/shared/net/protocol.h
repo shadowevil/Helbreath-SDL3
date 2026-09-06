@@ -86,7 +86,9 @@ enum class message_id : std::uint16_t
 	recall_request = 0x00B5,         // client: recall me to a random town spawn (debug convenience; live players)
 	entity_status_changed = 0x00B6,  // server: a visible entity's identity or combat stance changed
 	stance_change_request = 0x00B7,  // client: I drew or sheathed my weapon (peace/combat pose)
-	// client cache (design/plans/cache-system.md): the client hash-validates its locally cached copies of
+	facing_change_request = 0x00B8,  // client: I turned in place to face this direction
+	entity_facing_changed = 0x00B9,  // server: a visible entity turned in place (no step)
+	// client cache (design/plans/partial/cache-system.md): the client hash-validates its locally cached copies of
 	// server-authored static content and pulls only what changed. Handshaken once per loading phase (login
 	// for char-select resources, world-enter for in-world resources); the server can also push a fresh copy
 	// to a connected client when the underlying data is edited.
@@ -156,7 +158,7 @@ inline constexpr std::size_t host_name_size = 64;
 inline constexpr std::size_t map_name_size = 32;
 
 // One chat message, in BYTES. Chosen so a full message wraps to six lines in the say bubble's 210
-// logical-px column, which is two three-line segments - see design/plans/chat_system.md. Emoji cross
+// logical-px column, which is two three-line segments - see design/plans/completed/chat_system.md. Emoji cross
 // the wire as their ASCII ":shortcode:", never as a codepoint, so they cost this budget what their
 // shortcode costs and the whole path stays ASCII.
 inline constexpr std::size_t chat_text_size = 192;
@@ -298,7 +300,7 @@ struct character_summary
 
 // A character-creation archetype preset (dev-authored in world.db archetype_presets): the internal name
 // and the seven starting stat values in canonical order. Delivered to the client through the cache system
-// (cache_resource::archetype_presets, design/plans/cache-system.md) so the creation screen's optional
+// (cache_resource::archetype_presets, design/plans/partial/cache-system.md) so the creation screen's optional
 // archetype buttons come straight from the database (a designer re-tunes them with no client rebuild). The
 // name is the INTERNAL value; the client localizes it through the loc_archetype cache (key
 // 'archetype.<name>.name'), falling back to the raw name until it is delivered.
@@ -1022,7 +1024,7 @@ struct shop_state
 };
 
 //============================================================================
-// chat (design/plans/chat_system.md)
+// chat (design/plans/completed/chat_system.md)
 //============================================================================
 
 // Which channel a line belongs to. The channel decides BOTH who receives it and where the client
@@ -1127,7 +1129,7 @@ struct chat_message
 };
 
 //============================================================================
-// client cache (design/plans/cache-system.md)
+// client cache (design/plans/partial/cache-system.md)
 //============================================================================
 
 // the only locale today (the client sends it in every cache_sync_request; the server pushes it). enUS is
@@ -1142,7 +1144,7 @@ inline constexpr std::size_t max_cache_blob_size = 1u << 20; // 1 MiB
 // The server-authored static resources the cache delivers. The id rides the wire as a u16 and is STABLE
 // (never renumbered): structure resources in 1..9, localization slices in 10..19. Structure is locale-free;
 // the loc_* slices are per-locale. Only the v1 set is listed - the atlases and the item/creature/map
-// STRUCTURE caches join later with their wire-simplification consumers (design/plans/cache-system.md).
+// STRUCTURE caches join later with their wire-simplification consumers (design/plans/partial/cache-system.md).
 enum class cache_resource : std::uint16_t
 {
 	archetype_presets = 1, // structure: creation presets (code + seven stats) - char-select phase
@@ -1299,7 +1301,7 @@ struct cache_sync_request
 // re-hashes them on its next handshake, and parses them for use. All requested resources ride in this one
 // bundled message today (comfortably under the transport cap at current content sizes); if the bundle ever
 // approaches the cap, per-resource delivery (one cache_update per changed resource) is the documented next
-// step (design/plans/cache-system.md).
+// step (design/plans/partial/cache-system.md).
 struct cache_sync_response
 {
 	static constexpr message_id id = message_id::cache_sync_response;
@@ -1366,7 +1368,7 @@ struct entity_appeared
 	                                      // (the three guard templates share one display_id). Sent empty `name`
 	                                      // for creatures; the further slim of the player-only fields (look /
 	                                      // name / worn) for creatures via kind-conditional serialization is a
-	                                      // documented follow-up (design/plans/cache-system.md).
+	                                      // documented follow-up (design/plans/partial/cache-system.md).
 	std::uint16_t attack_delay_ms = 0;    // creatures: the swing speed (its attack ATime); the client times
 	                                      // its attack ANIMATION to this so a slow creature swings slowly. 0
 	                                      // for players (their swing speed rides world_enter_response).
@@ -1460,6 +1462,42 @@ struct stance_change_request
 
 	[[nodiscard]] message serialize() const;
 	[[nodiscard]] static std::optional<stance_change_request> deserialize(const message& received);
+};
+
+// Client -> server: the player turned IN PLACE, without stepping. Facing only ever reached the wire as a
+// field on entity_moved, so a turn that was not part of a step went nowhere and every other client kept
+// drawing the player facing the way they last walked. Right-hold-to-face (the 1999 cadence, throttled to
+// ~10/s client-side) is the path that produces it.
+//
+// The server is authoritative and rate-limits this: a turn is cheap but it is also the easiest message to
+// flood, since a dragged mouse generates one per throttle tick per client and each one fans out to every
+// observer. A refusal is silent - the player simply keeps the facing the server last accepted.
+struct facing_change_request
+{
+	static constexpr message_id id = message_id::facing_change_request;
+
+	std::uint8_t direction = 0; // the requested facing (0-7), same encoding as move_request
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<facing_change_request> deserialize(const message& received);
+};
+
+// A visible entity turned in place. Deliberately its own message rather than a field on
+// entity_status_changed: a turn is frequent (up to the throttle rate, per player) while an identity change
+// is rare, so folding it in would resend the whole mutable identity set on every twitch of a mouse. It is
+// also NOT entity_moved with an unchanged tile - that would start a walk animation on the observer for a
+// player who never took a step.
+//
+// Sent to observers via the streamed known_ids set, like every other entity-scoped message.
+struct entity_facing_changed
+{
+	static constexpr message_id id = message_id::entity_facing_changed;
+
+	std::uint32_t object_id = 0;
+	std::uint8_t direction = 0;
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<entity_facing_changed> deserialize(const message& received);
 };
 
 // A visible entity's MUTABLE identity or combat stance changed after it was streamed in. entity_appeared
@@ -1591,7 +1629,7 @@ struct vitals_update
 // owner_protect_until (UTC epoch ms) only the owner may pick it up, and the client fades the icon for
 // non-owners until then. The definition (display_id / internal name) no longer rides the wire - the client
 // resolves it from the items cache by item_id (content_cache::item_of) and localizes the Alt label through
-// loc_item (design/plans/cache-system.md, items structure cache).
+// loc_item (design/plans/partial/cache-system.md, items structure cache).
 struct ground_item_appeared
 {
 	static constexpr message_id id = message_id::ground_item_appeared;
@@ -1681,7 +1719,7 @@ struct action_notice
 // is the durable instance id the client will reference for drag/equip/drop. location says whether it sits in
 // the bag, is worn, or is in storage; pos_x/pos_y/pos_z are inventory-panel-relative (the free-floating
 // layout). Internal channel, so plain values over packing (matches entity_appeared's reasoning).
-// Slimmed to the per-INSTANCE state only (design/plans/cache-system.md, items structure cache): everything
+// Slimmed to the per-INSTANCE state only (design/plans/partial/cache-system.md, items structure cache): everything
 // definitional (display_id, the enum codes, the effect id/type/values, the internal item + effect names) is
 // no longer repeated per item - the client looks it all up from the items cache by item_id (content_cache::
 // item_of) and localizes the names through loc_item/loc_effect. What stays is what varies per owned instance:

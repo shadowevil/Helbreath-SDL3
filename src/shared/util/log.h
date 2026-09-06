@@ -69,7 +69,7 @@ public:
 
 	// A log observer: called for every line that passes the level filter, so something can carry
 	// log output somewhere else. The client's agent bridge registers one to fold warnings and
-	// errors into its event journal (design/plans/agent_bridge_streaming.md); nothing else
+	// errors into its event journal (design/plans/completed/agent_bridge_streaming.md); nothing else
 	// observes today. A raw pointer pair rather than std::function so an unset observer costs one
 	// null test and the header stays free of <functional>.
 	//

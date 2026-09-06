@@ -178,6 +178,12 @@ public:
 	// mark_local_player_dead - so the hook exercises the real death path instead of faking its result.
 	// False when the world link cannot carry the request (local test, or not entered yet).
 	[[nodiscard]] bool agent_debug_kill() override;
+	// Agent-bridge widget discovery: the open dialog windows FIRST (front to back, via dialog_manager)
+	// and then this screen's own HUD - the action-grid cells and the stance toggle - so the reported
+	// list is in the order handle_event resolves a click. The HUD rects are mapped out of the bar's
+	// unscaled authoring space through hud_scale_rect, exactly as the draw is, so the report follows
+	// the action-bar scale slider instead of assuming 100%.
+	[[nodiscard]] std::vector<agent_widget> agent_widgets() override;
 #endif
 
 private:
@@ -193,7 +199,7 @@ private:
 	void apply_spawn(const hb::shared::net::world_enter_response& spawn);
 	// The current map's localized display name from the content cache (key 'map.<internal>.name'), or the raw
 	// internal identifier (m_map_name) until the cache delivers it. Resolved on demand so a live cache push
-	// re-localizes the HUD/character-sheet/bigmap labels on the next frame (design/plans/cache-system.md).
+	// re-localizes the HUD/character-sheet/bigmap labels on the next frame (design/plans/partial/cache-system.md).
 	[[nodiscard]] std::string localized_map_name() const;
 	// Entry could not complete (connect failed, denied, or the link dropped before spawn): mark the screen
 	// failed and switch the still-open "entering" popup to the failure notice (Escape then returns to menu).
@@ -225,8 +231,29 @@ private:
 	// It lives in the header because the sorted list is now SHARED: the shadows draw from it into the
 	// light buffer while the sprites draw from it into the world, and building it twice would be both
 	// wasteful and a chance for the two to disagree about what is on screen.
+
+	// THE DRAW BAND, the one key that outranks tile_y - a corpse draws behind every other renderable,
+	// everywhere on screen, not merely on its own tile (user rule).
+	//
+	// The y-major sort assumes a sprite stands upright and occupies roughly its own tile. A corpse
+	// breaks both halves of that: a sprawled body is WIDE and LOW, so its art bleeds a tile or more to
+	// either side and being one row nearer the camera was enough to draw it over a standing character's
+	// feet. No row-local tie-break reaches that, because the two are not on the same row - the fix has
+	// to outrank the row itself.
+	//
+	// It is a BAND rather than a rule between entities because a sort needs a strict weak ordering:
+	// with objects still interleaved with entities by row, "a corpse is behind every entity but keeps
+	// its row against objects" is intransitive (corpse < entity < object < corpse) and would be
+	// undefined behaviour in the sort. So the corpse plane sits under the whole sorted pass. What that
+	// costs is bounded: only art that reaches SOUTH of its own anchor tile can newly cover a corpse
+	// (upright art extends north), and the ground TILES are a separate earlier pass, so the body still
+	// lies on the floor rather than under it.
+	static constexpr int corpse_draw_band = 0; // dead entities: behind everything else in the pass
+	static constexpr int live_draw_band = 1;   // everything else, ordered by tile row as before
 	struct draw_item
 	{
+		// which plane this renderable sits in, ahead of tile_y in the sort (see the band note above)
+		int draw_band = live_draw_band;
 		int tile_y = 0;
 		int tile_x = 0;
 		int tie = 0;
@@ -525,6 +552,9 @@ private:
 	// "B's client saw A land 7 damage" was unassertable - it could be timed and counted, never inspected.
 	void journal_entity_moved(std::uint32_t object_id, int x, int y, bool running);
 	void journal_entity_stopped(std::uint32_t object_id, int x, int y);
+	// One record per entity_facing_changed applied, self included (`self` says which) - the receiving half
+	// of a turn, so a two-client test can assert that B actually saw A turn.
+	void journal_entity_facing(std::uint32_t object_id, std::uint8_t direction, bool is_self);
 	void journal_entity_hp(std::uint32_t object_id, int hp, int max_hp);
 	void journal_entity_equipment(std::uint32_t object_id, std::size_t worn_count);
 	void journal_entity_status(const hb::shared::net::entity_status_changed& status, bool is_self);
@@ -538,10 +568,20 @@ private:
 	// mid-swing, flood floor) produces this and no stance_changed at all, which is the only way a test
 	// can tell "the input never fired" from "the server said no".
 	void journal_stance_requested(bool combat);
+	// Agent journal: records the facing the player just sent to the server (the sending half of a turn).
+	// Paired with journal_entity_facing on the observer's client, so "A turned, B saw it" is assertable
+	// end to end. Local adoption means this also IS the moment our own sprite turned.
+	void journal_facing_requested(std::uint8_t direction);
 	// Agent journal: compares the mirrored vitals/stats against the live ones and records one
 	// player_stat_changed per field that moved. Run once per network pump - the state channel carries
 	// DELTAS, and this catches every message that can move a stat from a single place.
 	void journal_stat_deltas();
+	// Agent journal: records a world click DROPPED because the armed spell is still winding up. A
+	// client.warnings event rather than a state one - nothing happened, and the point is that a caller
+	// (or a person) can see WHY nothing happened instead of concluding the cast path is broken.
+	// BOTH buttons swallow on that wind-up and share this one event type: `reason` is the closed set
+	// cast_ignored_charging (left - the cast/target) / cast_ignored_cancel_too_early (right - the cancel).
+	void journal_cast_click_ignored(int screen_x, int screen_y, std::string_view reason);
 
 	// the debug overlays (grid/path/tints/overview), the free-cam, run latch, and the camera/minimap zoom now
 	// live in game_settings (m_context.game), the single source of truth shared by the Settings Debug tab and
@@ -826,6 +866,13 @@ private:
 	// path that moves our pose - for us exactly as for every observer. A refusal is silent (there is no
 	// reject message for this), so a refused toggle simply leaves the pose where it was.
 	void request_stance_change(bool combat);
+	// Tell the server the local player turned in place (the right-hold facing path). Unlike the stance
+	// toggle this is NOT an ask-and-wait: face_cursor has already turned the player locally, because a turn
+	// is throttled and frequent and a round trip before the sprite moves would lag the twitchiest input in
+	// the game. The server stays authoritative - a facing it refuses comes back as entity_facing_changed and
+	// is applied over the local value. Only ever called when the facing actually CHANGED, so a held right
+	// button does not re-send the same direction every throttle tick. No-op when not networked / not entered.
+	void send_facing_change(std::uint8_t direction);
 	// Ask the server to revive the dead player at their home-town spawn (no-op when not networked).
 	void send_revive_request();
 	// Ask the server to recall (warp) the live player to a random town spawn - the Escape debug convenience.
@@ -865,13 +912,13 @@ private:
 	// npc_interact_open / npc_talk_state / npc_interact_end handlers in poll_network
 	npc_dialogue_bar m_npc_bar{m_context};
 
-	// --- chat (design/plans/chat_system.md, phases 3 + 4) ---
+	// --- chat (design/plans/completed/chat_system.md, phases 3 + 4) ---
 	// The top-left faction log and the input line under it. Fed by the chat_message handler in
 	// poll_network, sends through send_chat_request, and draws UNDER the HUD and the dialog windows.
 	// Say lines never reach it: they are handed straight to m_say through its on_say seam.
 	chat_overlay m_chat{m_context};
 	void send_chat_request(hb::shared::net::chat_channel channel, const std::string& text);
-	// --- say bubbles (design/plans/chat_system.md, phase 5) ---
+	// --- say bubbles (design/plans/completed/chat_system.md, phase 5) ---
 	// The overhead say lines, one queue per speaker. Drawn in the WORLD overlay pass beside the
 	// nameplates and the damage numbers, so everything from the chat log upward covers them.
 	say_bubbles m_say{m_context};
@@ -1254,11 +1301,17 @@ private:
 	// impact-synced damage numbers: an attack_event's number is not shown at the swing's START but scheduled
 	// to appear when the swing's strike lands (a fraction of the attacker's attack-animation duration), so
 	// the number reads as connected to the blow rather than popping at the wind-up.
+	//
+	// The queue carries the FLINCH too, so it is scheduled for every attack_event that lands, including
+	// fights the local player is not in - a bystander must still see the struck target recoil. Only the
+	// NUMBER is the local player's business, so show_number gates that one step and nothing else.
 	struct pending_impact
 	{
 		std::uint32_t target_id = 0; // whose head the number floats over (looked up at spawn time)
 		int amount = 0;
 		double remaining_seconds = 0.0;
+		// false for a fight between two other parties: the flinch still plays, the number does not draw
+		bool show_number = true;
 	};
 	std::vector<pending_impact> m_pending_impacts;
 };

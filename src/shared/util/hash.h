@@ -8,7 +8,7 @@
 namespace hb::shared::util
 {
 
-// FNV-1a 64-bit content hash - the shared cache-validation hash (design/plans/cache-system.md). The server
+// FNV-1a 64-bit content hash - the shared cache-validation hash (design/plans/partial/cache-system.md). The server
 // hashes a resource's canonical bytes; the client re-hashes the exact bytes it stored and sends that hash,
 // so a mismatch means only that the content changed server-side or the client's file corrupted (both
 // correctly trigger a resend). Non-cryptographic by design: a display-only, server-authored cache needs

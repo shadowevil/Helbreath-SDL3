@@ -97,7 +97,7 @@ constexpr float ui_scale_reference = 0.75f;
 // The CHAT overlay (the faction log, the input line and the emoji picker) rides the same ui_scale slider
 // but takes its own reference of 1.0, not the dialogs' 0.75. The 0.75 exists so baked dialog ART reads
 // right at a 100% default; chat has no baked art at all - every number in it is authored directly in
-// logical px (design/plans/chat_system.md) - so borrowing that factor would render the whole block a
+// logical px (design/plans/completed/chat_system.md) - so borrowing that factor would render the whole block a
 // quarter smaller than the sizes the spec names. Same precedent as action_bar_scale_reference, which
 // carries its own 0.95 for the mirror-image reason. The SAY BUBBLES are outside this entirely: they
 // belong to a character in the world, like the HUD and the minimap.

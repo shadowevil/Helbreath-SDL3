@@ -225,7 +225,7 @@ constexpr double moon_shaft_strength = 0.70; // against a noon sun; see weather_
 // wash left no findable edge). Its LIFE runs three phases (user spec): the radius BLOOMS out quickly
 // at full brightness, the envelope then DIMS to a low residual while the shape holds, and finally it
 // SHRINKS away quickly to nothing. The life still runs in full and the thunder still rides it; the
-// light the strike used to throw is gone (design/plans/lighting-rework.md 1a).
+// light the strike used to throw is gone (design/plans/partial/lighting-rework.md 1a).
 constexpr double lightning_first_delay_seconds = 4.0;
 constexpr double lightning_min_gap_seconds = 6.0;
 constexpr double lightning_max_gap_seconds = 16.0;
@@ -248,7 +248,7 @@ constexpr double lightning_collision_fraction = 0.75; // how deeply clouds must 
 // How bright the strike reads at its centre at peak, on the 0..1 scale the rest of the lighting uses.
 // It lit the scene and cast shadows through this; now it is only the envelope the ambient director
 // tests for a rising edge, and it is kept in those units so the strike still describes itself the way
-// the emitter that returns will need it to (design/plans/lighting-rework.md 1a).
+// the emitter that returns will need it to (design/plans/partial/lighting-rework.md 1a).
 constexpr double lightning_peak_strength = 0.85;
 constexpr int cloud_puff_texture_size = 256;
 

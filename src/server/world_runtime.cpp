@@ -41,7 +41,7 @@ constexpr int max_accepts_per_tick = 8;
 constexpr double world_save_interval_seconds = 240.0;
 
 // How often the world re-reads its cache resources from world.db and pushes any that changed to connected
-// clients (design/plans/cache-system.md, force-push). Short enough that a live localization edit shows up
+// clients (design/plans/partial/cache-system.md, force-push). Short enough that a live localization edit shows up
 // promptly, cheap enough to poll (a few hundred localization rows, hashed); most passes find no change.
 constexpr double cache_recheck_interval_seconds = 5.0;
 
@@ -137,6 +137,20 @@ constexpr std::uint8_t stance_peace = 0;
 // broadcast amplifier. A repeat of the stance already held costs nothing at all (adopt_combat_stance
 // no-ops), so this only ever throttles genuine alternation, well above any human toggle rate.
 constexpr double stance_change_min_interval_seconds = 0.25;
+// Floor between two ACCEPTED turns in place from one client (facing_change_request). OURS as well - the 1999
+// protocol carried no turn message either, so there is no cadence to inherit. The client throttles its own
+// right-hold to ~10/s (in_game_screen's facing_throttle_seconds, the original's turn rate); this is the
+// server's half of that bargain, because a modified client will not throttle and a turn is the cheapest
+// message in the protocol to flood - a dragged mouse produces one per frame and every accepted one fans out
+// to every observer that can see the turner.
+//
+// Set at HALF the client's cadence rather than equal to it. Turns the client spaced 0.1 s apart can bunch on
+// the wire and arrive closer together, so a floor at the client's own rate would refuse legitimate turns
+// whenever the network hiccuped - and a swallowed turn is exactly the failure this feature exists to remove.
+// At 0.05 a per-frame flood is still cut to a fifth of a 60 Hz client's output. Two turns that land in the
+// SAME network poll share one `now`, so the second is refused whatever the floor is; harmless, because a held
+// right button re-sends 0.1 s later and the last request wins.
+constexpr double facing_change_min_interval_seconds = 0.05;
 // experience reward shaping: a creature's "effective hp" (how much it really takes to kill) is its raw hp
 // lifted by how much its defense blunts each hit - ehp = hp * (1 + defense/softness). A larger softness
 // makes defense matter less; this value keeps a typical low-level defense a modest (~10-30%) bump, so the
@@ -152,7 +166,7 @@ constexpr int armor_wear_per_hit = 1;
 // a stored current_durability below zero (the migration default -1) means "not yet initialized": the
 // instance predates the durability column and enters play at its definition's full durability.
 constexpr int durability_uninitialized = -1;
-// chat (design/plans/chat_system.md). Bytes stripped from BOTH ends of a line before it is judged
+// chat (design/plans/completed/chat_system.md). Bytes stripped from BOTH ends of a line before it is judged
 // empty, so a wall of spaces is not a message.
 constexpr std::string_view chat_trim_bytes = " \t\r\n\v\f";
 // The printable ASCII window a chat line may carry, checked byte by byte after trimming. The whole
@@ -243,7 +257,7 @@ world_runtime::world_runtime(hb::shared::db::database& player, hb::shared::db::d
 	  m_max_players(max_players)
 {
 	// the world-enter cache: the client hash-validates its in-world copies (item/creature/npc-dialogue
-	// structure + their localization slices) against the world server (design/plans/cache-system.md).
+	// structure + their localization slices) against the world server (design/plans/partial/cache-system.md).
 	// Served from the same world.db the definitions were loaded from; recheck_cache re-hashes it on a
 	// timer to force-push live edits. NPCs are in-world content, so the WORLD server owns npc_dialogue.
 	const std::array<hb::shared::net::cache_resource, 8> cache_owned = {
@@ -607,7 +621,7 @@ hb::shared::net::world_enter_response world_runtime::handle_world_enter(
 		}
 		// the def lookup stays for validation (an unknown item_id is dropped above); the wire now carries only
 		// the per-instance state - the client resolves the definition (display/enum/effect/names) from the
-		// items cache by item_id (design/plans/cache-system.md).
+		// items cache by item_id (design/plans/partial/cache-system.md).
 		hb::shared::net::inventory_item item;
 		item.guid = static_cast<std::uint64_t>(as_int64(item_row.at("guid")));
 		item.item_id = static_cast<std::uint32_t>(item_id);
@@ -733,6 +747,17 @@ void world_runtime::service_clients(double now)
 					if (const auto stance = hb::shared::net::stance_change_request::deserialize(incoming))
 					{
 						handle_stance_change(*client, *stance, now);
+					}
+				}
+				else if (id == hb::shared::net::message_id::facing_change_request)
+				{
+					// the player turned IN PLACE (right-hold to face the cursor). Facing had only ever
+					// reached observers as a field on entity_moved, so a turn that was not part of a step
+					// went nowhere and every other client kept drawing that player facing the way they
+					// last walked.
+					if (const auto facing = hb::shared::net::facing_change_request::deserialize(incoming))
+					{
+						handle_facing_change(*client, *facing, now);
 					}
 				}
 				else if (id == hb::shared::net::message_id::server_time_request)
@@ -1902,6 +1927,82 @@ void world_runtime::handle_stance_change(client_session& session,
 	}
 	session.last_stance_change_seconds = now;
 	adopt_combat_stance(session, combat);
+}
+
+void world_runtime::broadcast_facing(const client_session& subject)
+{
+	hb::shared::net::entity_facing_changed message;
+	message.object_id = subject.entity.id();
+	message.direction = subject.entity.facing();
+	// OBSERVERS ONLY - no echo back to the turner. Unlike the stance (which the client asks for and then
+	// renders whatever comes back), the client applies its own turn the instant it sends it, so an echo would
+	// only tell it what it already drew. That is also why a refusal is silent: there is no reject for this
+	// message and none is wanted. A client whose turn we declined simply keeps drawing a facing the server
+	// never adopted until its next step's entity_moved (or a move_reject's authoritative direction) puts it
+	// back in step - which costs nothing, because facing gates no mechanic on this server.
+	broadcast_to_observers_of(subject.entity.id(), message.serialize(), false);
+}
+
+void world_runtime::handle_facing_change(client_session& session,
+                                         const hb::shared::net::facing_change_request& request, double now)
+{
+	// The player turned in place. This is deliberately the THINNEST gate list on any request the server
+	// accepts, because a turn is not an action here: facing gates no mechanic (handle_attack computes its own
+	// facing from the target's tile, reach is Chebyshev, and there is no flank or back-attack rule), and
+	// entity::set_direction touches only the direction index - it never restarts the action or its timer - so
+	// a turn can neither interrupt an animation nor buy the turner anything. The 1999 game let a player turn
+	// freely and this keeps that: an over-gated turn eats input at the moments a player most wants one.
+
+	// 1. MALFORMED. entity::set_direction wraps with a modulo, so an out-of-range byte would silently land as
+	//    a valid-but-wrong facing. 0-7 is the whole encoding, so anything else is a broken or modified client
+	//    rather than a player - refuse it outright instead of folding it into a direction nobody asked for.
+	if (request.direction >= static_cast<std::uint8_t>(hb::shared::game::direction_count))
+	{
+		log::debug("facing rejected: object {} claimed direction {} (outside 0-{})", session.entity.id(),
+		           static_cast<int>(request.direction), static_cast<int>(hb::shared::game::direction_count) - 1);
+		return;
+	}
+	// 2. DEAD. A corpse holds its dying pose until it revives, facing included - entity_appeared streams a
+	//    body straight into that held pose, so a corpse that turned would be a state change nothing else on
+	//    the server can produce and nothing on the client expects.
+	if (session.dead)
+	{
+		return;
+	}
+	// DELIBERATELY NOT gated on STAGGERED or MID-SWING, though handle_stance_change refuses both. A stance
+	// flip changes what the player IS (the pose they hold and swing from) and a swing is an action with a
+	// cooldown; a turn changes neither, and neither the flinch nor the swing animation is disturbed by it
+	// because set_direction leaves the action alone. Refusing here would swallow the turn while being hit and
+	// between swings - the two moments a player most wants to turn - to buy nothing but a flinch that cannot
+	// change which way it faces.
+	//
+	// DELIBERATELY NOT gated on MOVING either, even though the client sends this only while stopped
+	// (in_game_screen's right-hold requires !is_moving() and no engaged target). The client's "stopped" is its
+	// own PREDICTED slide ending, and that precedes the server's settled_at_seconds by roughly the one-way
+	// latency, because the server only starts the slide when the move_request lands. So a legitimate turn
+	// taken the instant a walk ends routinely arrives while the server still has the player mid-slide, and any
+	// accurate mid-slide gate would refuse it about half the time. Tolerating it costs nothing: a modified
+	// client that turns mid-slide only makes ITSELF appear to slide sideways to observers, and its next step's
+	// entity_moved carries that step's own facing and overwrites it.
+
+	// 3. NO-OP: a request for the facing the entity already holds. The client's right-hold re-sends every
+	//    0.1 s for as long as the button is down, so a player holding still asks for the same direction over
+	//    and over - fanning that out to every observer would be pure waste. Checked before the floor so a
+	//    repeat can never consume it, and safe to drop because nothing depends on the echo (broadcast_facing).
+	if (session.entity.facing() == request.direction)
+	{
+		return;
+	}
+	// 4. FLOOD. Last, so it only ever throttles a request that would otherwise have been accepted.
+	if (now - session.last_facing_change_seconds < facing_change_min_interval_seconds)
+	{
+		return;
+	}
+	session.last_facing_change_seconds = now;
+	session.entity.set_direction(request.direction);
+	// the new facing is authoritative from here: save_player persists entity.facing(), so the turn is banked
+	// by the periodic world save and the disconnect save with no schema change of its own.
+	broadcast_facing(session);
 }
 
 void world_runtime::handle_equip(client_session& session, const hb::shared::net::equip_request& request)
@@ -4599,7 +4700,7 @@ void world_runtime::wear_item(client_session& session, hb::shared::net::inventor
 	          item.guid);
 }
 
-// --- chat (design/plans/chat_system.md) ---
+// --- chat (design/plans/completed/chat_system.md) ---
 
 void world_runtime::handle_chat(client_session& session, const hb::shared::net::chat_send_request& request,
                                 double now)

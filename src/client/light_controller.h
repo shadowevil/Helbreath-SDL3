@@ -18,7 +18,7 @@ namespace hb::client
 // lamps, the firefly glows, the bolt channel and every effect each drew their own illumination with their
 // own blend rules, in their own place in the frame. That is why they could not be reasoned about together,
 // why "a lamp punches through an overcast" was a convention held up by draw order, and why each new emitter
-// arrived with its own compositing bug. One field, many emitters (design/plans/lighting-rework.md) is only
+// arrived with its own compositing bug. One field, many emitters (design/plans/partial/lighting-rework.md) is only
 // a slogan until "an emitter" is a thing you can declare.
 //
 // The rule flags are the part that matters most. They exist because the exemptions were previously

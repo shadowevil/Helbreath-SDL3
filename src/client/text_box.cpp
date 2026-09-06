@@ -329,7 +329,7 @@ void text_box::handle_event(const event& incoming)
 			else if (m_caret > 0)
 			{
 				// one edit unit, so a backspace over an emoji takes the WHOLE ":shortcode:" and never
-				// leaves half of one behind (design/plans/chat_system.md, emoji)
+				// leaves half of one behind (design/plans/completed/chat_system.md, emoji)
 				const std::size_t from = step_back(m_caret);
 				m_value.erase(from, m_caret - from);
 				m_caret = from;

@@ -45,7 +45,7 @@ public:
 	// Draws with NO field fill and NO border - just the text (in `ink`, with the standard three-offset
 	// shadow so it reads on anything), the selection and the caret. For a field that sits on a
 	// TRANSPARENT overlay rather than in a panel: the chat input line, which is a channel chip plus a
-	// gold hairline and nothing else (design/plans/chat_system.md). Off by default - every other field
+	// gold hairline and nothing else (design/plans/completed/chat_system.md). Off by default - every other field
 	// keeps the boxed look, so this changes nothing anywhere else.
 	void set_chromeless(bool chromeless, const color& ink)
 	{
@@ -66,7 +66,7 @@ public:
 	// edits as ONE unit - one backspace takes the whole thing, the caret never rests inside it, and a
 	// click snaps to its nearer edge. The stored value is unchanged ASCII, so the max_length cap still
 	// counts the bytes that will be SENT rather than the glyphs that are shown
-	// (design/plans/chat_system.md, emoji). nullptr turns it off, which is the default and what every
+	// (design/plans/completed/chat_system.md, emoji). nullptr turns it off, which is the default and what every
 	// other field in the client keeps. Never stored across a frame by the caller: pass it again whenever
 	// the surface re-resolves its atlas.
 	void set_emoji_face(font* emoji_face)
@@ -105,6 +105,21 @@ public:
 	{
 		m_bounds = bounds;
 		m_scroll = 0;
+	}
+
+	// Where the field currently is. The counterpart to set_bounds, for a caller that has to REPORT the
+	// field's rect rather than place it - the agent bridge's widget discovery, whose whole job is
+	// handing back the rects a surface already hit-tests against.
+	[[nodiscard]] const rect& bounds() const
+	{
+		return m_bounds;
+	}
+
+	// Whether the field draws stars instead of its text. The widget report masks a masked field's value
+	// for the same reason the field does: a password belongs in neither a window nor a transcript.
+	[[nodiscard]] bool is_masked() const
+	{
+		return m_masked;
 	}
 
 	// places the caret from a mouse click and starts a drag selection

@@ -39,12 +39,15 @@ batch/injection harnesses; any new testing capability hangs off the bridge rathe
 | `hb_ping` | confirm the client is reachable (returns the build string) |
 | `hb_get_state` | active screen id, transition flag, cursor, mouse position |
 | `hb_probe` `{x,y,space?}` | diagnostic: resolve a point -> logical coord + (in-world) world tile, attackable creature, player tile/stance, HUD/stance hit-test |
+| `hb_widgets` | list every clickable widget on screen - stable id, label, logical bounds, enabled - so a button is found by NAME instead of a remembered pixel |
 | `hb_screenshot` `{name?}` | capture the current frame: returned inline as PNG **and** auto-saved to `build/screenshots` |
 | `hb_mouse_move` `{x,y,space?}` | move the cursor |
 | `hb_click` `{x,y,space?,right?,shift?,ctrl?}` | move + press/release (in-world: ground=walk, creature=attack) |
+| `hb_click_widget` `{id,right?,shift?,ctrl?}` | click a widget BY NAME (id from `hb_widgets`); resolved and clicked in the same frame, so the coordinate can never be stale |
 | `hb_mouse_down` `{x,y,space?,right?,shift?,ctrl?}` | move + press and HOLD (half a click - always pair it with a release) |
 | `hb_mouse_up` `{x,y,space?,right?,shift?,ctrl?}` | move + release, ending a drag at this point |
 | `hb_key` `{name,shift?,ctrl?}` | press a named key (e.g. `tab` toggles combat stance in-world) |
+| `hb_modifiers` `{shift?,ctrl?,alt?}` | HOLD a modifier across later commands (Alt crit, Shift run/dash, held Ctrl); a latch ORed over the real keyboard - call bare to read it back |
 | `hb_text` `{value}` | type text into the focused field (APPENDS) |
 | `hb_set_text` `{value}` | replace the focused field's contents (clear, then type) |
 | `hb_wheel` `{x,y,space?,notches}` | scroll the mouse wheel (minimap / camera zoom in-world) |
@@ -198,15 +201,23 @@ list lives in `src/client/agent_journal.h`.
 - **The arrow keys do not move the player.** They are accepted and do nothing in-world; movement is
   click-only. A consequence: walking into a wall to provoke a server `move_reject` has no reachable
   input path, because click-to-move pre-filters blocked tiles client-side.
-- **`hb_wait_for`'s EVENT condition has no known working shape.** Its schema says
-  `{class, type, match?}` but the live tool rejects both `class` and `channel` as the key and rejects
-  a string `match`. Poll with `hb_journal_drain` until this is pinned down.
 - **No sky/light state and no sub-tile position anywhere** (probe, get_state or journal).
   `state.player`'s movement event is a tile-boundary DELTA by design, not a per-frame position, so
   render-smoothness questions are not answerable from here at any sampling rate.
 
+- **`hb_widgets` covers UI, not the world.** It reports what a screen and its dialogs declare as
+  interactive; it has no notion of a tile, a creature or a ground position. In-world targeting is
+  still `space:"window"` + `hb_probe`, and always will be - a creature is not a widget.
+- **A latched modifier outlives your test.** `hb_modifiers` holds a key down until something releases
+  it, so a forgotten `{"alt": true}` makes every later attack critical and the next test inherits a
+  client that is lying to it. Release in the same batch that latches, and `hb_modifiers` with no
+  arguments reads back what is held.
+
 Resolved by later additions: field replacement -> `hb_set_text`; clicking what you see + verifying
-translation -> `space:"window"` + `hb_probe`.
+translation -> `space:"window"` + `hb_probe`; hardcoded menu coordinates -> `hb_widgets` +
+`hb_click_widget`; held modifiers (Alt criticals, Shift run) -> `hb_modifiers`. `hb_wait_for`'s event
+condition works and always did - the key is `channel`, and an earlier revision of this file said
+`class`, which is a key the client has never accepted.
 
 ## Screenshots
 

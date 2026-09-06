@@ -5,10 +5,14 @@
 
 #include "shared/util/claude_testing.h"
 
+#include "agent_widget.h" // gated internally by DEF_CLAUDE_TESTING (agent_widgets below)
+
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace hb::client
 {
@@ -91,6 +95,29 @@ public:
 	// server can never disagree about whether the player is dead. Returns false when there is no screen
 	// that can ask (anything but the entered world). Default false.
 	[[nodiscard]] virtual bool agent_debug_kill() { return false; }
+
+	// Agent-bridge WIDGET DISCOVERY (agent_bridge.h `widgets` / `widget_click`): the active screen's
+	// interactive controls, front to back in hit-test order, in LOGICAL coordinates. Default: none.
+	[[nodiscard]] virtual std::vector<agent_widget> agent_widgets() { return {}; }
+
+	// Agent-bridge HELD-MODIFIER LATCH (agent_bridge.h `modifiers` command). set_input_modifiers
+	// overwrites the shared modifier state from the hardware EVERY frame, so a held modifier is not
+	// injectable at all through the event path - there is no key_up in the event vocabulary, so a `key`
+	// command can never express one either. The latch is OR-ed over the hardware state instead, which is
+	// what makes Alt criticals, Shift run/dash and held-Ctrl force attack reachable from a test.
+	//
+	// A nullopt leaves that key's latch exactly as it was, so {"alt": true} does not silently release a
+	// held shift. `false` RELEASES the latch rather than forcing the key off: someone holding the key on
+	// the real keyboard is a legitimate second input source and must keep working. Returns the resolved
+	// LATCH (not the effective state), so a caller can always see what it is holding.
+	virtual input_modifiers agent_set_modifier_latch(std::optional<bool> shift, std::optional<bool> ctrl,
+	                                                 std::optional<bool> alt)
+	{
+		static_cast<void>(shift);
+		static_cast<void>(ctrl);
+		static_cast<void>(alt);
+		return {};
+	}
 #endif
 
 	// Polled by the application each frame; true ends the run loop cleanly.

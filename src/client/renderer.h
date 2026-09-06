@@ -98,6 +98,12 @@ public:
 	// uniformly (never stretched). Screens position their chrome against this width instead of a fixed 640.
 	[[nodiscard]] virtual int ui_width() const = 0;
 
+	// The UI logical HEIGHT - the other half of the view ui_width names, so a caller that has to report or
+	// clamp against the whole view does not have to restate the 480 that width comment mentions. It does
+	// not vary with the window: the presentation always scales the view to fit and widens it, never
+	// heightens it.
+	[[nodiscard]] virtual int ui_height() const = 0;
+
 	// Sets the per-screen UI fill mode: true = an in-game screen, the UI fills the window (ui_width spans the
 	// screen aspect); false = a menu/front-end screen, the UI keeps the classic 640 (4:3) centred view. The
 	// screen manager sets this from the active screen each frame; it is cheap when unchanged.

@@ -61,6 +61,9 @@ protected:
 	void render_page_footer(renderer& target, int page, const rect& footer, screen_context& ctx) override;
 	bool handle_page_footer_event(const event& incoming, int page, const rect& footer,
 	                              screen_context& ctx) override;
+#ifdef DEF_CLAUDE_TESTING
+	void agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx) override;
+#endif
 
 private:
 	// When a dropdown's list is open it is drawn ON TOP of the page (and may open upward over the rows above

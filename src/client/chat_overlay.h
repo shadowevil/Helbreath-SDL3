@@ -19,7 +19,7 @@ namespace hb::client
 {
 
 //============================================================================
-// the overlay's logical geometry (design/plans/chat_system.md)
+// the overlay's logical geometry (design/plans/completed/chat_system.md)
 //============================================================================
 
 // Everything below is authored in the client's UI LOGICAL space - ui_width() x 480 - never device
@@ -194,7 +194,7 @@ inline constexpr int chat_channel_clear_presses = 2;
 inline constexpr int chat_input_hint_inset = 9;
 
 //============================================================================
-// the resize grip (design/plans/chat_system.md, phase 6)
+// the resize grip (design/plans/completed/chat_system.md, phase 6)
 //============================================================================
 
 // A square handle in the log's bottom-right corner. Hover-only, like the scrollbar, so the window is
@@ -277,7 +277,7 @@ struct chat_line
 // the overlay
 //============================================================================
 
-// The top-left FACTION LOG plus the INPUT LINE beneath it (design/plans/chat_system.md, phases 3+4).
+// The top-left FACTION LOG plus the INPUT LINE beneath it (design/plans/completed/chat_system.md, phases 3+4).
 // It carries faction chat only; say never appears in it and is handed straight to `on_say`.
 //
 // Owned by in_game_screen, which routes chat_message into receive(), points on_send at its send

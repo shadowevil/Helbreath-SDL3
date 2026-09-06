@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 #include <typeinfo>
+#include <vector>
 #endif
 
 namespace hb::client
@@ -112,6 +113,13 @@ public:
 	[[nodiscard]] bool current_screen_debug_kill()
 	{
 		return m_current != nullptr && m_current->agent_debug_kill();
+	}
+
+	// Agent bridge: the active screen's interactive widgets (see screen::agent_widgets). Empty when
+	// there is no screen, or the screen reports none.
+	[[nodiscard]] std::vector<agent_widget> current_screen_widgets()
+	{
+		return m_current != nullptr ? m_current->agent_widgets() : std::vector<agent_widget>{};
 	}
 #endif
 

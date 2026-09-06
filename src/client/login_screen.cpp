@@ -478,4 +478,30 @@ void login_screen::render(renderer& target)
 	m_overlay.render(target);
 }
 
+#ifdef DEF_CLAUDE_TESTING
+std::vector<agent_widget> login_screen::agent_widgets()
+{
+	// The same rects handle_event tests against (button_rect / checkbox_rect / the text boxes' own
+	// bounds) and the same lang.json strings render draws - so this report cannot disagree with the
+	// screen, which is the whole reason it is built here rather than transcribed into the playbook.
+	//
+	// The connection overlay is modal - while it is up every one of these is drawn but dead, so they are
+	// reported DISABLED rather than omitted: "the button is there and cannot be clicked" is a different
+	// finding from "the button is gone".
+	const bool live = !m_overlay.is_active();
+	std::vector<agent_widget> out;
+	add_widget_value(out, "login.account", widget_kind::text_field, lang::get("login.account"),
+	                 m_account.bounds(), field_value(m_account.get_value(), m_account.is_masked()), live);
+	add_widget_value(out, "login.password", widget_kind::text_field, lang::get("login.password"),
+	                 m_password.bounds(), field_value(m_password.get_value(), m_password.is_masked()), live);
+	add_widget_value(out, "login.remember", widget_kind::checkbox, lang::get("login.remember_username"),
+	                 checkbox_rect(), std::string(checkbox_value(m_remember)), live);
+	add_widget(out, "login.login", widget_kind::button, lang::get("login.button_login"), button_rect(0), live);
+	add_widget(out, "login.return", widget_kind::button, lang::get("login.button_return"), button_rect(1),
+	           live);
+	set_widget_owner(out, 0, "screen:login");
+	return out;
+}
+#endif
+
 } // namespace hb::client

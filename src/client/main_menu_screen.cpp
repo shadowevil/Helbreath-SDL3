@@ -378,4 +378,21 @@ void main_menu_screen::render(renderer& target)
 	target.end_overlay();
 }
 
+#ifdef DEF_CLAUDE_TESTING
+std::vector<agent_widget> main_menu_screen::agent_widgets()
+{
+	// the same button_rect the hover, the draw and button_at all run through
+	std::vector<agent_widget> out;
+	const std::string_view ids[button_count] = {"main_menu.login", "main_menu.new_account",
+	                                            "main_menu.settings", "main_menu.exit"};
+	for (std::size_t i = 0; i < button_count; ++i)
+	{
+		add_widget(out, std::string(ids[i]), widget_kind::button, lang::get(button_labels[i]),
+		           button_rect(i));
+	}
+	set_widget_owner(out, 0, "screen:main_menu");
+	return out;
+}
+#endif
+
 } // namespace hb::client

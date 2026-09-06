@@ -108,7 +108,11 @@ std::string local_time_string()
 } // namespace
 
 settings_dialog::settings_dialog(screen_context& ctx)
-	: closable_dialog(dialog_id::settings, "Settings", dialog_tier::normal)
+	// The title resolves HERE, in the constructor, and that is safe: this window is minted lazily by the
+	// dialog registry's factory when the player opens it (in_game_screen::register_dialogs -> the manager
+	// calls the factory in open()), which is long after lang::load runs at boot. Every other titled window
+	// resolves the same way for the same reason.
+	: closable_dialog(dialog_id::settings, std::string(lang::get("settings.window_title")), dialog_tier::normal)
 {
 	// Width follows the TABS, not a hardcoded number: the strip already sizes each tab to its label,
 	// so a fixed panel stopped fitting the moment a tab was added or a label grew. Take whichever is
@@ -870,5 +874,38 @@ bool settings_dialog::handle_page_footer_event(const event& incoming, int page, 
 	}
 	return false;
 }
+
+#ifdef DEF_CLAUDE_TESTING
+void settings_dialog::agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx)
+{
+	// The FOOTER only. The window's own setting rows are deliberately not enumerated here: they are the
+	// same catalog rows the front-end Settings SCREEN reports in full, and they live inside a scroll
+	// viewport the base gates presses against - so a report of them would have to reproduce that clip to
+	// be honest. The footer is what is unique to this window, and it carries the three actions nothing
+	// else in the world can reach: Apply (a staged display change) and the two session exits.
+	const rect footer = agent_footer_rect(ctx);
+	if (footer.height <= 0)
+	{
+		return; // the footer takes no space at all unless one of the two cases below is live
+	}
+	const int page = active_page();
+	if (page == page_system && has_session_actions())
+	{
+		rect switch_rect{};
+		rect logout_rect{};
+		system_footer_buttons(footer, switch_rect, logout_rect);
+		add_widget(out, "switch_character", widget_kind::button, lang::get("world.switch_character"),
+		           switch_rect);
+		add_widget(out, "logout", widget_kind::button, lang::get("world.logout"), logout_rect);
+		return;
+	}
+	if (page == page_graphics && resolution_pending())
+	{
+		// the Apply button EXISTS only while a display change is staged - reported when it is there, and
+		// absent when it is not, which is exactly what "is my change pending?" looks like from a test
+		add_widget(out, "apply", widget_kind::button, lang::get("settings.apply"), apply_button_rect(footer));
+	}
+}
+#endif
 
 } // namespace hb::client

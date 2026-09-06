@@ -577,6 +577,23 @@ bool settings_screen::route_rows(const event& incoming, const std::vector<settin
 			return true;
 		}
 	}
+	// The rows live in the SCROLLED content and are drawn clipped to the panel viewport (scroll_view::begin
+	// pushes exactly that rect), so a row scrolled out of view is hidden only VISUALLY - its control keeps a
+	// live hit rect at its scrolled position, out over the backdrop beside the panel. Measured: with Graphics
+	// scrolled down 124px, a press on bare backdrop level with the title plate opened the Resolution list.
+	// Gate every control-committing PRESS on that same clip rect - the rule dialog::handle_event applies to a
+	// window's page (press_reaches_page).
+	//
+	// PRESSES ONLY. mouse_move / mouse_button_up / mouse_wheel stay ungated, because a slider or scrollbar
+	// grabbed INSIDE the viewport holds its own drag state and must keep tracking (and get its release) when
+	// the cursor is dragged past the panel edge - a blanket "reject anything outside the viewport" would drop
+	// a drag the moment it left. Only a press commits an action (ui_controls.cpp), so gating it is enough.
+	// The open-list loop above stays ungated deliberately: a dropdown's popup draws OUTSIDE the viewport.
+	if (incoming.type == event_type::mouse_button_down &&
+	    !m_scroll.viewport().contains(incoming.x, incoming.y))
+	{
+		return false;
+	}
 	for (const setting_row& row : rows)
 	{
 		bool changed = false;
@@ -871,8 +888,11 @@ void settings_screen::handle_event(const event& incoming)
 		return;
 	}
 
-	// an inline "Preview" button (the scale rows) opens the full-screen scale preview
-	if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left)
+	// an inline "Preview" button (the scale rows) opens the full-screen scale preview. Its rect is derived
+	// from the row's control, so it scrolls with the row and needs the same viewport gate route_rows applies
+	// - otherwise a press on the backdrop where a scrolled-out Preview button now sits opens the preview.
+	if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left &&
+	    m_scroll.viewport().contains(incoming.x, incoming.y))
 	{
 		for (const setting_row& row : rows)
 		{
@@ -1114,6 +1134,124 @@ void settings_screen::render_emoji_probe(renderer& target)
 		icons.draw_icon(target, codepoint, x, y, ui_colors::panel_body);
 		x += icons.measure_icon(codepoint) + emoji_probe_gap / 2;
 	}
+}
+
+namespace
+{
+
+// A stable widget id for one settings row, derived from the lang.json id the row already carries: the
+// last dotted segment, with a layout-flavoured prefix dropped - "settings.row_ui_scale" -> "ui_scale",
+// "settings.hint_sound_music" -> "sound_music". Derived rather than hand-listed because a second table
+// beside a 45-row catalog is a table that drifts, and the catalog's label id is already the one thing
+// per row that is unique, stable and reviewed. The cost is that renaming a lang key renames a widget
+// id, which is contract - so a rename there is a rename here.
+[[nodiscard]] std::string widget_id_from_lang_id(std::string_view lang_id)
+{
+	std::string_view leaf = lang_id;
+	if (const std::size_t dot = leaf.rfind('.'); dot != std::string_view::npos)
+	{
+		leaf = leaf.substr(dot + 1);
+	}
+	constexpr std::array<std::string_view, 3> layout_prefixes{"row_", "hint_", "tab_"};
+	for (const std::string_view prefix : layout_prefixes)
+	{
+		if (leaf.starts_with(prefix))
+		{
+			leaf.remove_prefix(prefix.size());
+			break;
+		}
+	}
+	return std::string(leaf);
+}
+
+// Does the laid-out control fall within the panel's scroll viewport at all? The rows are positioned at
+// content.y - scroll_offset, so a scrolled-away row keeps a rect - one that is off the panel entirely.
+// The widget report is "what is on screen right now", so those are left out and the caller wheels the
+// panel to reach them, exactly as a player would.
+[[nodiscard]] bool intersects(const rect& a, const rect& b)
+{
+	return a.x <= b.x + b.width && b.x <= a.x + a.width && a.y <= b.y + b.height && b.y <= a.y + a.height;
+}
+
+} // namespace
+
+std::vector<agent_widget> settings_screen::agent_widgets()
+{
+	std::vector<agent_widget> out;
+
+	// The full-screen scale PREVIEW swallows everything else while it is up, so it is the whole report.
+	if (m_preview_mode)
+	{
+		add_widget(out, "settings.preview_done", widget_kind::button, lang::get("settings.back"),
+		           preview_done_rect());
+		add_widget_value(out, "settings.preview_bar_scale", widget_kind::slider,
+		                 lang::get("settings.row_bar_scale"), preview_slider_rect(0),
+		                 std::format("{}", m_preview_bar.value()));
+		add_widget_value(out, "settings.preview_ui_scale", widget_kind::slider,
+		                 lang::get("settings.row_ui_scale"), preview_slider_rect(1),
+		                 std::format("{}", m_preview_ui.value()));
+		set_widget_owner(out, 0, "screen:settings");
+		return out;
+	}
+
+	// lay the rows out first, exactly as handle_event does, so the reported rects ARE the hit rects
+	layout_current();
+
+	add_widget(out, "settings.back", widget_kind::button, lang::get("settings.back"), back_button_rect());
+	const std::span<const category> cats = settings_catalog::active_categories();
+	for (std::size_t i = 0; i < cats.size(); ++i)
+	{
+		const std::string_view label_id = settings_catalog::label_of(cats[i]);
+		add_widget_value(out, "settings.cat_" + widget_id_from_lang_id(label_id), widget_kind::list_item,
+		                 lang::get(label_id), sidebar_item_rect(i),
+		                 std::string(checkbox_value(cats[i] == m_selected)));
+	}
+
+	const rect viewport = m_scroll.viewport();
+	for (const setting_row& row : category_rows(m_selected))
+	{
+		// a System read-out has no control at all - nothing to click, so nothing to report
+		if (row.is_info())
+		{
+			continue;
+		}
+		// a catalog row names itself by its label id; a generated Sound row has no catalog entry, so it
+		// names itself by its hint id (which is per-channel and just as stable)
+		const std::string id =
+			"settings." + widget_id_from_lang_id(row.def != nullptr ? row.def->label : row.hint);
+		if (row.tog != nullptr && intersects(viewport, row.tog->bounds()))
+		{
+			add_widget_value(out, id, widget_kind::checkbox, row.label, row.tog->bounds(),
+			                 std::string(checkbox_value(row.tog->value())));
+		}
+		else if (row.drop != nullptr && intersects(viewport, row.drop->bounds()))
+		{
+			add_widget_value(out, id, widget_kind::dropdown, row.label, row.drop->bounds(),
+			                 std::string(row.drop->selected_text()), row.drop->enabled());
+		}
+		else if (row.sld != nullptr && intersects(viewport, row.sld->bounds()))
+		{
+			add_widget_value(out, id, widget_kind::slider, row.label, row.sld->bounds(),
+			                 std::format("{}", row.sld->value()));
+		}
+		// the sound rows' on/off tick, and the scale rows' inline Preview button
+		if (row.mute != nullptr && intersects(viewport, row.mute->bounds()))
+		{
+			add_widget_value(out, id + "_enabled", widget_kind::checkbox, row.label, row.mute->bounds(),
+			                 std::string(checkbox_value(row.mute->value())));
+		}
+		if (row.has_preview)
+		{
+			if (const rect preview = preview_btn_rect(row);
+			    preview.width > 0 && intersects(viewport, preview))
+			{
+				add_widget(out, id + "_preview", widget_kind::button, lang::get("settings.preview"),
+				           preview);
+			}
+		}
+	}
+	set_widget_owner(out, 0, "screen:settings");
+	return out;
 }
 #endif
 

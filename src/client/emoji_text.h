@@ -11,7 +11,7 @@
 // A chat string is ASCII all the way to the wire: an emoji travels as its ":shortcode:" and becomes a
 // glyph only here, at the draw. That is what keeps the packet, the server's store and the client's own
 // edit buffer the SAME BYTES - and it is why the 192-byte cap counts what the player typed rather than
-// what they see (design/plans/chat_system.md, emoji).
+// what they see (design/plans/completed/chat_system.md, emoji).
 //
 // This is the one place that turns those bytes into a run of text spans and emoji tokens. All three
 // chat surfaces - the faction log, the input field and the overhead say bubbles - measure, wrap and

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "agent_widget.h" // gated internally by DEF_CLAUDE_TESTING (agent_widgets below)
 #include "dialog_id.h"  // the closed enum of dialog identities (registry keys)
 #include "drag_broker.h" // drag_payload + drag_broker (owned by the manager; sources forward through it)
 #include "events.h"
@@ -100,6 +101,17 @@ public:
 	// this dialog closed mid-drag). The source clears its own drag bookkeeping. Default no-op.
 	virtual void cancel_drag() {}
 
+#ifdef DEF_CLAUDE_TESTING
+	// Agent-bridge WIDGET DISCOVERY (agent_widget.h): this window's interactive controls in the LOGICAL
+	// screen space a click takes. NOT virtual on purpose - it collects the base chrome (the title bar
+	// grip, the bottom tabs, the close button), asks the derived window for its page controls in the
+	// window's own UNSCALED local space, and then maps every rect FORWARD through the same
+	// scale-about-panel-centre transform dialog_local_point inverts. Leaving that mapping to each
+	// derived window would mean a report that is right at UI scale 1.0 and quietly wrong at every other,
+	// which is the worst failure shape available here - so no override can forget it.
+	[[nodiscard]] std::vector<agent_widget> agent_widgets(screen_context& ctx);
+#endif
+
 protected:
 	// Close policy: the close button ACTS only while this returns true. Closable -> always;
 	// notification -> never (dismissed another way); conditional -> a caller-owned predicate.
@@ -142,6 +154,25 @@ protected:
 	// Called after a window-drag (moving the panel) releases. Default no-op; the minimap overrides it to
 	// snap to the nearest corner. m_panel already holds the dropped position.
 	virtual void on_window_drag_end() {}
+
+#ifdef DEF_CLAUDE_TESTING
+	// The active page's fixed FOOTER band in this window's local space - the same rect render_page_footer
+	// and handle_page_footer_event are handed. A footer control is laid out from that band rather than
+	// cached in a member, so a window reporting one has to recompute it; this is that computation, kept
+	// beside the one render runs so the two cannot drift.
+	[[nodiscard]] rect agent_footer_rect(screen_context& ctx);
+
+	// The derived window's own controls, appended in this window's UNSCALED LOCAL space - the same rects
+	// layout_page produced and handle_page_event tests against. agent_widgets() stamps the owner and maps
+	// them to screen space, so an override here never touches the UI scale. Ids are bare
+	// ("revive", "confirm"): agent_widgets prefixes them with the window's dialog_id name, so a window
+	// cannot disagree with itself about what it is called. Default: none.
+	virtual void agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx)
+	{
+		static_cast<void>(out);
+		static_cast<void>(ctx);
+	}
+#endif
 
 	// A fixed, NON-scrolling header band at the TOP of the content (below the title, above the scroll area) -
 	// a toolbar that stays put while the list scrolls (e.g. a search field + filter dropdowns). 0 = none. Like
@@ -269,6 +300,9 @@ protected:
 	void layout_page(int page, const rect& area, int top_y, screen_context& ctx) override;
 	void render_contents(renderer& target, int page, const rect& area, screen_context& ctx) override;
 	bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
+#ifdef DEF_CLAUDE_TESTING
+	void agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx) override;
+#endif
 
 private:
 	std::string m_message;
@@ -341,6 +375,13 @@ public:
 	void render_over_hud(renderer& target, screen_context& ctx);   // modal veil + modal-tier dialogs
 	// cursor-anchored item tooltips, drawn LAST (after the HUD) so they sit above the action bar
 	void render_tooltip_overlay(renderer& target, screen_context& ctx);
+
+#ifdef DEF_CLAUDE_TESTING
+	// Agent-bridge widget discovery: every open window's controls, FRONT TO BACK in the order a click is
+	// hit-tested - modal-tier windows first, then normal-tier ones in z-order. So the reported list reads
+	// as "what a click would reach first" and a caller never has to reason about z-order separately.
+	[[nodiscard]] std::vector<agent_widget> agent_widgets(screen_context& ctx);
+#endif
 
 private:
 	void install(std::unique_ptr<dialog> window); // the only mint path: wires the broker + brings to front

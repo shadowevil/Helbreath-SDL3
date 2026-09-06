@@ -18,11 +18,14 @@
 #include "shared/util/log.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <exception>
 #include <format>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace hb::client
 {
@@ -726,7 +729,7 @@ void character_create_screen::render(renderer& target)
 		const rect& button = m_preset_rects[i];
 		const bool hovered = button.contains(m_context.mouse_x, m_context.mouse_y);
 		// the archetype name localized through the content cache (key 'archetype.<internal>.name'); falls back
-		// to the raw internal name until loc_archetype is delivered (design/plans/cache-system.md)
+		// to the raw internal name until loc_archetype is delivered (design/plans/partial/cache-system.md)
 		const std::string label = m_context.content.localization().resolve(
 			hb::shared::game::localization::ns_archetype, m_presets[i].name,
 			hb::shared::game::localization::field_name, m_presets[i].name);
@@ -752,5 +755,77 @@ void character_create_screen::render(renderer& target)
 
 	m_overlay.render(target);
 }
+
+#ifdef DEF_CLAUDE_TESTING
+std::vector<agent_widget> character_create_screen::agent_widgets()
+{
+	// Every rect here is the one handle_event tests against: the stepper bands are the same
+	// [arrow_x0, arrow_x1] x [row top, row top + line height] boxes, expressed as a rect (rect::contains
+	// is inclusive on all edges, so the two are exactly the same box, not an approximation of it).
+	const bool live = !m_overlay.is_active();
+	const int line_height = m_context.font_regular.get_line_height();
+	const auto stepper_rect = [line_height](int x0, int x1, int row_top)
+	{ return rect{x0, row_top, x1 - x0, line_height}; };
+
+	std::vector<agent_widget> out;
+	add_widget_value(out, "char_create.name", widget_kind::text_field, lang::get("charcreate.name"),
+	                 m_name.bounds(), field_value(m_name.get_value(), m_name.is_masked()), live);
+
+	// appearance rows: a prev / next stepper each, wrapping - so neither is ever inert
+	const std::string_view appearance_ids[5] = {"char_create.gender", "char_create.skin",
+	                                            "char_create.hair_style", "char_create.hair_color",
+	                                            "char_create.underwear"};
+	const int appearance_values[5] = {m_gender, m_skin, m_hair_style, m_hair_color, m_underwear_color};
+	for (int row = 0; row < 5; ++row)
+	{
+		const std::string_view label = lang::get(appearance_lang_ids[row]);
+		add_widget_value(out, std::string(appearance_ids[row]) + "_prev", widget_kind::button, label,
+		                 stepper_rect(left_arrow_x0, left_arrow_x1, appearance_label_ys[row]),
+		                 std::format("{}", appearance_values[row]), live);
+		add_widget_value(out, std::string(appearance_ids[row]) + "_next", widget_kind::button, label,
+		                 stepper_rect(right_arrow_x0, right_arrow_x1, appearance_label_ys[row]),
+		                 std::format("{}", appearance_values[row]), live);
+	}
+
+	// stat rows: LEFT stud is +, RIGHT stud is -, and each goes inert at its bound. Reported disabled
+	// rather than omitted, because "the pool is empty" is precisely what a stuck test needs told.
+	const std::string_view stat_ids[7] = {"char_create.str",  "char_create.vit", "char_create.dex",
+	                                      "char_create.int",  "char_create.mag", "char_create.spi",
+	                                      "char_create.agi"};
+	const int remaining = points_left();
+	for (int row = 0; row < stat_count; ++row)
+	{
+		const std::string_view label = lang::get(stat_lang_ids[row]);
+		const std::string value = std::format("{}", m_stats[row]);
+		add_widget_value(out, std::string(stat_ids[row]) + "_up", widget_kind::button, label,
+		                 stepper_rect(left_arrow_x0, left_arrow_x1, stat_label_ys[row]), value,
+		                 live && remaining > 0 && m_stats[row] < stat_maximum);
+		add_widget_value(out, std::string(stat_ids[row]) + "_down", widget_kind::button, label,
+		                 stepper_rect(right_arrow_x0, right_arrow_x1, stat_label_ys[row]), value,
+		                 live && m_stats[row] > stat_minimum);
+	}
+
+	// the OPTIONAL archetype buttons, in their laid-out order, labelled through the content cache exactly
+	// as they are drawn (raw internal name until loc_archetype is delivered)
+	for (std::size_t i = 0; i < m_preset_rects.size(); ++i)
+	{
+		const std::string label = m_context.content.localization().resolve(
+			hb::shared::game::localization::ns_archetype, m_presets[i].name,
+			hb::shared::game::localization::field_name, m_presets[i].name);
+		add_widget(out, "char_create.preset" + std::to_string(i), widget_kind::button, label,
+		           m_preset_rects[i], live);
+	}
+
+	// Create is a SILENT no-op with an empty name or points still unspent (on_create returns early), which
+	// is the exact failure widget discovery exists to remove - so it reports its real enabled state.
+	add_widget(out, "char_create.create", widget_kind::button, lang::get("charcreate.button_create"),
+	           rect{create_x, button_y, button_width, button_height},
+	           live && !m_name.get_value().empty() && remaining == 0);
+	add_widget(out, "char_create.cancel", widget_kind::button, lang::get("charcreate.button_cancel"),
+	           rect{cancel_x, button_y, button_width, button_height}, live);
+	set_widget_owner(out, 0, "screen:character_create");
+	return out;
+}
+#endif
 
 } // namespace hb::client

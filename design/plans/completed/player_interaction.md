@@ -1,12 +1,19 @@
 # player interaction - the SERVER half: what is streamed, what is not, and tile contention
 
+> **STATUS: BUILT** (moved to `design/plans/completed/` 2026-09-05). Shipped in commit `ce87667` - players see and fight each other, with the criminal system behind it.
+> This file is the DESIGN RECORD of how that was decided and built - not a live to-do list.
+> Anything it marks as deferred or open BELOW is still deferred: shipping the headline work
+> did not close those, and they were not re-audited when this banner was added.
+> The landed architecture belongs in the decisions ledger (`design/decisions.md`), not here.
+
 _PLAN, opened 2026-09-04 by the `server` agent. A review of the world server's outbound stream about
 a player, plus a design for the two things the user asked for: **completeness** (every action reaches
 every observer in range) and **contention** (what happens when two players want the same tile). No
-production code was written for this document._
+production code had been written for this document AT THE TIME IT WAS WRITTEN; the work has
+since shipped (see the status banner above)._
 
 _The CLIENT half - targeting, the cursor pick, remote rendering, prediction and reconciliation - is
-`design/plans/player_interaction_client.md`, written concurrently by the `client` agent. Where a
+`design/plans/completed/player_interaction_client.md`, written concurrently by the `client` agent. Where a
 finding lands on that side it is named and handed over, not solved here._
 
 _KEPT WHOLE on purpose. This is one continuous argument: the streaming inventory (A) is what makes

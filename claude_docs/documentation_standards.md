@@ -121,14 +121,43 @@ State this as plainly as the threshold, because it is the half that gets forgott
 
 A Contents block costs a little and buys navigability. Do not add one to a file nobody navigates.
 
-## 7. A plan leaves `design/plans/` when its work is done
+## 7. A plan's FOLDER states how far its work got
 
-**The label and the location must agree.** A file titled BUILT sitting in an active plans folder is
-a contradiction, and it makes the folder useless as a list of what is in flight.
+**The label and the location must agree.** A file titled BUILT sitting loose in the plans root is a
+contradiction, and it makes the folder useless as a list of what is in flight. So the state is the
+folder, not a line inside the file that a reader has to open the file to see.
 
-- Finished plans retire to `reference/historical/docs/plans/`.
-- **Extract anything durable FIRST** - a method, a contract, a measurement recipe - into
-  `claude_docs/`, because `reference/` is gitignored: retiring a doc whole would drop that content
-  out of the repo. Worked example: the load-time plan's measurement method became
-  `claude_docs/performance_measurement.md`, and only then was the record retired.
-- The landed architecture belongs in the decisions ledger; the plan document is not the record.
+`design/plans/` has three positions (user-directed, 2026-09-05):
+
+| where | means | example |
+|---|---|---|
+| `design/plans/completed/` | the work SHIPPED - the code is in the repo | `chat_system.md`, `agent_bridge_streaming.md` |
+| `design/plans/partial/` | partly built: some phases shipped, some still open | `lighting-rework.md`, `cache-system.md` |
+| `design/plans/` (the root) | designed or reviewed, **no code written**, plus anything in flight | `spells.md`, `skills.md`, `chat_lock.md` |
+
+The root is therefore "not started or being worked on now", which is exactly the list a session wants
+when it asks what is open.
+
+**Sort by the CODE, never by the status line in the file.** Those lines go stale the moment a change
+lands - measured on the day this rule was written: `chat_system.md` and both `player_interaction`
+files still said "PLAN, no production code was written" while the features they describe were already
+committed. Grep for the thing the plan builds before deciding which folder it belongs in.
+
+**`completed/` REPLACES retiring a finished plan to `reference/historical/docs/plans/`**
+(user-directed, 2026-09-05). That older rule sent finished plans into a **gitignored** tree, so a
+fresh clone lost them and the standard had to carry a whole sub-rule about extracting durable content
+first to avoid dropping it out of the repo. Keeping them in `design/plans/completed/` keeps them
+tracked, which removes that failure mode entirely.
+
+Two things the move does NOT change:
+
+- **Extracting durable content still applies.** A method, a contract or a measurement recipe that
+  outlives the effort belongs in `claude_docs/`, where it is found by someone who never knew the plan
+  existed - the load-time plan's measurement method became
+  `claude_docs/performance_measurement.md`. Being tracked is not the same as being findable.
+- **The landed architecture belongs in the decisions ledger.** A completed plan is the record of how
+  a thing was decided and built, not the reference for how it works now.
+
+**Moving a plan obliges you to repair every reference to it** - section 5, and it bites here harder
+than anywhere, because plan paths are cited from source comments as well as docs. The 2026-09-05 sort
+of seven files moved had **56 live citations**, 41 of them in `src/`.

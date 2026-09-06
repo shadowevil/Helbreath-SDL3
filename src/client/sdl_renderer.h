@@ -44,6 +44,7 @@ public:
 	[[nodiscard]] float active_ui_pivot_x() const override { return m_ui_pivot_x; }
 	[[nodiscard]] float active_ui_pivot_y() const override { return m_ui_pivot_y; }
 	[[nodiscard]] int ui_width() const override { return m_ui_width; }
+	[[nodiscard]] int ui_height() const override { return m_logical_height; }
 	void window_to_logical(int window_x, int window_y, int& logical_x, int& logical_y) const override;
 	void output_to_logical(int output_x, int output_y, int& logical_x, int& logical_y) const override;
 	void map_ui_to_world(int ui_x, int ui_y, int& world_x, int& world_y) const override;

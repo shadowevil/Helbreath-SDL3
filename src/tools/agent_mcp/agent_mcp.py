@@ -894,6 +894,21 @@ TOOLS = [
 		},
 	},
 	{
+		"name": "hb_widgets",
+		"description": "List what is on screen and CLICKABLE - every interactive widget of the active screen "
+		               "and any open dialog, each with a stable id, its visible label, its logical bounds and "
+		               "whether it is enabled. Use this instead of remembered coordinates: pair it with "
+		               "hb_click_widget and a menu button is clicked by NAME, so a moved button stops silently "
+		               "breaking a script. Ordered front to back, in the order a click is hit-tested (modal "
+		               "dialogs, then normal dialogs in z-order, then the screen), so the first match for a "
+		               "point is what a click would actually reach. Bounds are LOGICAL coords - a dialog's are "
+		               "already mapped out of its own scaled space, so they are clickable as reported. "
+		               "A MASKED field reports 'value' as asterisks of the right length, never the "
+		               "plaintext - the length is what tells you a set_text landed, and a live password "
+		               "has no business in a tool result.",
+		"inputSchema": {"type": "object", "properties": {}},
+	},
+	{
 		"name": "hb_screenshot",
 		"description": "Capture the current client frame: returns it as a PNG image AND auto-saves it under "
 		               "build/screenshots. Pass an optional 'name' to label the file (else a timestamp is used).",
@@ -934,6 +949,25 @@ TOOLS = [
 				"ctrl": {"type": "boolean", "description": "hold ctrl (default false; Alt is the crit modifier in-world)"},
 			},
 			"required": ["x", "y"],
+		},
+	},
+	{
+		"name": "hb_click_widget",
+		"description": "Click a widget BY NAME - the id hb_widgets reports - instead of by coordinate. The id "
+		               "is resolved and clicked inside the SAME client frame, so the coordinate can never be "
+		               "stale the way a remembered pixel is; the reply names the point it clicked. An unknown "
+		               "id is an error naming it, and so is a DISABLED widget - a click that silently does "
+		               "nothing is the exact failure this removes. Prefer this over hb_click for any button, "
+		               "field, tab or checkbox; hb_click remains the tool for the world and for a raw pixel.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"id": {"type": "string", "description": "widget id from hb_widgets, e.g. 'login.login'"},
+				"right": {"type": "boolean", "description": "right button instead of left (default false)"},
+				"shift": {"type": "boolean", "description": "decorate this one click with shift (default false)"},
+				"ctrl": {"type": "boolean", "description": "decorate this one click with ctrl (default false)"},
+			},
+			"required": ["id"],
 		},
 	},
 	{
@@ -988,6 +1022,29 @@ TOOLS = [
 		},
 	},
 	{
+		"name": "hb_modifiers",
+		"description": "HOLD shift, ctrl or alt down across later commands - the only way to reach held-modifier "
+		               "behaviour, since the client has no key-up event and the per-frame refresh from the real "
+		               "keyboard overwrites anything a single event carries. This is what makes the Alt critical "
+		               "attack, Shift run/dash and held-Ctrl force attack testable at all. It is a LATCH ORed "
+		               "over the real keyboard, so a key omitted keeps the latch it had (latching alt does not "
+		               "release a held shift) and false RELEASES the latch rather than forcing the key off - "
+		               "someone typing on the real keyboard still works while a latch is on. Call with no "
+		               "arguments to read back what is currently held. RELEASE WHAT YOU LATCH: a forgotten alt "
+		               "makes every later attack critical, and the next test inherits it. hb_get_state "
+		               "also reports the latch, as three FLAT keys latch_shift / latch_ctrl / latch_alt - "
+		               "flat because hb_wait_for's state condition resolves a TOP-LEVEL key, so "
+		               "{\"state\":\"latch_alt\",\"equals\":true} works and a nested object could not.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"shift": {"type": "boolean", "description": "hold shift (true) / release the latch (false); omit to leave unchanged"},
+				"ctrl": {"type": "boolean", "description": "hold ctrl (true) / release the latch (false); omit to leave unchanged"},
+				"alt": {"type": "boolean", "description": "hold alt (true) / release the latch (false); omit to leave unchanged"},
+			},
+		},
+	},
+	{
 		"name": "hb_text",
 		"description": "Type a string of text into the focused field (APPENDS; use hb_set_text to replace).",
 		"inputSchema": {
@@ -1037,7 +1094,7 @@ TOOLS = [
 		"name": "hb_wait_for",
 		"description": "Wait until something actually happens, then return with the trail of what did. Give one or "
 		               "more conditions; the first to match ends the wait and is named in the reply. Two condition "
-		               "forms: an EVENT condition {class, type, match?} matches a journal event (a state condition "
+		               "forms: an EVENT condition {channel, type, match?} matches a journal event (a state condition "
 		               "already true returns at once); a STATE condition {state, equals} matches the live value "
 		               "hb_get_state would report, e.g. {\"state\":\"screen\",\"equals\":\"in_game_screen\"}. A "
 		               "timeout is a normal outcome, not an error - satisfied:false with the events seen meanwhile, "
@@ -1410,6 +1467,40 @@ def format_wait_for(result):
 	return "\n".join(lines)
 
 
+def format_widgets(result):
+	"""Render a widget report grouped by the surface each widget belongs to.
+
+	Raw JSON would be right and unaffordable - thirty widgets of nine keys each is a wall the caller
+	has to read to find one button. Grouping by owner and giving each widget one line keeps the thing
+	a caller actually wants (the id, and roughly where it is) on one row, in the front-to-back order
+	the client reported, which is the order a click resolves them in.
+	"""
+	widgets = result.get("widgets") or []
+	lines = ["ui {}x{} - {} widget(s), front to back (a click resolves the first match)".format(
+		result.get("ui_width"), result.get("ui_height"), len(widgets))]
+	if not widgets:
+		lines.append("  (none - this screen reports no interactive widgets)")
+		return "\n".join(lines)
+	owner = None
+	for widget in widgets:
+		if widget.get("owner") != owner:
+			owner = widget.get("owner")
+			lines.append("  {}".format(owner))
+		row = "    {:<28} {:<11} ({},{} {}x{})".format(
+			widget.get("id", "?"), widget.get("kind", "?"),
+			widget.get("x"), widget.get("y"), widget.get("w"), widget.get("h"))
+		if widget.get("label"):
+			row += '  "{}"'.format(widget["label"])
+		if widget.get("value") is not None:
+			row += "  = {}".format(widget["value"])
+		# A widget that is present but dead is a finding in its own right, so it is never dropped
+		# from the list - it is flagged, and hb_click_widget refuses it rather than clicking nothing.
+		if not widget.get("enabled", True):
+			row += "  [DISABLED]"
+		lines.append(row)
+	return "\n".join(lines)
+
+
 def with_space(arguments, args):
 	"""Forward an optional coordinate-space selector to the client command."""
 	if arguments.get("space"):
@@ -1439,6 +1530,10 @@ BATCH_ALLOWED = {
 	"hb_mouse_down", "hb_mouse_up",
 	"hb_key", "hb_text", "hb_set_text", "hb_wheel", "hb_wait", "hb_wait_for",
 	"hb_journal_drain", "hb_kill_player",
+	# Widget discovery earns its place here more than anywhere else: "enumerate, then click the one
+	# named Start" is a two-step that should never cost two model round trips, and hb_click_widget
+	# re-resolves the id in the frame it clicks, so a batch step cannot act on a stale coordinate.
+	"hb_widgets", "hb_click_widget", "hb_modifiers",
 }
 
 
@@ -2049,12 +2144,54 @@ def dispatch_tool(name, arguments, target=None):
 			args["channels"] = {str(k): bool(v) for k, v in arguments["channels"].items()}
 		if arguments.get("capacity") is not None:
 			args["capacity"] = int(arguments["capacity"])
-		if not args:
-			return tool_error("hb_journal_config needs 'channels' and/or 'capacity'")
+		# No arguments is a READ-BACK, not a mistake: the client applies nothing and answers with the
+		# resolved concrete channel map, which is the only way to list the channels from the bridge.
+		# This used to be rejected, so the channel list had to be read out of agent_journal.h instead.
 		result, error = require_bridge(target, "journal_config", args)
 		if error:
 			return tool_error(error)
 		return {"content": text_content(headed(target, json.dumps(result, indent=2)))}
+
+	if name == "hb_widgets":
+		result, error = require_bridge(target, "widgets")
+		if error:
+			return tool_error(error)
+		return {"content": text_content(headed(target, format_widgets(result)))}
+
+	if name == "hb_click_widget":
+		widget_id = str(arguments.get("id", "")).strip()
+		if not widget_id:
+			return tool_error("hb_click_widget needs an 'id' - call hb_widgets to see what is on screen")
+		args = {
+			"id": widget_id,
+			"right": bool(arguments.get("right", False)),
+			"shift": bool(arguments.get("shift", False)),
+			"ctrl": bool(arguments.get("ctrl", False)),
+		}
+		result, error = require_bridge(target, "widget_click", args)
+		if error:
+			return tool_error(error)
+		button = "right" if args["right"] else "left"
+		# Echo the resolved point: it is what a screenshot can be checked against, and it is the only
+		# evidence that the id landed where the caller believed it would.
+		return {"content": text_content("{}{}-clicked widget '{}' at ({}, {}) [logical]".format(
+			label(target), button, result.get("id", widget_id), result.get("x"), result.get("y")))}
+
+	if name == "hb_modifiers":
+		# Only the keys GIVEN are sent, so the client can leave the others latched as they were. A
+		# call with none of them is therefore a read-back of what is currently held.
+		args = {}
+		for key in ("shift", "ctrl", "alt"):
+			if arguments.get(key) is not None:
+				args[key] = bool(arguments[key])
+		result, error = require_bridge(target, "modifiers", args)
+		if error:
+			return tool_error(error)
+		held = [key for key in ("shift", "ctrl", "alt") if result.get(key)]
+		# Name what is held rather than printing the map: a latch left on is the failure mode here,
+		# and "held: alt" reads as a warning where {"alt": true, ...} reads as a receipt.
+		return {"content": text_content("{}held: {}".format(
+			label(target), " + ".join(held) if held else "nothing (no modifier latched)"))}
 
 	if name == "hb_ping":
 		result, error = require_bridge(target, "ping")

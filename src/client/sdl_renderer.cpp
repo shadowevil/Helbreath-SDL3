@@ -316,7 +316,7 @@ void sdl_renderer::log_backend_capabilities()
 	          yes_no(render_target_ok), yes_no(blend_supported(max_blend)),
 	          yes_no(blend_supported(screen_blend)), yes_no(blend_supported(alpha_mult_blend)));
 	// A fragment shader can only be attached where SDL exposes a GPU device behind the renderer, which is
-	// what decides whether per-pixel lighting is available at all - see design/plans/lighting-rework.md.
+	// what decides whether per-pixel lighting is available at all - see design/plans/partial/lighting-rework.md.
 	// SDL_CreateGPURenderState needs an SDL_GPUShader, which needs the device the GPU-backed renderer
 	// exposes through this property. A backend that does not publish one cannot take a fragment shader.
 	auto* gpu_device = static_cast<SDL_GPUDevice*>(SDL_GetPointerProperty(

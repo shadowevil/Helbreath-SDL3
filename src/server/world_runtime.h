@@ -35,7 +35,7 @@ namespace hb::server
 // from 1 - or creature guids at creature_guid_base). The ground_instance_id doubles as the wire id.
 inline constexpr std::uint32_t ground_item_id_base = 0x30000000;
 
-// Chat rate limit (design/plans/chat_system.md): a per-player token bucket - one message every
+// Chat rate limit (design/plans/completed/chat_system.md): a per-player token bucket - one message every
 // chat_rate_period_seconds, with up to chat_rate_burst tokens held in hand. The client holds its own
 // 2 s cooldown on the send key, so a legitimate player never reaches this; a breach means a modified
 // client, and the line is dropped - with a chat_rejected notice back to the speaker, because a
@@ -143,6 +143,8 @@ private:
 		double last_attack_seconds = 0.0; // monotonic time of the last melee swing (attack-cooldown floor)
 		double last_stance_change_seconds = 0.0; // monotonic time of the last ACCEPTED explicit stance change
 		                                         // (stance_change_min_interval_seconds bounds the broadcast)
+		double last_facing_change_seconds = 0.0; // monotonic time of the last ACCEPTED turn in place
+		                                         // (facing_change_min_interval_seconds bounds the broadcast)
 		// object ids this connection has been told about (its current interest set). The interest
 		// CENTER is the player's own authoritative position - locked there for normal players so a
 		// client cannot ask to stream a distant region (anti-maphack). A future role gate opens it for
@@ -186,7 +188,7 @@ private:
 		// (leave, range break, combat, warp, NPC death, disconnect) - so every shop action is implicitly
 		// range-guarded by the same rules a conversation is.
 		std::uint32_t shop_id = 0;
-		// chat rate limiting (design/plans/chat_system.md), NEVER persisted: the tokens this player holds
+		// chat rate limiting (design/plans/completed/chat_system.md), NEVER persisted: the tokens this player holds
 		// and the monotonic time the bucket was last refilled. The bucket starts FULL so a player may speak
 		// the moment they enter, refills at one token per chat_rate_period_seconds, and is capped at
 		// chat_rate_burst. A zero timestamp means the player has not spoken yet - the first line seeds it.
@@ -382,6 +384,18 @@ private:
 	// wire but the client's pose stays whatever the last entity_status_changed said, because the client
 	// renders what comes back rather than adopting its own request.
 	void handle_stance_change(client_session& session, const hb::shared::net::stance_change_request& request,
+	                          double now);
+	// Tell every observer that knows this player which way it now faces (entity_facing_changed). Observers
+	// ONLY - the turner is not echoed, because it applied its own turn when it asked for it. Without this
+	// message a facing only ever crossed the wire as a field on entity_moved, so a turn that was not part of
+	// a step never left the turner's own screen.
+	void broadcast_facing(const client_session& subject);
+	// The client turned in place (facing_change_request). Validated, adopted and broadcast. Refusals are
+	// SILENT by design - there is no reject for this message - so the gate list is deliberately the thinnest
+	// on any request: a facing gates no mechanic here and set_direction disturbs no animation, which makes
+	// over-gating pure lost input. Rate-limited by facing_change_min_interval_seconds because a dragged mouse
+	// on a modified client would otherwise fan a turn out to every observer every frame.
+	void handle_facing_change(client_session& session, const hb::shared::net::facing_change_request& request,
 	                          double now);
 
 	// --- the criminal brand (design/combat_design.md section 1 + Resolved fork 1) ---
@@ -647,7 +661,7 @@ private:
 	// notice + snapshot + observer re-skin).
 	void wear_item(client_session& session, hb::shared::net::inventory_item& item, int amount);
 
-	// --- chat (design/plans/chat_system.md) ---
+	// --- chat (design/plans/completed/chat_system.md) ---
 	// One line a player claims to have said: validate it (known channel, within the byte cap, non-empty
 	// after trimming, printable ASCII only, and never faction from a traveler), spend a rate-limit token,
 	// then broadcast it to everyone entitled to hear it - THE SPEAKER INCLUDED, because the client never
@@ -667,7 +681,7 @@ private:
 	// Refill this player's chat bucket for the elapsed time and take one token. False when the bucket is
 	// empty, which is the rate-limit breach - the caller drops the line.
 	[[nodiscard]] bool take_chat_token(client_session& session, double now);
-	// Record one line in the moderation log (design/plans/chat_system.md phase 8) - EVERY line, accepted
+	// Record one line in the moderation log (design/plans/completed/chat_system.md phase 8) - EVERY line, accepted
 	// or refused, because a spam or abuse investigation wants to see what was throttled. `channel` is the
 	// raw wire byte (so an unknown value is recorded as such) and `text` is RAW, exactly as it arrived.
 	// recipients is 0 for a rejection. Buffered, never fsync'd, and its failure never affects delivery.
@@ -676,7 +690,7 @@ private:
 
 	[[nodiscard]] std::size_t population() const;
 
-	// Force-push driver (design/plans/cache-system.md, phase 4): re-read the world-enter cache resources from
+	// Force-push driver (design/plans/partial/cache-system.md, phase 4): re-read the world-enter cache resources from
 	// world.db, and if any hash changed since the last check, push the fresh bytes (cache_update) to every
 	// connected client so a live data edit (e.g. an item localization) applies without a relogin. Paced by
 	// cache_recheck_interval_seconds. Chosen over a server console command because the dev servers run

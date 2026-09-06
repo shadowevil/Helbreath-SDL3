@@ -98,7 +98,7 @@ is BUILT; the gameplay layer is three enum values deep. **Rename the cheap side.
   Migrations are append-only, so 0026 and 0035 stay on disk untouched.
 - Localization keys `effect.heal.description` / `effect.satiate_hunger.description` (unified
   `localization` table) become `outcome.*` - two rows.
-- Cache resources `item_effects` and `loc_effect` (`design/plans/cache-system.md` sect. "what we
+- Cache resources `item_effects` and `loc_effect` (`design/plans/partial/cache-system.md` sect. "what we
   send") get renamed, which forces one cache resync. That is a hash mismatch, which the cache
   handshake already handles by design.
 - `src/server/item_service.h:63` `effect_definition`, `src/server/world_runtime.cpp:1878`
@@ -158,7 +158,7 @@ spell (`DEF_MAGICTYPE_POISON` with `value4 = 0`, `Game.cpp:19878`) AND as a poti
    schema question, and a silo does not prevent nonsense rows either.
 2. **A shared table couples two release cadences.** A spell change could force an item-cache resync.
    Real, and the answer is that the cache is already per-resource hashed
-   (`design/plans/cache-system.md`) - `outcomes` is one resource, resent only when it changes.
+   (`design/plans/partial/cache-system.md`) - `outcomes` is one resource, resent only when it changes.
 3. **The item path is BUILT and working.** Touching it risks a regression in a shipped feature.
    Real, and it is the strongest objection. Mitigation: the fold is a rename plus a table shape
    change with two data rows behind it, and the existing `heal` / `satiate_hunger` behaviour is
@@ -786,7 +786,7 @@ Neither flow contains a special case for either content item.
    to observers. *Recommend a separate design when the outcome system is landed*; the schema in
    sect. 4 already holds it as a kind with `duration_ms` plus a reference.
 10. **Where does the outcome catalog live in the cache?** Items and item_effects are already cached
-    resources (`design/plans/cache-system.md`). The client needs `conditions` (to draw them) but
+    resources (`design/plans/partial/cache-system.md`). The client needs `conditions` (to draw them) but
     arguably not `outcomes` (the server resolves them) - except for the tooltip line "Heals 5-35 HP",
     which needs the magnitude. *Recommend caching `outcomes` and `conditions` as structure resources,
     plus a `loc_condition` string resource keyed `condition.<internal_name>.name`* - the same

@@ -61,7 +61,7 @@ public:
 	// screen because they are one light HANDING OVER to another rather than two lights both shining: their
 	// weights are complements, so the sum is a convex combination that provably cannot clip, and screening
 	// a handover subtracts a cross term that runs dawn and dusk dark and warm. Same rule the light layer
-	// follows - see design/plans/lighting-rework.md section 2a.
+	// follows - see design/plans/partial/lighting-rework.md section 2a.
 	void add_fill(const color& fill)
 	{
 		const float r = fill.r / channel_max;

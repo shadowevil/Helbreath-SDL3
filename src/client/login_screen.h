@@ -24,13 +24,16 @@ public:
 	void handle_event(const event& incoming) override;
 	void update(double step_seconds) override;
 	void render(renderer& target) override;
+#ifdef DEF_CLAUDE_TESTING
+	[[nodiscard]] std::vector<agent_widget> agent_widgets() override;
+#endif
 
 private:
 	void on_connect();
 	void on_return();
 	void toggle_remember();
 	// After a successful login, fetches the char-select cache (archetype_presets + loc_archetype) from the
-	// login server in a second request, then enters character select (design/plans/cache-system.md). Split out
+	// login server in a second request, then enters character select (design/plans/partial/cache-system.md). Split out
 	// so a cache success, failure, or timeout all funnel through the one navigation point.
 	void begin_cache_sync();
 	void enter_character_select();

@@ -1,7 +1,7 @@
 # 0009 - the world server accepts unlimited unauthenticated sessions, and answers them
 
 Logged 2026-09-04, found by the server-side review of player-to-player streaming
-(`design/plans/player_interaction.md`, section G) and verified independently by the PM before
+(`design/plans/completed/player_interaction.md`, section G) and verified independently by the PM before
 filing. Not a chat bug, not a PvP bug - a session-lifecycle bug, which is why it is here rather than
 in either plan.
 

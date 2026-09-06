@@ -98,7 +98,7 @@ struct game_settings
 	// whether the chat log offers its bottom-right RESIZE GRIP. Default on. Turning it off hides the grip
 	// and LOCKS the log at whatever size it currently has - it deliberately does NOT snap back to the
 	// default, because losing a size someone set on purpose is worse than keeping one they cannot change
-	// (design/plans/chat_system.md).
+	// (design/plans/completed/chat_system.md).
 	bool chat_resizable = true;
 	// The chat log's SIZE in LOGICAL px, as the grip left it. 0 means "never set" and the overlay uses its
 	// own default (375 x 104) - which is why the numbers are not repeated here: chat_overlay.h owns the

@@ -459,7 +459,7 @@ bool spell_player::load(asset_archives& archives)
 		// spec and then read by nothing at all. A strike's impact is already an authored effect layer of
 		// its own - bolt_impact, on all three lightning spells - carrying its own light block, so a second
 		// intensity here had nothing left to mean. It is gone rather than wired up because wiring it would
-		// mean a second emitter, which is what design/plans/lighting-rework.md 1a exists to prevent. The
+		// mean a second emitter, which is what design/plans/partial/lighting-rework.md 1a exists to prevent. The
 		// key is still present in spells.json (6.5 on lightning, 5.0 on the other two) where it is now
 		// skipped as an unknown key - exactly as invisible as it already was.
 		spec.path_light = std::clamp(b->value("path_light", spec.path_light), 0.0, max_beam_path_light);
@@ -1110,7 +1110,7 @@ void spell_player::draw_bolt_path(renderer& target, const camera& view,
 		return;
 	}
 	// The finished channel used to be handed to the LIGHT pass here, so its glow ribbon could never
-	// disagree with what was drawn. That whole tier is gone (design/plans/lighting-rework.md 1a); if it
+	// disagree with what was drawn. That whole tier is gone (design/plans/partial/lighting-rework.md 1a); if it
 	// returns, this is still the one place every polyline passes through, main channel and forks alike.
 	const rect source{0, 0, beam_texture_size, beam_texture_size};
 	const std::size_t segments = path.size() - 1;

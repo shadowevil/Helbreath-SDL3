@@ -39,7 +39,7 @@ store keyed by a dotted `<identifier>.<entity>.<field>` (`item.dagger.name`, `ef
 `shared/game/localization.h`. Map display names also moved OFF lang.json into this table (0030). Old per-
 system tables dropped; `item_service` routes rows by entity name. This is the single authoring home + future
 cache source. The cache DELIVERY (server -> client bulk cache, load + refresh, raw-name fallback) is
-planned in `design/plans/cache-system.md` (per-resource FNV-1a hash handshake; definition + localization
+planned in `design/plans/partial/cache-system.md` (per-resource FNV-1a hash handshake; definition + localization
 caches in v1, spawn/teleport atlases deferred). Details in `hard-rules.md` rule 3.
 
 ### localization audit (phase 2 task list)

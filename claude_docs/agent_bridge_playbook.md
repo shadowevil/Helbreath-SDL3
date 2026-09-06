@@ -16,7 +16,7 @@ ones that cost time when skipped):
 1. **How it fits together** - the client, the bridge, the MCP server.
 2. **Launch a client to drive** - the commands, the flags, and what to check first.
 2a. **SEVERAL clients at once** - the multi-client recipe, and what "at the same moment" buys you.
-3. **The tools (23)** - one line each, then the testing kill (3a) and the journal (3b).
+3. **The tools (26)** - one line each, then the testing kill (3a) and the journal (3b).
 4. **Coordinates (READ THIS)** - logical vs output pixels; the single most expensive mistake here.
 5. **End-to-end** - log in -> world -> combat.
 6. **Known-good coordinates** - logical 640x480 menu positions.
@@ -143,12 +143,14 @@ over 8 clients:
 **Restart the MCP host to get `hb_clients` / `hb_parallel`** - project MCP servers load their tool
 list at Claude Code session start.
 
-## 3. The tools (23)
+## 3. The tools (26)
 
-`hb_ping`, `hb_get_state`, `hb_probe`, `hb_screenshot {name?}`, `hb_mouse_move {x,y,space?}`,
-`hb_click {x,y,space?,right?,shift?,ctrl?}`, `hb_mouse_down` / `hb_mouse_up` (same arguments as
-`hb_click`), `hb_key {name,shift?,ctrl?,repeat?}`, `hb_text {value}`, `hb_set_text {value}`,
-`hb_wheel {x,y,space?,notches}`, `hb_wait {ms}`, `hb_kill_player`. Full schemas in the README.
+`hb_ping`, `hb_get_state`, `hb_probe`, `hb_widgets`, `hb_screenshot {name?}`,
+`hb_mouse_move {x,y,space?}`, `hb_click {x,y,space?,right?,shift?,ctrl?}`,
+`hb_click_widget {id,right?,shift?,ctrl?}`, `hb_mouse_down` / `hb_mouse_up` (same arguments as
+`hb_click`), `hb_key {name,shift?,ctrl?,repeat?}`, `hb_modifiers {shift?,ctrl?,alt?}`,
+`hb_text {value}`, `hb_set_text {value}`, `hb_wheel {x,y,space?,notches}`, `hb_wait {ms}`,
+`hb_kill_player`. Full schemas in the README.
 
 **Every one of them takes an optional `client` handle** (section 2a); omit it for the single-client
 case. Two tools address clients instead of being addressed at one: **`hb_clients`** (list / discover /
@@ -158,6 +160,13 @@ Highlights:
 - **`hb_screenshot`** auto-saves to `build/screenshots/` AND returns the PNG inline. Optional `name` stem.
 - **`hb_set_text`** clears then types - use it, not `hb_text`, for a field that may be prefilled.
 - **`hb_probe`** is your friend in-world (see next section).
+- **`hb_widgets` + `hb_click_widget` are how you drive MENUS now** - ask what is on screen, click it
+  by name. Section 6's coordinates are kept only as a cross-check and a fallback.
+  **If those three tools are ABSENT from your tool list, your MCP host predates them** - project MCP
+  servers load their tool list at Claude Code session start, so a session open when they were added
+  still shows the old 23. Restart the host, or fall back to section 6's coordinates plus `hb_probe`,
+  which is what they replace. This has already cost one session time, precisely because the playbook
+  said to use a tool the session could not see.
 - **`hb_kill_player`** is the only route to a death-gated behaviour - it ASKS the server to kill you
   (section 3a), it does not fake death locally.
 - `hb_key` names: `up down left right enter escape backspace delete home end tab` and letters
@@ -201,7 +210,7 @@ Using it:
 
 ## 3b. The journal (`hb_journal_drain`, `hb_subscribe`, `hb_stream`, `hb_journal_config`)
 
-The event ring. The design record is `design/plans/agent_bridge_streaming.md`; what follows is only
+The event ring. The design record is `design/plans/completed/agent_bridge_streaming.md`; what follows is only
 what has actually bitten someone. All of it was measured 2026-09-03.
 
 - **A FILTERED drain consumes the cursor for the channels it filtered OUT.** This is the one that
@@ -235,14 +244,23 @@ what has actually bitten someone. All of it was measured 2026-09-03.
 - **`drain` has no regex filter**, only whole-channel selection - unlike `hb_subscribe`, which takes
   `filter`/`exclude`. Narrowing to a couple of packet types means pulling a whole channel and
   filtering client-side.
-- **`hb_journal_config` with no arguments errors** ("needs 'channels' and/or 'capacity'") rather than
-  reading back the current config, so there is no way to list the channels from the bridge. The
-  channel list is in `src/client/agent_journal.h`; read it there.
-- **`hb_wait_for`'s EVENT condition has no known working shape.** Its own description says
-  `{class, type, match?}`, but the live tool rejects both `class` and `channel` as the key and
-  rejects a string `match` ("condition 0 has a non-object 'match'"). Every attempted shape was
-  refused. Until this is pinned down, poll with `hb_journal_drain` instead. Unresolved - if you find
-  the shape that works, write it here.
+- **`hb_journal_config` with no arguments is a READ-BACK** of the resolved concrete channel map -
+  the way to list the channels from the bridge. It used to error ("needs 'channels' and/or
+  'capacity'"), which is why this entry used to send you to `src/client/agent_journal.h` instead;
+  the guard was in the MCP server, not the client, and was removed 2026-09-05.
+- **`hb_wait_for`'s EVENT condition is `{channel, type?, match?}`** - and always was. This entry
+  previously said the shape was unknown and that `channel` had been rejected; that was wrong, and it
+  sent a session polling `hb_journal_drain` for no reason. The tool's own DESCRIPTION was the fault:
+  it said `{class, type, match?}`, and `class` is a key the client has never parsed
+  (`agent_bridge.cpp:942` reads `channel`, then an optional string `type`, then an optional object
+  `match`). Corrected in the schema 2026-09-05. `match` must be an OBJECT - `{"id": "x"}`, never
+  `"x"` - and every key in it has to agree for the condition to fire. A channel with no `type`
+  matches any type on that channel:
+  ```json
+  {"channel": "client.errors"}
+  {"channel": "client.warnings", "type": "sound_refused", "match": {"id": "char_footstep_run"}}
+  {"state": "screen", "equals": "in_game_screen"}
+  ```
 
 ## 4. Coordinates (READ THIS)
 
@@ -308,9 +326,48 @@ The verified sequence (menu-screen coords are logical; in-world uses `space:"win
    creature's on-screen hit-point (`creature_id` + `attackable:true`), then left-click it - the player
    auto-paths into reach and swings, and green damage numbers pop over the target.
 
-## 6. Known-good coordinates (LOGICAL 640x480, menus)
+## 6. Widgets by name, and the old coordinates as a fallback
 
-Derived from screen source; verify with `hb_probe`/screenshot if the UI changes.
+**Ask the client what is on screen instead of remembering pixels.** `hb_widgets` reports every
+interactive control of the active screen and any open dialog - a stable id, the visible label,
+LOGICAL bounds, enabled, and a value where it has one - front to back in hit-test order.
+`hb_click_widget {id}` resolves that id and clicks its centre IN THE SAME FRAME, so the coordinate
+cannot be stale. Both are batchable, so "enumerate, then click Start" is one call.
+
+```
+hb_widgets ->
+  ui 640x480 - 5 widget(s), front to back (a click resolves the first match)
+    screen:login
+      login.account   text_field  (231,225 177x18)  "Account"   = botprobe
+      login.password  text_field  (231,267 177x18)  "Password"  = ********
+      login.remember  checkbox    (231,293 18x17)   "Remember username"  = off
+      login.login     button      (238,334 73x19)   "Login"
+      login.return    button      (327,334 73x19)   "Return"
+```
+
+Notes that save a session:
+
+- **A masked field reports asterisks of the right length**, never the plaintext - enough to prove a
+  `set_text` landed, without a live password in a tool result.
+- **A disabled widget is REPORTED, and `hb_click_widget` REFUSES it** (`widget is disabled: <id>`).
+  "The button is there and dead" and "the button is missing" are different findings. An unknown id
+  errors too - a click that silently does nothing is the failure this removes.
+- **`char_create.preset0..N` carry the archetype NAME**, which kills the old "(205,438) is
+  BATTLEMAGE" trap - the measured order is Archer / Battlemage / Mage / Support / Warrior, and it
+  comes from server data, so read it rather than assume it.
+- `char_create.create` reports `enabled:false` while the name is empty or stat points remain, which
+  is exactly the state that used to produce a silently-ignored click.
+- **Item grids are NOT enumerated** (`inventory`, `character_sheet`, `shop*`): their cells are
+  addressed by item GUID, not a stable id. Nor are `big_map` / `minimap` (no discrete controls).
+  Those still need coordinates.
+- Widgets cover UI only. In-world targeting is `space:"window"` + `hb_probe`; a creature is not a
+  widget.
+
+### The old coordinates (LOGICAL 640x480) - fallback only
+
+Kept because `hb_widgets` needs a running client and these do not, and because they cross-check a
+widget report. Verified 2026-09-05 to agree with it: `login.account` centre resolves to (319,234)
+and `char_select.slot0` to (136,142), matching the figures below exactly.
 
 - **login_screen**: account field ~(320,234), password ~(320,276), Login button ~(274,343) or `Enter`;
   Return ~(377,343) or `Escape`.
@@ -336,18 +393,49 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
   `hb_probe`. Note `hb_probe` only returns anything IN THE WORLD - the in-game screen is the only one
   that implements it, so probing a menu returns `{}`. Its fields are nested under `detail`, and are
   conditional: `on_stance_button` appears only when `on_hud`, `world_tile`/`creature_id` only when not.
-- **NO held modifier can be injected - not shift, not ctrl, not alt.** Corrected 2026-09-05; this entry
-  previously claimed shift and ctrl worked and only Alt did not, and that was wrong. All three of
-  `screen_context::shift_down` / `ctrl_down` / `alt_down` are overwritten every frame from
-  `SDL_GetModState()` (`src/client/window.cpp:203-211`), so the bridge's `event.shift` / `event.ctrl`
-  reach only the three key CHORDS that read them and are erased everywhere else. Unreachable over the
-  bridge as a result: Alt criticals, Shift dash, Shift run, and held-Ctrl force attack.
-  **A key chord DOES work** - `hb_key {name:"a", ctrl:true}` is delivered, which is why force attack is a
-  latched Ctrl+A rather than a held modifier. Prefer a latch over a held modifier for anything that must
-  be testable; hand genuinely held-modifier behaviour to the user.
-- **Casting a spell over the bridge does not render the effect** - arming works, but the ground click
-  never fires the cast. Use the bridge to verify the LOAD path (the log's `loaded N spell(s)` line and
-  any warnings) and hand the visual check to the user.
+- **Held modifiers go through `hb_modifiers`** - and ONLY through it. `screen_context::shift_down` /
+  `ctrl_down` / `alt_down` are refreshed every frame from `SDL_GetModState()`
+  (`src/client/window.cpp:203-211`), so a bridge event's `shift`/`ctrl` flags decorate that one event
+  and are erased everywhere else; there is no `key_up` in the client's vocabulary either. The latch
+  is ORed over the hardware state in `set_input_modifiers`, which is what makes Alt criticals, Shift
+  run/dash and held-Ctrl force attack reachable at all. Built 2026-09-05 - this entry previously said
+  no held modifier could be injected, which was true until then.
+  - Only the keys you name change, so `{"alt":true}` does not release a held shift; `false` RELEASES
+    the latch rather than forcing the key off, so a person typing at the real keyboard still works.
+  - **Release what you latch, in the same batch.** A forgotten alt makes every later attack critical
+    and the next test inherits a client that is lying to it. Bare `hb_modifiers` reads the latch back,
+    and `hb_get_state` carries it as `latch_shift` / `latch_ctrl` / `latch_alt` - FLAT keys, so
+    `hb_wait_for {"state":"latch_alt","equals":true}` resolves (a nested object would not).
+  - A key chord still works and is still preferable where it fits: `hb_key {name:"a", ctrl:true}` is
+    delivered, which is why force attack is a latched Ctrl+A.
+- **A spell DOES cast over the bridge - but arming starts a 1.28 s wind-up that swallows clicks in
+  silence.** Diagnosed 2026-09-05; this entry previously said the ground click never fires the cast,
+  and that was wrong. Selecting a spell row IS the wind-up: `on_select_spell` calls
+  `begin_spell_charge()` immediately (`in_game_screen.cpp:2969-2980`, `spell_charge_seconds = 1.28`
+  at `:200`), and until it elapses `handle_event` returns early (`:6366-6371`) - the click is dropped
+  with NO log line and NO journal event, which is exactly why this read as "casting is broken".
+  Measured on one client at one target point: clicking immediately gives only the charge's own
+  `effect_start`; clicking 1.5 s after arming gives `visual.effect / spell_start {id: magic_missile}`
+  then the launch and impact sounds.
+  **So: arm, then wait for the wind-up, then click.** A swallowed click is no longer silent - it
+  emits `client.warnings` / `cast_click_ignored` carrying `spell`, `remaining_ms`, `charge_ms`, the
+  logical click point and the target tile, so "my click did nothing" is one drain from its answer:
+  ```
+  client.warnings/cast_click_ignored {"charge_ms":1280,"reason":"charging","remaining_ms":1247,
+    "spell":"magic_missile","tile_x":129,"tile_y":34,"x":266,"y":178}
+  ```
+  A RIGHT-click during the wind-up is swallowed on the same early return and reports itself the same
+  way, distinguished only by `reason` (built 2026-09-05; this line previously said it was still
+  silent). `reason` is a closed two-value set - `"charging"` for the left click's dropped cast,
+  `"cancel_too_early"` for the right click's dropped cancel, cancel being offered only once the
+  charge completes. Same channel, same type, same eight fields either way.
+  **A right click AFTER the charge completes is a real cancel and correctly emits NOTHING** - it did
+  something, so it is not a swallow.
+- **The whole 1.28 s wind-up must live inside ONE `hb_batch`.** A model round trip between two tool
+  calls is ~10 s, so a sequence split across them lets the charge complete in the gap: the right
+  click then takes the charged-and-held branch and legitimately cancels, and the following left click
+  walks instead of casting. That reads exactly like a broken cancel guard and is not - it cost one
+  pass on 2026-09-05.
 - **Passwords are hashed** in `player.db` - you cannot recover an existing account's password. Make a
   fresh account via the New Account page when you need known credentials.
 - **A drag is `hb_mouse_down` -> `hb_mouse_move` -> `hb_mouse_up`, in ONE `hb_batch`.** `click` still
@@ -374,6 +462,13 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
   a shot-heavy session; it was stale and wrong. Crop to the region you are asserting on rather than
   keeping full frames, and prune as you go rather than at the end - passes have peaked at 190 MB and
   300 MB by deferring it.
+- **A `hb_wait_for` placed AFTER its own trigger in one `hb_batch` can miss the event.** Measured
+  2026-09-05: an `hb_click` step that fired a cast, followed immediately by
+  `hb_wait_for {channel: "visual.effect", type: "spell_start"}`, reported TIMED OUT - while the
+  reply's own `since` trail contained that exact `spell_start`. This is the documented contract (a
+  wait matches from `next_seq()` at REGISTRATION, so anything that already happened is behind it),
+  but it reads as a broken tool and has now cost one session. Put the wait BEFORE the action, or
+  read the returned trail instead of trusting the verdict.
 - **HUD clicks are consumed** before world commands; a click just outside a button falls through to the
   world (probe reports `on_hud` / `on_stance_button` so you can tell).
 

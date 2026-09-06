@@ -29,6 +29,12 @@ public:
 	                  std::function<void()> on_dismiss = {});
 	void hide();
 
+	// Whether the overlay is up and therefore swallowing every event. A screen reporting its widgets to
+	// the agent bridge marks them all disabled while this is true: they are still drawn, but a click
+	// reaches the overlay instead - which is exactly the "I clicked it and nothing happened" case the
+	// widget report exists to remove.
+	[[nodiscard]] bool is_active() const { return m_state != state::hidden; }
+
 	// returns true when the overlay consumed the event (always, while active)
 	bool handle_event(const event& incoming);
 	void update(double step_seconds);

@@ -205,6 +205,14 @@ constexpr std::string_view spell_charge_effect = "energy_ball_8";
 // cast), so the manifest stays the one place a sound is chosen. This is only the clip's natural length,
 // which is what a rate scaled to the cast has to be computed against.
 constexpr double spell_charge_sound_seconds = 2.0;
+#ifdef DEF_CLAUDE_TESTING
+// The CLOSED set of reasons a world click is dropped by a cast in flight, as they appear in
+// client.warnings / cast_click_ignored. Both swallows happen on the same wind-up and share one event
+// type - the reason is what tells them apart, so it is a named token rather than a literal at the
+// call site (the same shape sound_manager's refusal reasons take).
+constexpr std::string_view cast_ignored_charging = "charging";           // left click: the cast/target was dropped
+constexpr std::string_view cast_ignored_cancel_too_early = "cancel_too_early"; // right click: cancel is not offered yet
+#endif
 constexpr int cursor_frame_actionable = 6;  // an interactable keeper (shop/quest)
 constexpr int cursor_frame_hourglass = 8;   // input blocked (warps/transitions)
 // the grab hand flips between its two frames every this many seconds while hovering a ground item
@@ -1240,7 +1248,7 @@ in_game_screen::in_game_screen(screen_context& context, std::string world_host,
 	{ send_npc_choice_request(guid, id); };
 	m_npc_bar.on_leave = [this](std::uint32_t guid) { send_npc_leave_request(guid); };
 	// the chat input line goes straight to the wire; nothing is echoed locally, so a sent line only
-	// appears once the server broadcasts it back (design/plans/chat_system.md)
+	// appears once the server broadcasts it back (design/plans/completed/chat_system.md)
 	m_chat.on_send = [this](hb::shared::net::chat_channel channel, const std::string& text)
 	{ send_chat_request(channel, text); };
 	// say never enters the log - it goes over the speaker's head instead, anchored to their entity
@@ -1255,7 +1263,7 @@ in_game_screen::in_game_screen(screen_context& context, std::string world_host,
 		mark_enter_failed();
 		return;
 	}
-	// prime the world-enter content cache FIRST, before the world_enter claim (design/plans/cache-system.md):
+	// prime the world-enter content cache FIRST, before the world_enter claim (design/plans/partial/cache-system.md):
 	// the server processes messages in order, so answering the cache handshake before world entry guarantees
 	// the items/creatures caches (and localization) are applied on this client BEFORE the inventory snapshot
 	// and the entity stream arrive - both now resolve their definitions (display/name) from those caches by
@@ -1722,7 +1730,7 @@ void in_game_screen::draw_firefly(renderer& target, float art_left, float art_to
 
 shadow_projection in_game_screen::combined_projection_at(double world_x, double world_y) const
 {
-	// THE DOMINANT LIGHT WINS LOCALLY (design/plans/lighting-rework.md 6). Every emitter is scored at the
+	// THE DOMINANT LIGHT WINS LOCALLY (design/plans/partial/lighting-rework.md 6). Every emitter is scored at the
 	// CASTER's own position - the celestial claim against each local one falling off with distance - and
 	// the strongest casts. So standing under a lamp at night genuinely swings your shadow away from it,
 	// and walking out of its pool hands you back to the moon.
@@ -2074,15 +2082,24 @@ void in_game_screen::build_draw_items(double extra_seconds)
 		{
 			continue; // outside the object render radius
 		}
-		items.push_back({object.tile_y, object.tile_x, 0, &object, nullptr});
+		items.push_back({live_draw_band, object.tile_y, object.tile_x, 0, &object, nullptr});
 	}
 	for (const auto& remote : m_remote_entities)
 	{
 		const game::entity& other = *remote.second.sim;
-		items.push_back({other.tile_y(), other.tile_x(), 1, nullptr, &other, remote.second.is_creature,
+		// A CORPSE JOINS THE BAND UNDER EVERYTHING (draw_item, header). `dead` is the marker, not the
+		// fade clock: fade_elapsed only starts once the SERVER retires the body, so a player killed and
+		// left lying - the case the report was shot from - holds its dying pose with no fade running at
+		// all. `dead` is set on every path a body arrives by (the killing attack_event, an entity_status
+		// the observer catches up on, and an entity_appeared already flagged dead) and cleared on revive.
+		items.push_back({remote.second.dead ? corpse_draw_band : live_draw_band, other.tile_y(),
+		                 other.tile_x(), 1, nullptr, &other, remote.second.is_creature,
 		                 remote.second.fade_elapsed});
 	}
-	items.push_back({m_player.tile_y(), m_player.tile_x(), 1, nullptr, &m_player});
+	// the local body follows the same rule - m_player_dead is its own dead marker (mark_local_player_dead
+	// sets it; the revive warp clears it)
+	items.push_back({m_player_dead ? corpse_draw_band : live_draw_band, m_player.tile_y(),
+	                 m_player.tile_x(), 1, nullptr, &m_player});
 	// ground items: only the TOP (highest z) item per tile is drawn; the rest are buried under it. tie 0
 	// (like a ground decal) so an entity (tie 1) on the same tile stands in front of it.
 	std::unordered_map<std::uint32_t, const ground_item*> ground_tops; // packed (x<<16|y) -> top item
@@ -2168,8 +2185,14 @@ void in_game_screen::build_draw_items(double extra_seconds)
 	// not encode it: a volley pushes shot-major, so layers interleave by shot, and a one_per_tile refresh
 	// reuses an existing slot while its siblings append. Sorting on the authored index fixes both.
 	// Still stable, so equal-order items (everything that is not a spell layer) keep their gather order.
+	//
+	// draw_band leads, and it is the ONLY key that outranks the row: a dead entity draws behind every
+	// other renderable in the pass, on any row (user rule). Corpses still sort against EACH OTHER by
+	// row inside their own band, and the depth stamp and the shadow field walk this same list in this
+	// same order, so all three passes agree without either of them learning what a corpse is.
 	std::ranges::stable_sort(items, [](const draw_item& a, const draw_item& b)
 	{
+		if (a.draw_band != b.draw_band) return a.draw_band < b.draw_band;
 		if (a.tile_y != b.tile_y) return a.tile_y < b.tile_y;
 		if (a.tile_x != b.tile_x) return a.tile_x < b.tile_x;
 		if (a.tie != b.tie) return a.tie < b.tie;
@@ -3700,7 +3723,7 @@ void in_game_screen::draw_ground_item_labels(renderer& target)
 			continue;
 		}
 		// the item name, localized through the content cache (key 'item.<internal>.name'); falls back to the
-		// raw internal name until the cache delivers it (design/plans/cache-system.md).
+		// raw internal name until the cache delivers it (design/plans/partial/cache-system.md).
 		std::string text = m_context.content.localization().resolve(
 			hb::shared::game::localization::ns_item, slot.top->item_name,
 			hb::shared::game::localization::field_name, slot.top->item_name);
@@ -3741,7 +3764,7 @@ bool in_game_screen::say_anchor(std::uint32_t speaker_id, double extra_seconds, 
 	}
 	if (subject == nullptr)
 	{
-		return false; // we do not know this entity: no bubble (design/plans/chat_system.md)
+		return false; // we do not know this entity: no bubble (design/plans/completed/chat_system.md)
 	}
 	// the INTERPOLATED foot position, so the bubble slides with the sprite rather than snapping from
 	// tile to tile; say_bubble_foot_offset lifts the text off it to where the original put it
@@ -4088,13 +4111,31 @@ game::tile_coord in_game_screen::tile_at_screen(int screen_x, int screen_y) cons
 
 void in_game_screen::face_cursor(int screen_x, int screen_y)
 {
+	if (m_player_dead)
+	{
+		return; // dead: the corpse holds its dying pose until revive, and the server refuses a turn too
+	}
 	// turn to face the tile under the cursor, but only when it differs from the player's own tile
 	const game::tile_coord at = tile_at_screen(screen_x, screen_y);
-	if (at.x != m_player.tile_x() || at.y != m_player.tile_y())
+	if (at.x == m_player.tile_x() && at.y == m_player.tile_y())
 	{
-		m_player.set_direction(static_cast<std::uint8_t>(
-			game::direction_to(m_player.tile_x(), m_player.tile_y(), at.x, at.y)));
+		return;
 	}
+	const auto facing = static_cast<std::uint8_t>(
+		game::direction_to(m_player.tile_x(), m_player.tile_y(), at.x, at.y));
+	if (facing == m_player.facing())
+	{
+		return; // already facing that way: nothing to turn, and nothing to tell the server. A held right
+		        // button ticks this ten times a second, and re-sending the same facing every tick would be
+		        // pure fan-out - every observer would get a broadcast saying nothing changed.
+	}
+	// LOCAL ADOPTION, unlike the stance toggle: turn NOW and let the server's broadcast correct us. A turn is
+	// frequent and throttled, so a round trip before the sprite moves would put ~one RTT of lag on the single
+	// most twitch-responsive input in the game; a stance toggle is rare enough to afford the wait, this is not.
+	// Authority is not given up - a facing the server refuses (its own rate limit) is re-asserted by the
+	// entity_facing_changed it sends us, which poll_network applies over the local value.
+	m_player.set_direction(facing);
+	send_facing_change(facing);
 }
 
 void in_game_screen::issue_move_to(int tile_x, int tile_y)
@@ -5989,6 +6030,24 @@ void in_game_screen::request_stance_change(bool combat)
 #endif
 }
 
+void in_game_screen::send_facing_change(std::uint8_t direction)
+{
+	if (!m_networked || m_phase != phase::entered)
+	{
+		return; // no authority to tell (a local session), or not in the world yet
+	}
+	// Facing only ever reached the wire as a field on move_request, so a turn that was not part of a step
+	// went nowhere: every other client kept drawing this player facing the way they last walked. The caller
+	// has already established that the facing actually CHANGED - this never re-sends a facing we hold.
+	hb::shared::net::facing_change_request request;
+	request.direction = direction;
+	m_connection.queue(request.serialize());
+	hb::log::debug("facing change requested: {}", static_cast<int>(direction));
+#ifdef DEF_CLAUDE_TESTING
+	journal_facing_requested(direction);
+#endif
+}
+
 void in_game_screen::send_revive_request()
 {
 	if (!m_networked)
@@ -6316,6 +6375,12 @@ void in_game_screen::handle_event(const event& incoming)
 		{
 			if (is_charging_spell())
 			{
+#ifdef DEF_CLAUDE_TESTING
+				// the swallow is SILENT otherwise - no log line, no state change, nothing to observe - which
+				// is what made a bridge-driven cast read as "clicking does not fire the spell" for months.
+				// The click is still dropped (the caster is committed); it is only no longer invisible.
+				journal_cast_click_ignored(incoming.x, incoming.y, cast_ignored_charging);
+#endif
 				return; // winding up: the caster is committed until it completes (click swallowed)
 			}
 			if (!m_charged_spell_id.empty())
@@ -6400,6 +6465,14 @@ void in_game_screen::handle_event(const event& incoming)
 		// held at that moment). Either way it never falls through to a facing turn or a stationary attack.
 		if (is_charging_spell())
 		{
+#ifdef DEF_CLAUDE_TESTING
+			// the other half of the same silent swallow the left button had: an attempted CANCEL dropped
+			// because cancel is only offered once the charge completes. Same event type, same fields - only
+			// `reason` differs, so "my right click did nothing" is answered by the one drain too. The state
+			// above (m_right_held, m_facing_timer_seconds) is already set and stays set: this records the
+			// drop, it does not change it - update_spell_charge still cancels on a button held to completion.
+			journal_cast_click_ignored(incoming.x, incoming.y, cast_ignored_cancel_too_early);
+#endif
 			return;
 		}
 		if (!m_charged_spell_id.empty())
@@ -7044,7 +7117,12 @@ void in_game_screen::update(double step_seconds)
 			// the KIND picks the mask: a player anchored through the creature masks fell back to a fixed
 			// -32 (or measured some other creature's art), so the number appeared at a guessed height
 			const double head_y = foot.y + m_hitmask.silhouette_top(*target, !target_is_creature);
-			spawn_damage_number(it->amount, foot.x, head_y);
+			// only a blow the local player dealt or took reads out a number (see the queue site); the
+			// flinch below is deliberately NOT gated, so a bystander still sees the target recoil
+			if (it->show_number)
+			{
+				spawn_damage_number(it->amount, foot.x, head_y);
+			}
 			// flinch: the struck target plays its hit animation at the impact - but NEVER a DEAD target, so a
 			// killing blow's own dying pose holds (can_start also refuses a hit mid-dying, but a corpse whose
 			// death animation has finished must not twitch when the delayed number lands). For a surviving
@@ -7196,7 +7274,7 @@ void in_game_screen::poll_network()
 	for (const auto& incoming : received)
 	{
 		const auto id = hb::shared::net::peek_message_id(incoming);
-		// content cache (design/plans/cache-system.md): the world-enter handshake answer arrives during the
+		// content cache (design/plans/partial/cache-system.md): the world-enter handshake answer arrives during the
 		// loading screen; a cache_update is a live server push while in-world. Applying it re-parses the loc_*
 		// blobs into the shared localization table, so item/map/creature names re-localize on the next frame
 		// (every render site resolves through m_context.content.localization()). Handled in any phase.
@@ -7416,6 +7494,43 @@ void in_game_screen::poll_network()
 					}
 				}
 			}
+			else if (id == hb::shared::net::message_id::entity_facing_changed)
+			{
+				// An entity turned IN PLACE. It is deliberately NOT entity_moved with an unchanged tile:
+				// set_direction touches the facing and nothing else, so no walk animation starts and the
+				// render slide of an entity still gliding into its tile is left running untouched.
+				//
+				// Not a streamed-AOI message (is_streamed_aoi): a turn is harmless applied live during a
+				// teleport fade - the old map's entities are dropped at the swap anyway - and keeping it out
+				// of the replay buffer means a facing echo can never land AFTER apply_warp and overwrite the
+				// authoritative facing the warp just seated.
+				if (const auto turned = hb::shared::net::entity_facing_changed::deserialize(incoming))
+				{
+					const bool is_self = turned->object_id == m_player.id();
+					if (is_self)
+					{
+						// Our own turn, corrected. Adopted only while we are NOT driving the facing
+						// ourselves: a held right button re-asserts a new facing up to ten times a second
+						// and every echo of ours arrives a round trip late, so applying them mid-sweep
+						// would fight the local prediction and read as a stutter. On release the echoes
+						// still in flight apply in order and the last one - the server's truth - wins.
+						if (!m_right_held)
+						{
+							m_player.set_direction(turned->direction);
+						}
+					}
+					else if (const auto found = m_remote_entities.find(turned->object_id);
+					         found != m_remote_entities.end())
+					{
+						found->second.sim->set_direction(turned->direction);
+					}
+					hb::log::debug("entity {} turned to face {}", turned->object_id,
+					               static_cast<int>(turned->direction));
+#ifdef DEF_CLAUDE_TESTING
+					journal_entity_facing(turned->object_id, turned->direction, is_self);
+#endif
+				}
+			}
 			else if (id == hb::shared::net::message_id::entity_equipment_updated)
 			{
 				if (const auto changed = hb::shared::net::entity_equipment_updated::deserialize(incoming))
@@ -7592,12 +7707,22 @@ void in_game_screen::poll_network()
 					// floating damage number on a landed hit - but scheduled to appear when the swing's
 					// strike lands (a fraction of the attacker's attack-animation duration), not at the
 					// swing's first frame, so the number reads as the blow connecting. update() spawns it.
+					//
+					// The number is shown ONLY when the local player is dealing or receiving the blow.
+					// attack_event reaches uninvolved bystanders on purpose (they need the swing, the
+					// sounds and the death), so without this test a passer-by read out the whole damage
+					// log of a fight they are not in - creature vs creature, or a guard killing someone
+					// across the square. The impact is still QUEUED for those fights, because the same
+					// queue plays the target's flinch; only the readout is withheld.
 					if (event->hit != 0 && event->damage > 0 && target != nullptr)
 					{
+						const bool local_is_involved = event->attacker_id == m_player.id() ||
+						                               event->target_id == m_player.id();
 						const double swing_duration =
 							attacker != nullptr ? attacker->action_duration(attacker->action()) : 0.0;
-						m_pending_impacts.push_back(
-							{event->target_id, event->damage, attack_impact_fraction * swing_duration});
+						m_pending_impacts.push_back({event->target_id, event->damage,
+						                             attack_impact_fraction * swing_duration,
+						                             local_is_involved});
 					}
 
 					// killed: the target plays its dying animation. A creature is flagged dead so its corpse
@@ -7876,7 +8001,7 @@ void in_game_screen::poll_network()
 					for (const auto& owned : update->items)
 					{
 						// the wire carries only per-instance state; resolve the DEFINITION (display/enum/effect +
-						// the raw item + effect names) from the items cache by item_id (design/plans/cache-system.md).
+						// the raw item + effect names) from the items cache by item_id (design/plans/partial/cache-system.md).
 						// The tooltip localizes name/description/effect through loc_item/loc_effect at render, so
 						// panel_item.name stays the RAW internal name (the localization key + fallback).
 						const hb::shared::net::item_cache_row* def =
@@ -8019,7 +8144,7 @@ void in_game_screen::poll_network()
 			else if (id == hb::shared::net::message_id::chat_message)
 			{
 				// a broadcast line, OUR OWN INCLUDED - the client never echoes locally, so this is the
-				// single path every message renders through (design/plans/chat_system.md)
+				// single path every message renders through (design/plans/completed/chat_system.md)
 				if (const auto line = hb::shared::net::chat_message::deserialize(incoming))
 				{
 					m_chat.receive(*line);
@@ -8193,7 +8318,7 @@ void in_game_screen::render(renderer& target)
 			// rather than deriving it (design/effects.md 10c) - and current_flash_light already hands over
 			// the world spot, the ground ellipse and the flash envelope, so the emitter is just a
 			// restatement of what the strike already knows. This is the "lightning wash" the reset took
-			// (design/plans/lighting-rework.md 1a), back as a contributor to the one field.
+			// (design/plans/partial/lighting-rework.md 1a), back as a contributor to the one field.
 			if (const auto flash = m_weather.current_flash_light(); flash.strength > 0.0)
 			{
 				const int strike_row = static_cast<int>(std::floor(flash.world_y / tile_pixels));
@@ -8222,7 +8347,7 @@ void in_game_screen::render(renderer& target)
 				// path twice, once wide and soft and once narrow and fierce, gets the glow AND the white-hot
 				// core out of the same pass that already draws a spell's bolt. The alternative was a bespoke
 				// ribbon draw for the one emitter in the game that has no sheet, which is the shape of thing
-				// design/plans/lighting-rework.md 1a exists to stop.
+				// design/plans/partial/lighting-rework.md 1a exists to stop.
 				if (channel.size() >= 2)
 				{
 					light_emitter glow;
@@ -8253,7 +8378,7 @@ void in_game_screen::render(renderer& target)
 			// EFFECT LIGHTS, through the same contract. A fireball declares an emitter and the pass below
 			// draws it exactly as it draws a lamp - beam and field tiers, the isometric ground ellipse,
 			// and a claim on nearby casters' shadows so a burst swings them away from itself while it
-			// burns. That is the entire re-authoring the reset was for (design/plans/lighting-rework.md
+			// burns. That is the entire re-authoring the reset was for (design/plans/partial/lighting-rework.md
 			// 1a): no effect-specific draw tier, no atlas, no per-effect compositing rules.
 			// Nothing lights yet - every catalogue entry had its light block stripped when the old
 			// implementation was retired (design/effects.md 11), so this reads what re-authoring puts
@@ -8341,7 +8466,7 @@ void in_game_screen::render(renderer& target)
 					// A PATH HAS NO CENTRE, so the radial sampler cannot describe it - fed through it, a
 					// bolt would report as a small disc at the impact and the read-out would say the
 					// opposite of what the layer draws. The field is vestigial (its only consumer is the
-					// debug read-out, see design/plans/lighting-rework.md 1c), so it abstains rather than
+					// debug read-out, see design/plans/partial/lighting-rework.md 1c), so it abstains rather than
 					// gaining a distance-to-segment sampler it has no reader for.
 					continue;
 				}
@@ -8817,7 +8942,7 @@ void in_game_screen::render(renderer& target)
 			// NOTHING ELSE CONTRIBUTES TO THE FIELD YET, and that is deliberate rather than a gap: the
 			// placed lamps, the firefly glows, the bolt channel and the weather's lightning wash all drew
 			// here - each with its own compositing - and were deleted together with the effect lights
-			// (design/plans/lighting-rework.md 1a, user: "I do not want any lights in the world that is
+			// (design/plans/partial/lighting-rework.md 1a, user: "I do not want any lights in the world that is
 			// not part of the 1 field"). Until the field lands, night is the sun, the moon and the
 			// player's focus light, and the post-composite over-expose tier below is empty for the same
 			// reason - the lamp flame cores, the bolt kicker and the lightning kicker were all of it.
@@ -9056,7 +9181,7 @@ void in_game_screen::render(renderer& target)
 			// before the chat log, the HUD, the minimap and every dialog window - so a player who walks
 			// their own speech under the chrome has it CLIPPED by whatever draws over it. Nothing dodges
 			// the action bar: its height is a live 50-200% scale about its bottom-centre, so no gap rule
-			// could be right at every setting (design/plans/chat_system.md, draw order).
+			// could be right at every setting (design/plans/completed/chat_system.md, draw order).
 			m_say.render(target, [this, extra_seconds](std::uint32_t speaker_id, float& center_x,
 			                                           float& foot_y)
 			{ return say_anchor(speaker_id, extra_seconds, center_x, foot_y); });
@@ -9125,7 +9250,7 @@ void in_game_screen::render(renderer& target)
 		// the minimap is now a draggable dialog (minimap_dialog) drawn with the other windows below.
 
 		// the chat overlay (top-left faction log + the input line under it) sits above the world and
-		// BELOW the chrome - the draw order in design/plans/chat_system.md is world, say bubbles, chat,
+		// BELOW the chrome - the draw order in design/plans/completed/chat_system.md is world, say bubbles, chat,
 		// action bar / HUD / minimap, dialog windows, cursor and fades.
 		m_chat.render(target);
 
@@ -9426,6 +9551,14 @@ void in_game_screen::journal_entity_stopped(std::uint32_t object_id, int x, int 
 	});
 }
 
+void in_game_screen::journal_entity_facing(std::uint32_t object_id, std::uint8_t direction, bool is_self)
+{
+	journal_record(journal_channel::state_entity, "entity_facing_changed", [&](journal_fields& fields)
+	{
+		fields.add("object_id", object_id).add("direction", direction).add("self", is_self);
+	});
+}
+
 void in_game_screen::journal_entity_hp(std::uint32_t object_id, int hp, int max_hp)
 {
 	// remotes only - the local player's HP already reports through player_stat_changed on the state.player
@@ -9489,6 +9622,14 @@ void in_game_screen::journal_stance_requested(bool combat)
 	});
 }
 
+void in_game_screen::journal_facing_requested(std::uint8_t direction)
+{
+	journal_record(journal_channel::state_player, "facing_requested", [&](journal_fields& fields)
+	{
+		fields.add("direction", direction);
+	});
+}
+
 void in_game_screen::journal_stat_deltas()
 {
 	agent_journal& journal = agent_journal::get();
@@ -9542,6 +9683,31 @@ void in_game_screen::journal_stat_deltas()
 	{
 		compare_int(attribute_names[i], m_stats.attributes[i], m_journal_stats.attributes[i]);
 	}
+}
+
+void in_game_screen::journal_cast_click_ignored(int screen_x, int screen_y, std::string_view reason)
+{
+	// The whole event is self-explaining on purpose: it names the spell, how much wind-up is left, how
+	// long the wind-up is, and the point that was clicked - so the answer to "why did my cast not fire"
+	// is the one row, with no follow-up call. `remaining_ms` is the number a caller acts on: wait that
+	// long and click again, and the cast releases.
+	//
+	// `spell` is m_charged_spell_id and that is CORRECT for both buttons: begin_spell_charge is the only
+	// writer of a positive m_charge_seconds_left and it sets the id in the same breath from a non-empty
+	// m_cast_spell_id, so is_charging_spell() true implies a non-empty charged id. It is the winding-up
+	// spell; m_cast_spell_id is only the ARMED one, and re-arming mid-charge cancels first.
+	const game::tile_coord tile = tile_at_screen(screen_x, screen_y);
+	journal_record(journal_channel::client_warnings, "cast_click_ignored", [&](journal_fields& fields)
+	{
+		fields.add("spell", m_charged_spell_id)
+			.add("reason", reason)
+			.add("remaining_ms", static_cast<std::int64_t>(m_charge_seconds_left * 1000.0 + 0.5))
+			.add("charge_ms", static_cast<std::int64_t>(m_charge_total_seconds * 1000.0 + 0.5))
+			.add("x", screen_x)
+			.add("y", screen_y)
+			.add("tile_x", static_cast<int>(tile.x))
+			.add("tile_y", static_cast<int>(tile.y));
+	});
 }
 
 std::string in_game_screen::agent_probe(int logical_x, int logical_y)
@@ -9619,6 +9785,43 @@ bool in_game_screen::agent_debug_kill()
 	m_connection.queue(request.serialize());
 	hb::log::info("testing kill requested - asking the server to kill the local player");
 	return true;
+}
+
+std::vector<agent_widget> in_game_screen::agent_widgets()
+{
+	// The open windows come FIRST because handle_event gives them the event first: the reported order is
+	// the hit-test order, so the list reads as "what a click would reach", and nobody has to reason about
+	// z-order separately.
+	std::vector<agent_widget> out = m_dialogs.agent_widgets(m_context);
+	const std::size_t hud_first = out.size(); // everything before this named its own dialog as its owner
+
+	// The HUD is authored in a 638x80 space anchored to the window's bottom-centre and drawn through the
+	// action-bar scale, so every rect goes out through hud_scale_rect - the same mapping hud_local_point
+	// inverts for a real click. Reporting the authored rects would be right only at scale 1.0.
+	const hud_transform transform = hud_bg_transform();
+	sprite& hud = m_context.ui_widgets[ui_widgets::hud];
+	// A modal window swallows every event, and the bar does nothing at all before the world is entered:
+	// both are "drawn but dead", which is what enabled is for.
+	const bool live = m_phase == phase::entered && !m_dialogs.has_modal();
+
+	add_widget_value(out, "hud.stance", widget_kind::button, {}, hud_scale_rect(transform, hud_stance_rect()),
+	                 std::string(m_player.is_combat_stance() ? "combat" : "peace"),
+	                 live && !m_player_dead); // a dead player cannot change stance until revive
+
+	// The action grid, named by what each cell DOES rather than by its position, because the position is
+	// the thing most likely to move. The two cells with no bound action yet keep an index-based id.
+	const std::string_view cell_ids[hud_grid_cols * hud_grid_rows] = {
+		"hud.character", "hud.inventory", "hud.spellbook", "hud.action3", "hud.action4", "hud.settings"};
+	for (int cell = 0; cell < hud_grid_cols * hud_grid_rows; ++cell)
+	{
+		// the icon cells carry no text of their own - the id is the handle here, which is exactly why the
+		// widget record allows an empty label
+		add_widget(out, std::string(cell_ids[cell]), widget_kind::button, {},
+		           hud_scale_rect(transform, hud_action_cell_rect(hud, cell)), live);
+	}
+	// only the HUD entries just added belong to this screen; the dialog entries already named themselves
+	set_widget_owner(out, hud_first, "screen:in_game");
+	return out;
 }
 #endif
 

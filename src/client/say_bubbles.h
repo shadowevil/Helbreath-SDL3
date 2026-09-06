@@ -15,7 +15,7 @@ namespace hb::client
 {
 
 //============================================================================
-// the say bubble's logical geometry + timing (design/plans/chat_system.md)
+// the say bubble's logical geometry + timing (design/plans/completed/chat_system.md)
 //============================================================================
 
 // Authored in the client's UI LOGICAL space, like every other chat surface. The bubble is anchored to
@@ -65,7 +65,7 @@ struct say_row
 //============================================================================
 
 // The overhead SAY bubbles: what each visible speaker is saying right now, queued and aged
-// (design/plans/chat_system.md, phase 5).
+// (design/plans/completed/chat_system.md, phase 5).
 //
 // Owned by in_game_screen, which hangs it off chat_overlay::on_say (say lines never enter the faction
 // log) and draws it in the WORLD pass - below the chat overlay, the action bar, the HUD, the minimap

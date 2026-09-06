@@ -781,6 +781,38 @@ std::optional<stance_change_request> stance_change_request::deserialize(const me
 	});
 }
 
+message facing_change_request::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u8(direction);
+	return writer.take();
+}
+
+std::optional<facing_change_request> facing_change_request::deserialize(const message& received)
+{
+	return read_message<facing_change_request>(received, [](payload_reader& reader, auto& response)
+	{
+		response.direction = reader.read_u8();
+	});
+}
+
+message entity_facing_changed::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(object_id);
+	writer.write_u8(direction);
+	return writer.take();
+}
+
+std::optional<entity_facing_changed> entity_facing_changed::deserialize(const message& received)
+{
+	return read_message<entity_facing_changed>(received, [](payload_reader& reader, auto& response)
+	{
+		response.object_id = reader.read_u32();
+		response.direction = reader.read_u8();
+	});
+}
+
 message entity_status_changed::serialize() const
 {
 	payload_writer writer(id);
@@ -1180,7 +1212,7 @@ std::optional<shop_state> shop_state::deserialize(const message& received)
 }
 
 //============================================================================
-// chat (design/plans/chat_system.md)
+// chat (design/plans/completed/chat_system.md)
 //============================================================================
 
 // The text is variable-length rather than a padded field: a chat_message is broadcast to everyone
@@ -1255,7 +1287,7 @@ std::optional<chat_message> chat_message::deserialize(const message& received)
 
 
 //============================================================================
-// client cache (design/plans/cache-system.md)
+// client cache (design/plans/partial/cache-system.md)
 //============================================================================
 
 std::vector<std::uint8_t> serialize_localization_blob(const std::vector<localization_row>& rows)

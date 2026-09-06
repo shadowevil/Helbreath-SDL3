@@ -155,6 +155,9 @@ Status words: **SETTLED** = decided, not necessarily coded. **BUILT** = in the g
   testing surface, wrapped in `DEF_CLAUDE_TESTING`; what it can drive, and the server's separate
   self-test entry points. -> [`decisions/agent-test-harness.md`](decisions/agent-test-harness.md)
   How to drive it: [`claude_docs/agent_bridge_playbook.md`](../claude_docs/agent_bridge_playbook.md).
+  The journal / `wait_for` / notifications layer on top of it COMPLETED 2026-09-05 and its plan stays
+  the live wire contract the client, the MCP server and the log sink must all match:
+  [`plans/completed/agent_bridge_streaming.md`](plans/completed/agent_bridge_streaming.md).
 
 ## open questions
 
@@ -174,10 +177,9 @@ assetc, mapedit; SDL3_image not used).
 ## live plans (not decisions yet)
 
 Agreed work in flight lives in `design/plans/`, one file per effort:
-[`agent_bridge_streaming.md`](plans/agent_bridge_streaming.md) (the bridge journal / wait_for
-contract), [`cache-system.md`](plans/cache-system.md) (the client content cache),
-[`lighting-rework.md`](plans/lighting-rework.md) (the lighting field rework: current state, what is
+[`cache-system.md`](plans/partial/cache-system.md) (the client content cache),
+[`lighting-rework.md`](plans/partial/lighting-rework.md) (the lighting field rework: current state, what is
 still open, the measured performance figures) and
-[`lighting-rework-design.md`](plans/lighting-rework-design.md) (that rework's design record and
+[`lighting-rework-design.md`](plans/partial/lighting-rework-design.md) (that rework's design record and
 rationale, sections 1 through 10b - where a citation to a numbered lighting section resolves).
 Effect and spell authoring has its own index: [`design/effects.md`](effects.md).

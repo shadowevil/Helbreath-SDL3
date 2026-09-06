@@ -307,7 +307,7 @@ inline constexpr double cloud_puff_tail_power = 1.6; // gentle: a cloud has no e
 // source looks like, and it is why a bolt cannot be drawn with the radial glow - a disc has a centre, a
 // channel has an axis.
 //
-// (This is make_beam_glow, back from design/plans/lighting-rework.md 1a's reset. make_glow and
+// (This is make_beam_glow, back from design/plans/partial/lighting-rework.md 1a's reset. make_glow and
 // make_glow_premultiplied below stay whether or not they currently have a caller: they are the field's own
 // shapes, not a lamp's.)
 [[nodiscard]] inline std::unique_ptr<texture> make_beam_glow(renderer& target, int size)

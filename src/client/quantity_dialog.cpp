@@ -11,7 +11,9 @@
 
 #include <algorithm>
 #include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 namespace hb::client
 {
@@ -224,5 +226,21 @@ bool quantity_dialog::handle_page_event(const event& incoming, int /*page*/, scr
 		return false;
 	}
 }
+
+#ifdef DEF_CLAUDE_TESTING
+void quantity_dialog::agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx)
+{
+	static_cast<void>(ctx);
+	// the field carries the amount, so it is the one worth reading back after a stepper click; the
+	// steppers go inert at the range ends, which is where a stuck test would otherwise be left guessing
+	const int value = current_value();
+	add_widget_value(out, "amount", widget_kind::text_field, m_prompt, m_field_rect,
+	                 field_value(m_field.get_value(), m_field.is_masked()));
+	add_widget(out, "minus", widget_kind::button, {}, m_minus_rect, value > 1);
+	add_widget(out, "plus", widget_kind::button, {}, m_plus_rect, value < m_max);
+	add_widget(out, "confirm", widget_kind::button, m_confirm_label, m_confirm_rect);
+	add_widget(out, "cancel", widget_kind::button, lang::get("world.drop_confirm_no"), m_cancel_rect);
+}
+#endif
 
 } // namespace hb::client

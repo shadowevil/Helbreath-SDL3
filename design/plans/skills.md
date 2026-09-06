@@ -447,7 +447,7 @@ but nothing consumes it. So crafting is a shape to record, not an interlock to h
 - **Stealth / hiding.** There is no stealth skill. Pretend-Corpse (19) is the nearest thing and it is
   a positional trick, not a detection contest: it moves the player from the live owner grid to the
   dead owner grid (`Game.cpp:31033-31035`). We have no owner grid at all -
-  `design/plans/player_interaction.md` section D1 records that `tile_occupied` is an O(N) scan and
+  `design/plans/completed/player_interaction.md` section D1 records that `tile_occupied` is an O(N) scan and
   that the original's `m_sOwner` / `m_sDeadOwner` split was never built. **Pretend-Corpse therefore
   has a hard prerequisite we do not have**, and it is the right skill to defer.
 - **Resists.** Magic-Resistance (3) and Poison-Resistance (23) are the only two, and both are

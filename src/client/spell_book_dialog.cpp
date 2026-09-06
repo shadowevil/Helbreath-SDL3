@@ -8,7 +8,11 @@
 #include "ui_colors.h"
 
 #include <array>
+#include <cstddef>
+#include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 namespace hb::client
 {
@@ -301,5 +305,44 @@ bool spell_book_dialog::handle_page_footer_event(const event& incoming, int page
 	}
 	return false;
 }
+
+#ifdef DEF_CLAUDE_TESTING
+void spell_book_dialog::agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx)
+{
+	static_cast<void>(ctx);
+	const int page = active_page();
+	// The list rows are named by the EFFECT or SPELL id they arm, not by their row number: the id is
+	// stable across a re-ordered or grown catalog, where a row index is stable across neither. Only the
+	// rows inside the viewport are reported - the same clip render_contents draws through - so a long
+	// catalog cannot flood the report, and scrolling is what reaches the rest, exactly as for a player.
+	const std::vector<std::string>& ids = page == magic_page ? m_spell_ids : m_effect_ids;
+	const std::vector<std::string>& items = page_items(page);
+	const std::string_view row_prefix = page == magic_page ? "spell_" : "effect_";
+	for (std::size_t i = 0; i < items.size() && i < ids.size(); ++i)
+	{
+		const int row_y = m_top_y + static_cast<int>(i) * row_height;
+		if (row_y + row_height < m_area.y || row_y > m_area.y + m_area.height)
+		{
+			continue;
+		}
+		add_widget_value(out, std::string(row_prefix) + ids[i], widget_kind::list_item, items[i],
+		                 rect{m_area.x, row_y, m_area.width, row_height},
+		                 std::string(checkbox_value(static_cast<int>(i) == m_selected_row[page])));
+	}
+	// the fixed footer: Clear, then the four blend overrides (Magic has no blend override, so those four
+	// are drawn dim and refuse the click there - reported disabled rather than dropped)
+	const std::string_view footer_ids[5] = {"clear", "blend_default", "blend_add", "blend_alpha",
+	                                        "blend_none"};
+	const bool blend_allowed = page != magic_page;
+	for (int i = 0; i < static_cast<int>(button_labels.size()); ++i)
+	{
+		const bool is_clear = static_cast<footer_button>(i) == footer_button::clear;
+		add_widget_value(out, std::string(footer_ids[i]), widget_kind::button, button_labels[i],
+		                 m_button_rects[i],
+		                 std::string(checkbox_value(button_is_lit(static_cast<footer_button>(i)))),
+		                 is_clear || blend_allowed);
+	}
+}
+#endif
 
 } // namespace hb::client
