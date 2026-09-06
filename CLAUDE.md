@@ -30,8 +30,8 @@ damage, plus an index of what to read and when. Everything else lives one pointe
   commit locally whenever it is sensible - a coherent, verified change set, never a half-finished one
   and never while a sub-agent is still editing. **NEVER push, pull, reset --hard, force, or rewrite
   history**, and never commit on `master`: branch first. The commit message is assembled from
-  `user-changelog.md`, and **both changelogs are cleared as part of committing**. Editing
-  `.gitignore` is allowed.
+  `user-changelog.md`, which is **NOT cleared by the commit** - it keeps accumulating across the
+  branch. Editing `.gitignore` is allowed.
 - **Backup before modifying**: before editing or deleting any existing file, save it into a change
   set via `src/tools/scripts/backup.ps1 save -Label <task> -Files <paths...>` (track created files
   with `-NewFiles`). Sets live in `.backups/` (gitignored). Keep the set until the change builds and
@@ -40,10 +40,11 @@ damage, plus an index of what to read and when. Everything else lives one pointe
 - **Maintain the two changelogs** (repo root) for every completed change, as two steps:
   `dev-changelog.md` (technical, split by area) first, then generalize it into `user-changelog.md`
   (what a player would notice, no jargon or paths). Both hold exactly **one living entry**, share a
-  title, and are **cleared at each commit** - so run `git status --porcelain` first: clean tree ->
-  fresh entries; dirty tree with a non-empty file -> merge into the existing entry, never stack a
-  second. Terse one-sentence bullets. `changelog.md` is retired. The exact section names and rules
-  are `claude_docs/changelog_format.md` - read it when writing them.
+  title, and are **cleared when a NEW BRANCH is cut, never at a commit** (user rule, 2026-09-05) - so
+  the living entry accumulates the whole branch's work and is complete when the branch is PR'd. The
+  test is therefore the FILE, not the tree: empty file -> fresh entry; non-empty file -> merge into
+  it, never stack a second. Terse one-sentence bullets. `changelog.md` is retired. The exact section
+  names and rules are `claude_docs/changelog_format.md` - read it when writing them.
 - **Never blanket-kill `client.exe`** - a running one may be the user testing. Track the PIDs you
   launch and stop only those; a build failing with `LNK1168` means the exe is locked, so ask the user
   to close it.

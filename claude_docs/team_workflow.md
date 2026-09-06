@@ -165,8 +165,11 @@ entry itself. Format and rules: `claude_docs/changelog_format.md`.
 3. PM agrees the cross-boundary contracts and dispatches the agents.
 4. Agents implement inside their own areas and report back.
 5. PM builds, and verifies in the running game where the change is visible.
-6. PM writes `user-changelog.md` and `dev-changelog.md`.
+6. PM writes `user-changelog.md` and `dev-changelog.md` - MERGING into the branch's living entry
+   when one is already there, which after the first change on a branch it always is.
 7. The PM may commit locally once the change set is coherent and verified - never mid-agent, never
    a half-finished tree, never on `master`. **Pushing remains the user's alone** (granted
-   2026-09-03), as does any history rewrite. Agents never touch git at all.
-8. After the user confirms, PM purges the backup set and clears both changelogs at the commit.
+   2026-09-03), as does any history rewrite. Agents never touch git at all. **The commit does NOT
+   clear the changelogs** (user rule, 2026-09-05) - they are cleared only when a new branch is cut,
+   so the entry accumulates across the branch and is complete by the time it is PR'd.
+8. After the user confirms, PM purges the backup set. The changelogs stay as they are.
