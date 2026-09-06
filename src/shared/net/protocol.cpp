@@ -1262,6 +1262,189 @@ std::optional<debug_kill_request> debug_kill_request::deserialize(const message&
 	return read_message<debug_kill_request>(received, [](payload_reader&, auto&) {});
 }
 
+//----------------------------------------------------------------------------
+// spells (design/plans/spells.md 4.32)
+//----------------------------------------------------------------------------
+
+message spell_cast_request::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u16(spell_id);
+	writer.write_u32(target_id);
+	writer.write_u16(tile_x);
+	writer.write_u16(tile_y);
+	writer.write_u8(direction);
+	return writer.take();
+}
+
+std::optional<spell_cast_request> spell_cast_request::deserialize(const message& received)
+{
+	return read_message<spell_cast_request>(received, [](payload_reader& reader, auto& value)
+	{
+		value.spell_id = reader.read_u16();
+		value.target_id = reader.read_u32();
+		value.tile_x = reader.read_u16();
+		value.tile_y = reader.read_u16();
+		value.direction = reader.read_u8();
+	});
+}
+
+message spell_cast_begin::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(caster_id);
+	writer.write_u16(spell_id);
+	writer.write_u32(target_id);
+	writer.write_u16(tile_x);
+	writer.write_u16(tile_y);
+	writer.write_u8(direction);
+	writer.write_u16(cast_ms);
+	return writer.take();
+}
+
+std::optional<spell_cast_begin> spell_cast_begin::deserialize(const message& received)
+{
+	return read_message<spell_cast_begin>(received, [](payload_reader& reader, auto& value)
+	{
+		value.caster_id = reader.read_u32();
+		value.spell_id = reader.read_u16();
+		value.target_id = reader.read_u32();
+		value.tile_x = reader.read_u16();
+		value.tile_y = reader.read_u16();
+		value.direction = reader.read_u8();
+		value.cast_ms = reader.read_u16();
+	});
+}
+
+message spell_cast_resolved::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(cast_id);
+	writer.write_u32(caster_id);
+	writer.write_u16(spell_id);
+	writer.write_u16(origin_x);
+	writer.write_u16(origin_y);
+	writer.write_u8(direction);
+	// the variable-length tail follows the inventory_update precedent: a u16 count, then each element in
+	// declaration order. Both sides clamp to the same cap, so a malformed count cannot make either
+	// allocate without bound.
+	const std::size_t count = std::min(beats.size(), max_spell_beats);
+	writer.write_u16(static_cast<std::uint16_t>(count));
+	for (std::size_t i = 0; i < count; ++i)
+	{
+		writer.write_u16(beats[i].tile_x);
+		writer.write_u16(beats[i].tile_y);
+		writer.write_u16(beats[i].offset_ms);
+		writer.write_u8(beats[i].variant);
+		writer.write_u32(beats[i].target_id);
+	}
+	return writer.take();
+}
+
+std::optional<spell_cast_resolved> spell_cast_resolved::deserialize(const message& received)
+{
+	return read_message<spell_cast_resolved>(received, [](payload_reader& reader, auto& value)
+	{
+		value.cast_id = reader.read_u32();
+		value.caster_id = reader.read_u32();
+		value.spell_id = reader.read_u16();
+		value.origin_x = reader.read_u16();
+		value.origin_y = reader.read_u16();
+		value.direction = reader.read_u8();
+		const std::size_t count = std::min<std::size_t>(reader.read_u16(), max_spell_beats);
+		value.beats.reserve(count);
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			spell_beat beat;
+			beat.tile_x = reader.read_u16();
+			beat.tile_y = reader.read_u16();
+			beat.offset_ms = reader.read_u16();
+			beat.variant = reader.read_u8();
+			beat.target_id = reader.read_u32();
+			value.beats.push_back(beat);
+		}
+	});
+}
+
+message spell_hit::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(cast_id);
+	writer.write_u32(caster_id);
+	writer.write_u32(target_id);
+	writer.write_u16(spell_id);
+	writer.write_u8(element);
+	writer.write_u8(result);
+	writer.write_u8(killed);
+	writer.write_i32(amount);
+	return writer.take();
+}
+
+std::optional<spell_hit> spell_hit::deserialize(const message& received)
+{
+	return read_message<spell_hit>(received, [](payload_reader& reader, auto& value)
+	{
+		value.cast_id = reader.read_u32();
+		value.caster_id = reader.read_u32();
+		value.target_id = reader.read_u32();
+		value.spell_id = reader.read_u16();
+		value.element = reader.read_u8();
+		value.result = reader.read_u8();
+		value.killed = reader.read_u8();
+		value.amount = reader.read_i32();
+	});
+}
+
+message spell_learned::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u16(spell_id);
+	writer.write_u8(result);
+	return writer.take();
+}
+
+std::optional<spell_learned> spell_learned::deserialize(const message& received)
+{
+	return read_message<spell_learned>(received, [](payload_reader& reader, auto& value)
+	{
+		value.spell_id = reader.read_u16();
+		value.result = reader.read_u8();
+	});
+}
+
+message entity_status_effects::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(object_id);
+	const std::size_t count = std::min(statuses.size(), max_active_statuses);
+	writer.write_u16(static_cast<std::uint16_t>(count));
+	for (std::size_t i = 0; i < count; ++i)
+	{
+		writer.write_u16(statuses[i].status_effect_id);
+		writer.write_u16(statuses[i].remaining_ms);
+		writer.write_u8(statuses[i].stacks);
+	}
+	return writer.take();
+}
+
+std::optional<entity_status_effects> entity_status_effects::deserialize(const message& received)
+{
+	return read_message<entity_status_effects>(received, [](payload_reader& reader, auto& value)
+	{
+		value.object_id = reader.read_u32();
+		const std::size_t count = std::min<std::size_t>(reader.read_u16(), max_active_statuses);
+		value.statuses.reserve(count);
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			active_status_entry entry;
+			entry.status_effect_id = reader.read_u16();
+			entry.remaining_ms = reader.read_u16();
+			entry.stacks = reader.read_u8();
+			value.statuses.push_back(entry);
+		}
+	});
+}
+
 message chat_message::serialize() const
 {
 	payload_writer writer(id);
@@ -1568,6 +1751,82 @@ npc_dialogue_cache parse_npc_dialogue_blob(std::span<const std::uint8_t> bytes)
 		return {}; // corrupt blob -> no dialogue (interactable NPCs simply have nothing to show yet)
 	}
 	return data;
+}
+
+std::vector<std::uint8_t> serialize_spells_blob(const std::vector<spell_cache_row>& rows)
+{
+	payload_writer writer; // framing-free (hashed + stored, not a message)
+	const std::size_t count = std::min(rows.size(), max_cache_rows);
+	writer.write_u16(static_cast<std::uint16_t>(count));
+	for (std::size_t i = 0; i < count; ++i)
+	{
+		const spell_cache_row& row = rows[i];
+		writer.write_u16(row.id);
+		writer.write_string(row.spell_name);
+		writer.write_string(row.display_id);
+		writer.write_u16(row.behaviour);
+		writer.write_u16(row.target_kind);
+		writer.write_u16(row.area_shape);
+		writer.write_u16(row.element);
+		writer.write_u16(row.category);
+		writer.write_u16(row.required_int);
+		writer.write_u16(row.required_level);
+		writer.write_i32(row.mana_cost);
+		writer.write_i32(row.learn_cost);
+		writer.write_u16(row.circle);
+		writer.write_u16(row.cast_ms);
+		writer.write_u16(row.cooldown_ms);
+		writer.write_u16(row.cast_range_tiles);
+		writer.write_u16(row.area_x_tiles);
+		writer.write_u16(row.area_y_tiles);
+		writer.write_u16(row.tick_count);
+		writer.write_u16(row.tick_interval_ms);
+		writer.write_i32(row.tooltip_damage_min);
+		writer.write_i32(row.tooltip_damage_max);
+		writer.write_u16(row.tooltip_status_ms);
+	}
+	return writer.take_bytes();
+}
+
+std::vector<spell_cache_row> parse_spells_blob(std::span<const std::uint8_t> bytes)
+{
+	std::vector<spell_cache_row> rows;
+	payload_reader reader(bytes);
+	const std::size_t count = std::min<std::size_t>(reader.read_u16(), max_cache_rows);
+	rows.reserve(count);
+	for (std::size_t i = 0; i < count; ++i)
+	{
+		spell_cache_row row;
+		row.id = reader.read_u16();
+		row.spell_name = reader.read_string();
+		row.display_id = reader.read_string();
+		row.behaviour = reader.read_u16();
+		row.target_kind = reader.read_u16();
+		row.area_shape = reader.read_u16();
+		row.element = reader.read_u16();
+		row.category = reader.read_u16();
+		row.required_int = reader.read_u16();
+		row.required_level = reader.read_u16();
+		row.mana_cost = reader.read_i32();
+		row.learn_cost = reader.read_i32();
+		row.circle = reader.read_u16();
+		row.cast_ms = reader.read_u16();
+		row.cooldown_ms = reader.read_u16();
+		row.cast_range_tiles = reader.read_u16();
+		row.area_x_tiles = reader.read_u16();
+		row.area_y_tiles = reader.read_u16();
+		row.tick_count = reader.read_u16();
+		row.tick_interval_ms = reader.read_u16();
+		row.tooltip_damage_min = reader.read_i32();
+		row.tooltip_damage_max = reader.read_i32();
+		row.tooltip_status_ms = reader.read_u16();
+		rows.push_back(std::move(row));
+	}
+	if (!reader.is_valid())
+	{
+		return {}; // corrupt blob -> no spell defs (the book is empty until the next fetch)
+	}
+	return rows;
 }
 
 message cache_sync_request::serialize() const

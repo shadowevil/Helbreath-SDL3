@@ -756,7 +756,6 @@ bool spell_player::load(asset_archives& archives)
 			continue;
 		}
 		current_spell = def.id; // parse_layer reads this for its diagnostics
-		def.name = record.value("name", def.id);
 		// flight/volley config is spell-level; for the older schema it lived on the projectile object, so
 		// fall back to reading it there when the spell-level key is absent.
 		const nlohmann::json& proj = record.contains("projectile") ? record.at("projectile")
@@ -806,7 +805,7 @@ bool spell_player::load(asset_archives& archives)
 		{
 			def.impact = parse_group(record.at("impact"), false);
 		}
-		m_list.push_back(spell_entry{def.id, def.name});
+		m_list.push_back(spell_entry{def.id});
 		m_defs.emplace(def.id, std::move(def));
 	}
 	log::info("spells: loaded {} spell(s) from {}", m_list.size(), manifest_path);
@@ -1569,104 +1568,139 @@ void spell_player::cast(std::string_view spell_id, hb::shared::game::direction d
 				shot_to_y += disk_y;
 			}
 		}
-		// re-time the flight for this shot's scattered distance so the missile speed stays constant, and face
-		// each missile along its own path (a wide spread would otherwise fly some missiles sideways)
-		const double shot_dist = std::hypot(shot_to_x - from_x, shot_to_y - from_y);
-		const double shot_flight = std::max(min_flight_seconds, shot_dist / (def.speed_tiles * tile_pixels));
-		const hb::shared::game::direction shot_dir =
-			def.spread.enabled ? hb::shared::game::direction_to(static_cast<int>(from_x), static_cast<int>(from_y),
-			                                                    static_cast<int>(shot_to_x),
-			                                                    static_cast<int>(shot_to_y))
-			                   : dir;
 		// timing: no jitter fires every shot at once; a step or {min,max} streams them out one after another
-		const double delay = def.jitter.delay_of(i, m_rng);
-		// active_layers hands back pointers INTO the group, so the pointer offset is the authored index -
-		// which the world pass uses to draw a multi-layer impact in the order spells.json lists it.
-		const std::vector<const effect_layer*> flying = active_layers(def.projectile, i, proj_pick);
-		// A FALLING projectile arrives when it lands, and its fall runs on its own clock rather than the
-		// cast distance - so arrival is the longer of the two. Without this the shatter would play on the
-		// ground while the ice that causes it was still in the air above.
-		double arrival = shot_flight;
-		for (const effect_layer* layer : flying)
+		spawn_shot(def, i, dir, from_x, from_y, shot_to_x, shot_to_y, def.spread.enabled,
+		           def.jitter.delay_of(i, m_rng), launch_height, proj_pick, impact_pick, impact_sound);
+	}
+}
+
+void spell_player::cast_beat(std::string_view spell_id, hb::shared::game::direction dir, double from_x,
+                             double from_y, double to_x, double to_y, double launch_height,
+                             double delay_seconds, int variant, bool play_launch_sound)
+{
+	const auto it = m_defs.find(std::string(spell_id));
+	if (it == m_defs.end())
+	{
+		return; // unknown display id - harmless no-op
+	}
+	const spell_def& def = it->second;
+	if (play_launch_sound)
+	{
+		// ONE launch voice for the whole resolve, not one per beat: a corridor of ice is one throw, and
+		// the caller marks the first beat rather than this deciding for itself
+		emit_sound(sound_bindings::spell_launch(spell_id), from_x, from_y);
+	}
+	// THE SERVER'S BEAT SCHEDULE REPLACES THE CLIENT'S OWN VOLLEY. def.count, def.spread and def.jitter all
+	// exist to invent a footprint and a rhythm locally; a resolved cast already carries both, tile by tile
+	// and millisecond by millisecond, and they are the ones the damage landed on. So this lays exactly ONE
+	// shot at the point the beat names and re-aims nothing.
+	//
+	// `variant` is the beat's authored look, mapped onto the layer groups' cast pick - which is precisely
+	// what a multi-layer `order` / `random_cast` group means (see layer_mode). A group of one ignores it,
+	// which is every spell authored today.
+	spawn_shot(def, 0, dir, from_x, from_y, to_x, to_y, true, std::max(0.0, delay_seconds), launch_height,
+	           variant, variant, sound_bindings::spell_impact(spell_id));
+}
+
+void spell_player::spawn_shot(const spell_def& def, int shot_index, hb::shared::game::direction dir,
+                              double from_x, double from_y, double shot_to_x, double shot_to_y, bool reaim,
+                              double delay, double launch_height, int proj_pick, int impact_pick,
+                              std::string_view impact_sound)
+{
+	// re-time the flight for this shot's scattered distance so the missile speed stays constant, and face
+	// each missile along its own path (a wide spread would otherwise fly some missiles sideways)
+	const double shot_dist = std::hypot(shot_to_x - from_x, shot_to_y - from_y);
+	const double shot_flight = std::max(min_flight_seconds, shot_dist / (def.speed_tiles * tile_pixels));
+	const hb::shared::game::direction shot_dir =
+		reaim ? hb::shared::game::direction_to(static_cast<int>(from_x), static_cast<int>(from_y),
+		                                       static_cast<int>(shot_to_x), static_cast<int>(shot_to_y))
+		      : dir;
+	// active_layers hands back pointers INTO the group, so the pointer offset is the authored index -
+	// which the world pass uses to draw a multi-layer impact in the order spells.json lists it.
+	const std::vector<const effect_layer*> flying = active_layers(def.projectile, shot_index, proj_pick);
+	// A FALLING projectile arrives when it lands, and its fall runs on its own clock rather than the
+	// cast distance - so arrival is the longer of the two. Without this the shatter would play on the
+	// ground while the ice that causes it was still in the air above.
+	double arrival = shot_flight;
+	for (const effect_layer* layer : flying)
+	{
+		arrival = std::max(arrival, layer->fall_seconds);
+	}
+	// WHEN THE IMPACT GOES OFF, and it is not the same question as when a projectile lands.
+	//
+	// An impact used to be given a flight to wait out AND a start delay that already contained it, so
+	// it waited out both - delay + 2x arrival, invisible on a short cast and wrong everywhere. The
+	// delay is now the only place the wait lives and an impact is handed no flight at all, so the
+	// question below is purely "how long is the delay" (see the impact spawn).
+	//
+	// A BEAM MAKES IT WORSE, because a bolt does not fly at all: shot_flight is distance over
+	// projectile speed, a number about nothing here. A strike arrives when its leader reaches the
+	// ground and the return stroke begins - the end of the flicker phase. Measured off a recording, the
+	// burst was landing during the leader and was already gone by the time the channel reached full
+	// brightness (user: "the impact effect needs to happen during impact").
+	//
+	// So a beam's impact carries NO flight and puts the whole wait in the delay, which places it on
+	// contact exactly once.
+	// THE BEAM IS IN THE IMPACT GROUP, not the projectile one - a bolt does not travel, it strikes, so
+	// spells.json authors it alongside the burst it causes (see "lightning"). Looking for it among the
+	// flying layers found nothing, which is why timing it off them changed nothing at all.
+	double contact_seconds = 0.0;
+	bool group_has_beam = false;
+	for (const effect_layer* layer : active_layers(def.impact, shot_index, impact_pick))
+	{
+		if (layer->beam.enabled)
 		{
-			arrival = std::max(arrival, layer->fall_seconds);
+			contact_seconds = layer->beam.flicker_seconds * layer->beam.flashes;
+			group_has_beam = true;
+			break;
 		}
-		// WHEN THE IMPACT GOES OFF, and it is not the same question as when a projectile lands.
-		//
-		// An impact used to be given a flight to wait out AND a start delay that already contained it, so
-		// it waited out both - delay + 2x arrival, invisible on a short cast and wrong everywhere. The
-		// delay is now the only place the wait lives and an impact is handed no flight at all, so the
-		// question below is purely "how long is the delay" (see the impact spawn).
-		//
-		// A BEAM MAKES IT WORSE, because a bolt does not fly at all: shot_flight is distance over
-		// projectile speed, a number about nothing here. A strike arrives when its leader reaches the
-		// ground and the return stroke begins - the end of the flicker phase. Measured off a recording, the
-		// burst was landing during the leader and was already gone by the time the channel reached full
-		// brightness (user: "the impact effect needs to happen during impact").
-		//
-		// So a beam's impact carries NO flight and puts the whole wait in the delay, which places it on
-		// contact exactly once.
-		// THE BEAM IS IN THE IMPACT GROUP, not the projectile one - a bolt does not travel, it strikes, so
-		// spells.json authors it alongside the burst it causes (see "lightning"). Looking for it among the
-		// flying layers found nothing, which is why timing it off them changed nothing at all.
-		double contact_seconds = 0.0;
-		bool group_has_beam = false;
-		for (const effect_layer* layer : active_layers(def.impact, i, impact_pick))
-		{
-			if (layer->beam.enabled)
-			{
-				contact_seconds = layer->beam.flicker_seconds * layer->beam.flashes;
-				group_has_beam = true;
-				break;
-			}
-		}
-		// WHAT THE BURST WAITS FOR. A beam supplies the group's timing only when the beam is the ONLY thing
-		// the cast throws, which is true of all three lightning spells today and is not a property of the
-		// schema. Author a spell that strikes AND flies a real projectile and the old group-wide answer
-		// handed the bolt's contact time (about 0.07 s) to every layer in the group, so the burst went off
-		// while its own missile was still most of a flight from landing - and the light went with it,
-		// because an impact's light follows its own art. When something IS in the air, the burst waits for
-		// the last of its causes to arrive instead.
-		double impact_wait = arrival;
-		if (group_has_beam)
-		{
-			impact_wait = flying.empty() ? contact_seconds : std::max(contact_seconds, arrival);
-		}
-		for (const effect_layer* layer : flying)
-		{
-			const int order = static_cast<int>(layer - def.projectile.layers.data());
-			// a layer that spawns over its landing point launches from THERE, not from the caster
-			const bool overhead = layer->spawn_from == cast_anchor::target;
-			spawn_layer_instances(*layer, order, true, shot_dir, overhead ? shot_to_x : from_x,
-			                      overhead ? shot_to_y : from_y, shot_to_x, shot_to_y, arrival, delay,
-			                      launch_height);
-		}
-		// the impact is held back until its cause has arrived, in its start delay (a same-tile cast still
-		// shows the brief travel, because the travel timer has a floor)
-		bool shot_impact_sounded = false;
-		for (const effect_layer* layer : active_layers(def.impact, i, impact_pick))
-		{
-			const int order = static_cast<int>(layer - def.impact.layers.data());
-			// THE BOLT ITSELF STARTS AT ONCE; only what it CAUSES waits for it. They share a group, so
-			// without this the channel would be delayed by its own contact time - it would wait for an
-			// event that cannot happen until it has already been drawn.
-			const double layer_wait = layer->beam.enabled ? 0.0 : impact_wait;
-			// AND NO IMPACT CARRIES A FLIGHT - the 0.0 below is deliberate, not a placeholder. The whole
-			// wait is spent in the start delay on the same line, BEFORE the instance's life begins, so
-			// handing the same seconds over a second time as flight_seconds charged the wait twice. It did
-			// not move the art (an impact's sprite plays from its own life), it moved the LIGHT: both light
-			// paths held off until life passed flight_seconds, so every burst lit a whole flight time after
-			// it appeared, and a burst shorter than its flight - lightning's is 8 frames at 18 ms against a
-			// travel timer several times that - never lit at all. flight_seconds now means what its name
-			// says, a projectile's travel, and only a projectile reads it.
-			// the spell's impact voice goes to the first impact LAYER of this shot: a burst built from
-			// rock plus dust plus a flash is one landing, not three. A layer wanting its own voice binds
-			// it per effect instead (sound_bindings::effect_voice).
-			const std::string_view shot_sound = shot_impact_sounded ? std::string_view{} : impact_sound;
-			shot_impact_sounded = true;
-			spawn_layer_instances(*layer, order, false, shot_dir, from_x, from_y, shot_to_x, shot_to_y, 0.0,
-			                      delay + layer_wait, launch_height, shot_sound);
-		}
+	}
+	// WHAT THE BURST WAITS FOR. A beam supplies the group's timing only when the beam is the ONLY thing
+	// the cast throws, which is true of all three lightning spells today and is not a property of the
+	// schema. Author a spell that strikes AND flies a real projectile and the old group-wide answer
+	// handed the bolt's contact time (about 0.07 s) to every layer in the group, so the burst went off
+	// while its own missile was still most of a flight from landing - and the light went with it,
+	// because an impact's light follows its own art. When something IS in the air, the burst waits for
+	// the last of its causes to arrive instead.
+	double impact_wait = arrival;
+	if (group_has_beam)
+	{
+		impact_wait = flying.empty() ? contact_seconds : std::max(contact_seconds, arrival);
+	}
+	for (const effect_layer* layer : flying)
+	{
+		const int order = static_cast<int>(layer - def.projectile.layers.data());
+		// a layer that spawns over its landing point launches from THERE, not from the caster
+		const bool overhead = layer->spawn_from == cast_anchor::target;
+		spawn_layer_instances(*layer, order, true, shot_dir, overhead ? shot_to_x : from_x,
+		                      overhead ? shot_to_y : from_y, shot_to_x, shot_to_y, arrival, delay,
+		                      launch_height);
+	}
+	// the impact is held back until its cause has arrived, in its start delay (a same-tile cast still
+	// shows the brief travel, because the travel timer has a floor)
+	bool shot_impact_sounded = false;
+	for (const effect_layer* layer : active_layers(def.impact, shot_index, impact_pick))
+	{
+		const int order = static_cast<int>(layer - def.impact.layers.data());
+		// THE BOLT ITSELF STARTS AT ONCE; only what it CAUSES waits for it. They share a group, so
+		// without this the channel would be delayed by its own contact time - it would wait for an
+		// event that cannot happen until it has already been drawn.
+		const double layer_wait = layer->beam.enabled ? 0.0 : impact_wait;
+		// AND NO IMPACT CARRIES A FLIGHT - the 0.0 below is deliberate, not a placeholder. The whole
+		// wait is spent in the start delay on the same line, BEFORE the instance's life begins, so
+		// handing the same seconds over a second time as flight_seconds charged the wait twice. It did
+		// not move the art (an impact's sprite plays from its own life), it moved the LIGHT: both light
+		// paths held off until life passed flight_seconds, so every burst lit a whole flight time after
+		// it appeared, and a burst shorter than its flight - lightning's is 8 frames at 18 ms against a
+		// travel timer several times that - never lit at all. flight_seconds now means what its name
+		// says, a projectile's travel, and only a projectile reads it.
+		// the spell's impact voice goes to the first impact LAYER of this shot: a burst built from
+		// rock plus dust plus a flash is one landing, not three. A layer wanting its own voice binds
+		// it per effect instead (sound_bindings::effect_voice).
+		const std::string_view shot_sound = shot_impact_sounded ? std::string_view{} : impact_sound;
+		shot_impact_sounded = true;
+		spawn_layer_instances(*layer, order, false, shot_dir, from_x, from_y, shot_to_x, shot_to_y, 0.0,
+		                      delay + layer_wait, launch_height, shot_sound);
 	}
 }
 

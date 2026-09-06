@@ -147,10 +147,10 @@ void content_cache::load(std::span<const net::cache_resource> resources)
 		m_blobs[resource] = blob{std::move(*bytes), hash};
 	}
 	rebuild_derived();
-	hb::log::info(
-		"cache: loaded {} resource(s) from '{}' ({} string(s), {} preset(s), {} item(s), {} creature(s))",
-		m_blobs.size(), m_directory.string(), m_localization.size(), m_presets.size(), m_items.size(),
-		m_creatures.size());
+	hb::log::info("cache: loaded {} resource(s) from '{}' ({} string(s), {} preset(s), {} item(s), {} "
+	              "creature(s), {} spell(s))",
+	              m_blobs.size(), m_directory.string(), m_localization.size(), m_presets.size(),
+	              m_items.size(), m_creatures.size(), m_spells.size());
 }
 
 net::cache_sync_request content_cache::build_request(std::string locale,
@@ -252,6 +252,19 @@ void content_cache::rebuild_derived()
 		}
 	}
 
+	// the spell definitions, keyed by world.db spell id (every spell message on the wire carries the id and
+	// nothing else, so the book row, the tooltip numbers and the display_id the visuals play resolve here)
+	m_spells.clear();
+	const auto spells = m_blobs.find(net::cache_resource::spells);
+	if (spells != m_blobs.end())
+	{
+		for (net::spell_cache_row& row : net::parse_spells_blob(spells->second.bytes))
+		{
+			const std::uint16_t id = row.id;
+			m_spells.emplace(id, std::move(row));
+		}
+	}
+
 	// the NPC dialogue views: offerings fanned out under their creature id, greetings/nodes by id, choices
 	// under their node id. The blob rows arrive sorted by id; offerings/choices re-sort by their authored
 	// sort_order so the render order is the authoring order, not the id order.
@@ -310,6 +323,12 @@ const hb::shared::net::creature_cache_row* content_cache::creature_of(std::uint1
 {
 	const auto found = m_creatures.find(creature_id);
 	return found != m_creatures.end() ? &found->second : nullptr;
+}
+
+const hb::shared::net::spell_cache_row* content_cache::spell_of(std::uint16_t spell_id) const
+{
+	const auto found = m_spells.find(spell_id);
+	return found != m_spells.end() ? &found->second : nullptr;
 }
 
 const std::vector<hb::shared::net::npc_offering_row>& content_cache::offerings_of(

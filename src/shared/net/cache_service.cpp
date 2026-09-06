@@ -2,11 +2,13 @@
 
 #include "shared/db/cell_readers.h"
 #include "shared/game/item.h"
+#include "shared/game/spell.h"
 #include "shared/util/hash.h"
 #include "shared/util/log.h"
 
 #include <algorithm>
 #include <array>
+#include <map>
 #include <set>
 #include <string_view>
 #include <unordered_map>
@@ -41,6 +43,7 @@ using hb::shared::db::cell_text;
 	case cache_resource::loc_map: return "map";
 	case cache_resource::loc_creature: return "creature";
 	case cache_resource::loc_dialogue: return "dialogue";
+	case cache_resource::loc_spell: return "spell";
 	case cache_resource::archetype_presets:
 	default: return {};
 	}
@@ -257,6 +260,105 @@ using hb::shared::db::cell_text;
 	return data;
 }
 
+// the SPELL definitions the client cache carries (design/plans/spells.md 4.32). Two things happen here
+// that do not happen for any other resource, and both are the point:
+//
+//   1. The three TOOLTIP numbers are RESOLVED from the spell's outcome set at cache-build time - the
+//      first `damage` outcome's magnitude range plus its bonus, and the first `apply_status` outcome's
+//      duration. The client then shows what a player must see without ever holding an outcome row, so
+//      splash magnitudes, caster-stat scaling and the permission columns never reach it.
+//   2. area_x_tiles / area_y_tiles are projected because they are the CLIENT'S ground preview.
+//      spell_outcomes.radius - what the resolver actually reads - is deliberately NOT projected. Both
+//      carry a 3 for Blizzard and they are NOT the same number.
+//
+// Sorted by id for a stable hash.
+[[nodiscard]] std::vector<spell_cache_row> load_spells(hb::shared::db::database& world)
+{
+	namespace game = hb::shared::game;
+
+	// outcome_set_id -> the tooltip numbers its entries imply. Walked once, in ordinal order, so "first"
+	// means the same thing here as it does to a reader of the table.
+	struct tooltip_numbers
+	{
+		std::int32_t damage_min = 0;
+		std::int32_t damage_max = 0;
+		std::int32_t status_ms = 0;
+		bool has_damage = false;
+		bool has_status = false;
+	};
+	std::map<int, std::vector<hb::shared::db::row>> by_set;
+	for (const hb::shared::db::row& record :
+	     world.select("spell_outcomes", {"set_id", "ordinal", "kind", "magnitude_min", "magnitude_max",
+	                                     "magnitude_bonus", "duration_ms"},
+	                  {}))
+	{
+		by_set[static_cast<int>(cell_int(record, "set_id"))].push_back(record);
+	}
+	std::unordered_map<int, tooltip_numbers> tooltips;
+	for (auto& [set_id, records] : by_set)
+	{
+		std::sort(records.begin(), records.end(),
+		          [](const hb::shared::db::row& a, const hb::shared::db::row& b)
+		          { return cell_int(a, "ordinal") < cell_int(b, "ordinal"); });
+		tooltip_numbers numbers;
+		for (const hb::shared::db::row& record : records)
+		{
+			const auto kind = static_cast<game::outcome_kind>(cell_int(record, "kind"));
+			if (kind == game::outcome_kind::damage && !numbers.has_damage)
+			{
+				const auto bonus = static_cast<std::int32_t>(cell_int(record, "magnitude_bonus"));
+				numbers.damage_min = static_cast<std::int32_t>(cell_int(record, "magnitude_min")) + bonus;
+				numbers.damage_max = static_cast<std::int32_t>(cell_int(record, "magnitude_max")) + bonus;
+				numbers.has_damage = true;
+			}
+			else if (kind == game::outcome_kind::apply_status && !numbers.has_status)
+			{
+				numbers.status_ms = static_cast<std::int32_t>(cell_int(record, "duration_ms"));
+				numbers.has_status = true;
+			}
+		}
+		tooltips.emplace(set_id, numbers);
+	}
+
+	std::vector<spell_cache_row> rows;
+	for (const hb::shared::db::row& record : world.select("spells", {}, {}))
+	{
+		spell_cache_row row;
+		row.id = static_cast<std::uint16_t>(cell_int(record, "id"));
+		row.spell_name = cell_text(record, "spell_name");
+		row.display_id = cell_text(record, "display_id");
+		row.behaviour = static_cast<std::uint16_t>(cell_int(record, "behaviour"));
+		row.target_kind = static_cast<std::uint16_t>(cell_int(record, "target_kind"));
+		row.area_shape = static_cast<std::uint16_t>(cell_int(record, "area_shape"));
+		row.element = static_cast<std::uint16_t>(cell_int(record, "element"));
+		row.category = static_cast<std::uint16_t>(cell_int(record, "category"));
+		row.required_int = static_cast<std::uint16_t>(cell_int(record, "required_int"));
+		row.required_level = static_cast<std::uint16_t>(cell_int(record, "required_level"));
+		row.mana_cost = static_cast<std::int32_t>(cell_int(record, "mana_cost"));
+		row.learn_cost = static_cast<std::int32_t>(cell_int(record, "learn_cost"));
+		row.circle = static_cast<std::uint16_t>(cell_int(record, "circle"));
+		row.cast_ms = static_cast<std::uint16_t>(cell_int(record, "cast_ms"));
+		row.cooldown_ms = static_cast<std::uint16_t>(cell_int(record, "cooldown_ms"));
+		row.cast_range_tiles = static_cast<std::uint16_t>(cell_int(record, "cast_range_tiles"));
+		row.area_x_tiles = static_cast<std::uint16_t>(cell_int(record, "area_x_tiles"));
+		row.area_y_tiles = static_cast<std::uint16_t>(cell_int(record, "area_y_tiles"));
+		row.tick_count = static_cast<std::uint16_t>(cell_int(record, "tick_count"));
+		row.tick_interval_ms = static_cast<std::uint16_t>(cell_int(record, "tick_interval_ms"));
+		const auto found = tooltips.find(static_cast<int>(cell_int(record, "outcome_set_id")));
+		if (found != tooltips.end())
+		{
+			row.tooltip_damage_min = found->second.damage_min;
+			row.tooltip_damage_max = found->second.damage_max;
+			row.tooltip_status_ms = static_cast<std::uint16_t>(
+				std::clamp<std::int32_t>(found->second.status_ms, 0, 0xffff));
+		}
+		rows.push_back(std::move(row));
+	}
+	std::sort(rows.begin(), rows.end(),
+	          [](const spell_cache_row& a, const spell_cache_row& b) { return a.id < b.id; });
+	return rows;
+}
+
 // serialize one locale-free STRUCTURE resource to its canonical bytes (each has its own loader + codec).
 // Returns an empty blob for an unknown structure resource (never happens with the registered owned set).
 [[nodiscard]] std::vector<std::uint8_t> serialize_structure(hb::shared::db::database& world,
@@ -268,6 +370,7 @@ using hb::shared::db::cell_text;
 	case cache_resource::items: return serialize_items_blob(load_items(world));
 	case cache_resource::creatures: return serialize_creatures_blob(load_creatures(world));
 	case cache_resource::npc_dialogue: return serialize_npc_dialogue_blob(load_npc_dialogue(world));
+	case cache_resource::spells: return serialize_spells_blob(load_spells(world));
 	default: return {};
 	}
 }

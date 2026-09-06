@@ -441,7 +441,13 @@ bool dialog::handle_event(const event& incoming_raw, screen_context& ctx)
 	{
 	case event_type::mouse_wheel:
 		// the page scroll gets first crack; if the page does not scroll (a window with its OWN nested scroll
-		// region instead), fall through to the page handler so that region can take the wheel
+		// region instead), fall through to the page handler so that region can take the wheel. A page that
+		// OWNS the wheel (page_wheel_first) reverses the two, so its meaning cannot depend on whether the
+		// list currently overflows.
+		if (page_wheel_first(page) && handle_page_event(incoming, page, ctx))
+		{
+			return true;
+		}
 		if (sv.handle_event(incoming))
 		{
 			return true;
@@ -558,7 +564,14 @@ bool dialog::handle_event(const event& incoming_raw, screen_context& ctx)
 		}
 		if (footer_h > 0 && footer_area.contains(incoming.x, incoming.y))
 		{
-			return true; // block the release from the controls hidden behind the footer band
+			// The band's OWN controls get the release first, exactly as the header branch above does -
+			// then it is blocked. Swallowing it outright (which this did) is not the same rule: it kept
+			// the release off the controls hidden BEHIND the band, but it also kept it off the band's own,
+			// so a footer control that commits on release could never commit at all. Nothing noticed
+			// because every footer control so far commits on the PRESS; the spell book's circle strip is
+			// the first that does not.
+			handle_page_footer_event(incoming, page, footer_area, ctx);
+			return true; // the band is opaque: the release never reaches what is behind it
 		}
 		if (sv.handle_event(incoming) || handle_page_event(incoming, page, ctx))
 		{
@@ -652,6 +665,14 @@ rect dialog::agent_footer_rect(screen_context& ctx)
 	const int footer_h = page_footer_height(active_page());
 	return rect{content_area.x, content_area.y + content_area.height - footer_h, content_area.width,
 	            footer_h};
+}
+
+rect dialog::agent_header_rect(screen_context& ctx)
+{
+	rect content_area{};
+	int tabs_top = 0;
+	compute_layout(ctx, content_area, tabs_top);
+	return rect{content_area.x, content_area.y, content_area.width, page_header_height(active_page())};
 }
 
 std::vector<agent_widget> dialog::agent_widgets(screen_context& ctx)

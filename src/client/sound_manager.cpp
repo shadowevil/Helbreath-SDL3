@@ -834,14 +834,20 @@ void sound_manager::play(std::string_view sound_id, double world_x, double world
 	static_cast<void>(m_impl->start_voice(*def, false, world_x, world_y, 1.0f, source));
 }
 
-void sound_manager::play_at_rate(std::string_view sound_id, double world_x, double world_y, float rate)
+voice_handle sound_manager::play_at_rate(std::string_view sound_id, double world_x, double world_y, float rate)
 {
 	const sound_catalog::sound_def* def = sound_catalog::get(sound_id);
 	if (def == nullptr)
 	{
-		return;
+		return invalid_voice_handle;
 	}
-	static_cast<void>(m_impl->start_voice(*def, false, world_x, world_y, std::max(0.01f, rate)));
+	const int index = m_impl->start_voice(*def, false, world_x, world_y, std::max(0.01f, rate));
+	if (index < 0)
+	{
+		return invalid_voice_handle;
+	}
+	const impl::voice_slot& slot = m_impl->voices[static_cast<std::size_t>(index)];
+	return make_handle(index, slot.generation);
 }
 
 voice_handle sound_manager::play_loop(std::string_view sound_id)

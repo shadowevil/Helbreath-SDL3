@@ -1,7 +1,7 @@
 # outcome vocabulary - what a spell or an item DOES when it resolves
 
 > **Evidence document.** The PLAN is `design/plans/spells.md` - intent, the settled
-> decisions, the phases and the blockers. Read that first; this file is the outcome vocabulary, conditions and the shared-with-items argument.
+> decisions, the phases and the blockers. Read that first; this file is the outcome vocabulary, status_effects and the shared-with-items argument.
 > Where the plan disagrees with anything here, the plan wins: it carries the user's
 > decisions and is later.
 
@@ -10,7 +10,7 @@ Status: **DESIGN REVIEW / PROPOSAL**, 2026-09-04. Nothing here is built. No code
 
 _KEPT WHOLE (documentation_standards sect. 6). This file is one continuous argument: the naming
 decision in sect. 1 determines the schema in sect. 4, which determines the validation answer in
-sect. 5, which determines the conditions design in sect. 7. Splitting it would mean three files open
+sect. 5, which determines the status_effects design in sect. 7. Splitting it would mean three files open
 for every question. Re-assess if the vocabulary table (sect. 3) grows past the ~30 kinds the 1999
 source actually had._
 
@@ -28,21 +28,29 @@ collide is the home of damage / hit count / area, called out in sect. 4 and open
 
 ---
 
+> **SUPERSEDED IN PLACES - 2026-09-05.** The analysis holds; several CONCLUSIONS were overturned by
+> `spells.md` sect. 4, which is canonical and later. In short: the tables are `spell_outcome_sets` /
+> `spell_outcomes` and are **spell-scoped**, not shared with items - `item_effects` (migration 0026)
+> is untouched, on the grounds of sect. 2's own strongest objection, that the item path is shipped.
+> The enum VALUES stay identical across both vocabularies so a later merge is a rename. Magnitudes
+> are `min`/`max`/`bonus`, not dice. A timed state is a `status_effect`. `satiate_hunger` is dropped
+> from the spell enum - no spell feeds you - leaving eleven kinds.
+
 ## 0. The recommendations, up front
 
-1. **Call it an OUTCOME, never an effect.** `outcome_kind` is the enum, `outcomes` is the table, an
+1. **Call it an OUTCOME, never an effect.** `outcome_kind` is the enum, `spell_outcomes` is the table, an
    `outcome_set` is the ordered list a source resolves. "Effect" stays reserved, permanently, for the
    visual layer. See sect. 1.
 2. **One shared vocabulary for items AND spells, not a `spell_effects` silo.** Fold the existing
    `item_effect` enum into it rather than growing a second list beside it. The 1999 game ran the two
    lists in parallel and had to bridge them with a hack; we have the chance not to. See sect. 2.
-3. **One `outcomes` table with NAMED, TYPED, nullable columns** - not `value1..valueN`, and not a
+3. **One `spell_outcomes` table with NAMED, TYPED, nullable columns** - not `value1..valueN`, and not a
    table per kind. Foreign keys are already enforced (`src/shared/db/database.cpp:422`), so a bad
    reference is caught by SQLite at seed time; a boot-time validator catches the rest. See sect. 5.
 4. **Item creation is an outcome kind with a real `item_id` foreign key**, a quantity, a destination,
    and a weighted pick-one group for "Meat or Bread". Create Food becomes two data rows and no code.
    See sect. 6.
-5. **Conditions (poison / frozen / burning / paralysis) need a new server-side system.** There is
+5. **Status effects (poison / frozen / burning / paralysis) need a new server-side system.** There is
    none today - confirmed. The state lives on the server session/npc, ticks in the world loop, is
    NOT persisted (matching the original), and reaches the client as an explicit list it only draws.
    See sect. 7.
@@ -71,12 +79,12 @@ the wrong meaning and writes correct-looking code against it.
 | term | axis | means | never means |
 |---|---|---|---|
 | **effect** / `fx.*` | visual | how something LOOKS and MOVES: sheets, phases, blend, timing. Unchanged; `effects.json` and `design/effects.md` keep every existing name and section number. | anything that changes an entity's state |
-| **outcome** | gameplay | what a resolved source DOES: damage, heal, apply a condition, create an item, summon, teleport. `outcome_kind` enum, `outcomes` rows, `outcome_set` lists. | anything about appearance |
-| **condition** | gameplay, entity state | a TIMED state on one entity that an outcome put there: poisoned, frozen, burning, paralyzed, hasted. `condition_kind` enum, `conditions` catalog, `active_condition` runtime. | a one-shot outcome (that is just an outcome) |
+| **outcome** | gameplay | what a resolved source DOES: damage, heal, apply a status effect, create an item, summon, teleport. `outcome_kind` enum, `spell_outcomes` rows, `outcome_set` lists. | anything about appearance |
+| **status effect** | gameplay, entity state | a TIMED state on one entity that an outcome put there: poisoned, frozen, burning, paralyzed, hasted. `status_effect_kind` enum, `status_effects` catalog, `active_status` runtime. | a one-shot outcome (that is just an outcome) |
 
 Three words, three jobs, no overlap. The test a reader applies: *does it change how something looks?*
 -> effect. *Does it change what something is?* -> outcome. *Does it change what something is, for a
-while?* -> condition.
+while?* -> status effect.
 
 ### Why not rename the visual layer instead
 
@@ -93,7 +101,7 @@ is BUILT; the gameplay layer is three enum values deep. **Rename the cheap side.
 - `src/shared/game/item.h:106-119` - `effect_trigger` and `item_effect`. The trigger stays (it is a
   property of the SOURCE, correctly - see `0026_item_effects.sql`); `item_effect` becomes
   `outcome_kind`.
-- `stage/server/db/world/` - one new migration. `item_effects` (2 rows) becomes `outcomes` /
+- `stage/server/db/world/` - one new migration. `item_effects` (2 rows) becomes `spell_outcomes` /
   `outcome_kinds`; `items.effect_id/effect_value1/effect_value2` become an `outcome_set_id`.
   Migrations are append-only, so 0026 and 0035 stay on disk untouched.
 - Localization keys `effect.heal.description` / `effect.satiate_hunger.description` (unified
@@ -101,7 +109,7 @@ is BUILT; the gameplay layer is three enum values deep. **Rename the cheap side.
 - Cache resources `item_effects` and `loc_effect` (`design/plans/partial/cache-system.md` sect. "what we
   send") get renamed, which forces one cache resync. That is a hash mismatch, which the cache
   handshake already handles by design.
-- `src/server/item_service.h:63` `effect_definition`, `src/server/world_runtime.cpp:1878`
+- `src/server/item_service.h:63` `effect_definition`, `src/server/world_runtime.cpp:2184`
   `apply_item_effect`, `src/client/inventory_panel.h:33`.
 
 Six touch points, two data rows. Do it now or pay for it against thirty rows later.
@@ -149,16 +157,16 @@ lists were separate, and it is the exact shape a `spell_effects` silo would forc
 Worse, the two vocabularies then drifted in ways that are pure duplication: poison cure exists as a
 spell (`DEF_MAGICTYPE_POISON` with `value4 = 0`, `Game.cpp:19878`) AND as a potion side effect
 (`Game.cpp:27817`) AND as `DEF_ITEMEFFECTTYPE_WARM` for the freeze equivalent - three code paths for
-"remove a condition".
+"remove a status effect".
 
 ### The case against shared, stated fairly
 
-1. **Some outcomes only make sense from one source.** `create_item` from a potion is odd; `equip` is
+1. **Some spell_outcomes only make sense from one source.** `create_item` from a potion is odd; `equip` is
    meaningless from a spell. True - but this is a CONTENT question (nobody authors that row), not a
    schema question, and a silo does not prevent nonsense rows either.
 2. **A shared table couples two release cadences.** A spell change could force an item-cache resync.
    Real, and the answer is that the cache is already per-resource hashed
-   (`design/plans/partial/cache-system.md`) - `outcomes` is one resource, resent only when it changes.
+   (`design/plans/partial/cache-system.md`) - `spell_outcomes` is one resource, resent only when it changes.
 3. **The item path is BUILT and working.** Touching it risks a regression in a shipped feature.
    Real, and it is the strongest objection. Mitigation: the fold is a rename plus a table shape
    change with two data rows behind it, and the existing `heal` / `satiate_hunger` behaviour is
@@ -206,7 +214,7 @@ the dispatch switch in `reference/original/HGServer/Game.cpp` (~17760-20050).
 | 25 | `..._NOSPOT_SPDOWN` | area damage + stamina drain (Earthworm Strike) | two triples | instant | - |
 | 28 | `DAMAGE_AREA_ARMOR_BREAK` | area damage that also wears armor (Armor Break) | two triples | instant | - |
 | 30 | `DAMAGE_LINEAR_SPDOWN` | line damage + stamina drain (Earth Shock Wave) | two triples | instant | - |
-| 23 | `ICE` | area damage AND applies the frozen condition (`Game.cpp:19997`) | triple + `v10` freeze seconds | condition: `v10` s | delay event |
+| 23 | `ICE` | area damage AND applies the frozen status effect (`Game.cpp:19997`) | triple + `v10` freeze seconds | status effect: `v10` s | delay event |
 | 26 | `ICE_LINEAR` | the same along a line (Blizzard) | as above | as above | delay event |
 | 2 | `HPUP_SPOT` | heal one target, `dice(v4,v5)+v6`, clamped to max, never below 1 | triple | instant | - |
 | 6/7 | `SPUP_SPOT` / `SPUP_AREA` | restore stamina, same roll (`Game.cpp:29662`) | triple | instant | - |
@@ -220,7 +228,7 @@ the dispatch switch in `reference/original/HGServer/Game.cpp` (~17760-20050).
 | 16 | `CONFUSE` | four variants by `v4`: 1 scramble the victim's chat, 2 confusion, 3 illusion, 4 illusion-movement. Chat scrambling is read at `Game.cpp:9730` (2-in-3 chance per message) | `v4` + radius | `lastTime` s | delay event |
 | 20 | `POLYMORPH` | swaps the victim's `m_sType` for `v4`; restore stores the original type | `v4` = target type | `lastTime` s | delay event restores `m_sOriginalType` |
 | 31 | `INHIBITION` | blocks the victim from casting; refused if the target has protection 5 | - | `lastTime` s | delay event |
-| 29 | `CANCELLATION` | strips EVERY timed condition off one target in one call (`Game.cpp:17901`) - eight flag clears plus seven delay-event re-registrations | - | instant | - |
+| 29 | `CANCELLATION` | strips EVERY timed status effect off one target in one call (`Game.cpp:17901`) - eight flag clears plus seven delay-event re-registrations | - | instant | - |
 | 8 | `TELEPORT` | `v4=1` = Recall: send the caster to their home point. Only self is implemented | `v4` | instant | - |
 | 9 | `SUMMON` | creates an NPC that follows the caster. The species is chosen by the caster's Magery: `dice(1, magery/10)` floored at `magery/20`, indexed into a hard-coded ten-name ladder (Slime..Cyclops). `v4 != 0` names a fixed species instead. Capped at `magery/20` concurrent followers; refused in a fight zone | `v4` | until killed | death |
 | 10 | `CREATE` | **Create Food.** `v4=1` -> `dice(1,2)` picks "Meat" or "Baguette", the item is built by NAME and dropped on the GROUND at the target tile. Refused on a non-walkable tile | `v4` = which recipe | permanent item | picked up / despawn |
@@ -246,15 +254,15 @@ Types 24 and 27 are absent from `Magic.h` - gaps in the original's numbering, no
   `Game.cpp:33127`); a Cure spell (`POISON` with `v4=0`); a revitalizing potion
   (`Game.cpp:27817`); Cancellation; or logout.
 - **Stacking:** it does not. A second poison overwrites `m_iPoisonLevel` and resets the clock. Every
-  other condition uses the opposite rule - `if (status != 0) goto MAGIC_NOEFFECT`, i.e. a second
+  other status effect uses the opposite rule - `if (status != 0) goto MAGIC_NOEFFECT`, i.e. a second
   application while one is active is simply REFUSED (`Game.cpp:19327`, `19409`, `19456`, `19910`).
-  Both rules are needed; sect. 7 makes it a per-condition column.
+  Both rules are needed; sect. 7 makes it a per-status effect column.
 
-### Where conditions LIVED, and how they were broadcast
+### Where status effects LIVED, and how they were broadcast
 
 - Server truth: `char m_cMagicEffectStatus[DEF_MAXMAGICEFFECTS]` on both `CClient`
   (`Client.h:185`) and `CNpc` (`Npc.h:111`) - a 100-byte array indexed by the magic TYPE, holding
-  that condition's variant value.
+  that status effect's variant value.
 - Expiry: one shared `CDelayEvent` list (`DelayEvent.h`), type `DEF_DELAYEVENTTYPE_MAGICRELEASE`,
   handled at `Game.cpp:30228`. Registering a new one for the same (target, type) first removes any
   existing one - that is how refresh worked.
@@ -264,7 +272,7 @@ Types 24 and 27 are absent from `Magic.h` - gaps in the original's numbering, no
   `0x00020000` hero, `0x00040000` haste, `0x00100000` inhibition, `0x00200000` illusion-movement,
   `0x01000000` illusion, `0x02000000` defense shield, `0x04000000` magic protection, `0x08000000`
   protection-from-arrow.
-- The client keeps NO condition state of its own. It reads the broadcast int and draws: frozen
+- The client keeps NO status effect state of its own. It reads the broadcast int and draws: frozen
   (`0x40`) is a blue recolour of the body sprite (`reference/original/Client/Game.cpp:9613`),
   berserk (`0x20`) a red-tinted overdraw (`9669`), the rest are aura sprites via
   `CheckActiveAura2`. **This is the "server composes, client renders" split, already proven in
@@ -282,14 +290,14 @@ Types 24 and 27 are absent from `Magic.h` - gaps in the original's numbering, no
 ```
 world.db
 
-outcome_sets           -- a named, ordered list of outcomes; the unit a source points at
+spell_outcome_sets           -- a named, ordered list of spell_outcomes; the unit a source points at
   id            INTEGER PRIMARY KEY
   internal_name TEXT NOT NULL UNIQUE   -- 'create_food', 'heal_potion'; localization 'outcome.<internal_name>.description'
 
-outcomes               -- one entry in a set
+spell_outcomes               -- one entry in a set
   id            INTEGER PRIMARY KEY
-  set_id        INTEGER NOT NULL REFERENCES outcome_sets(id) ON DELETE CASCADE
-  ordinal       INTEGER NOT NULL       -- apply order within the set (damage before condition)
+  set_id        INTEGER NOT NULL REFERENCES spell_outcome_sets(id) ON DELETE CASCADE
+  ordinal       INTEGER NOT NULL       -- apply order within the set (damage before status effect)
   kind          INTEGER NOT NULL       -- outcome_kind enum  [CODE]
   target        INTEGER NOT NULL       -- outcome_target enum [CODE]
   radius        INTEGER NOT NULL DEFAULT 0   -- tiles; 0 = the single target
@@ -297,15 +305,15 @@ outcomes               -- one entry in a set
   roll_group    INTEGER NOT NULL DEFAULT 0   -- 0 = always; >0 = weighted pick-one among the group
   roll_weight   INTEGER NOT NULL DEFAULT 1   -- weight inside roll_group
   -- magnitude, as the original's triple, but named
-  magnitude_dice   INTEGER NOT NULL DEFAULT 0
-  magnitude_sides  INTEGER NOT NULL DEFAULT 0
-  magnitude_bonus  INTEGER NOT NULL DEFAULT 0
+  magnitude_min    INTEGER NOT NULL DEFAULT 0   -- CORRECTED: a plain range, not dice
+  magnitude_max    INTEGER NOT NULL DEFAULT 0
+  magnitude_bonus  INTEGER NOT NULL DEFAULT 0   -- flat add, OUTSIDE the roll (spells.md 4.16)
   -- time
   duration_ms   INTEGER NOT NULL DEFAULT 0   -- 0 = instant
   tick_ms       INTEGER NOT NULL DEFAULT 0   -- 0 = not periodic
   -- typed references; exactly one is non-null for the kinds that need one
   item_id       INTEGER REFERENCES items(id)
-  condition_id  INTEGER REFERENCES conditions(id)
+  status_effect_id  INTEGER REFERENCES status_effects(id)
   creature_id   INTEGER REFERENCES creatures(id)
   quantity      INTEGER NOT NULL DEFAULT 1   -- create_item / summon count
 ```
@@ -313,8 +321,8 @@ outcomes               -- one entry in a set
 Attachment - a source points at ONE set:
 
 ```
-items          ADD COLUMN outcome_set_id INTEGER REFERENCES outcome_sets(id)   -- replaces effect_id/value1/value2
-spells         ADD COLUMN outcome_set_id INTEGER REFERENCES outcome_sets(id)   -- owned by spell_system.md
+items          ADD COLUMN outcome_set_id INTEGER REFERENCES spell_outcome_sets(id)   -- replaces effect_id/value1/value2
+spells         ADD COLUMN outcome_set_id INTEGER REFERENCES spell_outcome_sets(id)   -- owned by spell_system.md
 ```
 
 The item's TRIGGER (`items.effect_type`, `effect_trigger` enum) stays on the item. That was the right
@@ -335,8 +343,8 @@ Grown as behaviours land. v1 candidates, in dependency order:
 | 3 | `restore_pool` | which pool via a small `pool` column or three kinds; covers SP/MP restore |
 | 4 | `drain_pool` | same |
 | 5 | `satiate_hunger` | today's `item_effect::satiate_hunger`, preserved exactly |
-| 6 | `apply_condition` | sect. 7 |
-| 7 | `remove_condition` | sect. 7 (Cure, the warm potion, Cancellation with a wildcard) |
+| 6 | `apply_status` | sect. 7 |
+| 7 | `remove_status` | sect. 7 (Cure, the warm potion, Cancellation with a wildcard) |
 | 8 | `create_item` | sect. 6 |
 | 9 | `summon` | creature spawn from a template |
 | 10 | `teleport` | the existing `recall_player` / warp path |
@@ -355,7 +363,7 @@ it without change.
 ### Ordering
 
 `ordinal` within a set, applied low to high, and the order MATTERS: Ice Strike must deal its damage
-before it applies frozen, because a killed target should not be left with a condition on a corpse.
+before it applies frozen, because a killed target should not be left with a status effect on a corpse.
 Ordering is data; the loop that walks it is code.
 
 ### The seam with `spells` - one collision to arbitrate
@@ -388,7 +396,7 @@ down. **Neither side should implement until this is settled.**
 |---|---|---|
 | `kind` | **ENUM OF IMPLEMENTED BEHAVIOUR** | a new value needs C++ and a new `case`. |
 | `target` | **ENUM OF IMPLEMENTED BEHAVIOUR** | a new targeting shape needs C++. |
-| `item_id`, `condition_id`, `creature_id` | **REFERENCE** | any existing row is free; a NEW condition is data only if it composes existing gates (sect. 7). |
+| `item_id`, `status_effect_id`, `creature_id` | **REFERENCE** | any existing row is free; a NEW status effect is data only if it composes existing gates (sect. 7). |
 | `ordinal`, `radius`, `chance_pct`, `roll_group`, `roll_weight`, `magnitude_*`, `duration_ms`, `tick_ms`, `quantity` | **FREE VALUE** | pure data, validated for range only. |
 
 So, stated plainly: **a new spell or item that combines existing kinds is DATA - a set row and some
@@ -412,7 +420,7 @@ in one column. Nothing in the data says which applies; you must read the C++ swi
 mis-typed `value4` on a Create row silently makes an item nobody intended, and no layer of the system
 can tell.
 
-**(2) Table per kind** - `outcome_damage`, `outcome_condition`, `outcome_create_item`, ... Every
+**(2) Table per kind** - `outcome_damage`, `outcome_status`, `outcome_create_item`, ... Every
 column is meaningful, every FK is real, and a bad row cannot be expressed. The cost: a set is no
 longer one ordered list but a union across N tables with a shared ordinal, which means N queries or
 a view per load, N loader functions, and an N+1 problem the day someone adds a kind. Also, the
@@ -421,7 +429,7 @@ parameter space is *mostly shared* - look at sect. 3: nearly every kind uses the
 columns N times to isolate the two or three that genuinely differ.
 
 **(3) One table, NAMED and TYPED nullable columns** (sect. 4). Each column has exactly one meaning
-forever. `magnitude_dice` is always a dice count. `item_id` is always an item. Unused columns are
+forever. `magnitude_min` is always a lower bound. `item_id` is always an item. Unused columns are
 NULL or 0 for kinds that do not need them.
 
 ### RECOMMENDATION: (3), and here is what makes it right HERE
@@ -429,24 +437,24 @@ NULL or 0 for kinds that do not need them.
 - **The parameter space is small and largely shared.** The union of columns is about twelve, not
   sixty. Design (2) pays a structural cost to isolate three columns.
 - **Foreign keys are already enforced.** `src/shared/db/database.cpp:422` runs
-  `PRAGMA foreign_keys = ON` on every connection. So `item_id`, `condition_id` and `creature_id` are
+  `PRAGMA foreign_keys = ON` on every connection. So `item_id`, `status_effect_id` and `creature_id` are
   checked by SQLite itself the moment a migration runs. Design (1) cannot have this - an untyped
   `ref_id` cannot carry a foreign key at all. **That single fact is most of the argument.**
-- **It reads correctly with no code open.** `SELECT * FROM outcomes WHERE set_id = ...` tells you
+- **It reads correctly with no code open.** `SELECT * FROM spell_outcomes WHERE set_id = ...` tells you
   what a spell does. Under design (1) it tells you twelve integers.
 - **It stays one ordered list.** Ordering across kinds is the thing the outcome system exists to
-  express (damage, then condition, then item drop), and design (2) makes that the hard case.
+  express (damage, then status effect, then item drop), and design (2) makes that the hard case.
 
 ### How a bad row is caught - three gates, named
 
 1. **Seed time (SQLite, automatic).** Foreign keys reject a reference to a nonexistent item,
-   condition or creature. `CHECK` constraints reject out-of-range scalars:
+   status effect or creature. `CHECK` constraints reject out-of-range scalars:
    `CHECK(chance_pct BETWEEN 0 AND 100)`, `CHECK(radius >= 0)`, `CHECK(kind BETWEEN 0 AND <max>)`,
    `CHECK(tick_ms = 0 OR duration_ms > 0)`. A migration with a bad row fails to apply. This catches
    shape.
-2. **Boot time (a validator in the service that loads outcomes).** A per-kind table of REQUIRED and
+2. **Boot time (a validator in the service that loads spell_outcomes).** A per-kind table of REQUIRED and
    FORBIDDEN columns, checked once at load: `create_item` requires `item_id` and forbids
-   `condition_id`/`creature_id`; `apply_condition` requires `condition_id` and a non-zero
+   `status_effect_id`/`creature_id`; `apply_status` requires `status_effect_id` and a non-zero
    `duration_ms`; `damage` requires a non-zero magnitude and forbids all three references. A failing
    row is logged at `error` with its id and **dropped from the loaded catalog** - the source that
    referenced it then resolves nothing rather than resolving something wrong. This catches semantics.
@@ -467,9 +475,9 @@ makes a Dagger. No schema catches that; a reviewer does.
 Not by a special case. Two rows:
 
 ```
-outcome_sets:  (n, 'create_food')
+spell_outcome_sets:  (n, 'create_food')
 
-outcomes:
+spell_outcomes:
   set_id=n  ordinal=1  kind=create_item  target=target_tile
             item_id=13 (meat)   quantity=1  roll_group=1  roll_weight=1
   set_id=n  ordinal=1  kind=create_item  target=target_tile
@@ -487,7 +495,7 @@ its place because both `create_item` and `summon` need it (and loot tables will 
 
 ### Quantity
 
-`outcomes.quantity`. Stacking is already handled - `grant_item`
+`spell_outcomes.quantity`. Stacking is already handled - `grant_item`
 (`src/server/world_runtime.cpp:3975`, declared `world_runtime.h:554`) merges into existing stacks up
 to `max_stack` and mints rows for the remainder, exactly like a pickup.
 
@@ -523,7 +531,7 @@ buyback). The outcome runner must make the same check. Policy, in order:
 (`0003_ground_items.sql`: *"a drop onto a full tile is rejected, never silently destroyed"*) - same
 rule.
 
-### Can a created item carry outcomes of its own?
+### Can a created item carry spell_outcomes of its own?
 
 Yes, and for free. The created thing is an ordinary `items` row and carries whatever
 `outcome_set_id` its definition has. Meat (13) already runs `satiate_hunger`
@@ -535,24 +543,27 @@ resolve that item's set - only using it does.
 
 ---
 
-## 7. (E) Conditions on entities
+## 7. (E) Status effects on entities
 
-### Confirmed: there is no status/condition system in this codebase
+### Confirmed: there is no status-effect system in this codebase
 
 I checked and found nothing:
 
 - `src/shared/game/entity.h` - the shared simulation entity has id, display id, faction,
   invulnerable, direction, tile, slide/lunge state, and the action/animation machine. No status,
-  condition, buff, debuff or timer of any kind.
+  status effect, buff, debuff or timer of any kind.
 - `src/shared/net/protocol.h` - `entity_appeared` (:1321) carries faction, engagement, invulnerable,
-  criminal_count, dead, worn. No condition field. There is no condition message anywhere in the file.
-- `grep -ri "poison|frozen|paralyz|status_effect|condition" src/` returns only unrelated hits: a
+  criminal_count, dead, worn. No status effect field. There is no status effect message anywhere in the file.
+- `grep -ri "poison|frozen|paralyz|status_effect|status effect" src/` returns only unrelated hits: a
   comment about a shape being "frozen" in `spell_player.h:245`, a poison-recolour example in an
   `effect_player.h:270` comment, and client render/dialog code.
 
 **One correction to the brief:** `design/combat_design.md` sect. 8 SPECIFIES a message
-`entity_status_changed { faction, engagement, criminal, stance }` - but it was never built, and in
-any case that "status" is identity, not condition. The name is now taken by something that does not
+`entity_status_effects {   // NOT entity_status_changed - that name is TAKEN by a live
+                          // message (mutable identity), built in the PvP milestone.
+                          // This document's claim that the name is unused is STALE.
+entity_status_effects_body { faction, engagement, criminal, stance }` - but it was never built, and in
+any case that "status" is identity, not status effect. The name is now taken by something that does not
 exist, which is worth knowing before naming a new message.
 
 ### What it needs
@@ -560,15 +571,15 @@ exist, which is worth knowing before naming a new message.
 **Where the truth lives: the SERVER, and only the server.**
 
 ```
-// world.db - the catalog (a new condition is a ROW when it only combines existing gates)
-conditions
-  id                INTEGER PRIMARY KEY   -- condition_kind enum code; stable, never renumbered
-  internal_name     TEXT NOT NULL UNIQUE  -- 'poisoned', 'frozen', ...; localization 'condition.<internal_name>.name'
-  exclusive_group   INTEGER NOT NULL DEFAULT 0  -- two conditions in one non-zero group cannot coexist
+// world.db - the catalog (a new status effect is a ROW when it only combines existing gates)
+status_effects
+  id                INTEGER PRIMARY KEY   -- status_effect_kind enum code; stable, never renumbered
+  internal_name     TEXT NOT NULL UNIQUE  -- 'poisoned', 'frozen', ...; localization 'status effect.<internal_name>.name'
+  exclusive_group   INTEGER NOT NULL DEFAULT 0  -- two status_effects in one non-zero group cannot coexist
   reapply_policy    INTEGER NOT NULL DEFAULT 0  -- 0 refuse (the 1999 default), 1 refresh, 2 overwrite (poison), 3 stack
   max_stacks        INTEGER NOT NULL DEFAULT 1
   default_tick_ms   INTEGER NOT NULL DEFAULT 0
-  -- the GATES it imposes, as columns. A new condition that only combines these is DATA.
+  -- the GATES it imposes, as columns. A new status effect that only combines these is DATA.
   blocks_move       INTEGER NOT NULL DEFAULT 0
   blocks_attack     INTEGER NOT NULL DEFAULT 0
   blocks_cast       INTEGER NOT NULL DEFAULT 0
@@ -579,50 +590,50 @@ conditions
 
 The gate columns are the key design move. `blocks_move` + `blocks_cast` on one row IS Paralyze; a row
 with only `speed_scale_pct = 150` IS the 1999 Frozen; a row with `tick_ms` + `damage_floor_hp = 1` IS
-Poison. Three of the original's four conditions are then pure data. A condition needing a gate that
+Poison. Three of the original's four status_effects are then pure data. A status effect needing a gate that
 is not a column - "reflects damage", "cannot be healed" - is CODE, one new column and one check.
 
 **Runtime state: server memory, on the session and the npc, NOT on the shared entity.**
 
 ```
-struct active_condition {
-    int  kind;              // conditions.id
+struct active_status {
+    int  kind;              // status_effects.id
     int  magnitude;         // e.g. the poison level -> dice(1, magnitude) per tick
     int  stacks;
     double expires_at;      // world-loop seconds; the same clock combat already uses
     double next_tick_at;
     std::uint32_t source_id; // who applied it (credit for a kill, and PvP attribution)
 };
-// client_session gains: std::vector<active_condition> conditions;
-// npc            gains: std::vector<active_condition> conditions;
+// client_session gains: std::vector<active_status> status_effects;
+// npc            gains: std::vector<active_status> status_effects;
 ```
 
 It must NOT go on `hb::shared::game::entity`. That type is the shared simulation core compiled into
-the client, and putting condition state there invites the client to own or extrapolate it. **The
+the client, and putting status effect state there invites the client to own or extrapolate it. **The
 client is the RENDERER; the server is the COMPOSER.** The original got this right by accident -
-`m_cMagicEffectStatus` exists only on the server, and the client keeps no condition state at all
+`m_cMagicEffectStatus` exists only on the server, and the client keeps no status effect state at all
 (sect. 3).
 
 Vectors, not a fixed array. The original's `char[100]` indexed by magic type wasted 100 bytes per
-entity for a handful of live conditions and hard-coupled the condition id space to the spell type id
+entity for a handful of live status_effects and hard-coupled the status effect id space to the spell type id
 space - which is exactly the coupling this design is trying to remove.
 
 **Ticking: in the existing world loop, one sweep.**
 
 The loop already sweeps creatures, ground-item despawn and regen with `now` in seconds. A
-`tick_conditions(now)` pass walks entities with a non-empty vector: fire any `next_tick_at <= now`
+`tick_status_effects(now)` pass walks entities with a non-empty vector: fire any `next_tick_at <= now`
 (re-arming it by `tick_ms`), then drop any `expires_at <= now` and broadcast the change. This is the
 same structure as the original's `DEF_DELAYEVENTTYPE_MAGICRELEASE` list (`Game.cpp:30228`) but
 per-entity, which removes the original's need to scan a global 
-event list to find one target's conditions.
+event list to find one target's status_effects.
 
-Cost note: the sweep touches only entities that HAVE conditions, so it is free in the common case.
+Cost note: the sweep touches only entities that HAVE status_effects, so it is free in the common case.
 
-**Persistence: NO. Conditions are cleared on logout.**
+**Persistence: NO. Status effects are cleared on logout.**
 
 The original did not persist them (verified in sect. 3: `Client.cpp:137,146-147` zeroes, and the
 datafile decoder never restores). Recommend matching it, for three reasons: it is authentic; it
-avoids a `player_conditions` table plus login reconciliation for state whose longest 1999 duration is
+avoids a `player_status_effects` table plus login reconciliation for state whose longest 1999 duration is
 120 seconds; and the exploit it enables is trivially small (relogging to shed a poison) compared with
 the cost of getting expiry-across-a-server-restart right. Flagged as an open question in sect. 10 in
 case the user wants otherwise.
@@ -630,13 +641,13 @@ case the user wants otherwise.
 **Reaching the client: an explicit list, not a bitfield.**
 
 ```
-entity_conditions {           // server -> client, broadcast to observers
+entity_status_changed {           // server -> client, broadcast to observers
     object_id,
-    conditions: [ { condition_id: u16, stacks: u8, remaining_ms: u32 } ]
+    status_effects: [ { status_effect_id: u16, stacks: u8, remaining_ms: u32 } ]
 }
 ```
 
-Sent when an entity's condition set CHANGES, and folded into `entity_appeared` so an observer
+Sent when an entity's status effect set CHANGES, and folded into `entity_appeared` so an observer
 arriving after the fact still sees the poison aura. The 1999 game packed this into one `m_iStatus`
 int of aura bits; `design/combat_design.md` sect. 8 already states this project's opposite
 preference - *"explicit fields, not a bitfield"* - and the same reasoning applies: 32 bits runs out,
@@ -644,13 +655,13 @@ and a bit cannot carry stacks or a remaining time.
 
 **What the client does with it, and only this:**
 
-- picks an `fx.*` aura or a body tint per `condition_id`, from client data (`spells.json`'s sibling
-  or a small `conditions.json`), exactly as the original tinted a frozen body blue
+- picks an `fx.*` aura or a body tint per `status_effect_id`, from client data (`spells.json`'s sibling
+  or a small `status_effects.json`), exactly as the original tinted a frozen body blue
   (`reference/original/Client/Game.cpp:9613`);
-- shows a HUD icon row for the local player's own conditions;
+- shows a HUD icon row for the local player's own status_effects;
 - uses `remaining_ms` for an icon countdown ring **only**. It is a display hint, not a timer that
-  decides anything. The server's next `entity_conditions` is the truth, and the client must not
-  remove a condition on its own when the countdown reaches zero - it should hold the last known state
+  decides anything. The server's next `entity_status_changed` is the truth, and the client must not
+  remove a status effect on its own when the countdown reaches zero - it should hold the last known state
   until told otherwise.
 - The client NEVER blocks an action because it believes an entity is paralyzed. It may grey a button
   for feel, but the server refuses the request regardless, the same way the existing move/attack
@@ -667,16 +678,16 @@ mitigation helper:
 
 | site | file:line | what it does |
 |---|---|---|
-| `mitigated_damage` | `src/server/world_runtime.cpp:2486` | percentage defense mitigation, floored at 1. The ONE shared piece. |
+| `mitigated_damage` | `src/server/world_runtime.cpp:2788` | percentage defense mitigation, floored at 1. The ONE shared piece. |
 | `handle_attack` | `world_runtime.cpp:2522` | player -> creature: rolls, mitigates, subtracts, broadcasts, kills |
 | `creature_attack` | `world_runtime.cpp:2742` | creature -> player: `target.current_hp -= damage`, flinch, `attack_event`, `entity_hp` push, `kill_player` |
 | `creature_attack_creature` | `world_runtime.cpp:2804` | creature -> creature |
 
-Healing has exactly one site: `apply_item_effect` (`world_runtime.cpp:1878`), which rolls
+Healing has exactly one site: `apply_item_effect` (`world_runtime.cpp:2184`), which rolls
 `[effect_value1, effect_value2]`, clamps to `max_hp`, and pushes `entity_hp` by hand.
 
-Death is `kill_player` (`:3070`) / `kill_creature` (`:2880`). The broadcast is `attack_event`
-(`protocol.h:1438`); the bar update is `entity_hp` (`:1462`).
+Death is `kill_player` (`:3607`) / `kill_creature` (`:3417`). The broadcast is `attack_event`
+(`protocol.h:1555`); the bar update is `entity_hp` (`:1579`).
 
 ### RECOMMENDATION: extract one function first, then build on it
 
@@ -690,9 +701,14 @@ It owns, in one place:
 - clamping to `[0, max_hp]`;
 - the `invulnerable` check (`combat_design.md` sect. 10: *"blocks ALL damage sources (melee, future
   AoE/DoT/knockback), checked before any damage type"*);
-- the `damage_allowed` zone rule INCLUDING the DoT carve-out already specified in
-  `combat_design.md` sect. 6 - *"damage-over-time (poison) still ticks, but poison floors the victim
-  at 1 HP"* - which matches the original exactly (`Game.cpp:33121`);
+- ~~the `damage_allowed` zone rule~~ **CORRECTED 2026-09-05, user-directed - see `spells.md` 4.31.**
+  The zone rule does NOT belong here. It gates a PLAYER'S ACTION, not the arrival of damage: a
+  creature may damage a player and a player may damage a creature inside a no-damage zone, and
+  keepers are expected to attack hostile wild creatures that stray into town. Putting the check in
+  this function would suppress all of that. It belongs at the player-action gate - `handle_attack`,
+  where it already lives, and the spell cast validation, where it is gate 7. The DoT carve-out
+  (`combat_design.md` sect. 6: poison still ticks but floors the victim at 1 HP) is a property of
+  the poison outcome, applied where poison is resolved;
 - the `entity_hp` push;
 - the death branch: `kill_player` / `kill_creature`, and the kill credit that decides experience and
   the criminal brand.
@@ -739,11 +755,11 @@ A poisoned dagger, on hit:
 
 1. `handle_attack` resolves the swing and calls `apply_health_delta` for the weapon damage.
 2. The weapon's `outcome_set_id` runs against the same target: one entry,
-   `kind = apply_condition`, `condition_id = poisoned`, `chance_pct = 25`, `magnitude = 10`,
+   `kind = apply_status`, `status_effect_id = poisoned`, `chance_pct = 25`, `magnitude = 10`,
    `duration_ms = 60000`, `tick_ms = 12000`.
-3. `tick_conditions` fires `dice(1,10)` through `apply_health_delta` every 12 s, floored at 1 HP by
-   the condition's `damage_floor_hp`.
-4. Applying and expiring each broadcast `entity_conditions`; the client tints and shows an icon.
+3. `tick_status_effects` fires `dice(1,10)` through `apply_health_delta` every 12 s, floored at 1 HP by
+   the status effect's `damage_floor_hp`.
+4. Applying and expiring each broadcast `entity_status_changed`; the client tints and shows an icon.
 
 Neither flow contains a special case for either content item.
 
@@ -756,14 +772,14 @@ Neither flow contains a special case for either content item.
    later. The cache resync it forces is a designed-for event.
 2. **Does poison survive a logout?**
    *Recommend no*, matching the original (verified, sect. 3). If the user wants it persisted, it is a
-   `player_conditions` table plus login reconciliation, and the hard part is deciding what a 90-second
+   `player_status_effects` table plus login reconciliation, and the hard part is deciding what a 90-second
    poison means after a 12-hour offline gap.
-3. **Reapply policy per condition - refuse, refresh, or overwrite?**
-   The original used BOTH: poison overwrites level and resets the clock; every other condition
+3. **Reapply policy per status effect - refuse, refresh, or overwrite?**
+   The original used BOTH: poison overwrites level and resets the clock; every other status effect
    refuses while active. *Recommend the `reapply_policy` column* (sect. 7) seeded to match the
-   original per condition, rather than picking one global rule.
-4. **Does a condition stack?**
-   The original never stacked anything. *Recommend `max_stacks = 1` for every v1 condition*, with the
+   original per status effect, rather than picking one global rule.
+4. **Does a status effect stack?**
+   The original never stacked anything. *Recommend `max_stacks = 1` for every v1 status effect*, with the
    column present so a later design can use it without a migration to the runtime struct.
 5. **Summon's species ladder - the original scaled it by the caster's Magery skill**
    (`dice(1, magery/10)`, floored at `magery/20`, `Game.cpp:19232`). A weighted `roll_group` cannot
@@ -773,7 +789,7 @@ Neither flow contains a special case for either content item.
 6. **Does `chance_pct` roll per target, or once for the whole area?**
    *Recommend per target.* The original's per-target resistance rolls (`bCheckResistingMagicSuccess`
    inside every area loop) behave this way, and it is what a player expects.
-7. **Magic resistance - is it a property of the outcome, of the condition, or of the target?**
+7. **Magic resistance - is it a property of the outcome, of the status effect, or of the target?**
    The original made it the TARGET's (skill 23 + item PR + a magic-resist roll before nearly every
    hostile outcome). *Recommend keeping it on the target*, applied by the outcome runner before an
    entry lands, so no outcome row has to carry a resistance knob. This overlaps
@@ -786,10 +802,10 @@ Neither flow contains a special case for either content item.
    to observers. *Recommend a separate design when the outcome system is landed*; the schema in
    sect. 4 already holds it as a kind with `duration_ms` plus a reference.
 10. **Where does the outcome catalog live in the cache?** Items and item_effects are already cached
-    resources (`design/plans/partial/cache-system.md`). The client needs `conditions` (to draw them) but
-    arguably not `outcomes` (the server resolves them) - except for the tooltip line "Heals 5-35 HP",
-    which needs the magnitude. *Recommend caching `outcomes` and `conditions` as structure resources,
-    plus a `loc_condition` string resource keyed `condition.<internal_name>.name`* - the same
+    resources (`design/plans/partial/cache-system.md`). The client needs `status_effects` (to draw them) but
+    arguably not `spell_outcomes` (the server resolves them) - except for the tooltip line "Heals 5-35 HP",
+    which needs the magnitude. *Recommend caching `spell_outcomes` and `status_effects` as structure resources,
+    plus a `loc_status` string resource keyed `status_effect.<internal_name>.name`* - the same
     three-part shape `spell_decisions.md` sect. 2 sets out for `loc_spell`. It also lets the tooltip
     stop shipping `effect_value1/2` on the wire, per that plan's stated goal.
 11. **Do damage / hit count / area live on `spells` or on the outcome set?** See sect. 4's seam
@@ -806,7 +822,7 @@ Neither flow contains a special case for either content item.
 1. **`entity_status_changed` is specified but does not exist.** `design/combat_design.md` sect. 8
    lists it as a wire addition (`{ faction, engagement, criminal, stance }`); there is no such struct
    in `src/shared/net/protocol.h`. Identity changes evidently ride `entity_appeared` instead. The
-   doc should be corrected, and the name should be considered taken-but-unused before a condition
+   doc should be corrected, and the name should be considered taken-but-unused before a status effect
    message is named near it.
 2. **`item_effect` and `effects.json` collide today, before any new work.** The word already carries
    two meanings in the shipped codebase (`src/shared/game/item.h:115` vs

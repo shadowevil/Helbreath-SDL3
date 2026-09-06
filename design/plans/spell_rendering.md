@@ -33,13 +33,18 @@ do with it is mine. Every packet named here is a requirement on them, not a deci
 - [A. What the renderer can already do](#a-what-the-renderer-can-already-do)
 - [B. The render contract](#b-the-render-contract)
 - [C. Multi-hit rendering](#c-multi-hit-rendering)
-- [D. Status conditions on screen](#d-status-conditions-on-screen)
+- [D. Status effects on screen](#d-status-status_effects-on-screen)
 - [E. Casting feedback](#e-casting-feedback)
 - [F. What the mockup must show](#f-what-the-mockup-must-show)
 - [G. Open questions](#g-open-questions)
 - [H. Findings and discrepancies spotted on the way](#h-findings-and-discrepancies-spotted-on-the-way)
 
 ---
+
+> **SUPERSEDED IN PLACES - 2026-09-05.** `spells.md` sect. 4 is canonical and later. B.1's
+> `spell_cast_resolved` + `beats[]` shape WON and is the contract; B.4's cache dependency is right
+> but `display_id` is TEXT. Beats cull at the client's TILE RENDER radius, not the visible edge
+> (4.24). A timed state is a `status_effect`.
 
 ## 0. The starting fact, and the principle that decides everything
 
@@ -135,7 +140,7 @@ Verified by grep across `effect_player.cpp` and `spell_player.cpp` (zero matches
    instance is spawned at a fixed world point and stays there. `spell_player::cast()`
    (`spell_player.h:66-67`) takes `(spell_id, dir, from_x, from_y, to_x, to_y, launch_height)` -
    pixels, not entities. A buff that should ride a walking player cannot be expressed at all.
-   **This is the single biggest gap for status conditions (section D).**
+   **This is the single biggest gap for status status_effects (section D).**
 2. **Modifying an ENTITY sprite.** `entity_renderer` (`src/client/entity_renderer.h:39-44`) offers
    `draw_with_alpha` and nothing else. There is no colour-mod draw, so the 1999 frozen look (a
    blue-shifted body) has no path today.
@@ -151,7 +156,7 @@ Verified by grep across `effect_player.cpp` and `spell_player.cpp` (zero matches
    Earth Shock Wave shook the camera by distance (`SetCameraShakingEffect(sDist)`,
    `reference/original/Client/Game.cpp:6616`). Ours does not.
 
-Items 1-4 are the status-condition work. Item 5 is the multi-hit work. Item 6 is optional polish.
+Items 1-4 are the status-status effect work. Item 5 is the multi-hit work. Item 6 is optional polish.
 
 ### A.3 The four 1999 draw switches, and where they are
 
@@ -258,7 +263,7 @@ caster, `40466-40481` for observers).
 
 | field | notes |
 | --- | --- |
-| `cast_id` (u32) | so later outcomes and a cancel can reference this cast |
+| `cast_id` (u32) | so later spell_outcomes and a cancel can reference this cast |
 | `caster_object_id`, `spell_display_id` | - |
 | `origin_x`, `origin_y` (tiles) | where the visuals launch from; usually the caster's tile, but a sky strike is not |
 | `facing` (0-7) | re-sent: the caster may have turned between begin and resolve |
@@ -347,7 +352,7 @@ does not answer this question - the original simply never had the problem.
 **Option 1 - one message, client sequences from `spells.json`.** Cheapest: one packet. But the
 client's own content file then decides how many beats Blizzard has and how far apart. If the server
 later resolves Blizzard over 12 points and the client's data says 24, the player watches 24 impacts
-for 12 outcomes. The client is authoring something the player can see and the server disagrees with.
+for 12 spell_outcomes. The client is authoring something the player can see and the server disagrees with.
 That is the principle violated, not bent.
 
 **Option 2 - one message per tick.** Perfectly truthful; every beat is server-timed and
@@ -402,7 +407,7 @@ staggering is worth keeping and the server can roll it as easily as we can.
 
 ---
 
-## D. Status conditions on screen
+## D. Status effects on screen
 
 ### D.1 The three drawing idioms, taken from 1999
 
@@ -424,14 +429,14 @@ something that must be legible in a crowd.
 
 Two details of the 1999 aura are worth copying deliberately. The frame index comes from a GLOBAL
 counter (`_tmp_iEffectFrame % 21`), not a per-entity clock - so ten poisoned players pulse in
-unison, which costs nothing and reads as one condition rather than ten. And the offset is
+unison, which costs nothing and reads as one status effect rather than ten. And the offset is
 `_iAttackerHeight[sOwnerType]`, a per-entity-type body height, not a silhouette measurement per
 frame - so the aura does not bob with the walk cycle. The say-bubble anchor made the same call for
 the same reason (`src/client/say_bubbles.h:30-35`).
 
 ### D.2 The recommendation
 
-| condition | idiom | art |
+| status effect | idiom | art |
 | --- | --- | --- |
 | frozen | body tint, blue-shifted | none needed (code) |
 | poison | aura sprite behind/over the body | `poison_cloud_small` - 21 frames, present in `effects.hba`, currently unused by any spell. This IS the 1999 sheet |
@@ -456,7 +461,7 @@ decision for the user, and the mockup should offer it.
 - **Nothing else. No periodic refresh, no heartbeat, no duration.**
 
 The duration is the important omission. A duration on the wire would be a client-side timer, and a
-client-side timer is the client deciding when a condition ends. It will be wrong - a resist, a
+client-side timer is the client deciding when a status effect ends. It will be wrong - a resist, a
 cure, a cancellation, a death, a re-application all move the end - and it will be wrong invisibly,
 because the entity will simply stop looking frozen while the server still thinks it is. **The
 server clears the bit and the client stops drawing. That is the whole mechanism.**
@@ -498,7 +503,7 @@ Small, and all of it is item 1-4 from A.2:
 2. A per-entity aura slot: at most one looping effect instance per status bit, drawn at the entity's
    foot anchor plus its type's body height, on a global frame counter, torn down with the entity.
 3. `entity_renderer::draw_with_tint(subject, x, y, color)` beside the existing `draw_with_alpha`.
-4. A status-to-idiom table in one place, so adding a condition is one row.
+4. A status-to-idiom table in one place, so adding a status effect is one row.
 
 No new art is required for frozen or paralyzed. No render-time scaling is required for any of it -
 the aura sheets are already baked at world scale.

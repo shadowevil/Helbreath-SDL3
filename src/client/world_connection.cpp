@@ -7,6 +7,9 @@
 #include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
 
 #include <cstddef>
+#include <cstdint>
+#include <format>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -104,27 +107,36 @@ constexpr std::pair<message_id, std::string_view> message_type_names[] = {
 	{message_id::preload_request, "preload_request"},
 	{message_id::preload_response, "preload_response"},
 	{message_id::preload_cancel, "preload_cancel"},
+	{message_id::spell_cast_request, "spell_cast_request"},
+	{message_id::spell_cast_begin, "spell_cast_begin"},
+	{message_id::spell_cast_resolved, "spell_cast_resolved"},
+	{message_id::spell_hit, "spell_hit"},
+	{message_id::spell_learned, "spell_learned"},
+	{message_id::entity_status_effects, "entity_status_effects"},
 };
 
-constexpr std::string_view unknown_message_type = "unknown";
+constexpr std::string_view unnamed_message_type = "unknown"; // a payload too short to carry an id at all
 
-// The name of a received/queued message, or "unknown" for a payload too short to carry an id or an
-// id no longer in the enum.
-[[nodiscard]] std::string_view message_type_name(const hb::shared::net::message& carried)
+// The name of a received/queued message. An id the table does not list falls back to its HEX VALUE
+// ("0x00bc") rather than a constant "unknown": five spell messages once arrived as five identical
+// "unknown" lines, which told a reader neither which message it was nor that there were five different
+// ones - so the fallback now still identifies the packet, and a missing table row costs a lookup in
+// protocol.h instead of a re-run with instrumentation.
+[[nodiscard]] std::string message_type_name(const hb::shared::net::message& carried)
 {
 	const auto id = hb::shared::net::peek_message_id(carried);
 	if (!id.has_value())
 	{
-		return unknown_message_type;
+		return std::string(unnamed_message_type);
 	}
 	for (const auto& [known, name] : message_type_names)
 	{
 		if (known == *id)
 		{
-			return name;
+			return std::string(name);
 		}
 	}
-	return unknown_message_type;
+	return std::format("0x{:04x}", static_cast<std::uint16_t>(*id));
 }
 
 // Records one packet crossing the world socket. `journal_type` is packet_in or packet_out. (Not

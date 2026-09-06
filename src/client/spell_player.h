@@ -49,11 +49,14 @@ public:
 	// Preload the effects every spell composes (so each per-frame draw is a pure lookup). Call after load().
 	void preload(renderer& target, asset_archives& archives);
 
-	// A spell's identity for the spell book: its display_id and its raw interim name (server names later).
+	// A spell's identity in the display catalog: its display_id, and nothing else. The NAME used to sit
+	// here as "raw interim text"; it is now server-authored content resolved through the content cache by
+	// this same id ('spell.<id>.name' - design/plans/spells.md 4.2), so the interim field is gone rather
+	// than left as a second answer nobody updates. The raw fallback for an undelivered string IS this id,
+	// which is the localization rule working: an un-localized book reads `blizzard`.
 	struct spell_entry
 	{
 		std::string id;
-		std::string name;
 	};
 	[[nodiscard]] const std::vector<spell_entry>& spells() const { return m_list; }
 
@@ -65,6 +68,19 @@ public:
 	// unknown id.
 	void cast(std::string_view spell_id, hb::shared::game::direction dir, double from_x, double from_y,
 	          double to_x, double to_y, double launch_height);
+
+	// Play ONE beat of a SERVER-RESOLVED cast: one authored shot of `spell_id`, landing at (to_x, to_y)
+	// `delay_seconds` from now, launched from (from_x, from_y). This is cast()'s twin for the wire path -
+	// where cast() invents a footprint and a rhythm from def.count / def.spread / def.jitter, a resolved
+	// cast already carries both (spell_cast_resolved's beat list), and those are the tiles the damage
+	// actually landed on. Inventing a second footprint on top would draw ice where nothing was hit.
+	//
+	// `variant` is the beat's authored look (0 = default), applied as the layer groups' cast pick.
+	// `play_launch_sound` marks the FIRST beat of a resolve so the throw sounds once, not once per tile.
+	// No-op for an unknown id.
+	void cast_beat(std::string_view spell_id, hb::shared::game::direction dir, double from_x, double from_y,
+	               double to_x, double to_y, double launch_height, double delay_seconds, int variant,
+	               bool play_launch_sound);
 
 	// Seconds the caster must stand still for `spell_id`: its authored `cast_seconds` when set, else
 	// derived from how long its jitter chain streams for (no jitter = 0, instant). The in-game screen
@@ -405,7 +421,6 @@ private:
 	struct spell_def
 	{
 		std::string id;
-		std::string name;              // raw interim display text (server-authored names come later)
 		double speed_tiles = 9.0;      // MOVEMENT speed (tiles/sec): projectiles cross the gap at this, and
 		                               // impacts wait this long to fire (flight = distance / speed).
 		int count = 1;                 // volley: how many shots the cast fires
@@ -558,6 +573,20 @@ private:
 	// Rebuilds one bolt's channel and forks into the instance, from the same seed the draw used to roll
 	// inline. Called once per frame from update(), before anything reads the geometry.
 	static void rebuild_bolt_geometry(live_fx& fx, double life);
+
+	// Lay ONE shot of a cast: its projectile layers, then the impact layers they cause, with all the
+	// timing that sits between the two (flight, a falling layer's own clock, a beam's contact moment).
+	// Shared by cast() - which calls it once per volley shot at a point it scattered itself - and by
+	// cast_beat(), which calls it once at a point the SERVER chose. Extracting it is what keeps those two
+	// paths identical below the aim: everything about how a shot is timed and layered is decided here and
+	// only here, so a wire-driven cast cannot drift from a locally composed one.
+	//
+	// `reaim` faces the missile along its OWN path rather than the cast direction (a scattered shot would
+	// otherwise fly sideways); `delay` is when this shot begins, and `proj_pick` / `impact_pick` are the
+	// already-resolved layer choices for the two groups.
+	void spawn_shot(const spell_def& def, int shot_index, hb::shared::game::direction dir, double from_x,
+	                double from_y, double shot_to_x, double shot_to_y, bool reaim, double delay,
+	                double launch_height, int proj_pick, int impact_pick, std::string_view impact_sound);
 
 	// Spawn one layer's emitter instances (its position offsets x count, each + scatter) into m_live, as
 	// projectile or impact. `start_delay` is when the instance begins - for an impact that is the whole of

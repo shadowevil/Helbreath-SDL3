@@ -8,6 +8,7 @@
 #include "map_service.h"
 #include "pending_entries.h"
 #include "shop_service.h"
+#include "spell_service.h"
 #include "sky_service.h"
 #include "world_runtime.h"
 
@@ -307,6 +308,15 @@ int run(int argc, char** argv)
 	{
 		return 1;
 	}
+
+	// Load the spell catalog, its outcome sets and the shared status catalog (world.db, migration 0055).
+	// The boot validator inside drops any outcome row whose kind does not carry the reference it needs,
+	// so a mis-authored spell is caught here rather than resolving something wrong at cast time.
+	spell_service spells;
+	if (!spells.load(world))
+	{
+		return 1;
+	}
 	const auto spawn = maps.resolve_spawn(hb::shared::game::starting_map_name,
 	                                      hb::shared::game::position_use_initial_point,
 	                                      hb::shared::game::position_use_initial_point,
@@ -379,8 +389,8 @@ int run(int argc, char** argv)
 	// outlives the runtime and its destructor gets the final flush even on an early return.
 	chat_log chat(parse_chat_log_config(config.value("chat_log", nlohmann::json::object())));
 
-	world_runtime runtime(player, gamedata, world, maps, creatures, items, dialogue, shops, sky, chat,
-	                      combat, leveling, ground, interserver_port, game_port, max_players);
+	world_runtime runtime(player, gamedata, world, maps, creatures, items, dialogue, shops, spells, sky,
+	                      chat, combat, leveling, ground, interserver_port, game_port, max_players);
 	const int code = runtime.run(run_seconds);
 
 	hb::shared::net::tcp_socket::shutdown();

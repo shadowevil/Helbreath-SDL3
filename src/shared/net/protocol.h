@@ -88,6 +88,21 @@ enum class message_id : std::uint16_t
 	stance_change_request = 0x00B7,  // client: I drew or sheathed my weapon (peace/combat pose)
 	facing_change_request = 0x00B8,  // client: I turned in place to face this direction
 	entity_facing_changed = 0x00B9,  // server: a visible entity turned in place (no step)
+	// spells (design/plans/spells.md 4.32 - the frozen wire contract). The client asks; the server
+	// judges, resolves and broadcasts; the client renders and decides nothing about outcome.
+	//
+	// NOTE the ids: 4.32 froze this block at 0x00B6-0x00BB, which was measured on 2026-09-06 to collide
+	// with four LIVE messages (entity_status_changed, stance_change_request, facing_change_request,
+	// entity_facing_changed, all above). The block is shifted by four into the first free contiguous run;
+	// every FIELD LAYOUT is exactly as 4.32 froze it. The sixth message is also RENAMED, because
+	// `entity_status_changed` is already taken by a shipping message meaning "this entity's mutable
+	// IDENTITY changed" - a different thing from the timed states a spell leaves behind.
+	spell_cast_request = 0x00BA,    // client: I am casting this spell, at this target / tile
+	spell_cast_begin = 0x00BB,      // server: <caster> started a wind-up (drives the rune circle, cast_ms)
+	spell_cast_resolved = 0x00BC,   // server: the cast landed - here is its whole beat schedule
+	spell_hit = 0x00BD,             // server: <spell> struck <target> for <amount> (flinch + number)
+	spell_learned = 0x00BE,         // server: you acquired a spell (never revokes - spells.md 4.17)
+	entity_status_effects = 0x00BF, // server: a visible entity's COMPLETE current status set
 	// client cache (design/plans/partial/cache-system.md): the client hash-validates its locally cached copies of
 	// server-authored static content and pulls only what changed. Handshaken once per loading phase (login
 	// for char-select resources, world-enter for in-world resources); the server can also push a fresh copy
@@ -1151,12 +1166,14 @@ enum class cache_resource : std::uint16_t
 	items = 2,             // structure: item definitions (display + enum codes + effect) - world-enter phase
 	creatures = 3,         // structure: creature templates (display_id + internal_name) - world-enter phase
 	npc_dialogue = 4,      // structure: NPC offerings + greetings + talk tree - world-enter phase
+	spells = 5,            // structure: spell definitions (display + gates + tooltip numbers) - world-enter
 	loc_archetype = 10,    // strings: 'archetype.*' names - char-select phase
 	loc_item = 11,         // strings: 'item.*' names + descriptions - world-enter phase
 	loc_effect = 12,       // strings: 'effect.*' description templates - world-enter phase
 	loc_map = 13,          // strings: 'map.*' names - world-enter phase
 	loc_creature = 14,     // strings: 'creature.*' names + '.role' titles - world-enter phase
 	loc_dialogue = 15,     // strings: 'dialogue.*' bodies + labels - world-enter phase
+	loc_spell = 16,        // strings: 'spell.*' names + descriptions - world-enter phase
 };
 
 // One item DEFINITION as the client cache carries it (cache_resource::items): everything the client needs to
@@ -1192,6 +1209,48 @@ struct item_cache_row
 	std::int32_t sell_price = 100;
 	std::int32_t buy_price = -1;
 	std::uint16_t max_durability = 0;
+};
+
+// One SPELL as the client cache carries it (cache_resource::spells): everything the client needs to draw
+// the spell book row, its tooltip and its ground preview, and to pace its own wind-up - and NOTHING it
+// could lie about. Sorted by id in the blob (see serialize_spells_blob).
+//
+// Three things are deliberately ABSENT (design/plans/spells.md 4.32): splash magnitudes, the caster-stat
+// scaling, the permission columns and retarget_each_tick. The client has no use for them and no authority
+// over them, and shipping them would only give a modified client something to lie about.
+//
+// The three tooltip numbers are RESOLVED SERVER-SIDE from the spell's outcome set at cache-build time, so
+// the client gets what it must display without ever seeing an outcome row. They are TOTALS a player sees
+// (magnitude + bonus), not the bare roll, because that is what a tooltip means.
+//
+// TRAP, and it is a real one: `area_x_tiles`/`area_y_tiles` here are the CLIENT'S ground-preview footprint
+// (half-extents, so 3/3 previews as 7x7). The RESOLVER reads spell_outcomes.radius, which never reaches
+// the client. The two agree today by authoring and could legitimately diverge tomorrow.
+struct spell_cache_row
+{
+	std::uint16_t id = 0;             // world.db spells(id) - what every gameplay message references
+	std::string spell_name;           // internal name (loc_spell key + raw fallback)
+	std::string display_id;           // client display catalog key (data/spells.json is STRING-keyed)
+	std::uint16_t behaviour = 0;      // spell_behaviour: 0 here means the client cannot render it at all
+	std::uint16_t target_kind = 0;    // spell_target: decides the cursor and what a click means
+	std::uint16_t area_shape = 0;     // spell_area: decides the ground preview under the cursor
+	std::uint16_t element = 0;        // damage_element: tints the book row and the damage number
+	std::uint16_t category = 0;       // spell_category: support | offensive | defensive
+	std::uint16_t required_int = 0;   // book gating (DISPLAY only - the server enforces it)
+	std::uint16_t required_level = 0;
+	std::int32_t mana_cost = 0;       // book display + the client's own pre-check
+	std::int32_t learn_cost = 0;
+	std::uint16_t circle = 0;         // the book page it sits on, stored as displayed (0-9)
+	std::uint16_t cast_ms = 0;        // the DEFAULT wind-up; a cast's own spell_cast_begin is the truth
+	std::uint16_t cooldown_ms = 0;
+	std::uint16_t cast_range_tiles = 0; // the client greys the cursor beyond it
+	std::uint16_t area_x_tiles = 0;     // the ground-preview footprint, in HALF-extents (3 -> 7 wide)
+	std::uint16_t area_y_tiles = 0;
+	std::uint16_t tick_count = 0;       // how many resolutions one cast produces (1 = the 1999 instant)
+	std::uint16_t tick_interval_ms = 0;
+	std::int32_t tooltip_damage_min = 0; // first `damage` outcome: magnitude_min + magnitude_bonus
+	std::int32_t tooltip_damage_max = 0; // first `damage` outcome: magnitude_max + magnitude_bonus
+	std::uint16_t tooltip_status_ms = 0; // first `apply_status` outcome's duration_ms (0 = no status)
 };
 
 // One creature TEMPLATE as the client cache carries it (cache_resource::creatures): enough to resolve a
@@ -1274,6 +1333,8 @@ struct localization_row
 [[nodiscard]] std::vector<creature_cache_row> parse_creatures_blob(std::span<const std::uint8_t> bytes);
 [[nodiscard]] std::vector<std::uint8_t> serialize_npc_dialogue_blob(const npc_dialogue_cache& data);
 [[nodiscard]] npc_dialogue_cache parse_npc_dialogue_blob(std::span<const std::uint8_t> bytes);
+[[nodiscard]] std::vector<std::uint8_t> serialize_spells_blob(const std::vector<spell_cache_row>& rows);
+[[nodiscard]] std::vector<spell_cache_row> parse_spells_blob(std::span<const std::uint8_t> bytes);
 
 // Client -> server: the hashes the client holds for a set of cache resources, plus the locale it wants
 // strings in. The server answers each with UNCHANGED or the fresh bytes. Sent once per loading phase
@@ -1700,6 +1761,20 @@ enum class notice_code : std::uint16_t
 	item_broken = 7,      // equip/use rejected (or a worn piece just broke): 0 durability - repair it first
 	cannot_afford = 8,    // shop action rejected: not enough gold
 	not_sellable = 9,     // sell rejected: the item has no sale value (or is currency)
+	// spell cast refusals (design/plans/spells.md 4.32). Deliberately an EXTENSION of this enum rather
+	// than a second rejection channel: action_notice already exists and the client already localizes
+	// these from lang.json. A refusal that is an ANTI-CHEAT signal (a forged spell id, a cast of a spell
+	// the character never learned) is NOT one of these - it is dropped silently and logged, exactly as
+	// handle_attack does, so a modified client learns nothing from the reply.
+	spell_not_known = 10,   // the character has not learned this spell
+	not_enough_mana = 11,   // mana_cost exceeds the current pool
+	spell_on_cooldown = 12, // this spell's cooldown has not elapsed
+	out_of_range = 13,      // the aim is beyond cast_range_tiles
+	no_valid_target = 14,   // the aim tile is out of bounds / impassable, or the target is not castable on
+	cast_interrupted = 15,  // a wind-up in progress was broken off (death, warp)
+	cast_failed = 16,       // the cast-success roll fizzled (costs no mana)
+	magic_forbidden = 17,   // an offensive spell inside a no-damage zone
+	int_too_low = 18,       // required_int / required_level no longer met (the cast-time backstop)
 };
 
 // Server -> client: a brief reason an action was rejected (drop onto a full tile, pickup with a full bag,
@@ -1898,6 +1973,172 @@ struct teleport_tile_vanished
 
 	[[nodiscard]] message serialize() const;
 	[[nodiscard]] static std::optional<teleport_tile_vanished> deserialize(const message& received);
+};
+
+//============================================================================
+// spells (design/plans/spells.md 4.32 - THE FROZEN WIRE CONTRACT)
+//============================================================================
+//
+// "The client is the renderer, the server is the composer." The client asks for a cast and renders what
+// comes back; the server states what a spell is, what it costs, what it does, what to play and for how
+// long, and decides every outcome. No display text ever rides here - the spell's name and description
+// reach the client through the loc_spell cache resource and are NEVER pre-resolved server-side.
+//
+// The ID BLOCK deviates from 4.32 as frozen, and only in the ids: 4.32 assigned 0x00B6-0x00BB, which was
+// measured to collide with four live messages, so the block is shifted to 0x00BA-0x00BF and the sixth is
+// renamed entity_status_effects (see the message_id enum). Every FIELD LAYOUT below is exactly as frozen.
+
+// upper bound on the beats one spell_cast_resolved may carry. Blizzard - the widest footprint authored -
+// produces at most 8 line steps x 5 tiles plus a 7x7 area plus the aim tile, so this has real headroom.
+// The count rides the wire as a u16; both the writer and the reader clamp to this.
+inline constexpr std::size_t max_spell_beats = 256;
+// upper bound on the statuses one entity_status_effects may carry. A handful is the realistic case; the
+// cap exists so a malformed payload cannot make the reader allocate. Count rides as a u16.
+inline constexpr std::size_t max_active_statuses = 32;
+
+// Client -> server: I am casting <spell_id>, aimed at <target_id> or at (tile_x, tile_y). Every field is
+// always present and unused ones are zero, so the message stays fixed-size. Sent on the RELEASE click;
+// nothing is sent on arming, because the wind-up is server-driven (spell_cast_begin).
+//
+// The server is authoritative and validates in a fixed order (design/plans/spells.md sect. 6.1): alive /
+// entered / not flinching / not already casting; the spell exists AND the character has learned it;
+// cooldown; required_int / required_level; mana; range plus a passable, in-bounds aim tile; the no-damage
+// zone for an offensive spell; the permission gates; and finally the cast-success roll. A refusal comes
+// back as action_notice - except an anti-cheat refusal, which is dropped silently and logged.
+struct spell_cast_request
+{
+	static constexpr message_id id = message_id::spell_cast_request;
+
+	std::uint16_t spell_id = 0;  // world.db spells(id), from the client's own cache row
+	std::uint32_t target_id = 0; // entity target; 0 when ground-aimed
+	std::uint16_t tile_x = 0;    // the aimed tile; 0 when entity-targeted
+	std::uint16_t tile_y = 0;
+	std::uint8_t direction = 0;  // the caster's facing at request time (0-7)
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<spell_cast_request> deserialize(const message& received);
+};
+
+// Server -> everyone who can see the caster: a wind-up has started. This is the message that stops remote
+// casters being invisible - every observer plays the charge on the caster and draws the rune circle at
+// their feet for cast_ms.
+//
+// cast_ms is AUTHORITATIVE and rides here as well as in the cache: the observer must pace the circle to a
+// number the SERVER chose, never to a client constant, and a future haste effect will vary it per cast.
+struct spell_cast_begin
+{
+	static constexpr message_id id = message_id::spell_cast_begin;
+
+	std::uint32_t caster_id = 0;
+	std::uint16_t spell_id = 0;
+	std::uint32_t target_id = 0; // 0 when the cast is aimed at ground
+	std::uint16_t tile_x = 0;
+	std::uint16_t tile_y = 0;
+	std::uint8_t direction = 0;
+	std::uint16_t cast_ms = 0;   // the authoritative wind-up length for THIS cast
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<spell_cast_begin> deserialize(const message& received);
+};
+
+// One beat of a resolved cast's schedule: WHERE a visual lands and WHEN, relative to the resolve. The
+// client sequences these locally, but every number it counts down arrived on the wire, and no outcome is
+// ever attached to a beat by the client - damage and status ride spell_hit / entity_status_effects
+// carrying the same cast_id.
+struct spell_beat
+{
+	std::uint16_t tile_x = 0;
+	std::uint16_t tile_y = 0;
+	std::uint16_t offset_ms = 0; // from the RESOLVE, not from the begin
+	std::uint8_t variant = 0;    // which of several authored looks; 0 = default
+	std::uint32_t target_id = 0; // 0 = a ground beat. An id the viewer does not know is drawn at its tile
+	                             // with the id ignored - it is an ANCHOR, never a hit list.
+};
+
+// Server -> everyone who can see either end: the cast landed, and here is its whole beat schedule in ONE
+// message. cast_id ties every later outcome to this cast, which is the reason this is a single message
+// rather than one per resolution (design/plans/spells.md 4.18).
+struct spell_cast_resolved
+{
+	static constexpr message_id id = message_id::spell_cast_resolved;
+
+	std::uint32_t cast_id = 0;   // ties every later spell_hit / status change to this cast
+	std::uint32_t caster_id = 0;
+	std::uint16_t spell_id = 0;
+	std::uint16_t origin_x = 0;  // where the visuals launch from (the caster's tile at resolution)
+	std::uint16_t origin_y = 0;
+	std::uint8_t direction = 0;
+	std::vector<spell_beat> beats; // u16 count, then each beat (<= max_spell_beats)
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<spell_cast_resolved> deserialize(const message& received);
+};
+
+// Server -> everyone who can see the target: <spell> struck <target>. A SIBLING of attack_event, not a
+// reuse of it - attack_event drives the attacker's swing animation on observers, and a spell has no
+// swing, so giving it a fake attack_type would make every observer play one. This drives only the
+// target's flinch and the floating number.
+//
+// The player's own HP/MP keep riding the existing entity_hp / vitals_update channels; no new pool message.
+struct spell_hit
+{
+	static constexpr message_id id = message_id::spell_hit;
+
+	std::uint32_t cast_id = 0;   // the cast that caused it
+	std::uint32_t caster_id = 0;
+	std::uint32_t target_id = 0;
+	std::uint16_t spell_id = 0;
+	std::uint8_t element = 0;    // hb::shared::game::damage_element
+	std::uint8_t result = 0;     // hb::shared::game::spell_hit_result (resisted / landed / immune)
+	std::uint8_t killed = 0;
+	std::int32_t amount = 0;     // damage, or healing as a NEGATIVE
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<spell_hit> deserialize(const message& received);
+};
+
+// Server -> the owning client: a spell was acquired (NPC purchase, quest, item). Sent on ACQUISITION
+// ONLY - it NEVER revokes (design/plans/spells.md 4.17). Losing the INT for a spell DISABLES it (the
+// book greys the row, the server refuses the cast with int_too_low) and restoring the points re-enables
+// it with nothing to re-learn, because castability is DERIVED and never stored.
+struct spell_learned
+{
+	static constexpr message_id id = message_id::spell_learned;
+
+	std::uint16_t spell_id = 0;
+	std::uint8_t result = 0; // hb::shared::game::spell_learn_result (0 learned, 1 refused AT LEARN TIME)
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<spell_learned> deserialize(const message& received);
+};
+
+// One live status on an entity, as the client needs it: which status, how long it has left, how many
+// stacks. remaining_ms is a DISPLAY HINT for an icon countdown ring - never a timer that decides
+// anything. The server's next entity_status_effects is the truth, and the client must not drop a status
+// on its own when its countdown reaches zero; it holds the last known state until told otherwise.
+struct active_status_entry
+{
+	std::uint16_t status_effect_id = 0; // world.db status_effects(id)
+	std::uint16_t remaining_ms = 0;     // clamped to the u16 range by the writer
+	std::uint8_t stacks = 1;
+};
+
+// Server -> everyone who can see the entity: its status set changed. An EXPLICIT LIST, not a bitfield,
+// and always the COMPLETE current set - the client replaces its view wholesale and never accumulates. An
+// empty list means "nothing on them", which is how an expiry is announced.
+//
+// Named entity_status_effectS, plural, because entity_status_changed is already taken by the message that
+// carries an entity's mutable IDENTITY (faction, engagement, criminal count, pose, dead). The two are
+// different things and must not be confused: that one says WHO this is, this one says WHAT IS ON THEM.
+struct entity_status_effects
+{
+	static constexpr message_id id = message_id::entity_status_effects;
+
+	std::uint32_t object_id = 0;
+	std::vector<active_status_entry> statuses; // u16 count, then each (<= max_active_statuses)
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<entity_status_effects> deserialize(const message& received);
 };
 
 //============================================================================

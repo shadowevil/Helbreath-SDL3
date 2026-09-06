@@ -108,6 +108,8 @@
     <ClCompile Include="effect_player.cpp" />
     <ClCompile Include="spell_player.cpp" />
     <ClCompile Include="spell_book_dialog.cpp" />
+    <ClCompile Include="spell_text.cpp" />
+    <ClCompile Include="tooltip_style.cpp" />
     <ClCompile Include="panel.cpp" />
     <ClCompile Include="fog_field.cpp" />
     <ClCompile Include="particle_system.cpp" />
@@ -214,6 +216,9 @@
     <ClInclude Include="effect_player.h" />
     <ClInclude Include="spell_player.h" />
     <ClInclude Include="spell_book_dialog.h" />
+    <ClInclude Include="spell_book_fixtures.h" />
+    <ClInclude Include="spell_text.h" />
+    <ClInclude Include="tooltip_style.h" />
     <ClInclude Include="panel.h" />
     <ClInclude Include="fog_field.h" />
     <ClInclude Include="particle_system.h" />

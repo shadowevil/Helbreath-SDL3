@@ -571,4 +571,40 @@ void npc_dialogue_bar::render(renderer& target, int anchor_bottom)
 	}
 }
 
+#ifdef DEF_CLAUDE_TESTING
+void npc_dialogue_bar::agent_widgets(std::vector<agent_widget>& out, bool live) const
+{
+	if (!active())
+	{
+		return; // no conversation: nothing is drawn, so nothing is reported
+	}
+	// Named by WHAT THE BUTTON DOES plus its ordinal within that action, never by its row position: the
+	// row order comes from the server's offering / choice list and shifts with the node, while
+	// "the second offering" is what a script actually means. The Leave button is a client fixture and
+	// takes the bare name.
+	int offerings = 0;
+	int choices = 0;
+	for (const bar_button& button : m_layout.buttons)
+	{
+		std::string id = "npc_dialogue.";
+		switch (button.action)
+		{
+		case button_action::offering:
+			id += "offering" + std::to_string(offerings++);
+			break;
+		case button_action::choice:
+			id += "choice" + std::to_string(choices++);
+			break;
+		case button_action::leave:
+		default:
+			id += "leave";
+			break;
+		}
+		// the label is the drawn one - already resolved through the content cache / lang by
+		// refresh_content, so a report reads exactly as the screen does
+		add_widget(out, std::move(id), widget_kind::button, button.label, button.area, live);
+	}
+}
+#endif
+
 } // namespace hb::client

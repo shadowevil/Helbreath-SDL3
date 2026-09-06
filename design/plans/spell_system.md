@@ -41,6 +41,13 @@ is a lookup and would split cleanly._
 
 ---
 
+> **SUPERSEDED IN PLACES - 2026-09-05.** The analysis here is sound; several of its CONCLUSIONS
+> were overturned by decisions recorded in `spells.md` sect. 4, which is canonical and later.
+> Corrected below where they appear; the short list is: magnitudes are `min`/`max`/`bonus`, not
+> dice; `display_id` is TEXT; `character_spells` is keyed by internal name; `offensive` is a
+> three-value `category`; `circle` is 0-9; and the resolve broadcast is ONE `spell_cast_resolved`
+> carrying `beats[]`, not one `spell_cast_effect` per hit.
+
 ## 1. What exists today
 
 ### 1.1 The short version
@@ -362,9 +369,13 @@ server-side onto the wire**. The next free migration number is `0055`.
     CREATE TABLE spells (
         id                 INTEGER PRIMARY KEY,          -- STABLE, never renumbered. Mirrors the 1999
                                                          -- magic number, so 91 is Blizzard forever.
-        spell_name         TEXT    NOT NULL UNIQUE,      -- internal snake_case name; the 'spell.<name>.*'
-                                                         -- localization key and the raw fallback
-        display_id         INTEGER NOT NULL,             -- client display catalog (data/spells.json).
+        spell_name         TEXT    NOT NULL UNIQUE
+            CHECK (spell_name = lower(spell_name)),      -- internal snake_case name; the 'spell.<name>.*'
+                                                         -- localization key and the raw fallback.
+                                                         -- CORRECTED: lowercase CHECK, binary compare
+        display_id         TEXT    NOT NULL,             -- client display catalog (data/spells.json).
+                                                         -- CORRECTED: the catalog is STRING-keyed
+                                                         -- ("blizzard"); there are no integer ids in it.
                                                          -- VISUAL ONLY - the server never validates it
 
         -- WHAT IT DOES (all four are ENUMS of implemented behaviour - see 4.3)
@@ -379,8 +390,14 @@ server-side onto the wire**. The next free migration number is `0055`.
                                                          -- a level PENALTY on the success roll
         mana_cost          INTEGER NOT NULL DEFAULT 0,
         learn_cost         INTEGER NOT NULL DEFAULT -1,  -- gold; -1 = not purchasable (quest/drop)
-        circle             INTEGER NOT NULL DEFAULT 1,   -- 1..10; drives the success roll's difficulty
-        is_learnable       INTEGER NOT NULL DEFAULT 1,   -- 0 = exists but no NPC teaches it
+        circle             INTEGER NOT NULL DEFAULT 0
+            CHECK (circle BETWEEN 0 AND 9),              -- CORRECTED: 0-9, matching the spell book's
+                                                         -- own numbering. Band by QUANTILE, not by
+                                                         -- equal ReqInt width - see spells.md 4.19.
+        learnable          INTEGER NOT NULL DEFAULT 1,   -- CORRECTED: two independent gates, replacing
+        buyable            INTEGER NOT NULL DEFAULT 1,   -- is_learnable + the learn_cost = -1 sentinel.
+                                                         -- learnable 0/buyable 1 is incoherent: reject
+                                                         -- it in the seed validator.
 
         -- TIMING (milliseconds; the server states them, the client obeys)
         cast_ms            INTEGER NOT NULL DEFAULT 1280,-- wind-up: how long the caster is rooted
@@ -420,15 +437,19 @@ server-side onto the wire**. The next free migration number is `0055`.
                                                          -- 0 = the target set is fixed at cast
 
         -- STATUS RIDER (one per spell; a second would be a second table, not a second column set)
-        status_effect      INTEGER NOT NULL DEFAULT 0,   -- spell_status: none|freeze|poison|hold|...
-        status_duration_ms INTEGER NOT NULL DEFAULT 0,   -- 1999 Value10 * 1000 for the ice line
-        status_value       INTEGER NOT NULL DEFAULT 0,   -- the rider's magnitude (armour-break amount, ...)
+        -- SUPERSEDED (spells.md 4.5 + 4.12): the status rider is NOT a column set on `spells`.
+        -- It is a `spell_outcomes` row of kind apply_status, carrying status_effect_id and
+        -- duration_ms, so a spell can apply more than one and each can differ in magnitude.
+        -- The whole payload block above (primary_*/splash_*/payload_kind) moves there too.
 
         -- PERMISSION
         can_target_self    INTEGER NOT NULL DEFAULT 0,
         can_target_friendly INTEGER NOT NULL DEFAULT 0,  -- a heal needs this; a fireball must not have it
         can_target_enemy   INTEGER NOT NULL DEFAULT 1,
-        offensive          INTEGER NOT NULL DEFAULT 1,   -- 1999 Category 1: refused on a no-magic tile
+        category           INTEGER NOT NULL DEFAULT 1,   -- CORRECTED: spell_category enum, NOT a bool.
+                                                         -- Magic.cfg uses all three: 0 support (10),
+                                                         -- 1 offensive (50), 2 defensive (5). The
+                                                         -- no-magic-tile refusal is category==offensive.
         requires_wand      INTEGER NOT NULL DEFAULT 1    -- 1999: a wand in the right hand, nothing else worn
     );
 
@@ -439,11 +460,15 @@ server-side onto the wire**. The next free migration number is `0055`.
 Which spells a character knows is per-character live state, so by the three-database rule
 (`design/decisions/server-data.md`) it belongs in `player.db`, not `world.db`:
 
+    -- CORRECTED 2026-09-05 (spells.md 4.13). Addressed by internal NAME, not id; account_id is a
+    -- checked convenience, never identity; learned_at dropped as unused.
     CREATE TABLE character_spells (
-        character_id INTEGER NOT NULL,
-        spell_id     INTEGER NOT NULL,   -- world.db spells(id); cross-db, so no FK (the item_id precedent)
-        learned_at   INTEGER NOT NULL,   -- UTC epoch ms
-        PRIMARY KEY (character_id, spell_id)
+        id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+        account_id          INTEGER NOT NULL,
+        character_id        INTEGER NOT NULL,
+        internal_spell_name TEXT NOT NULL
+            CHECK (internal_spell_name = lower(internal_spell_name)),
+        UNIQUE (character_id, internal_spell_name)
     );
 
 The 1999 equivalent is the `m_cMagicMastery[100]` byte array on the client record. A row here is the
@@ -556,7 +581,9 @@ The row the client receives:
         uint16 area_x_tiles, area_y_tiles;   // the ground preview footprint
         uint16 hit_count;          // how many repeats to render
         uint16 hit_interval_ms;
-        uint16 primary_dice, primary_faces; int32 primary_bonus;   // TOOLTIP ONLY
+        int32  magnitude_min, magnitude_max, magnitude_bonus;      // TOOLTIP ONLY - CORRECTED:
+                                   // a plain range, not dice. See spells.md 4.16.
+        uint16 category;           // support|offensive|defensive (spells.md 4.21)
     };
 
 The tooltip dice are the `items` precedent, which ships `damage_min`/`damage_max` for exactly this
@@ -577,9 +604,16 @@ Five messages, all new; nothing existing changes shape.
 
     spell_cast_request  = 0x00B6   // client -> server
     spell_cast_begin    = 0x00B7   // server -> observers
-    spell_cast_effect   = 0x00B8   // server -> observers
+    spell_cast_resolved = 0x00B8   // server -> observers  [CORRECTED - see below]
     spell_hit           = 0x00B9   // server -> observers
     spell_learned       = 0x00BA   // server -> the owning client
+
+    // CORRECTED 2026-09-05 (spells.md 4.9 + 4.18, canonical): 6.3 below describes ONE
+    // spell_cast_effect PER RESOLUTION carrying hit_index/hit_count. That is superseded. The
+    // resolve broadcast is a SINGLE spell_cast_resolved carrying a cast_id and a beats[] schedule
+    // of (tile, offset_ms, variant, target_id). Two reasons the per-hit shape lost: it has no
+    // cast_id, so a later damage or status message cannot be tied to the cast that caused it; and
+    // per-observer beat culling is not expressible in it. Read 6.3 as the analysis, not the shape.
 
 ### 6.1 `spell_cast_request` (client -> server)
 
@@ -624,7 +658,7 @@ predicted the wind-up locally, reconciles against it.
 start an animation, and because a future haste effect will vary it per cast. The cache value is the
 default; this one is the truth for this cast.
 
-### 6.3 `spell_cast_effect` (server -> everyone who can see either end)
+### 6.3 `spell_cast_effect` (SUPERSEDED - see the note in sect. 6; the shape is `spell_cast_resolved` + `beats[]`)
 
     uint32 caster_id;
     uint16 spell_id;
@@ -660,7 +694,7 @@ animation** on observers (`src/shared/net/protocol.h:1438-1458`); a spell has no
 a fake `attack_type` would make every observer play one. `spell_hit` drives only the target's flinch
 and the floating number.
 
-`result` distinguishes the three 1999 outcomes that all look like "zero damage" and are not the same
+`result` distinguishes the three 1999 spell_outcomes that all look like "zero damage" and are not the same
 thing: a resisted target (`bCheckResistingMagicSuccess`), an invulnerable target or a no-damage zone,
 and a landed hit for 0. The client can then say "resisted" rather than showing a silent nothing.
 
@@ -687,6 +721,13 @@ that is an anti-cheat signal (a forged spell id, a cast from a client that has n
 dropped silently and logged, as `handle_attack` does.
 
 ### 6.6 `spell_learned` (server -> the owning client)
+
+> **CORRECTED 2026-09-05 (spells.md 4.17):** learning is PERMANENT and this message never revokes.
+> Losing the INT for a spell DISABLES it - shown greyed with "Insufficient intelligence" - and
+> restoring the points re-enables it with nothing to re-learn. Castability is DERIVED
+> (`learned AND int >= required_int`), never stored, because a stored flag is wrong the instant a
+> stat moves. `result` now means learned / refused-at-learn-time only; the revoke case below is gone.
+
 
     uint16 spell_id;
     uint8  result;   // 0 = learned, 1 = refused

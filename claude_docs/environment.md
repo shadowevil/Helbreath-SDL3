@@ -139,6 +139,19 @@ numeric id. `where map = 1` returns zero rows and reads as "nothing spawned here
 Editing a spawn definition in `world.db` does not touch already-spawned instances persisted in
 `gamedata.db` - stop the server, delete the stale `spawned_creatures` rows, restart.
 
+**A live session OVERWRITES what you write to `player.db`, about once a minute.** `save_all_players`
+runs `save_player` for every entered session at each world save, writing `cur_mp`, `cur_hp` and
+position from the session's own memory. So editing a character's row while ANY session holds that
+character - including a forgotten raw-wire probe from an earlier task - is silently reverted, and the
+row you read back is whichever session saved last. Measured 2026-09-06: three mana top-ups were each
+undone within a minute by a leftover probe process nobody remembered starting. **Before writing to
+`player.db`, check for entered sessions in `worldserver.log` and for stray `python`/`client`
+processes.**
+
+**`player entered: ... [hp 80 mp 239 sp 54]` logs MAX values, not current.** That line
+(`world_runtime.cpp:724-726`) reads the pool maxima, so it is not evidence that a character has the
+mana to cast anything. It has already been misread as a live pool once.
+
 ## 6. MCP servers
 
 Registered in `.mcp.json`; each only answers while its backing process runs.

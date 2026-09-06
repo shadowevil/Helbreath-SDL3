@@ -57,9 +57,11 @@
     <ClCompile Include="pending_entries.cpp" />
     <ClCompile Include="shop_service.cpp" />
     <ClCompile Include="sky_service.cpp" />
+    <ClCompile Include="spell_service.cpp" />
     <ClCompile Include="world_runtime.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="active_status.h" />
     <ClInclude Include="app.h" />
     <ClInclude Include="chat_log.h" />
     <ClInclude Include="combat_config.h" />
@@ -72,6 +74,7 @@
     <ClInclude Include="pending_entries.h" />
     <ClInclude Include="shop_service.h" />
     <ClInclude Include="sky_service.h" />
+    <ClInclude Include="spell_service.h" />
     <ClInclude Include="world_runtime.h" />
   </ItemGroup>
   <ItemGroup>

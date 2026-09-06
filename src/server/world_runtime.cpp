@@ -5,6 +5,7 @@
 #include "shared/game/relationship.h"
 #include "shared/game/shop.h"
 #include "shared/game/spawn.h"
+#include "shared/game/spell.h"
 #include "shared/net/ports.h"
 #include "shared/net/timing.h"
 #include "shared/util/log.h"
@@ -163,6 +164,22 @@ constexpr double creature_defense_softness = 50.0;
 // durability an item survives ~1000 combat events before it breaks and needs a blacksmith repair.
 constexpr int weapon_wear_per_hit = 1;
 constexpr int armor_wear_per_hit = 1;
+// spells (design/plans/spells.md). The beat schedule's spacing, applied PER TILE OF DISTANCE from the
+// caster: the 1999 client drove Blizzard from a controller effect of EIGHT frames at 80 ms
+// (reference/original/Client/Game.cpp:15287, case 191), so a corridor covering tiles 2..9 arrives over
+// 160-720 ms - the same ~640 ms storm window - while the server still resolves the whole line in one
+// instant, as its server did. It is presentation pacing on server-authored data: the client counts down
+// a number that arrived on the wire, never one of its own.
+constexpr int spell_beat_step_ms = 80;
+// The cast-success roll. The 1999 formula reads the caster's magic-skill MASTERY plus (INT - 50)/2, and we
+// have no skill system yet - so mastery defaults to 100 and the mechanic is BUILT rather than deleted
+// (spells.md sect. 8, open question). At mastery 100 nothing fizzles, which is the honest consequence: the
+// day skills land, one constant becomes a stat lookup and the behaviour changes with no other edit.
+constexpr int spell_mastery_default = 100;
+constexpr int spell_int_roll_floor = 50;
+constexpr int spell_int_roll_divisor = 2;
+constexpr int spell_success_min_pct = 5;   // never certain failure - a floor, as the original had
+constexpr int spell_success_max_pct = 100; // the roll is dice(1, 100)
 // a stored current_durability below zero (the migration default -1) means "not yet initialized": the
 // instance predates the durability column and enters play at its definition's full durability.
 constexpr int durability_uninitialized = -1;
@@ -247,24 +264,26 @@ std::array<std::uint16_t, hb::shared::net::character_stat_count> to_wire_stats(c
 world_runtime::world_runtime(hb::shared::db::database& player, hb::shared::db::database& gamedata,
                              hb::shared::db::database& world, map_service& maps, creature_service& creatures,
                              item_service& items, dialogue_service& dialogue, shop_service& shops,
-                             sky_service& sky, chat_log& chat, const combat_config& combat,
-                             const leveling_config& leveling, const ground_item_config& ground,
-                             std::uint16_t interserver_port, std::uint16_t game_port,
-                             std::size_t max_players)
+                             spell_service& spells, sky_service& sky, chat_log& chat,
+                             const combat_config& combat, const leveling_config& leveling,
+                             const ground_item_config& ground, std::uint16_t interserver_port,
+                             std::uint16_t game_port, std::size_t max_players)
 	: m_player(player), m_gamedata(gamedata), m_world(world), m_maps(maps), m_creatures(creatures),
-	  m_items(items), m_dialogue(dialogue), m_shops(shops), m_sky(sky), m_chat_log(chat), m_combat(combat),
-	  m_leveling(leveling), m_ground(ground), m_interserver_port(interserver_port), m_game_port(game_port),
-	  m_max_players(max_players)
+	  m_items(items), m_dialogue(dialogue), m_shops(shops), m_spells(spells), m_sky(sky), m_chat_log(chat),
+	  m_combat(combat), m_leveling(leveling), m_ground(ground), m_interserver_port(interserver_port),
+	  m_game_port(game_port), m_max_players(max_players)
 {
 	// the world-enter cache: the client hash-validates its in-world copies (item/creature/npc-dialogue
 	// structure + their localization slices) against the world server (design/plans/partial/cache-system.md).
 	// Served from the same world.db the definitions were loaded from; recheck_cache re-hashes it on a
 	// timer to force-push live edits. NPCs are in-world content, so the WORLD server owns npc_dialogue.
-	const std::array<hb::shared::net::cache_resource, 8> cache_owned = {
+	const std::array<hb::shared::net::cache_resource, 10> cache_owned = {
 		hb::shared::net::cache_resource::items, hb::shared::net::cache_resource::creatures,
-		hb::shared::net::cache_resource::npc_dialogue, hb::shared::net::cache_resource::loc_item,
+		hb::shared::net::cache_resource::npc_dialogue, hb::shared::net::cache_resource::spells,
+		hb::shared::net::cache_resource::loc_item,
 		hb::shared::net::cache_resource::loc_effect, hb::shared::net::cache_resource::loc_map,
-		hb::shared::net::cache_resource::loc_creature, hb::shared::net::cache_resource::loc_dialogue};
+		hb::shared::net::cache_resource::loc_creature, hb::shared::net::cache_resource::loc_dialogue,
+		hb::shared::net::cache_resource::loc_spell};
 	const std::array<std::string, 1> cache_locales = {std::string(hb::shared::net::cache_default_locale)};
 	if (!m_cache.load(m_world, cache_owned, cache_locales))
 	{
@@ -647,6 +666,14 @@ hb::shared::net::world_enter_response world_runtime::handle_world_enter(
 	}
 	log::info("inventory: character {} loaded {} item(s)", claimed->character_id, session.inventory.size());
 
+	// the character's spell BOOK (player.db character_spells) - the single source of truth for what this
+	// character knows. Validated against the catalog here: a row naming a spell that no longer EXISTS is
+	// deleted, and a row whose requirement is merely unmet is left alone (spells.md 4.14). Statuses are
+	// NOT loaded, because they are not persisted at all - a relog sheds them, matching the original.
+	session.statuses.clear();
+	session.casting = false;
+	load_character_spells(session);
+
 	response.result = world_enter_result::ok;
 	response.object_id = object_id;
 	response.map_name = claimed->map_name;
@@ -760,6 +787,15 @@ void world_runtime::service_clients(double now)
 						handle_facing_change(*client, *facing, now);
 					}
 				}
+				else if (id == hb::shared::net::message_id::spell_cast_request)
+				{
+					// the player released a cast: run the nine gates and, on success, start the wind-up.
+					// A refusal comes back as action_notice; an anti-cheat refusal is silent + logged.
+					if (const auto cast = hb::shared::net::spell_cast_request::deserialize(incoming))
+					{
+						handle_spell_cast(*client, *cast, now);
+					}
+				}
 				else if (id == hb::shared::net::message_id::server_time_request)
 				{
 					// clock sync + latency probe: reply with the server's unix time, echoing the token
@@ -818,7 +854,7 @@ void world_runtime::service_clients(double now)
 					// use one owned consumable (double-clicked): run its effect + consume a unit
 					if (const auto req = hb::shared::net::use_item_request::deserialize(incoming))
 					{
-						handle_use_item(*client, *req);
+						handle_use_item(*client, *req, now);
 					}
 				}
 				else if (id == hb::shared::net::message_id::revive_request)
@@ -954,6 +990,32 @@ void world_runtime::service_clients(double now)
 				hb::shared::net::inventory_update inventory;
 				inventory.items = client->inventory;
 				client->conn.queue_message(inventory.serialize());
+				// THE CHARACTER'S SPELL BOOK, as one spell_learned per known spell.
+				//
+				// This closes a real hole in the frozen contract (spells.md 4.32), which carries no "here is
+				// your book" message at all: the spells cache tells the client what spells EXIST, and nothing
+				// told it which ones THIS character has learned - so the book could not gate a row and the
+				// client could not arm a cast it would be allowed to make. Reusing spell_learned rather than
+				// adding a message keeps the contract frozen: from the client's side each line means "you
+				// have this spell", which is exactly what it means on acquisition.
+				//
+				// It does not violate 4.17. That rule says this message NEVER REVOKES - and it never does
+				// here either; a spell whose required_int is no longer met is still sent, still learned, and
+				// is greyed by the client from its own INT against the cached required_int. Castability stays
+				// DERIVED and is never stored or transmitted.
+				for (const std::string& known : client->known_spells)
+				{
+					const spell_definition* def = m_spells.definition_of_name(known);
+					if (def == nullptr)
+					{
+						continue; // load_character_spells already dropped and logged the orphans
+					}
+					hb::shared::net::spell_learned learned;
+					learned.spell_id = static_cast<std::uint16_t>(def->id);
+					learned.result =
+						static_cast<std::uint8_t>(hb::shared::game::spell_learn_result::learned);
+					client->conn.queue_message(learned.serialize());
+				}
 				// the sky as it stands right now: the world clock + this map's weather, so the
 				// newcomer's first frame already lives under the correct light and rain. the phase
 				// durations ride along so the client can pace its own advance from the first frame
@@ -1043,6 +1105,26 @@ void world_runtime::handle_move(client_session& session, const hb::shared::net::
 		return;
 	}
 
+	// 0c. CASTING: the caster is rooted for the wind-up (design/plans/spells.md 4.23). That root is what
+	//     lets every observer's rune circle spawn at a fixed point and stay there, so it is not a flavour
+	//     rule - the visual depends on it. Reported as `immobile` rather than `staggered`: a wind-up is a
+	//     state lock the client waits to be released from, the same shape as death and a pending teleport.
+	if (session.casting)
+	{
+		reject(hb::shared::net::move_reject_reason::immobile);
+		return;
+	}
+
+	// 0d. a status that blocks movement (status_effects.blocks_move - a paralyze). The client may grey its
+	//     own controls for feel, but it NEVER blocks an action on the strength of believing an entity is
+	//     paralyzed: the server refuses the request regardless, exactly as every other gate here works.
+	const status_gates move_gates = gates_of(session.statuses);
+	if (move_gates.blocks_move)
+	{
+		reject(hb::shared::net::move_reject_reason::immobile);
+		return;
+	}
+
 	// 1. the claimed origin must match where the server has the character (anti-desync / anti-cheat)
 	if (request.from_x != session.entity.tile_x() || request.from_y != session.entity.tile_y())
 	{
@@ -1084,8 +1166,11 @@ void world_runtime::handle_move(client_session& session, const hb::shared::net::
 		reject(hb::shared::net::move_reject_reason::blocked_terrain);
 		return;
 	}
-	// 4. anti-speedhack: a step may not arrive faster than the floor allows (below the run cadence)
-	if (now - session.last_move_seconds < min_move_interval_seconds)
+	// 4. anti-speedhack: a step may not arrive faster than the floor allows (below the run cadence). A
+	//    status that slows the entity (status_effects.speed_scale_pct; 150 = acts 50% slower) STRETCHES
+	//    that floor by the same factor, which is what "acts slower" means for a player - the server simply
+	//    refuses steps that arrive too close together, and the client's own animation is unchanged.
+	if (now - session.last_move_seconds < min_move_interval_seconds * move_gates.speed_scale)
 	{
 		reject(hb::shared::net::move_reject_reason::too_fast);
 		return;
@@ -1574,6 +1659,10 @@ bool world_runtime::perform_warp(client_session& session, const map_teleport& te
 
 	// a warp is the hardest possible walk-away: end any open NPC conversation before leaving the map
 	end_npc_interaction(session, true);
+	// and break off any wind-up. A cast that resolved after the warp would draw its corridor from the
+	// caster's NEW tile toward a target tile on the map they just left - which is not a subtle bug, it is
+	// a spell landing in the wrong world.
+	cancel_cast(session, hb::shared::net::notice_code::cast_interrupted);
 
 	// Drop the player from the OLD map's observers FIRST, while the session still names the old map.
 	announce_leave(session);
@@ -2129,7 +2218,8 @@ void world_runtime::handle_unequip(client_session& session, const hb::shared::ne
 	broadcast_equipment_change(session); // observers drop the piece from the player's overlay
 }
 
-void world_runtime::handle_use_item(client_session& session, const hb::shared::net::use_item_request& request)
+void world_runtime::handle_use_item(client_session& session, const hb::shared::net::use_item_request& request,
+                                    double now)
 {
 	namespace game = hb::shared::game;
 	if (session.dead)
@@ -2161,38 +2251,41 @@ void world_runtime::handle_use_item(client_session& session, const hb::shared::n
 	}
 
 	// per-EFFECT cooldown (the cooldown lives on the effect, so every item running it shares one): reject
-	// while it is still cooling down, with a brief notice to the player.
-	const std::int64_t now = now_epoch_ms();
+	// while it is still cooling down, with a brief notice to the player. Its clock is UTC epoch ms, which is
+	// NOT the monotonic loop `now` the effect itself runs on - hence the two names.
+	const std::int64_t now_ms = now_epoch_ms();
 	const effect_definition* eff = m_items.effect_of(def->effect_id);
 	const int cooldown_ms = eff != nullptr ? eff->cooldown_ms : 0;
 	std::int64_t& ready_at = session.effect_cooldown_until[def->effect_id];
-	if (now < ready_at)
+	if (now_ms < ready_at)
 	{
 		send_action_notice(session, hb::shared::net::notice_code::on_cooldown);
 		return;
 	}
 
 	// run the effect, arm the cooldown, then consume one usage of the unit and re-send the inventory
-	apply_item_effect(session, *def);
-	ready_at = now + cooldown_ms;
-	consume_item_usage(session, *found, *def, now);
+	apply_item_effect(session, *def, now);
+	ready_at = now_ms + cooldown_ms;
+	consume_item_usage(session, *found, *def, now_ms);
 	send_inventory_snapshot(session);
 	log::info("inventory: character {} used item guid {} (effect {})", session.character_id, request.guid,
 	          def->effect_id);
 }
 
-void world_runtime::apply_item_effect(client_session& session, const item_definition& def)
+void world_runtime::apply_item_effect(client_session& session, const item_definition& def, double now)
 {
 	namespace game = hb::shared::game;
 	switch (static_cast<game::item_effect>(def.effect_id))
 	{
 	case game::item_effect::heal:
 	{
-		// roll [value1, value2] inclusive and add to HP, clamped to the max, then stream the new HP so the
-		// client's bar updates. A roll at full HP heals 0 but still spends the potion (authentic).
+		// roll [value1, value2] inclusive and hand it to THE health path as a positive delta: it clamps to
+		// the pool and streams the new HP so the client's bar updates. A roll at full HP heals 0 but still
+		// spends the potion (authentic). Healing shares the damage function on purpose - the two outcome
+		// kinds are one vocabulary, and a heal that grew its own entry point would be the second path this
+		// refactor exists to prevent.
 		const int amount = m_roll.range(def.effect_value1, def.effect_value2);
-		session.current_hp = std::min(session.max_hp, session.current_hp + amount);
-		broadcast_entity_hp(session);
+		apply_health_delta(session, amount, health_source{}, nullptr, now);
 		log::info("effect: character {} healed {} -> hp {}/{}", session.character_id, amount,
 		          session.current_hp, session.max_hp);
 		break;
@@ -2563,6 +2656,17 @@ void world_runtime::handle_pickup(client_session& session, const hb::shared::net
 	if (session.dead)
 	{
 		return; // a dead player cannot pick up items - only revive
+	}
+	// a status that blocks picking up (status_effects.blocks_pickup). Dropped SILENTLY, and that is a
+	// deliberate compromise rather than a preference: the frozen notice_code set has no "a status is
+	// stopping you" value, and answering with a misleading one (item_gone would say the item vanished) is
+	// worse than saying nothing while the client is already showing the status icon that explains it. A
+	// dedicated code is the natural follow-up; nothing seeded today sets blocks_pickup, so nothing can
+	// reach this yet.
+	if (gates_of(session.statuses).blocks_pickup)
+	{
+		log::debug("pickup refused: player {} is gated by a status", session.entity.id());
+		return;
 	}
 	static_cast<void>(request.ground_instance_id); // the server re-resolves the authoritative top, ignoring it
 
@@ -2955,6 +3059,150 @@ void world_runtime::judge_player_kill(client_session& killer, client_session& vi
 	          killer.name, victim.entity.id(), victim.name, killer.entity.get_criminal_count());
 }
 
+world_runtime::health_source world_runtime::struck_by(client_session& attacker)
+{
+	return health_source{&attacker, attacker.entity.id()};
+}
+
+world_runtime::health_source world_runtime::struck_by(const npc& attacker)
+{
+	// a creature attacker contributes only its id: it earns no experience, is never judged for murder, and
+	// is not a session anything can be credited to
+	return health_source{nullptr, attacker.entity.id()};
+}
+
+bool world_runtime::apply_health_delta(client_session& victim, int delta, const health_source& source,
+                                       const hb::shared::net::attack_event* swing, double now)
+{
+	namespace game = hb::shared::game;
+
+	// A change is HARMFUL when it takes health away and RESTORATIVE when it gives some back. Zero is
+	// neither, and it is a real case rather than a degenerate one: a peace-stance swing and a swing in a
+	// no-damage zone both land no blow, yet both still announce the motion and still refresh the bar.
+	const bool harmful = delta < 0;
+	const bool restorative = delta > 0;
+
+	if (harmful)
+	{
+		// taking a blow closes any conversation the victim was holding - the chat ends the moment something
+		// connects, whatever connected: a monster, another player, or (later) a spell landing on them
+		end_npc_interaction(victim, true);
+	}
+
+	victim.current_hp = std::clamp(victim.current_hp + delta, 0, victim.max_hp);
+	// only a change that does not RESTORE can kill. That reading (rather than "harmful and at zero") keeps
+	// a heal at 0 hp from ever being mistaken for a death, and still lets a blow that takes exactly what is
+	// left kill - which is what the debug kill is.
+	const bool killed = !restorative && victim.current_hp <= 0;
+
+	if (harmful && source.player != nullptr)
+	{
+		// open (or refresh) the mutual-combat window between these two. Recorded on DAMAGE, not on the
+		// swing: a peace-stance or no-damage-zone attack harms nobody, so it makes nobody an aggressor and
+		// buys nobody the right to answer it. The record decides nothing on its own - it is read only when
+		// one of them lands a killing blow (judge_player_kill, below).
+		note_pvp_aggression(victim, *source.player, now);
+	}
+	if (harmful && !killed)
+	{
+		// a surviving hit staggers the player: their moves are rejected while the hit animation plays (the
+		// client also plays the flinch + locks input). Match the block to the player's hit-animation duration.
+		victim.flinch_until =
+			now + victim.entity.action_duration(static_cast<std::uint8_t>(game::entity_action::hit));
+	}
+
+	// ANNOUNCE, then push the bar, then die - the order every inline site used, and the order the wire
+	// depends on: the killed flag rides the motion, so a death broadcast that overtook the blow would play
+	// the corpse before the swing that made it.
+	if (swing != nullptr)
+	{
+		hb::shared::net::attack_event event = *swing;
+		// the damage DEALT, not the amount that fit: overkill reports in full, exactly as it always has
+		event.damage = harmful ? -delta : 0;
+		event.killed = killed ? 1 : 0;
+		broadcast_attack(event);
+	}
+	// the victim's bar AND every observer's copy of it - a damage number says how much was taken, only this
+	// says how much is left. Sent for every call, blow or not, because that is what the inline sites did.
+	broadcast_entity_hp(victim);
+
+	if (killed)
+	{
+		if (source.player != nullptr)
+		{
+			// judge the kill BEFORE the death is applied: judge_player_kill reads the victim's criminal count
+			// and faction as they stood when the blow landed, and kill_player is about to shed one count off
+			// that same victim (the death decay). Judging afterwards would let a criminal victim's last count
+			// expire into innocence and turn a bounty into a murder.
+			judge_player_kill(*source.player, victim, now);
+		}
+		kill_player(victim, now);
+	}
+	return killed;
+}
+
+bool world_runtime::apply_health_delta(npc& victim, int delta, const health_source& source,
+                                       const hb::shared::net::attack_event* swing, double now)
+{
+	namespace game = hb::shared::game;
+
+	const bool harmful = delta < 0;
+	const bool restorative = delta > 0;
+
+	victim.current_hp = std::clamp(victim.current_hp + delta, 0, victim.max_hp);
+	const bool killed = !restorative && victim.current_hp <= 0;
+
+	if (harmful && !killed)
+	{
+		// a surviving hit staggers the creature: it cannot move or strike while its hit animation plays (the
+		// client plays that flinch on the impact). Match the block to the creature's hit duration.
+		victim.flinch_until =
+			now + victim.entity.action_duration(static_cast<std::uint8_t>(game::creature_action::hit));
+		// retaliation (combat_design sec.10): a creature with NO target yet acquires its attacker on first
+		// damage and fights back - single-target, no tag-team (a second attacker cannot steal it while it
+		// is already chasing). It retaliates if it can wander (mobile wildlife) OR is aggressive (a town /
+		// neutral guard, which may stand its post yet still fight when struck). The PURELY passive fixtures
+		// (the practice dummy: wander 0 AND not aggressive) stay a still target. Chase/leash resets it when
+		// the attacker is lost. Damage from NOBODY (source id 0) gives it nothing to turn on, so it does not.
+		if (source.id != 0 && victim.target_id == 0 && victim.state != npc::ai_state::chase &&
+		    (victim.wander_radius > 0 || victim.is_aggressive))
+		{
+			victim.target_id = source.id;
+			victim.state = npc::ai_state::chase;
+			victim.path.clear();
+			victim.path_index = 0;
+			victim.next_decision_time = now; // re-plan toward the attacker immediately
+		}
+	}
+
+	if (swing != nullptr)
+	{
+		hb::shared::net::attack_event event = *swing;
+		event.damage = harmful ? -delta : 0;
+		event.killed = killed ? 1 : 0;
+		broadcast_attack(event);
+	}
+	// NO entity_hp for a creature: its hp has never been streamed (there are no creature health bars yet),
+	// and inventing the push here would be a wire change wearing a refactor's clothes.
+
+	if (killed)
+	{
+		if (source.player != nullptr)
+		{
+			// award the killer this instance's worth (computed from its rolled difficulty), then drop it. Gold
+			// drops are authored (gold_min/max) but not granted yet - there is no inventory/currency system, so
+			// a kill pays experience only for now. A creature that kills a creature is paid nothing.
+			const creature_template* tmpl = m_creatures.template_of(victim.creature_id);
+			if (tmpl != nullptr)
+			{
+				grant_experience(*source.player, creature_experience_award(victim, *tmpl));
+			}
+		}
+		kill_creature(victim, now);
+	}
+	return killed;
+}
+
 void world_runtime::handle_attack(client_session& session, const hb::shared::net::attack_request& request,
                                   double now)
 {
@@ -2966,12 +3214,28 @@ void world_runtime::handle_attack(client_session& session, const hb::shared::net
 		return;
 	}
 
+	// a wind-up in progress roots the caster and occupies them: a cast is not interruptible by the caster's
+	// own swing, so an attack request during one is simply dropped (the client should not send it).
+	if (session.casting)
+	{
+		return;
+	}
+	// a status that blocks attacking (status_effects.blocks_attack). Silent, like every other refusal on
+	// this path - the client already knows it is afflicted from entity_status_effects.
+	const status_gates attack_gates = gates_of(session.statuses);
+	if (attack_gates.blocks_attack)
+	{
+		return;
+	}
+
 	// swing-speed floor: a player may not swing again until (the swing duration minus a small grace) has
 	// elapsed. The grace absorbs server-tick quantization + client frame jitter so a swing the client paced
 	// to its animation ALWAYS lands (no "swing twice, one registers" race); 600ms swing - 150ms grace =
 	// 450ms, which also matches the original's anti-speedhack attack floor. Dropped silently if too soon.
+	// A slowing status stretches the floor by speed_scale, the same way it stretches the movement floor.
 	const double swing_floor_seconds =
-		std::max(0.0, static_cast<double>(m_combat.attack_swing_ms) / 1000.0 - attack_swing_grace_seconds);
+		std::max(0.0, static_cast<double>(m_combat.attack_swing_ms) / 1000.0 - attack_swing_grace_seconds) *
+		attack_gates.speed_scale;
 	if (now - session.last_attack_seconds < swing_floor_seconds)
 	{
 		return;
@@ -3126,7 +3390,6 @@ void world_runtime::handle_attack(client_session& session, const hb::shared::net
 	const bool no_damage = peace_attack || zone_blocks;
 
 	int damage = 0;
-	bool killed = false;
 	if (!no_damage)
 	{
 		// the damage range: the equipped WEAPON's range when one is worn (an equipped item whose definition is
@@ -3162,115 +3425,43 @@ void world_runtime::handle_attack(client_session& session, const hb::shared::net
 		else if (request.attack_type == attack_type_critical) total += m_combat.critical_flat_bonus;
 		damage = mitigated_damage(total, target_defense);
 
+		// WEAR, both sides, before the blow is handed over. Deliberately OUTSIDE apply_health_delta: armour
+		// and a weapon wear because METAL MET METAL, which is a property of a physical swing rather than of
+		// losing health - a spell (which the original does not even let armour reduce) must not inherit it
+		// by standing on the shared path. Both still happen before the swing is announced, as they always did.
 		if (target_is_player)
 		{
-			// a PLAYER victim takes the blow exactly as a creature's strike delivers it: one random worn
-			// piece wears, the hit staggers them (their moves are rejected while the flinch plays), and any
-			// conversation they were holding is broken off. No retaliation hook - a player retaliates by
-			// swinging back.
+			// a hit taken wears one random worn piece; a piece worn to 0 breaks and auto-unequips
 			apply_armor_wear(*target_player);
-			end_npc_interaction(*target_player, true);
-			target_player->current_hp -= damage;
-			// open (or refresh) the mutual-combat window between these two. Recorded on DAMAGE, not on the
-			// swing: a peace-stance or no-damage-zone attack harms nobody, so it makes nobody an aggressor
-			// and buys nobody the right to answer it. The record decides nothing on its own - it is read
-			// only when one of them lands a killing blow (judge_player_kill).
-			note_pvp_aggression(*target_player, session, now);
-			killed = target_player->current_hp <= 0;
-			if (killed)
-			{
-				target_player->current_hp = 0;
-			}
-			else
-			{
-				target_player->flinch_until =
-					now + target_player->entity.action_duration(
-					          static_cast<std::uint8_t>(game::entity_action::hit));
-			}
 		}
-		else
-		{
-			target_npc->current_hp -= damage;
-			killed = target_npc->current_hp <= 0;
-			if (killed)
-			{
-				target_npc->current_hp = 0;
-			}
-			else
-			{
-				// a surviving hit staggers the creature: it cannot move or strike while its hit animation plays
-				// (the client plays that flinch on the impact). Match the block to the creature's hit duration.
-				target_npc->flinch_until =
-					now + target_npc->entity.action_duration(
-					          static_cast<std::uint8_t>(game::creature_action::hit));
-				// retaliation (combat_design sec.10): a creature with NO target yet acquires its attacker on first
-				// damage and fights back - single-target, no tag-team (a second attacker cannot steal it while it
-				// is already chasing). It retaliates if it can wander (mobile wildlife) OR is aggressive (a town /
-				// neutral guard, which may stand its post yet still fight when struck). The PURELY passive fixtures
-				// (the practice dummy: wander 0 AND not aggressive) stay a still target. Chase/leash resets it when
-				// the attacker is lost.
-				if (target_npc->target_id == 0 && target_npc->state != npc::ai_state::chase &&
-				    (target_npc->wander_radius > 0 || target_npc->is_aggressive))
-				{
-					target_npc->target_id = session.entity.id();
-					target_npc->state = npc::ai_state::chase;
-					target_npc->path.clear();
-					target_npc->path_index = 0;
-					target_npc->next_decision_time = now; // re-plan toward the attacker immediately
-				}
-			}
-		}
-	}
-
-	if (!no_damage)
-	{
 		// a landed hit wears the attacker's equipped weapon (design/plans/shop-dialog.md, phase 2a); at 0 it
 		// breaks and auto-unequips, so the NEXT swing is bare-handed until a blacksmith repairs it
 		apply_weapon_wear(session);
 	}
 
+	// the MOTION this blow is announced with. Its damage and killed fields are stamped by apply_health_delta
+	// from the delta it actually applied, so the number on the wire can never disagree with the number dealt.
 	hb::shared::net::attack_event event;
 	event.attacker_id = session.entity.id();
 	event.target_id = target_entity.id();
 	event.attack_type = request.attack_type;
 	event.hit = no_damage ? 0 : 1; // peace basic / no-damage zone: no landed hit -> no damage number
-	event.killed = killed ? 1 : 0;
 	// echo the stance, not no_damage: observers need to know which MOTION played, and a combat swing in a
 	// no-damage zone is still a real swing (it just harms nobody)
 	event.stance = request.stance;
-	event.damage = damage;
-	broadcast_attack(event);
 
+	// THE one health path (design/plans/spells.md sect. 5, phase 0): it applies the number, records the PvP
+	// aggression, staggers or retaliates, announces the swing, pushes the bar, and carries out the death -
+	// the experience a creature kill pays and the criminal judgement a player kill earns included. Nothing
+	// about taking damage or dying is written at this call site any more. A no-damage swing is the SAME
+	// call with a zero delta, so the announcement and the bar refresh cannot be forgotten on that branch.
 	if (target_is_player)
 	{
-		// the victim's bar AND every observer's copy of it - the damage number says how much was taken,
-		// only this says how much is left
-		broadcast_entity_hp(*target_player);
+		apply_health_delta(*target_player, -damage, struck_by(session), &event, now);
 	}
-
-	if (killed)
+	else
 	{
-		if (target_is_player)
-		{
-			// judge the kill BEFORE the death is applied: judge_player_kill reads the victim's criminal
-			// count and faction as they stood when the blow landed, and kill_player is about to shed one
-			// count off that same victim (the death decay). Judging afterwards would let a criminal victim's
-			// last count expire into innocence and turn a bounty into a murder.
-			judge_player_kill(session, *target_player, now);
-			kill_player(*target_player, now);
-		}
-		else
-		{
-			// award the killer this instance's worth (computed from its rolled difficulty), then drop it. Gold
-			// drops are authored (gold_min/max) but not granted yet - there is no inventory/currency system, so a
-			// kill pays experience only for now.
-			const creature_template* tmpl = m_creatures.template_of(target_npc->creature_id);
-			if (tmpl != nullptr)
-			{
-				grant_experience(session, creature_experience_award(*target_npc, *tmpl));
-			}
-			kill_creature(*target_npc, now);
-		}
+		apply_health_delta(*target_npc, -damage, struck_by(session), &event, now);
 	}
 }
 
@@ -3281,55 +3472,34 @@ void world_runtime::creature_attack(npc& subject, client_session& target, double
 	// next strike cadence: the creature's attack ATime (attack_delay_ms, == its move ATime in the original)
 	// with random variance shaved off and a floor, mirroring the original's NpcProcess attack timing - so a
 	// slow creature does not strike like a metronome and the effective rate sits in the ~0.6-ATime range.
+	// a slowing status (status_effects.speed_scale_pct) stretches the cadence by the same factor - the
+	// 1999 freeze's "+50% action time", which that game applied to NPCs and only to NPCs.
 	const double varied_ms =
 		static_cast<double>(subject.attack_delay_ms) - m_roll.range(0, creature_attack_variance_ms);
-	subject.next_attack_time = now + std::max(creature_attack_min_seconds, varied_ms / 1000.0);
+	subject.next_attack_time =
+		now + std::max(creature_attack_min_seconds, varied_ms / 1000.0) * gates_of(subject.statuses).speed_scale;
 	// face the victim so the swing reads correctly on observers
 	const game::direction face = game::direction_from_delta(
 		target.entity.tile_x() - subject.entity.tile_x(), target.entity.tile_y() - subject.entity.tile_y());
 	subject.entity.set_direction(static_cast<std::uint8_t>(face));
-
-	// taking combat ends any open NPC conversation (the chat closes the moment a monster connects)
-	end_npc_interaction(target, true);
 
 	// roll the creature's per-strike damage (its template range), then percentage mitigation by the player's
 	// total worn-armor defense (0 if unarmoured) - the same formula creatures use.
 	const int damage =
 		mitigated_damage(m_roll.range(subject.damage_min, subject.damage_max), player_defense(target));
 	// a hit taken wears one random worn piece (design/plans/shop-dialog.md, phase 2a); a piece worn to 0
-	// breaks and auto-unequips, dropping its defense until it is repaired
+	// breaks and auto-unequips, dropping its defense until it is repaired. Outside the health path for the
+	// same reason it is in handle_attack: armour wears against a weapon, not against damage.
 	apply_armor_wear(target);
-	target.current_hp -= damage;
-	const bool killed = target.current_hp <= 0;
-	if (killed)
-	{
-		target.current_hp = 0;
-	}
-	else
-	{
-		// a surviving hit staggers the player: their moves are rejected while the hit animation plays (the
-		// client also plays the flinch + locks input). Match the block to the player's hit-animation duration.
-		target.flinch_until =
-			now + target.entity.action_duration(static_cast<std::uint8_t>(game::entity_action::hit));
-	}
 
 	hb::shared::net::attack_event event;
 	event.attacker_id = subject.entity.id();
 	event.target_id = target.entity.id();
-	event.attack_type = 0;
+	event.attack_type = attack_type_basic;
 	event.hit = 1;
-	event.killed = killed ? 1 : 0;
-	event.damage = damage;
-	broadcast_attack(event);
-
-	// push the player's new hp to their own bar AND to everyone watching them (creature HP bars over heads
-	// can reuse entity_hp later)
-	broadcast_entity_hp(target);
-
-	if (killed)
-	{
-		kill_player(target, now);
-	}
+	// the shared health path: applies the damage, ends any conversation the blow interrupted, staggers the
+	// player, announces the swing, pushes the bar to the player and every observer, and kills at 0 hp.
+	apply_health_delta(target, -damage, struck_by(subject), &event, now);
 }
 
 void world_runtime::creature_attack_creature(npc& subject, npc& victim, double now)
@@ -3337,9 +3507,12 @@ void world_runtime::creature_attack_creature(npc& subject, npc& victim, double n
 	namespace game = hb::shared::game;
 
 	// same attack cadence as a strike against a player (the creature's ATime with variance + floor)
+	// a slowing status (status_effects.speed_scale_pct) stretches the cadence by the same factor - the
+	// 1999 freeze's "+50% action time", which that game applied to NPCs and only to NPCs.
 	const double varied_ms =
 		static_cast<double>(subject.attack_delay_ms) - m_roll.range(0, creature_attack_variance_ms);
-	subject.next_attack_time = now + std::max(creature_attack_min_seconds, varied_ms / 1000.0);
+	subject.next_attack_time =
+		now + std::max(creature_attack_min_seconds, varied_ms / 1000.0) * gates_of(subject.statuses).speed_scale;
 	const game::direction face = game::direction_from_delta(
 		victim.entity.tile_x() - subject.entity.tile_x(), victim.entity.tile_y() - subject.entity.tile_y());
 	subject.entity.set_direction(static_cast<std::uint8_t>(face));
@@ -3347,43 +3520,16 @@ void world_runtime::creature_attack_creature(npc& subject, npc& victim, double n
 	// roll damage, then percentage mitigation by the VICTIM creature's defense, so a guard actually wears a
 	// monster down instead of chipping 1s off a high-defense target
 	const int damage = mitigated_damage(m_roll.range(subject.damage_min, subject.damage_max), victim.defense);
-	victim.current_hp -= damage;
-	const bool killed = victim.current_hp <= 0;
-	if (killed)
-	{
-		victim.current_hp = 0;
-	}
-	else
-	{
-		// the struck creature staggers, then RETALIATES against its attacker (same rule as a hit from a
-		// player): if it has no target yet and can fight (mobile, or aggressive), it turns on the attacker -
-		// so a guard and a monster trade blows rather than one being a punching bag.
-		victim.flinch_until =
-			now + victim.entity.action_duration(static_cast<std::uint8_t>(game::creature_action::hit));
-		if (victim.target_id == 0 && victim.state != npc::ai_state::chase &&
-		    (victim.wander_radius > 0 || victim.is_aggressive))
-		{
-			victim.target_id = subject.entity.id();
-			victim.state = npc::ai_state::chase;
-			victim.path.clear();
-			victim.path_index = 0;
-			victim.next_decision_time = now;
-		}
-	}
 
 	hb::shared::net::attack_event event;
 	event.attacker_id = subject.entity.id();
 	event.target_id = victim.entity.id();
-	event.attack_type = 0;
+	event.attack_type = attack_type_basic;
 	event.hit = 1;
-	event.killed = killed ? 1 : 0;
-	event.damage = damage;
-	broadcast_attack(event);
-
-	if (killed)
-	{
-		kill_creature(victim, now);
-	}
+	// the shared health path: applies the damage, staggers the victim and lets it RETALIATE against its
+	// attacker (so a guard and a monster trade blows rather than one being a punching bag), announces the
+	// swing, and kills at 0 hp. A creature killer is credited nothing - only a player earns experience.
+	apply_health_delta(victim, -damage, struck_by(subject), &event, now);
 }
 
 void world_runtime::broadcast_attack(const hb::shared::net::attack_event& event)
@@ -3427,6 +3573,14 @@ void world_runtime::kill_creature(npc& subject, double now)
 	subject.path_index = 0;
 	subject.moving_streamed = false;
 	subject.entity.start_action(hb::shared::game::creature_action::dying);
+	// statuses die with the creature: a corpse must not keep an aura burning on every observer's screen
+	// while it plays out its death, and the reap that follows would remove the entity without ever having
+	// said the status was gone.
+	if (!subject.statuses.empty())
+	{
+		subject.statuses.clear();
+		broadcast_status_effects(subject.entity.id(), subject.statuses, now);
+	}
 	// a dead NPC stops mid-sentence: force-end every conversation held with it
 	end_npc_interactions_with(subject.entity.id());
 	log::debug("creature {} killed", subject.entity.id());
@@ -3615,6 +3769,15 @@ void world_runtime::kill_player(client_session& session, double now)
 	session.current_hp = 0;
 	session.teleport_pending = false; // a pending teleport is void once dead
 	session.moving_streamed = false;  // no stop for the last step: the corpse holds the dying pose instead
+	// a corpse finishes no cast, and its statuses die with it. Both are cleared BEFORE the status broadcast
+	// below so one flush carries the death and the now-empty status set, rather than leaving a frozen
+	// corpse burning an aura on every observer's screen.
+	cancel_cast(session, hb::shared::net::notice_code::cast_interrupted);
+	if (!session.statuses.empty())
+	{
+		session.statuses.clear();
+		broadcast_status_effects(session.entity.id(), session.statuses, now);
+	}
 	session.entity.start_action(game::entity_action::dying);
 	// THE CRIMINAL COUNTER'S ONLY DECAY. A criminal sheds exactly one count each time they die, whatever
 	// killed them - the original does it in ApplyCombatKilledPenalty
@@ -3645,41 +3808,31 @@ void world_runtime::kill_player(client_session& session, double now)
 #ifdef DEF_CLAUDE_TESTING
 void world_runtime::handle_debug_kill(client_session& session, double now)
 {
-	// DEBUG-ONLY death on request (debug_kill_request). Every line here mirrors the tail of creature_attack:
-	// the same hp zeroing, the same attack_event, the same entity_hp push, the same kill_player call. Nothing
-	// about the death itself is duplicated - the dead flag, the voided teleport, the dying pose and the log
-	// line all stay inside kill_player, which is what makes the resulting state indistinguishable from a
-	// creature's lethal blow. A parallel death routine would be worse than useless: it would test a path no
-	// real death takes.
+	// DEBUG-ONLY death on request (debug_kill_request). It takes exactly the same route a creature's lethal
+	// blow takes - apply_health_delta with the whole remaining pool as the delta - so there is no second
+	// death routine here to drift, and the resulting state is indistinguishable from a real death, which is
+	// the entire value of the hook. This is also the site that shaped the signature: it is the ONLY caller
+	// today with no attacker at all, and the one that proves a source may be empty.
 	//
-	// There is no attacker - nothing struck this player - so the event carries the "no entity" id, the same
-	// sentinel chat_message uses for a speaker that is not a visible entity. A client that cannot resolve the
-	// attacker plays no swing, which is exactly right here: the victim just dies, on their own screen and on
-	// every observer's.
+	// Nothing struck this player, so the event carries the "no entity" id, the same sentinel chat_message
+	// uses for a speaker that is not a visible entity. A client that cannot resolve the attacker plays no
+	// swing, which is exactly right here: the victim just dies, on their own screen and on every observer's.
 	constexpr std::uint32_t attacker_none = 0;
-	constexpr std::uint8_t flag_yes = 1; // attack_event's hit / killed flags
+	constexpr std::uint8_t flag_yes = 1; // attack_event's hit flag (killed is stamped by the health path)
 
 	const int damage = session.current_hp; // the blow takes exactly what is left, so the number adds up
-	session.current_hp = 0;
 
 	hb::shared::net::attack_event event;
 	event.attacker_id = attacker_none;
 	event.target_id = session.entity.id();
 	event.attack_type = attack_type_basic;
 	event.hit = flag_yes;
-	event.killed = flag_yes;
-	event.damage = damage;
-	broadcast_attack(event);
-
-	// the victim's own hp bar (and every observer's copy of it), pushed exactly as a creature's killing
-	// blow pushes it
-	broadcast_entity_hp(session);
 
 	// say so loudly: a character that dies with no creature anywhere near it is otherwise an unexplainable
 	// line in the log, and this is the only thing that produces one.
 	log::debug("testing kill honoured for player {} ('{}') on request - no attacker, {} hp removed",
 	           session.entity.id(), session.name, damage);
-	kill_player(session, now);
+	apply_health_delta(session, -damage, health_source{}, &event, now);
 }
 #endif
 
@@ -3802,6 +3955,1074 @@ void world_runtime::reap_dead_creatures(double now)
 		}
 		m_gamedata.remove("spawned_creatures", {{"guid", static_cast<std::int64_t>(id)}});
 		it = m_npcs.erase(it);
+	}
+}
+
+// --- spells (design/plans/spells.md) ---
+
+world_runtime::status_gates world_runtime::gates_of(const std::vector<active_status>& statuses) const
+{
+	status_gates gates;
+	for (const active_status& live : statuses)
+	{
+		const status_effect_definition* def = m_spells.status_of(live.status_effect_id);
+		if (def == nullptr)
+		{
+			continue; // a status whose catalog row went away gates nothing; the sweep will expire it
+		}
+		gates.blocks_move = gates.blocks_move || def->blocks_move;
+		gates.blocks_attack = gates.blocks_attack || def->blocks_attack;
+		gates.blocks_cast = gates.blocks_cast || def->blocks_cast;
+		gates.blocks_pickup = gates.blocks_pickup || def->blocks_pickup;
+		// the WORST scale wins: two slows do not compound into a stop, and a haste never cancels a freeze
+		// by averaging with it. Whichever is most restrictive is the one the entity feels.
+		gates.speed_scale = std::max(gates.speed_scale, static_cast<double>(def->speed_scale_pct) / 100.0);
+	}
+	return gates;
+}
+
+void world_runtime::load_character_spells(client_session& session)
+{
+	session.known_spells.clear();
+	std::vector<std::int64_t> orphans;
+	for (const auto& row : m_player.select("character_spells", {"id", "internal_spell_name"},
+	                                       {{"character_id", session.character_id}}))
+	{
+		const auto* stored = std::get_if<std::string>(&row.at("internal_spell_name"));
+		if (stored == nullptr || stored->empty())
+		{
+			continue;
+		}
+		if (m_spells.definition_of_name(*stored) == nullptr)
+		{
+			// NON-EXISTENCE, and only non-existence: the catalog no longer holds a spell by this name, so
+			// the row references nothing and is dead weight. It is NEVER deleted because a REQUIREMENT is
+			// unmet - losing the INT for a spell disables it, it does not unlearn it (spells.md 4.14 /
+			// 4.17), and conflating the two would destroy a 43,000-gold purchase the moment a ring came off.
+			orphans.push_back(as_int64(row.at("id")));
+			continue;
+		}
+		session.known_spells.push_back(*stored);
+	}
+	for (const std::int64_t id : orphans)
+	{
+		log::warning("spells: character {} held row {} naming a spell no longer in the catalog - deleted",
+		             session.character_id, id);
+		m_player.remove("character_spells", {{"id", id}});
+	}
+	log::info("spells: character {} knows {} spell(s)", session.character_id, session.known_spells.size());
+}
+
+bool world_runtime::knows_spell(const client_session& session, const std::string& spell_name) const
+{
+	return std::find(session.known_spells.begin(), session.known_spells.end(), spell_name) !=
+	       session.known_spells.end();
+}
+
+bool world_runtime::grant_spell(client_session& session, const spell_definition& spell)
+{
+	if (knows_spell(session, spell.spell_name))
+	{
+		return false; // already in the book; UNIQUE (character_id, internal_spell_name) would refuse it too
+	}
+	const std::int64_t row = m_player.insert(
+		"character_spells", {{"account_id", session.account_id},
+		                     {"character_id", session.character_id},
+		                     {"internal_spell_name", spell.spell_name}});
+	if (row < 0)
+	{
+		log::error("spells: could not persist '{}' for character {}", spell.spell_name, session.character_id);
+		return false;
+	}
+	session.known_spells.push_back(spell.spell_name);
+	// ACQUISITION ONLY. This message never revokes (spells.md 4.17): castability is derived at cast time
+	// from `learned AND int >= required_int`, so a stat that drops greys the book row and refuses the cast
+	// without anything being unlearned.
+	hb::shared::net::spell_learned learned;
+	learned.spell_id = static_cast<std::uint16_t>(spell.id);
+	learned.result = static_cast<std::uint8_t>(hb::shared::game::spell_learn_result::learned);
+	session.conn.queue_message(learned.serialize());
+	log::info("spells: character {} learned '{}'", session.character_id, spell.spell_name);
+	return true;
+}
+
+void world_runtime::handle_spell_cast(client_session& session,
+                                      const hb::shared::net::spell_cast_request& request, double now)
+{
+	namespace game = hb::shared::game;
+
+	// The nine gates, IN ORDER (design/plans/spell_system.md 6.1). Two kinds of refusal live here and they
+	// are deliberately different: a gate a legitimate player can hit answers with an action_notice, while
+	// an ANTI-CHEAT signal (a forged spell id, a cast of a spell the character never learned) is dropped
+	// SILENTLY and logged - exactly as handle_attack does, so a modified client learns nothing from the
+	// reply. Mana is NOT spent here; it is spent at resolution, so every refusal below is free.
+
+	// 1. alive, entered, not flinching, not already casting - and not gated by a status
+	if (session.dead || now < session.flinch_until)
+	{
+		return;
+	}
+	if (session.casting)
+	{
+		return; // a wind-up is already running; the client should not have sent this
+	}
+	if (gates_of(session.statuses).blocks_cast)
+	{
+		send_action_notice(session, hb::shared::net::notice_code::cast_interrupted);
+		return;
+	}
+
+	// 2. the spell exists AND the character has learned it. Both halves are anti-cheat, so both are silent.
+	const spell_definition* spell = m_spells.definition_of(static_cast<int>(request.spell_id));
+	if (spell == nullptr)
+	{
+		log::debug("cast dropped: player {} named unknown spell {}", session.entity.id(), request.spell_id);
+		return;
+	}
+	if (!knows_spell(session, spell->spell_name))
+	{
+		// The 1999 mastery gate, and it is SILENT + logged rather than a notice. 4.32 is internally
+		// inconsistent here - it assigns spell_not_known = 10 in the notice list AND says "a cast of an
+		// unlearned spell is dropped SILENTLY and logged, exactly as handle_attack does". The explicit rule
+		// wins over the mere existence of a code: a legitimate client cannot reach this (the book knows what
+		// the character knows, from the spell_learned burst at world entry), so anything arriving here is
+		// modified or badly out of date, and telling it which spells exist is exactly the reconnaissance the
+		// silent-drop rule exists to deny. The CODE stays defined for the acquisition path.
+		log::debug("cast dropped: player {} does not know '{}'", session.entity.id(), spell->spell_name);
+		return;
+	}
+	if (spell->behaviour == static_cast<int>(game::spell_behaviour::unimplemented))
+	{
+		// seeded but not built. Not a cheat - the book greys it, so a player only reaches this by racing a
+		// content edit - and it is worth saying rather than swallowing.
+		send_action_notice(session, hb::shared::net::notice_code::cast_failed);
+		return;
+	}
+
+	// 3. cooldown
+	const auto cooling = session.spell_cooldown_until.find(spell->id);
+	if (cooling != session.spell_cooldown_until.end() && now < cooling->second)
+	{
+		send_action_notice(session, hb::shared::net::notice_code::spell_on_cooldown);
+		return;
+	}
+
+	// 4. required_int / required_level. Defence in depth - the LEARN gate is the real one - but it is the
+	//    only defence against a character who learned at 200 INT and then respecced down.
+	if (session.stats.intelligence < spell->required_int || session.stats.level < spell->required_level)
+	{
+		send_action_notice(session, hb::shared::net::notice_code::int_too_low);
+		return;
+	}
+
+	// 5. mana
+	if (session.current_mp < spell->mana_cost)
+	{
+		send_action_notice(session, hb::shared::net::notice_code::not_enough_mana);
+		return;
+	}
+
+	// 6. the aim: within cast_range_tiles, and on a passable, in-bounds tile of the caster's own map.
+	int aim_x = static_cast<int>(request.tile_x);
+	int aim_y = static_cast<int>(request.tile_y);
+	client_session* target_player = nullptr;
+	npc* target_npc = nullptr;
+	if (request.target_id != 0)
+	{
+		target_npc = find_npc(request.target_id);
+		if (target_npc == nullptr && request.target_id != session.entity.id())
+		{
+			target_player = find_session(request.target_id);
+		}
+		if (target_npc == nullptr && target_player == nullptr && request.target_id != session.entity.id())
+		{
+			send_action_notice(session, hb::shared::net::notice_code::no_valid_target);
+			return;
+		}
+		// an entity target names its CURRENT tile as the aim point; the tile fields are advisory
+		if (target_npc != nullptr)
+		{
+			aim_x = target_npc->entity.tile_x();
+			aim_y = target_npc->entity.tile_y();
+		}
+		else if (target_player != nullptr)
+		{
+			aim_x = target_player->entity.tile_x();
+			aim_y = target_player->entity.tile_y();
+		}
+	}
+	if (spell->target_kind == static_cast<int>(game::spell_target::self))
+	{
+		aim_x = session.entity.tile_x();
+		aim_y = session.entity.tile_y();
+	}
+	const game::map_data* map = m_maps.map_of(session.map_name);
+	if (map == nullptr)
+	{
+		return; // a server-side state fault; nothing the player did
+	}
+	if (!map->is_passable(aim_x, aim_y))
+	{
+		// covers out-of-bounds too - is_passable is false off the map, which is what makes this one check
+		send_action_notice(session, hb::shared::net::notice_code::no_valid_target);
+		return;
+	}
+	if (game::chebyshev_distance(session.entity.tile_x(), session.entity.tile_y(), aim_x, aim_y) >
+	    spell->cast_range_tiles)
+	{
+		send_action_notice(session, hb::shared::net::notice_code::out_of_range);
+		return;
+	}
+
+	// 7. ZONE. An offensive spell is refused where the whole map forbids damage (world.db maps.
+	//    damage_allowed) or the caster's / aim tile carries the per-tile no-damage flag. The rule lives at
+	//    the ACTION gate, where the actor is known - never inside apply_health_delta, which sees damage
+	//    ARRIVING and cannot tell whose action caused it (spells.md 4.31).
+	//
+	//    MEASURED while building this, not inherited: all 79 rows in world.db maps carry damage_allowed = 1,
+	//    and a byte scan of the attributes plane of all 79 compiled maps in bin/server/maps - 3,122,376
+	//    tiles - found ZERO carrying the nodamage (0x08) bit. So this gate is UNREACHABLE CONTENT today. It
+	//    is written because the rule is settled, not because a test can prove it fires.
+	//
+	//    Creatures are NEVER zone-gated in either direction, deliberately: a keeper must be able to fight a
+	//    hostile creature that wanders into town. That is why this gate lives here (a PLAYER's action) and
+	//    nowhere near creature_attack / creature_attack_creature.
+	if (spell->category == static_cast<int>(game::spell_category::offensive))
+	{
+		const bool zone_forbids =
+			!m_maps.damage_allowed(session.map_name) ||
+			map->is_nodamage(session.entity.tile_x(), session.entity.tile_y()) ||
+			map->is_nodamage(aim_x, aim_y);
+		if (zone_forbids)
+		{
+			send_action_notice(session, hb::shared::net::notice_code::magic_forbidden);
+			return;
+		}
+	}
+
+	// 8. PERMISSION, against a named entity target only - a ground-aimed spell has nobody to ask about at
+	//    request time, and its permission is applied per victim as the resolution finds them. The gate is
+	//    the same compute_relationship / attack_permission_of pair melee already uses, plus the Ctrl rule,
+	//    so a cursor and a cast can never disagree about who may be struck.
+	if (spell->category == static_cast<int>(game::spell_category::offensive) &&
+	    (target_player != nullptr || target_npc != nullptr))
+	{
+		const game::attack_permission permission = game::attack_permission_of(
+			game::identity_of_player(session.entity),
+			target_player != nullptr ? game::identity_of_player(target_player->entity)
+			                         : game::identity_of_creature(target_npc->entity),
+			m_combat.pvp);
+		// A spell has no Ctrl modifier on the wire, so needs_force is answered by the spell's own
+		// can_target_friendly column: a spell authored to reach a friendly IS its own force modifier, and
+		// one that is not stays refused. Blizzard seeds can_target_friendly = 0.
+		if (permission == game::attack_permission::forbidden ||
+		    (permission == game::attack_permission::needs_force && !spell->can_target_friendly))
+		{
+			send_action_notice(session, hb::shared::net::notice_code::no_valid_target);
+			return;
+		}
+	}
+
+	// 9. the CAST-SUCCESS ROLL. A fizzle costs no mana - the 1999 behaviour, and the kinder one. The roll
+	//    depends on a magic-skill mastery we do not have yet, so mastery defaults to 100 and INT
+	//    contributes (INT - 50)/2 on top: the MECHANIC is built and the numbers are honest, rather than
+	//    the mechanic being deleted and having to be rediscovered when skills land.
+	const int success_chance = std::clamp(spell_mastery_default +
+	                                          (session.stats.intelligence - spell_int_roll_floor) /
+	                                              spell_int_roll_divisor,
+	                                      spell_success_min_pct, spell_success_max_pct);
+	if (m_roll.range(1, spell_success_max_pct) > success_chance)
+	{
+		send_action_notice(session, hb::shared::net::notice_code::cast_failed);
+		return;
+	}
+
+	// EVERY gate passed. Start the wind-up: the caster is ROOTED for cast_ms (handle_move rejects), which
+	// is what lets every observer's rune circle spawn at a fixed point.
+	session.casting = true;
+	session.cast_spell_id = spell->id;
+	session.cast_target_id = request.target_id;
+	session.cast_tile_x = aim_x;
+	session.cast_tile_y = aim_y;
+	session.cast_resolve_seconds = now + static_cast<double>(spell->cast_ms) / 1000.0;
+	session.cast_id = m_next_cast_id++;
+	// face the aim so the charge animation points the right way (the client predicted this; we are the
+	// authority). A self-cast keeps the facing it already had.
+	if (aim_x != session.entity.tile_x() || aim_y != session.entity.tile_y())
+	{
+		session.entity.set_direction(static_cast<std::uint8_t>(game::direction_from_delta(
+			aim_x - session.entity.tile_x(), aim_y - session.entity.tile_y())));
+	}
+	// casting breaks off any open conversation, exactly as swinging does
+	end_npc_interaction(session, true);
+
+	hb::shared::net::spell_cast_begin begin;
+	begin.caster_id = session.entity.id();
+	begin.spell_id = static_cast<std::uint16_t>(spell->id);
+	begin.target_id = request.target_id;
+	begin.tile_x = static_cast<std::uint16_t>(aim_x);
+	begin.tile_y = static_cast<std::uint16_t>(aim_y);
+	begin.direction = session.entity.facing();
+	// AUTHORITATIVE: every observer paces its rune circle and charge animation to THIS number, never to a
+	// client constant. It rides the wire even while cast speed is static, because a future haste will vary
+	// it per cast and the observer must never have to look the spell up to start an animation.
+	begin.cast_ms = static_cast<std::uint16_t>(std::clamp(spell->cast_ms, 0, 0xffff));
+	broadcast_to_observers_of(session.entity.id(), begin.serialize(), true);
+}
+
+void world_runtime::cancel_cast(client_session& session, hb::shared::net::notice_code reason)
+{
+	if (!session.casting)
+	{
+		return;
+	}
+	session.casting = false;
+	session.cast_spell_id = 0;
+	session.cast_target_id = 0;
+	session.cast_id = 0;
+	if (session.entered)
+	{
+		send_action_notice(session, reason);
+	}
+	// NOTE the gap this leaves for the client half: spell_cast_begin was broadcast, and there is no
+	// "cast cancelled" message in the frozen contract, so an observer's rune circle must expire on its own
+	// cast_ms. That is IS-0011 (a stoppable one-shot) on the client side, and it is a known open item.
+}
+
+void world_runtime::resolve_pending_casts(double now)
+{
+	for (client_session& session : m_clients)
+	{
+		if (!session.entered || !session.casting || now < session.cast_resolve_seconds)
+		{
+			continue;
+		}
+		const spell_definition* spell = m_spells.definition_of(session.cast_spell_id);
+		session.casting = false;
+		if (spell == nullptr)
+		{
+			// the catalog changed under a live wind-up (a cache force-push after a content edit)
+			cancel_cast(session, hb::shared::net::notice_code::cast_interrupted);
+			continue;
+		}
+		resolve_spell_cast(session, *spell, now);
+	}
+}
+
+void world_runtime::collect_line_tiles(int from_x, int from_y, int to_x, int to_y,
+                                       const spell_definition& spell,
+                                       std::vector<hb::shared::game::tile_coord>& tiles) const
+{
+	namespace game = hb::shared::game;
+
+	// The 1999 corridor, ported from CMisc::GetPoint2 + the ICE_LINEAR loop
+	// (reference/original/HGServer/Misc.cpp:135-200, Game.cpp:18104-18503). Two details are load-bearing
+	// and both are easy to get subtly wrong:
+	//
+	//   - the error term is RESET to zero before every step (`iErr = 0;` at the top of the loop body), so
+	//     each step re-walks the line from the caster rather than continuing a running walk. Carrying the
+	//     error forward would bend the corridor;
+	//   - when the requested step count exceeds the line's own length the walk simply CLAMPS at the aim
+	//     point. The break below normally fires first, so this rarely shows for Blizzard - but it is why
+	//     max_hits_per_target_per_tick exists as a knob rather than being hard-coded off, since a spell
+	//     with a large line_start would re-resolve the endpoint once per remaining step.
+	//
+	// CROSS-CHECKED 2026-09-06 against a faithful replication of GetPoint2 over all 4992 (dx, dy, step)
+	// combinations Blizzard's geometry can produce: zero mismatches. A target standing on the aim tile
+	// takes THREE rolls at Blizzard's seeded values - the corridor, the area and the aimed tile - which is
+	// exactly the figure migration 0055 records for the 1999 behaviour.
+	const int dx_total = to_x - from_x;
+	const int dy_total = to_y - from_y;
+	if (dx_total == 0 && dy_total == 0)
+	{
+		return; // aimed at your own feet: there is no corridor
+	}
+	const int x_inc = dx_total >= 0 ? 1 : -1;
+	const int y_inc = dy_total >= 0 ? 1 : -1;
+	const int dx = std::abs(dx_total);
+	const int dy = std::abs(dy_total);
+	const int half_width = std::max(0, spell.line_width_tiles);
+
+	for (int step = std::max(1, spell.line_start_tiles); step <= spell.line_length_tiles; ++step)
+	{
+		int walked_x = from_x;
+		int walked_y = from_y;
+		int error = 0;
+		int taken = 0;
+		if (dx > dy)
+		{
+			for (int index = 0; index <= dx && taken < step; ++index)
+			{
+				error += dy;
+				if (error > dx)
+				{
+					error -= dx;
+					walked_y += y_inc;
+				}
+				walked_x += x_inc;
+				++taken;
+			}
+		}
+		else
+		{
+			for (int index = 0; index <= dy && taken < step; ++index)
+			{
+				error += dx;
+				if (error > dy)
+				{
+					error -= dy;
+					walked_x += x_inc;
+				}
+				walked_y += y_inc;
+				++taken;
+			}
+		}
+
+		// the per-step footprint: the step tile plus a four-arm PLUS of half_width in each cardinal
+		// direction. With half_width 1 this is exactly the original's (tX,tY), (tX+-1,tY), (tX,tY+-1).
+		tiles.push_back({walked_x, walked_y});
+		for (int arm = 1; arm <= half_width; ++arm)
+		{
+			tiles.push_back({walked_x - arm, walked_y});
+			tiles.push_back({walked_x + arm, walked_y});
+			tiles.push_back({walked_x, walked_y - arm});
+			tiles.push_back({walked_x, walked_y + arm});
+		}
+		// stop once the walk has arrived within one tile of the aim point - the original's
+		// `if ((abs(tX - dX) <= 1) && (abs(tY - dY) <= 1)) break;`
+		if (game::chebyshev_distance(walked_x, walked_y, to_x, to_y) <= 1)
+		{
+			break;
+		}
+	}
+}
+
+void world_runtime::collect_outcome_tiles(const client_session& caster, const spell_definition& spell,
+                                          const spell_outcome_def& outcome, int aim_x, int aim_y,
+                                          std::vector<hb::shared::game::tile_coord>& tiles) const
+{
+	namespace game = hb::shared::game;
+
+	// THE authority for an outcome's footprint is spell_outcomes.radius. spells.area_x_tiles /
+	// area_y_tiles are NEVER read here - they are the CLIENT's ground preview and a different authority
+	// (spells.md 4.32). Both carry a 3 for Blizzard and they are not the same number.
+	const auto rectangle = [&tiles](int centre_x, int centre_y, int radius)
+	{
+		for (int y = centre_y - radius; y <= centre_y + radius; ++y)
+		{
+			for (int x = centre_x - radius; x <= centre_x + radius; ++x)
+			{
+				tiles.push_back({x, y});
+			}
+		}
+	};
+
+	switch (static_cast<game::outcome_target>(outcome.target))
+	{
+	case game::outcome_target::caster:
+		tiles.push_back({caster.entity.tile_x(), caster.entity.tile_y()});
+		break;
+	case game::outcome_target::target_entity:
+	case game::outcome_target::target_tile:
+		tiles.push_back({aim_x, aim_y});
+		break;
+	case game::outcome_target::area_around_target:
+		rectangle(aim_x, aim_y, outcome.radius);
+		break;
+	case game::outcome_target::area_around_caster:
+		rectangle(caster.entity.tile_x(), caster.entity.tile_y(), outcome.radius);
+		break;
+	case game::outcome_target::line_caster_to_target:
+		collect_line_tiles(caster.entity.tile_x(), caster.entity.tile_y(), aim_x, aim_y, spell, tiles);
+		break;
+	}
+}
+
+int world_runtime::roll_outcome_magnitude(const spell_outcome_def& outcome, const stat_block& caster)
+{
+	// The range, then the caster-stat scaling, then the bonus. The ORDER is the whole reason the bonus is
+	// its own column: scale_percent_per scales the ROLL, and the bonus is a guaranteed floor the stat must
+	// not multiply. Seeded to reproduce the 1999 MAG/3.3 percent exactly, so no 1999 constant is read at
+	// runtime - the numbers are data (spells.md 4.7 / 4.16).
+	int rolled = m_roll.range(outcome.magnitude_min, outcome.magnitude_max);
+	int stat_value = 0;
+	switch (static_cast<hb::shared::game::stat_code>(outcome.scale_stat))
+	{
+	case hb::shared::game::stat_code::strength: stat_value = caster.strength; break;
+	case hb::shared::game::stat_code::vitality: stat_value = caster.vitality; break;
+	case hb::shared::game::stat_code::dexterity: stat_value = caster.dexterity; break;
+	case hb::shared::game::stat_code::intelligence: stat_value = caster.intelligence; break;
+	case hb::shared::game::stat_code::magic: stat_value = caster.magic; break;
+	case hb::shared::game::stat_code::spirit: stat_value = caster.spirit; break;
+	case hb::shared::game::stat_code::agility: stat_value = caster.agility; break;
+	case hb::shared::game::stat_code::none: break;
+	}
+	const int above_floor = std::max(0, stat_value - outcome.scale_floor);
+	if (above_floor > 0 && outcome.scale_percent_per > 0.0)
+	{
+		rolled = static_cast<int>(
+			std::lround(rolled * (1.0 + above_floor * outcome.scale_percent_per / 100.0)));
+	}
+	return std::max(0, rolled + outcome.magnitude_bonus);
+}
+
+world_runtime::client_session* world_runtime::player_at(const std::string& map_name, int x, int y)
+{
+	for (client_session& session : m_clients)
+	{
+		if (session.entered && !session.dead && session.map_name == map_name &&
+		    session.entity.tile_x() == x && session.entity.tile_y() == y)
+		{
+			return &session;
+		}
+	}
+	return nullptr;
+}
+
+npc* world_runtime::npc_at(const std::string& map_name, int x, int y)
+{
+	for (npc& subject : m_npcs)
+	{
+		if (!subject.dead && subject.map_name == map_name && subject.entity.tile_x() == x &&
+		    subject.entity.tile_y() == y)
+		{
+			return &subject;
+		}
+	}
+	return nullptr;
+}
+
+void world_runtime::broadcast_spell_hit(const hb::shared::net::spell_hit& event)
+{
+	const hb::shared::net::message packed = event.serialize();
+	for (client_session& observer : m_clients)
+	{
+		if (!observer.entered)
+		{
+			continue;
+		}
+		const std::uint32_t self = observer.entity.id();
+		// the union of "knows the caster" and "knows the target", plus those two themselves - neither
+		// appears in its own known_ids. A geometric test could address an observer within range of the
+		// target tile but not of the caster, handing it an event naming an entity it was never told about.
+		if (self == event.caster_id || self == event.target_id ||
+		    known_contains(observer.known_ids, event.caster_id) ||
+		    known_contains(observer.known_ids, event.target_id))
+		{
+			observer.conn.queue_message(packed);
+		}
+	}
+}
+
+void world_runtime::resolve_spell_cast(client_session& session, const spell_definition& spell, double now)
+{
+	namespace game = hb::shared::game;
+
+	const std::uint32_t cast_id = session.cast_id;
+	const std::uint32_t caster_id = session.entity.id();
+	int aim_x = session.cast_tile_x;
+	int aim_y = session.cast_tile_y;
+
+	// retarget_each_tick: the target set is resolved FRESH at resolution, never captured at cast and
+	// replayed - walking into a blizzard hurts and walking out saves you (spells.md 4.4). For an entity
+	// target that means re-reading where it stands NOW; a target that died or logged out during the
+	// wind-up leaves the aim on the tile it was last seen on, which is the honest answer.
+	if (spell.retarget_each_tick && session.cast_target_id != 0)
+	{
+		if (const npc* moved = find_npc(session.cast_target_id); moved != nullptr && !moved->dead)
+		{
+			aim_x = moved->entity.tile_x();
+			aim_y = moved->entity.tile_y();
+		}
+		else if (const client_session* other = find_session(session.cast_target_id);
+		         other != nullptr && other->entered && !other->dead)
+		{
+			aim_x = other->entity.tile_x();
+			aim_y = other->entity.tile_y();
+		}
+	}
+
+	// MANA is spent HERE, at the point equivalent to the original's MAGIC_NOEFFECT label: a cast that
+	// finds no valid target still costs mana, but one that fizzled the roll or failed a gate cost nothing
+	// (that branch returned before this function was reached). spell_system.md 8.4.
+	session.current_mp = std::max(0, session.current_mp - spell.mana_cost);
+	send_player_vitals(session);
+	if (spell.cooldown_ms > 0)
+	{
+		session.spell_cooldown_until[spell.id] = now + static_cast<double>(spell.cooldown_ms) / 1000.0;
+	}
+
+	// per-target hit accounting for max_hits_per_target_per_tick / _total. One resolution IS one tick for
+	// every spell seeded so far (tick_count 1 reproduces 1999 exactly), so the two caps coincide today;
+	// they are tracked apart anyway, because the day a spell ticks more than once they stop coinciding and
+	// a single counter would silently enforce the wrong one.
+	std::unordered_map<std::uint32_t, int> hits_this_tick;
+	std::vector<hb::shared::game::tile_coord> tiles;
+	std::vector<hb::shared::net::spell_beat> beats;
+	std::unordered_set<std::uint32_t> beat_tiles; // packed x<<16|y, so one tile contributes one beat
+	// a footprint near a map edge legitimately runs off it - the corridor and the area are rectangles, not
+	// clipped shapes - so every tile is bounds-checked before it becomes a beat or a lookup. Sending an
+	// off-map beat would draw a visual at a clamped (0, y) tile, which is not where the spell landed.
+	const hb::shared::game::map_data* cast_map = m_maps.map_of(session.map_name);
+
+	for (const spell_outcome_def& outcome : spell.outcomes)
+	{
+		tiles.clear();
+		collect_outcome_tiles(session, spell, outcome, aim_x, aim_y, tiles);
+
+		for (const hb::shared::game::tile_coord& tile : tiles)
+		{
+			if (cast_map == nullptr || !cast_map->in_bounds(tile.x, tile.y))
+			{
+				continue;
+			}
+			// THE VISUAL SCHEDULE: one beat per DISTINCT tile this cast touches, timed by how far that tile
+			// is from the CASTER. A storm sweeping outward is what the beat schedule has to describe, and
+			// distance is the only ordering that produces it no matter which outcome contributed the tile -
+			// an index into the tile list would restart at zero for every outcome and turn the area into a
+			// raster scan, and an index within one outcome would spread a single corridor step's five-tile
+			// plus over five beats.
+			//
+			// spell_beat_step_ms is the 1999 client's own controller cadence (8 frames at 80 ms). Blizzard's
+			// corridor covers tiles 2..9 from the caster, so it arrives over 160-720 ms - the same ~640 ms
+			// window the original's storm played in - and the area around the aim point trails it, which is
+			// also the order the server resolved them in.
+			// WHO is standing here. A tile holds at most one entity (tile_occupied is the same rule), so
+			// this is one player OR one creature, never both. Resolved BEFORE the beat is built, because a
+			// beat that lands on an occupied tile carries that entity's id as its ANCHOR.
+			client_session* victim_player = player_at(session.map_name, tile.x, tile.y);
+			npc* victim_npc = victim_player == nullptr ? npc_at(session.map_name, tile.x, tile.y) : nullptr;
+			const std::uint32_t standing_id = victim_player != nullptr ? victim_player->entity.id()
+			                                  : victim_npc != nullptr ? victim_npc->entity.id()
+			                                                          : 0;
+
+			const auto packed = static_cast<std::uint32_t>((tile.x << 16) | (tile.y & 0xffff));
+			if (beats.size() < hb::shared::net::max_spell_beats && beat_tiles.insert(packed).second)
+			{
+				const int reach = game::chebyshev_distance(session.entity.tile_x(), session.entity.tile_y(),
+				                                           tile.x, tile.y);
+				hb::shared::net::spell_beat beat;
+				beat.tile_x = static_cast<std::uint16_t>(tile.x);
+				beat.tile_y = static_cast<std::uint16_t>(tile.y);
+				beat.offset_ms = static_cast<std::uint16_t>(
+					std::min(reach * spell_beat_step_ms, static_cast<int>(0xffff)));
+				beat.variant = 0;
+				// the ANCHOR, never a hit list (spells.md 4.32): whoever stands on this tile at resolution,
+				// whether or not the outcome goes on to affect them. An id the viewer does not know is drawn
+				// at the tile with the id ignored, so filling it can never mislead a client - but leaving it
+				// permanently 0 would quietly deny every beat the anchor the field exists to carry.
+				beat.target_id = standing_id;
+				beats.push_back(beat);
+			}
+
+			if (victim_player == nullptr && victim_npc == nullptr)
+			{
+				continue;
+			}
+			const std::uint32_t victim_id = standing_id;
+
+			// the caster is only ever a victim of its own spell when the spell says so
+			if (victim_id == caster_id && !spell.can_target_self)
+			{
+				continue;
+			}
+
+			// PERMISSION, per victim. The ground-aimed case has nobody to ask at request time, so the gate
+			// runs here for everything the footprint finds - the same shared attack_permission_of melee
+			// uses, so a cursor and a cast can never disagree about who may be struck. A friendly caught in
+			// a splash is simply skipped rather than being struck "by accident".
+			if (spell.category == static_cast<int>(game::spell_category::offensive) && victim_id != caster_id)
+			{
+				const game::attack_permission permission = game::attack_permission_of(
+					game::identity_of_player(session.entity),
+					victim_player != nullptr ? game::identity_of_player(victim_player->entity)
+					                         : game::identity_of_creature(victim_npc->entity),
+					m_combat.pvp);
+				if (permission == game::attack_permission::forbidden ||
+				    (permission == game::attack_permission::needs_force && !spell.can_target_friendly))
+				{
+					continue;
+				}
+			}
+
+			// the hit caps. 0 means uncapped, which is what Blizzard seeds: a target standing on the aim
+			// tile really is rolled three times in 1999 (the corridor, the area and the aimed tile).
+			int& taken = hits_this_tick[victim_id];
+			if (spell.max_hits_per_target_per_tick > 0 && taken >= spell.max_hits_per_target_per_tick)
+			{
+				continue;
+			}
+			if (spell.max_hits_per_target_total > 0 && taken >= spell.max_hits_per_target_total)
+			{
+				continue;
+			}
+
+			// the per-target chance roll. This is where the original's per-target resistance check lives:
+			// it is DATA (spell_outcomes.chance_pct) rather than a hard-coded resist formula, because we
+			// have no magic-resist stat to feed one and inventing a stat would be inventing a mechanic. A
+			// failed roll is a RESISTED hit - zero damage, not reduced damage - and it is still announced,
+			// so the client can say "resisted" rather than showing a silent nothing.
+			const bool resisted = outcome.chance_pct < 100 && m_roll.range(1, 100) > outcome.chance_pct;
+			++taken;
+
+			switch (static_cast<game::outcome_kind>(outcome.kind))
+			{
+			case game::outcome_kind::damage:
+			{
+				const int amount = resisted ? 0 : roll_outcome_magnitude(outcome, session.stats);
+				// EXPERIENCE is a property of the PAYLOAD, not of the spell: 1999 paid it for the aimed
+				// roll and never for splash. apply_health_delta pays it whenever a creature dies to a
+				// source carrying a live player, so a splash outcome deliberately hands over a source with
+				// the caster's ID but NO session pointer - retaliation and aggro still work (they read the
+				// id), and the kill simply pays nothing. That is why this is two source values and not a
+				// new parameter on the shared damage path.
+				const health_source source = outcome.grants_experience
+				                                 ? struck_by(session)
+				                                 : health_source{nullptr, caster_id};
+				bool killed = false;
+				if (victim_player != nullptr)
+				{
+					// a player victim always carries the caster's session, whatever the outcome: it is what
+					// records the PvP aggression and what lets judge_player_kill brand a murder. A splash
+					// kill is still a kill, and it must still be judged.
+					killed = apply_health_delta(*victim_player, -amount,
+					                            health_source{&session, caster_id}, nullptr, now);
+				}
+				else
+				{
+					killed = apply_health_delta(*victim_npc, -amount, source, nullptr, now);
+				}
+				hb::shared::net::spell_hit hit;
+				hit.cast_id = cast_id;
+				hit.caster_id = caster_id;
+				hit.target_id = victim_id;
+				hit.spell_id = static_cast<std::uint16_t>(spell.id);
+				hit.element = static_cast<std::uint8_t>(spell.element);
+				hit.result = static_cast<std::uint8_t>(resisted ? game::spell_hit_result::resisted
+				                                                : game::spell_hit_result::landed);
+				hit.killed = killed ? 1 : 0;
+				hit.amount = amount;
+				broadcast_spell_hit(hit);
+				break;
+			}
+			case game::outcome_kind::heal:
+			{
+				if (resisted)
+				{
+					break;
+				}
+				const int amount = roll_outcome_magnitude(outcome, session.stats);
+				if (victim_player != nullptr)
+				{
+					apply_health_delta(*victim_player, amount, health_source{&session, caster_id}, nullptr,
+					                   now);
+				}
+				else
+				{
+					apply_health_delta(*victim_npc, amount, health_source{&session, caster_id}, nullptr, now);
+				}
+				hb::shared::net::spell_hit hit;
+				hit.cast_id = cast_id;
+				hit.caster_id = caster_id;
+				hit.target_id = victim_id;
+				hit.spell_id = static_cast<std::uint16_t>(spell.id);
+				hit.element = static_cast<std::uint8_t>(spell.element);
+				hit.result = static_cast<std::uint8_t>(game::spell_hit_result::landed);
+				hit.killed = 0;
+				hit.amount = -amount; // healing rides as a NEGATIVE amount (4.32)
+				broadcast_spell_hit(hit);
+				break;
+			}
+			case game::outcome_kind::apply_status:
+			{
+				if (resisted)
+				{
+					break;
+				}
+				const status_effect_definition* status = m_spells.status_of(outcome.status_effect_id);
+				if (status == nullptr)
+				{
+					break;
+				}
+				// a corpse takes no status: the corridor's damage lands on ordinal 1 and the freeze on
+				// ordinal 2, which is exactly why the ordinal is load-bearing - a target the line killed
+				// must not be left as a frozen corpse.
+				const bool alive = victim_player != nullptr ? !victim_player->dead : !victim_npc->dead;
+				if (!alive)
+				{
+					break;
+				}
+				const int magnitude = outcome.magnitude_max > 0
+				                          ? roll_outcome_magnitude(outcome, session.stats)
+				                          : 0;
+				const int tick_ms = outcome.tick_ms > 0 ? outcome.tick_ms : status->default_tick_ms;
+				std::vector<active_status>& list =
+					victim_player != nullptr ? victim_player->statuses : victim_npc->statuses;
+				if (apply_status(list, *status, magnitude, outcome.duration_ms, tick_ms, caster_id, now))
+				{
+					broadcast_status_effects(victim_id, list, now);
+				}
+				break;
+			}
+			case game::outcome_kind::remove_status:
+			{
+				std::vector<active_status>& list =
+					victim_player != nullptr ? victim_player->statuses : victim_npc->statuses;
+				const std::size_t before = list.size();
+				std::erase_if(list, [&outcome](const active_status& live)
+				              { return live.status_effect_id == outcome.status_effect_id; });
+				if (list.size() != before)
+				{
+					broadcast_status_effects(victim_id, list, now);
+				}
+				break;
+			}
+			default:
+				// restore_pool / drain_pool / create_item / summon / teleport / resurrect have no resolver
+				// yet. The boot validator already accepted them as SHAPE-valid, so this is the honest
+				// second half: an authored-but-unbuilt outcome does nothing and says so once, rather than
+				// silently pretending to have applied.
+				log::debug("spells: '{}' outcome {} kind {} has no resolver yet", spell.spell_name,
+				           outcome.id, outcome.kind);
+				break;
+			}
+		}
+	}
+
+	// ONE resolve broadcast carrying the whole beat schedule (spells.md 4.18). Sent to everyone who can see
+	// the caster; per-observer beat CULLING (4.24) is deliberately not implemented yet and is noted as such
+	// - Blizzard's footprint reaches at most cast_range + area = 12 tiles from the caster, well inside any
+	// observer's tile-render radius, so there is nothing to cull for the only spell that exists.
+	hb::shared::net::spell_cast_resolved resolved;
+	resolved.cast_id = cast_id;
+	resolved.caster_id = caster_id;
+	resolved.spell_id = static_cast<std::uint16_t>(spell.id);
+	resolved.origin_x = static_cast<std::uint16_t>(std::max(0, static_cast<int>(session.entity.tile_x())));
+	resolved.origin_y = static_cast<std::uint16_t>(std::max(0, static_cast<int>(session.entity.tile_y())));
+	resolved.direction = session.entity.facing();
+	resolved.beats = std::move(beats);
+	broadcast_to_observers_of(caster_id, resolved.serialize(), true);
+
+	session.cast_spell_id = 0;
+	session.cast_target_id = 0;
+	session.cast_id = 0;
+}
+
+// --- statuses (design/plans/spell_effects.md sect. 7) ---
+
+bool world_runtime::apply_status(std::vector<active_status>& statuses,
+                                 const status_effect_definition& status, int magnitude, int duration_ms,
+                                 int tick_ms, std::uint32_t source_id, double now)
+{
+	namespace game = hb::shared::game;
+
+	if (duration_ms <= 0)
+	{
+		return false;
+	}
+	bool changed = false;
+	// exclusive groups first: two statuses sharing a non-zero group cannot coexist, so anything else in
+	// this one goes before the new arrival is considered at all.
+	if (status.exclusive_group != 0)
+	{
+		const std::size_t before = statuses.size();
+		std::erase_if(statuses, [&](const active_status& live)
+		{
+			const status_effect_definition* other = m_spells.status_of(live.status_effect_id);
+			return other != nullptr && other->id != status.id &&
+			       other->exclusive_group == status.exclusive_group;
+		});
+		changed = statuses.size() != before;
+	}
+
+	const double expires_at = now + static_cast<double>(duration_ms) / 1000.0;
+	const double status_tick_seconds = tick_ms > 0 ? static_cast<double>(tick_ms) / 1000.0 : 0.0;
+	const auto found = std::find_if(statuses.begin(), statuses.end(), [&status](const active_status& live)
+	                                { return live.status_effect_id == status.id; });
+	if (found == statuses.end())
+	{
+		if (statuses.size() >= hb::shared::net::max_active_statuses)
+		{
+			return changed; // the wire cannot carry more; refusing is better than carrying an invisible one
+		}
+		active_status fresh;
+		fresh.status_effect_id = status.id;
+		fresh.magnitude = magnitude;
+		fresh.stacks = 1;
+		fresh.expires_at = expires_at;
+		fresh.tick_interval = status_tick_seconds;
+		fresh.next_tick_at = status_tick_seconds > 0.0 ? now + status_tick_seconds : 0.0;
+		fresh.source_id = source_id;
+		statuses.push_back(fresh);
+		return true;
+	}
+
+	// already carried: what happens next is the STATUS's decision, not the caster's.
+	switch (static_cast<game::reapply_policy>(status.reapply_policy))
+	{
+	case game::reapply_policy::refuse:
+		// the 1999 default, and exactly what the ICE handler does: it applies only
+		// `if (m_cMagicEffectStatus[ICE] == 0)`, so a second freeze on a frozen target is dropped. A
+		// refused reapply is SILENT - nothing changed, so nothing is broadcast.
+		return changed;
+	case game::reapply_policy::refresh:
+		// keep the magnitude that is already on them, extend the clock. Never SHORTEN it: a weak reapply
+		// must not be able to cut a strong one short.
+		if (expires_at > found->expires_at)
+		{
+			found->expires_at = expires_at;
+			changed = true;
+		}
+		return changed;
+	case game::reapply_policy::overwrite:
+		found->magnitude = magnitude;
+		found->expires_at = expires_at;
+		found->tick_interval = status_tick_seconds;
+		found->next_tick_at = status_tick_seconds > 0.0 ? now + status_tick_seconds : 0.0;
+		found->source_id = source_id;
+		return true;
+	case game::reapply_policy::stack:
+		if (found->stacks < status.max_stacks)
+		{
+			++found->stacks;
+			changed = true;
+		}
+		if (expires_at > found->expires_at)
+		{
+			found->expires_at = expires_at;
+			changed = true;
+		}
+		return changed;
+	}
+	return changed;
+}
+
+void world_runtime::broadcast_status_effects(std::uint32_t object_id,
+                                             const std::vector<active_status>& statuses, double now)
+{
+	hb::shared::net::entity_status_effects message;
+	message.object_id = object_id;
+	message.statuses.reserve(std::min(statuses.size(), hb::shared::net::max_active_statuses));
+	for (const active_status& live : statuses)
+	{
+		if (message.statuses.size() >= hb::shared::net::max_active_statuses)
+		{
+			break;
+		}
+		hb::shared::net::active_status_entry entry;
+		entry.status_effect_id = static_cast<std::uint16_t>(live.status_effect_id);
+		// remaining_ms is a u16 on the wire, so a status longer than ~65 s reports its remaining time
+		// SATURATED rather than wrapping. It is a display hint for a countdown ring, never a timer that
+		// decides anything, so a saturated value costs a long buff's ring its accuracy and nothing else.
+		const double remaining = std::max(0.0, live.expires_at - now) * 1000.0;
+		entry.remaining_ms = static_cast<std::uint16_t>(std::min(remaining, 65535.0));
+		entry.stacks = static_cast<std::uint8_t>(std::clamp(live.stacks, 1, 255));
+		message.statuses.push_back(entry);
+	}
+	// The COMPLETE current set, always - the client replaces its view wholesale and never accumulates, so
+	// an empty list is a valid and meaningful message: it is how an expiry is announced.
+	broadcast_to_observers_of(object_id, message.serialize(), true);
+}
+
+void world_runtime::tick_status_effects(double now)
+{
+	// ONE sweep, and it touches only entities that actually carry a status - which is what makes it free in
+	// the common case. This replaces the original's global DEF_DELAYEVENTTYPE_MAGICRELEASE event list,
+	// which had to be scanned end to end to find one target's statuses.
+	// one due tick, gathered during the walk and applied AFTER it. The separation is not tidiness: a tick
+	// that kills runs kill_player / kill_creature, which CLEAR the victim's status vector and broadcast the
+	// empty set - and doing that while a range-for is walking that same vector invalidates the iterator.
+	// Nothing seeded today is periodic, so this would have sat unreachable until the first poison shipped
+	// and then crashed the server.
+	struct due_tick
+	{
+		int amount = 0;
+		int floor_hp = 0;
+		std::uint32_t source_id = 0;
+	};
+	std::vector<due_tick> due;
+
+	const auto sweep = [&](std::vector<active_status>& statuses, std::uint32_t object_id, auto&& damage)
+	{
+		if (statuses.empty())
+		{
+			return;
+		}
+		due.clear();
+		for (active_status& live : statuses)
+		{
+			// periodic ticks. The model is POISON (spell_effects.md sect. 7): roll [1, magnitude] and floor
+			// the victim at damage_floor_hp so the status's own ticks never kill. Nothing seeded today is
+			// periodic - Blizzard's freeze has no tick - so this is written to the documented model and is
+			// unreachable until a poison ships.
+			if (live.tick_interval <= 0.0 || live.next_tick_at <= 0.0 || now < live.next_tick_at)
+			{
+				continue;
+			}
+			live.next_tick_at = now + live.tick_interval;
+			if (live.magnitude > 0)
+			{
+				const status_effect_definition* def = m_spells.status_of(live.status_effect_id);
+				due.push_back({m_roll.range(1, live.magnitude),
+				               def != nullptr ? def->damage_floor_hp : 0, live.source_id});
+			}
+		}
+		for (const due_tick& tick : due)
+		{
+			damage(tick.amount, tick.floor_hp, tick.source_id);
+			if (statuses.empty())
+			{
+				return; // the tick killed the victim; the death already cleared and announced the set
+			}
+		}
+		const std::size_t before = statuses.size();
+		std::erase_if(statuses, [now](const active_status& live) { return live.expires_at <= now; });
+		if (statuses.size() != before)
+		{
+			// the COMPLETE current set, which is empty when the last status expired - that empty list IS
+			// how an expiry is announced, and the client replaces its view wholesale from it
+			broadcast_status_effects(object_id, statuses, now);
+		}
+	};
+
+	for (client_session& session : m_clients)
+	{
+		if (!session.entered)
+		{
+			continue;
+		}
+		sweep(session.statuses, session.entity.id(),
+		      [&](int amount, int floor_hp, std::uint32_t source_id)
+		      {
+			      // damage_floor_hp = 1 is poison's rule: its own ticks bring the victim to that floor and
+			      // never past it. The source carries the applier's ID but NO session pointer - the credit
+			      // is real, the experience is not, and the applier may well have logged out.
+			      const int applied = floor_hp > 0
+			                              ? std::min(amount, std::max(0, session.current_hp - floor_hp))
+			                              : amount;
+			      if (applied > 0)
+			      {
+				      apply_health_delta(session, -applied, health_source{nullptr, source_id}, nullptr, now);
+			      }
+		      });
+	}
+	for (npc& subject : m_npcs)
+	{
+		if (subject.dead)
+		{
+			continue;
+		}
+		sweep(subject.statuses, subject.entity.id(),
+		      [&](int amount, int floor_hp, std::uint32_t source_id)
+		      {
+			      const int applied = floor_hp > 0
+			                              ? std::min(amount, std::max(0, subject.current_hp - floor_hp))
+			                              : amount;
+			      if (applied > 0)
+			      {
+				      apply_health_delta(subject, -applied, health_source{nullptr, source_id}, nullptr, now);
+			      }
+		      });
 	}
 }
 
@@ -5543,11 +6764,19 @@ void world_runtime::tick_npcs(double now)
 			subject.next_step_time = std::max(subject.next_step_time, subject.flinch_until);
 		}
 
+		// statuses on the creature (design/plans/spell_effects.md sect. 7). blocks_move / blocks_attack are
+		// hard gates; `pace` stretches every cadence this creature sets from here on, which is what
+		// status_effects.speed_scale_pct means for an NPC - the 1999 freeze's "+50% action time", applied to
+		// the schedule rather than to the animation. It costs one vector walk per active creature and the
+		// vector is empty for every creature that has nothing on it.
+		const status_gates npc_gates = gates_of(subject.statuses);
+		const double pace = npc_gates.speed_scale;
+
 		// melee strike: a chasing creature adjacent to its target hits on its own attack cadence (separate
 		// from the step cadence, so a creature that has stopped to fight still swings). Passive creatures
 		// never chase, so they never reach this; a creature only strikes a target within attack_radius.
-		if (!flinching && subject.state == npc::ai_state::chase && subject.target_id != 0 &&
-		    now >= subject.next_attack_time)
+		if (!flinching && !npc_gates.blocks_attack && subject.state == npc::ai_state::chase &&
+		    subject.target_id != 0 && now >= subject.next_attack_time)
 		{
 			// the attacker must be fully on its tile (not mid-glide) before it may strike
 			const bool creature_settled = now >= subject.next_step_time - subject.step_pause;
@@ -5593,7 +6822,13 @@ void world_runtime::tick_npcs(double now)
 		// stay-put rests, so every action is dictated by the creature delay.
 		if (now >= subject.next_step_time)
 		{
-			if (subject.path_index < subject.path.size())
+			if (npc_gates.blocks_move)
+			{
+				// rooted by a status: it neither steps nor re-plans, and its schedule is pushed a beat out
+				// so it does not spin the branch every tick while it is held.
+				subject.next_step_time = now + subject.step_pause * pace;
+			}
+			else if (subject.path_index < subject.path.size())
 			{
 				const game::tile_coord next = subject.path[subject.path_index];
 				if (!map->is_passable(next.x, next.y) ||
@@ -5604,7 +6839,7 @@ void world_runtime::tick_npcs(double now)
 					subject.path.clear();
 					subject.path_index = 0;
 					subject.next_decision_time = now;
-					subject.next_step_time = now + subject.step_pause;
+					subject.next_step_time = now + subject.step_pause * pace;
 				}
 				else
 				{
@@ -5612,8 +6847,10 @@ void world_runtime::tick_npcs(double now)
 						next.x - subject.entity.tile_x(), next.y - subject.entity.tile_y());
 					subject.entity.start_move(dir, false);
 					++subject.path_index;
-					// next step only after the glide AND the on-tile rest; the stop above fires at glide end
-					subject.next_step_time = now + subject.step_interval + subject.step_pause;
+					// next step only after the glide AND the on-tile rest; the stop above fires at glide end.
+					// Only the REST is stretched by a slowing status - the glide itself is the client's walk
+					// animation, whose duration the client owns, so stretching it here would desync the two.
+					subject.next_step_time = now + subject.step_interval + subject.step_pause * pace;
 					broadcast_npc_move(subject);
 					subject.moving_streamed = true;
 				}
@@ -5624,21 +6861,22 @@ void world_runtime::tick_npcs(double now)
 				// on to a fresh goal. Either way the next action is one creature delay out.
 				if (m_roll.chance(creature_wander_stay_chance))
 				{
-					subject.next_step_time = now + subject.step_pause;
+					subject.next_step_time = now + subject.step_pause * pace;
 				}
 				else
 				{
 					plan_wander_path(subject, *map);
 					// a found path steps next tick; an empty one (nowhere reachable) rests then re-rolls
-					subject.next_step_time =
-						subject.path_index < subject.path.size() ? now : now + subject.step_pause;
+					subject.next_step_time = subject.path_index < subject.path.size()
+					                             ? now
+					                             : now + subject.step_pause * pace;
 				}
 			}
 			else
 			{
 				// chasing but adjacent/blocked, or returning with no path yet: rest a beat (decide_npc,
 				// on its own cadence, re-plans the chase/return path)
-				subject.next_step_time = now + subject.step_pause;
+				subject.next_step_time = now + subject.step_pause * pace;
 			}
 		}
 	}
@@ -5829,6 +7067,10 @@ int world_runtime::run(double run_seconds)
 				m_last_respawn_seconds = now;
 			}
 			regen_players(now);             // slow base HP regen (entity_hp pushes flush in service_clients)
+			// the ONE status sweep: fire any due periodic tick, expire what has run out, broadcast the
+			// change. Walks only entities that actually carry a status, so it costs nothing while nothing
+			// is afflicted - which is the common case (design/plans/spell_effects.md sect. 7).
+			tick_status_effects(now);
 			if (now - m_last_despawn_seconds >= ground_despawn_check_interval_seconds)
 			{
 				despawn_ground_items(); // retire ground items past their per-item despawn_at
@@ -5900,6 +7142,12 @@ int world_runtime::run(double run_seconds)
 		// and for the same reason: a stop that waits for the 50ms sim tick is a visible extra stride on every
 		// observer's screen. Restores the original's DEF_OBJECTSTOP broadcast, which players never had.
 		settle_stopped_players(now);
+
+		// resolve every cast whose wind-up has elapsed, on the 2 ms POLL rather than the 50 ms sim tick and
+		// for the same reason teleports and stops are: a resolve that waits a full tick is a visible hitch
+		// between the charge animation ending and the spell landing. What it queues flushes immediately
+		// below, in the same service_clients pass.
+		resolve_pending_casts(now);
 
 		service_clients(now); // flush queued messages + read/dispatch incoming client packets, every iteration
 		if (now - m_last_world_save_seconds >= world_save_interval_seconds)

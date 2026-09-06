@@ -11,6 +11,7 @@
 #include "pending_entries.h"
 #include "shop_service.h"
 #include "sky_service.h"
+#include "spell_service.h"
 
 #include "shared/db/database.h"
 #include "shared/game/player.h"
@@ -64,10 +65,10 @@ class world_runtime
 public:
 	world_runtime(hb::shared::db::database& player, hb::shared::db::database& gamedata,
 	              hb::shared::db::database& world, map_service& maps, creature_service& creatures,
-	              item_service& items, dialogue_service& dialogue, shop_service& shops, sky_service& sky,
-	              chat_log& chat, const combat_config& combat, const leveling_config& leveling,
-	              const ground_item_config& ground, std::uint16_t interserver_port,
-	              std::uint16_t game_port, std::size_t max_players);
+	              item_service& items, dialogue_service& dialogue, shop_service& shops,
+	              spell_service& spells, sky_service& sky, chat_log& chat, const combat_config& combat,
+	              const leveling_config& leveling, const ground_item_config& ground,
+	              std::uint16_t interserver_port, std::uint16_t game_port, std::size_t max_players);
 
 	// Runs until run_seconds elapses (0 = run forever). Returns 0 on a clean exit, 1 if a
 	// listener could not be opened.
@@ -199,6 +200,43 @@ private:
 		// the list is walked, so a long session cannot grow it without bound: it can only ever hold one
 		// entry per player who is currently in a fight with this one.
 		std::vector<aggression_mark> aggressors;
+
+		// --- spells (design/plans/spells.md) ---
+		// The character's BOOK: the internal spell names loaded from player.db character_spells at world
+		// entry. The table is the single source of truth; this is its in-memory copy for the cast gate,
+		// re-validated against the catalog at entry and on every map change. A row naming a spell that no
+		// longer EXISTS is deleted; a row whose requirement is merely unmet is never touched, because
+		// learning is permanent and losing the INT disables a spell, it does not unlearn it (4.14 / 4.17).
+		std::vector<std::string> known_spells;
+		// a cast in flight. The caster is ROOTED for the wind-up (moves are rejected), which is what lets
+		// every observer's rune circle spawn at a fixed point. Cleared when the cast resolves, and broken
+		// off by death or a warp (cast_interrupted).
+		bool casting = false;
+		int cast_spell_id = 0;
+		std::uint32_t cast_target_id = 0;
+		int cast_tile_x = 0, cast_tile_y = 0;
+		double cast_resolve_seconds = 0.0; // monotonic time the wind-up completes and the spell resolves
+		std::uint32_t cast_id = 0;         // ties this cast's resolve + every hit it causes together
+		// per-spell cooldown: spells(id) -> the earliest monotonic time it may be cast again. Unlike the
+		// item effect cooldown (which is keyed by EFFECT so two items sharing one effect share its gate),
+		// a spell's cooldown is its own - there is nothing to share it with.
+		std::unordered_map<int, double> spell_cooldown_until;
+		// TIMED states currently on this player. Server-only and NEVER persisted: cleared on logout,
+		// matching the original. See active_status.h for why this is not on the shared entity.
+		std::vector<active_status> statuses;
+	};
+
+	// WHO caused a health change - the kill CREDIT, not the presentation. It answers exactly three
+	// questions and nothing else: what experience a creature kill pays, whether a player kill is murder,
+	// and who a struck creature turns on. Both members may be empty, because a health change need not have
+	// an attacker at all: the debug kill has none today, and a poison tick whose caster has logged out will
+	// have none later. The id is carried ALONGSIDE the session pointer rather than derived from it for
+	// exactly that reason - "struck by someone who is gone" has to stay expressible without a dangling
+	// pointer, and a creature attacker contributes nothing BUT its id.
+	struct health_source
+	{
+		client_session* player = nullptr; // the attacking player, while their session is live
+		std::uint32_t id = 0;             // the causer's object id (0 = nothing caused this)
 	};
 
 	// A live item lying on a world tile (gamedata.db ground_items). A tile holds a stack ordered by z; the
@@ -342,11 +380,14 @@ private:
 	// Take an equipped item off, back to the bag (location -> inventory at a default spot), persist, re-send.
 	void handle_unequip(client_session& session, const hb::shared::net::unequip_request& request);
 	// Use a consumable (double-clicked): validate it has an on_use effect, check the effect cooldown, run the
-	// effect, consume one usage, and re-send the inventory.
-	void handle_use_item(client_session& session, const hb::shared::net::use_item_request& request);
-	// Run one item's use-effect on the user (dispatch on effect_id): heal rolls [value1, value2] into HP and
-	// streams the new HP. Effects that change other state add their own cases here.
-	void apply_item_effect(client_session& session, const item_definition& def);
+	// effect, consume one usage, and re-send the inventory. `now` is the monotonic loop time (the effect
+	// runs through apply_health_delta, which is paced in it); the cooldown's own clock is UTC epoch ms.
+	void handle_use_item(client_session& session, const hb::shared::net::use_item_request& request,
+	                     double now);
+	// Run one item's use-effect on the user (dispatch on effect_id): heal rolls [value1, value2] and hands it
+	// to apply_health_delta as a POSITIVE delta, so healing and damage share one entry point rather than
+	// drifting apart. Effects that change other state add their own cases here.
+	void apply_item_effect(client_session& session, const item_definition& def, double now);
 	// Stream the player's private stamina + hunger pools to their own client (vitals_update). HP has its own
 	// entity_hp channel; SP/hunger have no other incremental push, so running (spends SP) and eating (restores
 	// hunger) call this after mutating the pools.
@@ -511,8 +552,9 @@ private:
 	// --- combat (melee core) ---
 	// Resolve a player's melee attack against a creature OR another player: validate the target (live,
 	// vulnerable, on this map, within reach), the attacker's cooldown and the PvP permission gates, roll
-	// hand damage minus the target's defense (min 1), apply it, broadcast the swing to every observer that
-	// can see either party, and kill the target when it drops to 0. now is the loop time in seconds.
+	// hand damage minus the target's defense (min 1), wear the weapon and the victim's armour, then hand
+	// the blow to apply_health_delta - which applies it, broadcasts the swing to every observer that can
+	// see either party, and kills the target when it drops to 0. now is the loop time in seconds.
 	void handle_attack(client_session& session, const hb::shared::net::attack_request& request, double now);
 	// Applies percentage defense mitigation to a raw damage figure: mitigation = min(defense_cap,
 	// defense/(defense + defense_k)), so defense scales a FRACTION off the hit (never a flat wall) and is
@@ -523,11 +565,40 @@ private:
 	// that only armor carries defense, so non-armor equips contribute 0). Fed into mitigated_damage when a
 	// creature strikes the player. Recomputed per hit (the equipped set is small).
 	[[nodiscard]] int player_defense(const client_session& session) const;
-	// A creature strikes its acquired target (the adjacent player): roll its damage, apply to the player's
-	// hp, broadcast the swing, push the new hp to the player's bar, and kill the player at 0 hp.
+	// The source of a blow struck by a player / by a creature. Named makers rather than raw aggregate
+	// init so no call site can fill the session pointer and leave the id disagreeing with it.
+	[[nodiscard]] static health_source struck_by(client_session& attacker);
+	[[nodiscard]] static health_source struck_by(const npc& attacker);
+	// THE one path a player's health changes by (design/plans/spells.md sect. 5, phase 0). Every
+	// consequence of gaining or losing health lives here and nowhere else: the clamp to the pool, the
+	// conversation a blow breaks off, the PvP aggression record, the stagger, the announcement, the
+	// entity_hp push, and the death - including the criminal judgement a player kill earns. A second
+	// subtract-and-check anywhere would be a second death path, and the day one of them learns a new rule
+	// the other will not.
+	//
+	// `delta` is SIGNED: negative damages, positive heals, and zero is a real case - a peace-stance swing
+	// and a swing in a no-damage zone land no blow yet still announce the motion and still refresh the bar.
+	// `source` is the kill credit (see health_source); `swing` is the motion to announce, or nullptr for a
+	// change with no motion (a potion today, a poison tick later). The swing's damage and killed fields are
+	// stamped HERE from the delta actually applied, so no caller can announce a number it did not deal.
+	// Returns whether this change killed the victim.
+	bool apply_health_delta(client_session& victim, int delta, const health_source& source,
+	                        const hb::shared::net::attack_event* swing, double now);
+	// The same one path for a CREATURE victim. A separate overload rather than one function over a common
+	// base: the two share the arithmetic, the announcement and the ordering, but a creature has no armour,
+	// no conversation, no criminal record and no hp channel of its own, and its death pays experience where
+	// a player's death is judged for murder. Every one of those differences follows from the victim's KIND,
+	// never from which call site is asking - which is why this is two overloads and not one function with a
+	// flag per caller.
+	bool apply_health_delta(npc& victim, int delta, const health_source& source,
+	                        const hb::shared::net::attack_event* swing, double now);
+	// A creature strikes its acquired target (the adjacent player): set the next-strike cadence, face the
+	// victim, roll its damage, wear a worn piece, and hand the blow to apply_health_delta (which applies it,
+	// announces it, pushes the bar and kills at 0 hp).
 	void creature_attack(npc& subject, client_session& target, double now);
-	// A creature strikes another creature (a guard hitting a monster): roll damage minus the victim's
-	// defense, apply it, broadcast the swing, let the victim retaliate, and kill it at 0 hp.
+	// A creature strikes another creature (a guard hitting a monster): cadence, facing, damage minus the
+	// victim's defense, then the same apply_health_delta path (which applies it, announces it, lets the
+	// victim retaliate and kills it at 0 hp).
 	void creature_attack_creature(npc& subject, npc& victim, double now);
 	// Broadcast an attack_event to every entered client that already knows the ATTACKER or the TARGET (plus
 	// those two themselves - neither appears in its own known_ids). A union of two streamed sets, NOT a
@@ -579,15 +650,98 @@ private:
 	// DEBUG (debug_kill_request): kill the requesting player on demand, because otherwise nothing gated on
 	// player death can be reached at all - the dead chat gate, the revive flow, corpse rendering for
 	// observers and the death UI all need a corpse, and the only way to make one is a creature's lethal blow
-	// several maps from the town spawn. This is NOT a second death routine: it zeroes hp, emits the ordinary
-	// attack_event (killed = 1) and the entity_hp push a lethal blow sends, then calls kill_player - so the
-	// resulting state is indistinguishable from a real death, which is the whole value of the hook. Caller
+	// several maps from the town spawn. This is NOT a second death routine: it hands the whole remaining hp
+	// pool to apply_health_delta as one blow with no attacker, so it takes the exact route a creature's
+	// lethal blow takes and the resulting state is indistinguishable from a real death. Caller
 	// gates it: entered sessions only, and never one already dead. Debug builds only.
 	void handle_debug_kill(client_session& session, double now);
 #endif
 	// Retire creatures whose dying linger has elapsed: tell every observer that knows them they vanished and
 	// erase them from the live population. (Respawn on the spawn timer is a later slice.)
 	void reap_dead_creatures(double now);
+
+	// --- spells (design/plans/spells.md; the wire contract is 4.32) ---
+	// The four gates a status can impose, collapsed from every status an entity currently carries. A
+	// STRUCT rather than four queries because every call site wants more than one of them and walking the
+	// vector once per question is how a per-tick sweep gets expensive. speed_scale is the WORST (largest)
+	// scale on the entity - 1.5 means "acts 50% slower", straight from status_effects.speed_scale_pct.
+	struct status_gates
+	{
+		bool blocks_move = false;
+		bool blocks_attack = false;
+		bool blocks_cast = false;
+		bool blocks_pickup = false;
+		double speed_scale = 1.0;
+	};
+	[[nodiscard]] status_gates gates_of(const std::vector<active_status>& statuses) const;
+
+	// Load a character's spell book from player.db character_spells at world entry, dropping (from the
+	// DATABASE, not just the session) any row naming a spell the catalog no longer holds. The sweep
+	// deletes ONLY for non-existence: a spell whose required_int is no longer met stays learned and is
+	// merely uncastable, because losing the INT disables a spell and never unlearns it (spells.md 4.14).
+	void load_character_spells(client_session& session);
+	// Whether the character has LEARNED this spell. Castability is derived on top of this at cast time and
+	// is never stored - a stored flag is wrong the instant a stat moves through equipment.
+	[[nodiscard]] bool knows_spell(const client_session& session, const std::string& spell_name) const;
+	// Grant a spell to a character: persist the character_spells row, add it to the session's book, and
+	// push spell_learned. ACQUISITION ONLY - this path never revokes (spells.md 4.17). Returns false when
+	// the character already knows it or the row could not be written.
+	bool grant_spell(client_session& session, const spell_definition& spell);
+
+	// The cast REQUEST: run the nine gates in order and, on success, start the wind-up and broadcast
+	// spell_cast_begin. Mana is NOT spent here - it is spent at resolution, so a cast that fizzles the
+	// success roll or fails a gate costs nothing (the 1999 behaviour, and the kinder one).
+	void handle_spell_cast(client_session& session, const hb::shared::net::spell_cast_request& request,
+	                       double now);
+	// Per-poll sweep: resolve every cast whose wind-up has elapsed. On the network poll rather than the
+	// 50 ms sim tick for the same reason teleports and stops are - a resolve that waits a full tick is a
+	// visible hitch between the charge animation ending and the spell landing.
+	void resolve_pending_casts(double now);
+	// Break off a wind-up in progress and tell the caster why (death, a warp, a disconnect). A no-op for a
+	// session that is not casting, so every caller can call it unconditionally.
+	void cancel_cast(client_session& session, hb::shared::net::notice_code reason);
+	// The resolution itself: walk the spell's outcome set in ordinal order, build each outcome's tile set,
+	// apply it to whatever stands there under the per-target hit caps, then broadcast ONE
+	// spell_cast_resolved carrying the whole beat schedule. Mana is spent here.
+	void resolve_spell_cast(client_session& session, const spell_definition& spell, double now);
+	// The tiles one outcome lands on, given the aim point. Reads spell_outcomes.radius and the spells
+	// LINE columns - NEVER spells.area_x_tiles / area_y_tiles, which are the client's ground preview and a
+	// different authority (spells.md 4.32). Appends; does not clear.
+	void collect_outcome_tiles(const client_session& caster, const spell_definition& spell,
+	                           const spell_outcome_def& outcome, int aim_x, int aim_y,
+	                           std::vector<hb::shared::game::tile_coord>& tiles) const;
+	// The 1999 corridor: walk the Bresenham line from the caster for steps line_start_tiles ..
+	// line_length_tiles, covering line_width_tiles as a PLUS at each step, and stop once a step lands
+	// within one tile of the aim point. Consecutive steps overlap, so an entity in the corridor really is
+	// rolled more than once - that is the mechanic, not a bug.
+	void collect_line_tiles(int from_x, int from_y, int to_x, int to_y, const spell_definition& spell,
+	                        std::vector<hb::shared::game::tile_coord>& tiles) const;
+	// Roll one outcome's payload for this caster: the flat range, scaled by the caster's scale_stat above
+	// scale_floor, plus the bonus AFTER the scaling (the bonus is a guaranteed floor the stat must not
+	// multiply - which is exactly why it is its own column).
+	[[nodiscard]] int roll_outcome_magnitude(const spell_outcome_def& outcome, const stat_block& caster);
+	// The entered player / live creature standing on this tile, or nullptr. The resolver's counterpart to
+	// tile_occupied, which answers only whether a tile is taken.
+	[[nodiscard]] client_session* player_at(const std::string& map_name, int x, int y);
+	[[nodiscard]] npc* npc_at(const std::string& map_name, int x, int y);
+	// Broadcast a spell_hit to every entered client that already knows the CASTER or the TARGET (plus
+	// those two themselves). A union of two streamed sets, exactly like broadcast_attack, and for the same
+	// reason: a geometric test can address an observer that was never told about one of the two entities.
+	void broadcast_spell_hit(const hb::shared::net::spell_hit& event);
+
+	// --- statuses (design/plans/spell_effects.md sect. 7) ---
+	// Apply one status to a list, honouring its exclusive_group and its reapply_policy (refuse / refresh /
+	// overwrite / stack). Returns whether the list actually CHANGED, so the caller only broadcasts when
+	// something moved - a refused reapply is silent by design.
+	bool apply_status(std::vector<active_status>& statuses, const status_effect_definition& status,
+	                  int magnitude, int duration_ms, int tick_ms, std::uint32_t source_id, double now);
+	// Tell every observer that knows this entity what is on it NOW - the COMPLETE current set, never a
+	// delta. An empty list is how an expiry is announced; the client replaces its view wholesale.
+	void broadcast_status_effects(std::uint32_t object_id, const std::vector<active_status>& statuses,
+	                              double now);
+	// The one per-tick status sweep: fire any due periodic tick, drop anything expired, and broadcast the
+	// change. Walks only entities that HAVE a status, so it costs nothing in the common case.
+	void tick_status_effects(double now);
 
 	// --- NPC dialogue (design/plans/npc-dialogue.md) ---
 	// Open an interaction: validate the target (a live, interactable creature on this map, relationship
@@ -706,6 +860,7 @@ private:
 	item_service& m_items;         // static base item definitions (resolves item_id -> display_id at entry)
 	dialogue_service& m_dialogue;  // static NPC dialogue definitions (offerings / greetings / talk tree)
 	shop_service& m_shops;         // static shop definitions (capability flags + buyable listings)
+	spell_service& m_spells;       // static spell catalog + outcome sets + the shared status catalog
 	sky_service& m_sky;            // the server-owned day-night clock + per-map weather simulation
 	chat_log& m_chat_log;          // the JSONL moderation record; never read by the game, never sent to a player
 	combat_config m_combat;        // tunable HP/MP/SP pool formulas, hand damage, regen, caps
@@ -719,6 +874,7 @@ private:
 	std::uint32_t m_next_object_id = 1; // 0 = no object (players count up from 1)
 	std::uint32_t m_next_creature_guid = creature_guid_base; // durable creature ids (own range)
 	std::uint32_t m_next_ground_item_id = ground_item_id_base; // durable ground-item ids (own range)
+	std::uint32_t m_next_cast_id = 1; // per-cast id tying a resolve and its hits together (0 = no cast)
 	double m_last_despawn_seconds = 0.0; // monotonic time of the last ground-item despawn sweep
 	double m_last_world_save_seconds = 0.0; // monotonic time of the last periodic world save
 	double m_last_respawn_seconds = 0.0;    // monotonic time of the last respawn refill pass

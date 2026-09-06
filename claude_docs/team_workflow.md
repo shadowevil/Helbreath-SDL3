@@ -57,9 +57,31 @@ The PM alone:
   migration numbers - so the agent is not left guessing at a boundary it cannot cross.
 
 Mechanically: dispatch with the `Agent` tool and `subagent_type` set to `sql`, `server`, `client`
-or `test`; continue a live agent with `SendMessage` addressed to it, which keeps its context. A
-fresh `Agent` call starts that agent over with nothing. Independent agents go out as multiple tool
-uses in ONE message.
+or `test`. A fresh `Agent` call starts that agent over with nothing. Independent agents go out as
+multiple tool uses in ONE message.
+
+**`SendMessage` does not work here.** The desktop app blocks it in two places at once - the child
+spawn carries `--disallowedTools SendMessage`, and a `PreToolUse` hook denies it as
+`cli_native_send_message` - so a running agent cannot be reached that way (diagnosed 2026-09-05).
+
+**Use the mailbox instead** (`src/tools/scripts/mailbox.py`). It is PULL-based: nothing pushes, and
+a message only lands because the agent polls for it. Every agent definition now tells its agent to
+**poll its own inbox between tool calls**, and each inbox holds only messages addressed to that one
+agent.
+
+    python src/tools/scripts/mailbox.py send --to sql --priority stop --subject "..." --body "..."
+    python src/tools/scripts/mailbox.py check --as sql     # exit 2 when a 'stop' is waiting
+    python src/tools/scripts/mailbox.py read  --as sql
+
+Priorities say WHEN to act: **stop** = re-read before writing anything further, and say so and halt
+if work already done is now wrong; **soon** = apply at the next checkpoint; **fyi** = read before
+reporting. Messages live in gitignored scratch and are a working channel, never a record - anything
+that must survive the task goes in the agent's REPORT.
+
+**The one thing the mailbox cannot do** is reach an agent dispatched before its definition carried
+the polling rule, or one that simply does not poll. It narrows the window; it does not close it. A
+decision that would invalidate an agent's whole task is still a reason to let it finish and redo the
+work, not to assume the message landed.
 
 **`test` is dispatched AFTER the change it verifies is built and deployed**, never alongside the
 agent writing it - there is nothing to verify yet, and both would be driving the same client. Give

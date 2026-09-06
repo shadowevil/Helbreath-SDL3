@@ -1,5 +1,7 @@
 #pragma once
 
+#include "active_status.h"
+
 #include "shared/game/creature.h"
 #include "shared/game/pathfinding.h"
 
@@ -88,6 +90,12 @@ struct npc
 
 	std::vector<hb::shared::game::tile_coord> path; // remaining steps to walk
 	std::size_t path_index = 0;
+
+	// TIMED states currently on this creature (a freeze, a poison). Server-only runtime state, never on
+	// the shared entity and never persisted - a creature that is retired and respawned comes back clean.
+	// Empty in the common case, which is what makes the world loop's status sweep free (it touches only
+	// entities that actually carry one).
+	std::vector<active_status> statuses;
 };
 
 } // namespace hb::server

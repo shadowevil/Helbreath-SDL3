@@ -72,7 +72,13 @@ public:
 	// double. It is a resample, so the pitch moves with the speed - use it where a clip has to fill a
 	// window it was not authored for (a spell wind-up scaled to its cast time), not as a volume-neutral
 	// tempo control. Composes with the sound's own pitch_jitter. Unknown ids no-op as always.
-	void play_at_rate(std::string_view sound_id, double world_x, double world_y, float rate);
+	//
+	// Returns the voice, so a one-shot raised for a REASON the caller owns can also be cut short when that
+	// reason ends - a spell wind-up whose cast is cancelled has to stop mid-clip, not play out over an
+	// abandoned charge. invalid_voice_handle when nothing started (unknown id, silent device, no free
+	// slot); stop() takes that unconditionally, and the handle carries a generation so a stale one can
+	// never reach whatever voice landed in the slot next.
+	voice_handle play_at_rate(std::string_view sound_id, double world_x, double world_y, float rate);
 
 	// Looping voices (ambiance beds). stop() fades the voice out briefly, then frees it; a stale or
 	// invalid handle no-ops.

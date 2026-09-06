@@ -27,17 +27,19 @@ inline constexpr std::array<hb::shared::net::cache_resource, 3> char_select = {
 	// strings must be delivered in the LOGIN phase (not only at world-enter). It stays in world_enter below as
 	// well, so a direct-to-world debug path still gets it (an UNCHANGED handshake when already cached at login).
 	hb::shared::net::cache_resource::loc_map};
-inline constexpr std::array<hb::shared::net::cache_resource, 8> world_enter = {
+inline constexpr std::array<hb::shared::net::cache_resource, 10> world_enter = {
 	hb::shared::net::cache_resource::items, hb::shared::net::cache_resource::creatures,
-	hb::shared::net::cache_resource::npc_dialogue, hb::shared::net::cache_resource::loc_item,
-	hb::shared::net::cache_resource::loc_effect, hb::shared::net::cache_resource::loc_map,
-	hb::shared::net::cache_resource::loc_creature, hb::shared::net::cache_resource::loc_dialogue};
-inline constexpr std::array<hb::shared::net::cache_resource, 10> all = {
+	hb::shared::net::cache_resource::npc_dialogue, hb::shared::net::cache_resource::spells,
+	hb::shared::net::cache_resource::loc_item, hb::shared::net::cache_resource::loc_effect,
+	hb::shared::net::cache_resource::loc_map, hb::shared::net::cache_resource::loc_creature,
+	hb::shared::net::cache_resource::loc_dialogue, hb::shared::net::cache_resource::loc_spell};
+inline constexpr std::array<hb::shared::net::cache_resource, 12> all = {
 	hb::shared::net::cache_resource::archetype_presets, hb::shared::net::cache_resource::loc_archetype,
 	hb::shared::net::cache_resource::items, hb::shared::net::cache_resource::creatures,
-	hb::shared::net::cache_resource::npc_dialogue, hb::shared::net::cache_resource::loc_item,
-	hb::shared::net::cache_resource::loc_effect, hb::shared::net::cache_resource::loc_map,
-	hb::shared::net::cache_resource::loc_creature, hb::shared::net::cache_resource::loc_dialogue};
+	hb::shared::net::cache_resource::npc_dialogue, hb::shared::net::cache_resource::spells,
+	hb::shared::net::cache_resource::loc_item, hb::shared::net::cache_resource::loc_effect,
+	hb::shared::net::cache_resource::loc_map, hb::shared::net::cache_resource::loc_creature,
+	hb::shared::net::cache_resource::loc_dialogue, hb::shared::net::cache_resource::loc_spell};
 } // namespace cache_resources
 
 // A flat key -> text table merged from the cache's loc_* resources (design/plans/partial/cache-system.md). resolve()
@@ -106,6 +108,11 @@ public:
 	[[nodiscard]] const hb::shared::net::item_cache_row* item_of(std::uint16_t item_id) const;
 	// the cached creature TEMPLATE for a template id (art display_id + internal name), or nullptr on a miss.
 	[[nodiscard]] const hb::shared::net::creature_cache_row* creature_of(std::uint16_t creature_id) const;
+	// the cached SPELL definition for a world.db spell id, or nullptr on a miss. Every spell message on the
+	// wire carries only the id; the book row, its tooltip numbers, the cast pacing and the display_id the
+	// visuals play all resolve from here. A miss means the cache has not been delivered yet - the caller
+	// draws nothing rather than guessing.
+	[[nodiscard]] const hb::shared::net::spell_cache_row* spell_of(std::uint16_t spell_id) const;
 	// NPC dialogue views (cache_resource::npc_dialogue): a creature's menu offerings (ordered for display;
 	// empty when it has none - the "is this NPC interactable" client signal), one greeting/node by id
 	// (nullptr on a miss), and a node's ordered choice buttons. The wire only carries ids
@@ -137,6 +144,7 @@ private:
 	std::vector<hb::shared::net::archetype_preset> m_presets;
 	std::unordered_map<std::uint16_t, hb::shared::net::item_cache_row> m_items;        // by item id
 	std::unordered_map<std::uint16_t, hb::shared::net::creature_cache_row> m_creatures; // by template id
+	std::unordered_map<std::uint16_t, hb::shared::net::spell_cache_row> m_spells;       // by world.db spell id
 	// NPC dialogue lookups, rebuilt from the npc_dialogue blob: offerings fanned out under their creature
 	// template id (sorted by sort_order for display), greetings/nodes by their own id, choices fanned out
 	// under their node id (sorted by sort_order).

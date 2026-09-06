@@ -229,31 +229,42 @@ constexpr std::size_t min_coalesced_run = 2;
 	return events;
 }
 
-// Reads a `channels` array of prefix selectors. Absent means "every channel"; anything that is not
-// an array of strings is a caller error rather than something to guess at.
-[[nodiscard]] bool read_channel_selectors(const json& args, std::vector<std::string>& out,
-                                          std::string& error)
+// Reads one optional array-of-strings argument into `out`. Absent or null means "no restriction on
+// that axis"; anything that is not an array of strings is a caller error rather than something to
+// guess at. `what` names the argument so the error says which one was wrong - three arguments now
+// share this shape, and "must be an array of strings" with no name is a worse message than none.
+[[nodiscard]] bool read_string_list(const json& args, const char* key, std::string_view what,
+                                    std::vector<std::string>& out, std::string& error)
 {
-	const auto found = args.find("channels");
+	const auto found = args.find(key);
 	if (found == args.end() || found->is_null())
 	{
 		return true;
 	}
 	if (!found->is_array())
 	{
-		error = "channels must be an array of channel prefixes";
+		error = std::string(key) + " must be an array of " + std::string(what);
 		return false;
 	}
 	for (const json& entry : *found)
 	{
 		if (!entry.is_string())
 		{
-			error = "channels must be an array of channel prefixes";
+			error = std::string(key) + " must be an array of " + std::string(what);
 			return false;
 		}
 		out.push_back(entry.get<std::string>());
 	}
 	return true;
+}
+
+// The full drain selector: `channels` (dotted prefixes), `types` and `exclude_types` (EXACT event
+// type strings). All three optional and independent; see journal_selector for the axis rules.
+[[nodiscard]] bool read_journal_selector(const json& args, journal_selector& out, std::string& error)
+{
+	return read_string_list(args, "channels", "channel prefixes", out.channels, error) &&
+	       read_string_list(args, "types", "event type names", out.types, error) &&
+	       read_string_list(args, "exclude_types", "event type names", out.exclude_types, error);
 }
 
 // Maps an agent key name to the client key_code vocabulary (events.h). Unknown -> nullopt.
@@ -726,6 +737,17 @@ bool agent_bridge::run_command(const std::string& cmd, const json& request, cons
 		{
 			return true;
 		}
+		// MOVE FIRST, then scroll - which is what a real device does, and what the game assumes. A wheel
+		// event on its own leaves the TRACKED cursor wherever the last move left it, and the dialog
+		// manager routes the wheel by that tracked cursor (dialog.cpp, dialog_manager::handle_event) - so
+		// an injected wheel "at" a window scrolled whatever window the cursor was last over instead, and
+		// read as the target window ignoring the wheel entirely. SDL never delivers a wheel without the
+		// motion that put the pointer there; neither does this.
+		event move;
+		move.type = event_type::mouse_move;
+		move.x = x;
+		move.y = y;
+		active_game.handle_event(move);
 		event ev;
 		ev.type = event_type::mouse_wheel;
 		ev.x = x;
@@ -933,8 +955,8 @@ bool agent_bridge::run_command(const std::string& cmd, const json& request, cons
 
 void agent_bridge::run_journal_drain(const json& args, json& result, std::string& error)
 {
-	std::vector<std::string> selectors;
-	if (!read_channel_selectors(args, selectors, error))
+	journal_selector selector;
+	if (!read_journal_selector(args, selector, error))
 	{
 		return;
 	}
@@ -956,7 +978,7 @@ void agent_bridge::run_journal_drain(const json& args, json& result, std::string
 
 	std::vector<journal_event> drained;
 	const agent_journal::drain_result drain = agent_journal::get().drain(
-		since, max_events, selectors, drained, journal_drain_accounting::consume);
+		since, max_events, selector, drained, journal_drain_accounting::consume);
 
 	json events = journal_events_json(drained);
 	result["cursor"] = drain.cursor;
@@ -1141,9 +1163,8 @@ void agent_bridge::append_wait_trail(const pending_wait& wait, json& result)
 	// journal_drain essentially always reported dropped: 0 - the eviction warning that drain's own
 	// contract tells a caller to always check.
 	const agent_journal::drain_result drain =
-		agent_journal::get().drain(wait.trail_since, journal_default_drain_max,
-		                           std::vector<std::string>{}, drained,
-		                           journal_drain_accounting::observe);
+		agent_journal::get().drain(wait.trail_since, journal_default_drain_max, journal_selector{},
+		                           drained, journal_drain_accounting::observe);
 	// same envelope, so the same collapse: a wait trail is a drain reply in every respect, and it draws
 	// its own limit from journal_default_drain_max, so leaving it raw would make this reply the widest
 	// uncoalesced one on the bridge

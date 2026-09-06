@@ -1,6 +1,7 @@
 #pragma once
 
-#include "screen.h" // screen_context (fonts, ui kit, content cache) + events
+#include "agent_widget.h" // gated internally by DEF_CLAUDE_TESTING (agent_widgets below)
+#include "screen.h"       // screen_context (fonts, ui kit, content cache) + events
 #include "sprite_collection.h"
 #include "ui_typewriter.h"
 
@@ -46,6 +47,22 @@ public:
 	// Draws the bar with its BOTTOM edge at anchor_bottom (the owner passes the HUD action bar's top
 	// minus a margin, so the panel always rides just above the bar at any HUD scale / window width).
 	void render(renderer& target, int anchor_bottom);
+
+#ifdef DEF_CLAUDE_TESTING
+	// Agent-bridge WIDGET DISCOVERY (agent_widget.h): the bottom-row buttons - the server's offerings
+	// (Talk / Shop / ...) or a node's choices, plus the always-present client Leave. These are plain kit
+	// buttons, not an item grid, so they belong in the report exactly as a dialog's do; without them an
+	// open conversation looked like an empty screen carrying only the 7 HUD cells, and a harness had to
+	// measure them off a screenshot.
+	//
+	// Reported from the CACHED layout rather than re-measured: the rects are already in LOGICAL SCREEN
+	// space (rebuild_layout seats the panel from renderer::ui_width), and the layout is what
+	// button_index_at hit-tests, so a report and a click cannot disagree. The bridge pumps after the
+	// frame's render, so the cache is this frame's. `live` is the owner's verdict on whether input can
+	// reach the bar at all (a modal window swallows every event) - drawn but dead is what `enabled` is
+	// for, and the bar cannot see the dialog stack from here.
+	void agent_widgets(std::vector<agent_widget>& out, bool live) const;
+#endif
 
 private:
 	enum class state : std::uint8_t

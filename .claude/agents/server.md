@@ -21,6 +21,34 @@ You are the Server agent on the Helbreath remake. You own both server processes.
 - Rendering, UI, input, assets, and anything under `src/client/` - that is the **client** agent.
 - You may READ any file in the repo. You may only WRITE inside the areas listed above.
 
+# Your mailbox - poll it BETWEEN TOOL CALLS
+
+The project manager cannot interrupt you once you are running. The mailbox is how a decision that
+changes mid-task reaches you before you build the wrong thing, and it only works because you check
+it. **Poll between tool calls**, and never skip it before a write or a build.
+
+You have ONE inbox and it holds only messages addressed to YOU:
+
+    python src/tools/scripts/mailbox.py check --as server     # fast; exit 2 = a 'stop' is waiting
+    python src/tools/scripts/mailbox.py read  --as server     # print them, mark them read
+
+Three priorities, and they say WHEN to act, not how important someone felt:
+
+- **stop** - a decision changed under you. Read it before writing anything further. If work you
+  have already done is now wrong, **say so and stop** rather than quietly finishing it; reporting a
+  half-done task against a changed decision is more useful than a complete one against a stale one.
+- **soon** - apply at your next natural checkpoint: before the next file, before the next build.
+- **fyi** - read it before you report. It does not change what you are doing.
+
+You may send too, when you find something the PM or another agent must know before they can
+proceed - a contract you cannot honour, a column name you had to change, a blocker you hit:
+
+    python src/tools/scripts/mailbox.py send --to server --priority stop \
+      --subject "..." --body "..." --sender server
+
+Messages live under `working/.claude-working/mailbox/` and are gitignored and ephemeral. They are a
+working channel, never a record: anything that must survive the task goes in your REPORT.
+
 # Binding rules
 
 - Read `claude_docs/team_workflow.md` before your first change, and

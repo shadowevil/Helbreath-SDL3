@@ -13,7 +13,9 @@
 #include "map_environment.h"
 #include "npc_dialogue_bar.h"
 #include "weather.h"
-#include "effect_player.h" // spell/combat effect playback (the spell-book preview)
+#include "effect_player.h" // spell/combat effect playback + effect_handle (the stoppable wind-up)
+#include "sound_manager.h" // voice_handle (the wind-up voice, stopped with the wind-up)
+#include "spell_book_dialog.h" // spell_book_entry (the rows the screen builds from the cache + spell_learned)
 #include "spell_player.h"  // the data-driven magic layer (spells composed from effect blocks)
 #include "minimap.h"
 #include "portrait.h"
@@ -104,6 +106,19 @@ struct remote_entity
 	// feedback), so this exists for the agent journal and for whatever reads HP next, not for the HUD.
 	int hp = -1;
 	int max_hp = -1;
+	// A SERVER-DRIVEN WIND-UP (spell_cast_begin). While > 0 this entity is casting: it plays
+	// entity_action::spell_charge and the rune circle burns at its feet, for exactly the milliseconds the
+	// SERVER named on that message - never spell_charge_seconds, which is a client constant and cannot
+	// know about a hasted cast or a spell with a different cast_ms. The effect is held BY HANDLE so the
+	// circle ends with the caster: a cast that is interrupted, or a caster who dies, warps or leaves view,
+	// must not leave one burning on empty ground (the same reason the local wind-up holds one).
+	double charge_seconds_left = 0.0;
+	effect_handle charge_effect = invalid_effect_handle;
+	// The entity's COMPLETE current status set as of the last entity_status_effects. REPLACED WHOLE every
+	// time and never merged: the message is the whole list, so an empty one means nothing is on them.
+	// Recorded, not drawn - drawing statuses (sprite tint, silhouette-anchored icons, the per-entity
+	// registry) is a later slice, and holding the state correctly is this one's whole job.
+	std::vector<hb::shared::net::active_status_entry> statuses;
 	// Last animation STEP the footstep watcher saw, so it can fire on a CHANGE (update_footstep_sounds).
 	// It lives on the entity rather than in a side map keyed by object id: object ids are recycled by the
 	// server, and a side map outlived its entity on every removal path but one - so a new entity landing
@@ -425,6 +440,11 @@ private:
 	void update_damage_numbers(double step_seconds);
 	// Spawns a floating damage number rising from a foot world position (combat outcome / debug trigger).
 	void spawn_damage_number(int amount, double foot_world_x, double foot_world_y, bool is_heal = false);
+	// The spell twin: a figure tinted by its payload's ELEMENT, or a `label` ("Resisted") drawn where the
+	// figure would be. Separate from the plain overload so a melee blow cannot accidentally acquire an
+	// element, and so the resist readout has one place that decides what it says.
+	void spawn_spell_number(int amount, double foot_world_x, double foot_world_y,
+	                        hb::shared::game::damage_element element, std::string label);
 	// IDENTIFY: the topmost streamed entity - player or creature, living or DEAD - whose pixel-perfect
 	// silhouette the logical point lands on, within the hit margin, with both verdicts (attackable /
 	// interactable) resolved on it. `id` is 0 when nothing is there. This is the ONLY hit test in the
@@ -958,12 +978,50 @@ private:
 	// ALREADY DOWN at that moment cancels it immediately, which is what makes holding right through the
 	// charge read as "cancel the instant it is ready".
 	void update_spell_charge(double step_seconds);
+	// End everything the WIND-UP is putting out - the feet effect and the voice line - and drop both
+	// handles. The one place that does it, so a cancel cannot silence the voice while leaving the circle
+	// burning, or the reverse. Unconditional: a handle whose instance already retired matches nothing.
+	void end_charge_output();
 	// Whether a cast is winding up right now (the caster is rooted and cannot act).
 	[[nodiscard]] bool is_charging_spell() const { return m_charge_seconds_left > 0.0; }
 	// Drop the armed spell AND the spell book's highlight together. Both ends of a cast disarm - casting
 	// consumes the spell, cancelling throws it away - and the book has to stop showing a row as armed
 	// either way, or the highlight claims a state the screen no longer holds.
 	void disarm_spell();
+
+	// --- spells on the wire (protocol.h 0x00BA-0x00BF) -------------------------------------------------
+	// Ask the server for the cast the player just released. The wind-up and the aim are already predicted
+	// locally; this is the only thing that makes the cast real, and everything the player then sees of it
+	// comes back as spell_cast_begin / spell_cast_resolved / spell_hit. Silent no-op for an arm with no
+	// server spell behind it (a debug fixture), which keeps the effect-authoring harness working offline.
+	void send_spell_cast(std::uint16_t spell_id, std::uint32_t target_id, int tile_x, int tile_y,
+	                     hb::shared::game::direction facing);
+	// A wind-up started on a named caster. Runs for the message's OWN cast_ms - the authoritative number
+	// for this cast - and drives a remote caster's charge pose and rune circle, which is what stops other
+	// people's casts being invisible. On our own id it reconciles the prediction already running rather
+	// than restarting it.
+	void handle_spell_cast_begin(const hb::shared::net::spell_cast_begin& begin);
+	// A cast landed: play its whole beat schedule. Each beat is a tile, an offset from the resolve and an
+	// authored variant; its target_id is an ANCHOR for the numbers that follow, never a hit list, so a
+	// beat naming an id we do not know still draws at its tile.
+	void handle_spell_cast_resolved(const hb::shared::net::spell_cast_resolved& resolved);
+	// A spell struck a target: the flinch and the floating readout, scheduled onto the beat that anchored
+	// it so the number lands with the ice rather than at the resolve.
+	void handle_spell_hit(const hb::shared::net::spell_hit& hit);
+	// Replace an entity's status set from the wire. The message is the COMPLETE current list, so this
+	// assigns and never merges; an empty list means nothing is on them.
+	void handle_status_effects(const hb::shared::net::entity_status_effects& statuses);
+	// End a remote caster's wind-up: stop the rune circle and settle the pose. Called when the cast
+	// resolves, when the caster dies or vanishes, and on a warp - so a circle never outlives its caster.
+	void end_remote_charge(remote_entity& caster);
+	// The player's book rows, built from the spells CACHE (the server's numbers) filtered to what has
+	// been learned, and greyed where the INT requirement is no longer met. In a debug build an empty book
+	// falls back to the hand-written fixtures, which is how the layout stays exercised before anything is
+	// learned - a learned spell always displays the server's values, never a fixture's.
+	[[nodiscard]] std::vector<spell_book_entry> build_spell_book_rows() const;
+	// Push freshly built rows into an OPEN book (a no-op when it is closed), so a spell learned - or the
+	// spell cache arriving - shows without the player closing and reopening the window.
+	void refresh_spell_book();
 	// One shop ware / buy-back row as a display item, resolved from the items cache (raw internal name -
 	// the shop surfaces localize at render exactly like the inventory tooltip).
 	[[nodiscard]] panel_item make_shop_panel_item(std::uint32_t item_id, int quantity) const;
@@ -1224,6 +1282,12 @@ private:
 		double world_y = 0.0;
 		double age_seconds = 0.0;
 		bool is_heal = false; // a heal (HP gain) draws green "+N" instead of the damage "-Npts"
+		// A spell's payload element tints the figure (ui_colors::element_color): a Blizzard reads as ice
+		// rather than as the melee ochre. none = the ordinary combat colours above.
+		hb::shared::game::damage_element element = hb::shared::game::damage_element::none;
+		// Drawn INSTEAD of the number when set - "Resisted" / "Immune". A resisted spell has no number,
+		// and drawing nothing would make a resist indistinguishable from the spell not firing at all.
+		std::string label;
 	};
 	std::vector<damage_number> m_damage_numbers;
 
@@ -1267,8 +1331,26 @@ private:
 	// visuals stream out; this one runs BEFORE the cast exists at all. Keeping them apart is deliberate -
 	// they root the player for different reasons at opposite ends of the same action.
 	std::string m_charged_spell_id;      // the spell being charged, then held charged (empty = none)
+	// The world.db spell id behind the armed / charged display id, carried alongside it because the two
+	// answer different questions: the string picks the LOCAL visual, the number is what the cast request
+	// puts on the wire. 0 = no server spell behind this arm (a debug fixture or the dev Magic page), in
+	// which case the wind-up and the visual still play and nothing is ever sent.
+	std::uint16_t m_cast_spell_row_id = 0;
+	std::uint16_t m_charged_spell_row_id = 0;
 	double m_charge_seconds_left = 0.0;  // > 0 = still winding up; hits 0 -> charged and holding
 	double m_charge_total_seconds = 0.0; // the window this charge was started with (paces art + sound)
+	// THE WIND-UP'S OWN OUTPUT, held by handle so it can be ENDED with the wind-up rather than playing
+	// itself out over an abandoned cast (IS-0011). Both are live only while the charge is: they are
+	// dropped (not stopped) the instant the charge completes, since both were paced to fill exactly that
+	// window and are finishing on their own. invalid_* = nothing in flight, and stopping that is a no-op.
+	effect_handle m_charge_effect = invalid_effect_handle;
+	voice_handle m_charge_voice = invalid_voice_handle;
+	// THE SERVER'S OWN wind-up on our caster, which is a DIFFERENT window from the two above. Those two
+	// run before the release click - the client's prediction of the cast - while this one runs from
+	// spell_cast_begin (the server starts its wind-up when the request lands) to spell_cast_resolved, and
+	// during it the server roots the caster and rejects moves. Showing it is what stops the player walking
+	// into a rubber-band, and what stops the payload arriving out of an idle stance. > 0 = winding up.
+	double m_server_cast_seconds = 0.0;
 	// The wind-up clip's REAL decoded length, measured once at world entry. Two jobs: asking for it forces
 	// the decode up front (an ogg decodes whole on first use, and paying that at the first cast is exactly
 	// the late start you hear), and it gives the rate its true numerator instead of an assumed 2s.
@@ -1312,8 +1394,58 @@ private:
 		double remaining_seconds = 0.0;
 		// false for a fight between two other parties: the flinch still plays, the number does not draw
 		bool show_number = true;
+		// a healing payload (spell_hit carries healing as a NEGATIVE amount) reads green "+N"
+		bool is_heal = false;
+		// A RESISTED or IMMUNE spell does not stagger its target: nothing landed on them, so the word is
+		// the whole feedback. A swing and a landed payload both keep the flinch.
+		bool flinch = true;
+		// A SPELL hit tints its number by the payload's element (ui_colors::element_color) rather than
+		// using the melee ink; none = an ordinary swing, which keeps its own colour.
+		hb::shared::game::damage_element element = hb::shared::game::damage_element::none;
+		// Text shown INSTEAD of a number - a resist and an immunity have no number to show, and showing
+		// nothing at all is exactly the silence spell_hit_result exists to end. Empty = draw the number.
+		std::string label;
+		// The cast this impact came from, 0 for a melee swing. MEASURED ORDERING: the server sends
+		// spell_hit BEFORE spell_cast_resolved for the same cast, so the beat schedule an impact wants to
+		// be timed against does not exist yet when the impact is queued. It is carried here so the resolve,
+		// arriving in the SAME pump, can go back and place this impact on the beat that anchored it.
+		std::uint32_t cast_id = 0;
 	};
 	std::vector<pending_impact> m_pending_impacts;
+
+	//=========================================================================
+	// Spells - the wire side (design/plans/spells.md, protocol.h 0x00BA-0x00BF)
+	//=========================================================================
+	// EVERY spell the character has learned, by world.db id. Delivered as a burst of spell_learned at
+	// world entry (one per known spell, in the same flush as world_enter_response) and again on each
+	// later acquisition. It is ADDITIVE and never revokes: learning is permanent (4.17), so there is no
+	// "book cleared" signal to handle. Castability is DERIVED - learned AND INT >= the cached
+	// required_int - and never stored, so losing the INT greys the row without unlearning anything.
+	std::unordered_set<std::uint16_t> m_learned_spells;
+	// The book is minted by a factory when it opens, so it has to be told when its source changed: a
+	// spell_learned arriving, or the spells cache being delivered. Set by either, consumed in update().
+	bool m_spell_book_dirty = true;
+	std::uint64_t m_spell_cache_generation = 0; // content_cache::generation last built from
+
+	// ONE resolved cast still waiting to be spoken for. spell_cast_resolved carries the whole beat
+	// schedule; the spell_hit messages that follow carry the numbers, and nothing on a hit says WHEN in
+	// the schedule its target was struck. This maps a hit back onto the beat that anchored it, so an ice
+	// corridor's damage number appears with the ice that caused it rather than all at the resolve.
+	//
+	// Kept as a small list rather than a map: casts are few, short-lived and scanned once per hit.
+	struct resolved_cast
+	{
+		std::uint32_t cast_id = 0;
+		double age_seconds = 0.0; // retired once it outlives its own schedule (see spell_cast_memory_seconds)
+		// (target id -> the earliest beat offset naming it), in beat order. A beat's target_id is an
+		// ANCHOR, never a hit list: an id absent here simply means no beat named that target, and the
+		// hit then lands at once.
+		std::vector<std::pair<std::uint32_t, double>> anchors;
+	};
+	std::vector<resolved_cast> m_resolved_casts;
+	// The local player's own status set, the twin of remote_entity::statuses. Same rule: the message is
+	// the complete list, so this is replaced whole and never merged.
+	std::vector<hb::shared::net::active_status_entry> m_player_statuses;
 };
 
 } // namespace hb::client

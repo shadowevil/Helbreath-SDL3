@@ -2,6 +2,10 @@
 
 #include "renderer.h"
 
+#include "shared/game/spell.h" // damage_element - the element a spell carries, server-owned vocabulary
+
+#include <cstdint>
+
 namespace hb::client::ui_colors
 {
 
@@ -130,5 +134,76 @@ inline constexpr color chat_notice = chat_chip_blocked;
 // it marks which row Tab/Enter would take without competing with the gold the matched prefix is drawn
 // in, which is the thing the eye is actually tracking while typing.
 inline constexpr color chat_picker_selection{86, 70, 44, 190};
+
+// REMAKE: THE FOUR SPELL ELEMENTS (design/plans/spells.md 4.27). New here rather than in the spell
+// book's own file because there are TWO consumers, not one: the book row's element line, and the
+// floating damage number, which `spell_hit` already carries an element for. A palette with two
+// surfaces is a shared palette.
+//
+// Water is deliberately more saturated than the mana figure beside it, so a water spell's element and
+// its cost do not read as the same ink at a glance. Air is the palest of the four - it is the one to
+// check first against `spell_disabled` below, since a greyed row dims what is already faint.
+inline constexpr color element_earth{143, 160, 90, 255}; // #8fa05a
+inline constexpr color element_air{169, 201, 220, 255};  // #a9c9dc
+inline constexpr color element_fire{224, 112, 58, 255};  // #e0703a
+inline constexpr color element_water{79, 168, 232, 255}; // #4fa8e8
+
+// The colour for one element. Keyed on the SHARED enum (shared/game/spell.h), not a client copy of it:
+// the element is the server's vocabulary and rides the wire on spell_hit and the spell cache row, so a
+// second client-side enumeration would be one more thing to keep in step for nothing.
+[[nodiscard]] constexpr color element_color(hb::shared::game::damage_element which)
+{
+	switch (which)
+	{
+	case hb::shared::game::damage_element::earth:
+		return element_earth;
+	case hb::shared::game::damage_element::air:
+		return element_air;
+	case hb::shared::game::damage_element::fire:
+		return element_fire;
+	case hb::shared::game::damage_element::water:
+		return element_water;
+	case hb::shared::game::damage_element::none:
+	default:
+		return panel_hint; // no element: the neutral panel ink, never one of the four
+	}
+}
+
+// REMAKE: the spell book (design/plans/spells.md 4.25). The circle strip is plain TEXT, not buttons, so
+// its four states are FONT COLOURS rather than the kit's three art frames - which is the whole reason
+// they live here: a text control's states have nowhere else to come from.
+//
+// The ramp is deliberate. `normal` is quiet enough that ten numerals across the foot of the panel read
+// as a scale rather than as ten controls; `hover` lifts to the panel's own body ink; `pressed` goes
+// gold, this project's "you have hold of it" colour everywhere else (the chat resize grip, the picker
+// scrubber); and `current` is the brightest thing in the strip, because which page you are ON has to
+// win against which numeral the mouse happens to be over.
+inline constexpr color circle_normal{150, 138, 116, 255};
+inline constexpr color circle_hover = panel_body;
+inline constexpr color circle_pressed = gold_title;
+inline constexpr color circle_current{255, 246, 220, 255};
+
+// REMAKE: a spell that is shown but cannot be cast - the INT that bought it has since been lost (4.17
+// keeps the spell, it never unlearns it), so the row STAYS and goes grey. Its element keeps its own
+// hue at this weight (see spell_disabled_element_mix) rather than going flat grey, or four elements
+// would become one unreadable colour the moment a player's INT dropped.
+inline constexpr color spell_disabled{124, 117, 105, 255};
+// How far a disabled row's element colour is pulled toward `spell_disabled`: 0 keeps the full hue, 1
+// is flat grey. 0.55 was picked against AIR, the palest of the four - past that it stops being a
+// colour at all, short of it the row does not read as disabled.
+inline constexpr double spell_disabled_element_mix = 0.55;
+
+// Blend `from` toward `to` by `amount` (0 = from, 1 = to), keeping `from`'s alpha. The one place the
+// disabled-row dimming happens, so the element line and anything that later needs the same fade cannot
+// disagree about what "dimmed" means.
+[[nodiscard]] constexpr color mix_color(const color& from, const color& to, double amount)
+{
+	const auto lerp = [amount](std::uint8_t a, std::uint8_t b)
+	{
+		return static_cast<std::uint8_t>(static_cast<double>(a) +
+		                                 (static_cast<double>(b) - static_cast<double>(a)) * amount);
+	};
+	return color{lerp(from.r, to.r), lerp(from.g, to.g), lerp(from.b, to.b), from.a};
+}
 
 } // namespace hb::client::ui_colors

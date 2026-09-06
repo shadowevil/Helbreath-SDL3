@@ -241,7 +241,9 @@ what has actually bitten someone. All of it was measured 2026-09-03.
   swarm generates 15-20 events/sec. Repeated identical events now collapse into one row carrying
   `count` / `seq_last` / `t_ms_last` (a single event still serializes exactly as before), which is
   what makes the 1000-event default affordable.
-- **`drain` has no regex filter**, only whole-channel selection - unlike `hb_subscribe`, which takes
+- **`drain` filters on TWO axes** (since 2026-09-06): `channels` by dotted-segment prefix, plus
+  `types` / `exclude_types` by EXACT event-type match, with `types` applied first. It has no regex
+  filter - unlike `hb_subscribe`, which takes
   `filter`/`exclude`. Narrowing to a couple of packet types means pulling a whole channel and
   filtering client-side.
 - **`hb_journal_config` with no arguments is a READ-BACK** of the resolved concrete channel map -
@@ -285,7 +287,8 @@ in screenshot pixels and it just works. (Real human mouse input uses a separate 
 
 **`hb_probe {x,y,space}` verifies + aims.** It returns the resolved `logical` coord, the `output_size`
 vs `window_size` (the DPI factor - equal on a 1:1 display, output larger when scaled), `ui_width`, and
-in-world the `world_tile`, any attackable `creature_id`, the `player_tile`, `combat_stance`, and whether
+in-world the `world_tile`, the picked `entity_id` (always) with `creature_id` alongside it ONLY when
+the pick is not a player, the `player_tile`, `combat_stance`, and whether
 the point hits the HUD / stance button. Probe before clicking to confirm you are aimed at the right
 tile/creature (or the right button). Screen centre always maps to the player's own tile.
 
@@ -357,7 +360,7 @@ Notes that save a session:
   comes from server data, so read it rather than assume it.
 - `char_create.create` reports `enabled:false` while the name is empty or stat points remain, which
   is exactly the state that used to produce a silently-ignored click.
-- **Item grids are NOT enumerated** (`inventory`, `character_sheet`, `shop*`): their cells are
+- **Item grids are NOT enumerated** (`inventory`, `character_sheet`): their cells are
   addressed by item GUID, not a stable id. Nor are `big_map` / `minimap` (no discrete controls).
   Those still need coordinates.
 - Widgets cover UI only. In-world targeting is `space:"window"` + `hb_probe`; a creature is not a
@@ -392,7 +395,12 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
 - **`hb_get_state` is shallow** (screen id, cursor, mouse). For world position / creatures / tiles use
   `hb_probe`. Note `hb_probe` only returns anything IN THE WORLD - the in-game screen is the only one
   that implements it, so probing a menu returns `{}`. Its fields are nested under `detail`, and are
-  conditional: `on_stance_button` appears only when `on_hud`, `world_tile`/`creature_id` only when not.
+  conditional: `on_stance_button` appears only when `on_hud`, `world_tile`/`entity_id` only when not,
+  and `creature_id` only when the pick is a creature rather than a player.
+- **`force_attack` in a probe is the ARMED value**, not the sticky toggle (corrected 2026-09-06 - it
+  used to report `m_force_attack` alone, so a held-Ctrl latch read `false` while blows were landing
+  and contradicted `attackable` in the same reply). The probe now also breaks out
+  `force_attack_toggle` and `ctrl_down`, so "why is it armed" needs no second call.
 - **Held modifiers go through `hb_modifiers`** - and ONLY through it. `screen_context::shift_down` /
   `ctrl_down` / `alt_down` are refreshed every frame from `SDL_GetModState()`
   (`src/client/window.cpp:203-211`), so a bridge event's `shift`/`ctrl` flags decorate that one event
@@ -470,7 +478,26 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
   but it reads as a broken tool and has now cost one session. Put the wait BEFORE the action, or
   read the returned trail instead of trusting the verdict.
 - **HUD clicks are consumed** before world commands; a click just outside a button falls through to the
-  world (probe reports `on_hud` / `on_stance_button` so you can tell).
+  world (probe reports `on_hud` / `on_stance_button` so you can tell). **The hit region is far wider
+  than the visible panel** - measured 2026-09-06 at `ui_width` 853, window (672,900) and (300,990)
+  both probe `on_hud:true` and silently swallow a world click, while (200,1000) - lower AND further
+  left - does not. The chat overlay counts as HUD. Practically: **probe before every world click
+  below roughly y=780 output px**, or a move batch does nothing and says nothing.
+- **Two back-to-back `hb_click` steps in ONE `hb_batch` register as a double-click.** There is no
+  double-click action and none is needed - that is how a potion gets used. Undocumented until
+  2026-09-06; it works, and it is the only way to express one.
+- **`hb_batch` has a 180 s sequence budget.** A batch of 20 x `hb_wait 10000` aborted at step 18 with
+  `sequence exceeded its 180s budget`, leaving the client partway through the sequence. Batching long
+  waits to sit out a regen window does not work; break it into several batches.
+- **A world click that resolves to NOTHING is silent.** `hb_click` reports `ok` whether it attacked,
+  walked, started a pickup or did nothing. Worst case, measured 2026-09-06: a click directly on the
+  player's own sprite starts a pickup and returns before entity targeting, and the sprite covers the
+  tile NORTH of the foot tile - so **a target standing directly north is unattackable by click**
+  while `hb_probe` at that same pixel reports `attackable: true`. Attack from a diagonal or from the
+  north instead. Twenty clicks produced zero `attack_event`s before this was spotted.
+- **The practice dummy is a RANGED spawn, not a fixed tile.** This playbook, `CLAUDE.md` and
+  `.claude/agents/test.md` all say (138,37); the live instance was at (141,35) and its successors
+  respawned at (138,37) then (136,38). Read it as "near (138,37)" and re-probe each time.
 
 ## 8. Test fixtures + direct-wire check
 

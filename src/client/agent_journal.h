@@ -6,6 +6,7 @@
 
 #include "shared/util/log.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -174,6 +175,55 @@ struct journal_event
 	std::string data;
 };
 
+// What ONE drain selects, on two independent axes.
+//
+// `channels` matches by dotted-segment PREFIX (journal_channel_matches), the way it always has.
+// `types` and `exclude_types` match the event's `type` string EXACTLY - a type is a short closed
+// token, and a prefix rule there would make "entity_hp" silently also select a future
+// "entity_hp_regen", which is the over-match the channel rule already refuses to make.
+//
+// An empty list is NO restriction on that axis, so a default-constructed selector drains everything
+// and the pre-existing channel-only calls keep their exact behaviour. With both type lists given,
+// `types` is applied FIRST and `exclude_types` narrows what it admitted - stated in that order
+// because it is the only order in which giving both is not a contradiction.
+//
+// Why this lives in the drain rather than in the caller: `max` counts events the drain RETURNS, and
+// the cursor/truncation contract is written in terms of those. Filtering after the fact would make
+// `max` count events the caller never sees, and a truncated drain would page from the wrong seq -
+// which is precisely the failure a noisy state.entity produces (entity_moved eating the whole budget
+// so the attack_event past it never arrives).
+struct journal_selector
+{
+	std::vector<std::string> channels;
+	std::vector<std::string> types;
+	std::vector<std::string> exclude_types;
+
+	[[nodiscard]] bool matches(journal_channel channel, std::string_view type) const
+	{
+		if (!channels.empty())
+		{
+			bool wanted = false;
+			for (const std::string& selector : channels)
+			{
+				if (journal_channel_matches(channel, selector))
+				{
+					wanted = true;
+					break;
+				}
+			}
+			if (!wanted)
+			{
+				return false;
+			}
+		}
+		if (!types.empty() && std::ranges::find(types, type) == types.end())
+		{
+			return false;
+		}
+		return std::ranges::find(exclude_types, type) == exclude_types.end();
+	}
+};
+
 // A minimal JSON-object builder for an event's `data`. Escapes what JSON requires, so a log line
 // carrying quotes or backslashes cannot corrupt a drain reply.
 class journal_fields
@@ -246,15 +296,14 @@ public:
 		return m_frame.load(std::memory_order_relaxed);
 	}
 
-	// Copies retained events with seq >= `since` that any of `selectors` matches (an empty selector
-	// list means every channel) into `out`, up to max_events. The ring is NOT emptied by this - a
-	// cursor is where a caller got to, not where the data went, so the same window re-drains
-	// identically until eviction. `accounting` says whether this drain owns the dropped counter and
-	// the read mark (journal_drain_accounting); it is spelled at every call site because a bare bool
-	// there would hide which of the two a reply is doing.
-	drain_result drain(std::uint64_t since, std::size_t max_events,
-	                   const std::vector<std::string>& selectors, std::vector<journal_event>& out,
-	                   journal_drain_accounting accounting);
+	// Copies retained events with seq >= `since` that `selector` admits (a default-constructed one
+	// admits everything - see journal_selector) into `out`, up to max_events. The ring is NOT emptied
+	// by this - a cursor is where a caller got to, not where the data went, so the same window
+	// re-drains identically until eviction. `accounting` says whether this drain owns the dropped
+	// counter and the read mark (journal_drain_accounting); it is spelled at every call site because a
+	// bare bool there would hide which of the two a reply is doing.
+	drain_result drain(std::uint64_t since, std::size_t max_events, const journal_selector& selector,
+	                   std::vector<journal_event>& out, journal_drain_accounting accounting);
 
 	// Like drain but observes nothing: the dropped counter and the read cursor are untouched. This is
 	// how a pending wait_for examines the events appended each frame without stealing them from the

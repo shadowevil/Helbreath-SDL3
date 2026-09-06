@@ -23,6 +23,7 @@ inline constexpr std::string_view ns_archetype = "archetype";
 inline constexpr std::string_view ns_map = "map";
 inline constexpr std::string_view ns_creature = "creature";
 inline constexpr std::string_view ns_dialogue = "dialogue"; // NPC greetings / talk nodes / choice labels
+inline constexpr std::string_view ns_spell = "spell"; // spell names + tooltip descriptions (loc_spell)
 
 // fields (WHICH text within an entry)
 inline constexpr std::string_view field_name = "name";

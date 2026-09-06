@@ -148,6 +148,11 @@ protected:
 	// Whether the page is mid-interaction (e.g. an item drag) and must keep the event stream even when the
 	// cursor leaves the panel - ORed into is_capturing() so the manager routes move/release here first.
 	[[nodiscard]] virtual bool page_is_capturing() const { return false; }
+	// Whether the PAGE gets the wheel before the page scroll does. Default no: the scroll view takes it and
+	// the page only sees the wheel it did not use. A page whose wheel means something OTHER than scrolling
+	// (the spell book, where it changes circle) overrides this to yes - otherwise the meaning would depend
+	// on whether the list happened to overflow, which is the worst kind of intermittent.
+	[[nodiscard]] virtual bool page_wheel_first(int /*page*/) const { return false; }
 	// Whether the base draws the content-box close button (deferred, after the contents, so the scrollbar
 	// passes behind it). A window that draws its OWN background and has no X overrides this to false.
 	[[nodiscard]] virtual bool draws_content_box_chrome() const { return true; }
@@ -161,6 +166,12 @@ protected:
 	// cached in a member, so a window reporting one has to recompute it; this is that computation, kept
 	// beside the one render runs so the two cannot drift.
 	[[nodiscard]] rect agent_footer_rect(screen_context& ctx);
+
+	// The active page's fixed HEADER band, the same rect render_page_header and
+	// handle_page_header_event are handed. Same reasoning as the footer: a window whose header holds
+	// live controls (the shop's search field + filter dropdowns) has to recompute the band to report
+	// them, and this is that computation kept beside render's.
+	[[nodiscard]] rect agent_header_rect(screen_context& ctx);
 
 	// The derived window's own controls, appended in this window's UNSCALED LOCAL space - the same rects
 	// layout_page produced and handle_page_event tests against. agent_widgets() stamps the owner and maps

@@ -167,6 +167,14 @@ protected:
 	[[nodiscard]] bool page_has_open_popup(int page) const override;
 	bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
 	void render_cursor_overlay(renderer& target, screen_context& ctx) override; // item tooltip on hover
+#ifdef DEF_CLAUDE_TESTING
+	// Agent-bridge widget discovery: the ACTIVE tab's own controls - the Buy header's search field and
+	// two filter dropdowns, each visible ware's -/+ stepper and Buy button, each Sell row's Buy Back,
+	// the Buy tab's stationary buy-back slot, and the Repair tab's slot + its two buttons. All of them
+	// are plain kit controls with their own rects, not the item GRID the playbook documents as
+	// unenumerable, so a test clicks them by name instead of measuring a screenshot.
+	void agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx) override;
+#endif
 	[[nodiscard]] item_drop_target* as_drop_target() override { return this; }
 	void clear_hover() override
 	{
@@ -256,6 +264,10 @@ private:
 	// geometry computed in layout_page / the footer (render + event passes share it so hit rects match the art)
 	std::vector<rect> m_stock_rows; // displayed Buy cards (one per filtered ware)
 	std::vector<rect> m_sold_rows;  // displayed Sell cards
+	// The active page's VISIBLE content band, as layout_page was handed it. Kept so the widget report can
+	// clip its rows to the same viewport the scroll view draws through - a list longer than the window
+	// would otherwise report rows sitting above and below the panel, which read as clickable and are not.
+	rect m_content_area{};
 	rect m_buyback_slot{};          // Buy tab stationary buy-back slot (last computed footer slot)
 
 	int m_hover_index = -1;    // displayed card under the cursor, -1 = none (drives the tooltip)
