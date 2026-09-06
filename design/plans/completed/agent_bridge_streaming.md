@@ -1,11 +1,15 @@
-# agent bridge: journal, wait_for, and MCP notifications (PARTLY BUILT, phase 2 open)
+# agent bridge: journal, wait_for, and MCP notifications (COMPLETE)
 
-**Why this is still in `design/plans/` and not retired:** parts 1-4 shipped on 2026-09-03, but
-widget discovery is open work the user selected, and this file is also the LIVE CONTRACT that three
-implementations must match. A plan folder holds a file until its work is done; this one is not.
+**Why this sits in `completed/`:** every part and every phase is built. Parts 1-4 shipped
+2026-09-03; phase 2 shipped 2026-09-05, and its last open item - the right-click swallowed silently
+during the spell wind-up - closed the same day. This file is NOT retired: it is still the LIVE
+CONTRACT three implementations must match, so it stays readable rather than being condensed
+(`documentation_standards.md` sect. 7 - `completed/` means the work shipped, not that the document
+stopped being useful).
 
-STATUS: **parts 1-4 BUILT and verified against a live client** (commit `e33ab7b`). Phase 2 is
-partly built and partly open - see the phase 2 section. This file remains the LIVE CONTRACT three
+STATUS: **parts 1-4 BUILT and verified against a live client** (commit `e33ab7b`). Phase 2 BUILT and
+verified 2026-09-05, the last emission closed and independently re-verified the same day by an agent
+that did not write it. This file remains the LIVE CONTRACT three
 implementations must match byte for byte: the in-client bridge (`src/client/agent_bridge.*` plus
 `agent_journal.*`, client agent), the MCP server (`src/tools/agent_mcp/agent_mcp.py`, project), and
 the shared log sink (`src/shared/util/log.*`, project). It is kept open rather than retired for
@@ -18,10 +22,23 @@ that reason - nothing is authored against a remembered version of this schema; r
 | 3. MCP notifications, resources, subscriptions, grep filter | BUILT |
 | 4. shared log observer hook | BUILT |
 | phase 2: `hb_batch` (the latency fix) | BUILT |
-| phase 2: widget discovery | OPEN - the user's pick, not yet started |
-| phase 2: drag, held modifiers incl. Alt, spell-cast firing | DEFERRED, mechanisms pinned down |
+| phase 2: widget discovery | BUILT |
+| phase 2: drag (`mouse_down`/`mouse_up`) | BUILT |
+| phase 2: held modifiers incl. Alt | BUILT |
+| phase 2: armed-spell ground click | BUILT - it always cast; BOTH clicks the wind-up swallows now report as `cast_click_ignored` instead of being silent |
 
-Two deviations from the contract as written, both accepted: the client added `truncated` to the
+**Phase 2 shipped with two further accepted deviations**, both forced by how the client already
+works, and both matched in the MCP tool descriptions:
+
+1. **`get_state` reports the latch as three FLAT keys** - `latch_shift`, `latch_ctrl`, `latch_alt` -
+   not a nested `modifiers` object. `settle_waits` resolves a state condition against a TOP-LEVEL key
+   (`snapshot.find(condition.state_key)`), so a nested object would be unreachable from `wait_for` -
+   and "so a `wait_for` state condition can assert on it" was the whole point of reporting it.
+2. **A masked text field reports `value` as asterisks of the same length**, never the plaintext
+   (`login.password` -> `"********"`). The length is what proves a `set_text` landed; a live password
+   does not belong in a tool result. Non-masked fields report their real text.
+
+Earlier deviations from parts 1-4, both accepted: the client added `truncated` to the
 `journal_drain` and `wait_for` replies (load-bearing - on truncation the cursor is only
 `last_returned_seq + 1`, so without the flag a caller cannot tell a full page from the end of the
 ring), and `net.errors` has real emission sites (`connect_failed`, `connection_lost`) where the
@@ -31,6 +48,16 @@ Verified in the built system: all 15 channels declared, prefix selectors correct
 (`net` disables all three net channels and leaves `state.player` alone), a held `wait_for` satisfied
 by a real footstep event carrying its full envelope, a timeout reporting the state it settled in,
 and the whole login-to-world sequence driven in a single `hb_batch` call in 0.62 s.
+
+Phase 2 verified 2026-09-05 against a live client, through the MCP server rather than the raw socket
+(so the tool layer is covered, not just the bridge): 26 tools registered; `hb_widgets` on the login
+screen reporting five widgets with correct logical bounds; `hb_click_widget` landing `login.account`
+at (319,234) and `login.password` at (319,276), which match the coordinates the playbook had
+hardcoded; a masked field reading `"********"` beside a plaintext `"botprobe"`; the latch holding
+alt, then shift alongside it, then releasing only what was named, with `get_state` tracking it
+throughout; an unknown id refused; and `hb_widgets` + `hb_click_widget` composing inside one
+`hb_batch`. The client agent separately drove the widget path at `ui_scale 0.75` and
+`action_bar_scale 1.05`, and confirmed a disabled widget is refused rather than silently clicked.
 
 ## Why (the state this replaced)
 
@@ -142,7 +169,7 @@ a time.
 | `ui.screen` | `screen_changed` |
 | `ui.window` | `window_opened`, `window_closed` |
 | `ui.button` | `button_activated` |
-| `client.warnings` | `sound_refused`, `log_line` (warning), and future recoverable faults |
+| `client.warnings` | `sound_refused`, `cast_click_ignored`, `log_line` (warning), and future recoverable faults |
 | `client.errors` | `log_line` (error), and future hard faults |
 | `net.warnings` | future connection-level warnings |
 | `net.errors` | future connection-level failures |
@@ -179,6 +206,32 @@ Notes that matter:
   diagnostic signal that would have made the footstep concurrency bug self-evident, so they must
   stay reachable without the flood of every successful trigger - subscribe to `client.warnings` and
   grep the id.
+- **`cast_click_ignored` is the swallowed-click diagnostic** (built 2026-09-05). Arming a spell
+  starts a wind-up (`spell_charge_seconds`, 1.28 s) during which `handle_event` returns early and
+  the click is dropped - previously with no log line and no event at all, which is why the playbook
+  claimed for months that casting over the bridge did not work. The behaviour is unchanged; only the
+  silence is fixed. Shape:
+
+  ```json
+  { "spell": "magic_missile", "reason": "charging", "remaining_ms": 1247, "charge_ms": 1280,
+    "x": 266, "y": 178, "tile_x": 129, "tile_y": 34 }
+  ```
+
+  `x`/`y` are the click in LOGICAL coords and `tile_x`/`tile_y` the world tile it would have hit, so
+  the event says what was lost, not merely that something was.
+
+  **`reason` is a CLOSED two-value set, and it is what tells the two swallows apart** (the second
+  landed 2026-09-05; this bullet previously described it as still silent). Both clicks the wind-up
+  eats share one event type, one channel and the same eight fields:
+
+  | `reason` | button | what was dropped |
+  |---|---|---|
+  | `charging` | left | the cast/target - the caster is committed until the wind-up completes |
+  | `cancel_too_early` | right | the cancel - cancel is only offered once the charge completes |
+
+  A right click AFTER the charge completes is a real cancel and correctly emits NOTHING: it did
+  something, so it is not a swallow. The two reasons are named `constexpr std::string_view` tokens at
+  `in_game_screen.cpp:208-215` rather than literals at the call sites, so the set stays closed.
 - `net.packet` events carry the message type name and byte size, never the payload. The bridge is a
   test channel, not a packet dumper, and a full dump would bury the interesting events.
 - `log_line` events split by level: a warning becomes `client.warnings`, an error becomes
@@ -359,7 +412,7 @@ Nesting is refused, as are the streaming/subscription tools - those are session 
 Interleaving `hb_wait_for` steps is what removes the sleeps. The full login becomes ONE call that
 finishes the instant the game is ready.
 
-### Widget discovery - PLANNED (client), the user's pick
+### Widget discovery - BUILT 2026-09-05 (client), the user's pick
 
 Clicking works; *finding* what to click does not. Every menu coordinate is hardcoded in
 `claude_docs/agent_bridge_playbook.md` ("account field ~(320,234)", "Start 72"), each carrying a
@@ -367,31 +420,109 @@ Clicking works; *finding* what to click does not. Every menu coordinate is hardc
 must already know where to look. That is why driving the client reads as scripted: it is replaying
 remembered pixels rather than asking the client what is on screen.
 
-The active screen (and any open dialog) should be able to enumerate its interactive widgets - a
-stable id, the visible label, logical bounds, and enabled/disabled - so an agent can click a NAMED
-button. That kills the coordinate rot in the playbook at the same time, because the coordinates stop
-being authored by hand.
+The active screen (and any open dialog) enumerates its interactive widgets - a stable id, the visible
+label, logical bounds, and enabled/disabled - so an agent can click a NAMED button. That kills the
+coordinate rot in the playbook at the same time, because the coordinates stop being authored by hand.
 
-Bounds must come back in the LOGICAL space `event.x/y` uses, since that is what a click takes;
+Bounds come back in the LOGICAL space `event.x/y` uses, since that is what a click takes;
 `ui_width` differs between menus (640) and the in-game screen, so a widget report that mixes spaces
 would be worse than none.
 
+#### The widget record
+
+```json
+{
+  "id": "login.account",
+  "kind": "text_field",
+  "label": "Account",
+  "owner": "screen:login",
+  "x": 258, "y": 226, "w": 124, "h": 16,
+  "enabled": true,
+  "value": "tester"
+}
+```
+
+- `id` - stable, snake_case, dotted, and **unique within one report**. The first segment names the
+  surface (`login`, `char_select`, `inventory`), so an id read out of a transcript says where it was.
+  An id is part of the contract the moment it ships: renaming one breaks every script that names it,
+  exactly as a moved coordinate does today, so ids are chosen to outlive a layout change. A repeated
+  widget (a character slot, a bag cell) numbers from 0: `char_select.slot0`.
+- `kind` - one of `button`, `text_field`, `checkbox`, `tab`, `slider`, `dropdown`, `list_item`,
+  `slot`, `grip`, `close`. A closed set, so a caller can filter without string archaeology. Anything
+  that does not fit takes `button` rather than minting a new kind quietly.
+- `label` - the visible text, **localized exactly as drawn** (so it is read through the same
+  `lang.json` / content-cache path the render uses, never a hardcoded English string). Empty when
+  the widget draws no text (an icon button, a bag cell) - `id` is the handle in that case, not `label`.
+- `owner` - `screen:<name>` or `dialog:<name>`, so a caller can tell a HUD button from a button in a
+  window that happens to be open over it.
+- `x/y/w/h` - LOGICAL bounds, the same space `click` takes. A dialog's rects are stored in its own
+  unscaled local space, so they are mapped FORWARD through the scale-about-panel-centre transform
+  (the inverse of `dialog_local_point`) before they are reported. A report that leaked local rects
+  would be right at UI scale 1.0 and quietly wrong at every other, which is the worst failure shape
+  available here.
+- `enabled` - false when the widget is drawn but will not act (a greyed Delete, a close button on a
+  `can_close() == false` window). A disabled widget is still REPORTED: "the button is there and dead"
+  and "the button is missing" are different findings, and collapsing them hides bugs.
+- `value` - present only where the widget carries one: the field's text, `"on"`/`"off"` for a
+  checkbox, the slider's current value, the dropdown's selected option. Absent otherwise.
+
+#### Commands
+
+```
+widgets { }
+  -> { ui_width: int, ui_height: int, widgets: [ <widget>, ... ] }
+```
+
+Ordered **front to back**, in the order a click is actually hit-tested: modal-tier dialogs first,
+then normal-tier dialogs in z-order, then the screen's own widgets. So the list reads as "what a
+click at this point would reach first", and a caller never has to reason about z-order separately.
+
+`ui_width` / `ui_height` are reported alongside because the same report means different things at
+different view sizes, and a caller that caches widgets across a resize must be able to tell.
+
+```
+widget_click { id: string, right?: bool, shift?: bool, ctrl?: bool }
+  -> { id: string, x: int, y: int }
+```
+
+Resolves the id in the CURRENT frame, then injects exactly what `click` injects at the widget's
+centre. The resolve and the click happen in the same frame, so the coordinate can never be stale -
+which is the whole point, and is why this is a client command rather than an MCP-side
+enumerate-then-click. The reply names the point it clicked so a screenshot can be checked against it.
+
+An unknown id is an error naming the id, and lists nothing (the caller calls `widgets`). A disabled
+widget is an error too, rather than a silent no-op click - "I clicked it and nothing happened" is
+the failure this feature exists to remove.
+
+### Held modifiers - BUILT 2026-09-05 (client)
+
+```
+modifiers { shift?: bool, ctrl?: bool, alt?: bool }
+  -> { shift: bool, ctrl: bool, alt: bool }
+```
+
+A **latch, OR-ed over the hardware state** in `set_input_modifiers`, not a replacement for it. Each
+key given is set to that latch value; a key omitted keeps the latch it had, so `{"alt": true}` does
+not silently release a held shift. `false` RELEASES the latch rather than forcing the key off -
+holding a key down on the real keyboard must keep working while a bridge session is latched, because
+the person watching the window is a legitimate second input source. The reply is the resolved latch
+(not the effective state), so a caller can always see what it is holding.
+
+`get_state` reports the latch too, so a `wait_for` state condition can assert on it and a puzzled
+"why is every attack critical" is one call away from its answer.
+
+The latch is what makes the critical attack (Alt + click), run-on-shift and held-ctrl reachable at
+all. There is no `key_up` in the client's event vocabulary, so this is the ONLY path to held-key
+behaviour - a `key` command can never express one.
+
 ### Deferred, with the mechanism already pinned down
 
-- **Item drag and drop is unreachable.** `click` injects move + button_down + button_up in the SAME
-  frame (`agent_bridge.cpp`), so a drag state machine only ever sees a press and release at one
-  point. Drag is load-bearing in this client - `drag_broker`, `drag_payload`, dialogs registering as
-  drop targets, inventory positions persisted to the server - so equip, bag rearrangement and
-  drop-on-ground cannot be tested at all. The fix is separate `mouse_down` / `mouse_up` commands so
-  the button holds across frames.
-- **Alt, held shift and held ctrl are unreachable.** `alt_down` is only ever read from
-  `screen_context`, which `set_input_modifiers` overwrites EVERY FRAME from
-  `window::current_modifiers()` -> `SDL_GetModState()` - real hardware. A bridge event's
-  `shift`/`ctrl` flags decorate that one event and never reach the held-modifier state, and nothing
-  consumes `event.alt` at all. So critical attacks and Alt-held ground labels are unreachable. The
-  fix is a latched modifier override that the per-frame refresh honours; the same mechanism covers
-  held shift (run-on-shift) and held ctrl. Note there is no `key_up` event type in the client's
-  vocabulary, so held-key behaviour goes exclusively through this path.
+- **Item drag and drop - BUILT** (`mouse_down` / `mouse_up`, `agent_bridge.cpp`). `click` injects
+  move + button_down + button_up in the SAME frame, so a drag state machine only ever saw a press
+  and a release at one point. The two halves let the button hold across frames, which is what a drag
+  is. The bridge does NOT mirror the button state: the screens hold the real drag state, and a
+  bridge-side copy could only ever disagree with them, so an unmatched `mouse_down` leaves the client
+  holding the button exactly as a real one would.
 - **An armed spell's ground click never fires the cast.** Cause not yet diagnosed, so its size is
   unknown - timebox the diagnosis and report before fixing.
 

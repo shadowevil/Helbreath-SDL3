@@ -53,6 +53,9 @@ public:
 	[[nodiscard]] std::string agent_reload_pivots(std::string_view archive, std::string_view entry,
 	                                              std::string_view dir) override;
 	[[nodiscard]] bool agent_debug_kill() override;
+	[[nodiscard]] std::vector<agent_widget> agent_widgets() override;
+	input_modifiers agent_set_modifier_latch(std::optional<bool> shift, std::optional<bool> ctrl,
+	                                         std::optional<bool> alt) override;
 #endif
 
 	[[nodiscard]] bool wants_quit() const override
@@ -146,6 +149,11 @@ private:
 	// live pivot reload + its mtime watcher (pivot_reload.h). Debug builds only, and the watcher is on
 	// its own half-second timer inside update(), not per-frame work.
 	pivot_reload m_pivot_reload;
+	// The agent bridge's HELD-MODIFIER LATCH (game::agent_set_modifier_latch). OR-ed over the hardware
+	// state in set_input_modifiers rather than replacing it, so a key physically held on the real
+	// keyboard keeps working while a bridge session is latched. All false = the client behaves exactly
+	// as it always has, which is the state every run starts in.
+	input_modifiers m_agent_modifier_latch;
 #endif
 };
 

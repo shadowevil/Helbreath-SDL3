@@ -41,7 +41,7 @@ constexpr int max_accepts_per_tick = 8;
 constexpr double world_save_interval_seconds = 240.0;
 
 // How often the world re-reads its cache resources from world.db and pushes any that changed to connected
-// clients (design/plans/cache-system.md, force-push). Short enough that a live localization edit shows up
+// clients (design/plans/partial/cache-system.md, force-push). Short enough that a live localization edit shows up
 // promptly, cheap enough to poll (a few hundred localization rows, hashed); most passes find no change.
 constexpr double cache_recheck_interval_seconds = 5.0;
 
@@ -111,6 +111,15 @@ constexpr double min_step_pause_seconds = 0.05;
 constexpr int hand_melee_reach_tiles = 1;
 constexpr int dash_distance_tiles = 2;
 constexpr double attack_swing_grace_seconds = 0.15;
+// Grace on the PLAYER stop signal (entity_stopped). A player's steps are CONTINUOUS - unlike a creature,
+// which deliberately rests between steps (min_step_pause_seconds) - so the next move_request only arrives
+// about half a round trip after the previous slide ended. Declaring the stop the instant the slide
+// finishes would therefore emit an entity_stopped between EVERY pair of steps of an ordinary walk, and
+// every observer would see the remote flick to a stand and back for a frame or two, every tile. Waiting
+// this long for a further step costs a barely perceptible tail of walk animation on a genuine stop, and
+// removes the per-step flicker entirely. Comfortably under the run cadence (0.304 s/tile), so a walker
+// whose steps keep arriving never trips it.
+constexpr double player_stop_grace_seconds = 0.15;
 // minimum creature attack cadence when engaged (the original floors the varied attack delay here)
 constexpr double creature_attack_min_seconds = 0.6;
 // the most the random variance shaves off a creature's attack cadence (original: subtract up to ~700ms)
@@ -121,6 +130,27 @@ constexpr std::uint8_t attack_type_dash = 1;
 constexpr std::uint8_t attack_type_critical = 2;
 // attack_request.stance values (a basic swing in peace stance is animation-only - zero damage)
 constexpr std::uint8_t stance_peace = 0;
+// Floor between two ACCEPTED explicit stance changes from one client (stance_change_request). OURS, not the
+// original's - the 1999 protocol had no such message, so there is no number to inherit. It exists only to
+// bound the broadcast: every accepted flip streams an entity_status_changed to every observer, and a
+// modified client could otherwise alternate the pose every frame and make one player's keyboard into a
+// broadcast amplifier. A repeat of the stance already held costs nothing at all (adopt_combat_stance
+// no-ops), so this only ever throttles genuine alternation, well above any human toggle rate.
+constexpr double stance_change_min_interval_seconds = 0.25;
+// Floor between two ACCEPTED turns in place from one client (facing_change_request). OURS as well - the 1999
+// protocol carried no turn message either, so there is no cadence to inherit. The client throttles its own
+// right-hold to ~10/s (in_game_screen's facing_throttle_seconds, the original's turn rate); this is the
+// server's half of that bargain, because a modified client will not throttle and a turn is the cheapest
+// message in the protocol to flood - a dragged mouse produces one per frame and every accepted one fans out
+// to every observer that can see the turner.
+//
+// Set at HALF the client's cadence rather than equal to it. Turns the client spaced 0.1 s apart can bunch on
+// the wire and arrive closer together, so a floor at the client's own rate would refuse legitimate turns
+// whenever the network hiccuped - and a swallowed turn is exactly the failure this feature exists to remove.
+// At 0.05 a per-frame flood is still cut to a fifth of a 60 Hz client's output. Two turns that land in the
+// SAME network poll share one `now`, so the second is refused whatever the floor is; harmless, because a held
+// right button re-sends 0.1 s later and the last request wins.
+constexpr double facing_change_min_interval_seconds = 0.05;
 // experience reward shaping: a creature's "effective hp" (how much it really takes to kill) is its raw hp
 // lifted by how much its defense blunts each hit - ehp = hp * (1 + defense/softness). A larger softness
 // makes defense matter less; this value keeps a typical low-level defense a modest (~10-30%) bump, so the
@@ -136,7 +166,7 @@ constexpr int armor_wear_per_hit = 1;
 // a stored current_durability below zero (the migration default -1) means "not yet initialized": the
 // instance predates the durability column and enters play at its definition's full durability.
 constexpr int durability_uninitialized = -1;
-// chat (design/plans/chat_system.md). Bytes stripped from BOTH ends of a line before it is judged
+// chat (design/plans/completed/chat_system.md). Bytes stripped from BOTH ends of a line before it is judged
 // empty, so a wall of spaces is not a message.
 constexpr std::string_view chat_trim_bytes = " \t\r\n\v\f";
 // The printable ASCII window a chat line may carry, checked byte by byte after trimming. The whole
@@ -227,7 +257,7 @@ world_runtime::world_runtime(hb::shared::db::database& player, hb::shared::db::d
 	  m_max_players(max_players)
 {
 	// the world-enter cache: the client hash-validates its in-world copies (item/creature/npc-dialogue
-	// structure + their localization slices) against the world server (design/plans/cache-system.md).
+	// structure + their localization slices) against the world server (design/plans/partial/cache-system.md).
 	// Served from the same world.db the definitions were loaded from; recheck_cache re-hashes it on a
 	// timer to force-push live edits. NPCs are in-world content, so the WORLD server owns npc_dialogue.
 	const std::array<hb::shared::net::cache_resource, 8> cache_owned = {
@@ -591,7 +621,7 @@ hb::shared::net::world_enter_response world_runtime::handle_world_enter(
 		}
 		// the def lookup stays for validation (an unknown item_id is dropped above); the wire now carries only
 		// the per-instance state - the client resolves the definition (display/enum/effect/names) from the
-		// items cache by item_id (design/plans/cache-system.md).
+		// items cache by item_id (design/plans/partial/cache-system.md).
 		hb::shared::net::inventory_item item;
 		item.guid = static_cast<std::uint64_t>(as_int64(item_row.at("guid")));
 		item.item_id = static_cast<std::uint32_t>(item_id);
@@ -707,6 +737,27 @@ void world_runtime::service_clients(double now)
 					if (const auto attack = hb::shared::net::attack_request::deserialize(incoming))
 					{
 						handle_attack(*client, *attack, now);
+					}
+				}
+				else if (id == hb::shared::net::message_id::stance_change_request)
+				{
+					// the player drew or sheathed their weapon. Until this message existed the pose was
+					// client-local and the server could only infer it from a swing, so a player who drew and
+					// then stood still stayed in a peace pose on every other screen.
+					if (const auto stance = hb::shared::net::stance_change_request::deserialize(incoming))
+					{
+						handle_stance_change(*client, *stance, now);
+					}
+				}
+				else if (id == hb::shared::net::message_id::facing_change_request)
+				{
+					// the player turned IN PLACE (right-hold to face the cursor). Facing had only ever
+					// reached observers as a field on entity_moved, so a turn that was not part of a step
+					// went nowhere and every other client kept drawing that player facing the way they
+					// last walked.
+					if (const auto facing = hb::shared::net::facing_change_request::deserialize(incoming))
+					{
+						handle_facing_change(*client, *facing, now);
 					}
 				}
 				else if (id == hb::shared::net::message_id::server_time_request)
@@ -946,24 +997,30 @@ void world_runtime::handle_move(client_session& session, const hb::shared::net::
 {
 	namespace game = hb::shared::game;
 
-	// snap-back reject: tell the client our authoritative tile/facing so it reconciles
-	const auto reject = [&]()
+	// snap-back reject: tell the client our authoritative tile/facing so it reconciles, and WHY. The reason
+	// is what separates an occupancy loss (someone took the tile first - the client may re-path around them
+	// and keep walking) from an authority correction (our simulation disagreed - accept the snap, do not
+	// re-plan). Only blocked_entity and blocked_terrain authorize a re-path; everything else is accepted
+	// as-is, so an unclassified path can never fake one.
+	const auto reject = [&](hb::shared::net::move_reject_reason reason)
 	{
 		hb::shared::net::move_reject response;
 		response.sequence = request.sequence;
 		response.x = session.entity.tile_x();
 		response.y = session.entity.tile_y();
 		response.direction = session.entity.facing();
+		response.reason = reason;
 		session.conn.queue_message(response.serialize());
-		log::debug("move reject: object {} seq {} (claimed {},{} -> {},{})", session.entity.id(),
-		           request.sequence, request.from_x, request.from_y, request.to_x, request.to_y);
+		log::debug("move reject: object {} seq {} reason {} (claimed {},{} -> {},{})", session.entity.id(),
+		           request.sequence, static_cast<int>(reason), request.from_x, request.from_y, request.to_x,
+		           request.to_y);
 	};
 
 	// 0. dead: a killed player is immovable until they revive. Snap back any move (a well-behaved client
 	//    already locks input while dead; this is the authority against a hacked one).
 	if (session.dead)
 	{
-		reject();
+		reject(hb::shared::net::move_reject_reason::immobile);
 		return;
 	}
 
@@ -971,22 +1028,25 @@ void world_runtime::handle_move(client_session& session, const hb::shared::net::
 	//    (it fires once the slide finishes; a rejection clears this). Snap back any move until then.
 	if (session.teleport_pending)
 	{
-		reject();
+		reject(hb::shared::net::move_reject_reason::immobile);
 		return;
 	}
 
 	// 0b. staggered: while a hit's flinch plays, the player cannot move (the client locks input + plays the
-	//     flinch; the server enforces it too). Snap back any move attempted during the stagger.
+	//     flinch; the server enforces it too). Snap back any move attempted during the stagger. Its OWN
+	//     reason now, not immobile: dead and teleport-pending are state locks a client must wait to be
+	//     released from, while a stagger clears itself in well under a second, and only a client that can
+	//     tell them apart can choose to retry rather than abandon the journey.
 	if (now < session.flinch_until)
 	{
-		reject();
+		reject(hb::shared::net::move_reject_reason::staggered);
 		return;
 	}
 
 	// 1. the claimed origin must match where the server has the character (anti-desync / anti-cheat)
 	if (request.from_x != session.entity.tile_x() || request.from_y != session.entity.tile_y())
 	{
-		reject();
+		reject(hb::shared::net::move_reject_reason::bad_origin);
 		return;
 	}
 	// 2. the destination must be a single adjacent tile, and the facing must match that step
@@ -994,34 +1054,50 @@ void world_runtime::handle_move(client_session& session, const hb::shared::net::
 	const int dy = request.to_y - request.from_y;
 	if (dx < -1 || dx > 1 || dy < -1 || dy > 1 || (dx == 0 && dy == 0))
 	{
-		reject();
+		reject(hb::shared::net::move_reject_reason::out_of_range);
 		return;
 	}
 	const game::direction step_dir = game::direction_from_delta(dx, dy);
 	if (step_dir != static_cast<game::direction>(request.direction))
 	{
-		reject();
+		// the step and the facing the client claimed for it disagree - a MALFORMED request, not a world
+		// state the client could route around. Its own reason now (bad_facing): never a re-path, because
+		// there is nothing to route around, but no longer indistinguishable from "the server did not
+		// classify this" - a client or a log reading unspecified could not tell a protocol fault from an
+		// unclassified path.
+		reject(hb::shared::net::move_reject_reason::bad_facing);
 		return;
 	}
 	// 3. the destination must be standable on this map (in-bounds, not blocked, not water)
 	const game::map_data* map = m_maps.map_of(session.map_name);
-	if (map == nullptr || !map->is_passable(request.to_x, request.to_y))
+	if (map == nullptr)
 	{
-		reject();
+		// the session names a map the server does not hold: a server-side state fault, not terrain. A
+		// re-path would only fail again, so this is an authority correction - and it now says which fault
+		// it is (map_unavailable), because a player frozen in place by this is a server bug and it should
+		// not have to be diagnosed from an unclassified reject.
+		reject(hb::shared::net::move_reject_reason::map_unavailable);
+		return;
+	}
+	if (!map->is_passable(request.to_x, request.to_y))
+	{
+		reject(hb::shared::net::move_reject_reason::blocked_terrain);
 		return;
 	}
 	// 4. anti-speedhack: a step may not arrive faster than the floor allows (below the run cadence)
 	if (now - session.last_move_seconds < min_move_interval_seconds)
 	{
-		reject();
+		reject(hb::shared::net::move_reject_reason::too_fast);
 		return;
 	}
 	// 5. tile-claim: the destination must not already be held by another entity (player or npc). Two
 	//    movers racing for one tile are resolved by processing order - the first to be serviced claims
-	//    it, the second is rejected and snaps back. (Swap/follow stalls build on this.)
+	//    it, the second is rejected and snaps back. This is the ONE rejection the client can actually
+	//    recover from: it learns the tile is taken, re-paths around the winner, and keeps its journey.
+	//    (Swap/follow stalls build on this.)
 	if (tile_occupied(session.map_name, request.to_x, request.to_y, session.entity.id()))
 	{
-		reject();
+		reject(hb::shared::net::move_reject_reason::blocked_entity);
 		return;
 	}
 
@@ -1032,6 +1108,10 @@ void world_runtime::handle_move(client_session& session, const hb::shared::net::
 	const bool running = request.running != 0 && session.current_sp > 0;
 	session.entity.set_direction(request.direction);
 	session.entity.start_move(step_dir, running);
+	// DELIBERATE: only an ACCEPTED step stamps the speed floor. A rejected one does not, so a player who
+	// lost a tile race may retry (and re-path) immediately instead of being throttled for losing. This
+	// mirrors the original's m_bIsMoveBlocked, which suppressed the next move-frequency check for exactly
+	// the same reason. Do not "tidy" this by moving the stamp above the validation.
 	session.last_move_seconds = now;
 	// the player is "fully on" the destination tile only once this step's slide finishes. Creatures gate
 	// their strikes on this (no hitting a target that has merely committed to entering the tile).
@@ -1121,7 +1201,10 @@ bool world_runtime::tile_occupied(const std::string& map_name, int x, int y,
 	}
 	for (const npc& other : m_npcs)
 	{
-		if (other.entity.id() == exclude_id || other.map_name != map_name)
+		// a slain creature is a corpse too - it does not block the tile either. Without this skip a body
+		// held its tile for the whole corpse_linger window (1.5s), so killing a monster in a doorway walled
+		// it off; the original kept corpses in a separate m_sDeadOwner field for exactly this reason.
+		if (other.dead || other.entity.id() == exclude_id || other.map_name != map_name)
 		{
 			continue;
 		}
@@ -1162,7 +1245,8 @@ bool world_runtime::stream_to(client_session& observer, std::uint32_t subject_id
 		// live on every entity; engagement + criminal are player-only (read off the player subclass).
 		message.faction = static_cast<std::uint8_t>(subject.get_faction());
 		message.invulnerable = subject.is_invulnerable() ? 1 : 0;
-		if (const auto* as_player = dynamic_cast<const hb::shared::game::player*>(&subject))
+		const auto* as_player = dynamic_cast<const hb::shared::game::player*>(&subject);
+		if (as_player != nullptr)
 		{
 			message.engagement = static_cast<std::uint8_t>(as_player->get_engagement());
 			message.criminal_count = as_player->get_criminal_count();
@@ -1191,6 +1275,23 @@ bool world_runtime::stream_to(client_session& observer, std::uint32_t subject_id
 		}
 		observer.conn.queue_message(message.serialize());
 		observer.known_ids.push_back(subject_id);
+		if (as_player != nullptr)
+		{
+			// entity_appeared carries every mutable identity field EXCEPT the peace/combat POSE, which has no
+			// room on it - so the pose follows immediately as a status message on the same flush. Without it a
+			// player who walks into view with their weapon already drawn is drawn standing in peace until they
+			// happen to swing, which is exactly the legibility the status channel exists to fix. The rest of
+			// the fields repeat what appeared just said, which is harmless: the message carries the whole set
+			// by design, and a full set cannot desync.
+			hb::shared::net::entity_status_changed status;
+			status.object_id = subject_id;
+			status.faction = message.faction;
+			status.engagement = message.engagement;
+			status.criminal_count = message.criminal_count;
+			status.combat_stance = as_player->is_combat_stance() ? 1 : 0;
+			status.dead = message.dead;
+			observer.conn.queue_message(status.serialize());
+		}
 		return false; // freshly appeared this call
 	}
 	if (known)
@@ -1201,6 +1302,24 @@ bool world_runtime::stream_to(client_session& observer, std::uint32_t subject_id
 		std::erase(observer.known_ids, subject_id);
 	}
 	return false;
+}
+
+void world_runtime::broadcast_to_observers_of(std::uint32_t subject_id,
+                                              const hb::shared::net::message& packed, bool include_subject)
+{
+	for (client_session& observer : m_clients)
+	{
+		if (!observer.entered)
+		{
+			continue;
+		}
+		// a session never appears in its OWN known_ids, so the subject is addressed by identity
+		const bool is_subject = observer.entity.id() == subject_id;
+		if ((is_subject && include_subject) || (!is_subject && known_contains(observer.known_ids, subject_id)))
+		{
+			observer.conn.queue_message(packed);
+		}
+	}
 }
 
 void world_runtime::broadcast_move(client_session& mover)
@@ -1232,6 +1351,39 @@ void world_runtime::broadcast_move(client_session& mover)
 	stream_objects(mover);
 	stream_teleports(mover);
 	stream_ground_items(mover);
+	// a step went out to observers, so a stop must eventually follow it (settle_stopped_players sends it
+	// once this step's slide finishes and no further step has replaced it). A dead player's pose is the
+	// dying animation and must never be settled back to a stand.
+	mover.moving_streamed = !mover.dead;
+}
+
+void world_runtime::broadcast_player_stopped(client_session& mover)
+{
+	// make the authoritative pose match (it stopped), so a newcomer streaming it in also sees it at rest.
+	// start_rest is stance-aware, so a combat-stance player settles into the combat stand, not the peace one.
+	mover.entity.start_rest();
+	hb::shared::net::entity_stopped message;
+	message.object_id = mover.entity.id();
+	// the mover already knows it stopped (it never predicted a further step), so this is observers only
+	broadcast_to_observers_of(mover.entity.id(), message.serialize(), false);
+}
+
+void world_runtime::settle_stopped_players(double now)
+{
+	for (client_session& session : m_clients)
+	{
+		if (!session.entered || !session.moving_streamed ||
+		    now < session.settled_at_seconds + player_stop_grace_seconds)
+		{
+			continue;
+		}
+		session.moving_streamed = false;
+		if (session.dead)
+		{
+			continue; // a corpse holds its dying pose - never settle it back to a stand
+		}
+		broadcast_player_stopped(session);
+	}
 }
 
 void world_runtime::broadcast_npc_move(npc& subject)
@@ -1255,16 +1407,9 @@ void world_runtime::broadcast_npc_stopped(npc& subject)
 {
 	// make the authoritative pose match (it stopped), so a newcomer streaming it in also sees it at rest
 	subject.entity.start_rest();
-	const std::uint32_t subject_id = subject.entity.id();
 	hb::shared::net::entity_stopped message;
-	message.object_id = subject_id;
-	for (client_session& observer : m_clients)
-	{
-		if (observer.entered && known_contains(observer.known_ids, subject_id))
-		{
-			observer.conn.queue_message(message.serialize());
-		}
-	}
+	message.object_id = subject.entity.id();
+	broadcast_to_observers_of(subject.entity.id(), message.serialize(), false);
 }
 
 void world_runtime::announce_enter(client_session& newcomer)
@@ -1437,7 +1582,12 @@ bool world_runtime::perform_warp(client_session& session, const map_teleport& te
 	session.map_name = teleport.dest_map;
 	session.entity.set_tile(static_cast<std::int16_t>(spawn->x), static_cast<std::int16_t>(spawn->y));
 	session.entity.set_direction(static_cast<std::uint8_t>(spawn->direction));
-	session.entity.start_action(hb::shared::game::entity_action::stand_peace);
+	// start_rest, not start_action(stand_peace): the rest pose is stance-aware, so a player who warps with
+	// their weapon drawn arrives in the combat stand rather than being silently disarmed by the teleport.
+	session.entity.start_rest();
+	// the snap ends any step that was in flight - there is nothing left to send a stop for, and the old
+	// map's observers were just told the player vanished.
+	session.moving_streamed = false;
 
 	// The interest sets all reference OLD-map subjects/objects/tiles - clear them so the new map streams
 	// fresh, and reset the blocked-teleport log so it is once-per-tile per visit.
@@ -1561,13 +1711,19 @@ void world_runtime::save_player(const client_session& session)
 		{{"character_id", session.character_id}});
 	// persist the current vital pools too (loaded back at the next world-enter). Position is the primary
 	// record, so its result drives the log below.
+	// the PvP identity is written back alongside them. handle_world_enter has always LOADED engagement +
+	// is_criminal and put them on the wire, but nothing ever wrote them, so a change made in-world lived
+	// only until the session ended. The columns have existed since player.db migration 0005 - no schema
+	// change is needed for this.
 	m_player.update("characters",
 	                {{"cur_hp", static_cast<std::int64_t>(save_hp)},
 	                 {"cur_mp", static_cast<std::int64_t>(session.current_mp)},
 	                 {"cur_sp", static_cast<std::int64_t>(session.current_sp)},
 	                 {"hunger", static_cast<std::int64_t>(session.hunger)},
 	                 {"level", static_cast<std::int64_t>(session.stats.level)},
-	                 {"experience", static_cast<std::int64_t>(session.experience)}},
+	                 {"experience", static_cast<std::int64_t>(session.experience)},
+	                 {"engagement", static_cast<std::int64_t>(session.entity.get_engagement())},
+	                 {"is_criminal", static_cast<std::int64_t>(session.entity.get_criminal_count())}},
 	                {{"id", session.character_id}});
 	// persist the stat block + unspent pool alongside (banks the world-enter reconciliation + any allocation).
 	persist_stats(session);
@@ -1684,19 +1840,169 @@ std::vector<hb::shared::net::worn_item> world_runtime::build_worn(const client_s
 
 void world_runtime::broadcast_equipment_change(client_session& player)
 {
-	const std::uint32_t player_id = player.entity.id();
 	hb::shared::net::entity_equipment_updated message;
-	message.object_id = player_id;
+	message.object_id = player.entity.id();
 	message.worn = build_worn(player);
-	for (client_session& observer : m_clients)
+	// the changer itself gets the authoritative inventory_update; only OTHER observers that already see
+	// this player need the visual update
+	broadcast_to_observers_of(player.entity.id(), message.serialize(), false);
+}
+
+void world_runtime::broadcast_entity_hp(client_session& subject)
+{
+	hb::shared::net::entity_hp hp;
+	hp.object_id = subject.entity.id();
+	hp.hp = subject.current_hp;
+	hp.max_hp = subject.max_hp;
+	// the subject drives its own bar; observers need it to read a fight at all (a damage number says how
+	// much was taken, never how much is left)
+	broadcast_to_observers_of(subject.entity.id(), hp.serialize(), true);
+}
+
+void world_runtime::broadcast_status(const client_session& subject)
+{
+	hb::shared::net::entity_status_changed status;
+	status.object_id = subject.entity.id();
+	status.faction = static_cast<std::uint8_t>(subject.entity.get_faction());
+	status.engagement = static_cast<std::uint8_t>(subject.entity.get_engagement());
+	status.criminal_count = subject.entity.get_criminal_count();
+	status.combat_stance = subject.entity.is_combat_stance() ? 1 : 0;
+	status.dead = subject.dead ? 1 : 0;
+	// the subject receives it too: its OWN engagement / criminal flag also had no update channel, so every
+	// relationship verdict its client computed against everyone else went stale from world entry onward.
+	broadcast_to_observers_of(subject.entity.id(), status.serialize(), true);
+}
+
+void world_runtime::adopt_combat_stance(client_session& session, bool combat)
+{
+	if (session.entity.is_combat_stance() == combat)
 	{
-		// the changer itself gets the authoritative inventory_update; only OTHER observers that already see
-		// this player need the visual update (mirrors the broadcast_npc_stopped observer gate)
-		if (&observer != &player && observer.entered && known_contains(observer.known_ids, player_id))
-		{
-			observer.conn.queue_message(message.serialize());
-		}
+		return;
 	}
+	// mid-slide safe: set_combat_stance swaps a stand/walk for its same-timing counterpart, so neither the
+	// tile slide nor the gait restarts.
+	session.entity.set_combat_stance(combat);
+	broadcast_status(session);
+}
+
+void world_runtime::handle_stance_change(client_session& session,
+                                         const hb::shared::net::stance_change_request& request, double now)
+{
+	// The player drew or sheathed their weapon. The server is authoritative and this is where it decides,
+	// so the gates are the ones a swing already passes - reused deliberately, because a state that forbids
+	// swinging forbids re-gripping the weapon for the same reason.
+	//
+	// 1. DEAD. A corpse holds the dying pose until it revives; nothing else may overwrite it.
+	if (session.dead)
+	{
+		return;
+	}
+	// 2. STAGGERED. While a hit's flinch plays the player cannot act - the same lock handle_move enforces.
+	if (now < session.flinch_until)
+	{
+		return;
+	}
+	// 3. MID-SWING. Not the reduced swing FLOOR handle_attack paces requests by (that floor is shortened by
+	//    a grace so a client-paced swing always lands); the full authoritative swing duration, because the
+	//    question here is whether the blow is still in flight, not whether another may be requested yet.
+	if (now - session.last_attack_seconds < static_cast<double>(m_combat.attack_swing_ms) / 1000.0)
+	{
+		return;
+	}
+	// 4. FLOOD. Bound how often an accepted flip can broadcast (see stance_change_min_interval_seconds).
+	//    Checked LAST so it only ever throttles requests that would otherwise have been accepted.
+	if (now - session.last_stance_change_seconds < stance_change_min_interval_seconds)
+	{
+		return;
+	}
+	// DELIBERATELY not gated on being fully settled on a tile. design/combat_design.md ("Resolved forks" 3)
+	// lists the stance toggle among the actions that start only when the actor is not mid-slide, but
+	// player::set_combat_stance was since built to be mid-slide safe on purpose - it swaps a walk for its
+	// same-timing counterpart so the gait never restarts - specifically so the toggle has no delay. Gating
+	// it here would mean a walking player could never draw, which is worse than the doc is right. Reported.
+	const bool combat = request.combat_stance != stance_peace;
+	if (session.entity.is_combat_stance() == combat)
+	{
+		return; // already in that pose: nothing to adopt, nothing to broadcast, no floor to stamp
+	}
+	session.last_stance_change_seconds = now;
+	adopt_combat_stance(session, combat);
+}
+
+void world_runtime::broadcast_facing(const client_session& subject)
+{
+	hb::shared::net::entity_facing_changed message;
+	message.object_id = subject.entity.id();
+	message.direction = subject.entity.facing();
+	// OBSERVERS ONLY - no echo back to the turner. Unlike the stance (which the client asks for and then
+	// renders whatever comes back), the client applies its own turn the instant it sends it, so an echo would
+	// only tell it what it already drew. That is also why a refusal is silent: there is no reject for this
+	// message and none is wanted. A client whose turn we declined simply keeps drawing a facing the server
+	// never adopted until its next step's entity_moved (or a move_reject's authoritative direction) puts it
+	// back in step - which costs nothing, because facing gates no mechanic on this server.
+	broadcast_to_observers_of(subject.entity.id(), message.serialize(), false);
+}
+
+void world_runtime::handle_facing_change(client_session& session,
+                                         const hb::shared::net::facing_change_request& request, double now)
+{
+	// The player turned in place. This is deliberately the THINNEST gate list on any request the server
+	// accepts, because a turn is not an action here: facing gates no mechanic (handle_attack computes its own
+	// facing from the target's tile, reach is Chebyshev, and there is no flank or back-attack rule), and
+	// entity::set_direction touches only the direction index - it never restarts the action or its timer - so
+	// a turn can neither interrupt an animation nor buy the turner anything. The 1999 game let a player turn
+	// freely and this keeps that: an over-gated turn eats input at the moments a player most wants one.
+
+	// 1. MALFORMED. entity::set_direction wraps with a modulo, so an out-of-range byte would silently land as
+	//    a valid-but-wrong facing. 0-7 is the whole encoding, so anything else is a broken or modified client
+	//    rather than a player - refuse it outright instead of folding it into a direction nobody asked for.
+	if (request.direction >= static_cast<std::uint8_t>(hb::shared::game::direction_count))
+	{
+		log::debug("facing rejected: object {} claimed direction {} (outside 0-{})", session.entity.id(),
+		           static_cast<int>(request.direction), static_cast<int>(hb::shared::game::direction_count) - 1);
+		return;
+	}
+	// 2. DEAD. A corpse holds its dying pose until it revives, facing included - entity_appeared streams a
+	//    body straight into that held pose, so a corpse that turned would be a state change nothing else on
+	//    the server can produce and nothing on the client expects.
+	if (session.dead)
+	{
+		return;
+	}
+	// DELIBERATELY NOT gated on STAGGERED or MID-SWING, though handle_stance_change refuses both. A stance
+	// flip changes what the player IS (the pose they hold and swing from) and a swing is an action with a
+	// cooldown; a turn changes neither, and neither the flinch nor the swing animation is disturbed by it
+	// because set_direction leaves the action alone. Refusing here would swallow the turn while being hit and
+	// between swings - the two moments a player most wants to turn - to buy nothing but a flinch that cannot
+	// change which way it faces.
+	//
+	// DELIBERATELY NOT gated on MOVING either, even though the client sends this only while stopped
+	// (in_game_screen's right-hold requires !is_moving() and no engaged target). The client's "stopped" is its
+	// own PREDICTED slide ending, and that precedes the server's settled_at_seconds by roughly the one-way
+	// latency, because the server only starts the slide when the move_request lands. So a legitimate turn
+	// taken the instant a walk ends routinely arrives while the server still has the player mid-slide, and any
+	// accurate mid-slide gate would refuse it about half the time. Tolerating it costs nothing: a modified
+	// client that turns mid-slide only makes ITSELF appear to slide sideways to observers, and its next step's
+	// entity_moved carries that step's own facing and overwrites it.
+
+	// 3. NO-OP: a request for the facing the entity already holds. The client's right-hold re-sends every
+	//    0.1 s for as long as the button is down, so a player holding still asks for the same direction over
+	//    and over - fanning that out to every observer would be pure waste. Checked before the floor so a
+	//    repeat can never consume it, and safe to drop because nothing depends on the echo (broadcast_facing).
+	if (session.entity.facing() == request.direction)
+	{
+		return;
+	}
+	// 4. FLOOD. Last, so it only ever throttles a request that would otherwise have been accepted.
+	if (now - session.last_facing_change_seconds < facing_change_min_interval_seconds)
+	{
+		return;
+	}
+	session.last_facing_change_seconds = now;
+	session.entity.set_direction(request.direction);
+	// the new facing is authoritative from here: save_player persists entity.facing(), so the turn is banked
+	// by the periodic world save and the disconnect save with no schema change of its own.
+	broadcast_facing(session);
 }
 
 void world_runtime::handle_equip(client_session& session, const hb::shared::net::equip_request& request)
@@ -1886,11 +2192,7 @@ void world_runtime::apply_item_effect(client_session& session, const item_defini
 		// client's bar updates. A roll at full HP heals 0 but still spends the potion (authentic).
 		const int amount = m_roll.range(def.effect_value1, def.effect_value2);
 		session.current_hp = std::min(session.max_hp, session.current_hp + amount);
-		hb::shared::net::entity_hp hp;
-		hp.object_id = session.entity.id();
-		hp.hp = session.current_hp;
-		hp.max_hp = session.max_hp;
-		session.conn.queue_message(hp.serialize());
+		broadcast_entity_hp(session);
 		log::info("effect: character {} healed {} -> hp {}/{}", session.character_id, amount,
 		          session.current_hp, session.max_hp);
 		break;
@@ -2519,6 +2821,140 @@ int world_runtime::player_defense(const client_session& session) const
 	return defense;
 }
 
+bool world_runtime::is_retaliating_against(client_session& subject, std::uint32_t aggressor_id, double now)
+{
+	// One walk that both answers the question and drops what has expired, so a long session cannot
+	// accumulate marks: the surviving list only ever holds the players currently in a fight with this one.
+	// Object ids come from a monotonic counter that is never reused within a server run
+	// (m_next_object_id++ in handle_world_enter), so a mark left by a player who has since disconnected can
+	// name nobody else - it simply never matches again and ages out.
+	bool retaliating = false;
+	auto keep = subject.aggressors.begin();
+	for (auto mark = subject.aggressors.begin(); mark != subject.aggressors.end(); ++mark)
+	{
+		if (mark->expires_at_seconds <= now)
+		{
+			continue; // the window closed: forget it
+		}
+		if (mark->aggressor_id == aggressor_id)
+		{
+			retaliating = true;
+		}
+		*keep = *mark;
+		++keep;
+	}
+	subject.aggressors.erase(keep, subject.aggressors.end());
+	return retaliating;
+}
+
+void world_runtime::note_pvp_aggression(client_session& victim, client_session& aggressor, double now)
+{
+	const double window = m_combat.criminal.mutual_combat_window_seconds;
+	if (window <= 0.0)
+	{
+		return; // the window is configured off: nobody is ever exempt, so there is nothing worth recording
+	}
+	const double expiry = now + window;
+
+	// Is this blow RETALIATION? If the striker already holds a live mark naming the player they just hit,
+	// then that player threw the first punch - so this does not make the striker an aggressor, it refreshes
+	// the striker's own exemption and the fight stays one fight. Without this branch the second blow of
+	// every exchange would mark BOTH sides, the first attacker would be exempt too, and "the first attacker
+	// is the criminal" would decide nothing at all.
+	if (is_retaliating_against(aggressor, victim.entity.id(), now))
+	{
+		for (aggression_mark& mark : aggressor.aggressors)
+		{
+			if (mark.aggressor_id == victim.entity.id())
+			{
+				mark.expires_at_seconds = expiry;
+				break;
+			}
+		}
+		return;
+	}
+
+	// An unprovoked blow: the striker becomes (or remains) this victim's aggressor of record, and every
+	// further blow pushes the window out again - a long beating never runs the victim's right to answer it
+	// out from under them. Deliberately recorded for ANY player-on-player damage, not only the same-faction
+	// case design/combat_design.md phrases the rule around: the record costs nothing, and keeping it
+	// unconditional is what makes the exemption still correct when an operator lifts a PvP gate.
+	// drop the victim's closed windows before appending, so the list stays the size of the fight rather
+	// than of the session
+	std::erase_if(victim.aggressors,
+	              [now](const aggression_mark& mark) { return mark.expires_at_seconds <= now; });
+	for (aggression_mark& mark : victim.aggressors)
+	{
+		if (mark.aggressor_id == aggressor.entity.id())
+		{
+			mark.expires_at_seconds = expiry;
+			return;
+		}
+	}
+	victim.aggressors.push_back(aggression_mark{aggressor.entity.id(), expiry});
+	log::debug("pvp aggression: player {} struck player {} unprovoked - {} may answer for {:.0f}s with no brand",
+	           aggressor.entity.id(), victim.entity.id(), victim.entity.id(), window);
+}
+
+void world_runtime::judge_player_kill(client_session& killer, client_session& victim, double now)
+{
+	namespace game = hb::shared::game;
+
+	// WHERE THIS RULE COMES FROM. The 1999 server decides it in ClientKilledHandler
+	// (reference/original/HGServer/Game.cpp:16070-16155), which routes a player-on-player kill to one of
+	// three handlers by the victim's town and criminal count: ApplyPKpenalty (Game.cpp:24877 - the brand),
+	// PK_KillRewardHandler (Game.cpp:24964 - a bounty for killing a criminal) or EnemyKillRewardHandler
+	// (Game.cpp:24989 - the war kill). Note that ApplyPKpenalty ALSO guards itself: Game.cpp:24886 returns
+	// unless the victim's location is aresden/elvine/elvhunter/arehunter, so the traveler branch at
+	// Game.cpp:16073-16077 calls it and it does nothing - killing a traveler never actually branded anyone.
+	// Our traveler_immunity gate reaches the same end by not letting the blow land at all.
+	//
+	// WHERE IT DIFFERS. The original has NO aggression record and NO retaliation exemption of any kind:
+	// reference/original/HGServer/Client.h carries no attacker/aggressor field, and nothing in the kill path
+	// asks who swung first. Its only near-relative is the safe-attack-mode escape at Game.cpp:24885, which
+	// forgives a kill made with friendly-fire disabled - an accident clause, not self-defense. The exemption
+	// below is OURS, from the user's rule ("the first attacker is the criminal") and the window recorded in
+	// design/combat_design.md "Resolved forks" 1.
+	if (victim.entity.is_criminal())
+	{
+		return; // hunting a branded player is sanctioned, never murder (the original pays a bounty here)
+	}
+	if (victim.entity.get_faction() == game::faction::traveler)
+	{
+		return; // a traveler is not a protected citizen - the original's ApplyPKpenalty refuses this too
+	}
+	if (is_retaliating_against(killer, victim.entity.id(), now))
+	{
+		// SELF-DEFENSE. This victim struck the killer first and the mutual-combat window is still open, so
+		// the killing blow closes a fight they started. The brand belongs to whoever opened it.
+		log::info("pvp kill: player {} ({}) killed player {} ({}) inside the mutual-combat window - no brand",
+		          killer.entity.id(), killer.name, victim.entity.id(), victim.name);
+		return;
+	}
+	// The brand condition itself (design/combat_design.md section 1 "criminal"): a same-faction victim, or
+	// any victim who never opted into PvP. The civilian half is normally unreachable - the symmetric
+	// civilian_immunity gate stops an enemy-faction civilian being damaged at all - so it only bites once an
+	// operator turns that gate off, which is exactly when it is needed.
+	const bool same_faction = killer.entity.get_faction() == victim.entity.get_faction();
+	const bool victim_opted_out = victim.entity.get_engagement() == game::engagement::civilian;
+	if (!same_faction && !victim_opted_out)
+	{
+		return; // an enemy-faction combatant: a legitimate war kill (the original's EnemyKillRewardHandler)
+	}
+
+	killer.entity.set_criminal_count(killer.entity.get_criminal_count() +
+	                                 m_combat.criminal.brand_per_kill);
+	// say it to the killer AND to everyone watching them: the brand changes their nameplate, opens them as a
+	// target to anyone, and (through compute_relationship's criminal-viewer rule) turns every keeper hostile
+	// to them. A flag nobody can see is not a punishment.
+	broadcast_status(killer);
+	// bank it now rather than at the next world save. A brand is rare, consequential and earned - losing one
+	// to a crash would be a fairness fault, not a lost convenience.
+	save_player(killer);
+	log::info("pvp kill: player {} ({}) murdered player {} ({}) - criminal count now {}", killer.entity.id(),
+	          killer.name, victim.entity.id(), victim.name, killer.entity.get_criminal_count());
+}
+
 void world_runtime::handle_attack(client_session& session, const hb::shared::net::attack_request& request,
                                   double now)
 {
@@ -2541,23 +2977,69 @@ void world_runtime::handle_attack(client_session& session, const hb::shared::net
 		return;
 	}
 
-	// v1 melee is PvE only: the target must be a live, non-invulnerable creature on this map. Player-vs-
-	// player arrives with the PvP slice; an unknown/dead id is ignored.
-	npc* target = find_npc(request.target_id);
-	if (target == nullptr || target->dead || target->map_name != session.map_name ||
-	    target->entity.is_invulnerable())
+	// The per-swing stance LATCH. stance_change_request is now the primary channel for the pose, but this
+	// stays: a client that swings while claiming a stance is telling the truth about the stance whether or
+	// not its explicit message arrived, so this is the safety net for a stance_change_request that was
+	// refused, dropped, or never sent. Adopt it as the authoritative pose and stream the change before the
+	// swing resolves, so the weapon comes out on the same flush as the blow. Deliberately AFTER the swing
+	// floor: a hostile client can then flip the stance at most once per swing interval, which is what bounds
+	// how often THIS path can broadcast (the explicit path has its own floor). It is also deliberately
+	// before the target checks - the player really is in that stance whether or not the swing is valid.
+	adopt_combat_stance(session, request.stance != stance_peace);
+
+	// Resolve the target: a CREATURE first (the common case), else another PLAYER. A player may never
+	// target itself - find_session would happily hand back the attacker and it would swing at its own body.
+	npc* target_npc = find_npc(request.target_id);
+	client_session* target_player = nullptr;
+	if (target_npc == nullptr && request.target_id != session.entity.id())
+	{
+		target_player = find_session(request.target_id);
+	}
+	if (target_npc == nullptr && target_player == nullptr)
+	{
+		// say so: an unresolvable target used to vanish in complete silence, which is what made a swing at
+		// a player look like a client bug for as long as this handler was creature-only.
+		log::debug("attack dropped: player {} named unresolvable target {}", session.entity.id(),
+		           request.target_id);
+		return;
+	}
+
+	// One flattened view of whichever kind resolved, so every gate below is written once and the two kinds
+	// can never drift. Only applying the damage branches on kind.
+	const bool target_is_player = target_player != nullptr;
+	const game::entity& target_entity =
+		target_is_player ? static_cast<const game::entity&>(target_player->entity) : target_npc->entity;
+	const std::string& target_map = target_is_player ? target_player->map_name : target_npc->map_name;
+	const bool target_dead = target_is_player ? target_player->dead : target_npc->dead;
+	// a player's defense is its worn armour (recomputed per hit, like a creature's blow does); a creature
+	// carries a flat one. Read BEFORE the blow lands, so this hit is mitigated by the armour that was on.
+	const int target_defense = target_is_player ? player_defense(*target_player) : target_npc->defense;
+
+	// a corpse is not a target, and neither is anything standing on another map
+	if (target_dead || target_map != session.map_name)
 	{
 		return;
 	}
 
-	// Ctrl is REQUIRED to swing at a non-hostile target: a hostile creature (relationship enemy) is attacked
-	// freely, but a neutral or same-faction one only with ctrl_attack held (the force-attack). Mirrors the
-	// client's attackable_target gate; this is the authoritative anti-cheat backstop.
-	if (game::compute_relationship(game::identity_of_player(session.entity),
-	                               game::identity_of_creature(target->entity)) != game::relationship::enemy &&
-	    request.ctrl_attack == 0)
+	// PERMISSION. A separate question from the relationship (which only drives cursors and nameplates):
+	// an invulnerable keeper is never damaged; a traveler and a civilian are shielded from player damage
+	// by the two symmetric PvP gates; a same-faction or non-hostile target needs the force modifier. The
+	// rule lives in shared/game/relationship.h so this gate and the client's cursor cannot disagree, and
+	// this side is the authority - the client's version is only an affordance.
+	const game::attack_permission permission = game::attack_permission_of(
+		game::identity_of_player(session.entity),
+		target_is_player ? game::identity_of_player(target_player->entity)
+		                 : game::identity_of_creature(target_npc->entity),
+		m_combat.pvp);
+	if (permission == game::attack_permission::forbidden)
 	{
-		return; // a neutral/friendly target needs Ctrl; without it the swing is dropped
+		log::debug("attack refused: player {} may not damage target {} (permission gate)", session.entity.id(),
+		           request.target_id);
+		return;
+	}
+	if (permission == game::attack_permission::needs_force && request.ctrl_attack == 0)
+	{
+		return; // a neutral/friendly target needs the force modifier; without it the swing is dropped
 	}
 
 	// dealing combat ends any open NPC conversation (the keeper stops talking to a brawler)
@@ -2572,29 +3054,33 @@ void world_runtime::handle_attack(client_session& session, const hb::shared::net
 	//  - CRITICAL: reaches crit_attack_range - the only attack that overrides the 1-tile hand reach.
 	//  - BASIC: adjacent only (hand reach = 1).
 	int reach = game::chebyshev_distance(session.entity.tile_x(), session.entity.tile_y(),
-	                                     target->entity.tile_x(), target->entity.tile_y());
+	                                     target_entity.tile_x(), target_entity.tile_y());
 	if (request.attack_type == attack_type_dash)
 	{
 		if (reach != dash_distance_tiles)
 		{
 			return; // a dash is exactly a two-tile lunge; any other distance is not a valid dash
 		}
-		const int dx = (target->entity.tile_x() > session.entity.tile_x()) -
-		               (target->entity.tile_x() < session.entity.tile_x());
-		const int dy = (target->entity.tile_y() > session.entity.tile_y()) -
-		               (target->entity.tile_y() < session.entity.tile_y());
+		const int dx = (target_entity.tile_x() > session.entity.tile_x()) -
+		               (target_entity.tile_x() < session.entity.tile_x());
+		const int dy = (target_entity.tile_y() > session.entity.tile_y()) -
+		               (target_entity.tile_y() < session.entity.tile_y());
 		const int step_x = session.entity.tile_x() + dx;
 		const int step_y = session.entity.tile_y() + dy;
 		const game::map_data* map = m_maps.map_of(session.map_name);
 		if (map == nullptr || !map->is_passable(step_x, step_y) ||
 		    tile_occupied(session.map_name, step_x, step_y, session.entity.id()))
 		{
-			// the lunge tile is blocked: cancel and snap the client (which predicted the lunge) back
+			// the lunge tile is blocked: cancel and snap the client (which predicted the lunge) back.
+			// DELIBERATELY unspecified rather than blocked_terrain/blocked_entity: this is not a step of a
+			// journey, it is a cancelled attack, and blocked_* is the client's licence to RE-PATH - which
+			// would turn a refused swing into the player walking somewhere they never asked to go.
 			hb::shared::net::move_reject snap;
 			snap.sequence = 0;
 			snap.x = session.entity.tile_x();
 			snap.y = session.entity.tile_y();
 			snap.direction = session.entity.facing();
+			snap.reason = hb::shared::net::move_reject_reason::unspecified;
 			session.conn.queue_message(snap.serialize());
 			return;
 		}
@@ -2619,7 +3105,7 @@ void world_runtime::handle_attack(client_session& session, const hb::shared::net
 	session.last_attack_seconds = now;
 	// face the target so the swing animation points the right way (recomputed after a possible dash step)
 	const game::direction face = game::direction_from_delta(
-		target->entity.tile_x() - session.entity.tile_x(), target->entity.tile_y() - session.entity.tile_y());
+		target_entity.tile_x() - session.entity.tile_x(), target_entity.tile_y() - session.entity.tile_y());
 	session.entity.set_direction(static_cast<std::uint8_t>(face));
 
 	// stance gates damage for EVERY attack type: in peace stance an attack is a restrained, animation-only
@@ -2636,7 +3122,7 @@ void world_runtime::handle_attack(client_session& session, const hb::shared::net
 		!m_maps.damage_allowed(session.map_name) ||
 		(attack_map != nullptr &&
 		 (attack_map->is_nodamage(session.entity.tile_x(), session.entity.tile_y()) ||
-		  attack_map->is_nodamage(target->entity.tile_x(), target->entity.tile_y())));
+		  attack_map->is_nodamage(target_entity.tile_x(), target_entity.tile_y())));
 	const bool no_damage = peace_attack || zone_blocks;
 
 	int damage = 0;
@@ -2668,39 +3154,70 @@ void world_runtime::handle_attack(client_session& session, const hb::shared::net
 		// roll the weapon/hand range, apply the STR melee bonus (one of the three equal damage thirds: base
 		// weapon / STR / future mods), add the dash/critical flat bonus, then percentage defense mitigation.
 		// STR scales the roll by (1 + str_frac), ramping from +0% at the base stat floor to +str_damage_bonus_max
-		// at the per-stat cap. Hit-ratio miss chance is a later refinement.
+		// at the per-stat cap. There is NO hit roll yet - every swing lands - because weapon-skill mastery is
+		// the hit-ratio input and it belongs to the skills effort (building it now would mean building it twice).
 		const double str_frac = stat_ramp(session.stats.strength) * m_combat.str_damage_bonus_max;
 		int total = static_cast<int>(std::lround(m_roll.range(dmg_min, dmg_max) * (1.0 + str_frac)));
 		if (request.attack_type == attack_type_dash) total += m_combat.dash_flat_bonus;
 		else if (request.attack_type == attack_type_critical) total += m_combat.critical_flat_bonus;
-		damage = mitigated_damage(total, target->defense);
-		target->current_hp -= damage;
-		killed = target->current_hp <= 0;
-		if (killed)
+		damage = mitigated_damage(total, target_defense);
+
+		if (target_is_player)
 		{
-			target->current_hp = 0;
+			// a PLAYER victim takes the blow exactly as a creature's strike delivers it: one random worn
+			// piece wears, the hit staggers them (their moves are rejected while the flinch plays), and any
+			// conversation they were holding is broken off. No retaliation hook - a player retaliates by
+			// swinging back.
+			apply_armor_wear(*target_player);
+			end_npc_interaction(*target_player, true);
+			target_player->current_hp -= damage;
+			// open (or refresh) the mutual-combat window between these two. Recorded on DAMAGE, not on the
+			// swing: a peace-stance or no-damage-zone attack harms nobody, so it makes nobody an aggressor
+			// and buys nobody the right to answer it. The record decides nothing on its own - it is read
+			// only when one of them lands a killing blow (judge_player_kill).
+			note_pvp_aggression(*target_player, session, now);
+			killed = target_player->current_hp <= 0;
+			if (killed)
+			{
+				target_player->current_hp = 0;
+			}
+			else
+			{
+				target_player->flinch_until =
+					now + target_player->entity.action_duration(
+					          static_cast<std::uint8_t>(game::entity_action::hit));
+			}
 		}
 		else
 		{
-			// a surviving hit staggers the creature: it cannot move or strike while its hit animation plays
-			// (the client plays that flinch on the impact). Match the block to the creature's hit duration.
-			target->flinch_until =
-				now + target->entity.action_duration(
-				          static_cast<std::uint8_t>(hb::shared::game::creature_action::hit));
-			// retaliation (combat_design sec.10): a creature with NO target yet acquires its attacker on first
-			// damage and fights back - single-target, no tag-team (a second attacker cannot steal it while it
-			// is already chasing). It retaliates if it can wander (mobile wildlife) OR is aggressive (a town /
-			// neutral guard, which may stand its post yet still fight when struck). The PURELY passive fixtures
-			// (the practice dummy: wander 0 AND not aggressive) stay a still target. Chase/leash resets it when
-			// the attacker is lost.
-			if (target->target_id == 0 && target->state != npc::ai_state::chase &&
-			    (target->wander_radius > 0 || target->is_aggressive))
+			target_npc->current_hp -= damage;
+			killed = target_npc->current_hp <= 0;
+			if (killed)
 			{
-				target->target_id = session.entity.id();
-				target->state = npc::ai_state::chase;
-				target->path.clear();
-				target->path_index = 0;
-				target->next_decision_time = now; // re-plan toward the attacker immediately
+				target_npc->current_hp = 0;
+			}
+			else
+			{
+				// a surviving hit staggers the creature: it cannot move or strike while its hit animation plays
+				// (the client plays that flinch on the impact). Match the block to the creature's hit duration.
+				target_npc->flinch_until =
+					now + target_npc->entity.action_duration(
+					          static_cast<std::uint8_t>(game::creature_action::hit));
+				// retaliation (combat_design sec.10): a creature with NO target yet acquires its attacker on first
+				// damage and fights back - single-target, no tag-team (a second attacker cannot steal it while it
+				// is already chasing). It retaliates if it can wander (mobile wildlife) OR is aggressive (a town /
+				// neutral guard, which may stand its post yet still fight when struck). The PURELY passive fixtures
+				// (the practice dummy: wander 0 AND not aggressive) stay a still target. Chase/leash resets it when
+				// the attacker is lost.
+				if (target_npc->target_id == 0 && target_npc->state != npc::ai_state::chase &&
+				    (target_npc->wander_radius > 0 || target_npc->is_aggressive))
+				{
+					target_npc->target_id = session.entity.id();
+					target_npc->state = npc::ai_state::chase;
+					target_npc->path.clear();
+					target_npc->path_index = 0;
+					target_npc->next_decision_time = now; // re-plan toward the attacker immediately
+				}
 			}
 		}
 	}
@@ -2714,7 +3231,7 @@ void world_runtime::handle_attack(client_session& session, const hb::shared::net
 
 	hb::shared::net::attack_event event;
 	event.attacker_id = session.entity.id();
-	event.target_id = target->entity.id();
+	event.target_id = target_entity.id();
 	event.attack_type = request.attack_type;
 	event.hit = no_damage ? 0 : 1; // peace basic / no-damage zone: no landed hit -> no damage number
 	event.killed = killed ? 1 : 0;
@@ -2722,20 +3239,38 @@ void world_runtime::handle_attack(client_session& session, const hb::shared::net
 	// no-damage zone is still a real swing (it just harms nobody)
 	event.stance = request.stance;
 	event.damage = damage;
-	broadcast_attack(event, session.map_name, session.entity.tile_x(), session.entity.tile_y(),
-	                 target->entity.tile_x(), target->entity.tile_y());
+	broadcast_attack(event);
+
+	if (target_is_player)
+	{
+		// the victim's bar AND every observer's copy of it - the damage number says how much was taken,
+		// only this says how much is left
+		broadcast_entity_hp(*target_player);
+	}
 
 	if (killed)
 	{
-		// award the killer this instance's worth (computed from its rolled difficulty), then drop it. Gold
-		// drops are authored (gold_min/max) but not granted yet - there is no inventory/currency system, so a
-		// kill pays experience only for now.
-		const creature_template* tmpl = m_creatures.template_of(target->creature_id);
-		if (tmpl != nullptr)
+		if (target_is_player)
 		{
-			grant_experience(session, creature_experience_award(*target, *tmpl));
+			// judge the kill BEFORE the death is applied: judge_player_kill reads the victim's criminal
+			// count and faction as they stood when the blow landed, and kill_player is about to shed one
+			// count off that same victim (the death decay). Judging afterwards would let a criminal victim's
+			// last count expire into innocence and turn a bounty into a murder.
+			judge_player_kill(session, *target_player, now);
+			kill_player(*target_player, now);
 		}
-		kill_creature(*target, now);
+		else
+		{
+			// award the killer this instance's worth (computed from its rolled difficulty), then drop it. Gold
+			// drops are authored (gold_min/max) but not granted yet - there is no inventory/currency system, so a
+			// kill pays experience only for now.
+			const creature_template* tmpl = m_creatures.template_of(target_npc->creature_id);
+			if (tmpl != nullptr)
+			{
+				grant_experience(session, creature_experience_award(*target_npc, *tmpl));
+			}
+			kill_creature(*target_npc, now);
+		}
 	}
 }
 
@@ -2785,15 +3320,11 @@ void world_runtime::creature_attack(npc& subject, client_session& target, double
 	event.hit = 1;
 	event.killed = killed ? 1 : 0;
 	event.damage = damage;
-	broadcast_attack(event, subject.map_name, subject.entity.tile_x(), subject.entity.tile_y(),
-	                 target.entity.tile_x(), target.entity.tile_y());
+	broadcast_attack(event);
 
-	// push the player's new hp to their own bar (creature HP bars over heads can reuse entity_hp later)
-	hb::shared::net::entity_hp hp;
-	hp.object_id = target.entity.id();
-	hp.hp = target.current_hp;
-	hp.max_hp = target.max_hp;
-	target.conn.queue_message(hp.serialize());
+	// push the player's new hp to their own bar AND to everyone watching them (creature HP bars over heads
+	// can reuse entity_hp later)
+	broadcast_entity_hp(target);
 
 	if (killed)
 	{
@@ -2847,8 +3378,7 @@ void world_runtime::creature_attack_creature(npc& subject, npc& victim, double n
 	event.hit = 1;
 	event.killed = killed ? 1 : 0;
 	event.damage = damage;
-	broadcast_attack(event, subject.map_name, subject.entity.tile_x(), subject.entity.tile_y(),
-	                 victim.entity.tile_x(), victim.entity.tile_y());
+	broadcast_attack(event);
 
 	if (killed)
 	{
@@ -2856,20 +3386,27 @@ void world_runtime::creature_attack_creature(npc& subject, npc& victim, double n
 	}
 }
 
-void world_runtime::broadcast_attack(const hb::shared::net::attack_event& event, const std::string& map,
-                                     int ax, int ay, int tx, int ty)
+void world_runtime::broadcast_attack(const hb::shared::net::attack_event& event)
 {
+	// THE union of two STREAMED sets, not a geometric test. The old rule (within AOI of the attacker tile
+	// OR of the target tile) could address an observer that was within range of the target and outside
+	// range of the attacker, handing it an attack_event naming an attacker id it had never been told
+	// about. known_ids is also implicitly map-scoped - stream_to vanishes a subject the moment the
+	// observer's map changes - so the separate map filter the geometry needed is gone with it.
 	const hb::shared::net::message serialized = event.serialize();
 	for (client_session& observer : m_clients)
 	{
-		if (!observer.entered || observer.map_name != map)
+		if (!observer.entered)
 		{
 			continue;
 		}
-		const bool sees =
-			within_interest(observer.map_name, observer.entity.tile_x(), observer.entity.tile_y(), map, ax,
-			                ay) ||
-			within_interest(observer.map_name, observer.entity.tile_x(), observer.entity.tile_y(), map, tx, ty);
+		// the two participants are addressed by identity: neither appears in its own known_ids. A zero
+		// attacker_id (the debug kill's "nobody struck them") matches no session and no known id, so the
+		// event degrades cleanly to observers of the target.
+		const std::uint32_t self = observer.entity.id();
+		const bool sees = self == event.attacker_id || self == event.target_id ||
+		                  known_contains(observer.known_ids, event.attacker_id) ||
+		                  known_contains(observer.known_ids, event.target_id);
 		if (sees)
 		{
 			observer.conn.queue_message(serialized);
@@ -3077,7 +3614,30 @@ void world_runtime::kill_player(client_session& session, double now)
 	session.dead = true;
 	session.current_hp = 0;
 	session.teleport_pending = false; // a pending teleport is void once dead
+	session.moving_streamed = false;  // no stop for the last step: the corpse holds the dying pose instead
 	session.entity.start_action(game::entity_action::dying);
+	// THE CRIMINAL COUNTER'S ONLY DECAY. A criminal sheds exactly one count each time they die, whatever
+	// killed them - the original does it in ApplyCombatKilledPenalty
+	// (reference/original/HGServer/Game.cpp:25223-25224 and 25234-25235), which ClientKilledHandler calls on
+	// both the player-killed and the creature-killed path (Game.cpp:16156-16224). There is NO decay with
+	// time and none with play: apart from this, the only writes to m_iPKCount in the whole 1999 server are
+	// the increment on a branded kill (Game.cpp:24891), the zero at character creation (Client.cpp:49) and
+	// the load from the character file (Game.cpp:6662). Applied before the broadcast below so one
+	// entity_status_changed carries both the death and the new count.
+	if (m_combat.criminal.decay_on_death && session.entity.is_criminal())
+	{
+		session.entity.set_criminal_count(session.entity.get_criminal_count() - 1);
+		log::info("player {} ({}) died a criminal - count now {}", session.entity.id(), session.name,
+		          session.entity.get_criminal_count());
+		// banked immediately, for the same reason the brand is: the counter is the only thing a criminal
+		// can work off, and a crash that reinstated a count they had already paid for would be worse than
+		// the write. Only a criminal's death pays for this - an ordinary death writes nothing extra.
+		save_player(session);
+	}
+	// say it OUT LOUD to everyone watching. The killing blow's attack_event carries killed = 1, but only to
+	// observers that could see the blow - anyone who streamed the player in afterwards, or who was watching
+	// the victim but not the attacker, never learned they died and simply saw them stop moving.
+	broadcast_status(session);
 	static_cast<void>(now);
 	log::info("player {} ({}) was killed and awaits revive", session.entity.id(), session.name);
 }
@@ -3109,15 +3669,11 @@ void world_runtime::handle_debug_kill(client_session& session, double now)
 	event.hit = flag_yes;
 	event.killed = flag_yes;
 	event.damage = damage;
-	broadcast_attack(event, session.map_name, session.entity.tile_x(), session.entity.tile_y(),
-	                 session.entity.tile_x(), session.entity.tile_y());
+	broadcast_attack(event);
 
-	// the victim's own hp bar, pushed exactly as a creature's killing blow pushes it
-	hb::shared::net::entity_hp hp;
-	hp.object_id = session.entity.id();
-	hp.hp = session.current_hp;
-	hp.max_hp = session.max_hp;
-	session.conn.queue_message(hp.serialize());
+	// the victim's own hp bar (and every observer's copy of it), pushed exactly as a creature's killing
+	// blow pushes it
+	broadcast_entity_hp(session);
 
 	// say so loudly: a character that dies with no creature anywhere near it is otherwise an unexplainable
 	// line in the log, and this is the only thing that produces one.
@@ -3177,12 +3733,12 @@ void world_runtime::revive_player(client_session& session, double now)
 	session.last_move_seconds = now;
 	session.settled_at_seconds = now;
 
-	// refresh the player's hp bar (perform_warp repositions but does not touch hp)
-	hb::shared::net::entity_hp hp;
-	hp.object_id = session.entity.id();
-	hp.hp = session.current_hp;
-	hp.max_hp = session.max_hp;
-	session.conn.queue_message(hp.serialize());
+	// refresh the player's hp bar (perform_warp repositions but does not touch hp) - and every observer's
+	broadcast_entity_hp(session);
+	// and say they are ALIVE again. Without this a revived player stayed a corpse on every screen that had
+	// been watching the body for the rest of the session: the warp only re-streams observers at the
+	// DESTINATION, and there was no other channel for the dead flag.
+	broadcast_status(session);
 
 	log::info("player {} ({}) revived at the '{}' initial point", session.entity.id(), session.name,
 	          home.dest_map);
@@ -4144,7 +4700,7 @@ void world_runtime::wear_item(client_session& session, hb::shared::net::inventor
 	          item.guid);
 }
 
-// --- chat (design/plans/chat_system.md) ---
+// --- chat (design/plans/completed/chat_system.md) ---
 
 void world_runtime::handle_chat(client_session& session, const hb::shared::net::chat_send_request& request,
                                 double now)
@@ -5160,11 +5716,7 @@ void world_runtime::regen_players(double now)
 		    regen_pool(now, session.current_hp, session.max_hp, m_combat.regen_hp, session.last_hp_regen_seconds,
 		               session.next_hp_regen_seconds, s.vitality, s.spirit))
 		{
-			hb::shared::net::entity_hp hp;
-			hp.object_id = session.entity.id();
-			hp.hp = session.current_hp;
-			hp.max_hp = session.max_hp;
-			session.conn.queue_message(hp.serialize());
+			broadcast_entity_hp(session);
 			restored_any = true;
 		}
 		// MP (MAG + Spirit) and SP (Spirit) stream via vitals_update. SP only regenerates while not running; both
@@ -5343,6 +5895,11 @@ int world_runtime::run(double run_seconds)
 		// is ready otherwise waited up to a full tick for the warp to land. Cheap (a timestamp check per
 		// session); the warp + AOI it queues flush in the service_clients pass immediately below.
 		resolve_pending_teleports(now);
+
+		// send the STOP for every player whose last streamed step has finished sliding, on the same 2ms poll
+		// and for the same reason: a stop that waits for the 50ms sim tick is a visible extra stride on every
+		// observer's screen. Restores the original's DEF_OBJECTSTOP broadcast, which players never had.
+		settle_stopped_players(now);
 
 		service_clients(now); // flush queued messages + read/dispatch incoming client packets, every iteration
 		if (now - m_last_world_save_seconds >= world_save_interval_seconds)

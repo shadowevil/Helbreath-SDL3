@@ -13,7 +13,7 @@
 namespace hb::shared::net
 {
 
-// Server-side authority for the client cache (design/plans/cache-system.md). At load it reads each resource
+// Server-side authority for the client cache (design/plans/partial/cache-system.md). At load it reads each resource
 // it OWNS from world.db, serializes it to canonical bytes, and hashes them (shared/util/hash.h); it answers
 // a client's cache_sync_request with UNCHANGED or the fresh bytes, and a periodic recheck() re-reads the
 // data and yields a cache_update for every resource whose hash changed (the force-push path). Both the login

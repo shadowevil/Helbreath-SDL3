@@ -12,7 +12,7 @@ namespace hb::client
 
 class asset_archives;
 
-// Pixel-perfect hit-testing for item ICONS within item_atlases.pak - the item analog of creature_hitmask.
+// Pixel-perfect hit-testing for item ICONS within item_atlases.pak - the item analog of entity_hitmask.
 // The renderer keeps only GPU textures and discards the pixels, so this decodes ONE chosen sprite of the atlas
 // (the pack icons by default, or the equip-doll frames for the character sheet) once, lazily, and keeps a
 // CPU-side "solid?" bit per pixel per frame, so the cursor can be tested against an item's ACTUAL silhouette
@@ -40,7 +40,7 @@ public:
 
 	// True when (rel_x, rel_y) - the cursor RELATIVE to the icon's draw origin (the x,y passed to
 	// sprite::draw, before the frame pivot) - lands within `margin` pixels (Chebyshev) of a solid pixel of
-	// the pack frame. Mirrors creature_hitmask::hit_test.
+	// the pack frame. Mirrors entity_hitmask::hit_test.
 	[[nodiscard]] bool hit_test(int frame_index, int rel_x, int rel_y, int margin) const;
 
 private:

@@ -43,6 +43,9 @@ protected:
 	// keep the event stream while a middle-button auto-repeat is live, so the release is delivered even if the
 	// cursor drifts off the stud
 	[[nodiscard]] bool page_is_capturing() const override { return m_middle_plus >= 0 || m_middle_minus >= 0; }
+#ifdef DEF_CLAUDE_TESTING
+	void agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx) override;
+#endif
 
 private:
 	[[nodiscard]] int staged_total() const; // sum of all staged deltas

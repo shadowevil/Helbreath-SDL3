@@ -28,7 +28,7 @@ namespace
 
 #ifdef DEF_CLAUDE_TESTING
 // Why a trigger was refused, as the agent journal's sound_refused reason. This is the closed set the
-// bridge contract names (design/plans/agent_bridge_streaming.md); the per-sound cap reports two of
+// bridge contract names (design/plans/completed/agent_bridge_streaming.md); the per-sound cap reports two of
 // them because it is counted per (id, EMITTER): with a real emitter it is that source hitting its own
 // allowance, and with no emitter (source 0 - UI clicks, world events, a spell volley, all sharing one
 // bucket) it is the sound's own allowance.

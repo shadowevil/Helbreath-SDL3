@@ -6,8 +6,9 @@ input, state queries) instead of relaunching it per check.
 ## How it fits together
 
 ```
-agent (MCP host)  <--stdio JSON-RPC-->  agent_mcp.py  <--localhost TCP-->  debug client
-                                        (this dir)                         (agent_bridge.*)
+agent (MCP host)  <--stdio JSON-RPC-->  agent_mcp.py  <--localhost TCP 8791-->  debug client "c1"
+                                        (this dir)         |                    (agent_bridge.*)
+                                                           +---- TCP 8792 -->   debug client "c2"  ...
 ```
 
 - `agent_mcp.py` - a stdlib-only Python MCP server (no pip deps). Translates MCP tool calls into
@@ -16,6 +17,8 @@ agent (MCP host)  <--stdio JSON-RPC-->  agent_mcp.py  <--localhost TCP-->  debug
   (`DEF_CLAUDE_TESTING`, auto-derived from `_DEBUG`). Release builds contain none of it.
 - The bridge is **on by default** in a live debug run. Disable with `--no-agent-bridge`; move it
   off port 8791 with `--agent-bridge-port N` (also honored by the server via `HB_AGENT_PORT`).
+- **The client LISTENS and this server dials out**, one connection per client (a client accepts one
+  at a time). So several clients at once is several ports - see "Driving several clients" below.
 
 This bridge is the ONLY client testing method (user rule, 2026-07-10). It replaced the earlier
 batch/injection harnesses; any new testing capability hangs off the bridge rather than beside it.
@@ -36,12 +39,15 @@ batch/injection harnesses; any new testing capability hangs off the bridge rathe
 | `hb_ping` | confirm the client is reachable (returns the build string) |
 | `hb_get_state` | active screen id, transition flag, cursor, mouse position |
 | `hb_probe` `{x,y,space?}` | diagnostic: resolve a point -> logical coord + (in-world) world tile, attackable creature, player tile/stance, HUD/stance hit-test |
+| `hb_widgets` | list every clickable widget on screen - stable id, label, logical bounds, enabled - so a button is found by NAME instead of a remembered pixel |
 | `hb_screenshot` `{name?}` | capture the current frame: returned inline as PNG **and** auto-saved to `build/screenshots` |
 | `hb_mouse_move` `{x,y,space?}` | move the cursor |
 | `hb_click` `{x,y,space?,right?,shift?,ctrl?}` | move + press/release (in-world: ground=walk, creature=attack) |
+| `hb_click_widget` `{id,right?,shift?,ctrl?}` | click a widget BY NAME (id from `hb_widgets`); resolved and clicked in the same frame, so the coordinate can never be stale |
 | `hb_mouse_down` `{x,y,space?,right?,shift?,ctrl?}` | move + press and HOLD (half a click - always pair it with a release) |
 | `hb_mouse_up` `{x,y,space?,right?,shift?,ctrl?}` | move + release, ending a drag at this point |
 | `hb_key` `{name,shift?,ctrl?}` | press a named key (e.g. `tab` toggles combat stance in-world) |
+| `hb_modifiers` `{shift?,ctrl?,alt?}` | HOLD a modifier across later commands (Alt crit, Shift run/dash, held Ctrl); a latch ORed over the real keyboard - call bare to read it back |
 | `hb_text` `{value}` | type text into the focused field (APPENDS) |
 | `hb_set_text` `{value}` | replace the focused field's contents (clear, then type) |
 | `hb_wheel` `{x,y,space?,notches}` | scroll the mouse wheel (minimap / camera zoom in-world) |
@@ -53,10 +59,44 @@ batch/injection harnesses; any new testing capability hangs off the bridge rathe
 | `hb_subscribe` `{enabled,channels?,filter?,exclude?}` | choose what reaches you while streaming |
 | `hb_stream` `{enabled}` | live event notifications on/off |
 | `hb_kill_player` | ask the SERVER to kill the character being played (the only way to reach a death-gated behaviour) |
+| `hb_clients` `{action?,client?,port?,host?,ports?}` | list / discover / register / forget clients, or set which one an omitted selector means |
+| `hb_parallel` `{groups}` or `{clients,steps}` | release several clients from one barrier so they act at the same moment |
 
 **Use `hb_batch` by default for anything longer than one action.** The bridge answers each command
 within a frame (~16ms), so the cost of driving the client is the number of TOOL CALLS, not the number
 of actions - ten clicks in one batch are effectively free next to ten separate calls.
+
+## Driving several clients
+
+Every tool above takes an optional **`client`** handle. **Omit it and nothing changes**: the call goes
+to the only registered client, or to the session default when several are registered. A one-client
+session never needs any of this.
+
+- **One client per port.** Launch extras with `--agent-bridge-port N` from `bin/client`. Handles are
+  fixed by port - 8791 is `c1`, 8792 is `c2`, up to `c8` - so a handle written into a recipe keeps
+  meaning the same client. `hb_clients {action:'register', client:'corwin', port:8793}` names one
+  yourself, and a later discovery scan leaves a hand-named handle alone.
+- **`hb_clients {action:'discover'}`** scans 8791-8798, registers what answers, drops auto-registered
+  entries that no longer do, and reports each client's port, reachability and current SCREEN. There is
+  no character name anywhere in `get_state`, so nothing here can tell you which character a client is
+  playing - track that yourself.
+- **`hb_batch` across clients is a sequence.** Steps run strictly in order whichever client each names,
+  so a batch that spans clients is never simultaneous and never atomic.
+- **`hb_parallel` is the same-moment tool** - `{groups:[{client, steps}]}`, or `{clients:[...], steps}`
+  when the steps are identical (they must not be when a coordinate is involved: clients can come up at
+  different window sizes). Sockets are connected and warmed first, then every group is released from
+  one barrier onto its own thread. **Measured over 8 real clients, 2026-09-05: dispatch skew
+  0.08-0.39 ms**, and a **first-reply spread of ~13 ms** - which is the per-client frame pump, since a
+  bridge command is answered by the frame that handles it. That second number is dispatch-to-ACK, so a
+  first step that starts a heavy transition inflates it (a screen change measured 1060 ms). **Server-
+  side ordering is not controlled at all**: this narrows a race, it does not decide one.
+- Replies gain a `[c2]` tag and screenshots a `_c2` filename suffix only once more than one client is
+  registered, so the single-client transcript is unchanged.
+- The journal is per client: its own pump, its own cursor, its own `hb://journal/<handle>/recent`
+  resource (the bare `hb://journal/recent` follows the default client). `hb_stream` and `hb_subscribe`
+  accept `client:'*'` to apply to every registered client at once.
+- **Restart the MCP host** after this file's tool list changes - project MCP servers load their tools
+  at session start.
 
 ## Coordinates
 
@@ -161,15 +201,23 @@ list lives in `src/client/agent_journal.h`.
 - **The arrow keys do not move the player.** They are accepted and do nothing in-world; movement is
   click-only. A consequence: walking into a wall to provoke a server `move_reject` has no reachable
   input path, because click-to-move pre-filters blocked tiles client-side.
-- **`hb_wait_for`'s EVENT condition has no known working shape.** Its schema says
-  `{class, type, match?}` but the live tool rejects both `class` and `channel` as the key and rejects
-  a string `match`. Poll with `hb_journal_drain` until this is pinned down.
 - **No sky/light state and no sub-tile position anywhere** (probe, get_state or journal).
   `state.player`'s movement event is a tile-boundary DELTA by design, not a per-frame position, so
   render-smoothness questions are not answerable from here at any sampling rate.
 
+- **`hb_widgets` covers UI, not the world.** It reports what a screen and its dialogs declare as
+  interactive; it has no notion of a tile, a creature or a ground position. In-world targeting is
+  still `space:"window"` + `hb_probe`, and always will be - a creature is not a widget.
+- **A latched modifier outlives your test.** `hb_modifiers` holds a key down until something releases
+  it, so a forgotten `{"alt": true}` makes every later attack critical and the next test inherits a
+  client that is lying to it. Release in the same batch that latches, and `hb_modifiers` with no
+  arguments reads back what is held.
+
 Resolved by later additions: field replacement -> `hb_set_text`; clicking what you see + verifying
-translation -> `space:"window"` + `hb_probe`.
+translation -> `space:"window"` + `hb_probe`; hardcoded menu coordinates -> `hb_widgets` +
+`hb_click_widget`; held modifiers (Alt criticals, Shift run) -> `hb_modifiers`. `hb_wait_for`'s event
+condition works and always did - the key is `channel`, and an earlier revision of this file said
+`class`, which is a key the client has never accepted.
 
 ## Screenshots
 

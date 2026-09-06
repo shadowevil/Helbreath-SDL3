@@ -36,7 +36,7 @@ _Split out of `design/decisions/shadows.md` to keep lookups cheap; this is still
   with no hue shift, then the whole field ADDS onto the light layer once, fading each pool warmly into
   the ambient exactly like the old additive look.
   **Pools now SCREEN-merge, and the bubble rule is upheld rather than reversed (2026-07-27, phase 1 of
-  design/plans/lighting-rework-design.md).** The max blend fused overlaps but threw their intensity away - two
+  design/plans/partial/lighting-rework-design.md).** The max blend fused overlaps but threw their intensity away - two
   overlapping pools were no brighter than one. They now merge with a SCREEN blend (custom SDL mode,
   ONE_MINUS_DST_COLOR / ONE / ADD on color, ADD's ZERO / ONE / ADD on alpha so dstA survives for the
   composites that read it): dst + src * (1 - dst), which is bounded, commutative AND associative, and

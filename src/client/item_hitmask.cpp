@@ -16,7 +16,7 @@ namespace
 {
 
 // Alpha above this counts as a solid, hittable pixel; below it (transparent / faint anti-aliased edge) is
-// not part of the silhouette. Matches creature_hitmask's threshold so item + creature hit-testing agree.
+// not part of the silhouette. Matches entity_hitmask's threshold so item + entity hit-testing agree.
 constexpr int alpha_solid_threshold = 16;
 
 } // namespace

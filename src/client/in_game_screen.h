@@ -3,7 +3,7 @@
 #include "ambient_director.h"
 #include "camera.h"
 #include "chat_overlay.h"
-#include "creature_hitmask.h"
+#include "entity_hitmask.h"
 #include "dialog.h"
 #include "entity_renderer.h" // equipped_visual (the worn-piece unit build_worn yields)
 #include "graphics_settings.h"
@@ -96,14 +96,45 @@ struct remote_entity
 	// the player's worn equipment overlay (display_id + slot per piece) - the per-entity cache the user
 	// described: seeded by entity_appeared, overridden by entity_equipment_updated, dropped when it vanishes.
 	std::vector<panel_item> worn;
-	bool dead = false;            // a creature that took its killing blow (playing the dying animation)
+	bool dead = false;            // an entity that took its killing blow (playing the dying animation)
 	double fade_elapsed = -1.0;   // corpse fade-out clock: < 0 = not fading; >= 0 counts up once the server
 	                              // retires the corpse (entity_vanished), driving alpha 1 -> 0 then removal
+	// The last streamed entity_hp for this entity, or -1 when the server has never sent one. Recorded
+	// rather than drawn: 1999 showed no bar over another character's head (damage numbers were the whole
+	// feedback), so this exists for the agent journal and for whatever reads HP next, not for the HUD.
+	int hp = -1;
+	int max_hp = -1;
 	// Last animation STEP the footstep watcher saw, so it can fire on a CHANGE (update_footstep_sounds).
 	// It lives on the entity rather than in a side map keyed by object id: object ids are recycled by the
 	// server, and a side map outlived its entity on every removal path but one - so a new entity landing
 	// on a retired id inherited a stale step and missed (or spuriously fired) its first footfall.
 	int last_animation_step = -1; // -1 = never observed, so the first frame seen is always a change
+};
+
+// ONE cursor pick, resolved once per simulation step (and once more per click, at the event's own point),
+// then read by every site that used to run its own hit test and its own filter. Four places used to
+// filter - the hover pick, the cursor frame, the held-cursor resolve and the click routing - and they had
+// already drifted apart: the hover admitted a live creature only, and the cursor frame re-checked the
+// same thing a second time, so relaxing one of them changed nothing.
+//
+// The split it encodes is the 1999 client's (reference/original/Client/Game.cpp:1921 captures one focus
+// record for EVERY object during the draw, players included; the command layer gates separately at
+// :31885): IDENTIFY admits every streamed entity - player or creature, living or dead - and asks nothing
+// beyond "the cursor is on its silhouette". TARGET is a second verdict over an identified pick, and it
+// alone consults kind, relationship, the no-damage zone and the force-attack latch. INTERACT is a third.
+//
+// It deliberately holds NO pointer into m_remote_entities. The map is mutated between the pick and its
+// readers (the network pump streams entities out, and update() erases finished corpse fades), so a cached
+// pointer would be a dangling one exactly when a fight is busiest. `id` costs one hash lookup to resolve
+// and cannot go stale.
+struct cursor_pick
+{
+	std::uint32_t id = 0;      // 0 = nothing under the cursor (every flag below is then false)
+	bool is_player = false;    // carried from remote_entity::is_creature, never re-derived
+	bool dead = false;         // a corpse: still identifiable, never attackable
+	bool identifiable = false; // may show a nameplate (== id != 0)
+	bool attackable = false;   // may receive a swing right now (the permission verdict)
+	bool interactable = false; // may open a conversation
 };
 
 // The minimal in-world screen. It opens a persistent connection to the world server,
@@ -139,11 +170,20 @@ public:
 	// tile_at_screen), any attackable creature there, and the HUD hit-test - plus the player's tile and
 	// stance. Lets the external harness verify coordinate translation and aim clicks. Debug builds only.
 	[[nodiscard]] std::string agent_probe(int logical_x, int logical_y) override;
+	// Agent-bridge identity: the character this client entered the world as, plus its world object id -
+	// what get_state needs to attribute a client to a character (see screen::agent_local_identity).
+	[[nodiscard]] agent_identity agent_local_identity() const override;
 	// Agent-bridge testing kill: queue net::debug_kill_request and touch NOTHING else. The death that
 	// follows arrives as the server's ordinary attack_event + entity_hp, which already drive
 	// mark_local_player_dead - so the hook exercises the real death path instead of faking its result.
 	// False when the world link cannot carry the request (local test, or not entered yet).
 	[[nodiscard]] bool agent_debug_kill() override;
+	// Agent-bridge widget discovery: the open dialog windows FIRST (front to back, via dialog_manager)
+	// and then this screen's own HUD - the action-grid cells and the stance toggle - so the reported
+	// list is in the order handle_event resolves a click. The HUD rects are mapped out of the bar's
+	// unscaled authoring space through hud_scale_rect, exactly as the draw is, so the report follows
+	// the action-bar scale slider instead of assuming 100%.
+	[[nodiscard]] std::vector<agent_widget> agent_widgets() override;
 #endif
 
 private:
@@ -159,7 +199,7 @@ private:
 	void apply_spawn(const hb::shared::net::world_enter_response& spawn);
 	// The current map's localized display name from the content cache (key 'map.<internal>.name'), or the raw
 	// internal identifier (m_map_name) until the cache delivers it. Resolved on demand so a live cache push
-	// re-localizes the HUD/character-sheet/bigmap labels on the next frame (design/plans/cache-system.md).
+	// re-localizes the HUD/character-sheet/bigmap labels on the next frame (design/plans/partial/cache-system.md).
 	[[nodiscard]] std::string localized_map_name() const;
 	// Entry could not complete (connect failed, denied, or the link dropped before spawn): mark the screen
 	// failed and switch the still-open "entering" popup to the failure notice (Escape then returns to menu).
@@ -191,8 +231,29 @@ private:
 	// It lives in the header because the sorted list is now SHARED: the shadows draw from it into the
 	// light buffer while the sprites draw from it into the world, and building it twice would be both
 	// wasteful and a chance for the two to disagree about what is on screen.
+
+	// THE DRAW BAND, the one key that outranks tile_y - a corpse draws behind every other renderable,
+	// everywhere on screen, not merely on its own tile (user rule).
+	//
+	// The y-major sort assumes a sprite stands upright and occupies roughly its own tile. A corpse
+	// breaks both halves of that: a sprawled body is WIDE and LOW, so its art bleeds a tile or more to
+	// either side and being one row nearer the camera was enough to draw it over a standing character's
+	// feet. No row-local tie-break reaches that, because the two are not on the same row - the fix has
+	// to outrank the row itself.
+	//
+	// It is a BAND rather than a rule between entities because a sort needs a strict weak ordering:
+	// with objects still interleaved with entities by row, "a corpse is behind every entity but keeps
+	// its row against objects" is intransitive (corpse < entity < object < corpse) and would be
+	// undefined behaviour in the sort. So the corpse plane sits under the whole sorted pass. What that
+	// costs is bounded: only art that reaches SOUTH of its own anchor tile can newly cover a corpse
+	// (upright art extends north), and the ground TILES are a separate earlier pass, so the body still
+	// lies on the floor rather than under it.
+	static constexpr int corpse_draw_band = 0; // dead entities: behind everything else in the pass
+	static constexpr int live_draw_band = 1;   // everything else, ordered by tile row as before
 	struct draw_item
 	{
+		// which plane this renderable sits in, ahead of tile_y in the sort (see the band note above)
+		int draw_band = live_draw_band;
 		int tile_y = 0;
 		int tile_x = 0;
 		int tie = 0;
@@ -300,12 +361,15 @@ private:
 	void gather_firefly_lights(double extra_seconds);
 	// Overlays a player's worn equipment on the body (over the same foot anchor). Takes the already-resolved
 	// world models (build_worn output) so the caller resolves them once and shares the list with the under pass.
+	// `alpha` fades the gear with the body, so a fading corpse keeps what it was wearing.
 	void draw_player_equipment(const hb::shared::game::entity& subject,
-	                           std::span<const equipped_visual> worn, int x, int y);
+	                           std::span<const equipped_visual> worn, int x, int y,
+	                           std::uint8_t alpha = entity_opaque_alpha);
 	// Draws the behind-the-body equipment (a cape when facing the camera) BEFORE the body, so the body then
 	// occludes it. Same worn list as draw_player_equipment; the two bracket the body draw.
 	void draw_player_equipment_under(const hb::shared::game::entity& subject,
-	                                 std::span<const equipped_visual> worn, int x, int y);
+	                                 std::span<const equipped_visual> worn, int x, int y,
+	                                 std::uint8_t alpha = entity_opaque_alpha);
 	// Resolves a worn-item snapshot to the world models to overlay (skips pieces with no model pak).
 	std::vector<equipped_visual> build_worn(std::span<const panel_item> equipped) const;
 	// The worn list an item's worn_index points at, or an empty span for anything that has none.
@@ -361,13 +425,30 @@ private:
 	void update_damage_numbers(double step_seconds);
 	// Spawns a floating damage number rising from a foot world position (combat outcome / debug trigger).
 	void spawn_damage_number(int amount, double foot_world_x, double foot_world_y, bool is_heal = false);
-	// The topmost remote CREATURE whose pixel-perfect silhouette the cursor (logical 640x480) lands on,
-	// within the hit margin, or nullptr. Used for hover + targeting.
-	[[nodiscard]] const hb::shared::game::entity* creature_at_cursor(int logical_x, int logical_y);
-	// Whether the player may swing at this entity right now: a hostile (relationship enemy) is always
-	// attackable; a neutral or same-faction target requires Ctrl held (the force-attack); an invulnerable
-	// keeper is never attackable. Drives the cursor, the click-to-attack gate, and the hold-repeat together.
-	[[nodiscard]] bool attackable_target(const hb::shared::game::entity& target) const;
+	// IDENTIFY: the topmost streamed entity - player or creature, living or DEAD - whose pixel-perfect
+	// silhouette the logical point lands on, within the hit margin, with both verdicts (attackable /
+	// interactable) resolved on it. `id` is 0 when nothing is there. This is the ONLY hit test in the
+	// screen; nothing downstream re-derives a kind or dead filter.
+	[[nodiscard]] cursor_pick pick_at(int logical_x, int logical_y);
+	// Resolves the frame's pick from the current mouse position into m_cursor_pick (+ m_hovered_creature_id).
+	// Called once per simulation step, before anything reads it.
+	void update_cursor_pick();
+	// The streamed remote with this object id, or nullptr - how a pick's id becomes an entity again.
+	[[nodiscard]] const remote_entity* remote_of(std::uint32_t object_id) const;
+	// TARGET: whether the player may swing at this streamed entity right now. Consults the SHARED
+	// permission rule (attack_permission_of, so the client's affordance and the server's damage gate can
+	// never disagree), the entity's kind - a player and a creature flatten to different identities, and
+	// getting that wrong drops the criminal/engagement rules silently - the no-damage zone, and the
+	// force-attack latch. A corpse is never a target. Drives the cursor, the click gate and the hold-repeat.
+	// It also carries the one CLIENT-ONLY rule on top of the shared verdict: any PLAYER target needs the
+	// force modifier (the 1999 input gate), which only ever narrows what the client asks for.
+	[[nodiscard]] bool attackable_target(const remote_entity& remote) const;
+	// Whether the force modifier is on: the latched Ctrl+A mode, or Ctrl held as its immediate alias.
+	// Single source for the cursor affordance, the click gate and attack_request.ctrl_attack.
+	[[nodiscard]] bool force_attack_armed() const;
+	// Whether a swing would be no-op'd by the zone: the whole map's damage flag, or a no-damage pad under
+	// either party. The server is the real authority; this keeps the cursor and the click honest.
+	[[nodiscard]] bool zone_blocks_damage(const hb::shared::game::entity& target) const;
 	void leave_to_menu();
 	// The Settings System-tab session actions. revive_character: ask the server to revive the dead player at
 	// their home town (the warp home clears m_player_dead). switch_character: drop the world link and return to
@@ -466,13 +547,41 @@ private:
 	// tile y, then x, wins). 0 when the point hits no object.
 	[[nodiscard]] std::uint32_t object_at_cursor(int ui_x, int ui_y) const;
 
-	// Agent journal (agent_journal.h): records the stance the player just switched TO. Both stance
-	// toggles (Tab and the HUD button) call it, so the event exists once rather than per call site.
+	// Agent journal (agent_journal.h): one record per streamed entity message that carries content a
+	// two-client test has to assert on. net_packet only ever carried a message NAME and a byte count, so
+	// "B's client saw A land 7 damage" was unassertable - it could be timed and counted, never inspected.
+	void journal_entity_moved(std::uint32_t object_id, int x, int y, bool running);
+	void journal_entity_stopped(std::uint32_t object_id, int x, int y);
+	// One record per entity_facing_changed applied, self included (`self` says which) - the receiving half
+	// of a turn, so a two-client test can assert that B actually saw A turn.
+	void journal_entity_facing(std::uint32_t object_id, std::uint8_t direction, bool is_self);
+	void journal_entity_hp(std::uint32_t object_id, int hp, int max_hp);
+	void journal_entity_equipment(std::uint32_t object_id, std::size_t worn_count);
+	void journal_entity_status(const hb::shared::net::entity_status_changed& status, bool is_self);
+	void journal_attack_event(const hb::shared::net::attack_event& event);
+	// Agent journal (agent_journal.h): records the stance the player just switched TO. Only the paths
+	// that actually MOVE the pose locally call it (the un-networked fallback); the authoritative change
+	// is reported by journal_entity_status when entity_status_changed arrives for us.
 	void journal_stance_changed();
+	// Agent journal: records the stance the player ASKED the server for. Separate from the change above
+	// because the two are now different events - a request the server refuses (dead, staggered,
+	// mid-swing, flood floor) produces this and no stance_changed at all, which is the only way a test
+	// can tell "the input never fired" from "the server said no".
+	void journal_stance_requested(bool combat);
+	// Agent journal: records the facing the player just sent to the server (the sending half of a turn).
+	// Paired with journal_entity_facing on the observer's client, so "A turned, B saw it" is assertable
+	// end to end. Local adoption means this also IS the moment our own sprite turned.
+	void journal_facing_requested(std::uint8_t direction);
 	// Agent journal: compares the mirrored vitals/stats against the live ones and records one
 	// player_stat_changed per field that moved. Run once per network pump - the state channel carries
 	// DELTAS, and this catches every message that can move a stat from a single place.
 	void journal_stat_deltas();
+	// Agent journal: records a world click DROPPED because the armed spell is still winding up. A
+	// client.warnings event rather than a state one - nothing happened, and the point is that a caller
+	// (or a person) can see WHY nothing happened instead of concluding the cast path is broken.
+	// BOTH buttons swallow on that wind-up and share this one event type: `reason` is the closed set
+	// cast_ignored_charging (left - the cast/target) / cast_ignored_cancel_too_early (right - the cancel).
+	void journal_cast_click_ignored(int screen_x, int screen_y, std::string_view reason);
 
 	// the debug overlays (grid/path/tints/overview), the free-cam, run latch, and the camera/minimap zoom now
 	// live in game_settings (m_context.game), the single source of truth shared by the Settings Debug tab and
@@ -656,7 +765,7 @@ private:
 	// Shared prologue for both held-action handlers: classifies the held cursor (self / attackable enemy /
 	// neither) into the three out-params and enforces non-sticky targeting (drops the engaged attack once the
 	// cursor leaves it). Returns false when the player is dead, in which case the caller takes no held action.
-	bool resolve_held_cursor(bool& on_self, bool& on_enemy, const hb::shared::game::entity*& enemy);
+	bool resolve_held_cursor(bool& on_self, bool& on_enemy, std::uint32_t& enemy_id);
 	// Plays the pickup animation + a short tail (gated by the cooldown / not mid-action) and, if a ground
 	// item sits on the player's tile, requests the TOP one. Called by a left/right/held click on the player.
 	void begin_pickup();
@@ -669,6 +778,9 @@ private:
 	// Show a brief on-screen reason an action was rejected (drop onto a full tile, full bag, ...). Maps the
 	// wire code to a lang.json line and holds it for a few seconds.
 	void show_notice(hb::shared::net::notice_code code);
+	// The same notice line, driven by a LOCAL event rather than a server code (the force-attack latch).
+	// Takes the lang.json id; the two share one text slot so a notice can never stack on a notice.
+	void show_local_notice(std::string_view lang_id);
 	std::string m_notice_text;       // the current action-rejection notice (empty = none shown)
 	double m_notice_seconds = 0.0;   // remaining display time for m_notice_text
 	double m_grab_anim_timer = 0.0;  // grab-hand cursor animation clock (wraps every two frame intervals)
@@ -676,6 +788,14 @@ private:
 	bool m_prev_alt_down = false;         // previous-frame Alt state, for toggle-mode edge detection
 	bool m_alt_click_since_press = false; // a mouse click happened during this Alt hold (so it was Alt+click,
 	                                      // e.g. a crit-attack, not a clean tap - suppresses the label toggle)
+	// FORCE ATTACK, a LATCHED mode toggled by Ctrl+A - the original's m_bForceAttack with its on/off event
+	// message (reference/original/Client/Game.cpp:25003-25011), not a held modifier. Two reasons it is a
+	// latch: a four-tile chase with Ctrl held is not a real input (both the queued attack and the
+	// hold-repeat used to drop their target the instant Ctrl was released mid-approach), and a held
+	// modifier is unreachable from the test bridge at all - screen_context::shift/ctrl/alt_down are
+	// overwritten every frame from SDL_GetModState (window.cpp), while a Ctrl+A key chord is deliverable.
+	// Held Ctrl stays an immediate alias for the convenience.
+	bool m_force_attack = false;
 
 	// click-to-move: the remaining planned steps (excludes the tile the player is on), the index of the
 	// next one to step into, and the standing destination (kept so a held mouse can re-path toward the
@@ -741,6 +861,18 @@ private:
 	// Use an owned consumable (double-clicked): the server runs its effect, consumes a unit, and re-sends the
 	// inventory (and streams any HP change). No-op when not networked.
 	void send_use_item(std::uint64_t guid);
+	// Ask the server to draw (combat) or sheathe (peace) the local player's weapon. THE POSE IS NOT SET
+	// HERE: the server validates the request and answers with entity_status_changed, which is the single
+	// path that moves our pose - for us exactly as for every observer. A refusal is silent (there is no
+	// reject message for this), so a refused toggle simply leaves the pose where it was.
+	void request_stance_change(bool combat);
+	// Tell the server the local player turned in place (the right-hold facing path). Unlike the stance
+	// toggle this is NOT an ask-and-wait: face_cursor has already turned the player locally, because a turn
+	// is throttled and frequent and a round trip before the sprite moves would lag the twitchiest input in
+	// the game. The server stays authoritative - a facing it refuses comes back as entity_facing_changed and
+	// is applied over the local value. Only ever called when the facing actually CHANGED, so a held right
+	// button does not re-send the same direction every throttle tick. No-op when not networked / not entered.
+	void send_facing_change(std::uint8_t direction);
 	// Ask the server to revive the dead player at their home-town spawn (no-op when not networked).
 	void send_revive_request();
 	// Ask the server to recall (warp) the live player to a random town spawn - the Escape debug convenience.
@@ -780,13 +912,13 @@ private:
 	// npc_interact_open / npc_talk_state / npc_interact_end handlers in poll_network
 	npc_dialogue_bar m_npc_bar{m_context};
 
-	// --- chat (design/plans/chat_system.md, phases 3 + 4) ---
+	// --- chat (design/plans/completed/chat_system.md, phases 3 + 4) ---
 	// The top-left faction log and the input line under it. Fed by the chat_message handler in
 	// poll_network, sends through send_chat_request, and draws UNDER the HUD and the dialog windows.
 	// Say lines never reach it: they are handed straight to m_say through its on_say seam.
 	chat_overlay m_chat{m_context};
 	void send_chat_request(hb::shared::net::chat_channel channel, const std::string& text);
-	// --- say bubbles (design/plans/chat_system.md, phase 5) ---
+	// --- say bubbles (design/plans/completed/chat_system.md, phase 5) ---
 	// The overhead say lines, one queue per speaker. Drawn in the WORLD overlay pass beside the
 	// nameplates and the damage numbers, so everything from the chat log upward covers them.
 	say_bubbles m_say{m_context};
@@ -856,8 +988,13 @@ private:
 	int m_player_gold = 0;     // summed bag gold stacks (the shop wallet read-out + affordability tints)
 	int m_repair_all_cost = 0; // summed shared repair cost over every damaged owned + equipped item
 
-	// Snaps to the server's authoritative tile/facing after a rejected step and stops the predicted move.
-	void reconcile_reject(int x, int y, std::uint8_t direction);
+	// Applies the server's verdict on a refused step. The REASON decides whether the journey survives:
+	// an occupancy loss (blocked_entity / blocked_terrain) is "someone got there first", so the goal is
+	// kept and re-pathed from the authoritative tile; every other reason is an authority correction the
+	// client accepts without re-planning. A correction under one tile is GLIDED back over a step-time
+	// rather than teleported mid-slide, and the pose settles stance-aware instead of being forced to peace.
+	void reconcile_reject(int x, int y, std::uint8_t direction,
+	                      hb::shared::net::move_reject_reason reason);
 
 	// The single viewer: owns the world<->screen transform and the eased follow. It tracks the player
 	// by default; the debug free-cam detaches it (see m_free_cam).
@@ -1067,13 +1204,17 @@ private:
 
 	minimap m_minimap;
 
-	// pixel-perfect creature hit-testing (cursor -> actual silhouette, with a margin) for hover +
-	// targeting; lazily caches each creature kind's alpha masks. Also yields the silhouette top so name
-	// labels and damage numbers anchor just above the sprite.
-	creature_hitmask m_hitmask;
-	// the remote creature currently under the cursor (object id; 0 = none) - a hover affordance and the
-	// future click-to-attack target.
+	// pixel-perfect entity hit-testing (cursor -> actual silhouette, with a margin) for hover +
+	// targeting; lazily caches each creature kind's and each player sex's alpha masks. Also yields the
+	// silhouette top so name labels and damage numbers anchor just above the sprite.
+	entity_hitmask m_hitmask;
+	// the streamed entity currently under the cursor (object id; 0 = none) - a hover affordance and the
+	// click-to-attack / click-to-talk target. Always equal to m_cursor_pick.id; kept as its own member
+	// because plenty of call sites only want the id.
 	std::uint32_t m_hovered_creature_id = 0;
+	// THE frame's pick (see cursor_pick above). Resolved once per simulation step by update_cursor_pick,
+	// then read - never recomputed - by the nameplate, the cursor frame and the held-action resolve.
+	cursor_pick m_cursor_pick;
 	// floating combat damage numbers: each rises from a foot world position and fades over its lifetime.
 	// The font (decorative script face vs default bold TTF) is the live graphics setting, read each draw.
 	struct damage_number
@@ -1160,11 +1301,17 @@ private:
 	// impact-synced damage numbers: an attack_event's number is not shown at the swing's START but scheduled
 	// to appear when the swing's strike lands (a fraction of the attacker's attack-animation duration), so
 	// the number reads as connected to the blow rather than popping at the wind-up.
+	//
+	// The queue carries the FLINCH too, so it is scheduled for every attack_event that lands, including
+	// fights the local player is not in - a bystander must still see the struck target recoil. Only the
+	// NUMBER is the local player's business, so show_number gates that one step and nothing else.
 	struct pending_impact
 	{
 		std::uint32_t target_id = 0; // whose head the number floats over (looked up at spawn time)
 		int amount = 0;
 		double remaining_seconds = 0.0;
+		// false for a fight between two other parties: the flinch still plays, the number does not draw
+		bool show_number = true;
 	};
 	std::vector<pending_impact> m_pending_impacts;
 };

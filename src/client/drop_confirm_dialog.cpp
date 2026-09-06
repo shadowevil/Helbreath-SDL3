@@ -9,7 +9,9 @@
 #include "sprite.h"
 #include "ui_colors.h"
 
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace hb::client
 {
@@ -125,5 +127,16 @@ bool drop_confirm_dialog::handle_page_event(const event& incoming, int /*page*/,
 	}
 	return false;
 }
+
+#ifdef DEF_CLAUDE_TESTING
+void drop_confirm_dialog::agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx)
+{
+	static_cast<void>(ctx);
+	add_widget(out, "drop", widget_kind::button, lang::get("world.drop_confirm_yes"), m_drop_rect);
+	add_widget(out, "cancel", widget_kind::button, lang::get("world.drop_confirm_no"), m_cancel_rect);
+	add_widget_value(out, "dont_ask", widget_kind::checkbox, lang::get("world.drop_confirm_dont_ask"),
+	                 m_checkbox_rect, std::string(checkbox_value(m_dont_ask)));
+}
+#endif
 
 } // namespace hb::client

@@ -211,6 +211,8 @@ restructuring a doc.
   editing `effects.json` or `spells.json`**; it is the only spec for that schema.
 - `combat_design.md` - the canonical combat spec, kept whole; what was BUILT against it is in
   `decisions/creatures-and-npcs.md`.
-- `plans/` - work in flight, one file per effort. A plan leaves this folder when its work is done.
+- `plans/` - one file per effort, sorted by how far the work got: `completed/` shipped, `partial/`
+  partly built, and the ROOT is designed-but-unstarted plus anything in flight. Sort by the code,
+  not by the status line in the file - those go stale. Rules: `claude_docs/documentation_standards.md` sect. 7.
 
 (This file and `README.md`-style tooling names are the only casing exceptions to the lowercase rule.)

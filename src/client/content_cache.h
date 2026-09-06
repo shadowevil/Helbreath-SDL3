@@ -16,7 +16,7 @@
 namespace hb::client
 {
 
-// The cache resources fetched in each loading phase (design/plans/cache-system.md): char-select resources
+// The cache resources fetched in each loading phase (design/plans/partial/cache-system.md): char-select resources
 // from the LOGIN server, world-enter resources from the WORLD server. Kept in one place so the two send
 // sites and the startup disk-load all agree on which resources belong to which phase.
 namespace cache_resources
@@ -40,7 +40,7 @@ inline constexpr std::array<hb::shared::net::cache_resource, 10> all = {
 	hb::shared::net::cache_resource::loc_creature, hb::shared::net::cache_resource::loc_dialogue};
 } // namespace cache_resources
 
-// A flat key -> text table merged from the cache's loc_* resources (design/plans/cache-system.md). resolve()
+// A flat key -> text table merged from the cache's loc_* resources (design/plans/partial/cache-system.md). resolve()
 // returns the localized text for a namespaced key ('item.dagger.name', 'map.aresden.name', ...) or the
 // supplied fallback (the raw internal name) when the key is not cached - so un-localized server content
 // stays visibly raw instead of blank.
@@ -65,7 +65,7 @@ private:
 	std::unordered_map<std::string, std::string> m_text;
 };
 
-// The client-side, hash-validated cache of server-authored static content (design/plans/cache-system.md). It
+// The client-side, hash-validated cache of server-authored static content (design/plans/partial/cache-system.md). It
 // persists each resource's canonical bytes under a cache directory, re-hashes the stored bytes to build the
 // sync handshake (so disk corruption is detected as a mismatch), and applies the server's refresh (or a live
 // push) by storing the new bytes and rebuilding the derived views: the merged localization table and the

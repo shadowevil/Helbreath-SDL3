@@ -129,7 +129,7 @@ void draw_item_tooltip(renderer& target, screen_context& ctx, const panel_item& 
 	const std::string sub_str = item_text::sub_type_name(item.item_sub_type);
 	const std::string material_str = item_text::material_name(item.material_type);
 	const std::string equip_str = item_text::equip_position_name(item.equip_position);
-	// server-authored text resolved through the content cache (design/plans/cache-system.md): the item NAME and
+	// server-authored text resolved through the content cache (design/plans/partial/cache-system.md): the item NAME and
 	// DESCRIPTION by key 'item.<internal>.name' / '.description', and the effect's localized template by
 	// 'effect.<internal>.description'. Each falls back to the raw internal name / interim placeholder when the
 	// cache has not delivered it, so un-localized content stays visibly raw. Resolved every render, so a live

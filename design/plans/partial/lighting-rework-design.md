@@ -1,12 +1,12 @@
 # lighting rework: the design record (sections 1-10b)
 
 This is the DESIGN and rationale half of the lighting rework, split out of
-`design/plans/lighting-rework.md` on 2026-09-03 so that checking where the rework STANDS does not
+`design/plans/partial/lighting-rework.md` on 2026-09-03 so that checking where the rework STANDS does not
 cost a 82 KB read. Nothing here was edited in the move; the section numbering is unchanged, so an
 existing reference to "section 8" or "section 10b" still resolves.
 
 Current state, what is still open, the measured performance figures and the Vulkan move stay in
-`design/plans/lighting-rework.md` - read that first. Read this when changing how the lighting works.
+`design/plans/partial/lighting-rework.md` - read that first. Read this when changing how the lighting works.
 
 ## 1. The inversion: the scene starts black
 

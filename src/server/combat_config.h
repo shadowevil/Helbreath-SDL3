@@ -1,5 +1,7 @@
 #pragma once
 
+#include "shared/game/relationship.h"
+
 #include <nlohmann/json.hpp>
 
 #include <string>
@@ -11,7 +13,7 @@ namespace hb::server
 // The player's seven primary stats + level - the inputs to the derived-pool formulas. Mirrors the
 // characters table columns (strength/vitality/dexterity/intelligence/magic/spirit/agility) plus level.
 // (Charisma from the 1999 lineup was dropped as a dump stat; Spirit and Agility replace it - see
-// design/plans/progression-and-stats.md.)
+// design/decisions/progression-and-stats.md.)
 struct stat_block
 {
 	int strength = 0;
@@ -49,6 +51,30 @@ struct regen_config
 	double interval_cut_max = 0.20; // each regen stat shortens the interval by up to this at the cap (0.20 = -20%)
 };
 
+// The CRIMINAL BRAND rules (design/combat_design.md section 1 "criminal" + Resolved fork 1). Server-only
+// on purpose: the client never judges a brand, it only renders the criminal_count the server streams to
+// it. Every default below is sourced, and the source is named - so a number nobody can trace can never
+// masquerade as canon.
+struct criminal_config
+{
+	// How long a PvP aggression mark lives. When A damages player B, B remembers A for this long; while the
+	// mark stands, B may strike or KILL A back with no brand, and every further blow from A refreshes it.
+	// 5 minutes is OUR number, from design/combat_design.md "Resolved forks" 1, not the original's - the
+	// 1999 server has no aggression record of any kind (reference/original/HGServer/Client.h carries no
+	// attacker field, and ApplyPKpenalty at Game.cpp:24877 never asks who swung first).
+	double mutual_combat_window_seconds = 300.0;
+	// How much the killer's counter moves per branded kill. The original increments by exactly one:
+	// `m_pClientList[sAttackerH]->m_iPKCount++` (reference/original/HGServer/Game.cpp:24891).
+	int brand_per_kill = 1;
+	// The counter's ONLY decay in the original: a criminal sheds exactly one count each time they die, by
+	// a player's hand or a creature's (reference/original/HGServer/Game.cpp:25223-25224 in Crusade mode and
+	// 25234-25235 otherwise, both inside ApplyCombatKilledPenalty, which ClientKilledHandler calls on both
+	// death paths at Game.cpp:16156-16224). There is NO decay with time and none with play: the only other
+	// writes to m_iPKCount in the whole server are the increment above, the zero at character creation
+	// (Client.cpp:49) and the load from the character file (Game.cpp:6662).
+	bool decay_on_death = true;
+};
+
 // Tunable combat numbers, loaded from the worldserver.json "combat" block (so non-technical edits need
 // no DB tool). Defaults mirror the verified original formulas, applied when a key is missing.
 struct combat_config
@@ -59,9 +85,11 @@ struct combat_config
 	                           // minimum interval between swings. The client times its swing animation to
 	                           // this and paces by it, so it can never swing faster than a hit can land.
 	                           // One value today; later it scales with the equipped weapon / strength.
-	// FLAT damage added on top of the rolled hand damage (not a percentage). The original scaled dash/crit
-	// by weapon-skill / level percentages, but with low bare-hand damage a flat bonus reads better and needs
-	// no skill/level system yet; revisit when items + skills land.
+	// FLAT damage added on top of the rolled hand damage (not a percentage). The original did NOT scale
+	// dash/critical by weapon skill: weapon skill fed the HIT RATIO (one point of skill = one point of
+	// attacker hit ratio), and the critical's damage bonus was +level% plus a fixed percentage keyed on
+	// WHICH weapon skill was used. We have neither skills nor a hit roll yet, so a flat bonus reads better
+	// on low bare-hand damage; revisit when items + skills land (the hit roll belongs to the skills effort).
 	int dash_flat_bonus = 0;     // dash (attack_type 1)
 	int critical_flat_bonus = 0; // critical (attack_type 2)
 	// the CRITICAL strike's reach, in tiles (Chebyshev). Bare-hand basic attacks are always 1 tile (a
@@ -112,6 +140,15 @@ struct combat_config
 
 	int stat_cap_per = 200;   // per-stat hard cap (anti-cheat), also the level-up allocation ceiling
 	int stat_cap_total = 560; // total-stat hard cap = stat_count*base(7*10) + creation(10) + max_level*per_level(160*3)
+
+	// the two player-vs-player damage gates (shared/game/relationship.h). Both symmetric, both default ON,
+	// and neither touches creature combat. Authored in worldserver.json combat.pvp so the rules retune
+	// without a rebuild - they are house rules, not physics.
+	hb::shared::game::pvp_rules pvp;
+
+	// the criminal brand: the mutual-combat window, the per-kill increment, and the death decay. Authored
+	// in worldserver.json combat.criminal. Server-only (see criminal_config).
+	criminal_config criminal;
 
 	double corpse_linger_seconds = 1.5; // how long a slain creature's body stays before the server retires
 	                                    // it (the client then fades it out); the dying animation plays

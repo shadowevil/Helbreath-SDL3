@@ -40,6 +40,9 @@ protected:
 	void layout_page(int page, const rect& area, int top_y, screen_context& ctx) override;
 	void render_contents(renderer& target, int page, const rect& area, screen_context& ctx) override;
 	bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
+#ifdef DEF_CLAUDE_TESTING
+	void agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx) override;
+#endif
 
 private:
 	shop_confirm_spec m_spec;

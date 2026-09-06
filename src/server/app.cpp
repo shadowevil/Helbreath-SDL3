@@ -70,7 +70,12 @@ nlohmann::json default_config()
 		  // STR melee-damage scaling (+100% of the roll at max STR) + percentage defense mitigation with an
 		  // 80% hard cap: mitigation = min(cap, def/(def+k)); tweak the cap/k here without a rebuild.
 		  {"str_damage_bonus_max", 1.0},
-		  {"defense", {{"k", 60}, {"cap", 0.80}}}}},
+		  {"defense", {{"k", 60}, {"cap", 0.80}}},
+		  // the two player-vs-player damage gates, both SYMMETRIC (see shared/game/relationship.h):
+		  // a traveler neither attacks nor is attacked by a player, and a civilian neither deals nor
+		  // takes damage from an enemy-faction player (a criminal is exempt - an open target is open
+		  // to everyone). Creature combat is untouched by both.
+		  {"pvp", {{"traveler_immunity", true}, {"civilian_immunity", true}}}}},
 		// leveling: a smooth power curve bracket(L) = base * L^exponent * curve_factor (per-level requirement)
 		// + a separate reward multiplier. curve_factor scales the requirement, gained_factor the exp per kill -
 		// both 1.0 = neutral. Per-creature exp is now DERIVED FROM STATS and authored in world.db (effort-to-kill,
@@ -105,7 +110,7 @@ nlohmann::json default_config()
 		  {"checkpoint_seconds", 30.0},
 		  {"cloud_weights", {30.0, 30.0, 25.0, 15.0}},
 		  {"weather_weights", {45.0, 20.0, 18.0, 10.0, 7.0}}}},
-		// the chat moderation log (design/plans/chat_system.md phase 8): one JSONL file per UTC day
+		// the chat moderation log (design/plans/completed/chat_system.md phase 8): one JSONL file per UTC day
 		// under directory/, gzipped when the day rolls. NEVER read by the game and never sent to a
 		// player. retention_days is the PRIVACY control and lives here, not in the code, so an operator
 		// can move it without a rebuild; 0 or less keeps every file forever. enabled = false turns the
@@ -369,7 +374,7 @@ int run(int argc, char** argv)
 	log::info("sky: {} building map(s) inherit weather from a reference", references.size());
 	sky.load(maps.map_names(), references);
 
-	// the chat moderation record (design/plans/chat_system.md phase 8): buffered JSONL to disk, one file
+	// the chat moderation record (design/plans/completed/chat_system.md phase 8): buffered JSONL to disk, one file
 	// per UTC day, gzipped on the roll and swept past the retention window. Constructed HERE so it
 	// outlives the runtime and its destructor gets the final flush even on an early return.
 	chat_log chat(parse_chat_log_config(config.value("chat_log", nlohmann::json::object())));

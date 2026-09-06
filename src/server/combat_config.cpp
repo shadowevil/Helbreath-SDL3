@@ -155,6 +155,44 @@ combat_config parse_combat_config(const nlohmann::json& combat)
 		config.stat_cap_per = caps.value("per_stat", config.stat_cap_per);
 		config.stat_cap_total = caps.value("total", config.stat_cap_total);
 	}
+	// the two PvP damage gates (traveler immunity + the civilian opt-out). Both symmetric, both default
+	// on; an operator can lift either without a rebuild. Creature combat ignores them entirely.
+	if (combat.contains("pvp") && combat["pvp"].is_object())
+	{
+		const auto& pvp = combat["pvp"];
+		config.pvp.traveler_immunity = pvp.value("traveler_immunity", config.pvp.traveler_immunity);
+		config.pvp.civilian_immunity = pvp.value("civilian_immunity", config.pvp.civilian_immunity);
+	}
+	// the criminal brand: how long an aggression mark exempts a retaliator, how far one kill moves the
+	// counter, and whether dying sheds a count. A non-positive window would make every retaliation a crime,
+	// so it is floored at zero and a negative authored value is refused with a warning rather than silently
+	// inverting the rule.
+	if (combat.contains("criminal") && combat["criminal"].is_object())
+	{
+		const auto& criminal = combat["criminal"];
+		const double window = criminal.value("mutual_combat_window_seconds",
+		                                     config.criminal.mutual_combat_window_seconds);
+		if (window < 0.0)
+		{
+			hb::log::warning("combat config: negative criminal.mutual_combat_window_seconds ({}) - keeping {}",
+			                 window, config.criminal.mutual_combat_window_seconds);
+		}
+		else
+		{
+			config.criminal.mutual_combat_window_seconds = window;
+		}
+		const int per_kill = criminal.value("brand_per_kill", config.criminal.brand_per_kill);
+		if (per_kill < 0)
+		{
+			hb::log::warning("combat config: negative criminal.brand_per_kill ({}) - keeping {}", per_kill,
+			                 config.criminal.brand_per_kill);
+		}
+		else
+		{
+			config.criminal.brand_per_kill = per_kill;
+		}
+		config.criminal.decay_on_death = criminal.value("decay_on_death", config.criminal.decay_on_death);
+	}
 	// STR melee scaling + percentage defense mitigation (the 80% cap lives here so it retunes without a rebuild)
 	config.str_damage_bonus_max = combat.value("str_damage_bonus_max", config.str_damage_bonus_max);
 	if (combat.contains("defense") && combat["defense"].is_object())

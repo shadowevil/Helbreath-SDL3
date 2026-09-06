@@ -158,7 +158,7 @@ public:
 	// SUN AND MOON SHAFTS through the breaks in the deck. Drawn ADDITIVELY over the composited world,
 	// because a shaft is scattering you SEE in the air rather than a light source: the bright patch on
 	// the ground is already the sun simply not being blocked, and making the beam an emitter as well
-	// would count the same light twice (design/plans/lighting-rework.md 6).
+	// would count the same light twice (design/plans/partial/lighting-rework.md 6).
 	//
 	// Takes the SAME ground offset the shadows are drawn with, so a shaft and the lit patch it lands on
 	// agree about where the sun is. `strength` is how much sky light there is at all (0 indoors, 0 with
@@ -184,7 +184,7 @@ public:
 	void draw_falling_streak(renderer& target, std::size_t index) const;
 	// THE STRIKE EMITS NO LIGHT ANY MORE. Its wash into the light layer and the post-composite kicker
 	// over the lit world were deleted with the rest of the bespoke emitters
-	// (design/plans/lighting-rework.md 1a) and come back as contributors to the one field. Everything
+	// (design/plans/partial/lighting-rework.md 1a) and come back as contributors to the one field. Everything
 	// else about a strike is untouched: it is still born where two clouds collide, still runs its
 	// bloom/dim/shrink life, and its rising edge still schedules the thunder (see current_flash_light).
 
@@ -214,7 +214,7 @@ public:
 	//
 	// It is geometry only. The channel is not drawn here and throws no light of its own; the caller
 	// declares it as a path emitter and the field does both, which is why a strike needs no bespoke
-	// compositing of the kind design/plans/lighting-rework.md 1a was written to delete.
+	// compositing of the kind design/plans/partial/lighting-rework.md 1a was written to delete.
 	[[nodiscard]] std::span<const world_point> strike_path() const { return m_strike_path; }
 
 	[[nodiscard]] double clouds01() const { return m_clouds01; }

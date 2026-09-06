@@ -123,6 +123,22 @@ public:
 	// begins a slide while the previous one is still on screen.
 	void slide_to(std::int16_t to_x, std::int16_t to_y, direction dir, bool running);
 
+	// Corrects the logical tile while keeping the SPRITE continuous: the render slide is re-seeded from
+	// wherever the entity is currently drawn and glides into the corrected tile over duration_seconds,
+	// leaving the ACTION and the facing untouched. This is the small authoritative rubber-band a rejected
+	// step produces - set_tile is the deliberate teleport and stays right for a warp, but it ends the
+	// slide outright, so a half-tile correction snapped the sprite mid-stride and read as a bug rather
+	// than a stumble. begin_slide still snaps by itself past its own distance ceiling, so a correction too
+	// large to be jitter can never be smeared across the map.
+	void glide_to(std::int16_t x, std::int16_t y, double duration_seconds)
+	{
+		const double origin_x = slide_position_x();
+		const double origin_y = slide_position_y();
+		m_tile_x = x;
+		m_tile_y = y;
+		begin_slide(origin_x, origin_y, duration_seconds);
+	}
+
 	// Starts a one-tile LUNGE in dir while playing `action` (the dash: the character travels one tile WHILE
 	// swinging, the original's blended attack-move). Like start_move it jumps the logical tile to the
 	// destination and begins the render slide, but it plays the given (attack) action instead of a walk

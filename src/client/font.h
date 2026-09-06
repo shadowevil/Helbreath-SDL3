@@ -193,7 +193,7 @@ public:
 	// gets continuation_width (the caller then draws rows 1..n indented by the difference). The chat
 	// log needs this as a SECURITY control rather than as typography - a continuation row starting at
 	// column zero can be crafted to read as a fresh "[Name]:" line from another player, so only a
-	// message's first row may touch the left edge (design/plans/chat_system.md).
+	// message's first row may touch the left edge (design/plans/completed/chat_system.md).
 	[[nodiscard]] std::vector<std::string> wrap_text_hanging(std::string_view text, int first_width,
 	                                                         int continuation_width) const;
 

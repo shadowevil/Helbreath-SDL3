@@ -12,6 +12,7 @@
 
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace hb::client
 {
@@ -168,5 +169,19 @@ bool shop_confirm_dialog::handle_page_event(const event& incoming, int /*page*/,
 	}
 	return false;
 }
+
+#ifdef DEF_CLAUDE_TESTING
+void shop_confirm_dialog::agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx)
+{
+	static_cast<void>(ctx);
+	add_widget(out, "yes", widget_kind::button, lang::get("shop.confirm_yes"), m_yes_rect);
+	add_widget(out, "no", widget_kind::button, lang::get("shop.confirm_no"), m_no_rect);
+	if (m_spec.show_skip) // the buy-back path reuses this modal WITHOUT the checkbox
+	{
+		add_widget_value(out, "skip", widget_kind::checkbox, lang::get("shop.skip_dialog"), m_checkbox_rect,
+		                 std::string(checkbox_value(m_skip)));
+	}
+}
+#endif
 
 } // namespace hb::client

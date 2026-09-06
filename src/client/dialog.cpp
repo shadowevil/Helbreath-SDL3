@@ -6,6 +6,7 @@
 #include "font.h"
 #include "graphics_settings.h"
 #include "item_drop_target.h"
+#include "lang.h"
 #include "screen.h"
 #include "sprite.h"
 #include "ui_colors.h"
@@ -17,8 +18,10 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <iterator>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace hb::client
 {
@@ -66,6 +69,31 @@ void dialog_local_point(const rect& panel, float scale, int screen_x, int screen
 	local_x = static_cast<int>(std::lround(px + (static_cast<float>(screen_x) - px) / scale));
 	local_y = static_cast<int>(std::lround(py + (static_cast<float>(screen_y) - py) / scale));
 }
+
+#ifdef DEF_CLAUDE_TESTING
+// The FORWARD of dialog_local_point: a rect in the window's unscaled local space -> the logical screen
+// rect it is drawn at. Same pivot helper, so the two can never drift apart - which matters because the
+// agent bridge's widget report is only ever checked against a screenshot, and a silently wrong mapping
+// at a non-default UI scale would read as "the button moved" rather than "the report is wrong".
+[[nodiscard]] rect dialog_screen_rect(const rect& panel, float scale, const rect& local)
+{
+	int pivot_x = 0;
+	int pivot_y = 0;
+	dialog_pivot(panel, pivot_x, pivot_y);
+	const float px = static_cast<float>(pivot_x);
+	const float py = static_cast<float>(pivot_y);
+	const float x0 = px + (static_cast<float>(local.x) - px) * scale;
+	const float y0 = py + (static_cast<float>(local.y) - py) * scale;
+	const float x1 = px + (static_cast<float>(local.x + local.width) - px) * scale;
+	const float y1 = py + (static_cast<float>(local.y + local.height) - py) * scale;
+	const int left = static_cast<int>(std::lround(x0));
+	const int top = static_cast<int>(std::lround(y0));
+	// snap by EDGE and take the size as the difference, exactly as the HUD's scale mapping does: two
+	// rects sharing an authored edge keep sharing a screen edge, and a rect never rounds away to nothing
+	return rect{left, top, std::max(1, static_cast<int>(std::lround(x1)) - left),
+	            std::max(1, static_cast<int>(std::lround(y1)) - top)};
+}
+#endif
 
 // Renders one dialog window inside the renderer's scale-about-pivot scope so the whole window (chrome,
 // content, dropdown popups, scroll clip) scales about its panel centre. The scope is applied at EVERY
@@ -615,6 +643,88 @@ bool dialog::cursor_over_panel(screen_context& ctx) const
 	return m_panel.contains(hx, hy);
 }
 
+#ifdef DEF_CLAUDE_TESTING
+rect dialog::agent_footer_rect(screen_context& ctx)
+{
+	rect content_area{};
+	int tabs_top = 0;
+	compute_layout(ctx, content_area, tabs_top);
+	const int footer_h = page_footer_height(active_page());
+	return rect{content_area.x, content_area.y + content_area.height - footer_h, content_area.width,
+	            footer_h};
+}
+
+std::vector<agent_widget> dialog::agent_widgets(screen_context& ctx)
+{
+	ensure_pages();
+	sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
+	rect content_area{};
+	int tabs_top = 0;
+	// Re-run the same layout render does, in the same order: the chrome bands from the panel's current
+	// position, then the page's own controls. A window is normally reported AFTER its frame has drawn, so
+	// this changes nothing - but a window opened this frame has never laid its page out, and reporting a
+	// row of zero rects for it would read as "the controls are gone".
+	compute_layout(ctx, content_area, tabs_top);
+	const int page = active_page();
+	const int header_h = page_header_height(page);
+	const int footer_h = page_footer_height(page);
+	scroll_view& sv = m_page_scroll[static_cast<std::size_t>(page)];
+	sv.set_viewport(rect{content_area.x, content_area.y + header_h, content_area.width,
+	                     content_area.height - header_h - footer_h});
+	sv.set_content_height(page_content_height(page));
+	layout_page(page, sv.content_rect(), sv.content_rect().y - sv.scroll_offset(), ctx);
+
+	std::vector<agent_widget> out;
+	const std::string prefix = std::string(dialog_id_name(m_id)) + ".";
+
+	// The title bar IS the drag handle (a left press on it, or on any panel whitespace, moves the
+	// window), so it is reported as a `grip` - dragging a window is otherwise a gesture with nothing to
+	// aim at but a remembered pixel.
+	if (m_title_band.width > 0 && m_title_band.height > 0)
+	{
+		add_widget(out, prefix + "title", widget_kind::grip, m_title, m_title_band);
+	}
+
+	// The close button is reported even when it cannot act: a dead X socket and a missing one are
+	// different findings (see agent_widget::enabled), and this window class has both shapes.
+	if (draws_content_box_chrome() && shows_close_button())
+	{
+		add_widget(out, prefix + "close", widget_kind::close, {}, content_box_close_rect(kit, m_panel),
+		           can_close());
+	}
+
+	if (!m_tabs.empty())
+	{
+		// the strip is laid out during render; do it here too so a window asked about before its first
+		// draw still reports real rects rather than a row of empties
+		m_tabs.layout(m_panel.x + tab_left_inset, tabs_top, ctx.dialog_font_label, kit);
+		for (std::size_t i = 0; i < m_tabs.count(); ++i)
+		{
+			add_widget_value(out, prefix + "tab" + std::to_string(i), widget_kind::tab, m_tabs.label_at(i),
+			                 m_tabs.rect_at(i),
+			                 std::string(m_tabs.selected() == static_cast<int>(i) ? "on" : "off"));
+		}
+	}
+
+	// the derived window's own controls, in ITS local space...
+	const std::size_t page_first = out.size();
+	agent_page_widgets(out, ctx);
+	for (std::size_t i = page_first; i < out.size(); ++i)
+	{
+		out[i].id.insert(0, prefix);
+	}
+
+	// ...then EVERY rect - chrome included - through the forward scale, once, here.
+	const float scale = scales_with_ui_scale() ? dialog_ui_scale(ctx) : 1.0f;
+	for (agent_widget& widget : out)
+	{
+		widget.bounds = dialog_screen_rect(m_panel, scale, widget.bounds);
+	}
+	set_widget_owner(out, 0, "dialog:" + std::string(dialog_id_name(m_id)));
+	return out;
+}
+#endif
+
 // ------------------------------------------------------------- policy classes
 
 notification_dialog::notification_dialog(dialog_id id, std::string title)
@@ -1137,6 +1247,34 @@ void dialog_manager::render_over_hud(renderer& target, screen_context& ctx)
 	}
 }
 
+#ifdef DEF_CLAUDE_TESTING
+std::vector<agent_widget> dialog_manager::agent_widgets(screen_context& ctx)
+{
+	m_ctx = &ctx;
+	std::vector<agent_widget> out;
+	// FRONT TO BACK, in the order a click is hit-tested: modal-tier windows swallow everything, so they
+	// come first; then the normal tier in z-order (the vector's BACK is the front of the screen). A
+	// caller reading this list top-down is reading what a click would reach first.
+	for (int tier_pass = 0; tier_pass < 2; ++tier_pass)
+	{
+		const dialog_tier want = tier_pass == 0 ? dialog_tier::modal : dialog_tier::normal;
+		for (std::size_t i = m_dialogs.size(); i-- > 0;)
+		{
+			dialog& window = *m_dialogs[i];
+			if (window.tier() != want)
+			{
+				continue;
+			}
+			prime(window, ctx); // a window opened this frame has not been placed yet; place it before reporting
+			std::vector<agent_widget> from_window = window.agent_widgets(ctx);
+			out.insert(out.end(), std::make_move_iterator(from_window.begin()),
+			           std::make_move_iterator(from_window.end()));
+		}
+	}
+	return out;
+}
+#endif
+
 // ---------------------------------------------------------------- confirm_dialog
 
 confirm_dialog::confirm_dialog(dialog_id id, std::string title, std::string message, double revert_seconds,
@@ -1193,14 +1331,18 @@ void confirm_dialog::render_contents(renderer& target, int /*page*/, const rect&
 		y += body.get_line_height() + 2;
 	}
 	const int seconds = static_cast<int>(std::ceil(m_remaining));
-	body.draw_text_centered(target, std::format("Reverting in {}s", seconds), area.x, area.width, y + 4,
-	                        ui_colors::gold_label);
+	// the countdown is a SUBSTITUTED entry, not a concatenation: the whole sentence is one authored string
+	// with a {} placeholder, so a translation can move the number wherever its grammar puts it
+	body.draw_text_centered(target,
+	                        std::vformat(lang::get("settings.confirm_revert_countdown"),
+	                                     std::make_format_args(seconds)),
+	                        area.x, area.width, y + 4, ui_colors::gold_label);
 
 	sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-	draw_kit_button(target, buttons, ctx.dialog_font_label, m_keep_rect, "Keep", ui_widgets::kit_btn_l_normal,
-	                m_keep_hover, false);
-	draw_kit_button(target, buttons, ctx.dialog_font_label, m_revert_rect, "Revert", ui_widgets::kit_btn_l_normal,
-	                m_revert_hover, false);
+	draw_kit_button(target, buttons, ctx.dialog_font_label, m_keep_rect, lang::get("settings.confirm_keep"),
+	                ui_widgets::kit_btn_l_normal, m_keep_hover, false);
+	draw_kit_button(target, buttons, ctx.dialog_font_label, m_revert_rect, lang::get("settings.confirm_revert"),
+	                ui_widgets::kit_btn_l_normal, m_revert_hover, false);
 }
 
 bool confirm_dialog::handle_page_event(const event& incoming, int /*page*/, screen_context& ctx)
@@ -1236,5 +1378,15 @@ bool confirm_dialog::handle_page_event(const event& incoming, int /*page*/, scre
 	}
 	return false;
 }
+
+#ifdef DEF_CLAUDE_TESTING
+void confirm_dialog::agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx)
+{
+	static_cast<void>(ctx);
+	// the same lang ids render_contents draws, so the reported label is localized exactly as it appears
+	add_widget(out, "keep", widget_kind::button, lang::get("settings.confirm_keep"), m_keep_rect);
+	add_widget(out, "revert", widget_kind::button, lang::get("settings.confirm_revert"), m_revert_rect);
+}
+#endif
 
 } // namespace hb::client

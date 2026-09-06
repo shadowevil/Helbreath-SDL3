@@ -1,5 +1,11 @@
 # chat system
 
+> **STATUS: BUILT** (moved to `design/plans/completed/` 2026-09-05). Shipped in commit `2427f2f` - the faction log, say bubbles, emoji and the moderation record.
+> This file is the DESIGN RECORD of how that was decided and built - not a live to-do list.
+> Anything it marks as deferred or open BELOW is still deferred: shipping the headline work
+> did not close those, and they were not re-audited when this banner was added.
+> The landed architecture belongs in the decisions ledger (`design/decisions.md`), not here.
+
 Two channels, two surfaces. Settled from the mockup review on 2026-09-04; every decision below is
 the user's call unless marked OPEN. Read this before touching anything chat-related.
 

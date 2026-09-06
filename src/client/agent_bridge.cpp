@@ -3,6 +3,7 @@
 #ifdef DEF_CLAUDE_TESTING
 
 #include "agent_journal.h"
+#include "agent_widget.h"
 #include "events.h"
 #include "game.h"
 #include "renderer.h"
@@ -156,7 +157,7 @@ template <typename value_type>
 	return parsed;
 }
 
-// One journal event in the wire envelope (design/plans/agent_bridge_streaming.md).
+// One journal event in the wire envelope (design/plans/completed/agent_bridge_streaming.md).
 [[nodiscard]] json journal_event_json(const journal_event& recorded)
 {
 	json out;
@@ -330,6 +331,49 @@ void inject_mouse(game& active_game, event_type type, int x, int y, mouse_button
 	ev.shift = shift;
 	ev.ctrl = ctrl;
 	active_game.handle_event(ev);
+}
+
+// One widget in the `widgets` reply (design/plans/completed/agent_bridge_streaming.md, phase 2). `value` is
+// present ONLY when the widget carries one, so a reader never has to tell "no value" from "the empty
+// string"; every other field is always there.
+[[nodiscard]] json agent_widget_json(const agent_widget& widget)
+{
+	json out;
+	out["id"] = widget.id;
+	out["kind"] = std::string(widget_kind_name(widget.kind));
+	out["label"] = widget.label;
+	out["owner"] = widget.owner;
+	out["x"] = widget.bounds.x;
+	out["y"] = widget.bounds.y;
+	out["w"] = widget.bounds.width;
+	out["h"] = widget.bounds.height;
+	out["enabled"] = widget.enabled;
+	if (widget.value.has_value())
+	{
+		out["value"] = *widget.value;
+	}
+	return out;
+}
+
+// Reads one OPTIONAL tri-state boolean argument for the `modifiers` latch. Absent or null means "leave
+// this key's latch alone" - which is what keeps {"alt": true} from silently releasing a held shift -
+// so it cannot be expressed by a plain bool with a default.
+[[nodiscard]] bool read_optional_bool(const json& args, const char* key, std::optional<bool>& out,
+                                      std::string& error)
+{
+	out.reset();
+	const auto found = args.find(key);
+	if (found == args.end() || found->is_null())
+	{
+		return true;
+	}
+	if (!found->is_boolean())
+	{
+		error = std::string(key) + " must be a boolean";
+		return false;
+	}
+	out = found->get<bool>();
+	return true;
 }
 
 // Resolves a request's (x,y). "space":"window"/"output"/"screenshot" means the coords are OUTPUT-PIXEL
@@ -780,6 +824,88 @@ bool agent_bridge::run_command(const std::string& cmd, const json& request, cons
 		{
 			error = "kill_player needs an entered world with a live server connection";
 		}
+	}
+	// WIDGET DISCOVERY. The active screen (dialogs first, front to back) enumerates the controls it is
+	// showing, in the LOGICAL space a click takes. ui_width / ui_height ride along because the same
+	// report means different things at different view sizes, and a caller that cached a report across a
+	// resize must be able to tell.
+	else if (cmd == "widgets")
+	{
+		result["ui_width"] = target.ui_width();
+		result["ui_height"] = target.ui_height();
+		json list = json::array();
+		for (const agent_widget& widget : active_game.agent_widgets())
+		{
+			list.push_back(agent_widget_json(widget));
+		}
+		result["widgets"] = std::move(list);
+	}
+	// Resolve an id and click its centre, IN THE SAME FRAME. That is the whole reason this is a client
+	// command rather than an MCP-side enumerate-then-click: the coordinate cannot go stale between the
+	// two halves, because there is no between. The reply names the point so a screenshot can be checked
+	// against it.
+	else if (cmd == "widget_click")
+	{
+		std::string id;
+		bool shift = false, ctrl = false, right = false;
+		if (!read_arg(args, "id", std::string{}, id, error) ||
+		    !read_arg(args, "shift", false, shift, error) || !read_arg(args, "ctrl", false, ctrl, error) ||
+		    !read_arg(args, "right", false, right, error))
+		{
+			return true;
+		}
+		if (id.empty())
+		{
+			error = "widget_click requires 'id'";
+			return true;
+		}
+		const std::vector<agent_widget> widgets = active_game.agent_widgets();
+		const auto found = std::find_if(widgets.begin(), widgets.end(),
+		                                [&id](const agent_widget& widget) { return widget.id == id; });
+		if (found == widgets.end())
+		{
+			// deliberately no list of what IS there: the caller calls `widgets` for that, and a reply
+			// that dumped the whole surface on every typo would be unreadable
+			error = "unknown widget id: " + id;
+		}
+		else if (!found->enabled)
+		{
+			// an error, NOT a silent no-op click - "I clicked it and nothing happened" is the exact
+			// failure this command exists to remove
+			error = "widget is disabled: " + id;
+		}
+		else
+		{
+			const int x = found->bounds.x + found->bounds.width / 2;
+			const int y = found->bounds.y + found->bounds.height / 2;
+			const mouse_button button = right ? mouse_button::right : mouse_button::left;
+			// exactly what `click` injects, at the widget's centre
+			inject_mouse(active_game, event_type::mouse_move, x, y, mouse_button::other, shift, ctrl);
+			inject_mouse(active_game, event_type::mouse_button_down, x, y, button, shift, ctrl);
+			inject_mouse(active_game, event_type::mouse_button_up, x, y, button, shift, ctrl);
+			result["id"] = id;
+			result["x"] = x;
+			result["y"] = y;
+		}
+	}
+	// HELD-MODIFIER LATCH. A latch OR-ed over the hardware state, not a replacement for it: `false`
+	// RELEASES the latch rather than forcing the key off, so a key genuinely held on the keyboard keeps
+	// working. An omitted key keeps the latch it had. The reply is the resolved LATCH, not the effective
+	// state, so a caller can always see what it is holding.
+	else if (cmd == "modifiers")
+	{
+		std::optional<bool> shift;
+		std::optional<bool> ctrl;
+		std::optional<bool> alt;
+		if (!read_optional_bool(args, "shift", shift, error) ||
+		    !read_optional_bool(args, "ctrl", ctrl, error) || !read_optional_bool(args, "alt", alt, error))
+		{
+			return true;
+		}
+		const input_modifiers latch = active_game.agent_set_modifier_latch(shift, ctrl, alt);
+		result["shift"] = latch.shift;
+		result["ctrl"] = latch.ctrl;
+		result["alt"] = latch.alt;
 	}
 	else if (cmd == "journal_drain")
 	{

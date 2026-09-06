@@ -750,6 +750,7 @@ message move_reject::serialize() const
 	writer.write_u16(static_cast<std::uint16_t>(x));
 	writer.write_u16(static_cast<std::uint16_t>(y));
 	writer.write_u8(direction);
+	writer.write_u8(static_cast<std::uint8_t>(reason));
 	return writer.take();
 }
 
@@ -761,6 +762,79 @@ std::optional<move_reject> move_reject::deserialize(const message& received)
 		response.x = static_cast<std::int16_t>(reader.read_u16());
 		response.y = static_cast<std::int16_t>(reader.read_u16());
 		response.direction = reader.read_u8();
+		response.reason = static_cast<move_reject_reason>(reader.read_u8());
+	});
+}
+
+message stance_change_request::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u8(combat_stance);
+	return writer.take();
+}
+
+std::optional<stance_change_request> stance_change_request::deserialize(const message& received)
+{
+	return read_message<stance_change_request>(received, [](payload_reader& reader, auto& response)
+	{
+		response.combat_stance = reader.read_u8();
+	});
+}
+
+message facing_change_request::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u8(direction);
+	return writer.take();
+}
+
+std::optional<facing_change_request> facing_change_request::deserialize(const message& received)
+{
+	return read_message<facing_change_request>(received, [](payload_reader& reader, auto& response)
+	{
+		response.direction = reader.read_u8();
+	});
+}
+
+message entity_facing_changed::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(object_id);
+	writer.write_u8(direction);
+	return writer.take();
+}
+
+std::optional<entity_facing_changed> entity_facing_changed::deserialize(const message& received)
+{
+	return read_message<entity_facing_changed>(received, [](payload_reader& reader, auto& response)
+	{
+		response.object_id = reader.read_u32();
+		response.direction = reader.read_u8();
+	});
+}
+
+message entity_status_changed::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(object_id);
+	writer.write_u8(faction);
+	writer.write_u8(engagement);
+	writer.write_u32(static_cast<std::uint32_t>(criminal_count));
+	writer.write_u8(combat_stance);
+	writer.write_u8(dead);
+	return writer.take();
+}
+
+std::optional<entity_status_changed> entity_status_changed::deserialize(const message& received)
+{
+	return read_message<entity_status_changed>(received, [](payload_reader& reader, auto& response)
+	{
+		response.object_id = reader.read_u32();
+		response.faction = reader.read_u8();
+		response.engagement = reader.read_u8();
+		response.criminal_count = static_cast<std::int32_t>(reader.read_u32());
+		response.combat_stance = reader.read_u8();
+		response.dead = reader.read_u8();
 	});
 }
 
@@ -1138,7 +1212,7 @@ std::optional<shop_state> shop_state::deserialize(const message& received)
 }
 
 //============================================================================
-// chat (design/plans/chat_system.md)
+// chat (design/plans/completed/chat_system.md)
 //============================================================================
 
 // The text is variable-length rather than a padded field: a chat_message is broadcast to everyone
@@ -1213,7 +1287,7 @@ std::optional<chat_message> chat_message::deserialize(const message& received)
 
 
 //============================================================================
-// client cache (design/plans/cache-system.md)
+// client cache (design/plans/partial/cache-system.md)
 //============================================================================
 
 std::vector<std::uint8_t> serialize_localization_blob(const std::vector<localization_row>& rows)

@@ -46,6 +46,9 @@ public:
 	void handle_event(const event& incoming) override;
 	void update(double step_seconds) override;
 	void render(renderer& target) override;
+#ifdef DEF_CLAUDE_TESTING
+	[[nodiscard]] std::vector<agent_widget> agent_widgets() override;
+#endif
 	// fill the window so the page uses the full widescreen width; all horizontal placement anchors to
 	// renderer::ui_width() (4:3 stays 640-centred), per the window-resolution UI rules.
 	[[nodiscard]] bool fills_ui() const override { return true; }

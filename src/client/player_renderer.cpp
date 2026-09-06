@@ -84,6 +84,9 @@ std::size_t hair_slot(const game::appearance& look, std::size_t action)
 {
 	return (look.hair_style % game::appearance_hair_style_count) * game::entity_action_count + action;
 }
+
+// the fully opaque alpha - the ordinary draw, and what every caller that is not fading a corpse passes
+constexpr std::uint8_t opaque_alpha = 255;
 } // namespace
 
 player_renderer::player_renderer(renderer& target, const asset_archives& archives)
@@ -172,6 +175,21 @@ void player_renderer::draw(const game::entity& subject, int x, int y)
 	                      { layer.draw_tinted(m_target, frame, x, y, tint); });
 }
 
+void player_renderer::draw_with_alpha(const game::entity& subject, int x, int y, std::uint8_t alpha)
+{
+	const game::appearance& look = subject.look();
+	ensure_loaded(look.sex);
+	sex_set& set = m_sets[look.sex % game::appearance_sex_count];
+
+	const auto action = static_cast<std::size_t>(subject.action());
+	const std::size_t frame = subject.animation_frame();
+	// the same layered composite draw() makes, each layer keeping its own appearance colour but carrying
+	// the fade in the tint's alpha (255 reproduces draw() exactly)
+	draw_character_layers(set, action, look, [&](sprite& layer, const color& tint)
+	                      { layer.draw_tinted(m_target, frame, x, y,
+	                                          color{tint.r, tint.g, tint.b, alpha}); });
+}
+
 sprite_collection* player_renderer::equipment_pak(const std::string& model)
 {
 	if (model.empty())
@@ -209,7 +227,7 @@ bool is_weapon(const equipped_visual& piece)
 // draws one worn piece's model sheet at the shared body pose; a no-op for a model with no pak or no art for
 // this action. `item_sprite` is the (action, sex) sheet slot common to every piece.
 void player_renderer::draw_worn_piece(const equipped_visual& piece, std::size_t item_sprite, std::size_t frame,
-                                      int x, int y)
+                                      int x, int y, std::uint8_t alpha)
 {
 	sprite_collection* pak = equipment_pak(piece.model);
 	if (pak == nullptr || item_sprite >= pak->slot_count())
@@ -222,7 +240,13 @@ void player_renderer::draw_worn_piece(const equipped_visual& piece, std::size_t 
 	{
 		return;
 	}
-	sheet.draw(m_target, frame, x, y);
+	if (alpha == opaque_alpha)
+	{
+		sheet.draw(m_target, frame, x, y);
+		return;
+	}
+	// a fading corpse: a white tint carries the fade and leaves the art's own colours alone
+	sheet.draw_tinted(m_target, frame, x, y, color{255, 255, 255, alpha});
 }
 
 shadow_caster* player_renderer::equipment_silhouette(const std::string& model)
@@ -286,7 +310,8 @@ std::size_t player_renderer::worn_item_sprite(const game::appearance& look, std:
 
 void player_renderer::draw_equipment_under_body(const game::appearance& look,
                                                 std::span<const equipped_visual> worn, std::uint8_t action_id,
-                                                std::size_t frame, int x, int y, std::uint8_t facing)
+                                                std::size_t frame, int x, int y, std::uint8_t facing,
+                                                std::uint8_t alpha)
 {
 	if (worn.empty())
 	{
@@ -303,14 +328,14 @@ void player_renderer::draw_equipment_under_body(const game::appearance& look,
 	{
 		if ((is_cape(piece) && cape_under) || (is_weapon(piece) && weapon_under))
 		{
-			draw_worn_piece(piece, item_sprite, frame, x, y);
+			draw_worn_piece(piece, item_sprite, frame, x, y, alpha);
 		}
 	}
 }
 
 void player_renderer::draw_equipment(const game::appearance& look, std::span<const equipped_visual> worn,
                                      std::uint8_t action_id, std::size_t frame, int x, int y,
-                                     std::uint8_t facing)
+                                     std::uint8_t facing, std::uint8_t alpha)
 {
 	if (worn.empty())
 	{
@@ -341,7 +366,7 @@ void player_renderer::draw_equipment(const game::appearance& look, std::span<con
 
 	for (const equipped_visual* piece : order)
 	{
-		draw_worn_piece(*piece, item_sprite, frame, x, y);
+		draw_worn_piece(*piece, item_sprite, frame, x, y, alpha);
 	}
 }
 

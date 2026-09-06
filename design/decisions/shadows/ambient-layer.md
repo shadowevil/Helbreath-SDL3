@@ -28,7 +28,7 @@ _Split out of `design/decisions/shadows.md` to keep lookups cheap; this is still
   near-minus-far delta scaled by (1 - time_strength), so it FADES AWAY WITH THE DAY automatically and is
   the light layer's first real light pool - torches reuse the exact same mechanism.
   **The field starts BLACK; the sun and the moon are emitters (2026-07-27, phase 2 of
-  design/plans/lighting-rework-design.md).** The layer no longer clears to a blended ambient colour: it clears
+  design/plans/partial/lighting-rework-design.md).** The layer no longer clears to a blended ambient colour: it clears
   to BLACK and the sun and the moon ADD full-view fills into it (`renderer::add_light_fill`, an
   SDL_BLENDMODE_ADD fill over the whole buffer; `light_source::sun_fill_color` / `moon_fill_color`,
   the constants renamed light_ambient_day -> light_sun_fill and light_ambient_night_far ->
@@ -46,7 +46,7 @@ _Split out of `design/decisions/shadows.md` to keep lookups cheap; this is still
   the merge scratch, the lamp pools, the player's pool and every post-composite tier are untouched and
   need no re-scaling: the buffer they each begin against is the same one as before.
   **The night-vision pool becomes the player's FOCUS LIGHT, an emitter of its own (2026-07-27, phase 2 of
-  design/plans/lighting-rework-design.md).** Renamed for what it actually is: a deliberate ARTIFICIAL,
+  design/plans/partial/lighting-rework-design.md).** Renamed for what it actually is: a deliberate ARTIFICIAL,
   non-diegetic light whose job is to draw the eye to where the player is (user) - not night vision, not
   anything the world is holding. The near-minus-far delta had to go: the inversion moved the far level
   onto the moon's fill, so the pool was quietly subtracting a CELESTIAL constant, and the scheduled
@@ -66,7 +66,7 @@ _Split out of `design/decisions/shadows.md` to keep lookups cheap; this is still
   outside the merge scratch, never through the celestial fill). It also takes no sky_keep, which the
   inversion turned from an inconsistency into the correct behaviour: gloom occludes the sky, and an
   artificial light is not in the sky.
-- **REMOVED 2026-07-28** (design/plans/lighting-rework-design.md 1a, user: "I do not want any lights in the
+- **REMOVED 2026-07-28** (design/plans/partial/lighting-rework-design.md 1a, user: "I do not want any lights in the
   world that is not part of the 1 field"): everything in this entry - the placed lamps, their floor
   pools, source halos, flame cores, the multi-head melt, the data-driven emitter table and loader, and
   the lamp half of the shadow path - is out of the client and will be re-authored as contributors to the

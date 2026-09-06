@@ -22,7 +22,7 @@ namespace hb::client
 
 // The client's per-frame EVENT JOURNAL: a fixed-capacity ring of everything worth noticing as it
 // happens, so a driving agent reads a trail instead of polling and missing everything between polls
-// (design/plans/agent_bridge_streaming.md, part 1).
+// (design/plans/completed/agent_bridge_streaming.md, part 1).
 //
 // It is deliberately NOT part of agent_bridge. Emission sites are spread across the client
 // (sound_manager, in_game_screen, world_connection, screen_manager, dialog_manager) and none of them

@@ -64,8 +64,10 @@ public:
 	[[nodiscard]] engagement get_engagement() const { return m_engagement; }
 	void set_engagement(engagement value) { m_engagement = value; }
 
-	// criminal counter: > 0 means flagged (red nameplate; an open target anyone may attack). Incremented
-	// only by KILLING a protected player (the kill triggers land with the PvP slice). Clamped at 0.
+	// criminal counter: > 0 means flagged (red nameplate; an open target anyone may attack; every entity
+	// reads back hostile to them - see relationship.h rule 0). Moved by the server ONLY: +1 for killing a
+	// protected player outside the mutual-combat window, -1 for each of the criminal's own deaths
+	// (world_runtime's judge_player_kill and kill_player). Clamped at 0.
 	[[nodiscard]] int get_criminal_count() const { return m_criminal_count; }
 	void set_criminal_count(int value) { m_criminal_count = std::max(0, value); }
 	[[nodiscard]] bool is_criminal() const { return m_criminal_count > 0; }

@@ -1044,7 +1044,7 @@ bool chat_overlay::handle_event(const event& incoming)
 			// that keystroke and the character never enters the field, so no stray invoker is ever on
 			// screen. That is a rule about the TABLE (chat_channel_invokers), not about the bang - and a
 			// leading backslash escapes it, so a say line can still begin with one when that is what was
-			// meant (design/plans/chat_system.md, the input line).
+			// meant (design/plans/completed/chat_system.md, the input line).
 			if (incoming.text.size() == 1 && handle_invoker_text(incoming.text.front()))
 			{
 				return true;

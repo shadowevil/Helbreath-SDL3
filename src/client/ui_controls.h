@@ -80,6 +80,17 @@ public:
 
 	// Measures + positions the tabs with their top-left at (left, top). Call when the dialog moves.
 	void layout(int left, int top, font& label_font, sprite& kit);
+	// One tab's laid-out hit rect (empty before the first layout, or for an index out of range), and its
+	// label. For a caller that must REPORT the strip rather than draw it - the agent bridge's widget
+	// discovery, which hands back the rects the strip already hit-tests against.
+	[[nodiscard]] rect rect_at(std::size_t index) const
+	{
+		return index < m_rects.size() ? m_rects[index] : rect{};
+	}
+	[[nodiscard]] std::string_view label_at(std::size_t index) const
+	{
+		return index < m_labels.size() ? std::string_view(m_labels[index]) : std::string_view{};
+	}
 	[[nodiscard]] int height() const { return m_height; }
 	[[nodiscard]] int total_width() const { return m_total_width; }
 
@@ -200,6 +211,10 @@ public:
 	void set_value(bool on) { m_value = on; }
 	[[nodiscard]] bool value() const { return m_value; }
 	void set_bounds(const rect& row) { m_row = row; } // the clickable row (box + label)
+	// Where the row currently is - the counterpart to set_bounds, matching what slider and dropdown
+	// already expose. For a caller that has to REPORT a control's rect rather than place it (the agent
+	// bridge's widget discovery).
+	[[nodiscard]] const rect& bounds() const { return m_row; }
 	// Draw the checkbox at the row's RIGHT edge with the label left, instead of the default
 	// box-then-label reading order. For a settings list, where every control shares one right margin so
 	// the eye runs down a single column - a left-hand checkbox would be the one thing breaking it.

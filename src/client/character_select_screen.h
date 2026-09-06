@@ -29,6 +29,9 @@ public:
 	void handle_event(const event& incoming) override;
 	void update(double step_seconds) override;
 	void render(renderer& target) override;
+#ifdef DEF_CLAUDE_TESTING
+	[[nodiscard]] std::vector<agent_widget> agent_widgets() override;
+#endif
 
 private:
 	enum class panel_mode : std::uint8_t

@@ -237,7 +237,7 @@ int run(int argc, char** argv)
 	// the shared world.db, opened for the char-select cache AND to resolve each character's equipped item ids
 	// into display ids for the dressed slot-doll: char-select is pre-world, so the login server is the only one
 	// that can serve the archetype_presets + loc_archetype resources the creation screen needs
-	// (design/plans/cache-system.md). Opened WITHOUT a migrations dir: the WORLD server owns world.db migrations,
+	// (design/plans/partial/cache-system.md). Opened WITHOUT a migrations dir: the WORLD server owns world.db migrations,
 	// so the login server must never be a second migrator (that raced the world server at startup - a fresh
 	// world.db that is not yet migrated simply yields an empty cache here, and the client keeps its built-ins).
 	// Optional - if it cannot be opened at all the cache serves nothing and dolls show no gear; login is fine.

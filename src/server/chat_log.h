@@ -16,7 +16,7 @@
 namespace hb::server
 {
 
-// The chat moderation log (design/plans/chat_system.md, phase 8).
+// The chat moderation log (design/plans/completed/chat_system.md, phase 8).
 //
 // A 90-day record of every line a player TRIED to say, accepted or refused, written by the world
 // server to disk as JSONL - one JSON object per line, one file per UTC day, at
@@ -79,7 +79,7 @@ enum class chat_reject_reason : std::uint8_t
 	empty,
 	traveler_faction,
 	bad_channel,
-	// A dead player speaks on NEITHER channel (design/plans/chat_system.md). Appended rather than
+	// A dead player speaks on NEITHER channel (design/plans/completed/chat_system.md). Appended rather than
 	// slotted beside traveler_faction so no existing value renumbers - the numbers never reach the
 	// file (the strings do), but a stable enum is cheaper than checking that every time.
 	dead,

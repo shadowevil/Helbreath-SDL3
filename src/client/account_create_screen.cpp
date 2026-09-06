@@ -13,6 +13,8 @@
 #include "shared/util/log.h"
 
 #include <exception>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -263,5 +265,38 @@ void account_create_screen::render(renderer& target)
 
 	m_overlay.render(target);
 }
+
+#ifdef DEF_CLAUDE_TESTING
+std::vector<agent_widget> account_create_screen::agent_widgets()
+{
+	// same rects button_at / the text boxes hit-test against, same lang.json strings render draws
+	const bool live = !m_overlay.is_active(); // the modal overlay swallows everything while it is up
+	std::vector<agent_widget> out;
+	const std::string_view field_ids[4] = {"account_create.account", "account_create.password",
+	                                       "account_create.confirm", "account_create.email"};
+	const std::string_view field_labels[4] = {lang::get("account.username"), lang::get("account.password"),
+	                                          lang::get("account.confirm_password"),
+	                                          lang::get("account.email")};
+	const text_box* fields[4] = {&m_username, &m_password, &m_confirm, &m_email};
+	for (int i = 0; i < 4; ++i)
+	{
+		add_widget_value(out, std::string(field_ids[i]), widget_kind::text_field, field_labels[i],
+		                 fields[i]->bounds(), field_value(fields[i]->get_value(), fields[i]->is_masked()),
+		                 live);
+	}
+	const std::string_view button_ids[3] = {"account_create.create", "account_create.clear",
+	                                        "account_create.cancel"};
+	const std::string_view button_labels[3] = {lang::get("account.button_create"),
+	                                           lang::get("account.button_clear"),
+	                                           lang::get("account.button_cancel")};
+	for (int i = 0; i < 3; ++i)
+	{
+		add_widget(out, std::string(button_ids[i]), widget_kind::button, button_labels[i],
+		           rect{button_xs[i], button_y, button_width, button_height}, live);
+	}
+	set_widget_owner(out, 0, "screen:account_create");
+	return out;
+}
+#endif
 
 } // namespace hb::client

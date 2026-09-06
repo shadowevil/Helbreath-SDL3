@@ -8,6 +8,9 @@
 
 #include "shared/util/claude_testing.h" // DEF_CLAUDE_TESTING must be defined consistently for the struct
 
+#include "agent_widget.h" // gated internally by DEF_CLAUDE_TESTING (agent_widgets below)
+
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <string>
@@ -266,6 +269,22 @@ public:
 		return "{}";
 	}
 
+	// Agent-bridge identity: WHICH character this client is playing. get_state could name the active
+	// SCREEN but never the player, so a multi-client run could not attribute a journal trail, a
+	// screenshot or a failure to a character - and eight identically-bodied characters standing on one
+	// tile are indistinguishable without it. Empty name / 0 id = this screen is not playing a character
+	// (menus, character select). Debug/testing builds only.
+	struct agent_identity
+	{
+		std::string character;       // the character name, as the world server knows it
+		std::uint32_t object_id = 0; // the local player's world object id (0 before spawn)
+	};
+
+	[[nodiscard]] virtual agent_identity agent_local_identity() const
+	{
+		return {};
+	}
+
 	// Agent-bridge testing kill (agent_bridge.h kill_player command): ASK THE SERVER to kill this
 	// character, so that anything gated on player death is reachable from a test at all. The screen
 	// sends net::debug_kill_request and sets NOTHING locally - death comes back over the wire by the
@@ -274,6 +293,20 @@ public:
 	[[nodiscard]] virtual bool agent_debug_kill()
 	{
 		return false;
+	}
+
+	// Agent-bridge WIDGET DISCOVERY (agent_widget.h; agent_bridge.h `widgets` / `widget_click`): the
+	// interactive controls this screen is showing right now, in LOGICAL coordinates - the same space a
+	// click takes - so a test can name a button instead of remembering where it was drawn. A screen
+	// reports the rects it ALREADY computes for its own hit-testing (login_screen::button_rect /
+	// checkbox_rect is the shape); there is no registry to keep in step, which is the point.
+	//
+	// A screen that also owns dialogs (the in-world screen) puts THEIR widgets first, front to back, so
+	// the list reads as "what a click would reach first". Default: nothing to report (splash, loading,
+	// and the exit screen, which has no widget at all - any key or click quits it).
+	[[nodiscard]] virtual std::vector<agent_widget> agent_widgets()
+	{
+		return {};
 	}
 #endif
 

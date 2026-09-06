@@ -26,7 +26,9 @@
 #include <cstdint>
 #include <exception>
 #include <format>
+#include <cstddef>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -67,6 +69,7 @@ constexpr int entry_inner_pad = 9; // a few px of breathing room so equipped dol
 constexpr int entry_w = (grid_interior.width - (grid_cols - 1) * entry_gap) / grid_cols;
 constexpr int entry_h = (grid_interior.height - (grid_rows - 1) * entry_gap) / grid_rows;
 // the standing doll's measured extent relative to its foot anchor (from the character art)
+constexpr std::uint8_t doll_opaque_alpha = 255; // the card dolls never fade (the corpse fade is an in-world thing)
 constexpr int doll_visible_h = 61;        // standing height in px
 constexpr int doll_top_above_anchor = 55; // visible top is this far above the foot anchor
 constexpr int doll_left_of_anchor = 11;   // visible left is this far left of the foot anchor
@@ -858,9 +861,11 @@ void character_select_screen::render(renderer& target)
 		const auto action = static_cast<std::uint8_t>(character.action());
 		const std::size_t frame = character.animation_frame();
 		const std::uint8_t facing = character.facing();
-		m_context.entities.draw_equipment_under_body(character.look(), worn, action, frame, doll_x, doll_y, facing);
+		m_context.entities.draw_equipment_under_body(character.look(), worn, action, frame, doll_x, doll_y,
+		                                             facing, doll_opaque_alpha);
 		m_slot_dolls[idx].render(m_context.entities);
-		m_context.entities.draw_equipment(character.look(), worn, action, frame, doll_x, doll_y, facing);
+		m_context.entities.draw_equipment(character.look(), worn, action, frame, doll_x, doll_y, facing,
+		                                  doll_opaque_alpha);
 
 		// the card text: big white name, then the smaller gray level and map lines stacked under it. map_name is
 		// the RAW internal map id (shown as-is until a map-name cache reaches the login phase).
@@ -914,5 +919,70 @@ void character_select_screen::render(renderer& target)
 
 	m_overlay.render(target);
 }
+
+#ifdef DEF_CLAUDE_TESTING
+std::vector<agent_widget> character_select_screen::agent_widgets()
+{
+	std::vector<agent_widget> out;
+	const bool live = !m_overlay.is_active();
+
+	// The two modal panels are drawn OVER the page and consume every event, so when one is up it is the
+	// only thing worth clicking: report it, and mark the page behind it disabled. Same order the event
+	// handler resolves them in, which is what makes the list read as "what a click reaches first".
+	if (m_mode == panel_mode::confirm_delete)
+	{
+		add_widget(out, "char_select.delete_yes", widget_kind::button, lang::get("charselect.button_yes"),
+		           rect{delete_yes_x, delete_buttons_y, query_button_width, query_button_height}, live);
+		add_widget(out, "char_select.delete_no", widget_kind::button, lang::get("charselect.button_no"),
+		           rect{delete_no_x, delete_buttons_y, query_button_width, query_button_height}, live);
+	}
+	else if (m_mode == panel_mode::change_password)
+	{
+		const text_box* fields[3] = {&m_old_password, &m_new_password, &m_confirm_password};
+		const std::string_view field_ids[3] = {"char_select.password_old", "char_select.password_new",
+		                                       "char_select.password_confirm"};
+		for (int i = 0; i < 3; ++i)
+		{
+			// the labels sit one row ABOVE the fields (row 0 is the account line), matching the draw
+			add_widget_value(out, std::string(field_ids[i]), widget_kind::text_field,
+			                 lang::get(password_label_ids[i + 1]), fields[i]->bounds(),
+			                 field_value(fields[i]->get_value(), fields[i]->is_masked()), live);
+		}
+		add_widget(out, "char_select.password_change", widget_kind::button,
+		           lang::get("charselect.button_change"),
+		           rect{password_change_x, password_buttons_y, query_button_width, query_button_height},
+		           live);
+		add_widget(out, "char_select.password_cancel", widget_kind::button, lang::get("account.button_cancel"),
+		           rect{password_cancel_x, password_buttons_y, query_button_width, query_button_height},
+		           live);
+	}
+
+	// the character grid: a slot with no character in it is drawn but inert, so it is reported disabled
+	// rather than omitted - "the roster is short" and "the slot is dead" are different findings. The
+	// label is the character's own name, which is server-authored and shown raw on purpose.
+	const bool page_live = live && m_mode == panel_mode::none;
+	const std::size_t filled = m_slot_dolls.size();
+	for (int slot = 0; slot < slot_count; ++slot)
+	{
+		const bool has_character = static_cast<std::size_t>(slot) < filled;
+		const std::string_view name =
+			has_character ? std::string_view(m_context.session.characters[static_cast<std::size_t>(slot)].name)
+			              : std::string_view{};
+		add_widget_value(out, "char_select.slot" + std::to_string(slot), widget_kind::slot, name,
+		                 entry_rect(slot), std::string(checkbox_value(slot == m_selected_slot)),
+		                 page_live && has_character);
+	}
+	const std::string_view nav_ids[button_count] = {"char_select.start", "char_select.new",
+	                                                "char_select.delete", "char_select.change_password",
+	                                                "char_select.log_out"};
+	for (int i = 0; i < button_count; ++i)
+	{
+		add_widget(out, std::string(nav_ids[i]), widget_kind::button, lang::get(nav_button_ids[i]),
+		           nav_button_rect(i), page_live);
+	}
+	set_widget_owner(out, 0, "screen:character_select");
+	return out;
+}
+#endif
 
 } // namespace hb::client

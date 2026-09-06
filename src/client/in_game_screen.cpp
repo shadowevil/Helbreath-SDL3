@@ -205,6 +205,14 @@ constexpr std::string_view spell_charge_effect = "energy_ball_8";
 // cast), so the manifest stays the one place a sound is chosen. This is only the clip's natural length,
 // which is what a rate scaled to the cast has to be computed against.
 constexpr double spell_charge_sound_seconds = 2.0;
+#ifdef DEF_CLAUDE_TESTING
+// The CLOSED set of reasons a world click is dropped by a cast in flight, as they appear in
+// client.warnings / cast_click_ignored. Both swallows happen on the same wind-up and share one event
+// type - the reason is what tells them apart, so it is a named token rather than a literal at the
+// call site (the same shape sound_manager's refusal reasons take).
+constexpr std::string_view cast_ignored_charging = "charging";           // left click: the cast/target was dropped
+constexpr std::string_view cast_ignored_cancel_too_early = "cancel_too_early"; // right click: cancel is not offered yet
+#endif
 constexpr int cursor_frame_actionable = 6;  // an interactable keeper (shop/quest)
 constexpr int cursor_frame_hourglass = 8;   // input blocked (warps/transitions)
 // the grab hand flips between its two frames every this many seconds while hovering a ground item
@@ -379,6 +387,16 @@ constexpr double attack_impact_fraction = 0.45;
 // corpse fade-out: once the server retires a slain creature (entity_vanished), its body fades over this
 // long instead of popping. The server holds the corpse for combat.corpse_linger_seconds before that.
 constexpr double corpse_fade_seconds = 0.5;
+
+// --- movement reconciliation (a rejected step) ---
+// How far a correction may be GLIDED rather than snapped, in tiles (Chebyshev, from where the player is
+// currently DRAWN to the authoritative tile). Under this it is a rubber-band worth smoothing; at or past
+// it the gap is a warp or a real desync and set_tile's teleport is the honest answer - the same line
+// entity::begin_slide already draws for remote entities at slide_snap_distance_tiles.
+constexpr double move_correction_glide_max_tiles = 1.0;
+// How long that glide takes. About a step-time: snapped, a half-tile rubber-band reads as a bug; glided
+// over this it reads as a stumble.
+constexpr double move_correction_glide_seconds = 0.2;
 
 // easing for the damage-number pop (slight overshoot) and the graceful slide (decelerating)
 [[nodiscard]] double ease_out_back(double t)
@@ -1184,6 +1202,7 @@ private:
 	case msg::entity_vanished:
 	case msg::entity_stopped:
 	case msg::entity_equipment_updated:
+	case msg::entity_status_changed:
 	case msg::object_appeared:
 	case msg::object_vanished:
 	case msg::ground_item_appeared:
@@ -1229,7 +1248,7 @@ in_game_screen::in_game_screen(screen_context& context, std::string world_host,
 	{ send_npc_choice_request(guid, id); };
 	m_npc_bar.on_leave = [this](std::uint32_t guid) { send_npc_leave_request(guid); };
 	// the chat input line goes straight to the wire; nothing is echoed locally, so a sent line only
-	// appears once the server broadcasts it back (design/plans/chat_system.md)
+	// appears once the server broadcasts it back (design/plans/completed/chat_system.md)
 	m_chat.on_send = [this](hb::shared::net::chat_channel channel, const std::string& text)
 	{ send_chat_request(channel, text); };
 	// say never enters the log - it goes over the speaker's head instead, anchored to their entity
@@ -1244,7 +1263,7 @@ in_game_screen::in_game_screen(screen_context& context, std::string world_host,
 		mark_enter_failed();
 		return;
 	}
-	// prime the world-enter content cache FIRST, before the world_enter claim (design/plans/cache-system.md):
+	// prime the world-enter content cache FIRST, before the world_enter claim (design/plans/partial/cache-system.md):
 	// the server processes messages in order, so answering the cache handshake before world entry guarantees
 	// the items/creatures caches (and localization) are applied on this client BEFORE the inventory snapshot
 	// and the entity stream arrive - both now resolve their definitions (display/name) from those caches by
@@ -1711,7 +1730,7 @@ void in_game_screen::draw_firefly(renderer& target, float art_left, float art_to
 
 shadow_projection in_game_screen::combined_projection_at(double world_x, double world_y) const
 {
-	// THE DOMINANT LIGHT WINS LOCALLY (design/plans/lighting-rework.md 6). Every emitter is scored at the
+	// THE DOMINANT LIGHT WINS LOCALLY (design/plans/partial/lighting-rework.md 6). Every emitter is scored at the
 	// CASTER's own position - the celestial claim against each local one falling off with distance - and
 	// the strongest casts. So standing under a lamp at night genuinely swings your shadow away from it,
 	// and walking out of its pool hands you back to the moon.
@@ -2063,15 +2082,24 @@ void in_game_screen::build_draw_items(double extra_seconds)
 		{
 			continue; // outside the object render radius
 		}
-		items.push_back({object.tile_y, object.tile_x, 0, &object, nullptr});
+		items.push_back({live_draw_band, object.tile_y, object.tile_x, 0, &object, nullptr});
 	}
 	for (const auto& remote : m_remote_entities)
 	{
 		const game::entity& other = *remote.second.sim;
-		items.push_back({other.tile_y(), other.tile_x(), 1, nullptr, &other, remote.second.is_creature,
+		// A CORPSE JOINS THE BAND UNDER EVERYTHING (draw_item, header). `dead` is the marker, not the
+		// fade clock: fade_elapsed only starts once the SERVER retires the body, so a player killed and
+		// left lying - the case the report was shot from - holds its dying pose with no fade running at
+		// all. `dead` is set on every path a body arrives by (the killing attack_event, an entity_status
+		// the observer catches up on, and an entity_appeared already flagged dead) and cleared on revive.
+		items.push_back({remote.second.dead ? corpse_draw_band : live_draw_band, other.tile_y(),
+		                 other.tile_x(), 1, nullptr, &other, remote.second.is_creature,
 		                 remote.second.fade_elapsed});
 	}
-	items.push_back({m_player.tile_y(), m_player.tile_x(), 1, nullptr, &m_player});
+	// the local body follows the same rule - m_player_dead is its own dead marker (mark_local_player_dead
+	// sets it; the revive warp clears it)
+	items.push_back({m_player_dead ? corpse_draw_band : live_draw_band, m_player.tile_y(),
+	                 m_player.tile_x(), 1, nullptr, &m_player});
 	// ground items: only the TOP (highest z) item per tile is drawn; the rest are buried under it. tie 0
 	// (like a ground decal) so an entity (tie 1) on the same tile stands in front of it.
 	std::unordered_map<std::uint32_t, const ground_item*> ground_tops; // packed (x<<16|y) -> top item
@@ -2157,8 +2185,14 @@ void in_game_screen::build_draw_items(double extra_seconds)
 	// not encode it: a volley pushes shot-major, so layers interleave by shot, and a one_per_tile refresh
 	// reuses an existing slot while its siblings append. Sorting on the authored index fixes both.
 	// Still stable, so equal-order items (everything that is not a spell layer) keep their gather order.
+	//
+	// draw_band leads, and it is the ONLY key that outranks the row: a dead entity draws behind every
+	// other renderable in the pass, on any row (user rule). Corpses still sort against EACH OTHER by
+	// row inside their own band, and the depth stamp and the shadow field walk this same list in this
+	// same order, so all three passes agree without either of them learning what a corpse is.
 	std::ranges::stable_sort(items, [](const draw_item& a, const draw_item& b)
 	{
+		if (a.draw_band != b.draw_band) return a.draw_band < b.draw_band;
 		if (a.tile_y != b.tile_y) return a.tile_y < b.tile_y;
 		if (a.tile_x != b.tile_x) return a.tile_x < b.tile_x;
 		if (a.tie != b.tie) return a.tie < b.tie;
@@ -2724,30 +2758,38 @@ void in_game_screen::draw_world_sprites(renderer& target, double extra_seconds)
 					                              m_camera.to_screen_y(g.world_y), alpha);
 				}
 			}
-			if (item.fade_elapsed >= 0.0)
+			// a corpse the server has retired fades out (alpha 1 -> 0 over corpse_fade_seconds) instead of
+			// popping; no shadow past the start, since a fading body should not keep a crisp shadow.
+			// THE GEAR FADES WITH IT. The fade used to be the `if` half of a branch whose `else` was the
+			// only place equipment was drawn, so a slain player stripped naked the instant the server
+			// retired them - and did it at full opacity, because player_renderer had no draw_with_alpha
+			// and the base discarded the alpha. Both halves now run the same three passes, and the alpha
+			// is the only difference between them.
+			const std::uint8_t alpha =
+				item.fade_elapsed >= 0.0
+					? static_cast<std::uint8_t>(std::lround(
+						  (1.0 - std::clamp(item.fade_elapsed / corpse_fade_seconds, 0.0, 1.0)) * 255.0))
+					: entity_opaque_alpha;
+			// the worn list was resolved once in build_draw_items - three passes read it now, and the
+			// depth stamp runs before this one, so it could not be built here any more
+			const std::span<const equipped_visual> worn = worn_of(item);
+			// under-body layer (a back-facing cape) draws between the shadow and the body so the body
+			// then occludes it; the rest of the gear draws over the body just below.
+			if (!worn.empty())
 			{
-				// a slain creature's corpse, fading out: alpha 1 -> 0 over corpse_fade_seconds, no shadow
-				// past the start (a fading body should not keep a crisp shadow)
-				const double t = std::clamp(item.fade_elapsed / corpse_fade_seconds, 0.0, 1.0);
-				const auto alpha = static_cast<std::uint8_t>(std::lround((1.0 - t) * 255.0));
-				compositor.draw_with_alpha(*item.entity, screen_x, screen_y, alpha);
+				draw_player_equipment_under(*item.entity, worn, screen_x, screen_y, alpha);
+			}
+			if (alpha == entity_opaque_alpha)
+			{
+				compositor.draw(*item.entity, screen_x, screen_y);
 			}
 			else
 			{
-				// the worn list was resolved once in build_draw_items - three passes read it now, and the
-				// depth stamp runs before this one, so it could not be built here any more
-				const std::span<const equipped_visual> worn = worn_of(item);
-				// under-body layer (a back-facing cape) draws between the shadow and the body so the body
-				// then occludes it; the rest of the gear draws over the body just below.
-				if (!worn.empty())
-				{
-					draw_player_equipment_under(*item.entity, worn, screen_x, screen_y);
-				}
-				compositor.draw(*item.entity, screen_x, screen_y);
-				if (!worn.empty())
-				{
-					draw_player_equipment(*item.entity, worn, screen_x, screen_y);
-				}
+				compositor.draw_with_alpha(*item.entity, screen_x, screen_y, alpha);
+			}
+			if (!worn.empty())
+			{
+				draw_player_equipment(*item.entity, worn, screen_x, screen_y, alpha);
 			}
 		}
 	}
@@ -2778,18 +2820,19 @@ std::vector<equipped_visual> in_game_screen::build_worn(std::span<const panel_it
 }
 
 void in_game_screen::draw_player_equipment(const game::entity& subject, std::span<const equipped_visual> worn,
-                                           int x, int y)
+                                           int x, int y, std::uint8_t alpha)
 {
 	if (worn.empty())
 	{
 		return;
 	}
 	m_context.entities.draw_equipment(subject.look(), worn, static_cast<std::uint8_t>(subject.action()),
-	                                  subject.animation_frame(), x, y, subject.facing());
+	                                  subject.animation_frame(), x, y, subject.facing(), alpha);
 }
 
 void in_game_screen::draw_player_equipment_under(const game::entity& subject,
-                                                 std::span<const equipped_visual> worn, int x, int y)
+                                                 std::span<const equipped_visual> worn, int x, int y,
+                                                 std::uint8_t alpha)
 {
 	if (worn.empty())
 	{
@@ -2797,7 +2840,7 @@ void in_game_screen::draw_player_equipment_under(const game::entity& subject,
 	}
 	m_context.entities.draw_equipment_under_body(subject.look(), worn,
 	                                             static_cast<std::uint8_t>(subject.action()),
-	                                             subject.animation_frame(), x, y, subject.facing());
+	                                             subject.animation_frame(), x, y, subject.facing(), alpha);
 }
 
 void in_game_screen::register_dialogs()
@@ -3475,21 +3518,63 @@ std::string in_game_screen::drop_confirm_message(std::uint64_t guid) const
 	return std::string(lang::get("world.drop_confirm_generic"));
 }
 
-bool in_game_screen::attackable_target(const game::entity& target) const
+bool in_game_screen::zone_blocks_damage(const game::entity& target) const
 {
-	if (target.is_invulnerable())
+	// in a no-combat zone (the whole map, or a per-tile no-damage pad under either party) a swing does no
+	// damage at all, so it is not a target. The server is the real authority that no-ops it; this keeps the
+	// cursor from advertising a sword that would do nothing.
+	return !m_map_damage_allowed || m_map.is_nodamage(m_player.tile_x(), m_player.tile_y()) ||
+	       m_map.is_nodamage(target.tile_x(), target.tile_y());
+}
+
+bool in_game_screen::attackable_target(const remote_entity& remote) const
+{
+	if (remote.sim == nullptr || remote.dead)
 	{
-		return false; // a keeper is never attackable (Ctrl does not override this)
+		return false; // a corpse is identifiable (read who died) but never a target; the server refuses too
 	}
-	const game::relationship rel =
-		game::compute_relationship(identity_of(m_player, true), identity_of(target, false));
-	if (rel == game::relationship::enemy)
+	const game::entity& target = *remote.sim;
+	if (zone_blocks_damage(target))
 	{
-		return true; // a hostile target: attack freely
+		return false;
 	}
-	// neutral / same-faction: only with Ctrl held (the force-attack). Ctrl is REQUIRED for any swing at a
-	// non-hostile target - Alt/Shift alone do not arm it.
-	return m_context.ctrl_down;
+	// THE KIND MATTERS, and this is where it used to be thrown away: the predicate took a bare entity and
+	// flattened every target as a CREATURE, so compute_relationship took the creature rule instead of the
+	// PvP one - a criminal same-faction player read FRIENDLY and a criminal traveler read NEUTRAL, silently
+	// dropping the whole open-target mechanic. remote_entity knows the kind, so it is passed in.
+	const game::combatant_identity target_identity = identity_of(target, !remote.is_creature);
+	// the SHARED permission rule - the same function the server's damage gate calls, so the cursor's
+	// affordance and the server's verdict cannot disagree (an invulnerable keeper, traveler immunity and
+	// the civilian opt-out all resolve inside it).
+	const game::attack_permission permission =
+		game::attack_permission_of(identity_of(m_player, true), target_identity);
+	if (permission == game::attack_permission::forbidden)
+	{
+		return false; // the force modifier does not open this one (a keeper, or a PvP immunity)
+	}
+	// THE CLIENT-ONLY RULE, ported from the original's own click gate (reference/original/Client/Game.cpp
+	// :31884 - `if ((sObjectType>=1) && (sObjectType<=6) && (m_bForceAttack==false)) break;`, sitting right
+	// after the `_iGetFOE(...) >= 0` foe test, where object types 1..6 are the player body types): ANY
+	// PLAYER target needs the force modifier - an enemy-faction one and a criminal included. Not in
+	// attack_permission_of - that answers "may this damage happen", which for enemy-faction PvP is still
+	// yes, and the server must keep saying yes. This is an INPUT gate: it stops a mis-click during a mob
+	// fight from opening PvP. The two stay in agreement because it only ever narrows - the client asks for
+	// strictly fewer swings than the server would permit, never one the server would refuse - and because
+	// send_attack_request carries the same armed flag, so a swing that passes here also passes the
+	// server's needs_force gate.
+	if (permission == game::attack_permission::needs_force || !remote.is_creature)
+	{
+		return force_attack_armed();
+	}
+	return true;
+}
+
+bool in_game_screen::force_attack_armed() const
+{
+	// The latched Ctrl+A mode, or Ctrl held as its immediate alias. THE one reading of "force is on":
+	// the cursor affordance, the click gate and the attack_request flag all come through here, so they
+	// cannot disagree about it (they did - see send_attack_request).
+	return m_force_attack || m_context.ctrl_down;
 }
 
 int in_game_screen::cursor_frame() const
@@ -3520,35 +3605,29 @@ int in_game_screen::cursor_frame() const
 	{
 		return cursor_frame_cast;
 	}
-	// over a creature: the frame follows the relationship (the same computation as the nameplate color)
-	if (m_hovered_creature_id != 0)
+	// over a streamed entity - player or creature: the frame reads the FRAME'S PICK and re-derives nothing.
+	// This used to re-run its own `is_creature && !dead` filter, a second copy of the hover pick's, which
+	// is why relaxing the hover filter alone would still have left the attack cursor off a player.
+	if (m_cursor_pick.identifiable)
 	{
-		const auto found = m_remote_entities.find(m_hovered_creature_id);
-		if (found != m_remote_entities.end() && found->second.is_creature && !found->second.dead)
+		if (const remote_entity* hovered = remote_of(m_cursor_pick.id); hovered != nullptr)
 		{
-			// in a no-combat zone (the whole map, or a per-tile no-damage pad under the player or target) a
-			// swing does no damage, so the attack cursor is suppressed (the server is the real authority that
-			// no-ops it). The keeper/actionable + default cases below are unaffected.
-			const game::entity& sim = *found->second.sim;
-			const bool zone_no_damage = !m_map_damage_allowed ||
-			                            m_map.is_nodamage(m_player.tile_x(), m_player.tile_y()) ||
-			                            m_map.is_nodamage(sim.tile_x(), sim.tile_y());
-			// the sword shows exactly when a swing would land (attackable_target): a hostile target, or a
-			// neutral/same-faction one with Ctrl held. A keeper shows the actionable frame; everything else
-			// passive shows the plain pointer. The cursor, the click gate, and the swing all share this rule.
-			if (!zone_no_damage && attackable_target(sim))
+			// the sword shows exactly when a swing would land (the pick's target verdict); a keeper or a
+			// talkable NPC shows the actionable frame; everything else passive shows the plain pointer. The
+			// cursor, the click gate and the swing all read one verdict.
+			if (m_cursor_pick.attackable)
 			{
 				return cursor_frame_sword;
 			}
-			if (npc_interactable(found->second))
+			if (m_cursor_pick.interactable)
 			{
 				return cursor_frame_actionable; // a talkable NPC: a click opens the conversation
 			}
-			if (sim.is_invulnerable())
+			if (hovered->sim != nullptr && hovered->sim->is_invulnerable())
 			{
 				return cursor_frame_actionable; // a keeper: interact, never attack
 			}
-			return cursor_frame_default; // passive: plain pointer
+			return cursor_frame_default; // passive (a corpse included): plain pointer
 		}
 	}
 	// hovering a ground item (and not a creature): the grab hand, animating between its two frames
@@ -3644,7 +3723,7 @@ void in_game_screen::draw_ground_item_labels(renderer& target)
 			continue;
 		}
 		// the item name, localized through the content cache (key 'item.<internal>.name'); falls back to the
-		// raw internal name until the cache delivers it (design/plans/cache-system.md).
+		// raw internal name until the cache delivers it (design/plans/partial/cache-system.md).
 		std::string text = m_context.content.localization().resolve(
 			hb::shared::game::localization::ns_item, slot.top->item_name,
 			hb::shared::game::localization::field_name, slot.top->item_name);
@@ -3685,7 +3764,7 @@ bool in_game_screen::say_anchor(std::uint32_t speaker_id, double extra_seconds, 
 	}
 	if (subject == nullptr)
 	{
-		return false; // we do not know this entity: no bubble (design/plans/chat_system.md)
+		return false; // we do not know this entity: no bubble (design/plans/completed/chat_system.md)
 	}
 	// the INTERPOLATED foot position, so the bubble slides with the sprite rather than snapping from
 	// tile to tile; say_bubble_foot_offset lifts the text off it to where the original put it
@@ -3713,12 +3792,10 @@ void in_game_screen::draw_entity_overlays(renderer& target, double extra_seconds
 {
 	const float zoom = m_camera_zoom;
 
-	// hover/target: the topmost creature whose silhouette the cursor is on (its name is the only one shown)
-	m_hovered_creature_id = 0;
-	if (const game::entity* hovered = creature_at_cursor(m_context.mouse_x, m_context.mouse_y))
-	{
-		m_hovered_creature_id = hovered->id();
-	}
+	// hover/target: the FRAME'S PICK (resolved once in update(), before anything reads it) - the topmost
+	// streamed entity whose silhouette the cursor is on. Its name is the only one shown, and it is shown
+	// for a player and for a corpse too: identifying is a different question from targeting, and reading
+	// who died is exactly what a body answers in a game with no killfeed.
 
 	// nameplate of the entity under the cursor (the original's hover-to-see behaviour), two lines drawn just
 	// BELOW it: line 1 the NAME (white, red if a criminal player), line 2 the FACTION (Traveler / Neutral /
@@ -3909,7 +3986,13 @@ void in_game_screen::spawn_damage_number(int amount, double foot_world_x, double
 #endif
 }
 
-const game::entity* in_game_screen::creature_at_cursor(int logical_x, int logical_y)
+const remote_entity* in_game_screen::remote_of(std::uint32_t object_id) const
+{
+	const auto found = m_remote_entities.find(object_id);
+	return found != m_remote_entities.end() ? &found->second : nullptr;
+}
+
+cursor_pick in_game_screen::pick_at(int logical_x, int logical_y)
 {
 	// re-fit the cursor from the UI's 4:3 letterbox into the world's aspect (a no-op unless widescreen),
 	// then scale into the world view (native pixels) the entities draw in
@@ -3917,37 +4000,61 @@ const game::entity* in_game_screen::creature_at_cursor(int logical_x, int logica
 	const int cursor_view_x = static_cast<int>(std::lround(logical_x * m_camera_zoom));
 	const int cursor_view_y = static_cast<int>(std::lround(logical_y * m_camera_zoom));
 
-	const game::entity* best = nullptr;
+	// IDENTIFY: every streamed entity is a candidate - player or creature, living or dead. There is no
+	// filter in front of the hit test, exactly as the 1999 client contact-tested every drawn object and
+	// captured one focus record from it. Whether the thing may be SWUNG AT is a separate verdict, resolved
+	// once below on whatever the cursor actually landed on.
+	const remote_entity* best = nullptr;
 	int best_depth = std::numeric_limits<int>::min();
+	std::uint32_t best_id = 0;
 	for (const auto& entry : m_remote_entities)
 	{
 		const remote_entity& remote = entry.second;
-		if (!remote.is_creature || remote.dead)
+		if (remote.sim == nullptr)
 		{
-			// not a creature, or a creature CORPSE: a dead creature is untargetable (no hover nameplate, no
-			// attack cursor, no click-to-attack). The server also rejects attacks on a dead target. (Player
-			// corpses are a separate kind and will stay targetable for resurrection when that slice lands.)
 			continue;
 		}
-		const game::entity& creature = *remote.sim;
-		// hit-test against the position the creature is drawn at (sub-frame interpolation off is close
-		// enough for slow creatures, and the >= 5px margin absorbs the rest)
-		const world_point foot = entity_render_center(creature, 0.0, tile_pixels);
+		const game::entity& subject = *remote.sim;
+		// hit-test against the position the entity is drawn at (sub-frame interpolation off is close
+		// enough - the >= 5px margin absorbs the sub-pixel lag even for a running player)
+		const world_point foot = entity_render_center(subject, 0.0, tile_pixels);
 		const int rel_x = cursor_view_x - m_camera.to_screen_x(foot.x);
 		const int rel_y = cursor_view_y - m_camera.to_screen_y(foot.y);
-		if (!m_hitmask.hit_test(creature, rel_x, rel_y, creature_hit_margin_pixels))
+		// the KIND picks the art the mask is built from: a player has no registry display_id (it is 0, and
+		// 0 is a real creature id rather than a sentinel), so a player tested against the creature masks
+		// resolved another creature's silhouette and was unpickable with nothing logged.
+		if (!m_hitmask.hit_test(subject, !remote.is_creature, rel_x, rel_y, creature_hit_margin_pixels))
 		{
 			continue;
 		}
 		// the topmost in draw order (greater tile y, then x, draws last / on top) wins an overlap
-		const int depth = creature.tile_y() * depth_tile_stride + creature.tile_x();
+		const int depth = subject.tile_y() * depth_tile_stride + subject.tile_x();
 		if (depth > best_depth)
 		{
 			best_depth = depth;
-			best = &creature;
+			best = &remote;
+			best_id = entry.first;
 		}
 	}
-	return best;
+
+	cursor_pick pick;
+	if (best == nullptr)
+	{
+		return pick;
+	}
+	pick.id = best_id;
+	pick.is_player = !best->is_creature;
+	pick.dead = best->dead;
+	pick.identifiable = true;
+	pick.attackable = attackable_target(*best);
+	pick.interactable = npc_interactable(*best);
+	return pick;
+}
+
+void in_game_screen::update_cursor_pick()
+{
+	m_cursor_pick = pick_at(m_context.mouse_x, m_context.mouse_y);
+	m_hovered_creature_id = m_cursor_pick.id;
 }
 
 bool in_game_screen::tile_walkable(int tile_x, int tile_y) const
@@ -3970,11 +4077,17 @@ ground_probe in_game_screen::rain_ground_probe() const
 
 bool in_game_screen::tile_entity_occupied(int tile_x, int tile_y) const
 {
-	// any OTHER streamed entity (remote player or creature) standing on this tile - the same occupancy the
-	// server's move validation uses. The local player is never in m_remote_entities, so its own tile reads
-	// as free here (and find_path treats the start tile as standable regardless).
+	// any OTHER LIVE streamed entity (remote player or creature) standing on this tile - the same occupancy
+	// the server's move validation uses. The local player is never in m_remote_entities, so its own tile
+	// reads as free here (and find_path treats the start tile as standable regardless).
 	for (const auto& entry : m_remote_entities)
 	{
+		if (entry.second.sim == nullptr || entry.second.dead)
+		{
+			continue; // a corpse does not block the tile - the server says so too (1999 behavior), and a
+			          // client that disagreed made the ground where someone just died impassable to itself
+			          // alone, which is the client deciding an outcome the server had already decided.
+		}
 		const game::entity& other = *entry.second.sim;
 		if (other.tile_x() == tile_x && other.tile_y() == tile_y)
 		{
@@ -3998,13 +4111,31 @@ game::tile_coord in_game_screen::tile_at_screen(int screen_x, int screen_y) cons
 
 void in_game_screen::face_cursor(int screen_x, int screen_y)
 {
+	if (m_player_dead)
+	{
+		return; // dead: the corpse holds its dying pose until revive, and the server refuses a turn too
+	}
 	// turn to face the tile under the cursor, but only when it differs from the player's own tile
 	const game::tile_coord at = tile_at_screen(screen_x, screen_y);
-	if (at.x != m_player.tile_x() || at.y != m_player.tile_y())
+	if (at.x == m_player.tile_x() && at.y == m_player.tile_y())
 	{
-		m_player.set_direction(static_cast<std::uint8_t>(
-			game::direction_to(m_player.tile_x(), m_player.tile_y(), at.x, at.y)));
+		return;
 	}
+	const auto facing = static_cast<std::uint8_t>(
+		game::direction_to(m_player.tile_x(), m_player.tile_y(), at.x, at.y));
+	if (facing == m_player.facing())
+	{
+		return; // already facing that way: nothing to turn, and nothing to tell the server. A held right
+		        // button ticks this ten times a second, and re-sending the same facing every tick would be
+		        // pure fan-out - every observer would get a broadcast saying nothing changed.
+	}
+	// LOCAL ADOPTION, unlike the stance toggle: turn NOW and let the server's broadcast correct us. A turn is
+	// frequent and throttled, so a round trip before the sprite moves would put ~one RTT of lag on the single
+	// most twitch-responsive input in the game; a stance toggle is rare enough to afford the wait, this is not.
+	// Authority is not given up - a facing the server refuses (its own rate limit) is re-asserted by the
+	// entity_facing_changed it sends us, which poll_network applies over the local value.
+	m_player.set_direction(facing);
+	send_facing_change(facing);
 }
 
 void in_game_screen::issue_move_to(int tile_x, int tile_y)
@@ -4041,12 +4172,18 @@ void in_game_screen::issue_move_to(int tile_x, int tile_y)
 	}
 	m_move_goal = game::tile_coord{tile_x, tile_y};
 	m_has_move_goal = true;
-	// the tiles other entities occupy this instant, so the pathfinder routes AROUND them and never plans a
-	// step onto one (clicking an occupied tile walks the player as close as it can via the partial path)
+	// the tiles other LIVE entities occupy this instant, so the pathfinder routes AROUND them and never
+	// plans a step onto one (clicking an occupied tile walks the player as close as it can via the partial
+	// path). A corpse is skipped for the same reason tile_entity_occupied skips it - the server walks over
+	// one, so a path that detoured around it disagreed with the authority for no gain.
 	std::unordered_set<std::uint32_t> occupied;
 	occupied.reserve(m_remote_entities.size());
 	for (const auto& entry : m_remote_entities)
 	{
+		if (entry.second.sim == nullptr || entry.second.dead)
+		{
+			continue;
+		}
 		occupied.insert(pack_tile(entry.second.sim->tile_x(), entry.second.sim->tile_y()));
 	}
 	const map_passability map(m_map, occupied);
@@ -4077,8 +4214,13 @@ void in_game_screen::advance_along_path()
 	{
 		return;
 	}
-	// a step is ready to start once the current slide has finished (or the player is standing)
-	const bool slide_done = !m_player.is_moving() || m_player.move_progress() >= 1.0;
+	// A step is ready to start once the current RENDER SLIDE has finished. The slide's own clock is the
+	// gate, not the action: a STANDING player can still have a slide in flight - the authoritative
+	// correction after a rejected step glides back over one (reconcile_reject) - and this used to read
+	// "not moving" as "ready", which both cut that glide short and turned a rejected step into a fresh
+	// request every round trip instead of one per step-time. move_progress() returns 1.0 when there is no
+	// slide at all, so a genuinely idle player is still ready immediately.
+	const bool slide_done = m_player.move_progress() >= 1.0;
 	if (m_path_index >= m_path.size())
 	{
 		// arrived: stop walking once the final slide of a commanded move completes. Gated on an active
@@ -4209,9 +4351,12 @@ void in_game_screen::send_attack_request(std::uint32_t target_id, std::uint8_t a
 	request.target_id = target_id;
 	request.attack_type = attack_type;
 	request.stance = stance;
-	// Ctrl held forces a friendly swing (attack a same-faction/neutral player). Inert until PvP - the
-	// server still blocks travelers + invulnerable keepers - but plumbed so the flag is authoritative.
-	request.ctrl_attack = m_context.ctrl_down ? 1 : 0;
+	// The force modifier: it opens a swing at a target that is not hostile (the server's needs_force
+	// verdict). Read from the SAME pair attackable_target gates on - the latched Ctrl+A mode OR Ctrl held
+	// as its immediate alias. Reading only ctrl_down was a real split: with the latch armed and no key
+	// held, the cursor advertised the swing, the click sent it, and the server dropped it at its
+	// needs_force gate with nothing at all shown for the miss.
+	request.ctrl_attack = force_attack_armed() ? 1 : 0;
 	m_connection.queue(request.serialize());
 }
 
@@ -4348,7 +4493,7 @@ bool in_game_screen::pointer_on_self(int logical_x, int logical_y)
 	return tile.x == m_player.tile_x() && tile.y == m_player.tile_y();
 }
 
-bool in_game_screen::resolve_held_cursor(bool& on_self, bool& on_enemy, const game::entity*& enemy)
+bool in_game_screen::resolve_held_cursor(bool& on_self, bool& on_enemy, std::uint32_t& enemy_id)
 {
 	// Shared prologue for both held-action handlers: classify what the held cursor points at (self / an
 	// attackable enemy / neither) and enforce NON-STICKY targeting - the instant the cursor is no longer on the
@@ -4358,12 +4503,11 @@ bool in_game_screen::resolve_held_cursor(bool& on_self, bool& on_enemy, const ga
 	{
 		return false;
 	}
-	const int mx = m_context.mouse_x;
-	const int my = m_context.mouse_y;
-	on_self = pointer_on_self(mx, my);
-	enemy = on_self ? nullptr : creature_at_cursor(mx, my);
-	on_enemy = enemy != nullptr && attackable_target(*enemy);
-	if (m_attack_target_id != 0 && !(on_enemy && enemy->id() == m_attack_target_id))
+	on_self = pointer_on_self(m_context.mouse_x, m_context.mouse_y);
+	// the frame's pick, not a second hit test: identify and target were already resolved once this step
+	enemy_id = on_self ? 0 : m_cursor_pick.id;
+	on_enemy = enemy_id != 0 && m_cursor_pick.attackable;
+	if (m_attack_target_id != 0 && !(on_enemy && enemy_id == m_attack_target_id))
 	{
 		m_attack_target_id = 0; // cursor left the engaged target: stop attacking it (no sticky targeting)
 		m_pending_attack_id = 0;
@@ -4379,8 +4523,8 @@ void in_game_screen::update_held_left_action()
 	// carry out the throttled work.
 	bool on_self = false;
 	bool on_enemy = false;
-	const game::entity* enemy = nullptr;
-	if (!resolve_held_cursor(on_self, on_enemy, enemy))
+	std::uint32_t enemy_id = 0;
+	if (!resolve_held_cursor(on_self, on_enemy, enemy_id))
 	{
 		return; // a dead player takes no held action
 	}
@@ -4400,9 +4544,11 @@ void in_game_screen::update_held_left_action()
 	{
 		m_pickup_held = false;
 		m_mouse_held = false;
-		if (m_attack_target_id != enemy->id()) // engage a NEW target (abandons any prior chase inside engage_target)
+		const remote_entity* enemy = remote_of(enemy_id);
+		if (enemy != nullptr && enemy->sim != nullptr &&
+		    m_attack_target_id != enemy_id) // engage a NEW target (abandons any prior chase inside engage_target)
 		{
-			engage_target(*enemy, true);
+			engage_target(*enemy->sim, true);
 		}
 		return;
 	}
@@ -4423,8 +4569,8 @@ void in_game_screen::update_held_right_action()
 	// (handled by the right-hold facing block in update). Non-sticky targeting is shared via resolve_held_cursor.
 	bool on_self = false;
 	bool on_enemy = false;
-	const game::entity* enemy = nullptr;
-	if (!resolve_held_cursor(on_self, on_enemy, enemy))
+	std::uint32_t enemy_id = 0;
+	if (!resolve_held_cursor(on_self, on_enemy, enemy_id))
 	{
 		return; // a dead player takes no held action
 	}
@@ -4439,9 +4585,10 @@ void in_game_screen::update_held_right_action()
 	if (on_enemy)
 	{
 		m_pickup_held = false;
-		if (m_attack_target_id != enemy->id())
+		const remote_entity* enemy = remote_of(enemy_id);
+		if (enemy != nullptr && enemy->sim != nullptr && m_attack_target_id != enemy_id)
 		{
-			engage_target(*enemy, false); // stationary: right click never paths or dashes
+			engage_target(*enemy->sim, false); // stationary: right click never paths or dashes
 		}
 		return;
 	}
@@ -4532,7 +4679,12 @@ void in_game_screen::show_notice(hb::shared::net::notice_code code)
 	case hb::shared::net::notice_code::none:
 	default: return; // nothing to show
 	}
-	m_notice_text = std::string(lang::get(id));
+	show_local_notice(id);
+}
+
+void in_game_screen::show_local_notice(std::string_view lang_id)
+{
+	m_notice_text = std::string(lang::get(lang_id));
 	m_notice_seconds = ground_notice_seconds;
 }
 
@@ -4820,22 +4972,69 @@ void in_game_screen::send_shop_repair_request(std::uint64_t guid, bool repair_al
 	m_connection.queue(request.serialize());
 }
 
-void in_game_screen::reconcile_reject(int x, int y, std::uint8_t direction)
+void in_game_screen::reconcile_reject(int x, int y, std::uint8_t direction,
+                                      hb::shared::net::move_reject_reason reason)
 {
-	// the server refused a predicted step: snap to its authoritative tile/facing and stop predicting.
-	// Snap (not lerp) so a reject/warp never drags the view across intervening tiles.
+	// The server refused a predicted step. Three separate decisions, and they used to be one:
+	//
+	// 1. WHERE. The authoritative tile is not negotiable. But how we GET there is: a correction under one
+	//    tile is glided back over a step-time, because set_tile ends the slide outright and teleported the
+	//    sprite mid-stride. Anything larger is a warp and still snaps.
+	// 2. THE POSE. start_rest(), not a forced stand_peace - a rejected step used to visibly drop a player
+	//    out of combat stance.
+	// 3. THE JOURNEY. Only an OCCUPANCY loss authorizes keeping the goal: someone got to the tile first,
+	//    the winner is now in our occupancy set, so a fresh path routes around them and the walk continues
+	//    with a detour as the only thing the player notices. The common case is the follow stall - A
+	//    walking one tile behind B is rejected on B's vacated tile and used to stop dead. Every other
+	//    reason is an authority correction (bad origin, too fast, immobile, out of range, unclassified):
+	//    accept it and re-plan nothing. The client decides nothing about the outcome here - only whether
+	//    it still has a goal.
+	using reject_reason = hb::shared::net::move_reject_reason;
+	const bool occupancy_loss =
+		reason == reject_reason::blocked_entity || reason == reject_reason::blocked_terrain;
 #ifdef DEF_CLAUDE_TESTING
 	const int rejected_from_x = m_player.tile_x();
 	const int rejected_from_y = m_player.tile_y();
 #endif
-	m_player.set_tile(static_cast<std::int16_t>(x), static_cast<std::int16_t>(y));
+	// where the sprite is drawn RIGHT NOW, in fractional tiles - entity_render_center IS the expression the
+	// draw places the sprite at, so this is exactly the pixel the correction starts from
+	const world_point drawn = entity_render_center(m_player, 0.0, tile_pixels);
+	const double drawn_tile_x = drawn.x / tile_pixels - 0.5;
+	const double drawn_tile_y = drawn.y / tile_pixels - 0.5;
+	const double correction_tiles =
+		std::max(std::abs(drawn_tile_x - x), std::abs(drawn_tile_y - y));
+	const bool glide = correction_tiles < move_correction_glide_max_tiles;
+
 	m_player.set_direction(direction);
-	m_player.start_action(game::entity_action::stand_peace);
+	m_player.start_rest(); // the stance-aware stand: a combat-stance player stays in combat stance
+	if (glide)
+	{
+		// glide the rubber-band instead of teleporting it. glide_to re-seeds the slide from the drawn
+		// position and leaves the pose alone; begin_slide underneath still snaps past its own distance
+		// ceiling, so this can never turn a warp into a flight across the map.
+		m_player.glide_to(static_cast<std::int16_t>(x), static_cast<std::int16_t>(y),
+		                  move_correction_glide_seconds);
+	}
+	else
+	{
+		m_player.set_tile(static_cast<std::int16_t>(x), static_cast<std::int16_t>(y));
+	}
+	m_unconfirmed_moves = 0;
 	m_path.clear();
 	m_path_index = 0;
-	m_has_move_goal = false;
-	m_unconfirmed_moves = 0;
-	hb::log::info("move rejected by server - snapped to authoritative tile ({},{})", x, y);
+	if (occupancy_loss && m_has_move_goal)
+	{
+		// keep the goal and re-path from the authoritative tile (issue_move_to re-reads occupancy, so the
+		// winner of the tile is routed around). issue_move_to re-sets m_has_move_goal itself.
+		const game::tile_coord goal = m_move_goal;
+		issue_move_to(goal.x, goal.y);
+	}
+	else
+	{
+		m_has_move_goal = false;
+	}
+	hb::log::info("move rejected by server (reason {}) - authoritative tile ({},{}){}",
+	              static_cast<int>(reason), x, y, occupancy_loss ? ", re-pathing" : "");
 #ifdef DEF_CLAUDE_TESTING
 	// the same event type as a predicted step, flagged so an agent can tell a snap from a walk
 	journal_record(journal_channel::state_player, "player_moved", [&](journal_fields& fields)
@@ -4847,7 +5046,10 @@ void in_game_screen::reconcile_reject(int x, int y, std::uint8_t direction)
 			.add("direction", static_cast<int>(direction))
 			.add("running", false)
 			.add("predicted", false)
-			.add("reason", "move_reject");
+			.add("reason", "move_reject")
+			.add("reject_reason", static_cast<int>(reason))
+			.add("repathed", occupancy_loss && m_has_move_goal)
+			.add("glided", glide);
 	});
 #endif
 }
@@ -5792,6 +5994,60 @@ void in_game_screen::revive_character()
 	send_revive_request();
 }
 
+void in_game_screen::request_stance_change(bool combat)
+{
+	if (m_player_dead)
+	{
+		return; // a corpse holds its pose until revive - the server refuses a dead player's request too
+	}
+	if (!m_networked)
+	{
+		// No authority to ask (no world server in a local session), so the pose is ours to set. This is
+		// the ONLY path left that moves our own stance locally.
+		m_player.set_combat_stance(combat);
+		hb::log::info("stance {} (local)", combat ? "combat" : "peace");
+#ifdef DEF_CLAUDE_TESTING
+		journal_stance_changed();
+#endif
+		return;
+	}
+	if (m_phase != phase::entered)
+	{
+		return; // not in the world yet: nothing to ask, and the spawn seeds the pose anyway
+	}
+	// ASK, do not adopt. The server validates (dead, staggered, mid-swing against the FULL swing time,
+	// and a short flood floor) and answers by broadcasting entity_status_changed - the same message every
+	// observer gets, which apply()s our pose in one place for self and remotes alike. A refusal is SILENT
+	// (there is no reject message for this), so a refused toggle leaves the pose exactly where it was and
+	// reads as "nothing happened" - it cannot read as a stuck input, because no local latch was flipped
+	// that the next toggle would have to undo.
+	hb::shared::net::stance_change_request request;
+	request.combat_stance = combat ? stance_combat : stance_peace;
+	m_connection.queue(request.serialize());
+	hb::log::info("stance change requested: {}", combat ? "combat" : "peace");
+#ifdef DEF_CLAUDE_TESTING
+	journal_stance_requested(combat);
+#endif
+}
+
+void in_game_screen::send_facing_change(std::uint8_t direction)
+{
+	if (!m_networked || m_phase != phase::entered)
+	{
+		return; // no authority to tell (a local session), or not in the world yet
+	}
+	// Facing only ever reached the wire as a field on move_request, so a turn that was not part of a step
+	// went nowhere: every other client kept drawing this player facing the way they last walked. The caller
+	// has already established that the facing actually CHANGED - this never re-sends a facing we hold.
+	hb::shared::net::facing_change_request request;
+	request.direction = direction;
+	m_connection.queue(request.serialize());
+	hb::log::debug("facing change requested: {}", static_cast<int>(direction));
+#ifdef DEF_CLAUDE_TESTING
+	journal_facing_requested(direction);
+#endif
+}
+
 void in_game_screen::send_revive_request()
 {
 	if (!m_networked)
@@ -5874,6 +6130,22 @@ void in_game_screen::handle_event(const event& incoming)
 		hb::log::info("run toggle {}", m_context.game.run_toggle ? "on" : "off");
 		return;
 	}
+	// Ctrl+A latches FORCE ATTACK on/off - the original's m_bForceAttack, toggled by the same chord and
+	// announced by the same kind of on/off event line (reference/original/Client/Game.cpp:25003-25011).
+	// It is a mode, not a held key: a chase across four tiles with Ctrl held is not a real input, and the
+	// two "Ctrl released mid-approach" target drops in update() were the scar it left.
+	if (incoming.type == event_type::key_down && incoming.key == key_code::a && incoming.ctrl)
+	{
+		m_force_attack = !m_force_attack;
+		show_local_notice(m_force_attack ? "world.notice.force_attack_on"
+		                                 : "world.notice.force_attack_off");
+		hb::log::info("force attack {}", m_force_attack ? "on" : "off");
+#ifdef DEF_CLAUDE_TESTING
+		journal_record(journal_channel::state_player, "force_attack_changed",
+		               [this](journal_fields& fields) { fields.add("force_attack", m_force_attack); });
+#endif
+		return;
+	}
 	// M (no Ctrl) toggles the near-full-screen big map (Ctrl+M, below, is the corner-minimap show/hide).
 	if (incoming.type == event_type::key_down && incoming.key == key_code::m && !incoming.ctrl)
 	{
@@ -5892,16 +6164,14 @@ void in_game_screen::handle_event(const event& incoming)
 		return;
 	}
 	// Tab toggles the combat stance (peace <-> combat). Peace stance's basic swing is the attack_peace pose
-	// and deals zero damage; combat stance lands real melee damage and walks/stands in the combat pose. The
-	// player class applies it IMMEDIATELY even mid-slide (swap_action preserves the tile slide + gait), so
-	// there is no delay on the toggle.
+	// and deals zero damage; combat stance lands real melee damage and walks/stands in the combat pose.
+	// The pose is now SERVER STATE (it is broadcast to every observer), so this ASKS and renders whatever
+	// comes back on entity_status_changed - it does not adopt the new pose on the strength of its own
+	// request. The server may refuse (dead, staggered, mid-swing, or the flood floor) and says so by
+	// simply not broadcasting, which is why nothing is latched here to get out of sync.
 	if (incoming.type == event_type::key_down && incoming.key == key_code::tab && !m_player_dead)
 	{
-		m_player.set_combat_stance(!m_player.is_combat_stance());
-		hb::log::info("stance {}", m_player.is_combat_stance() ? "combat" : "peace");
-#ifdef DEF_CLAUDE_TESTING
-		journal_stance_changed();
-#endif
+		request_stance_change(!m_player.is_combat_stance());
 		return;
 	}
 #ifdef DEF_CLAUDE_TESTING
@@ -6017,11 +6287,10 @@ void in_game_screen::handle_event(const event& incoming)
 				{
 					if (!m_player_dead) // a dead player cannot change stance until revive
 					{
+						// the click sound is BUTTON feedback (the press did happen); the pose itself
+						// waits on the server's entity_status_changed, as the Tab path does.
 						m_context.audio.play_ui_click();
-						m_player.set_combat_stance(!m_player.is_combat_stance());
-#ifdef DEF_CLAUDE_TESTING
-						journal_stance_changed();
-#endif
+						request_stance_change(!m_player.is_combat_stance());
 					}
 				}
 				else
@@ -6106,6 +6375,12 @@ void in_game_screen::handle_event(const event& incoming)
 		{
 			if (is_charging_spell())
 			{
+#ifdef DEF_CLAUDE_TESTING
+				// the swallow is SILENT otherwise - no log line, no state change, nothing to observe - which
+				// is what made a bridge-driven cast read as "clicking does not fire the spell" for months.
+				// The click is still dropped (the caster is committed); it is only no longer invisible.
+				journal_cast_click_ignored(incoming.x, incoming.y, cast_ignored_charging);
+#endif
 				return; // winding up: the caster is committed until it completes (click swallowed)
 			}
 			if (!m_charged_spell_id.empty())
@@ -6134,24 +6409,28 @@ void in_game_screen::handle_event(const event& incoming)
 			begin_pickup();
 			return;
 		}
-		// clicking an ATTACKABLE creature targets it: a LEFT click may path to it (or dash with Shift),
+		// clicking an ATTACKABLE entity targets it: a LEFT click may path to it (or dash with Shift),
 		// engaging it for the hold-to-attack repeat. Modifiers pick the type (Alt = critical, Shift = dash,
-		// else basic). A non-attackable creature (a neutral without Ctrl, or a keeper) is NOT a target - the
-		// click falls through to a talk (an interactable NPC) or a walk toward it.
-		if (const game::entity* hit = creature_at_cursor(incoming.x, incoming.y); hit != nullptr)
+		// else basic). A non-attackable entity (a neutral without force-attack, a keeper, a corpse) is NOT
+		// a target - the click falls through to a talk (an interactable NPC) or a walk toward it.
+		// The pick is taken at the EVENT's own point, not the cached one: a click carries its own position.
+		if (const cursor_pick hit = pick_at(incoming.x, incoming.y); hit.identifiable)
 		{
-			if (attackable_target(*hit))
+			const remote_entity* target = remote_of(hit.id);
+			if (target != nullptr && target->sim != nullptr)
 			{
-				engage_target(*hit, true); // left click: movement (path + dash) allowed
-				return;                    // consume the click: do not also issue a generic move
-			}
-			// a non-attackable INTERACTABLE NPC routes the click to TALK: approach + open the
-			// conversation (design/plans/npc-dialogue.md). Never falls through to a move.
-			const auto remote = m_remote_entities.find(hit->id());
-			if (remote != m_remote_entities.end() && npc_interactable(remote->second))
-			{
-				begin_npc_interact(*hit);
-				return;
+				if (hit.attackable)
+				{
+					engage_target(*target->sim, true); // left click: movement (path + dash) allowed
+					return;                            // consume the click: do not also issue a generic move
+				}
+				// a non-attackable INTERACTABLE NPC routes the click to TALK: approach + open the
+				// conversation (design/plans/npc-dialogue.md). Never falls through to a move.
+				if (hit.interactable)
+				{
+					begin_npc_interact(*target->sim);
+					return;
+				}
 			}
 		}
 		m_pending_attack_id = 0;   // a plain ground click clears any queued attack
@@ -6186,6 +6465,14 @@ void in_game_screen::handle_event(const event& incoming)
 		// held at that moment). Either way it never falls through to a facing turn or a stationary attack.
 		if (is_charging_spell())
 		{
+#ifdef DEF_CLAUDE_TESTING
+			// the other half of the same silent swallow the left button had: an attempted CANCEL dropped
+			// because cancel is only offered once the charge completes. Same event type, same fields - only
+			// `reason` differs, so "my right click did nothing" is answered by the one drain too. The state
+			// above (m_right_held, m_facing_timer_seconds) is already set and stays set: this records the
+			// drop, it does not change it - update_spell_charge still cancels on a button held to completion.
+			journal_cast_click_ignored(incoming.x, incoming.y, cast_ignored_cancel_too_early);
+#endif
 			return;
 		}
 		if (!m_charged_spell_id.empty())
@@ -6200,9 +6487,11 @@ void in_game_screen::handle_event(const event& incoming)
 			begin_pickup();
 			return;
 		}
-		if (const game::entity* hit = creature_at_cursor(incoming.x, incoming.y); hit && attackable_target(*hit))
+		const cursor_pick right_hit = pick_at(incoming.x, incoming.y);
+		const remote_entity* right_target = right_hit.attackable ? remote_of(right_hit.id) : nullptr;
+		if (right_target != nullptr && right_target->sim != nullptr)
 		{
-			engage_target(*hit, false); // right click: stationary - no path, no dash
+			engage_target(*right_target->sim, false); // right click: stationary - no path, no dash
 		}
 		else if (!m_player.is_moving())
 		{
@@ -6340,6 +6629,11 @@ void in_game_screen::apply_world_clock(std::uint16_t time_scaled, std::uint16_t 
 
 void in_game_screen::update(double step_seconds)
 {
+	// THE frame's cursor pick, resolved once and read by everything downstream - the hover nameplate, the
+	// cursor frame, the held-action resolve. Taken FIRST so nothing this step reads last step's answer,
+	// and taken once because the pick is an O(visible entities) per-pixel test that used to run up to
+	// three times a frame - and a crowd is exactly the situation PvP creates.
+	update_cursor_pick();
 	// the positional-audio listener rides the camera center (the followed local player), so world
 	// effect/ambiance sounds pan and attenuate exactly the way the 1999 client measured from its
 	// view center. One frame of camera ease lag is inaudible.
@@ -6651,16 +6945,41 @@ void in_game_screen::update(double step_seconds)
 			remote.second.fade_elapsed += step_seconds;
 			continue; // a corpse neither chases the swing-recovery below nor needs anything else
 		}
-		// a creature that finished a one-shot swing/flinch returns to standing (else it freezes on the last
-		// frame until the next server update). Dying is excluded - a corpse holds its final frame until it
-		// vanishes (and creature::can_start blocks leaving dying before it finishes anyway).
-		if (remote.second.is_creature && !remote.second.sim->is_moving() &&
-		    remote.second.sim->action_finished())
+		// An entity that finished a one-shot swing/flinch returns to standing, else it freezes on the last
+		// frame until the next server update. This used to be gated on is_creature, and entity_action::hit
+		// does not loop - so a remote PLAYER struck once held the flinch pose (and a swing held its last
+		// frame) until they next happened to walk somewhere and stop. In a standing melee both fighters saw
+		// the other locked mid-flinch for the whole fight.
+		//
+		// Dying is excluded while the entity is actually dead - a corpse holds its final frame until it
+		// vanishes (and can_start blocks leaving dying before it finishes anyway). A REVIVED player is the
+		// one case that leaves dying: entity_status_changed cleared the dead flag, and this is where the
+		// body stands back up once the animation it was holding has finished.
+		if (!remote.second.sim->is_moving() && remote.second.sim->action_finished())
 		{
-			const auto act = static_cast<game::creature_action>(remote.second.sim->action());
-			if (act == game::creature_action::attack || act == game::creature_action::hit)
+			if (remote.second.is_creature)
 			{
-				remote.second.sim->start_action(static_cast<std::uint8_t>(game::creature_action::stand));
+				const auto act = static_cast<game::creature_action>(remote.second.sim->action());
+				if (act == game::creature_action::attack || act == game::creature_action::hit)
+				{
+					remote.second.sim->start_action(
+						static_cast<std::uint8_t>(game::creature_action::stand));
+				}
+			}
+			else
+			{
+				const auto act = static_cast<game::entity_action>(remote.second.sim->action());
+				const bool one_shot_over = act == game::entity_action::attack_peace ||
+				                           act == game::entity_action::attack_combat ||
+				                           act == game::entity_action::hit ||
+				                           act == game::entity_action::pickup;
+				const bool revived = act == game::entity_action::dying && !remote.second.dead;
+				if (one_shot_over || revived)
+				{
+					// start_rest(), not a forced peace stand: the remote's own combat stance decides the
+					// pose it settles into (entity_status_changed keeps that stance current)
+					remote.second.sim->start_rest();
+				}
 			}
 		}
 	}
@@ -6676,10 +6995,11 @@ void in_game_screen::update(double step_seconds)
 	if (m_pending_attack_id != 0)
 	{
 		const auto found = m_remote_entities.find(m_pending_attack_id);
-		if (found == m_remote_entities.end() || found->second.dead ||
-		    !attackable_target(*found->second.sim))
+		if (found == m_remote_entities.end() || !attackable_target(found->second))
 		{
-			m_pending_attack_id = 0; // target gone, dying, or no longer attackable (Ctrl released mid-approach)
+			// target gone, dead, or no longer attackable. With force-attack a LATCH rather than a held key,
+			// this no longer fires just because Ctrl came up somewhere during a four-tile approach.
+			m_pending_attack_id = 0;
 		}
 		else
 		{
@@ -6744,10 +7064,9 @@ void in_game_screen::update(double step_seconds)
 	if (m_attack_target_id != 0 && m_pending_attack_id == 0)
 	{
 		const auto found = m_remote_entities.find(m_attack_target_id);
-		if (found == m_remote_entities.end() || found->second.dead ||
-		    !attackable_target(*found->second.sim))
+		if (found == m_remote_entities.end() || !attackable_target(found->second))
 		{
-			m_attack_target_id = 0; // target gone, dying, or no longer attackable (Ctrl released on a neutral)
+			m_attack_target_id = 0; // target gone, dead, or no longer attackable
 		}
 		else
 		{
@@ -6795,8 +7114,15 @@ void in_game_screen::update(double step_seconds)
 		if (target != nullptr)
 		{
 			const world_point foot = entity_render_center(*target, 0.0, tile_pixels);
-			const double head_y = foot.y + m_hitmask.silhouette_top(*target);
-			spawn_damage_number(it->amount, foot.x, head_y);
+			// the KIND picks the mask: a player anchored through the creature masks fell back to a fixed
+			// -32 (or measured some other creature's art), so the number appeared at a guessed height
+			const double head_y = foot.y + m_hitmask.silhouette_top(*target, !target_is_creature);
+			// only a blow the local player dealt or took reads out a number (see the queue site); the
+			// flinch below is deliberately NOT gated, so a bystander still sees the target recoil
+			if (it->show_number)
+			{
+				spawn_damage_number(it->amount, foot.x, head_y);
+			}
 			// flinch: the struck target plays its hit animation at the impact - but NEVER a DEAD target, so a
 			// killing blow's own dying pose holds (can_start also refuses a hit mid-dying, but a corpse whose
 			// death animation has finished must not twitch when the delayed number lands). For a surviving
@@ -6948,7 +7274,7 @@ void in_game_screen::poll_network()
 	for (const auto& incoming : received)
 	{
 		const auto id = hb::shared::net::peek_message_id(incoming);
-		// content cache (design/plans/cache-system.md): the world-enter handshake answer arrives during the
+		// content cache (design/plans/partial/cache-system.md): the world-enter handshake answer arrives during the
 		// loading screen; a cache_update is a live server push while in-world. Applying it re-parses the loc_*
 		// blobs into the shared localization table, so item/map/creature names re-localize on the next frame
 		// (every render site resolves through m_context.content.localization()). Handled in any phase.
@@ -7023,7 +7349,7 @@ void in_game_screen::poll_network()
 			{
 				if (const auto reject = hb::shared::net::move_reject::deserialize(incoming))
 				{
-					reconcile_reject(reject->x, reject->y, reject->direction);
+					reconcile_reject(reject->x, reject->y, reject->direction, reject->reason);
 				}
 			}
 			// remote entities streamed from the server's interest area
@@ -7112,6 +7438,9 @@ void in_game_screen::poll_network()
 						                            moved->running != 0);
 						hb::log::debug("remote entity moved: object {} -> ({},{})", moved->object_id,
 						               moved->x, moved->y);
+#ifdef DEF_CLAUDE_TESTING
+						journal_entity_moved(moved->object_id, moved->x, moved->y, moved->running != 0);
+#endif
 					}
 				}
 			}
@@ -7158,7 +7487,48 @@ void in_game_screen::poll_network()
 					{
 						found->second.sim->start_rest(); // movement ended: leave the walk animation
 						hb::log::debug("remote entity stopped: object {}", stopped->object_id);
+#ifdef DEF_CLAUDE_TESTING
+						journal_entity_stopped(stopped->object_id, found->second.sim->tile_x(),
+						                       found->second.sim->tile_y());
+#endif
 					}
+				}
+			}
+			else if (id == hb::shared::net::message_id::entity_facing_changed)
+			{
+				// An entity turned IN PLACE. It is deliberately NOT entity_moved with an unchanged tile:
+				// set_direction touches the facing and nothing else, so no walk animation starts and the
+				// render slide of an entity still gliding into its tile is left running untouched.
+				//
+				// Not a streamed-AOI message (is_streamed_aoi): a turn is harmless applied live during a
+				// teleport fade - the old map's entities are dropped at the swap anyway - and keeping it out
+				// of the replay buffer means a facing echo can never land AFTER apply_warp and overwrite the
+				// authoritative facing the warp just seated.
+				if (const auto turned = hb::shared::net::entity_facing_changed::deserialize(incoming))
+				{
+					const bool is_self = turned->object_id == m_player.id();
+					if (is_self)
+					{
+						// Our own turn, corrected. Adopted only while we are NOT driving the facing
+						// ourselves: a held right button re-asserts a new facing up to ten times a second
+						// and every echo of ours arrives a round trip late, so applying them mid-sweep
+						// would fight the local prediction and read as a stutter. On release the echoes
+						// still in flight apply in order and the last one - the server's truth - wins.
+						if (!m_right_held)
+						{
+							m_player.set_direction(turned->direction);
+						}
+					}
+					else if (const auto found = m_remote_entities.find(turned->object_id);
+					         found != m_remote_entities.end())
+					{
+						found->second.sim->set_direction(turned->direction);
+					}
+					hb::log::debug("entity {} turned to face {}", turned->object_id,
+					               static_cast<int>(turned->direction));
+#ifdef DEF_CLAUDE_TESTING
+					journal_entity_facing(turned->object_id, turned->direction, is_self);
+#endif
 				}
 			}
 			else if (id == hb::shared::net::message_id::entity_equipment_updated)
@@ -7172,7 +7542,95 @@ void in_game_screen::poll_network()
 						found->second.worn = worn_to_panel_items(changed->worn);
 						hb::log::debug("remote entity {} equipment updated ({} worn)", changed->object_id,
 						               changed->worn.size());
+#ifdef DEF_CLAUDE_TESTING
+						journal_entity_equipment(changed->object_id, changed->worn.size());
+#endif
 					}
+				}
+			}
+			else if (id == hb::shared::net::message_id::entity_status_changed)
+			{
+				// A visible entity's MUTABLE identity or combat stance moved after it was streamed in.
+				// entity_appeared carried these same fields ONCE, at first sighting, and there was no
+				// update channel at all - so a player who went criminal mid-fight kept the nameplate colour
+				// they appeared with on every observer already watching them, a drawn weapon looked
+				// unchanged, and a REVIVE was broadcast nowhere, leaving a revived player a corpse on every
+				// other screen for the rest of the session. The whole mutable set arrives each time, so
+				// applying it is an assignment rather than a merge and cannot desync.
+				if (const auto status = hb::shared::net::entity_status_changed::deserialize(incoming))
+				{
+					const bool is_self = status->object_id == m_player.id();
+					game::entity* subject = nullptr;
+					remote_entity* remote = nullptr;
+					if (is_self)
+					{
+						subject = &m_player;
+					}
+					else
+					{
+						const auto found = m_remote_entities.find(status->object_id);
+						if (found != m_remote_entities.end())
+						{
+							remote = &found->second;
+							subject = found->second.sim.get();
+						}
+					}
+					if (subject != nullptr)
+					{
+						subject->set_faction(static_cast<game::faction>(status->faction));
+						// engagement + criminal are player-only state; a creature carries neither, and
+						// flattening one as a player would be the identity bug this whole pass exists to
+						// remove. is_self is always a player.
+						if (is_self || (remote != nullptr && !remote->is_creature))
+						{
+							auto& as_player = static_cast<game::player&>(*subject);
+							as_player.set_engagement(static_cast<game::engagement>(status->engagement));
+							as_player.set_criminal_count(status->criminal_count);
+							// the peace/combat POSE (not the engagement flag - two different things called
+							// "stance" here). set_combat_stance is mid-slide safe: it swaps the stand/walk
+							// variant without restarting the gait, so a stance flip mid-walk does not hitch.
+							const bool combat = status->combat_stance != 0;
+							if (as_player.is_combat_stance() != combat)
+							{
+								as_player.set_combat_stance(combat);
+							}
+						}
+						// DEAD / REVIVED. For a remote this is the only channel that carries either: an
+						// observer who missed the killing attack_event never learned the player died, and
+						// nothing at all announced a revive.
+						const bool now_dead = status->dead != 0;
+						if (remote != nullptr && now_dead != remote->dead)
+						{
+							remote->dead = now_dead;
+							if (now_dead)
+							{
+								remote->fade_elapsed = -1.0; // a fresh body: not retired, so not fading
+								subject->start_action(
+									remote->is_creature
+										? static_cast<std::uint8_t>(game::creature_action::dying)
+										: static_cast<std::uint8_t>(game::entity_action::dying));
+							}
+							else
+							{
+								// revived: stop any corpse fade and stand the body back up. start_rest is
+								// refused while the dying one-shot is still playing (can_start locks it),
+								// and update()'s settle pass picks it up the frame that animation ends.
+								remote->fade_elapsed = -1.0;
+								subject->start_rest();
+							}
+						}
+						else if (is_self && now_dead)
+						{
+							// defensive, and death only: the local revive is a server WARP home, and
+							// apply_warp clears the dead state at the fade midpoint. Clearing it here would
+							// stand the body up before the screen went black - the exact glitch begin_warp
+							// exists to avoid.
+							mark_local_player_dead();
+						}
+					}
+#ifdef DEF_CLAUDE_TESTING
+					journal_entity_status(*status, is_self);
+#endif
 				}
 			}
 			else if (id == hb::shared::net::message_id::attack_event)
@@ -7221,9 +7679,24 @@ void in_game_screen::poll_network()
 						}
 						else
 						{
+							// the pose comes from the event's STANCE, not from whether the blow landed. The
+							// two are different questions and the protocol says so outright: a combat swing
+							// in a no-damage zone also reports hit 0, and that one is a real swing - it used
+							// to play the restrained peace bow, so every miss looked like a peace attack.
+							const bool combat_swing = event->stance == stance_combat;
+							if (attacker_remote != nullptr && !attacker_remote->is_creature)
+							{
+								// and it is authoritative for the attacker's stance, so the pose they SETTLE
+								// into after the swing matches the one they swung in
+								auto& as_player = static_cast<game::player&>(*attacker);
+								if (as_player.is_combat_stance() != combat_swing)
+								{
+									as_player.set_combat_stance(combat_swing);
+								}
+							}
 							attacker->start_action(static_cast<std::uint8_t>(
-								event->hit != 0 ? game::entity_action::attack_combat
-								                : game::entity_action::attack_peace));
+								combat_swing ? game::entity_action::attack_combat
+								             : game::entity_action::attack_peace));
 						}
 					}
 
@@ -7234,12 +7707,22 @@ void in_game_screen::poll_network()
 					// floating damage number on a landed hit - but scheduled to appear when the swing's
 					// strike lands (a fraction of the attacker's attack-animation duration), not at the
 					// swing's first frame, so the number reads as the blow connecting. update() spawns it.
+					//
+					// The number is shown ONLY when the local player is dealing or receiving the blow.
+					// attack_event reaches uninvolved bystanders on purpose (they need the swing, the
+					// sounds and the death), so without this test a passer-by read out the whole damage
+					// log of a fight they are not in - creature vs creature, or a guard killing someone
+					// across the square. The impact is still QUEUED for those fights, because the same
+					// queue plays the target's flinch; only the readout is withheld.
 					if (event->hit != 0 && event->damage > 0 && target != nullptr)
 					{
+						const bool local_is_involved = event->attacker_id == m_player.id() ||
+						                               event->target_id == m_player.id();
 						const double swing_duration =
 							attacker != nullptr ? attacker->action_duration(attacker->action()) : 0.0;
-						m_pending_impacts.push_back(
-							{event->target_id, event->damage, attack_impact_fraction * swing_duration});
+						m_pending_impacts.push_back({event->target_id, event->damage,
+						                             attack_impact_fraction * swing_duration,
+						                             local_is_involved});
 					}
 
 					// killed: the target plays its dying animation. A creature is flagged dead so its corpse
@@ -7272,15 +7755,33 @@ void in_game_screen::poll_network()
 							}
 						}
 					}
+#ifdef DEF_CLAUDE_TESTING
+					journal_attack_event(*event);
+#endif
 				}
 			}
 			else if (id == hb::shared::net::message_id::entity_hp)
 			{
-				// the player's own current/max HP changed (took damage, respawned). Creature HP bars over
-				// heads can reuse this later; for now only the local player's bar is driven.
+				// A vitals push for the local player OR, now that the server broadcasts it, for a visible
+				// remote. The local player's drives the HUD bar and the floating heal number; a remote's is
+				// RECORDED on the entity and nothing more - 1999 drew no bar over another character's head
+				// and damage numbers were the whole feedback, so this is state for the journal (and for
+				// whatever reads HP next), never new chrome.
 				if (const auto hp = hb::shared::net::entity_hp::deserialize(incoming))
 				{
-					if (hp->object_id == m_player.id())
+					if (hp->object_id != m_player.id())
+					{
+						const auto found = m_remote_entities.find(hp->object_id);
+						if (found != m_remote_entities.end())
+						{
+							found->second.hp = hp->hp;
+							found->second.max_hp = hp->max_hp;
+#ifdef DEF_CLAUDE_TESTING
+							journal_entity_hp(hp->object_id, hp->hp, hp->max_hp);
+#endif
+						}
+					}
+					else
 					{
 						const int prev_hp = m_vitals.hp;
 						m_vitals.hp = hp->hp;
@@ -7500,7 +8001,7 @@ void in_game_screen::poll_network()
 					for (const auto& owned : update->items)
 					{
 						// the wire carries only per-instance state; resolve the DEFINITION (display/enum/effect +
-						// the raw item + effect names) from the items cache by item_id (design/plans/cache-system.md).
+						// the raw item + effect names) from the items cache by item_id (design/plans/partial/cache-system.md).
 						// The tooltip localizes name/description/effect through loc_item/loc_effect at render, so
 						// panel_item.name stays the RAW internal name (the localization key + fallback).
 						const hb::shared::net::item_cache_row* def =
@@ -7643,7 +8144,7 @@ void in_game_screen::poll_network()
 			else if (id == hb::shared::net::message_id::chat_message)
 			{
 				// a broadcast line, OUR OWN INCLUDED - the client never echoes locally, so this is the
-				// single path every message renders through (design/plans/chat_system.md)
+				// single path every message renders through (design/plans/completed/chat_system.md)
 				if (const auto line = hb::shared::net::chat_message::deserialize(incoming))
 				{
 					m_chat.receive(*line);
@@ -7817,7 +8318,7 @@ void in_game_screen::render(renderer& target)
 			// rather than deriving it (design/effects.md 10c) - and current_flash_light already hands over
 			// the world spot, the ground ellipse and the flash envelope, so the emitter is just a
 			// restatement of what the strike already knows. This is the "lightning wash" the reset took
-			// (design/plans/lighting-rework.md 1a), back as a contributor to the one field.
+			// (design/plans/partial/lighting-rework.md 1a), back as a contributor to the one field.
 			if (const auto flash = m_weather.current_flash_light(); flash.strength > 0.0)
 			{
 				const int strike_row = static_cast<int>(std::floor(flash.world_y / tile_pixels));
@@ -7846,7 +8347,7 @@ void in_game_screen::render(renderer& target)
 				// path twice, once wide and soft and once narrow and fierce, gets the glow AND the white-hot
 				// core out of the same pass that already draws a spell's bolt. The alternative was a bespoke
 				// ribbon draw for the one emitter in the game that has no sheet, which is the shape of thing
-				// design/plans/lighting-rework.md 1a exists to stop.
+				// design/plans/partial/lighting-rework.md 1a exists to stop.
 				if (channel.size() >= 2)
 				{
 					light_emitter glow;
@@ -7877,7 +8378,7 @@ void in_game_screen::render(renderer& target)
 			// EFFECT LIGHTS, through the same contract. A fireball declares an emitter and the pass below
 			// draws it exactly as it draws a lamp - beam and field tiers, the isometric ground ellipse,
 			// and a claim on nearby casters' shadows so a burst swings them away from itself while it
-			// burns. That is the entire re-authoring the reset was for (design/plans/lighting-rework.md
+			// burns. That is the entire re-authoring the reset was for (design/plans/partial/lighting-rework.md
 			// 1a): no effect-specific draw tier, no atlas, no per-effect compositing rules.
 			// Nothing lights yet - every catalogue entry had its light block stripped when the old
 			// implementation was retired (design/effects.md 11), so this reads what re-authoring puts
@@ -7965,7 +8466,7 @@ void in_game_screen::render(renderer& target)
 					// A PATH HAS NO CENTRE, so the radial sampler cannot describe it - fed through it, a
 					// bolt would report as a small disc at the impact and the read-out would say the
 					// opposite of what the layer draws. The field is vestigial (its only consumer is the
-					// debug read-out, see design/plans/lighting-rework.md 1c), so it abstains rather than
+					// debug read-out, see design/plans/partial/lighting-rework.md 1c), so it abstains rather than
 					// gaining a distance-to-segment sampler it has no reader for.
 					continue;
 				}
@@ -8441,7 +8942,7 @@ void in_game_screen::render(renderer& target)
 			// NOTHING ELSE CONTRIBUTES TO THE FIELD YET, and that is deliberate rather than a gap: the
 			// placed lamps, the firefly glows, the bolt channel and the weather's lightning wash all drew
 			// here - each with its own compositing - and were deleted together with the effect lights
-			// (design/plans/lighting-rework.md 1a, user: "I do not want any lights in the world that is
+			// (design/plans/partial/lighting-rework.md 1a, user: "I do not want any lights in the world that is
 			// not part of the 1 field"). Until the field lands, night is the sun, the moon and the
 			// player's focus light, and the post-composite over-expose tier below is empty for the same
 			// reason - the lamp flame cores, the bolt kicker and the lightning kicker were all of it.
@@ -8680,7 +9181,7 @@ void in_game_screen::render(renderer& target)
 			// before the chat log, the HUD, the minimap and every dialog window - so a player who walks
 			// their own speech under the chrome has it CLIPPED by whatever draws over it. Nothing dodges
 			// the action bar: its height is a live 50-200% scale about its bottom-centre, so no gap rule
-			// could be right at every setting (design/plans/chat_system.md, draw order).
+			// could be right at every setting (design/plans/completed/chat_system.md, draw order).
 			m_say.render(target, [this, extra_seconds](std::uint32_t speaker_id, float& center_x,
 			                                           float& foot_y)
 			{ return say_anchor(speaker_id, extra_seconds, center_x, foot_y); });
@@ -8749,7 +9250,7 @@ void in_game_screen::render(renderer& target)
 		// the minimap is now a draggable dialog (minimap_dialog) drawn with the other windows below.
 
 		// the chat overlay (top-left faction log + the input line under it) sits above the world and
-		// BELOW the chrome - the draw order in design/plans/chat_system.md is world, say bubbles, chat,
+		// BELOW the chrome - the draw order in design/plans/completed/chat_system.md is world, say bubbles, chat,
 		// action bar / HUD / minimap, dialog windows, cursor and fades.
 		m_chat.render(target);
 
@@ -9029,12 +9530,103 @@ void in_game_screen::render(renderer& target)
 }
 
 #ifdef DEF_CLAUDE_TESTING
+// The streamed-entity records. net_packet carries a message NAME and a byte count and nothing else, so an
+// attack_event could be timed and counted but never inspected - "B's client saw A land 7 damage" was
+// unassertable, and the only content-bearing evidence (damage_number) names neither attacker nor target
+// and does not fire at all on a MISS. These are what let a two-client test assert that two players
+// actually see each other.
+void in_game_screen::journal_entity_moved(std::uint32_t object_id, int x, int y, bool running)
+{
+	journal_record(journal_channel::state_entity, "entity_moved", [&](journal_fields& fields)
+	{
+		fields.add("object_id", object_id).add("x", x).add("y", y).add("running", running);
+	});
+}
+
+void in_game_screen::journal_entity_stopped(std::uint32_t object_id, int x, int y)
+{
+	journal_record(journal_channel::state_entity, "entity_stopped", [&](journal_fields& fields)
+	{
+		fields.add("object_id", object_id).add("x", x).add("y", y);
+	});
+}
+
+void in_game_screen::journal_entity_facing(std::uint32_t object_id, std::uint8_t direction, bool is_self)
+{
+	journal_record(journal_channel::state_entity, "entity_facing_changed", [&](journal_fields& fields)
+	{
+		fields.add("object_id", object_id).add("direction", direction).add("self", is_self);
+	});
+}
+
+void in_game_screen::journal_entity_hp(std::uint32_t object_id, int hp, int max_hp)
+{
+	// remotes only - the local player's HP already reports through player_stat_changed on the state.player
+	// channel, and emitting both would double a channel that regen alone keeps busy
+	journal_record(journal_channel::state_entity, "entity_hp", [&](journal_fields& fields)
+	{
+		fields.add("object_id", object_id).add("hp", hp).add("max_hp", max_hp);
+	});
+}
+
+void in_game_screen::journal_entity_equipment(std::uint32_t object_id, std::size_t worn_count)
+{
+	journal_record(journal_channel::state_entity, "entity_equipment", [&](journal_fields& fields)
+	{
+		fields.add("object_id", object_id).add("worn", static_cast<int>(worn_count));
+	});
+}
+
+void in_game_screen::journal_entity_status(const hb::shared::net::entity_status_changed& status, bool is_self)
+{
+	journal_record(journal_channel::state_entity, "entity_status", [&](journal_fields& fields)
+	{
+		fields.add("object_id", status.object_id)
+			.add("self", is_self)
+			.add("faction", static_cast<int>(status.faction))
+			.add("engagement", static_cast<int>(status.engagement))
+			.add("criminal_count", status.criminal_count)
+			.add("combat_stance", status.combat_stance != 0)
+			.add("dead", status.dead != 0);
+	});
+}
+
+void in_game_screen::journal_attack_event(const hb::shared::net::attack_event& event)
+{
+	journal_record(journal_channel::state_entity, "attack_event", [&](journal_fields& fields)
+	{
+		fields.add("attacker_id", event.attacker_id)
+			.add("target_id", event.target_id)
+			.add("attack_type", static_cast<int>(event.attack_type))
+			.add("stance", static_cast<int>(event.stance))
+			.add("hit", event.hit != 0)
+			.add("killed", event.killed != 0)
+			.add("damage", static_cast<int>(event.damage));
+	});
+}
+
 void in_game_screen::journal_stance_changed()
 {
 	journal_record(journal_channel::state_player, "stance_changed", [this](journal_fields& fields)
 	{
 		const bool combat = m_player.is_combat_stance();
 		fields.add("stance", combat ? "combat" : "peace").add("combat", combat);
+	});
+}
+
+void in_game_screen::journal_stance_requested(bool combat)
+{
+	journal_record(journal_channel::state_player, "stance_requested", [&](journal_fields& fields)
+	{
+		fields.add("stance", combat ? "combat" : "peace").add("combat", combat);
+	});
+}
+
+void in_game_screen::journal_facing_requested(std::uint8_t direction)
+{
+	journal_record(journal_channel::state_player, "facing_requested", [&](journal_fields& fields)
+	{
+		fields.add("direction", direction);
 	});
 }
 
@@ -9093,12 +9685,39 @@ void in_game_screen::journal_stat_deltas()
 	}
 }
 
+void in_game_screen::journal_cast_click_ignored(int screen_x, int screen_y, std::string_view reason)
+{
+	// The whole event is self-explaining on purpose: it names the spell, how much wind-up is left, how
+	// long the wind-up is, and the point that was clicked - so the answer to "why did my cast not fire"
+	// is the one row, with no follow-up call. `remaining_ms` is the number a caller acts on: wait that
+	// long and click again, and the cast releases.
+	//
+	// `spell` is m_charged_spell_id and that is CORRECT for both buttons: begin_spell_charge is the only
+	// writer of a positive m_charge_seconds_left and it sets the id in the same breath from a non-empty
+	// m_cast_spell_id, so is_charging_spell() true implies a non-empty charged id. It is the winding-up
+	// spell; m_cast_spell_id is only the ARMED one, and re-arming mid-charge cancels first.
+	const game::tile_coord tile = tile_at_screen(screen_x, screen_y);
+	journal_record(journal_channel::client_warnings, "cast_click_ignored", [&](journal_fields& fields)
+	{
+		fields.add("spell", m_charged_spell_id)
+			.add("reason", reason)
+			.add("remaining_ms", static_cast<std::int64_t>(m_charge_seconds_left * 1000.0 + 0.5))
+			.add("charge_ms", static_cast<std::int64_t>(m_charge_total_seconds * 1000.0 + 0.5))
+			.add("x", screen_x)
+			.add("y", screen_y)
+			.add("tile_x", static_cast<int>(tile.x))
+			.add("tile_y", static_cast<int>(tile.y));
+	});
+}
+
 std::string in_game_screen::agent_probe(int logical_x, int logical_y)
 {
 	nlohmann::json probe;
 	probe["logical"] = {logical_x, logical_y};
 	probe["player_tile"] = {static_cast<int>(m_player.tile_x()), static_cast<int>(m_player.tile_y())};
 	probe["combat_stance"] = m_player.is_combat_stance();
+	probe["player_dead"] = m_player_dead;
+	probe["force_attack"] = m_force_attack; // the latched Ctrl+A mode the target verdict reads
 
 	// HUD hit-test first: a click on the bottom bar is consumed before any world command (see handle_event),
 	// so report whether this point lands on the bar and specifically on the stance toggle.
@@ -9117,13 +9736,37 @@ std::string in_game_screen::agent_probe(int logical_x, int logical_y)
 		// attackable creature whose silhouette it lands on - so the harness can aim a move/attack exactly.
 		const game::tile_coord tile = tile_at_screen(logical_x, logical_y);
 		probe["world_tile"] = {static_cast<int>(tile.x), static_cast<int>(tile.y)};
-		if (const game::entity* hit = creature_at_cursor(logical_x, logical_y); hit != nullptr)
+		// the same pick a real click resolves, reported with BOTH verdicts separately: identify admits a
+		// player and a corpse, target does not, and a harness that only ever saw "attackable" could not
+		// tell "nothing is there" from "there is a player there I may not swing at".
+		const cursor_pick hit = pick_at(logical_x, logical_y);
+		if (hit.identifiable)
 		{
-			probe["creature_id"] = hit->id();
-			probe["attackable"] = attackable_target(*hit);
+			probe["creature_id"] = hit.id; // kept under its old name: every existing harness reads it
+			probe["entity_id"] = hit.id;
+			probe["is_player"] = hit.is_player;
+			probe["dead"] = hit.dead;
+			probe["identifiable"] = true;
+			probe["attackable"] = hit.attackable;
+			probe["interactable"] = hit.interactable;
+			if (const remote_entity* remote = remote_of(hit.id); remote != nullptr)
+			{
+				probe["name"] = remote->display_name;
+			}
 		}
 	}
 	return probe.dump();
+}
+
+screen::agent_identity in_game_screen::agent_local_identity() const
+{
+	// m_character is what we asked to enter the world AS (the name the world server keyed the session
+	// on); m_player.id() is the object id it answered with, and stays 0 until apply_spawn. Reported
+	// separately so a pre-spawn client still names its character rather than looking like a menu.
+	agent_identity identity;
+	identity.character = m_character;
+	identity.object_id = m_phase == phase::entered ? m_player.id() : 0;
+	return identity;
 }
 
 bool in_game_screen::agent_debug_kill()
@@ -9142,6 +9785,43 @@ bool in_game_screen::agent_debug_kill()
 	m_connection.queue(request.serialize());
 	hb::log::info("testing kill requested - asking the server to kill the local player");
 	return true;
+}
+
+std::vector<agent_widget> in_game_screen::agent_widgets()
+{
+	// The open windows come FIRST because handle_event gives them the event first: the reported order is
+	// the hit-test order, so the list reads as "what a click would reach", and nobody has to reason about
+	// z-order separately.
+	std::vector<agent_widget> out = m_dialogs.agent_widgets(m_context);
+	const std::size_t hud_first = out.size(); // everything before this named its own dialog as its owner
+
+	// The HUD is authored in a 638x80 space anchored to the window's bottom-centre and drawn through the
+	// action-bar scale, so every rect goes out through hud_scale_rect - the same mapping hud_local_point
+	// inverts for a real click. Reporting the authored rects would be right only at scale 1.0.
+	const hud_transform transform = hud_bg_transform();
+	sprite& hud = m_context.ui_widgets[ui_widgets::hud];
+	// A modal window swallows every event, and the bar does nothing at all before the world is entered:
+	// both are "drawn but dead", which is what enabled is for.
+	const bool live = m_phase == phase::entered && !m_dialogs.has_modal();
+
+	add_widget_value(out, "hud.stance", widget_kind::button, {}, hud_scale_rect(transform, hud_stance_rect()),
+	                 std::string(m_player.is_combat_stance() ? "combat" : "peace"),
+	                 live && !m_player_dead); // a dead player cannot change stance until revive
+
+	// The action grid, named by what each cell DOES rather than by its position, because the position is
+	// the thing most likely to move. The two cells with no bound action yet keep an index-based id.
+	const std::string_view cell_ids[hud_grid_cols * hud_grid_rows] = {
+		"hud.character", "hud.inventory", "hud.spellbook", "hud.action3", "hud.action4", "hud.settings"};
+	for (int cell = 0; cell < hud_grid_cols * hud_grid_rows; ++cell)
+	{
+		// the icon cells carry no text of their own - the id is the handle here, which is exactly why the
+		// widget record allows an empty label
+		add_widget(out, std::string(cell_ids[cell]), widget_kind::button, {},
+		           hud_scale_rect(transform, hud_action_cell_rect(hud, cell)), live);
+	}
+	// only the HUD entries just added belong to this screen; the dialog entries already named themselves
+	set_widget_owner(out, hud_first, "screen:in_game");
+	return out;
 }
 #endif
 

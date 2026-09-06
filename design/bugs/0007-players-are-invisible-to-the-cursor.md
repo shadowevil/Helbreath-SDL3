@@ -50,7 +50,7 @@ the fault is players specifically.
 
 ## Why it matters beyond itself
 
-`design/plans/chat_system.md` deliberately draws NO name and NO faction above a say bubble - the
+`design/plans/completed/chat_system.md` deliberately draws NO name and NO faction above a say bubble - the
 user's explicit instruction - and justifies it with "the name above a character is the existing hover
 nameplate ... A reader who wants to know who spoke hovers them." **That fallback does not exist.** A
 say bubble in a crowd is currently unattributable by any means: no name in the bubble by design, no

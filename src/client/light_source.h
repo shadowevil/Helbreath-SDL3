@@ -101,7 +101,7 @@ inline constexpr double light_default_wobble = 0.10;  // fraction of altitude th
 // DO NOT LOWER THE SUN "to leave headroom for the emitters". Four passes defined their daytime
 // behaviour as "the field is already saturated, so I vanish": the lamp day-fade gate, the effect-light
 // pools and halos, the in-layer bolt light, and the lightning wash. All four are REMOVED for now
-// (design/plans/lighting-rework.md 1a), so nothing depends on this today - but every one of them comes
+// (design/plans/partial/lighting-rework.md 1a), so nothing depends on this today - but every one of them comes
 // back as a field contributor, and a sun lowered in the meantime would un-hide them together.
 // THE SUN IS YELLOW, AND ORANGE WHEN IT IS LOW (user spec). Two tints rather than one, because a single
 // flat colour is wrong at both ends of the day: what makes dawn read as dawn is the light changing COLOUR
@@ -396,7 +396,7 @@ public:
 	// Public because it is the ONE projection rule every light shares. Today only the celestial pair
 	// calls it, with map-scale positions - the local emitters that called it with pixel-scale ones (a
 	// lamp post's flame a head-height above its base, a lightning strike) were deleted with the rest of
-	// the bespoke lights, design/plans/lighting-rework.md 1a. It stays public and stays THE rule so a
+	// the bespoke lights, design/plans/partial/lighting-rework.md 1a. It stays public and stays THE rule so a
 	// local light rebuilt into the field bends and stretches by exactly the same geometry the sun does.
 	[[nodiscard]] static shadow_projection project_from(double light_x, double light_y,
 	                                                    double altitude_pixels, double base_strength,

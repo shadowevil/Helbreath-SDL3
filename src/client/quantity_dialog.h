@@ -39,6 +39,9 @@ protected:
 	void render_contents(renderer& target, int page, const rect& area, screen_context& ctx) override;
 	bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
 	[[nodiscard]] bool page_is_capturing() const override { return true; } // keep the stream while typing
+#ifdef DEF_CLAUDE_TESTING
+	void agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx) override;
+#endif
 
 private:
 	[[nodiscard]] int current_value() const; // the field parsed + clamped to [1, m_max]

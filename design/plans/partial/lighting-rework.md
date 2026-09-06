@@ -2,7 +2,7 @@
 
 Status: LARGELY BUILT (2026-07-30), tuning pass still open. This file is the CURRENT STATE only -
 what is built, what is still open, the measured performance, and the traps. The original plan and its
-rationale (sections 1 to 10b) moved to `design/plans/lighting-rework-design.md` on 2026-09-03, because
+rationale (sections 1 to 10b) moved to `design/plans/partial/lighting-rework-design.md` on 2026-09-03, because
 reading 82 KB to reach a fifteen-line STILL OPEN list was the whole cost of asking where this stood.
 
 Section numbering in the design record is unchanged, so an existing reference to "section 1a" or
@@ -156,7 +156,7 @@ emitter contributing to one field - instead of five passes that each invented th
 
 The original plan and its rationale - the inversion, the field and controller, blending, shape, the
 two tiers, occlusion, shadows, layering, the phases, fragment shaders, and the tile/object seam
-(sections 1 to 10b) - moved to **`design/plans/lighting-rework-design.md`** on 2026-09-03. It was
+(sections 1 to 10b) - moved to **`design/plans/partial/lighting-rework-design.md`** on 2026-09-03. It was
 66 KB of the 82 KB this file used to be, and reading it to reach the STILL OPEN list above cost
 about 20k tokens for roughly fifteen lines of answer.
 

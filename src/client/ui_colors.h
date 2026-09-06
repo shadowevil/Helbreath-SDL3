@@ -57,7 +57,7 @@ inline constexpr color item_hover_highlight{255, 238, 190, 95};
 // unusable item reads at a glance wherever items render (design/plans/shop-dialog.md, phase 2a).
 inline constexpr color item_broken_tint{255, 96, 84, 255};
 
-// REMAKE: the chat channels (design/plans/chat_system.md). Text style D is the 1999 colouring kept
+// REMAKE: the chat channels (design/plans/completed/chat_system.md). Text style D is the 1999 colouring kept
 // whole - ONE colour per channel plus the ORIGINAL text_shadow above, nothing reweighted - so these
 // are the only inks the two chat surfaces use.
 //

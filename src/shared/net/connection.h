@@ -19,7 +19,7 @@ inline constexpr std::uint8_t frame_flags_none = 0;
 
 // Generous cap pending the protocol once-over (original packets are far smaller). A frame announcing more
 // than this marks the stream corrupt and the connection is dropped. Raised to give the bundled cache
-// handshake (all requested resources in one cache_sync_response - design/plans/cache-system.md) ample headroom
+// handshake (all requested resources in one cache_sync_response - design/plans/partial/cache-system.md) ample headroom
 // as content grows to hundreds of items/creatures; still far under the u16 frame-length ceiling (65535). If
 // the bundle ever approaches this, per-resource delivery (one message per resource) is the documented fix.
 inline constexpr std::size_t max_payload_size = 48 * 1024;

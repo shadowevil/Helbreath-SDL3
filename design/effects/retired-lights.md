@@ -18,7 +18,7 @@ ribbon, the lightning wash and the firefly glows, and nothing from an effect. Al
 blocks were stripped from the catalogue first, so nothing lost a value that was being read.
 
 **WHY IT WAS REMOVED, AND WHAT HAPPENS NEXT.** The world lighting system it sat on is mid-rework
-(`design/plans/lighting-rework.md`). Authoring 43 effects against a light model that is about to change
+(`design/plans/partial/lighting-rework.md`). Authoring 43 effects against a light model that is about to change
 underneath them means tuning every one of them twice, and the second pass would not be a touch-up: the
 numbers below are about how a shape reads against a particular ambient, a particular blend and a
 particular pool. Effect lights will be re-authored once the world lighting is finished.

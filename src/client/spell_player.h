@@ -124,7 +124,7 @@ public:
 
 	// A BOLT NO LONGER LIGHTS ANYTHING. The channel glow (a wide soft ribbon laid along each bolt's own
 	// jagged path, in the light layer, plus its post-composite kicker) was deleted with the rest of the
-	// bespoke emitters - design/plans/lighting-rework.md 1a. The bolt itself still draws exactly as it
+	// bespoke emitters - design/plans/partial/lighting-rework.md 1a. The bolt itself still draws exactly as it
 	// did; only its emission is gone, and it comes back as a contributor to the one field.
 
 private:
@@ -250,7 +250,7 @@ private:
 		double hold_seconds = 0.05;     // the solid channel at full brightness
 		double fade_seconds = 0.22;     // the die-away
 		// A bolt's ONE authored light intensity, BACK now that the bolt is a field contributor again -
-		// which is exactly the condition design/plans/lighting-rework.md 1a set for its return.
+		// which is exactly the condition design/plans/partial/lighting-rework.md 1a set for its return.
 		//
 		// path_light is what the CHANNEL throws, and it is the spell's own tuning knob for its light: the
 		// bolt is procedural, so there is no effects.json entry to author against and this is where the

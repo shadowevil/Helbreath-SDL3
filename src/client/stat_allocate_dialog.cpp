@@ -11,9 +11,12 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <format>
 #include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 namespace hb::client
 {
@@ -303,5 +306,31 @@ bool stat_allocate_dialog::handle_page_event(const event& incoming, int /*page*/
 	}
 	return false;
 }
+
+#ifdef DEF_CLAUDE_TESTING
+void stat_allocate_dialog::agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx)
+{
+	static_cast<void>(ctx);
+	// the same can_add / can_refund the studs are DRAWN lit or dim by, so the report and the art agree
+	const std::string_view stat_ids[7] = {"str", "vit", "dex", "int", "mag", "spi", "agi"};
+	const int remaining = points_remaining();
+	for (int i = 0; i < 7; ++i)
+	{
+		const auto idx = static_cast<std::size_t>(i);
+		const int projected = m_attributes[idx] + m_staged[idx];
+		const std::string value = std::to_string(projected);
+		add_widget_value(out, std::string(stat_ids[idx]) + "_plus", widget_kind::button,
+		                 lang::get(stat_lang_ids[idx]), m_plus_rects[idx], value,
+		                 remaining > 0 && projected < m_cap);
+		add_widget_value(out, std::string(stat_ids[idx]) + "_minus", widget_kind::button,
+		                 lang::get(stat_lang_ids[idx]), m_minus_rects[idx], value, m_staged[idx] > 0);
+	}
+	// Apply with nothing staged is a silent no-op (it clicks, and sends nothing) - reported disabled
+	add_widget(out, "apply", widget_kind::button, lang::get("levelup.apply"), m_apply_rect,
+	           staged_total() > 0);
+	add_widget(out, "reset", widget_kind::button, lang::get("levelup.reset"), m_reset_rect,
+	           staged_total() > 0);
+}
+#endif
 
 } // namespace hb::client

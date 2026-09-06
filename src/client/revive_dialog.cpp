@@ -93,4 +93,14 @@ bool revive_dialog::handle_page_event(const event& incoming, int /*page*/, scree
 	return false;
 }
 
+#ifdef DEF_CLAUDE_TESTING
+void revive_dialog::agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx)
+{
+	static_cast<void>(ctx);
+	// This window has no close button and ignores Escape, so Revive is the ONLY way out of the dead
+	// state short of leaving the world - which makes it the one control a death test cannot do without.
+	add_widget(out, "revive", widget_kind::button, lang::get("world.revive"), m_revive_rect);
+}
+#endif
+
 } // namespace hb::client

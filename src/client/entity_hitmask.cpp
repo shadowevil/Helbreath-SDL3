@@ -1,9 +1,11 @@
-#include "creature_hitmask.h"
+#include "entity_hitmask.h"
 
 #include "asset_archives.h"
 
+#include "shared/game/appearance.h"
 #include "shared/util/log.h"
 
+#include <format>
 #include <utility>
 
 namespace hb::client
@@ -17,32 +19,59 @@ constexpr int alpha_solid_threshold = 16;
 
 } // namespace
 
-creature_hitmask::creature_hitmask(const asset_archives& archives,
-                                   const hb::shared::game::entity_registry& registry)
+entity_hitmask::entity_hitmask(const asset_archives& archives,
+                               const hb::shared::game::entity_registry& registry)
 	: m_archives(archives), m_registry(registry)
 {
 }
 
-creature_hitmask::kind_masks& creature_hitmask::ensure_loaded(std::uint16_t display_id)
+std::uint32_t entity_hitmask::mask_key(const hb::shared::game::entity& subject, bool is_player)
 {
-	const auto found = m_masks.find(display_id);
+	namespace game = hb::shared::game;
+	if (is_player)
+	{
+		return player_mask_key_base +
+		       static_cast<std::uint32_t>(subject.look().sex % game::appearance_sex_count);
+	}
+	return subject.display_id();
+}
+
+std::string entity_hitmask::group_prefix(const hb::shared::game::entity& subject, bool is_player) const
+{
+	namespace game = hb::shared::game;
+	if (is_player)
+	{
+		// the SAME group player_renderer::ensure_loaded draws from, so a mask sheet index is the body
+		// sheet index and a mask frame is the body frame - no second mapping to keep in step
+		const char* suffix = (subject.look().sex % game::appearance_sex_count) == 1 ? "female" : "male";
+		return std::format("sprites/body_{}", suffix);
+	}
+	const game::entity_entry* entry = m_registry.entry_of(subject.display_id());
+	if (entry == nullptr)
+	{
+		return {};
+	}
+	return "sprites/entities/" + entry->internal_name;
+}
+
+entity_hitmask::kind_masks& entity_hitmask::ensure_loaded(std::uint32_t key, const std::string& prefix)
+{
+	const auto found = m_masks.find(key);
 	if (found != m_masks.end())
 	{
 		return found->second;
 	}
-	kind_masks& kind = m_masks[display_id]; // inserted unusable; filled in below on success
+	kind_masks& kind = m_masks[key]; // inserted unusable; filled in below on success
 
-	const hb::shared::game::entity_entry* entry = m_registry.entry_of(display_id);
-	if (entry == nullptr)
+	if (prefix.empty())
 	{
-		return kind;
+		return kind; // no art group could be resolved for this entity
 	}
-	const std::string prefix = "sprites/entities/" + entry->internal_name;
 
 	const std::vector<loaded_sprite> sprites = m_archives.load_group(prefix);
 	if (sprites.empty())
 	{
-		log::warning("creature_hitmask: entity group {} is empty or absent", prefix);
+		log::warning("entity_hitmask: sprite group {} is empty or absent", prefix);
 		return kind;
 	}
 	kind.sheets.reserve(sprites.size());
@@ -99,9 +128,10 @@ creature_hitmask::kind_masks& creature_hitmask::ensure_loaded(std::uint16_t disp
 	return kind;
 }
 
-const creature_hitmask::frame_mask* creature_hitmask::frame_for(const hb::shared::game::entity& subject)
+const entity_hitmask::frame_mask* entity_hitmask::frame_for(const hb::shared::game::entity& subject,
+                                                            bool is_player)
 {
-	kind_masks& kind = ensure_loaded(subject.display_id());
+	kind_masks& kind = ensure_loaded(mask_key(subject, is_player), group_prefix(subject, is_player));
 	if (!kind.usable)
 	{
 		return nullptr;
@@ -119,9 +149,10 @@ const creature_hitmask::frame_mask* creature_hitmask::frame_for(const hb::shared
 	return &kind.sheets[action][frame];
 }
 
-bool creature_hitmask::hit_test(const hb::shared::game::entity& subject, int rel_x, int rel_y, int margin)
+bool entity_hitmask::hit_test(const hb::shared::game::entity& subject, bool is_player, int rel_x, int rel_y,
+                              int margin)
 {
-	const frame_mask* mask = frame_for(subject);
+	const frame_mask* mask = frame_for(subject, is_player);
 	if (mask == nullptr)
 	{
 		return false;
@@ -152,10 +183,10 @@ bool creature_hitmask::hit_test(const hb::shared::game::entity& subject, int rel
 	return false;
 }
 
-int creature_hitmask::silhouette_top(const hb::shared::game::entity& subject)
+int entity_hitmask::silhouette_top(const hb::shared::game::entity& subject, bool is_player)
 {
 	constexpr int default_top_offset = -32; // a sensible "above the foot" fallback
-	const frame_mask* mask = frame_for(subject);
+	const frame_mask* mask = frame_for(subject, is_player);
 	if (mask == nullptr)
 	{
 		return default_top_offset;

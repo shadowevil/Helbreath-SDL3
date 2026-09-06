@@ -198,7 +198,7 @@ bool helbreath_game::initialize(renderer& target, const std::filesystem::path& a
 		// display_id->pak registry, the sound/music manifests, and the persisted content cache (the prior
 		// session localization + archetype presets). All non-fatal except the item catalog itself.
 		// data/light_emitters.json is no longer read: placed lamps were deleted with the rest of the
-		// bespoke emitters (design/plans/lighting-rework.md 1a) and will come back as field contributors.
+		// bespoke emitters (design/plans/partial/lighting-rework.md 1a) and will come back as field contributors.
 		static_cast<void>(item_catalog::load(m_assets->read_data("data/items.json")));
 		static_cast<void>(light_emitters::load(m_assets->read_data("data/light_emitters.json")));
 		static_cast<void>(map_environment::load(m_assets->read_data("data/map_environments.json")));
@@ -316,12 +316,24 @@ void helbreath_game::handle_event(const event& incoming)
 void helbreath_game::set_input_modifiers(input_modifiers mods)
 {
 	// refresh the shared modifier state each frame so screens can react to held keys (run-on-shift)
-	if (m_screen_context.has_value())
+	if (!m_screen_context.has_value())
 	{
-		m_screen_context->shift_down = mods.shift;
-		m_screen_context->ctrl_down = mods.ctrl;
-		m_screen_context->alt_down = mods.alt;
+		return;
 	}
+#ifdef DEF_CLAUDE_TESTING
+	// OR the agent bridge's latch over the hardware state (game::agent_set_modifier_latch). This
+	// function overwrites all three flags from SDL_GetModState every frame, which is precisely why no
+	// held modifier was injectable before: an event's shift/ctrl reached only the few key CHORDS that
+	// read it and was erased everywhere else. OR-ing rather than replacing keeps a REAL held key
+	// working while a bridge session is latched - the person watching the window is a second input
+	// source, not a competitor.
+	mods.shift = mods.shift || m_agent_modifier_latch.shift;
+	mods.ctrl = mods.ctrl || m_agent_modifier_latch.ctrl;
+	mods.alt = mods.alt || m_agent_modifier_latch.alt;
+#endif
+	m_screen_context->shift_down = mods.shift;
+	m_screen_context->ctrl_down = mods.ctrl;
+	m_screen_context->alt_down = mods.alt;
 }
 
 helbreath_game::bound_fonts helbreath_game::pin_fonts(font_density density)
@@ -465,11 +477,31 @@ std::string helbreath_game::agent_state_json()
 	state["screen"] = m_screen_manager.current_screen_id();
 	state["transitioning"] = m_screen_manager.is_transitioning();
 	state["cursor_visible"] = m_screen_manager.cursor_visible();
+	// WHICH character this client is playing. The screen id alone could not say, so a multi-client run
+	// (eight identically-bodied characters on one tile) had no way to attribute a state read, a journal
+	// trail or a screenshot to a character. Present only when a screen is actually playing one, so a menu
+	// client is still visibly a menu client rather than one with an empty name.
+	const screen::agent_identity identity = m_screen_manager.current_screen_identity();
+	if (!identity.character.empty())
+	{
+		state["character"] = identity.character;
+	}
+	if (identity.object_id != 0)
+	{
+		state["object_id"] = identity.object_id;
+	}
 	if (m_screen_context.has_value())
 	{
 		state["mouse_x"] = m_screen_context->mouse_x;
 		state["mouse_y"] = m_screen_context->mouse_y;
 	}
+	// The agent bridge's HELD-MODIFIER LATCH, so "why is every attack critical" is one get_state away
+	// from its answer. Reported as three FLAT keys rather than a nested object because a wait_for state
+	// condition reads a TOP-LEVEL key (agent_bridge::settle_waits) and could not reach into one. These
+	// are the latch, not the effective state: what the bridge is holding, not what SDL also sees.
+	state["latch_shift"] = m_agent_modifier_latch.shift;
+	state["latch_ctrl"] = m_agent_modifier_latch.ctrl;
+	state["latch_alt"] = m_agent_modifier_latch.alt;
 	// What the font size cache is actually holding. A size cache can only be checked by LOOKING at what
 	// is in it: that every surface still resolves to the size it drew at before, and that a request for
 	// a size already resident reused that atlas instead of minting a second one.
@@ -508,6 +540,33 @@ std::string helbreath_game::agent_reload_pivots(std::string_view archive, std::s
 bool helbreath_game::agent_debug_kill()
 {
 	return m_screen_manager.current_screen_debug_kill();
+}
+
+std::vector<agent_widget> helbreath_game::agent_widgets()
+{
+	return m_screen_manager.current_screen_widgets();
+}
+
+input_modifiers helbreath_game::agent_set_modifier_latch(std::optional<bool> shift, std::optional<bool> ctrl,
+                                                         std::optional<bool> alt)
+{
+	// Each key GIVEN is set to that latch value; a key OMITTED keeps the latch it had, so latching Alt
+	// cannot silently release a shift the caller is already holding. The latch is applied (OR-ed over
+	// the hardware) in set_input_modifiers, once per frame - nothing is pushed into screen_context here,
+	// because the next frame's poll would overwrite it anyway.
+	if (shift.has_value())
+	{
+		m_agent_modifier_latch.shift = *shift;
+	}
+	if (ctrl.has_value())
+	{
+		m_agent_modifier_latch.ctrl = *ctrl;
+	}
+	if (alt.has_value())
+	{
+		m_agent_modifier_latch.alt = *alt;
+	}
+	return m_agent_modifier_latch;
 }
 #endif
 
