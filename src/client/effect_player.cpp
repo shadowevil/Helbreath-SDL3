@@ -1089,6 +1089,61 @@ double effect_player::sprite_radius(std::string_view id) const
 	return widest / 2.0;
 }
 
+bool effect_player::frame_extent_y(std::string_view id, int frame_start, int frame_count, int& out_top,
+                                   int& out_bottom) const
+{
+	const auto it = m_art.find(std::string(id));
+	if (it == m_art.end() || it->second.frames.empty())
+	{
+		return false; // not preloaded - there is nothing to measure
+	}
+	// CLAMPED THE WAY current_frame CLAMPS, deliberately: a def whose window overruns its sheet must be
+	// measured over the frames it will actually DRAW, or the placement is derived from a neighbouring
+	// effect's art on a shared sheet - the same trap world_sprite_light was fixed for.
+	const auto total = static_cast<int>(it->second.frames.size());
+	const int first = std::clamp(frame_start, 0, total - 1);
+	const int count = std::clamp(frame_count, 1, total - first);
+	const hb::shared::sprite_sheet::sprite_frame& seed = it->second.frames[static_cast<std::size_t>(first)];
+	int top = seed.pivot_y;
+	int bottom = seed.pivot_y + static_cast<int>(seed.height);
+	for (int index = first + 1; index < first + count; ++index)
+	{
+		const hb::shared::sprite_sheet::sprite_frame& f = it->second.frames[static_cast<std::size_t>(index)];
+		top = std::min(top, static_cast<int>(f.pivot_y));
+		bottom = std::max(bottom, static_cast<int>(f.pivot_y) + static_cast<int>(f.height));
+	}
+	out_top = top;
+	out_bottom = bottom;
+	return true;
+}
+
+bool effect_player::frame_extent_x(std::string_view id, int frame_start, int frame_count, int& out_left,
+                                   int& out_right) const
+{
+	const auto it = m_art.find(std::string(id));
+	if (it == m_art.end() || it->second.frames.empty())
+	{
+		return false; // not preloaded - there is nothing to measure
+	}
+	// CLAMPED THE WAY current_frame CLAMPS, for the reason frame_extent_y spells out: a def whose window
+	// overruns its sheet must be measured over the frames it will actually DRAW.
+	const auto total = static_cast<int>(it->second.frames.size());
+	const int first = std::clamp(frame_start, 0, total - 1);
+	const int count = std::clamp(frame_count, 1, total - first);
+	const hb::shared::sprite_sheet::sprite_frame& seed = it->second.frames[static_cast<std::size_t>(first)];
+	int left = seed.pivot_x;
+	int right = seed.pivot_x + static_cast<int>(seed.width);
+	for (int index = first + 1; index < first + count; ++index)
+	{
+		const hb::shared::sprite_sheet::sprite_frame& f = it->second.frames[static_cast<std::size_t>(index)];
+		left = std::min(left, static_cast<int>(f.pivot_x));
+		right = std::max(right, static_cast<int>(f.pivot_x) + static_cast<int>(f.width));
+	}
+	out_left = left;
+	out_right = right;
+	return true;
+}
+
 void effect_player::draw_frame(renderer& target, const camera& view, std::string_view id, int frame_index,
                                double world_x, double world_y, blend_mode blend,
                                const std::optional<color>& tint_override) const

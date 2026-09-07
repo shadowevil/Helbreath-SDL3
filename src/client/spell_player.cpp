@@ -772,29 +772,59 @@ bool spell_player::load(asset_archives& archives)
 		{
 			def.cast_seconds = std::clamp(cs->get<double>(), 0.0, max_cast_ms) / ms_per_second;
 		}
-		// area barrage: each of the volley's `count` shots aims at its own scattered ground point
-		if (const auto sp = record.find("spread"); sp != record.end() && sp->is_object())
+		// One `spread` block, read the same way wherever it appears - on the spell (the volley barrage) and
+		// inside an `end_burst` (the climax's own cluster). Shared so the two can never drift on what a
+		// shape name means.
+		const auto parse_spread = [&](const nlohmann::json& sp, spread_spec& out)
 		{
-			def.spread.enabled = sp->value("enabled", true); // presence turns it on unless explicitly false
+			out.enabled = sp.value("enabled", true); // presence turns it on unless explicitly false
 			// a band down the whole cast line rather than a cluster at its end; the value is the band's
 			// WIDTH, which is what its `radius` / `width` / `height` siblings each name too
-			def.spread.path_width_tiles = std::max(0.0, sp->value("path_width", 0.0));
-			def.spread.radius_tiles = std::max(0.0, sp->value("radius", 0.0));
-			def.spread.width_tiles = std::max(0.0, sp->value("width", 0.0));
-			def.spread.height_tiles = std::max(0.0, sp->value("height", 0.0));
+			out.path_width_tiles = std::max(0.0, sp.value("path_width", 0.0));
+			out.radius_tiles = std::max(0.0, sp.value("radius", 0.0));
+			out.width_tiles = std::max(0.0, sp.value("width", 0.0));
+			out.height_tiles = std::max(0.0, sp.value("height", 0.0));
 			// an explicit per-shot aim pattern, in the same [[dx, dy]] form an emitter's tiles take
-			parse_tile_pattern(*sp, def.spread.tiles, def.spread.facing_space);
-			if (def.spread.facing_space && def.spread.tiles.empty())
+			parse_tile_pattern(sp, out.tiles, out.facing_space);
+			if (out.facing_space && out.tiles.empty())
 			{
 				log::warning("spell '{}' asks for a facing-space spread but authors no tiles - the random "
 				             "shapes are world-space, so the facing is ignored",
 				             def.id);
 			}
+		};
+		// area barrage: each of the volley's `count` shots aims at its own scattered ground point
+		if (const auto sp = record.find("spread"); sp != record.end() && sp->is_object())
+		{
+			parse_spread(*sp, def.spread);
 			// one shot per aim tile unless the spell states otherwise - the same rule an emitter pattern
 			// follows, so a pattern covers itself without also having to restate its own length in `count`
 			if (!def.spread.tiles.empty() && !record.contains("count"))
 			{
 				def.count = static_cast<int>(def.spread.tiles.size());
+			}
+		}
+		// THE CLIMAX: an extra volley at the aim end, on top of whatever schedule got the cast there.
+		// Parsed as a small spell of its own - count, jitter, spread - because that is exactly what it is;
+		// it borrows the spell's projectile and impact layers rather than authoring a second set.
+		if (const auto eb = record.find("end_burst"); eb != record.end() && eb->is_object())
+		{
+			def.end_burst.enabled = eb->value("enabled", true);
+			def.end_burst.count = std::max(1, eb->value("count", 1));
+			def.end_burst.jitter = parse_jitter(*eb, "jitter_ms");
+			if (const auto sp = eb->find("spread"); sp != eb->end() && sp->is_object())
+			{
+				parse_spread(*sp, def.end_burst.spread);
+				if (def.end_burst.spread.path_width_tiles > 0.0)
+				{
+					// a band is a property of the WAY to the target; a burst is what happens once it is
+					// reached, so the key has nothing to measure here. Say so rather than reading it as
+					// one of the shapes it is not.
+					log::warning("spell '{}' authors path_width inside end_burst - a burst is a cluster at "
+					             "one point, not a band along the cast, so it is ignored",
+					             def.id);
+					def.end_burst.spread.path_width_tiles = 0.0;
+				}
 			}
 		}
 		if (record.contains("projectile"))
@@ -1294,6 +1324,18 @@ bool spell_player::layer_spawns(const effect_layer& layer)
 	return !layer.effect.empty() || layer.beam.enabled;
 }
 
+bool spell_player::travels_from_caster(const spell_def& def)
+{
+	for (const effect_layer& layer : def.projectile.layers)
+	{
+		if (layer_spawns(layer) && layer.spawn_from == cast_anchor::caster)
+		{
+			return true; // something leaves the caster's hand, so there is a flight to fit to a deadline
+		}
+	}
+	return false;
+}
+
 int spell_player::layer_instance_count(const effect_layer& layer)
 {
 	// one per authored anchor - or per TILE when a tile pattern is given, so a pattern covers itself
@@ -1554,10 +1596,17 @@ void spell_player::cast(std::string_view spell_id, hb::shared::game::direction d
 			}
 			else if (def.spread.width_tiles > 0.0 && def.spread.height_tiles > 0.0)
 			{
-				const double half_w = 0.5 * def.spread.width_tiles * tile_pixels;
-				const double half_h = 0.5 * def.spread.height_tiles * tile_pixels * ground_ellipse_squash;
-				shot_to_x += (unit(m_rng) * 2.0 - 1.0) * half_w;
-				shot_to_y += (unit(m_rng) * 2.0 - 1.0) * half_h;
+				// ONE reading of width x height, shared with a burst's cluster: a rectangle in whole tiles,
+				// rotated with the cast when the block asks for facing space. This branch used to squash
+				// its depth by the floor ellipse and the burst's did not, so the same authored pair was two
+				// different blocks depending on which key it sat under. No shipped spell authors the pair
+				// (every spread today is a radius, a tile pattern or a path band), so unifying them moves
+				// nothing on screen and stops the divergence before something depends on it.
+				double rect_x = 0.0;
+				double rect_y = 0.0;
+				cluster_offset(def.spread, i, dir, rect_x, rect_y);
+				shot_to_x += rect_x;
+				shot_to_y += rect_y;
 			}
 			else if (def.spread.radius_tiles > 0.0)
 			{
@@ -1572,6 +1621,64 @@ void spell_player::cast(std::string_view spell_id, hb::shared::game::direction d
 		spawn_shot(def, i, dir, from_x, from_y, shot_to_x, shot_to_y, def.spread.enabled,
 		           def.jitter.delay_of(i, m_rng), launch_height, proj_pick, impact_pick, impact_sound);
 	}
+}
+
+std::vector<double> spell_player::beat_delays(std::string_view spell_id,
+                                              const std::vector<int>& offsets_ms) const
+{
+	std::vector<double> delays(offsets_ms.size(), 0.0);
+	const auto it = m_defs.find(std::string(spell_id));
+	if (it == m_defs.end() || offsets_ms.empty())
+	{
+		return delays; // unknown display id, or nothing to time - every beat plays at the resolve
+	}
+	const spell_def& def = it->second;
+	if (travels_from_caster(def))
+	{
+		// THE SERVER'S DEADLINE, UNTOUCHED. An offset is the moment the effect LANDS and the moment the
+		// damage is applied (spells.md 4.44), and a travelling shot can hit it exactly - spawn_shot fits
+		// the flight to the window. So the client states no opinion at all here: no scale (which would
+		// pull the picture in front of the damage) and no dither (which would push it behind). Choosing
+		// how a beat LOOKS is the renderer's; choosing WHEN it lands is not.
+		for (std::size_t index = 0; index < offsets_ms.size(); ++index)
+		{
+			delays[index] = std::max(0.0, offsets_ms[index] / ms_per_second);
+		}
+		return delays;
+	}
+	const auto [low, high] = std::minmax_element(offsets_ms.begin(), offsets_ms.end());
+	const double wire_span = (*high - *low) / ms_per_second;
+	// EVERYTHING BELOW IS THE NON-TRAVELLING CASE ONLY - a storm whose shots appear over their own tiles.
+	// It has no flight to spend, so the authored volley is the only thing that can shape it.
+	//
+	// HOW LONG THE STORM TAKES is the authored volley's own span - the spell was composed as `count` shots
+	// at `jitter`, and that is the window the art was authored to read in. The wire span is the server's
+	// controller cadence over however many tiles this particular footprint covered, which grows with the
+	// footprint and has no relation to how long a shard is on screen. Left alone, a footprint deeper than
+	// the shot's own life can never light all at once, and a shape the player is meant to READ - a column,
+	// a ring - degrades into a front sweeping across the ground.
+	//
+	// COMPRESS ONLY, and SCALE ONLY - never shift. The whole schedule is multiplied by one factor, so a
+	// beat's offset from the resolve keeps its meaning (a corridor that starts two tiles out still opens a
+	// beat late, just proportionally sooner) and every relative spacing the server stated survives.
+	// Stretching a schedule that already fits would slow a cast the server timed tightly, and a spell that
+	// authors no volley rhythm (span 0) states no opinion, so its wire offsets pass through untouched.
+	const double authored_span = def.jitter.span(def.count);
+	const double scale =
+		authored_span > 0.0 && wire_span > authored_span ? authored_span / wire_span : 1.0;
+	// The dither's size is the authored jitter STEP - one beat's worth of the spell's own rhythm. It is
+	// what stops a rank of tiles the server timed to one instant landing as one hard line, and it is
+	// bounded by the step so it can never reorder the sweep by more than the gap it fills.
+	const double dither = def.jitter.enabled ? (def.jitter.even ? def.jitter.step
+	                                                            : def.jitter.max - def.jitter.min)
+	                                         : 0.0;
+	std::uniform_real_distribution<double> unit(0.0, 1.0);
+	for (std::size_t index = 0; index < offsets_ms.size(); ++index)
+	{
+		const double placed = offsets_ms[index] / ms_per_second * scale;
+		delays[index] = std::max(0.0, placed + unit(m_rng) * dither);
+	}
+	return delays;
 }
 
 void spell_player::cast_beat(std::string_view spell_id, hb::shared::game::direction dir, double from_x,
@@ -1590,27 +1697,144 @@ void spell_player::cast_beat(std::string_view spell_id, hb::shared::game::direct
 		// the caller marks the first beat rather than this deciding for itself
 		emit_sound(sound_bindings::spell_launch(spell_id), from_x, from_y);
 	}
-	// THE SERVER'S BEAT SCHEDULE REPLACES THE CLIENT'S OWN VOLLEY. def.count, def.spread and def.jitter all
-	// exist to invent a footprint and a rhythm locally; a resolved cast already carries both, tile by tile
-	// and millisecond by millisecond, and they are the ones the damage landed on. So this lays exactly ONE
-	// shot at the point the beat names and re-aims nothing.
+	// THE SERVER'S BEAT SCHEDULE OWNS THE FOOTPRINT, NOT THE LOOK. def.count and def.spread exist to
+	// invent a footprint locally; a resolved cast already carries the tiles the damage landed on, so this
+	// lays exactly one shot per beat and invents no second footprint on top.
 	//
+	// What the authored entry DOES still own is what a shot looks like where it lands, and a barrage
+	// authored with a spread was never a stamp on a tile centre - it rained. Placing every shot on the
+	// exact centre of its tile turns a storm into a grid, so a spell that authors a spread scatters its
+	// landing point WITHIN the tile the server named: the same rain, over the server's own footprint. A
+	// spell with no spread (a bolt, a heal) is aimed, and lands dead on the tile.
+	double shot_to_x = to_x;
+	double shot_to_y = to_y;
+	if (def.spread.enabled)
+	{
+		std::uniform_real_distribution<double> centred(-0.5, 0.5);
+		shot_to_x += centred(m_rng) * tile_pixels;
+		shot_to_y += centred(m_rng) * tile_pixels;
+	}
 	// `variant` is the beat's authored look, mapped onto the layer groups' cast pick - which is precisely
-	// what a multi-layer `order` / `random_cast` group means (see layer_mode). A group of one ignores it,
-	// which is every spell authored today.
-	spawn_shot(def, 0, dir, from_x, from_y, to_x, to_y, true, std::max(0.0, delay_seconds), launch_height,
-	           variant, variant, sound_bindings::spell_impact(spell_id));
+	// what a multi-layer `order` / `random_cast` group means (see layer_mode). A `random` group re-rolls
+	// per shot regardless, which is how blizzard's three ice sheets stay mixed across a resolve.
+	// THE LAST ARGUMENT IS THE WHOLE DIFFERENCE between this and cast(): the delay handed in here is the
+	// beat's ARRIVAL, so the shot is fitted to it rather than started by it.
+	spawn_shot(def, 0, dir, from_x, from_y, shot_to_x, shot_to_y, true, std::max(0.0, delay_seconds),
+	           launch_height, variant, variant, sound_bindings::spell_impact(spell_id), true);
+}
+
+bool spell_player::has_end_burst(std::string_view spell_id) const
+{
+	const auto it = m_defs.find(std::string(spell_id));
+	return it != m_defs.end() && it->second.end_burst.enabled;
+}
+
+void spell_player::cluster_offset(const spread_spec& spread, int index, hb::shared::game::direction dir,
+                                  double& off_x, double& off_y)
+{
+	off_x = 0.0;
+	off_y = 0.0;
+	if (!spread.enabled)
+	{
+		return; // no shape authored: every shot of the cluster lands on the aim point
+	}
+	if (!spread.tiles.empty())
+	{
+		// deterministic: shot k always lands on entry k, so the footprint is learnable
+		const std::pair<int, int>& step = spread.tiles[static_cast<std::size_t>(index) % spread.tiles.size()];
+		tile_step_offset(step, dir, spread.facing_space, off_x, off_y);
+		return;
+	}
+	std::uniform_real_distribution<double> unit(0.0, 1.0);
+	if (spread.width_tiles > 0.0 && spread.height_tiles > 0.0)
+	{
+		// A RECTANGLE IN TILES, and neither half is floor-squashed the way the volley spread's identically
+		// named pair is (see cast()). The difference is what the number MEANS in each place: a volley
+		// spread scatters missiles around a point and reads as a shape lying on the ground, so halving its
+		// depth is what makes it lie down; a burst states a FOOTPRINT IN TILES, and squashing that would
+		// quietly make a "5 wide, 4 deep" block 5 by 2 while the authored number still said 4.
+		// WORLD AXES, like the resolver's own rectangle. The area outcome this block stands in for is a
+		// world-axis rectangle around the aim (world_runtime::collect_outcome_tiles), so measuring the
+		// block along the cast instead would have it lie across its own damage on every diagonal.
+		off_x = (unit(m_rng) * 2.0 - 1.0) * 0.5 * spread.width_tiles * tile_pixels;
+		off_y = (unit(m_rng) * 2.0 - 1.0) * 0.5 * spread.height_tiles * tile_pixels;
+		return;
+	}
+	if (spread.radius_tiles > 0.0)
+	{
+		ground_ring_offset(m_rng, 0.0, spread.radius_tiles * tile_pixels, off_x, off_y);
+	}
+}
+
+void spell_player::cast_end_burst(std::string_view spell_id, hb::shared::game::direction dir, double from_x,
+                                  double from_y, double to_x, double to_y, double launch_height,
+                                  double delay_seconds, double block_width_tiles, double block_height_tiles)
+{
+	const auto it = m_defs.find(std::string(spell_id));
+	if (it == m_defs.end() || !it->second.end_burst.enabled)
+	{
+		return; // unknown display id, or a spell whose cast simply stops - both harmless no-ops
+	}
+	const spell_def& def = it->second;
+	// THE SIZE IS THE SERVER'S when the server states one. Every other extent of a resolved cast is
+	// already the database's, because the beats are; the climax has no beat behind it, so this is the one
+	// place the size has to be handed in - and handing in the DAMAGE footprint is what stops the ice and
+	// the harm from drifting apart when someone retunes the spell (spells.md 4.33). The authored block is
+	// the fallback for a cast with no server row at all (the effect-authoring page).
+	spread_spec block = def.end_burst.spread;
+	if (block_width_tiles > 0.0 && block_height_tiles > 0.0)
+	{
+		block.enabled = true;
+		block.tiles.clear();          // a stated size is a rectangle; it cannot also be a tile pattern
+		block.path_width_tiles = 0.0; // ...nor a band, nor a disk - the shape is decided here
+		block.radius_tiles = 0.0;
+		block.width_tiles = block_width_tiles;
+		block.height_tiles = block_height_tiles;
+	}
+	const double start = std::max(0.0, delay_seconds);
+	for (int shot = 0; shot < def.end_burst.count; ++shot)
+	{
+		double off_x = 0.0;
+		double off_y = 0.0;
+		cluster_offset(block, shot, dir, off_x, off_y);
+		// NO IMPACT VOICE on a burst shot. Every beat of the resolve already sounds its own landing, so
+		// voicing these too would stack a dozen more copies of one sound onto the loudest moment of the
+		// cast. The burst is what the arrival LOOKS like; the arrival already has a voice.
+		spawn_shot(def, shot, dir, from_x, from_y, to_x + off_x, to_y + off_y, true,
+		           start + def.end_burst.jitter.delay_of(shot, m_rng), launch_height, 0, 0, {});
+	}
 }
 
 void spell_player::spawn_shot(const spell_def& def, int shot_index, hb::shared::game::direction dir,
                               double from_x, double from_y, double shot_to_x, double shot_to_y, bool reaim,
                               double delay, double launch_height, int proj_pick, int impact_pick,
-                              std::string_view impact_sound)
+                              std::string_view impact_sound, bool delay_is_arrival)
 {
 	// re-time the flight for this shot's scattered distance so the missile speed stays constant, and face
 	// each missile along its own path (a wide spread would otherwise fly some missiles sideways)
 	const double shot_dist = std::hypot(shot_to_x - from_x, shot_to_y - from_y);
-	const double shot_flight = std::max(min_flight_seconds, shot_dist / (def.speed_tiles * tile_pixels));
+	double shot_flight = std::max(min_flight_seconds, shot_dist / (def.speed_tiles * tile_pixels));
+	// THE OFFSET IS AN ARRIVAL, SO THE FLIGHT FILLS IT (spells.md 4.44). A wire beat states when the
+	// effect LANDS, and the server applies the damage at that same instant. Treating it as a start delay
+	// bills the distance TWICE - the shot waits out the offset and then flies its own travel on top - so
+	// a 9-tile bolt showed nothing for the offset, then a flight, then an impact a whole flight after the
+	// damage it was supposed to accompany.
+	//
+	// THE SPEED IS THE SERVER'S HERE, NOT THE AUTHORED ONE. `speed_tiles` and the server's per-tile ramp
+	// are two answers to one physical fact and they do not agree, so `arrival - speed_tiles flight` is a
+	// number that can land anywhere including before the cast. The deadline is the one the damage was
+	// computed from, so the picture is fitted to it: launch at zero, fly for exactly the offset, arrive as
+	// the beat lands. `speed_tiles` stays the authority for a local, display-only cast that has no beat.
+	//
+	// Only a shot that CROSSES THE GROUND can do this. Ice that appears over its own tile and drops has
+	// no travel to stretch, and starting it earlier would open the storm before the cast threw it - so it
+	// keeps the offset as its start, exactly as before.
+	const bool fit_flight_to_arrival = delay_is_arrival && travels_from_caster(def);
+	const double launch_delay = fit_flight_to_arrival ? 0.0 : delay;
+	if (fit_flight_to_arrival)
+	{
+		shot_flight = std::max(min_flight_seconds, delay);
+	}
 	const hb::shared::game::direction shot_dir =
 		reaim ? hb::shared::game::direction_to(static_cast<int>(from_x), static_cast<int>(from_y),
 		                                       static_cast<int>(shot_to_x), static_cast<int>(shot_to_y))
@@ -1673,7 +1897,7 @@ void spell_player::spawn_shot(const spell_def& def, int shot_index, hb::shared::
 		// a layer that spawns over its landing point launches from THERE, not from the caster
 		const bool overhead = layer->spawn_from == cast_anchor::target;
 		spawn_layer_instances(*layer, order, true, shot_dir, overhead ? shot_to_x : from_x,
-		                      overhead ? shot_to_y : from_y, shot_to_x, shot_to_y, arrival, delay,
+		                      overhead ? shot_to_y : from_y, shot_to_x, shot_to_y, arrival, launch_delay,
 		                      launch_height);
 	}
 	// the impact is held back until its cause has arrived, in its start delay (a same-tile cast still
@@ -1700,7 +1924,7 @@ void spell_player::spawn_shot(const spell_def& def, int shot_index, hb::shared::
 		const std::string_view shot_sound = shot_impact_sounded ? std::string_view{} : impact_sound;
 		shot_impact_sounded = true;
 		spawn_layer_instances(*layer, order, false, shot_dir, from_x, from_y, shot_to_x, shot_to_y, 0.0,
-		                      delay + layer_wait, launch_height, shot_sound);
+		                      launch_delay + layer_wait, launch_height, shot_sound);
 	}
 }
 

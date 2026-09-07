@@ -79,6 +79,7 @@ enum class setting_id : std::uint16_t
 	shadows,
 	light_screen_blend,
 	tree_sway,
+	ornate_damage_numbers,
 
 	// --- game ---
 	show_stat_values,

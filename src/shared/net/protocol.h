@@ -97,12 +97,37 @@ enum class message_id : std::uint16_t
 	// every FIELD LAYOUT is exactly as 4.32 froze it. The sixth message is also RENAMED, because
 	// `entity_status_changed` is already taken by a shipping message meaning "this entity's mutable
 	// IDENTITY changed" - a different thing from the timed states a spell leaves behind.
-	spell_cast_request = 0x00BA,    // client: I am casting this spell, at this target / tile
+	//
+	// 0x00BA IS PERMANENTLY DEAD. It was `spell_cast_request`, the single message that carried the aim,
+	// retired 2026-09-06 when the cast became two steps (4.32's amendment: the wind-up starts on the
+	// SELECT click, before an aim exists). The id is deliberately never reused: a stale client build that
+	// still sends 0x00BA must land as an unknown message and be dropped, not be misread as an arm.
 	spell_cast_begin = 0x00BB,      // server: <caster> started a wind-up (drives the rune circle, cast_ms)
 	spell_cast_resolved = 0x00BC,   // server: the cast landed - here is its whole beat schedule
 	spell_hit = 0x00BD,             // server: <spell> struck <target> for <amount> (flinch + number)
 	spell_learned = 0x00BE,         // server: you acquired a spell (never revokes - spells.md 4.17)
 	entity_status_effects = 0x00BF, // server: a visible entity's COMPLETE current status set
+	// THE CAST IS TWO STEPS (spells.md 4.32, amended 2026-09-06): click the spell -> the wind-up begins;
+	// click the target -> the wound-up spell fires. A single request carrying the aim cannot express that,
+	// because it can only be sent once the aim exists - which is after the wind-up should already be
+	// running. This is the 1999 flow (Client/Game.cpp:32491 sends the motion at SELECT time and only then
+	// sets m_bIsGetPointingMode; the aim arrives on a later click).
+	//
+	// NOTE the ids AGAIN: the amendment assigned 0x00C0 / 0x00C1, which were measured on 2026-09-06 to be
+	// the LIVE cache handshake (cache_sync_request / cache_sync_response, just below) - the same collision
+	// that hit the first freeze. The pair is shifted into the first free contiguous run above the cache
+	// block. FIELD LAYOUTS ARE EXACTLY AS THE AMENDMENT FROZE THEM; only the ids moved.
+	spell_arm_request = 0x00C3,     // client: I selected this spell - start winding it up (no aim yet)
+	spell_release_request = 0x00C4, // client: fire the wound-up spell at this target / tile
+	// THE CANCEL (spells.md 4.35, 2026-09-06). An armed cast used to have no exit at all: the caster was
+	// rooted, handle_move refused the step, and a right-click abandoned the arm on the CLIENT only - which
+	// left the server holding a rooted, armed caster whose next arm request was silently dropped. An arm
+	// now ends only when the player ends it, by moving, by cancelling, or by casting.
+	//
+	// Ids verified free against this enum before being written into 4.35: the assigned run stops at
+	// 0x00C4 and resumes at 0x00D0, so 0x00C5-0x00CF are unused. (0x00BA stays permanently dead.)
+	spell_cancel_request = 0x00C5,  // client: drop whatever I have armed (right-click / any local abandon)
+	spell_cast_cancelled = 0x00C6,  // server: <caster>'s armed cast ended without firing - retract the circle
 	// client cache (design/plans/partial/cache-system.md): the client hash-validates its locally cached copies of
 	// server-authored static content and pulls only what changed. Handshaken once per loading phase (login
 	// for char-select resources, world-enter for in-world resources); the server can also push a fresh copy
@@ -1167,6 +1192,7 @@ enum class cache_resource : std::uint16_t
 	creatures = 3,         // structure: creature templates (display_id + internal_name) - world-enter phase
 	npc_dialogue = 4,      // structure: NPC offerings + greetings + talk tree - world-enter phase
 	spells = 5,            // structure: spell definitions (display + gates + tooltip numbers) - world-enter
+	status_effects = 6,    // structure: the status catalog (aura art + the numbers a status moves) - world-enter
 	loc_archetype = 10,    // strings: 'archetype.*' names - char-select phase
 	loc_item = 11,         // strings: 'item.*' names + descriptions - world-enter phase
 	loc_effect = 12,       // strings: 'effect.*' description templates - world-enter phase
@@ -1174,6 +1200,7 @@ enum class cache_resource : std::uint16_t
 	loc_creature = 14,     // strings: 'creature.*' names + '.role' titles - world-enter phase
 	loc_dialogue = 15,     // strings: 'dialogue.*' bodies + labels - world-enter phase
 	loc_spell = 16,        // strings: 'spell.*' names + descriptions - world-enter phase
+	loc_status = 17,       // strings: 'status_effect.*' names + descriptions - world-enter phase
 };
 
 // One item DEFINITION as the client cache carries it (cache_resource::items): everything the client needs to
@@ -1244,8 +1271,19 @@ struct spell_cache_row
 	std::uint16_t cast_ms = 0;        // the DEFAULT wind-up; a cast's own spell_cast_begin is the truth
 	std::uint16_t cooldown_ms = 0;
 	std::uint16_t cast_range_tiles = 0; // the client greys the cursor beyond it
-	std::uint16_t area_x_tiles = 0;     // the ground-preview footprint, in HALF-extents (3 -> 7 wide)
+	// THE VISIBLE FOOTPRINT, all five numbers, in HALF-EXTENTS - so only odd sizes are expressible
+	// (3 -> 7 wide, 1 -> 3 wide). The client DERIVES its visual from these rather than authoring a size
+	// of its own (spells.md 4.33): retuning the damage footprint moves the ice with it, in one edit, and
+	// a visual can never lie about where the spell lands the way the 1999 client's did.
+	//
+	// They are display geometry, not resolver inputs - a player watches the shape happen anyway - so
+	// shipping them leaks nothing. The magnitudes, scaling, permissions and spell_outcomes.radius stay
+	// withheld, and radius in particular is NOT one of these (see the TRAP note above).
+	std::uint16_t area_x_tiles = 0;      // the area footprint's half-extents (3 -> 7 wide)
 	std::uint16_t area_y_tiles = 0;
+	std::uint16_t line_start_tiles = 0;  // how far from the caster the corridor begins
+	std::uint16_t line_length_tiles = 0; // how many steps it walks toward the aim
+	std::uint16_t line_width_tiles = 0;  // half-extent across the corridor (1 -> 3 wide)
 	std::uint16_t tick_count = 0;       // how many resolutions one cast produces (1 = the 1999 instant)
 	std::uint16_t tick_interval_ms = 0;
 	std::int32_t tooltip_damage_min = 0; // first `damage` outcome: magnitude_min + magnitude_bonus
@@ -1262,6 +1300,32 @@ struct creature_cache_row
 	std::uint16_t id = 0;         // world.db creatures(id) - the template id entity_appeared references
 	std::uint16_t display_id = 0; // entity_registry art handle (the sprite to draw)
 	std::string internal_name;    // template internal name (loc_creature key + raw fallback)
+};
+
+// One STATUS as the client cache carries it (cache_resource::status_effects). This resource exists because
+// entity_status_effects carries a bare integer id and, until now, the client had no way to turn it into
+// anything at all - not a name, not an icon, not an aura (design/plans/spells.md 4.39). It is the
+// resolution table for that id and nothing more.
+//
+// What rides is exactly what a client must DISPLAY, and no more. The GATES (blocks_move / blocks_cast /
+// speed_scale_pct) deliberately do NOT travel: they are permissions, the server is their sole authority,
+// and a client that held them would only be able to lie about what it may do. The numbers that DO travel
+// are the two a player reads off their own character sheet and tooltip - a shield the sheet does not
+// count is a sheet that lies, which is the whole reason defense_bonus is here.
+//
+// Sorted by id in the blob (see serialize_status_effects_blob).
+struct status_effect_cache_row
+{
+	std::uint16_t id = 0;      // world.db status_effects(id) - what entity_status_effects carries
+	std::string internal_name; // internal name (loc_status key 'status_effect.<name>.name' + raw fallback)
+	std::string display_id;    // client display catalog key for the AURA art ("" = no aura is drawn)
+	std::uint8_t positive = 0; // 1 = a boon, 0 = an affliction (tints the icon; never a gameplay decision)
+	// the two numbers a status moves that a player can SEE. defense_bonus is flat and in the same unit as
+	// items.defense, so the character sheet adds it to the worn total the same way; magic_damage_pct is a
+	// multiplier where 100 = unchanged and 70 = "takes 70% of incoming spell damage". Both are DISPLAY
+	// copies of columns the server alone applies - the client never computes a mitigated number from them.
+	std::int32_t defense_bonus = 0;
+	std::uint16_t magic_damage_pct = 100;
 };
 
 // The NPC dialogue STRUCTURE as the client cache carries it (cache_resource::npc_dialogue): everything
@@ -1335,6 +1399,9 @@ struct localization_row
 [[nodiscard]] npc_dialogue_cache parse_npc_dialogue_blob(std::span<const std::uint8_t> bytes);
 [[nodiscard]] std::vector<std::uint8_t> serialize_spells_blob(const std::vector<spell_cache_row>& rows);
 [[nodiscard]] std::vector<spell_cache_row> parse_spells_blob(std::span<const std::uint8_t> bytes);
+[[nodiscard]] std::vector<std::uint8_t> serialize_status_effects_blob(
+	const std::vector<status_effect_cache_row>& rows);
+[[nodiscard]] std::vector<status_effect_cache_row> parse_status_effects_blob(std::span<const std::uint8_t> bytes);
 
 // Client -> server: the hashes the client holds for a set of cache resources, plus the locale it wants
 // strings in. The server answers each with UNCHANGED or the fresh bytes. Sent once per loading phase
@@ -1771,7 +1838,12 @@ enum class notice_code : std::uint16_t
 	spell_on_cooldown = 12, // this spell's cooldown has not elapsed
 	out_of_range = 13,      // the aim is beyond cast_range_tiles
 	no_valid_target = 14,   // the aim tile is out of bounds / impassable, or the target is not castable on
-	cast_interrupted = 15,  // a wind-up in progress was broken off (death, warp)
+	cast_interrupted = 15,  // a wind-up in progress was broken off by something OTHER than the player:
+	                        // death, or a warp. NEVER sent for a cancel the player caused (a move, a
+	                        // right-click, or re-arming onto another spell) - those are things they just
+	                        // did, their own client already knows which, and printing "your cast was
+	                        // broken off" on every deliberate right-click is noise (spells.md 4.35).
+	                        // spell_cast_cancelled is the whole story on a player cancel.
 	cast_failed = 16,       // the cast-success roll fizzled (costs no mana)
 	magic_forbidden = 17,   // an offensive spell inside a no-damage zone
 	int_too_low = 18,       // required_int / required_level no longer met (the cast-time backstop)
@@ -1996,27 +2068,88 @@ inline constexpr std::size_t max_spell_beats = 256;
 // cap exists so a malformed payload cannot make the reader allocate. Count rides as a u16.
 inline constexpr std::size_t max_active_statuses = 32;
 
-// Client -> server: I am casting <spell_id>, aimed at <target_id> or at (tile_x, tile_y). Every field is
-// always present and unused ones are zero, so the message stays fixed-size. Sent on the RELEASE click;
-// nothing is sent on arming, because the wind-up is server-driven (spell_cast_begin).
+// Client -> server: I selected <spell_id> in the book. START THE WIND-UP. There is no aim in this message
+// and there deliberately cannot be one - the wind-up begins on the select click, before the player has
+// pointed at anything (spells.md 4.32, amended).
 //
-// The server is authoritative and validates in a fixed order (design/plans/spells.md sect. 6.1): alive /
-// entered / not flinching / not already casting; the spell exists AND the character has learned it;
-// cooldown; required_int / required_level; mana; range plus a passable, in-bounds aim tile; the no-damage
-// zone for an offensive spell; the permission gates; and finally the cast-success roll. A refusal comes
-// back as action_notice - except an anti-cheat refusal, which is dropped silently and logged.
-struct spell_cast_request
+// The server runs the gates that need NO aim, in this order (spells.md 6.1, gates 1-5): alive / entered /
+// not flinching / not gated by a status; the spell exists AND the character has learned it; cooldown;
+// required_int / required_level; mana. On success it arms the cast and broadcasts spell_cast_begin to
+// every observer.
+//
+// THE CASTER IS NOT ROOTED. It used to be: handle_move refused the step for the whole armed window, which
+// left a player who changed their mind stuck with no way out (spells.md 4.35b). A move request now
+// CANCELS the cast and then walks. The caster still stands still for a cast that completes - that is what
+// keeps every observer's rune circle on its anchor - but as a consequence of the player choosing to, not
+// as a lock the server holds them in.
+//
+// AN ARM WHILE ALREADY ARMED REPLACES THE ARM (spells.md 4.35). It used to be dropped, which read to the
+// player as the spell book having gone dead: they clicked a second spell and nothing happened at all, with
+// no reply of any kind. Selecting another spell is the player saying "that one instead", so the old cast
+// is cancelled - spell_cast_cancelled broadcast included - and the new wind-up starts.
+//
+// MANA IS NOT SPENT HERE. It is spent at RESOLUTION (spell_system.md 8.4), so a refused release, and a
+// cast the player cancels or walks away from, never charge for a cast that did not happen. A fizzle costs
+// nothing either.
+//
+// A refused arm leaves the caster UNROOTED and UNARMED: nothing is half-committed, and no
+// spell_cast_begin was broadcast, so no observer has a rune circle to retract.
+struct spell_arm_request
 {
-	static constexpr message_id id = message_id::spell_cast_request;
+	static constexpr message_id id = message_id::spell_arm_request;
 
-	std::uint16_t spell_id = 0;  // world.db spells(id), from the client's own cache row
+	std::uint16_t spell_id = 0; // world.db spells(id), from the client's own cache row
+	std::uint8_t direction = 0; // the caster's facing at ARM time (0-7); there is no aim to face yet
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<spell_arm_request> deserialize(const message& received);
+};
+
+// Client -> server: I clicked the target. FIRE THE WOUND-UP SPELL. Every field is always present and
+// unused ones are zero, so the message stays fixed-size.
+//
+// spell_id MUST match what is armed; a mismatch is DROPPED (silently, logged), as is a release with
+// nothing armed and a second release against one arm. None of the three is reachable from a correct
+// client, so all three are treated as the anti-cheat signals they are.
+//
+// The server runs the aim-dependent gates (spells.md 6.1, gates 6-9): range plus a passable, in-bounds
+// aim tile; the no-damage zone for an offensive spell; the permission gates; and finally the cast-success
+// roll. A refusal comes back as action_notice.
+//
+// TIMING: a release that arrives BEFORE the wind-up has finished does not short-circuit it. The gates run
+// at release, the resolution is scheduled for the moment the wind-up completes, and cast_ms therefore
+// stays exactly as authoritative as spell_cast_begin promised - a spell fires when it is WOUND UP, never
+// as fast as the player can click. A release after the wind-up resolves on the spot.
+struct spell_release_request
+{
+	static constexpr message_id id = message_id::spell_release_request;
+
+	std::uint16_t spell_id = 0;  // must equal the armed spell; a mismatch is dropped
 	std::uint32_t target_id = 0; // entity target; 0 when ground-aimed
 	std::uint16_t tile_x = 0;    // the aimed tile; 0 when entity-targeted
 	std::uint16_t tile_y = 0;
-	std::uint8_t direction = 0;  // the caster's facing at request time (0-7)
+	std::uint8_t direction = 0;  // the caster's facing at release time (0-7)
 
 	[[nodiscard]] message serialize() const;
-	[[nodiscard]] static std::optional<spell_cast_request> deserialize(const message& received);
+	[[nodiscard]] static std::optional<spell_release_request> deserialize(const message& received);
+};
+
+// Client -> server: DROP MY ARMED CAST. Sent when the player abandons the aim locally (the right-click in
+// the 1999 flow), so the server stops holding a rooted caster the client has already let go of.
+//
+// NO PAYLOAD, deliberately. The session identifies the caster and the server cancels whatever THAT caster
+// has armed - there is no spell id to disagree about and therefore nothing to desync. A cancel arriving
+// with nothing armed is a plain no-op, not an error: the client may legitimately send one after the cast
+// already resolved, and racing the resolution must not be punished.
+//
+// The reply is spell_cast_cancelled to every observer (including the sender), and NO action_notice: the
+// player just did this and their own client knows it (spells.md 4.35).
+struct spell_cancel_request
+{
+	static constexpr message_id id = message_id::spell_cancel_request;
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<spell_cancel_request> deserialize(const message& received);
 };
 
 // Server -> everyone who can see the caster: a wind-up has started. This is the message that stops remote
@@ -2025,20 +2158,48 @@ struct spell_cast_request
 //
 // cast_ms is AUTHORITATIVE and rides here as well as in the cache: the observer must pace the circle to a
 // number the SERVER chose, never to a client constant, and a future haste effect will vary it per cast.
+//
+// SENT ON THE ARM (spells.md 4.32, amended), which is BEFORE an aim exists. The layout is unchanged and
+// frozen, so the aim fields carry the only honest answer available at that moment: target_id is 0 and
+// (tile_x, tile_y) is the CASTER'S OWN TILE - which is where the rune circle spawns anyway. The aim
+// arrives later, on spell_release_request, and reaches observers in spell_cast_resolved.
 struct spell_cast_begin
 {
 	static constexpr message_id id = message_id::spell_cast_begin;
 
 	std::uint32_t caster_id = 0;
 	std::uint16_t spell_id = 0;
-	std::uint32_t target_id = 0; // 0 when the cast is aimed at ground
-	std::uint16_t tile_x = 0;
+	std::uint32_t target_id = 0; // always 0 here: the arm has no aim yet
+	std::uint16_t tile_x = 0;    // the CASTER's tile (where the rune circle spawns), not an aim
 	std::uint16_t tile_y = 0;
 	std::uint8_t direction = 0;
 	std::uint16_t cast_ms = 0;   // the authoritative wind-up length for THIS cast
 
 	[[nodiscard]] message serialize() const;
 	[[nodiscard]] static std::optional<spell_cast_begin> deserialize(const message& received);
+};
+
+// Server -> everyone who received the matching spell_cast_begin, INCLUDING the caster's own client: that
+// wind-up ended without firing. Retract the rune circle, drop the charge pose, stop the voice.
+//
+// Without it every observer's circle would burn for its full cast_ms after a cast that no longer exists,
+// and - now that an arm no longer expires (spells.md 4.35a) - a cancelled cast has no natural end at all,
+// so the circle would simply never come down.
+//
+// Sent on EVERY cancel route, with no exception: the player moved, the player cancelled, the player
+// re-armed onto another spell, the caster died, the caster warped. That is why all five go through one
+// helper server-side rather than clearing the cast in five places.
+//
+// Only the caster id rides, because that is all an observer needs: one arm at a time per caster, so the id
+// identifies the cast uniquely without a cast_id (which does not exist yet at arm time on the client).
+struct spell_cast_cancelled
+{
+	static constexpr message_id id = message_id::spell_cast_cancelled;
+
+	std::uint32_t caster_id = 0;
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<spell_cast_cancelled> deserialize(const message& received);
 };
 
 // One beat of a resolved cast's schedule: WHERE a visual lands and WHEN, relative to the resolve. The
@@ -2068,6 +2229,19 @@ struct spell_cast_resolved
 	std::uint16_t origin_x = 0;  // where the visuals launch from (the caster's tile at resolution)
 	std::uint16_t origin_y = 0;
 	std::uint8_t direction = 0;
+	// THE RESOLVED AIM - the tile the cast was actually aimed at, after an entity target has been read
+	// down to the tile it stands on NOW (retarget_each_tick). Added 2026-09-06 with the two-step cast,
+	// because that split took the aim off the wire entirely: it used to ride spell_cast_begin, which is
+	// now sent at ARM time when no aim exists.
+	//
+	// It CANNOT be recovered from the beats, which is why it is an explicit field rather than something
+	// the client derives. The beats are the UNION of every outcome's tile set with nothing marking which
+	// outcome contributed which tile, so for Blizzard the farthest beat from the origin is a CORNER of
+	// the area rectangle - three tiles past the aim on a diagonal - and the centroid of the farthest
+	// beats is the area's far edge midpoint, also past the aim. Both move with the cast angle. Any client
+	// that tried to infer the aim would place aim-anchored visuals in the wrong place with no error.
+	std::uint16_t aim_x = 0;
+	std::uint16_t aim_y = 0;
 	std::vector<spell_beat> beats; // u16 count, then each beat (<= max_spell_beats)
 
 	[[nodiscard]] message serialize() const;
@@ -2116,10 +2290,15 @@ struct spell_learned
 // stacks. remaining_ms is a DISPLAY HINT for an icon countdown ring - never a timer that decides
 // anything. The server's next entity_status_effects is the truth, and the client must not drop a status
 // on its own when its countdown reaches zero; it holds the last known state until told otherwise.
+//
+// remaining_ms is 64-BIT (user, 2026-09-06; design/plans/spells.md 4.41). It was a u16, which saturates
+// at 65535 ms, so any status past ~65 s reported a countdown that was simply WRONG and did so silently -
+// and the first 60 s aura sat one authored tweak away from that edge. Nothing about the field's meaning
+// changed: it is still a hint, still recomputed server-side on every broadcast, still never a timer.
 struct active_status_entry
 {
 	std::uint16_t status_effect_id = 0; // world.db status_effects(id)
-	std::uint16_t remaining_ms = 0;     // clamped to the u16 range by the writer
+	std::uint64_t remaining_ms = 0;     // milliseconds left; no saturation at any reachable duration
 	std::uint8_t stacks = 1;
 };
 

@@ -214,6 +214,16 @@ bool run_self_test(const map_service& maps)
 	check(pending.sweep(49.0) == 0 && pending.size() == 1, "sweep keeps unexpired reservations");
 	check(pending.sweep(50.0) == 1 && pending.size() == 0, "sweep drops expired reservations");
 
+	// The spell beat's occupancy rule (spells.md 4.4b). It needs no world, no map and no session - it is
+	// arithmetic over a step window - so it belongs in the no-networking self-test rather than in a play
+	// session. It logs its own ok/FAIL lines in the same shape, so the verify script's grep covers it too.
+	check(world_runtime::self_test_step_occupancy(), "spell beat occupancy rule");
+
+	// The weighted pick-one behind Create Food (spell_outcomes.roll_group / roll_weight). Also pure - a
+	// ticket walked over a member list - and also a rule whose failure mode is a plausible-looking skew
+	// rather than a crash, which is exactly what a boundary test catches and a play session does not.
+	check(world_runtime::self_test_roll_group_pick(), "spell outcome roll_group weighted pick");
+
 	log::info("world self-test {}", ok ? "PASSED" : "FAILED");
 	return ok;
 }

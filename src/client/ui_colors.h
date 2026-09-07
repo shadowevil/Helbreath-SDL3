@@ -72,6 +72,11 @@ inline constexpr color item_broken_tint{255, 96, 84, 255};
 inline constexpr color chat_faction{217, 122, 122, 255};     // #d97a7a - a faction line
 inline constexpr color chat_faction_own{229, 108, 108, 255}; // #e56c6c - a faction line you spoke
 inline constexpr color chat_say{236, 231, 219, 255};         // #ece7db - the say channel
+// The overhead SPELL NAME a cast puts over its caster's head (design/plans/spells.md 4.11). Read out
+// of the original rather than picked: a cast was filed as chat type 41, and its draw switch gave that
+// type RGB(255,80,80) where plain speech took a variable font colour (Client/Game.cpp DrawChatMsgBox).
+// A cast was meant to be visually distinct from speech, so it keeps its own entry here.
+inline constexpr color chat_cast{255, 80, 80, 255};          // #ff5050 - a cast announcement
 
 // REMAKE: the dark wash the faction log's text rides on - drawn as a horizontal ramp that fades to
 // nothing on the right edge, so the log never reads as a panel. Alpha is the ramp's LEFT end.

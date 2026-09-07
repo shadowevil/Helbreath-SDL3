@@ -26,10 +26,41 @@ The project manager cannot interrupt you once you are running. The mailbox is ho
 changes mid-task reaches you before you build the wrong thing, and it only works because you check
 it. **Poll between tool calls**, and never skip it before a write or a build.
 
-You have ONE inbox and it holds only messages addressed to YOU:
+**YOUR FIRST TOOL CALL, before you read a single file, is to claim your role:**
+
+    python src/tools/scripts/mailbox.py claim --as client --label "<a few words: your task>"
+
+That prints a **guid** - your identity for this run. Pass it on every mailbox call afterwards, and
+release it when your report is written:
+
+    python src/tools/scripts/mailbox.py check   --as client --for <guid>   # exit 2 = a 'stop' waits
+    python src/tools/scripts/mailbox.py read    --as client --for <guid>   # print them, file them
+    python src/tools/scripts/mailbox.py release --as client --for <guid>   # when you are finished
+
+**If `claim` exits 3, the role is already held by another agent: STOP and report that, do not
+start work.** One agent per role is an ownership rule, not a mailbox nicety - a role is a set of
+files someone owns, so two agents of one role are two authors of the same files. On 2026-09-06 two
+client agents were mid-edit on `in_game_screen.cpp` at once and one of them built the other's
+half-finished header change as a compile error.
+
+Polling is also the heartbeat that keeps your claim alive, which is a second reason to do it.
+
+Your inbox is shared by every agent of your role:
 
     python src/tools/scripts/mailbox.py check --as client     # fast; exit 2 = a 'stop' is waiting
     python src/tools/scripts/mailbox.py read  --as client     # print them, mark them read
+
+**If the PM gave you an AGENT TAG in your task, pass it on every mailbox call** - `--for <tag>`:
+
+    python src/tools/scripts/mailbox.py check --as client --for <tag>
+    python src/tools/scripts/mailbox.py read  --as client --for <tag>
+
+The inbox is keyed by ROLE, not by agent, so when two agents of your role run at once the first to
+poll consumes everything - including the message meant for the other. A tag fixes that: you take
+messages addressed to your tag plus untagged broadcasts, and leave another agent's mail alone. With
+no tag you still get every broadcast, so an untagged run behaves exactly as before. `check` lists
+messages meant for other agents too, marked `~`, but they do not block you and `read` will not
+take them.
 
 Three priorities, and they say WHEN to act, not how important someone felt:
 

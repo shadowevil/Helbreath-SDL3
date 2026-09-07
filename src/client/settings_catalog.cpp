@@ -145,7 +145,7 @@ std::vector<std::string> refresh_rate_option_texts(const runtime_options& displa
 // which convert to plain function pointers - the table stays constexpr, with no allocation and no
 // std::function anywhere.
 
-constexpr std::array<entry, 12> graphics_entries{{
+constexpr std::array<entry, 13> graphics_entries{{
 	{setting_id::resolution, kind::dropdown, "settings.row_resolution", "settings.hint_resolution",
 	 section_display,
 	 [](const settings_bundle& values) {
@@ -281,6 +281,20 @@ constexpr std::array<entry, 12> graphics_entries{{
 	 section_quality,
 	 [](const settings_bundle& values) { return setting_value::from_bool(values.graphics.tree_sway); },
 	 [](settings_bundle& values, setting_value chosen) { values.graphics.tree_sway = chosen.as_bool(); },
+	 live_graphics},
+
+	// The floating damage numbers' face: ticked = the decorative script (the 1999 look), unticked = the
+	// plain bold UI font. Same shape again - the damage draw picks the face every frame. This row REPLACED
+	// an undocumented 'u' hotkey that silently persisted the same field, which is how a config ended up
+	// with the decorative face off and nobody could say why.
+	{setting_id::ornate_damage_numbers, kind::toggle, "settings.row_ornate_damage_numbers",
+	 "settings.hint_ornate_damage_numbers", section_quality,
+	 [](const settings_bundle& values) {
+		 return setting_value::from_bool(values.graphics.damage_numbers_decorative);
+	 },
+	 [](settings_bundle& values, setting_value chosen) {
+		 values.graphics.damage_numbers_decorative = chosen.as_bool();
+	 },
 	 live_graphics},
 }};
 

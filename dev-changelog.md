@@ -1,4 +1,4 @@
-## Spells arrive - Blizzard cast end to end, a rebuilt spell book, and the changelogs now follow the branch
+## Magic arrives - twelve spells, wards you can stand in, and storms that hit whoever is actually standing in them
 
 ### SQL
 
@@ -7,31 +7,91 @@
 - Seeded Blizzard (id 91) alone, with its four-outcome set, the freeze status it applies, and `spell.blizzard.name` / `.description` in the unified `localization` table.
 - `player.db` migration 0012: `character_spells`, keyed by internal spell name, unique per `(character_id, internal_spell_name)` with `account_id` as a checked convenience rather than identity.
 - Magnitudes authored as a plain `min`/`max`/`bonus` range with no dice notation anywhere; MAG scaling is data (`scale_stat`/`scale_floor`/`scale_percent_per`) rather than a constant read at runtime.
+- `spell_outcomes.emits_beats` (0063, `NOT NULL DEFAULT 1`): whether an outcome's tiles produce a drawn beat, separating what an outcome DOES from what an observer SEES it do. Energy Bolt's splash is set to 0, so it draws one bolt instead of nine while still damaging all nine tiles - the amendment 4.33 needed for any spell whose animation is narrower than its damage.
+- `world.db` 0066: `spells.beat_step_ms`, defaulting to 40 - the beat cadence moves from a compile-time constant into per-spell data, and every spell's ramp halves from 80 ms to 40 ms per tile of reach. At 40 the arrival deadline implies 25 tiles/sec against the 24 that Magic Missile and Energy Bolt actually author, so a bolt now travels at its authored speed AND lands with its damage.
+- `world.db` 0061: `status_effects.defense_bonus`, `.magic_damage_pct` and `.display_id` - the first columns that let a status MODIFY a number rather than gate an action.
+- Four defensive spells seeded - Defense Shield, Greater Defense Shield, Magic Protection and Arrow Protection - each a 60-second self-cast `apply_status` sharing one exclusive group.
+- The first `status_effect.*` localization rows ever authored, including a back-filled name for `freeze`, which has had none the client could show since it shipped.
+- `world.db` 0058: `spell_outcomes.pool`, naming which stat pool a `restore_pool` / `drain_pool` outcome moves (0 none, 1 hp, 2 mp, 3 sp) - the schema previously could not distinguish restoring stamina from restoring mana.
+- `world.db` 0059: seven spells - Magic Missile, Energy Bolt, Create Food, Heal, Great Heal, Stamina Recovery and Great Stamina Recovery - with their outcome sets, outcomes and localized names and descriptions, converted from `Magic.cfg` and verified against the 1999 HANDLERS rather than the config alone.
+- Create Food seeded as a weighted pick-one over meat and bread at equal weight, using the `roll_group` mechanism the schema was built for, reproducing the original's 50/50.
+- Spell ids >= 1000 reserved for spells whose 1999 magic number cannot be used; Magic Missile sits at 1000 because the client reserves `spell_id` 0 to mean "no server spell" and silently drops both the arm and the release for it.
+- `world.db` 0056: the Training Dummy creature (id 101, display 24) - 999999 HP with a 2s full-heal cycle, no damage, no experience, no gold, pinned in place, and deliberately NOT flagged `invulnerable` so it can still be struck - plus its `creature.training_dummy.name` localization row.
+- `world.db` 0057: Dummy and Attack Dummy no longer carry a gold drop; all three dummies are named in the statement, Training Dummy included, so the file asserts the rule for the whole set rather than leaving one to inference. Written as a re-runnable UPDATE that converges rather than merely tolerating a repeat.
 - `CHECK` constraints reject incoherent rows at authoring time: a non-lowercase internal name, a circle outside 0-9, `learnable 0` with `buyable 1`, an inverted magnitude range, a periodic outcome with no duration.
 
 **Changed**
-- `sql_release` 0.0.2-alpha -> 0.1.0-alpha (user-approved); both migration headers updated before either had applied anywhere, so no checksum drift.
+- `world.db` 0056 retargets migration 0011's dev practice spawn on the `default` map (id 259, tile 138,37) from the passive Dummy to the Training Dummy, so the unkillable target replaces the old one rather than joining it. Written as an upsert plus a guarded insert, so it converges on a fresh database and on the live one the rows were hand-authored in.
+- The four protection spells retargeted from self-cast to tile-aimed (0064): `target_kind` self -> ground and the outcome's target caster -> tile, so the ward lands on whoever stands on the clicked tile rather than casting itself at your feet. `can_target_friendly` / `can_target_enemy` opened to 1 now that the ward can reach someone else, and their descriptions rewritten - three of the four said the ward settles "about you", which the retarget makes false.
+- Each aura wears its own art again (0065): `defense_shield` -> `fire_ring_blue`, `greater_defense_shield` -> `fire_ring`, `magic_protection` -> `spin_slash`, `arrow_protection` -> `summon_swirl`. This REVERSES 0062, which routed around unauthored pivots by swapping the art instead of authoring them - an unauthored pivot is a missing asset, not a wrong sheet, and the swap is what put all four auras on one look.
+- Repointed the three aura art keys (0062) from the unauthored `fire_ring` / `spin_slash` sheets to the authored `shield_defense`, `shield_defense_great` and `magic_protect`, whose per-frame `pivotX = -w/2` centres an entity-anchored aura instead of hanging it down-and-right of the character; and repointed Greater Defense Shield's cast visual to its own `great_defense_shield` entry, which 0061 wrongly reported as absent.
+- `spells` reseeded onto auto-increment ids (0060) as an ORDER-PRESERVING compaction to a dense 1..N: `spells.id` turned out to be the spell book's within-circle sort tie-break, so a naive renumber would have silently reshuffled every page. The seed migrations no longer write `id` at all, keying their upserts on `spell_name`. The reserved id block above 1000 that 0059 introduced to dodge the client's `spell_id 0` sentinel is retired - auto-increment makes id 0 unreachable by construction.
+- Energy Bolt's splash is seeded at radius 1 (3x3) rather than the 1999 file's 5x5, and both stamina spells are seeded single-target, dropping the area splash their second effect triple encoded - both at the user's explicit framing.
+- The new spells' circles are assigned by quantile banding over all 65 authored spells' required INT rather than by hand.
+- `sql_release` 0.0.2-alpha -> 0.1.1-alpha across the branch (user-approved). Migrations 0055-0057 shipped under 0.1.0-alpha and KEEP that header: an applied migration is checksummed (`schema_migrations.checksum`), so editing one after the fact would fail the runner's integrity check. 0.1.1-alpha is the release the next migration declares - releases repeat freely and one usually ships several migrations.
 
 ### Server (login/world)
 
 **Added**
+- `cache_resource::status_effects` (6) and `loc_status` (17): the status catalogue and its strings now reach the client, so a status id resolves to a name, an aura key and its numbers - the client previously had no way to turn the integer `entity_status_effects` carries into anything at all.
+- `status_defense_bonus()` sums `status_effects.defense_bonus` across an entity's live statuses, folded into `player_defense()` and both NPC defence reads - the first time anything on the server reads a status to change a computed number.
+- **Spell damage mitigation, which did not exist**: rolled damage is multiplied by the product of the victim's live `magic_damage_pct` fractions, reporting `immune` at zero. Worn armour still does NOT reduce spell damage - only a status does - and there is deliberately no floor of 1, because a floor would leak damage through total immunity.
+- The beat ramp is per-spell, read from the new `spells.beat_step_ms`, replacing the compile-time constant. The wire beat and the damage deadline still derive from ONE expression, including the u16 clamp, so they cannot drift apart even at the ceiling; the resolution record now prints the ramp a cast actually ran at and flags `OFFSET CEILING` when a beat is clamped.
+- `spell_outcomes.emits_beats` is read into the outcome definition: an outcome declaring 0 emits no wire beat while its damage, hit caps, chance roll, occupancy graze and `spell_hit` all apply unchanged. The guard sits ABOVE the beat de-duplication, so an undrawn outcome never claims a tile a later visible one would then find taken and skip.
+- The resolve record marks an undrawn outcome ` UNDRAWN`, and its anchored set is built from the whole damage footprint rather than from the emitted beats - otherwise every victim of an invisible outcome logged as `WALKED-IN`, a lie in the one record 4.4a exists to make readable.
+- `restore_pool` and `create_item` outcome resolvers - the two kinds that were declared, seeded against and had no implementation at all. A restore applies to the pool named by the new `pool` column, clamped to its maximum; an entity-targeted grant goes into a bag, a tile-targeted one is placed on the ground, matching the original.
+- `stat_pool` (none/hp/mp/sp) and `spell_behaviour::direct` in the shared game headers, plus `apply_pool_delta` as the single entry point for MP and SP changes, signed so a future `drain_pool` reuses it.
+- A weighted `roll_group` pick-one, resolved ONCE per cast before scheduling so the loser is never given a beat, with a boundary self-test - a 50/50 that is off by one still looks plausible over a handful of casts.
+- A bag-room gate at spell release, refusing a caster-targeted item grant BEFORE the mana is spent.
+- `client_session::step_from_x/y` and `npc::step_from_x/y` + `step_started_seconds` record the tile being vacated and when, because `entity::move_progress()` is render-only and unmaintained server-side.
+- `worldserver --self-test` covers the beat occupancy rule with 11 checks, including origin + destination summing to 1 sampled at 101 points across a step.
 - `src/shared/game/spell.h`: the eleven shared spell enums, mirroring migration 0055's assigned codes.
 - Six wire messages at `0x00BA`-`0x00BF` plus nine `notice_code` values (10-18). The ids the plan originally froze (`0x00B6`-`0x00BB`) were already live shipping messages - `entity_status_changed`, `stance_change_request`, `facing_change_request`, `entity_facing_changed` - so the block moved to the first free contiguous run with every field layout unchanged.
 - `spell_service`: loads the four tables with a boot validator that drops and logs an outcome whose kind lacks its required reference.
-- The cast pipeline: nine gates in order, the cast-success roll (mastery defaults to 100 pending skills), a rooted wind-up broadcasting `spell_cast_begin`, and resolution on the network poll.
+- The cast pipeline: nine gates in order, the cast-success roll (mastery defaults to 100 pending skills), a wind-up broadcasting `spell_cast_begin`, and resolution on the network poll.
 - The `ice_linear` resolver: the 1999 Bresenham corridor with a per-step plus footprint, then the outcome's area, then the aim tile; damage routed through `apply_health_delta`; per-outcome `grants_experience`; the `max_hits_per_target_*` caps.
 - The status system: `active_status` vectors on `client_session` and `npc` (never on the shared entity, which compiles into the client), one `tick_status_effects` sweep, apply/refresh/stack/expire per `reapply_policy`, exclusive groups, and all six gate columns enforced.
 - Cache resources `spells = 5` and `loc_spell = 16`, carrying three tooltip numbers resolved server-side from the outcome set, so the client never sees an outcome row.
 - The character's spell book delivered at world entry as a `spell_learned` burst - the frozen contract had no way to tell a client which spells it knows, and the book could not gate a row without it.
+- `spell_cancel_request` (0x00C5, no payload - the session identifies the caster) and `spell_cast_cancelled` (0x00C6, `caster_id`), sent to the same audience as the matching `spell_cast_begin`.
+- One DEBUG record per spell resolution: spell, caster, resolved aim, per-outcome kind/target/tile counts, total and off-map tiles, beats emitted against `max_spell_beats`, and a per-victim line naming either the damage applied or the single gate that dropped them. The tile sweep is summarised to counts, so a 60-tile corridor is a number rather than 60 lines.
+- Every previously silent skip in the outcome loop states its reason - self-target, attack permission (with the permission value and `can_target_friendly`), the two hit caps, a status on a corpse, an outcome kind with no resolver - and damage records rolled magnitude, hp before and after, and the delta actually applied, so a clamp at zero is no longer indistinguishable from an overkill.
+- Beat-list truncation by `max_spell_beats` is reported; it was previously undetectable. Every aim-gate refusal and the cast-success fizzle now log a reason, where before they answered the player with a notice and left the log with nothing but an unanswered arm.
 
 **Changed**
+- A pending beat schedule can no longer resolve through a stale caster: the schedule carries its own map name and snapshots of the caster's stats, identity and spell definition, the caster is re-fetched by id for every beat, and a disconnect abandons the remainder - letting beats land on a null session would have made pulling the plug mid-storm an unbranded player kill.
+- `perform_warp` collapses `settled_at_seconds` onto `last_move_seconds`, so a warped player is no longer briefly un-strikeable by creatures.
+- `creature_experience_award` returns 0 for a template authored `experience_max = 0` instead of paying the floor of 1: a floor is for a computed value that came out too small, not a licence to overrule an author who wrote zero on purpose (bug 0018).
+- `active_status_entry::remaining_ms` widened from 16-bit to 64-bit on the wire (per-entry 5 -> 11 bytes), so a status over ~65 seconds no longer reports a saturated countdown - a bug that failed silently.
+- `stream_to` queues an `entity_status_effects` after `entity_appeared` for players and creatures, so an observer entering range mid-buff sees the aura instead of waiting for it to expire. No wire change - it reuses the pattern `entity_status_changed` already established.
 - `world_runtime::apply_health_delta` extracted as the single entry point for every HP change; `handle_attack` (both victim kinds), `creature_attack`, `creature_attack_creature` and `handle_debug_kill` now route through it, and item healing shares it as a positive delta.
 - Clamping, stagger, creature retaliation, PvP aggression recording, the `attack_event` broadcast, the `entity_hp` push, kill credit and the death call now live in one place instead of four.
-- `attack_event.damage` and `.killed` are stamped from the delta actually applied, so an announced number cannot disagree with the damage dealt.
-- `handle_move` rejects while casting or under `blocks_move`; move and swing floors and NPC cadences scale by `speed_scale_pct`.
+- `attack_event.damage` and `.killed` are stamped from the swing's own delta rather than being recomputed by the caller, so an announced number cannot disagree with the blow that produced it. Note the deliberate exception: a killing blow reports its damage IN FULL rather than trimmed to the health that remained - overkill is announced, not clipped (`world_runtime.cpp:3277`).
+- Spell resolution is a per-beat schedule: each `(outcome, tile)` pair applies at its own `offset_ms` against whoever occupies that tile then, instead of the whole footprint resolving at t=0. A creature that walks into the corridor after the cast is now struck by the beat that reaches it; one that walks out is not.
+- A moving entity occupies its origin and destination tiles in proportion to step progress, and a beat pays `magnitude x occupancy` - the two shares sum to exactly 1 at any instant, so straddling a tile boundary is neither an exploit nor a double punishment. Occupancy scales magnitudes only: durations, chance rolls and whether a status applies stay binary, because "30% frozen" is not a state.
+- `retarget_each_tick = 0` locks the beats as well as the tick, scheduling every application at offset 0 and draining inside the resolve, so the column reproduces the previous single instant resolution exactly rather than needing a second code path.
+- `max_hits_per_target_*` accounting moved onto the pending cast, so one tick's cap spans all its beats instead of silently becoming per beat or per tile.
+- `server_release` 0.0.3-alpha -> 0.1.0-alpha (user-approved): the spell wire contract is a breaking change, and the Minor covers the whole of it rather than any single message.
+- `handle_move` rejects under `blocks_move`; move and swing floors and NPC cadences scale by `speed_scale_pct`.
 - A warp or a death breaks off a wind-up and clears the caster's statuses.
+- What ends an armed cast is now exhaustive and carries no timer: it is cast, or the player cancels, moves, is hit, dies, or logs out. The three world-caused routes (hit, death, warp) answer `cast_interrupted`; the three player-initiated ones are silent.
+- `spawn_ground_item` extracted from the item-drop path, so the drop handler and the new spell placement share one ground-item code path rather than growing a second.
+- The boot validator drops and logs a `restore_pool` row with no pool or magnitude, a `create_item` row with no quantity, and warns on a `roll_group` whose members all carry weight 0.
+- A restore or an item grant is not scaled by tile occupancy - it applies in full on the recipient's logical tile only. The graze exists so a damage corridor cannot be dodged by timing a step; nobody dodges a restore.
+- `cancel_cast` is the single cancel helper for all routes and takes an optional notice: player-initiated cancels (move, cancel request, re-arm) send none, death and warp keep `cast_interrupted`, which now means strictly a world-caused break-off.
+
+**Removed**
+- `spell_arm_aim_window_ms` (2000 ms) and `cast_expire_seconds`: an armed cast lasts until it is cast or cancelled rather than decaying, with a comment at the constant's old site recording that a channeled spell would bound itself by its own channel duration and that nothing is channeled today.
 
 **Fixed**
+- Energy Bolt drew nine projectiles for its 3x3 splash; the aimed bolt draws and the splash now lands unseen.
+- `spell_hit.amount` for a heal is the health ACTUALLY restored rather than the rolled magnitude, so a heal at full health announces 0 - and the client's existing "no number for 0" rule makes it silent with no client change. `restore_pool`'s hp branch already did this correctly; heal was the one restorative path still reporting its roll.
+- `spell_outcomes.roll_group` / `roll_weight` were loaded and never read, so every member of a pick-one group applied - Create Food would have granted both its items every cast and looked correct.
+- An item drop whose definition is missing is refused and logged instead of creating a ground item with no display id or name.
+- A move request during an armed or winding cast cancels the cast and proceeds as a normal move, instead of being rejected with `move_reject` reason 5 and rooting the caster with no exit at all.
+- Taking damage cancels an armed or winding cast: any negative HP delta reaching `apply_health_delta` ends it, which is the whole of the rule in one place rather than a hook at each damage site. The cancel runs before the health is written, so a lethal blow cancels once rather than twice through `kill_player`.
+- A second `spell_arm_request` while a cast is armed replaces the arm instead of being dropped silently at gate 1, which left the player clicking a spell with no wind-up, no refusal and no reply.
+- Every cancel route broadcasts `spell_cast_cancelled`, so an observer's rune circle is retracted rather than burning for the full `cast_ms`.
 - Beat offsets ramp by distance from the caster instead of restarting per outcome, which had turned the 7x7 area into a 3.8-second raster scan.
 - The status sweep no longer walks a vector that a lethal periodic tick clears underneath it - unreachable today, and it would have crashed the server the day poison shipped.
 - The debug kill (`DEF_CLAUDE_TESTING`) now ends an open NPC conversation like every other death.
@@ -55,19 +115,65 @@
 - `entity_status_effects` is held per entity, replaced whole on every message; deliberately not drawn - renderer gaps 2/3/4 stay shut.
 - `spell_learned` accumulates the character's book, handled AHEAD of the world-entry phase gate so the entry burst cannot be discarded.
 - The content cache fetches and parses `spells` + `loc_spell`; new `content_cache::spell_of`.
+- `spell_cancel_request` (0x00C5) sender and a `spell_cast_cancelled` (0x00C6) handler clearing arm state, released flag, charge pose, rune circle, cast voice, overhead name and the book row highlight; `say_bubbles::clear_cast` retracts an announcement with the wind-up that raised it.
+- Settings > Graphics > Quality gained an "Ornate damage numbers" toggle bound to the existing `damage_numbers_decorative` graphics setting, applying and persisting on click, on both the front-end and in-game settings surfaces.
+- Status auras no longer float above their owner: each sheet's ink extent is measured once and floored so its lowest pixel reaches the near edge of the tile the entity stands on. A FLOOR rather than an alignment - a sheet already reaching the ground keeps its authored height, and only one hovering entirely above it moves. Validated against the three offsets the original hand-authored for these very sheets: derived +103/+137/+34 against 1999's +107/+135/+35, so a derived rule reproduces the authored numbers and also handles the next sheet anyone adds.
+- A heal no longer plays the target's flinch: only a payload that dealt damage staggers. Deliberately `> 0` rather than `>= 0`, so a landed payload of zero - which is what a protection cast on an ally is - does not stagger the person you just shielded.
+- A spell heal's readout read `-17pts`, the damage wording, over the head of the player it had just healed: `spawn_spell_number` never set the heal flag, so only the melee-shaped path ever reached the heal wording.
+- `fire_ring` (17 frames) and `spin_slash` (15) carry their 1999 pak pivots verbatim in place of all-zero tables; all 32 baked rects were verified against the pak before anything was transferred.
+- `magic_protect`'s baked pivots corrected to its 1999 source (`Effect7.pak` sprite 8) on 7 of 14 frames, whose pivotX had been re-derived as `-(w/2)` rather than copied - so Magic Protection's cast impact and its status aura no longer wobble a pixel sideways across frames 1-3, 6-8 and 12. Zero pixels touched; the archive did not change length, which is why a size comparison reports these files identical and only a hash tells the truth.
+- `fire_ring_blue`, a tinted alias of `fire_ring` (sprite tint 60/120/255) for the lesser Defense Shield, so the two shields share one sheet distinguished only by colour - the original's own economy, since 1999 held both on the same status bit. A tinted alias needs no schema, wire or server change; `poison` is already an alias of `confusion_stars` in the same file. Measured cost: the alias loads the sheet a second time, moving the client's lightmap bake from 118 to 119.
+- `effect_player::frame_extent_y`, reporting an effect's union ink extent in anchor space across its own frame window.
+- `summon_swirl` had all-zero pivots across its 30 frames and would have drawn top-left-on-anchor - down and right of the character, jittering as the frames widened. Its pivot track is authored from its 1999 source (`effect9.pak` sprite 6, all 30 rects verified matching 1:1), so Arrow Protection - whose aura IS the whole spell, since archery does not exist - has one that sits on the entity. 30 frames touched, pivots only; the archive did not grow a byte.
+- The `status_effects` and `loc_status` cache resources are consumed at world entry, with `content_cache::status_effect_of()` resolving the bare id `entity_status_effects` carries into a name, an aura art key and its display numbers - the client has never been able to do that.
+- A per-entity status AURA, drawn as a stateless tie-0 renderable read off the entity's held status set each frame at its live interpolated position, paced by one global clock so co-located auras pulse in unison. Deliberately NOT an `effect_player` instance: there is nothing registered, nothing with a lifetime, and warp, death and vanish are handled by construction rather than by cleanup.
+- A `spell_target::self` cast releases automatically on `spell_cast_begin`, so a self-cast spell no longer demands a meaningless world click. It hangs off the server's confirmation rather than the arm, so a refused arm never puts a release on the wire.
+- A server beat's `offset_ms` is honoured as the ARRIVAL: a travelling projectile launches immediately and its flight fills the offset, instead of waiting the offset out and then flying on top of it. Distance was being billed twice, and the impact landed a full flight AFTER the damage the server applied at the same moment.
+- `beat_delays` no longer rescales or dithers the server's schedule for spells whose shots travel from the caster, so those beats land exactly when the server said - `mass_magic_volley` was up to 700 ms late, `mass_lightning_arrow` 130 ms, `energy_strike` 80 ms.
+- `spell_player::travels_from_caster` distinguishes a shot that crosses the ground from one that appears over its own tile, which is what keeps Blizzard's falling ice spawning at its offset rather than being back-dated.
+- Say bubbles draw on a real bubble: the shared tooltip's dark plate and warm border, sized from the measured wrapped text, with a triangular tail that tracks the SPEAKER rather than the plate's centre.
+- `stroke_rounded_rect_open_bottom` in the UI kit - a rounded outline with a gap in its bottom edge, so a callout's border runs AROUND its tail instead of across it. `stroke_rounded_rect` forwards to it and every existing caller is byte-identical.
+- `dialog_manager::set_drag_floor` lifts any settled window whose drawn title band crosses the action bar, so a window can never be parked with its only grip unreachable; windows that draw their own art are exempt.
+- `hb_probe` reports `on_self_sprite` and `self_hides_pick` beside `attackable`, so "attackable, twenty clicks, zero swings" is readable from one probe.
+- `say_bubble_cast_foot_offset` - the cast announcement's own lift, 30 world px above the say bubble's, so the spell name clears the caster's head and the rune circle instead of sitting on them. The chat bubble's own offset is untouched.
+- `world_text_scale(camera_zoom)` and `min_world_text_scale` in `graphics_settings.h` - one statement of the world-text rule, next to the zoom it derives from.
+- `font::draw_text_scaled_shadowed`, `draw_icon_scaled`, `draw_emoji_scaled` and `emoji_text::draw_shadowed_scaled` - the three-offset shadow and colour-emoji glyphs at an arbitrary text scale and float position.
 
 **Fixed**
 - A cancelled spell wind-up stops its rune effect and its cast voice instead of playing both out over an abandoned cast (IS-0011).
+- A right-click that abandoned an armed cast tore down only locally; it now sends `spell_cancel_request`, so the server stops holding a caster the player has already let go of.
+- An armed cast whose aim was sent but never resolved wedged the client, swallowing every later click as `cast_click_ignored {reason: aim_sent}` until Escape - it stranded the character until logout once the server learned to cancel on damage.
+- A cast cancelled by the server (damage, death, warp, a move) left the rune circle, charge pose, cast voice and overhead spell name burning on the caster forever; `spell_cast_cancelled` is now handled for the local player and for remote casters alike.
+- Selecting a second spell while one was armed was refused client-side, so the book's highlight and the server's armed cast disagreed.
 - `hb_probe` reported the raw Ctrl+A toggle as `force_attack` while the attack gate reads `force_attack_armed()`, so a held-Ctrl latch showed `false` and contradicted `attackable` in the same reply.
 - `hb_probe` reported a player's id under `creature_id`; `creature_id` is now emitted only for creatures, `entity_id` always.
 - `hb_wheel` injected a wheel event with no preceding motion, so it reached whichever window the cursor was last over rather than the one it named.
 - A footer-band mouse release was swallowed before reaching the band's own controls.
+- The character sheet folds active-status `defense_bonus` into Defense BEFORE the mitigation curve, so Damage Reduction no longer under-reports for a buff's whole duration; the buffed term shows beside the total as `65 (+15)`, signed so an affliction reads `(-5)` rather than the display assuming a status is a boon.
+- `content_cache`'s resource label table was missing `spells` and `loc_spell`, so every log line naming either printed `unknown` - since the day the spell cache shipped.
+- Click targeting runs the pixel-perfect entity pick BEFORE the self-pickup test, so an attackable entity whose art overlaps the player's generous self box is struck instead of starting a pickup; the self-pickup wins only where the player's own silhouette is the topmost thing at that pixel. Applied to the left click, the right-click stationary attack and the held-action resolve, each of which carried its own copy of the early return.
+- The attack cursor and the click read one cached verdict, so a sword cursor can no longer appear over an entity a click will not strike.
+- The bottom action bar is offered a mouse press before the dialog stack, matching its draw order, so a window dragged under the bar no longer swallows clicks on the bar's buttons; modals, capturing windows and live item drags still take precedence, and only the press is pre-empted.
+- Damage numbers landing on one target in the same instant spill upward as a column instead of overlapping, spaced at spawn by each readout's measured height plus a named gap, capped at four rows.
+- Damage numbers no longer march up the screen under sustained attack: a new readout takes the lowest row not occupied ON SCREEN rather than clearing every number still alive, so a risen readout frees its row and consecutive blows keep landing at the head.
+- The rise curve is one shared function read by both the draw pass and the column's slot search, so the two cannot disagree about where a readout actually is.
 - A spell hit is placed onto the beat that anchored its target even though the server sends `spell_hit` BEFORE `spell_cast_resolved`; the number moved from +18 ms after the hit to +563 ms, landing with the ice instead of ahead of it.
 - The agent journal names an unrecognised packet by its hex id rather than a constant "unknown"; the six spell ids are named outright.
 - Spell book row order is stable across sessions (sorted by circle then id, rather than hash-set iteration order).
 
 **Changed**
+- World-anchored text is a world object: overhead names, say bubbles, cast announcements, floating damage/heal numbers and Alt ground-item labels take `world_text_scale()` (`1 / camera_zoom`) for size and for every gap, row pitch and rise, so they shrink and slide with the sprite they belong to instead of holding a constant on-screen size.
+- World text resolves its glyph atlas at the density the world scale lands on rather than minifying a screen-density atlas, so world behaviour costs no sharpness; a damage number resolves at its resting density, never its live popping one.
+- A say bubble's wrap column is a world measurement - rows are measured once at the authored size and the whole block scales, so a zoom change shrinks a live bubble instead of re-flowing it.
+- `font::draw_text_shadowed`, `draw_icon` and `draw_emoji` are scale-1.0 wrappers over one scaled implementation each, so the chat path and the world path share one glyph walk.
+- A local cast abandon tears the client state down BEFORE it tells the server, so a dropped or unanswered packet can never leave a player unable to move, attack or re-arm; the server's reply is confirmation, never permission.
+- A move intent cancels an armed cast instead of being refused while the caster is rooted.
+- `client_release` 0.1.1-alpha -> 0.1.2-alpha (user-approved).
 - The old two-tab dev spell book is `DEF_CLAUDE_TESTING`-only, behind the player book; the raw effect browser no longer ships.
+- Say bubble text draws 25% larger, carrying its row pitch, row widths, plate padding, radius and tail with it; the wrap column is applied at MEASURE time, so a message gains width rather than rows and never grows down toward the speaker's head.
+- Say bubbles sit 25% higher above the speaker (65 -> 81 world px). The cast announcement's lift is measured off its own base constant, so it stays where it was and takes neither the larger text nor the chrome.
+- Low (sub-threshold) damage numbers are 25% larger (`damage_number_low_scale` 0.7 -> 0.875).
+- `agent_widgets` reports HUD controls before window controls, matching the new hit-test order (windows first only while a modal is up).
 - Spell names resolve through the content cache (`spell.<id>.name`, raw-id fallback) instead of `spells.json`.
 - Spell book rows are built from the spells cache filtered to what is learned, showing the server's mana, INT and tooltip figures; the debug fixtures remain only as a fallback for an empty book.
 - `spell_charge_seconds` is no longer the source of truth for a wind-up - the cache's `cast_ms` seeds the prediction and the wire's `cast_ms` is authoritative.
@@ -76,16 +182,22 @@
 **Removed**
 - `"name"` from all 66 `data/spells.json` entries and from `spell_player::spell_entry` / `spell_def`.
 - The spell book's Clear button; a right-click in the world clears the arm.
+- `cast_click_ignored` reason `cancel_too_early` (a right click is never too early now), the one-arm-at-a-time early return in `arm_spell`, and `issue_move_to`'s movement block while charging.
+- The undocumented `u` hotkey that flipped and persisted the damage-number face with no on-screen feedback - the hidden key that had silently switched the decorative face off in the user's own config.
 
 ### Project
 
 **Added**
 - `src/tools/scripts/mailbox.py`: a pull-based agent mailbox, with every agent definition telling its agent to poll its own inbox between tool calls. `SendMessage` is blocked in the desktop app by both a spawn flag and a `PreToolUse` hook, so a running agent was previously unreachable. It caught three things in one session, including a frozen contract whose message ids collided with live shipping messages.
+- **One agent per role, enforced rather than documented.** An agent's first tool call is `mailbox.py claim --as <role>`, which mints a guid naming it and refuses (exit 3) if the role is already held; `release` gives it back and `claims` shows who holds what. A role is an ownership boundary, so two agents of one role are two authors of the same files - which cost real work the day it was built: two client agents were mid-edit on `in_game_screen.cpp` at once and one built the other's half-finished header change as a compile error.
+- Mailbox messages are addressed to that guid (`send --to client --for <guid>`, matched on any unambiguous prefix), so a role's inbox can no longer be eaten by the wrong agent - which had already happened, sending the server's cancel-contract message to the world-text agent. Untagged stays a role broadcast, `check` lists another agent's mail as `~` without blocking on it, `read` will not take it, and a tagged send that names nobody warns instead of rotting silently. Polling doubles as the claim's heartbeat.
 - `src/tools/scripts/dev_grant_spell.ps1`: grants a spell to a dev character and raises the INT and mana needed to actually cast it, because castability is derived and a grant alone is not enough.
 - `design/plans/spells.md` sect. 4.12-4.32: twenty further decisions and the frozen wire contract, making that file canonical for the effort.
 
 **Changed**
 - The changelogs are cleared **when a new branch is cut, never at a commit**, so the living entry accumulates the whole branch; the fresh-vs-merge test is the file's own emptiness rather than the working tree's state.
+- `design/effects/schema.md` documents `end_burst` and records that `count` and the `spread` footprint are LOCAL-ONLY: `cast_beat` lays one shot per server beat and ignores them, so a corridor width tuned by editing `path_width` looks right on a dev-page cast and changes nothing in the game.
+- The agent-bridge playbook's cast section and `spells.md` sect. 6 rewritten for the two-step cast - both still said to arm, wait out the wind-up, and only then click, which is now backwards.
 - `design/plans/` vocabulary corrected across all four spell documents: `conditions` -> `status_effects`, `outcome_sets`/`outcomes` -> `spell_outcome_sets`/`spell_outcomes`, `apply_condition` -> `apply_status`.
 - Superseded-in-place banners on the three spell evidence documents, each naming what in it was overturned.
 

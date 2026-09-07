@@ -92,7 +92,7 @@
     "max_players":  500,
     "port":  18201,
     "sky":  {
-                "day_cycle_seconds":  600,
+                "day_cycle_seconds":  3600,
                 "day_percent":  50,
                 "night_percent":  50,
                 "sim_tick_seconds":  5,

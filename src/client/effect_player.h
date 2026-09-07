@@ -262,6 +262,20 @@ public:
 	// spell emitter's scatter is a fraction of, so a spread scales with the effect's own size. 0 when the
 	// effect is not loaded (the caller then applies no scatter).
 	[[nodiscard]] double sprite_radius(std::string_view id) const;
+	// The VERTICAL EXTENT of a PRELOADED effect's ink over the frame window [frame_start, +frame_count),
+	// as the UNION of those frames' boxes in ANCHOR space - pivot-relative, screen-Y down, so "above the
+	// anchor" is negative. out_top is the topmost ink row, out_bottom the row just past the lowest.
+	// The union, not per frame, because per-frame pivots ARE an effect's animation path: a caller placing
+	// a sheet must move the whole animation as one object or it flattens the motion out of it.
+	// False when the effect is not loaded or its window is empty - the caller then applies no placement.
+	[[nodiscard]] bool frame_extent_y(std::string_view id, int frame_start, int frame_count, int& out_top,
+	                                  int& out_bottom) const;
+	// The HORIZONTAL extent of the same window, on the same terms: the union of the frames' boxes in
+	// ANCHOR space, out_left the leftmost ink column and out_right the column just past the rightmost.
+	// Kept a separate call rather than folded into frame_extent_y because the two axes answer different
+	// placement questions and every caller so far wants exactly one of them.
+	[[nodiscard]] bool frame_extent_x(std::string_view id, int frame_start, int frame_count, int& out_left,
+	                                  int& out_right) const;
 	// Draw ONE absolute frame of a PRELOADED effect at a world position with a blend - the primitive a
 	// spell builds projectiles/impacts from. Silent no-op if the effect isn't loaded. frame_index is
 	// absolute into the sheet (a directional effect picks dir * frames_per_direction + step); it is clamped

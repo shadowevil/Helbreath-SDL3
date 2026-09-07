@@ -1266,7 +1266,24 @@ std::optional<debug_kill_request> debug_kill_request::deserialize(const message&
 // spells (design/plans/spells.md 4.32)
 //----------------------------------------------------------------------------
 
-message spell_cast_request::serialize() const
+message spell_arm_request::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u16(spell_id);
+	writer.write_u8(direction);
+	return writer.take();
+}
+
+std::optional<spell_arm_request> spell_arm_request::deserialize(const message& received)
+{
+	return read_message<spell_arm_request>(received, [](payload_reader& reader, auto& value)
+	{
+		value.spell_id = reader.read_u16();
+		value.direction = reader.read_u8();
+	});
+}
+
+message spell_release_request::serialize() const
 {
 	payload_writer writer(id);
 	writer.write_u16(spell_id);
@@ -1277,15 +1294,31 @@ message spell_cast_request::serialize() const
 	return writer.take();
 }
 
-std::optional<spell_cast_request> spell_cast_request::deserialize(const message& received)
+std::optional<spell_release_request> spell_release_request::deserialize(const message& received)
 {
-	return read_message<spell_cast_request>(received, [](payload_reader& reader, auto& value)
+	return read_message<spell_release_request>(received, [](payload_reader& reader, auto& value)
 	{
 		value.spell_id = reader.read_u16();
 		value.target_id = reader.read_u32();
 		value.tile_x = reader.read_u16();
 		value.tile_y = reader.read_u16();
 		value.direction = reader.read_u8();
+	});
+}
+
+message spell_cancel_request::serialize() const
+{
+	// no payload: the session identifies the caster, and the server cancels whatever that caster has armed
+	payload_writer writer(id);
+	return writer.take();
+}
+
+std::optional<spell_cancel_request> spell_cancel_request::deserialize(const message& received)
+{
+	return read_message<spell_cancel_request>(received, [](payload_reader& reader, auto& value)
+	{
+		static_cast<void>(reader);
+		static_cast<void>(value);
 	});
 }
 
@@ -1316,6 +1349,21 @@ std::optional<spell_cast_begin> spell_cast_begin::deserialize(const message& rec
 	});
 }
 
+message spell_cast_cancelled::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(caster_id);
+	return writer.take();
+}
+
+std::optional<spell_cast_cancelled> spell_cast_cancelled::deserialize(const message& received)
+{
+	return read_message<spell_cast_cancelled>(received, [](payload_reader& reader, auto& value)
+	{
+		value.caster_id = reader.read_u32();
+	});
+}
+
 message spell_cast_resolved::serialize() const
 {
 	payload_writer writer(id);
@@ -1325,6 +1373,8 @@ message spell_cast_resolved::serialize() const
 	writer.write_u16(origin_x);
 	writer.write_u16(origin_y);
 	writer.write_u8(direction);
+	writer.write_u16(aim_x);
+	writer.write_u16(aim_y);
 	// the variable-length tail follows the inventory_update precedent: a u16 count, then each element in
 	// declaration order. Both sides clamp to the same cap, so a malformed count cannot make either
 	// allocate without bound.
@@ -1351,6 +1401,8 @@ std::optional<spell_cast_resolved> spell_cast_resolved::deserialize(const messag
 		value.origin_x = reader.read_u16();
 		value.origin_y = reader.read_u16();
 		value.direction = reader.read_u8();
+		value.aim_x = reader.read_u16();
+		value.aim_y = reader.read_u16();
 		const std::size_t count = std::min<std::size_t>(reader.read_u16(), max_spell_beats);
 		value.beats.reserve(count);
 		for (std::size_t i = 0; i < count; ++i)
@@ -1421,7 +1473,7 @@ message entity_status_effects::serialize() const
 	for (std::size_t i = 0; i < count; ++i)
 	{
 		writer.write_u16(statuses[i].status_effect_id);
-		writer.write_u16(statuses[i].remaining_ms);
+		writer.write_u64(statuses[i].remaining_ms);
 		writer.write_u8(statuses[i].stacks);
 	}
 	return writer.take();
@@ -1438,7 +1490,7 @@ std::optional<entity_status_effects> entity_status_effects::deserialize(const me
 		{
 			active_status_entry entry;
 			entry.status_effect_id = reader.read_u16();
-			entry.remaining_ms = reader.read_u16();
+			entry.remaining_ms = reader.read_u64();
 			entry.stacks = reader.read_u8();
 			value.statuses.push_back(entry);
 		}
@@ -1779,6 +1831,9 @@ std::vector<std::uint8_t> serialize_spells_blob(const std::vector<spell_cache_ro
 		writer.write_u16(row.cast_range_tiles);
 		writer.write_u16(row.area_x_tiles);
 		writer.write_u16(row.area_y_tiles);
+		writer.write_u16(row.line_start_tiles);
+		writer.write_u16(row.line_length_tiles);
+		writer.write_u16(row.line_width_tiles);
 		writer.write_u16(row.tick_count);
 		writer.write_u16(row.tick_interval_ms);
 		writer.write_i32(row.tooltip_damage_min);
@@ -1815,6 +1870,9 @@ std::vector<spell_cache_row> parse_spells_blob(std::span<const std::uint8_t> byt
 		row.cast_range_tiles = reader.read_u16();
 		row.area_x_tiles = reader.read_u16();
 		row.area_y_tiles = reader.read_u16();
+		row.line_start_tiles = reader.read_u16();
+		row.line_length_tiles = reader.read_u16();
+		row.line_width_tiles = reader.read_u16();
 		row.tick_count = reader.read_u16();
 		row.tick_interval_ms = reader.read_u16();
 		row.tooltip_damage_min = reader.read_i32();
@@ -1825,6 +1883,50 @@ std::vector<spell_cache_row> parse_spells_blob(std::span<const std::uint8_t> byt
 	if (!reader.is_valid())
 	{
 		return {}; // corrupt blob -> no spell defs (the book is empty until the next fetch)
+	}
+	return rows;
+}
+
+std::vector<std::uint8_t> serialize_status_effects_blob(const std::vector<status_effect_cache_row>& rows)
+{
+	payload_writer writer; // framing-free (hashed + stored, not a message)
+	const std::size_t count = std::min(rows.size(), max_cache_rows);
+	writer.write_u16(static_cast<std::uint16_t>(count));
+	for (std::size_t i = 0; i < count; ++i)
+	{
+		const status_effect_cache_row& row = rows[i];
+		writer.write_u16(row.id);
+		writer.write_string(row.internal_name);
+		writer.write_string(row.display_id);
+		writer.write_u8(row.positive);
+		writer.write_i32(row.defense_bonus);
+		writer.write_u16(row.magic_damage_pct);
+	}
+	return writer.take_bytes();
+}
+
+std::vector<status_effect_cache_row> parse_status_effects_blob(std::span<const std::uint8_t> bytes)
+{
+	std::vector<status_effect_cache_row> rows;
+	payload_reader reader(bytes);
+	const std::size_t count = std::min<std::size_t>(reader.read_u16(), max_cache_rows);
+	rows.reserve(count);
+	for (std::size_t i = 0; i < count; ++i)
+	{
+		status_effect_cache_row row;
+		row.id = reader.read_u16();
+		row.internal_name = reader.read_string();
+		row.display_id = reader.read_string();
+		row.positive = reader.read_u8();
+		row.defense_bonus = reader.read_i32();
+		row.magic_damage_pct = reader.read_u16();
+		rows.push_back(std::move(row));
+	}
+	if (!reader.is_valid())
+	{
+		// corrupt blob -> no status defs. The gameplay effect is unchanged (the server applies statuses
+		// either way); the client simply has no name and no aura to draw until the next fetch.
+		return {};
 	}
 	return rows;
 }

@@ -159,6 +159,17 @@ public:
 	void draw_text_shadowed(renderer& target, std::string_view text, int x, int y,
 	                        const color& text_color, const color& shadow_color);
 
+	// The same three-pass shadow at an arbitrary text SCALE and float position - what world-anchored text
+	// needs, where the scale is the world's own (a nameplate or a say bubble shrinks with the sprite it
+	// belongs to as the camera zooms out). At scale 1.0 on whole coordinates this is draw_text_shadowed.
+	//
+	// The shadow keeps its ONE-LOGICAL-PIXEL offset at every scale on purpose. It is a legibility lift off
+	// whatever world pixels lie beneath the glyph, not a measurement of anything in the world, and scaling
+	// it with the text would round it to nothing at the far zoom - exactly where the text is smallest and
+	// needs it most.
+	void draw_text_scaled_shadowed(renderer& target, std::string_view text, float x, float y, float scale,
+	                               const color& text_color, const color& shadow_color);
+
 	// Centers one line inside [left, left + width) - the x math every centered
 	// label shares: left + (width - measured) / 2.
 	void draw_text_centered(renderer& target, std::string_view text, int left, int width, int y,
@@ -171,6 +182,11 @@ public:
 	// Draws one icon glyph, (x, y) being the top-left of its line box, tinted like text. No-op when
 	// this face does not carry the codepoint - a missing icon leaves a gap rather than a wrong glyph.
 	void draw_icon(renderer& target, int codepoint, int x, int y, const color& icon_color);
+	// The same glyph at an arbitrary SCALE and float position: every offset, the ascent and the box all
+	// multiply by scale, so it rides a scaled run (a say bubble at the world's scale) instead of standing
+	// at full size in the middle of one. At scale 1.0 on whole coordinates this is draw_icon.
+	void draw_icon_scaled(renderer& target, int codepoint, float x, float y, float scale,
+	                      const color& icon_color);
 	// The advance width of one icon glyph in LOGICAL px, 0 when this face does not carry it.
 	[[nodiscard]] int measure_icon(int codepoint) const;
 
@@ -180,6 +196,10 @@ public:
 	// the cases a caller genuinely needs, such as a fading notice. No-op when this face does not
 	// carry the codepoint.
 	void draw_emoji(renderer& target, int codepoint, int x, int y, std::uint8_t alpha = 255);
+	// The same colour glyph at an arbitrary SCALE and float position, for a scaled run (a say bubble drawn
+	// at the world's own scale). At scale 1.0 on whole coordinates this is draw_emoji.
+	void draw_emoji_scaled(renderer& target, int codepoint, float x, float y, float scale,
+	                       std::uint8_t alpha = 255);
 	// The advance width of one emoji glyph in LOGICAL px, 0 when this face does not carry it.
 	[[nodiscard]] int measure_emoji(int codepoint) const;
 

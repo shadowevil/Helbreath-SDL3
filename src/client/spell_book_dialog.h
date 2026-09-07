@@ -54,9 +54,9 @@ struct spell_book_entry
 // its wind-up); the effect/blend pair drives the DEV effect browser only and is inert in a release build,
 // where that page does not exist. There is no Clear: a right click in the WORLD clears the arm.
 // What arming a row hands the screen: the display catalog key the client's own visuals play, and the
-// world.db spell id the cast request carries. The two travel together because the screen needs BOTH - one
-// to predict the wind-up locally, one to ask the server for the cast - and a screen holding only the
-// string would have to look the number back up through a display_id that is not the cache's key.
+// world.db spell id the arm/release pair carries. The two travel together because the screen needs BOTH -
+// one to pick the visual, one to name the spell on the wire - and a screen holding only the string would
+// have to look the number back up through a display_id that is not the cache's key.
 struct spell_arm
 {
 	std::string display_id;

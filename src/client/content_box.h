@@ -102,6 +102,16 @@ void fill_rounded_rect(renderer& target, const rect& area, int radius, const col
 // than stacking two translucent layers: the four straight edges plus the four corner arcs.
 void stroke_rounded_rect(renderer& target, const rect& area, int radius, const color& line);
 
+// The same outline with a GAP in its bottom edge - the MOUTH a callout's tail attaches at, so the border
+// runs AROUND the tail instead of drawing a line across where it joins the body (which is what makes a
+// speech bubble read as one shape rather than as a triangle stuck on a box). `mouth_x0` / `mouth_x1` are
+// absolute logical x and are themselves KEPT: they are the two posts the tail's own edges rise into, and
+// only the span strictly between them is left open. A mouth that is empty, inverted, or outside the
+// straight bottom run leaves the edge whole - which is how stroke_rounded_rect above is expressed, so the
+// plain outline and the open one are one piece of geometry rather than two that can drift apart.
+void stroke_rounded_rect_open_bottom(renderer& target, const rect& area, int radius, int mouth_x0,
+                                     int mouth_x1, const color& line);
+
 // The inclusive range a cursor-anchored overlay's top-left may take on ONE axis, in the LOGICAL space the
 // caller lays the box out in. `high` is never below `low`, so a caller can clamp straight into it.
 struct overlay_bounds

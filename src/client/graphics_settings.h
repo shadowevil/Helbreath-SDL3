@@ -57,6 +57,26 @@ constexpr float max_camera_zoom = 2.0f;     // 4x the area (1280x960 view); the 
 constexpr float camera_zoom_step = 0.25f;   // quarter (linear) steps
 constexpr float default_camera_zoom = 1.25f; // locked default: the ~800x600 view (25x19 tiles)
 
+// TEXT DRAWN ON THE WORLD - overhead names, say bubbles, cast announcements, floating damage numbers,
+// ground-item labels - is a WORLD OBJECT in size and in position. When the camera zooms out it shrinks
+// and moves exactly like the sprite it belongs to; nothing compensates for the zoom to hold a constant
+// on-screen size, and nothing re-anchors (user directive, 2026-09-06).
+//
+// The factor is the world composite's own world-px -> UI-logical-px ratio. The world view is the 640x480
+// view times the zoom and is then magnified to the window, so one world pixel covers 1/zoom of a UI
+// logical pixel. Every size and every offset a world label uses multiplies by this.
+//
+// It is a SCALE, not a re-rasterization: world text is drawn AFTER the world composite, in the crisp UI
+// pass, and resolves its glyph atlas at the density this scale lands on - so it behaves like part of the
+// world while still being rasterized at the display's native resolution, rather than being baked into
+// the composite and magnified soft along with the tiles.
+constexpr float min_world_text_scale = 1.0f / max_camera_zoom; // 0.5 - the far zoom, half world size
+
+[[nodiscard]] inline float world_text_scale(float camera_zoom)
+{
+	return 1.0f / std::clamp(camera_zoom, min_camera_zoom, max_camera_zoom);
+}
+
 // Action-bar scale: a user-driven RUNTIME multiplier on the in-game action bar, scaled about its
 // bottom-centre so it always stays centred. This is the sanctioned exception to "resize art on the
 // asset" - it must be render-time because the user drives it live.

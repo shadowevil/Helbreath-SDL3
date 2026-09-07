@@ -123,3 +123,34 @@ sets (directional / colour) are given ONE row with a note rather than a row each
 - **Never drawn:** Effect11 `mass_mm_aura` (96) and Effect12 `purple_swirl_aura` (148) - commented-out cases.
 - **Directional/variant sets** (one logical effect, several sheets): Abaddon death x8, Blue-Glare x6, spark
   colours x6, gate-wisp x4, spark-swirl x3, shotstar x3, Icegolem x3.
+
+## CORRECTION 2026-09-06: three of these are AURAS, not one-shots
+
+Found while researching the status/aura wave (`design/plans/spells.md` 4.39). Three sheets catalogued
+here by appearance are in fact the LOOPING status auras, and their real consumer is the original's
+`CheckActiveAura` (`reference/original/Client/Game.cpp:42095`). The frame counts match its moduli
+exactly, which is what identifies them:
+
+| id | frames | catalogued as | actually |
+|---|---|---|---|
+| `fire_ring` | 17 | a ground burst | Defense Shield aura (`%17`) |
+| `spin_slash` | 15 | a slash | Protection From Magic aura (`%15`) |
+| `summon_swirl` | 30 | a summon swirl | Protection From Arrow aura (`%30`) |
+| `frost_pinwheel` | 24 | - | Illusion aura (`%24`) |
+| `poison_cloud_small` | 21 | - | Poison aura (`%21`, `CheckActiveAura2`) |
+
+The "case 6 draws 5 UNRELATED sprites (72,73,79,80,81) -> SPLIT" note above should read **aura set**:
+they are not unrelated, they are the five status auras drawn by one function.
+
+**We did NOT end up using the first three.** Measured in the Workbench, `fire_ring`, `spin_slash` and
+`summon_swirl` all carry ALL-ZERO pivots - unauthored - so they would draw top-left-on-anchor and
+jitter as their frames widen. Our auras point at `shield_defense`, `shield_defense_great` and
+`magic_protect` instead (world.db migration 0062), which are authored. `summon_swirl` was then
+pivot-authored from its 1999 pak for Arrow Protection, which had no authored alternative.
+
+**One more measurement worth keeping**: of those three "authored" sheets, `shield_defense` and
+`shield_defense_great` match the 1999 pak verbatim on all 12 frames each, but **`magic_protect`
+diverges on 7 of its 14 frames**, every one in pivotX and every one by exactly 1px - the signature of
+someone re-deriving `round(-w/2)` rather than copying the pak. It is a 1px cosmetic wobble and not
+worth a change set alone, but `magic_protect` should NOT be treated as the exemplar of the
+convention, and the divergence should be corrected if it is ever touched for another reason.

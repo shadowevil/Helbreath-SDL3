@@ -946,6 +946,50 @@ bool dialog_manager::has_modal() const
 	return false;
 }
 
+void dialog_manager::keep_grip_reachable(dialog& window, screen_context& ctx) const
+{
+	if (m_drag_floor == no_drag_floor || window.is_capturing())
+	{
+		return; // no floor installed, or the window is mid-drag: never fight the cursor
+	}
+	const rect& band = window.title_band();
+	if (band.width <= 0 || band.height <= 0)
+	{
+		return; // not laid out yet (the band is computed on the first render pass)
+	}
+	if (band.y >= window.panel().y)
+	{
+		// a window that draws its OWN art has no header strip - compute_layout makes the WHOLE panel the
+		// grip - so any part of it still peeking above the bar is grabbable and it can never be stranded.
+		// Skipping it also leaves the minimap's corner snap alone, which would otherwise be fought here.
+		return;
+	}
+	// the band as it is DRAWN, not as it is authored: a window at a UI scale other than 1.0 renders scaled
+	// about its own centre, so the authored band and the on-screen one are different rows of pixels, and
+	// clamping the authored one would let the drawn grip sit under the bar at every other scale.
+	const float scale = window.scales_with_ui_scale() ? dialog_ui_scale(ctx) : 1.0f;
+	const rect drawn = dialog_screen_rect(window.panel(), scale, band);
+	const int overshoot = drawn.y + drawn.height - m_drag_floor;
+	if (overshoot > 0)
+	{
+		window.set_position(window.panel().x, window.panel().y - overshoot);
+	}
+}
+
+bool dialog_manager::any_capturing() const
+{
+	// the const twin of topmost_capturing(): the CALLER outside the manager only needs to know THAT a
+	// window owns the mouse, never which one, so it does not hand out a mutable dialog to find out.
+	for (const std::unique_ptr<dialog>& window : m_dialogs)
+	{
+		if (window->is_capturing())
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 bool dialog_manager::blocks_world_input() const
 {
 	for (const std::unique_ptr<dialog>& window : m_dialogs)
@@ -1176,6 +1220,7 @@ void dialog_manager::update(double step_seconds, screen_context& ctx)
 	for (const std::unique_ptr<dialog>& window : m_dialogs)
 	{
 		window->update(step_seconds);
+		keep_grip_reachable(*window, ctx); // no window may settle with its grip under the action bar
 	}
 	// open any child dialogs a dialog requested this frame (e.g. a confirm-revert modal). Collect first so
 	// opening does not invalidate the iteration.

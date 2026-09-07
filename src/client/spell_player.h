@@ -69,11 +69,36 @@ public:
 	void cast(std::string_view spell_id, hb::shared::game::direction dir, double from_x, double from_y,
 	          double to_x, double to_y, double launch_height);
 
-	// Play ONE beat of a SERVER-RESOLVED cast: one authored shot of `spell_id`, landing at (to_x, to_y)
-	// `delay_seconds` from now, launched from (from_x, from_y). This is cast()'s twin for the wire path -
-	// where cast() invents a footprint and a rhythm from def.count / def.spread / def.jitter, a resolved
-	// cast already carries both (spell_cast_resolved's beat list), and those are the tiles the damage
-	// actually landed on. Inventing a second footprint on top would draw ice where nothing was hit.
+	// WHEN each beat of a server-resolved cast LANDS. `offsets_ms` is the resolve's beat offsets in wire
+	// order; the returned seconds line up with it one for one. All zeroes for an unknown id or an empty
+	// list.
+	//
+	// A WIRE OFFSET IS AN ARRIVAL, and the server computes the damage from it (spells.md 4.44). So a spell
+	// that CAN hit that deadline is given it untouched: a shot launched from the caster has a flight to
+	// stretch or shorten, and honouring the number exactly is what keeps the picture and the damage on the
+	// same instant. Nothing is scaled and nothing is dithered on that path.
+	//
+	// A spell whose shots appear AT their own tile has no flight to spend, so its only shaping is still
+	// the authored volley: the server owns the footprint and the ORDER the storm sweeps in, the authored
+	// entry owns how long the whole thing takes and how ragged it is. For those the wire schedule is
+	// SCALED - one factor over every offset, never a shift - until its span fits the volley's own jitter
+	// span, and each beat takes an independent dither of up to one authored jitter step so tiles the
+	// server timed to one instant stop landing as a hard rank. COMPRESSION ONLY: a wire schedule already
+	// inside the authored window passes through, as does a spell that authors no volley rhythm at all.
+	[[nodiscard]] std::vector<double> beat_delays(std::string_view spell_id,
+	                                              const std::vector<int>& offsets_ms) const;
+
+	// Play ONE beat of a SERVER-RESOLVED cast: one authored shot of `spell_id`, landing on the tile whose
+	// centre is (to_x, to_y) `delay_seconds` from now, launched from (from_x, from_y). This is cast()'s
+	// twin for the wire path - where cast() invents a footprint from def.count / def.spread, a resolved
+	// cast already carries the tiles the damage actually landed on, so the FOOTPRINT is never invented
+	// here. Everything else about the shot is still the authored composition: an authored spread scatters
+	// the landing point WITHIN the named tile (so a barrage rains rather than stamping a grid of tile
+	// centres), and the layer groups pick per shot exactly as a local volley does.
+	//
+	// `delay_seconds` is the beat's ARRIVAL - when the effect LANDS, not when the client starts drawing.
+	// A shot that travels from the caster launches at once and flies for exactly that long; one that
+	// appears at its own tile still begins there, because it has no travel to fill the wait with.
 	//
 	// `variant` is the beat's authored look (0 = default), applied as the layer groups' cast pick.
 	// `play_launch_sound` marks the FIRST beat of a resolve so the throw sounds once, not once per tile.
@@ -81,6 +106,27 @@ public:
 	void cast_beat(std::string_view spell_id, hb::shared::game::direction dir, double from_x, double from_y,
 	               double to_x, double to_y, double launch_height, double delay_seconds, int variant,
 	               bool play_launch_sound);
+
+	// Does `spell_id` author an `end_burst`? Asked by the caller before it goes looking for the aim point
+	// a burst needs, so a spell without one costs nothing. False for an unknown id.
+	[[nodiscard]] bool has_end_burst(std::string_view spell_id) const;
+
+	// Play the CLIMAX of a server-resolved cast: the spell's authored `end_burst` volley, landing around
+	// the AIM point (to_x, to_y) starting `delay_seconds` from now. Called once per resolve, after the
+	// beats, because the beats describe a sweep and say nothing about where it ends up.
+	//
+	// The aim is the caller's to supply and is NOT the last beat: a beat schedule's farthest tile is the
+	// corner of the area outcome, several tiles past what the player aimed at. No-op for an unknown id or
+	// a spell that authors no burst.
+	//
+	// block_width_tiles / block_height_tiles are the SERVER'S footprint for this spell, in whole tiles,
+	// and they override the authored block outright. Pass 0 for either when the server states none (a
+	// display-only cast with no world.db row) and the authored default stands. The size is handed in
+	// rather than authored because every other extent of a resolved cast is already the database's - the
+	// beats carry it - and the climax is the one part with no beat behind it (spells.md 4.33).
+	void cast_end_burst(std::string_view spell_id, hb::shared::game::direction dir, double from_x,
+	                    double from_y, double to_x, double to_y, double launch_height,
+	                    double delay_seconds, double block_width_tiles, double block_height_tiles);
 
 	// Seconds the caster must stand still for `spell_id`: its authored `cast_seconds` when set, else
 	// derived from how long its jitter chain streams for (no jitter = 0, instant). The in-game screen
@@ -205,6 +251,27 @@ private:
 		// of three ACROSS the cast direction whichever way the caster faces.
 		std::vector<std::pair<int, int>> tiles;
 		bool facing_space = false;
+	};
+
+	// THE CLIMAX of a cast: one extra volley fired at the AIM END, after the schedule that led to it.
+	// Authored as `end_burst`, and the whole reason it exists is that a resolved cast has no way to say
+	// "this part is the end" - every beat is one tile, timed by its distance, and a shot lands on each
+	// identically. So a corridor spell has no arrival: the storm simply stops. This states the arrival.
+	//
+	// It is a VOLLEY, not a new kind of thing: `count` shots over `jitter`, scattered by `spread` around
+	// the aim point, fired through the spell's OWN projectile and impact groups. So the burst is made of
+	// the same falling ice as the rest of the cast and needs no second set of layers authored for it.
+	//
+	// It adds no FOOTPRINT: the beats still say where the cast landed and the burst lands inside them,
+	// so nothing here draws on a tile the resolver never touched. Its size is a LOOK, deliberately
+	// independent of the damage area (Blizzard's is the 1999 client's own +-60 px on both axes,
+	// reference/original/Client/Game.cpp:15292, which is 3.75 tiles across at 32 px per tile).
+	struct burst_spec
+	{
+		bool enabled = false;
+		int count = 1;       // shots the climax fires
+		jitter_spec jitter;  // how they spread over TIME (absent = all at once)
+		spread_spec spread;  // where each one lands around the aim (empty = all on the aim point)
 	};
 
 	// The two points every cast knows. Used for both ends of a beam and for where a projectile layer
@@ -431,6 +498,7 @@ private:
 		// channelled spell will use to hold the caster past its own visuals.
 		std::optional<double> cast_seconds;
 		spread_spec spread;            // area barrage: scatter each shot's TARGET (empty = single aim point)
+		burst_spec end_burst;          // the climax fired at the aim end (empty = the cast just stops)
 		layer_group projectile;        // flying layers (empty = no projectile)
 		layer_group impact;            // burst layers played at the target on arrival
 	};
@@ -519,6 +587,13 @@ private:
 	// Whether a layer produces anything at all. An empty `effect` is usually a pure timing layer, but a
 	// beam draws geometry rather than a sprite, so it spawns on an empty effect too.
 	[[nodiscard]] static bool layer_spawns(const effect_layer& layer);
+	// Does this spell CROSS THE GROUND? True when any projectile layer launches at the caster, which is
+	// the one shape that owns a flight it can fit to a deadline. Ice that appears over its own tile and
+	// falls (spawn_from target), a bolt that strikes with no projectile at all, and a pure impact all
+	// answer false: they have nothing to spend a wait on, and back-dating them would start a storm before
+	// the cast that threw it (spells.md 4.44). Asked of the whole GROUP, not of one shot's pick, so
+	// beat_delays - which has no shot to ask about - and spawn_shot cannot disagree.
+	[[nodiscard]] static bool travels_from_caster(const spell_def& def);
 	// How many instances a layer's emitter produces: one per authored anchor, or one per TILE when a
 	// pattern is given, unless `count` overrides - capped at max_emitter_instances.
 	//
@@ -582,11 +657,28 @@ private:
 	// only here, so a wire-driven cast cannot drift from a locally composed one.
 	//
 	// `reaim` faces the missile along its OWN path rather than the cast direction (a scattered shot would
-	// otherwise fly sideways); `delay` is when this shot begins, and `proj_pick` / `impact_pick` are the
-	// already-resolved layer choices for the two groups.
+	// otherwise fly sideways); `proj_pick` / `impact_pick` are the already-resolved layer choices for the
+	// two groups.
+	//
+	// WHAT `delay` MEANS IS THE CALLER'S TO SAY, and the two callers say different things. cast() passes a
+	// LAUNCH STAGGER - the volley's own rhythm, "this shot begins now" - and gets the old behaviour with
+	// `delay_is_arrival` false. cast_beat() passes an ARRIVAL the server committed to, and sets the flag:
+	// the shot then launches immediately and its flight is stretched to fill the window, so the impact and
+	// the server's damage land on the same instant instead of a whole flight apart (spells.md 4.44).
+	// Inverting that unconditionally would silently re-time every local cast, which is why it is a flag
+	// and not a rule.
 	void spawn_shot(const spell_def& def, int shot_index, hb::shared::game::direction dir, double from_x,
 	                double from_y, double shot_to_x, double shot_to_y, bool reaim, double delay,
-	                double launch_height, int proj_pick, int impact_pick, std::string_view impact_sound);
+	                double launch_height, int proj_pick, int impact_pick, std::string_view impact_sound,
+	                bool delay_is_arrival = false);
+
+	// Where shot `index` of a CLUSTER spread lands, as a ground-pixel offset from the aim point: an
+	// authored tile pattern, else a width x height rectangle, else a `radius` disk - the same priority
+	// order and the same shapes a volley spread uses. `path_width` is deliberately not among them: a band
+	// runs the length of a cast and a cluster sits at one point of it, so the key states nothing here (the
+	// loader warns rather than silently reading it as something else).
+	void cluster_offset(const spread_spec& spread, int index, hb::shared::game::direction dir,
+	                    double& off_x, double& off_y);
 
 	// Spawn one layer's emitter instances (its position offsets x count, each + scatter) into m_live, as
 	// projectile or impact. `start_delay` is when the instance begins - for an impact that is the whole of

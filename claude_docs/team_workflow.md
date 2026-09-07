@@ -47,6 +47,20 @@ The PM alone:
 
 ## Dispatching
 
+- **ONE AGENT PER ROLE AT A TIME** (user rule, 2026-09-06), enforced by the mailbox rather than
+  merely written here. A role is an ownership boundary - `client` owns `src/client/**` - so two
+  agents of one role are two authors of the same files. It has already cost real work: two client
+  agents were mid-edit on `in_game_screen.cpp` at once, one built the other's half-finished header
+  change as a compile error, and a `stop` message meant for one was consumed by the other.
+  - **Before dispatching, check** `python src/tools/scripts/mailbox.py claims`.
+  - An agent's FIRST tool call is `mailbox.py claim --as <role> --label "<task>"`, which mints its
+    guid and refuses (exit 3) if the role is held. A refused agent stops and reports.
+  - Mail is addressed to that guid (`send --to client --for <guid>`), so a role's inbox can no
+    longer be eaten by the wrong agent. `check` still shows another agent's mail, marked `~`,
+    without blocking on it.
+  - Polling is the heartbeat: a claim nobody has polled for 45 minutes goes stale and the next
+    `claim` takes it over loudly. The PM frees a dead one with `release --as <role> --force`.
+  - Work that genuinely wants two agents of one role wants **two sequential dispatches** instead.
 - One agent per area of a change set. A change touching two areas gets two agents, dispatched in
   the order the dependency runs (schema before the code that reads it; packet agreed before
   either side is written).
@@ -145,6 +159,21 @@ already be applied to a live database. Mistakes are corrected by a new migration
 Each file is `stage/server/db/<database>/NNNN_<snake_case_description>.sql`, where `NNNN` is the
 next unused number for THAT database. `NNNN` is the schema version: it orders application and is
 stamped into `PRAGMA user_version`.
+
+**Tune on the live rows; write ONE migration at the end.** Append-only does NOT mean a migration per
+tweak. While a number is still being decided - a mana cost, a radius, a range - change it directly in
+the live database and iterate there; write the migration once the value is settled. The alternative
+is thirty migrations whose only purpose is to arrive at the thirty-first, each one permanent and each
+one a row in every database's history.
+
+Two things that habit owes in return, because a live row is not a record:
+
+- **Write the pending values down somewhere durable** - the effort's plan file is the natural home.
+  A live row survives no rebuild, no wipe and no fresh clone, and "what were we going to seed?" is
+  not a question the database can answer.
+- **Say which values are live-only whenever you report them.** A number that exists as a live row and
+  not in a migration will vanish the moment anyone rebuilds, and someone reading a changelog has no
+  way to tell the two apart.
 
 Every migration header must carry a release declaration naming the release it ships in:
 

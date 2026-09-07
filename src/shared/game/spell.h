@@ -17,6 +17,41 @@ namespace hb::shared::game
 // client-authored enum-code string), while the spell's own NAME and DESCRIPTION are SERVER-authored
 // content and reach the client through the loc_spell cache resource. See design/plans/spells.md 4.2.
 
+// THE CAST-RANGE FLOOR. A spell reaches at least as far as the player can see - a RULE that holds for
+// every spell, not per-spell data, so it lives here as one number both sides read rather than in 65 rows
+// that could drift apart. Applied as a FLOOR (max(loaded, this)), never an override, which keeps the
+// `spells.cast_range_tiles` column meaningful for a spell deliberately SHORTER than the view: a touch
+// spell, or a self-cast.
+//
+// Why 13: at the 4:3 regression baseline (640x480 logical, 32 px tiles) the view spans 20x15 tiles, so
+// the farthest visible tile is chebyshev 10 across and the corner is ~12.2. The client's own
+// base_render_radius_tiles is 14, recording the farthest corner at ~12.7. 13 covers the visible area with
+// a little margin.
+//
+// KNOWN AND DELIBERATELY NOT SOLVED: "what you can see" is resolution-dependent - renderer::ui_width()
+// widens with the window aspect, so a 21:9 window genuinely sees further than 4:3 and the server cannot
+// know the client's window. The rule can only be honoured against the 4:3 baseline as one fixed server
+// number; anything per-client would let window size buy range.
+//
+// APPLIED IN TWO PLACES and they MUST agree: the cast gate (server/spell_service.cpp, which decides) and
+// the spell cache row (shared/net/cache_service.cpp, which is what the client's book and ground preview
+// display). Flooring only one of them reproduces exactly the divergence a live mana edit produced on
+// 2026-09-06 - the book promising one number while the gate enforces another.
+constexpr int spell_view_range_tiles = 13;
+
+// A status's `magic_damage_pct` is a MULTIPLIER on incoming SPELL damage: 100 leaves the hit exactly as
+// rolled, 70 takes 70% of it (Magic Protection's 30% cut), 0 is total immunity. The bounds live here
+// because three places must agree on them and are in three different files - the catalog loader that
+// reads the column (server/spell_service.cpp), the resolver that multiplies by it
+// (server/world_runtime.cpp), and the cache loader that ships it to the client's tooltip
+// (shared/net/cache_service.cpp). See design/plans/spells.md 4.39.
+//
+// UNCHANGED IS THE DEFAULT ON EVERY PATH THAT CAN FAIL, and that is not a nicety: a status whose column
+// is missing, unreadable or out of range must reduce nothing. A zero-valued default would turn an
+// un-migrated database into blanket spell immunity - the loudest possible failure, arrived at silently.
+constexpr int magic_damage_pct_unchanged = 100;
+constexpr int magic_damage_pct_immune = 0;
+
 // Which RESOLVER runs when a cast lands. An enum of IMPLEMENTED BEHAVIOUR: a new value needs code on
 // both sides, so a spell seeded as `unimplemented` casts nothing and is greyed in the book.
 enum class spell_behaviour : std::uint16_t
@@ -24,6 +59,12 @@ enum class spell_behaviour : std::uint16_t
 	unimplemented = 0, // seeded but not built: refused at cast, greyed in the book
 	ice_linear = 1,    // the 1999 DEF_MAGICTYPE_ICE_LINEAR: a Bresenham corridor, then an area, then the
 	                   // aim tile, with a freeze rider on the corridor (Blizzard)
+	// NO BESPOKE GEOMETRY: the outcome set is applied at the aim point, each outcome row's own target +
+	// radius deciding its own tiles. This is what MOST of the catalogue is - a single-target hit, a hit
+	// with splash, a self-cast restore - and it exists because `behaviour` is read in exactly ONE place
+	// (the cast gate's "is it non-zero" refusal) and nothing dispatches on it. A spell that needs a walk
+	// the outcome targets cannot express - the 1999 line walk - takes its own value, as ice_linear does.
+	direct = 2,
 };
 
 // What a cast is AIMED at - decides the client's cursor and what a click means.
@@ -85,6 +126,21 @@ enum class outcome_kind : std::uint16_t
 	summon = 9,
 	teleport = 10,
 	resurrect = 11,
+};
+
+// WHICH VITAL POOL an outcome moves (world.db spell_outcomes.pool, migration 0058). Without it
+// "restore stamina" and "restore mana" are the same row - restore_pool / drain_pool carried no selector
+// at all (design/plans/spells.md 4.38, gap 1).
+//
+// `heal` (outcome_kind 2) is HP-ONLY and does not read this column: it is implemented, working, and used
+// by Blizzard's neighbours, so a restore_pool with pool = hp is a deliberate REDUNDANCY rather than a
+// second HP path. The alternative was rewriting a working resolver to gain nothing.
+enum class stat_pool : std::uint16_t
+{
+	none = 0, // the column's default: an outcome whose kind does not move a pool
+	hp = 1,
+	mp = 2,
+	sp = 3,
 };
 
 // WHO an outcome lands on. The resolver turns this plus spell_outcomes.radius into a tile set.

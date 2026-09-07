@@ -416,34 +416,35 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
     `hb_wait_for {"state":"latch_alt","equals":true}` resolves (a nested object would not).
   - A key chord still works and is still preferable where it fits: `hb_key {name:"a", ctrl:true}` is
     delivered, which is why force attack is a latched Ctrl+A.
-- **A spell DOES cast over the bridge - but arming starts a 1.28 s wind-up that swallows clicks in
-  silence.** Diagnosed 2026-09-05; this entry previously said the ground click never fires the cast,
-  and that was wrong. Selecting a spell row IS the wind-up: `on_select_spell` calls
-  `begin_spell_charge()` immediately (`in_game_screen.cpp:2969-2980`, `spell_charge_seconds = 1.28`
-  at `:200`), and until it elapses `handle_event` returns early (`:6366-6371`) - the click is dropped
-  with NO log line and NO journal event, which is exactly why this read as "casting is broken".
-  Measured on one client at one target point: clicking immediately gives only the charge's own
-  `effect_start`; clicking 1.5 s after arming gives `visual.effect / spell_start {id: magic_missile}`
-  then the launch and impact sounds.
-  **So: arm, then wait for the wind-up, then click.** A swallowed click is no longer silent - it
-  emits `client.warnings` / `cast_click_ignored` carrying `spell`, `remaining_ms`, `charge_ms`, the
-  logical click point and the target tile, so "my click did nothing" is one drain from its answer:
+- **A spell cast is TWO clicks, and the wind-up sits between them.** Rewritten 2026-09-06; every
+  earlier version of this entry is wrong, including the "arm, then wait for the wind-up, then click"
+  advice, which is now backwards.
+  1. **Click the spell row.** That alone sends `spell_arm_request` - no local pose, circle or voice.
+     The server answers `spell_cast_begin` ~30 ms later carrying the authoritative `cast_ms`, and the
+     wind-up starts. `spell_charge_seconds` is no longer the source of truth for its length.
+  2. **Click the target.** The aim is EXPECTED during the wind-up and is no longer swallowed; a
+     release landing mid-wind-up does not fire early, the server waits its own `cast_ms` out and then
+     sends `spell_cast_resolved`. That resolve is what consumes the arm.
+  A measured clean run, aiming out of range first (client-uptime ms):
   ```
-  client.warnings/cast_click_ignored {"charge_ms":1280,"reason":"charging","remaining_ms":1247,
-    "spell":"magic_missile","tile_x":129,"tile_y":34,"x":266,"y":178}
+  370242  packet_out spell_arm_request      <- the SPELL ROW click, no world click
+  370288  packet_in  spell_cast_begin cast_ms=1280
+  370591  packet_out spell_release_request  <- aim 303 ms INTO the wind-up, not swallowed
+  370622  packet_in  action_notice          <- "That is out of range." - STILL ARMED
+  370975  packet_out spell_release_request  <- second aim, no second arm
+  371571  packet_in  spell_cast_resolved    <- exactly cast_ms after begin; one arm, one mana
   ```
-  A RIGHT-click during the wind-up is swallowed on the same early return and reports itself the same
-  way, distinguished only by `reason` (built 2026-09-05; this line previously said it was still
-  silent). `reason` is a closed two-value set - `"charging"` for the left click's dropped cast,
-  `"cancel_too_early"` for the right click's dropped cancel, cancel being offered only once the
-  charge completes. Same channel, same type, same eight fields either way.
-  **A right click AFTER the charge completes is a real cancel and correctly emits NOTHING** - it did
-  something, so it is not a swallow.
-- **The whole 1.28 s wind-up must live inside ONE `hb_batch`.** A model round trip between two tool
-  calls is ~10 s, so a sequence split across them lets the charge complete in the gap: the right
-  click then takes the charged-and-held branch and legitimately cancels, and the following left click
-  walks instead of casting. That reads exactly like a broken cancel guard and is not - it cost one
-  pass on 2026-09-05.
+  **A refused aim leaves the spell armed**, so `out_of_range` / `no_valid_target` / `magic_forbidden`
+  cost you a click, not the cast. `cast_interrupted` / `cast_failed` disarm.
+- **`cast_click_ignored` now has a THREE-value `reason`**, not two: `"charging"` (a local dev-page
+  cast still predicting its own wind-up), `"cancel_too_early"` (a right click after the aim is on the
+  wire - that cast is committed), and `"aim_sent"` (a further world click while a release is already
+  in flight; the server drops a second release as an anti-cheat signal, so the client will not send
+  one). Same channel, same type, same fields.
+- **The wind-up no longer has to live inside one `hb_batch`.** It did when the aim click was
+  swallowed during it; now the aim is expected during the wind-up, so a model round trip between the
+  row click and the target click is harmless. What still must be batched is anything measuring the
+  wind-up's own timing.
 - **Passwords are hashed** in `player.db` - you cannot recover an existing account's password. Make a
   fresh account via the New Account page when you need known credentials.
 - **A drag is `hb_mouse_down` -> `hb_mouse_move` -> `hb_mouse_up`, in ONE `hb_batch`.** `click` still
@@ -486,6 +487,13 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
 - **Two back-to-back `hb_click` steps in ONE `hb_batch` register as a double-click.** There is no
   double-click action and none is needed - that is how a potion gets used. Undocumented until
   2026-09-06; it works, and it is the only way to express one.
+- **`hb_widgets` can report STALE BOUNDS for a dialog that re-centres.** Measured 2026-09-06: the
+  Spell Book was reported at logical (315,91) while it was actually drawn at ~(707,131). The hit area
+  follows the DRAWING, not the report, so `hb_click_widget` on a row silently no-ops - it returns
+  `ok`, nothing happens, and a `hb_wait_for` on the effect it should have produced then times out and
+  reads as "the arm never landed". It cost a large share of one agent's verification budget. If a
+  widget click does nothing, screenshot and compare the drawn position against the reported one
+  before believing the report.
 - **`hb_batch` has a 180 s sequence budget.** A batch of 20 x `hb_wait 10000` aborted at step 18 with
   `sequence exceeded its 180s budget`, leaving the client partway through the sequence. Batching long
   waits to sit out a regen window does not work; break it into several batches.

@@ -27,19 +27,21 @@ inline constexpr std::array<hb::shared::net::cache_resource, 3> char_select = {
 	// strings must be delivered in the LOGIN phase (not only at world-enter). It stays in world_enter below as
 	// well, so a direct-to-world debug path still gets it (an UNCHANGED handshake when already cached at login).
 	hb::shared::net::cache_resource::loc_map};
-inline constexpr std::array<hb::shared::net::cache_resource, 10> world_enter = {
+inline constexpr std::array<hb::shared::net::cache_resource, 12> world_enter = {
 	hb::shared::net::cache_resource::items, hb::shared::net::cache_resource::creatures,
 	hb::shared::net::cache_resource::npc_dialogue, hb::shared::net::cache_resource::spells,
-	hb::shared::net::cache_resource::loc_item, hb::shared::net::cache_resource::loc_effect,
-	hb::shared::net::cache_resource::loc_map, hb::shared::net::cache_resource::loc_creature,
-	hb::shared::net::cache_resource::loc_dialogue, hb::shared::net::cache_resource::loc_spell};
-inline constexpr std::array<hb::shared::net::cache_resource, 12> all = {
+	hb::shared::net::cache_resource::status_effects, hb::shared::net::cache_resource::loc_item,
+	hb::shared::net::cache_resource::loc_effect, hb::shared::net::cache_resource::loc_map,
+	hb::shared::net::cache_resource::loc_creature, hb::shared::net::cache_resource::loc_dialogue,
+	hb::shared::net::cache_resource::loc_spell, hb::shared::net::cache_resource::loc_status};
+inline constexpr std::array<hb::shared::net::cache_resource, 14> all = {
 	hb::shared::net::cache_resource::archetype_presets, hb::shared::net::cache_resource::loc_archetype,
 	hb::shared::net::cache_resource::items, hb::shared::net::cache_resource::creatures,
 	hb::shared::net::cache_resource::npc_dialogue, hb::shared::net::cache_resource::spells,
-	hb::shared::net::cache_resource::loc_item, hb::shared::net::cache_resource::loc_effect,
-	hb::shared::net::cache_resource::loc_map, hb::shared::net::cache_resource::loc_creature,
-	hb::shared::net::cache_resource::loc_dialogue, hb::shared::net::cache_resource::loc_spell};
+	hb::shared::net::cache_resource::status_effects, hb::shared::net::cache_resource::loc_item,
+	hb::shared::net::cache_resource::loc_effect, hb::shared::net::cache_resource::loc_map,
+	hb::shared::net::cache_resource::loc_creature, hb::shared::net::cache_resource::loc_dialogue,
+	hb::shared::net::cache_resource::loc_spell, hb::shared::net::cache_resource::loc_status};
 } // namespace cache_resources
 
 // A flat key -> text table merged from the cache's loc_* resources (design/plans/partial/cache-system.md). resolve()
@@ -113,6 +115,13 @@ public:
 	// visuals play all resolve from here. A miss means the cache has not been delivered yet - the caller
 	// draws nothing rather than guessing.
 	[[nodiscard]] const hb::shared::net::spell_cache_row* spell_of(std::uint16_t spell_id) const;
+	// The cached STATUS definition for a world.db status_effects id, or nullptr on a miss. This is the only
+	// thing that turns entity_status_effects' bare integer into something drawable or readable: the aura art
+	// key (display_id, "" = no aura), the internal name the loc_status keys are built from, and the two
+	// display numbers a buff moves. A miss means the cache has not been delivered yet, and the caller draws
+	// nothing rather than guessing - the same rule spell_of follows.
+	[[nodiscard]] const hb::shared::net::status_effect_cache_row* status_effect_of(
+		std::uint16_t status_effect_id) const;
 	// NPC dialogue views (cache_resource::npc_dialogue): a creature's menu offerings (ordered for display;
 	// empty when it has none - the "is this NPC interactable" client signal), one greeting/node by id
 	// (nullptr on a miss), and a node's ordered choice buttons. The wire only carries ids
@@ -145,6 +154,8 @@ private:
 	std::unordered_map<std::uint16_t, hb::shared::net::item_cache_row> m_items;        // by item id
 	std::unordered_map<std::uint16_t, hb::shared::net::creature_cache_row> m_creatures; // by template id
 	std::unordered_map<std::uint16_t, hb::shared::net::spell_cache_row> m_spells;       // by world.db spell id
+	// by world.db status_effects id - the resolution table for entity_status_effects' bare integer
+	std::unordered_map<std::uint16_t, hb::shared::net::status_effect_cache_row> m_status_effects;
 	// NPC dialogue lookups, rebuilt from the npc_dialogue blob: offerings fanned out under their creature
 	// template id (sorted by sort_order for display), greetings/nodes by their own id, choices fanned out
 	// under their node id (sorted by sort_order).

@@ -513,9 +513,31 @@ void fill_rounded_rect(renderer& target, const rect& area, int radius, const col
 
 void stroke_rounded_rect(renderer& target, const rect& area, int radius, const color& line)
 {
+	// no mouth: a degenerate span leaves the bottom edge whole (stroke_rounded_rect_open_bottom)
+	stroke_rounded_rect_open_bottom(target, area, radius, 0, -1, line);
+}
+
+void stroke_rounded_rect_open_bottom(renderer& target, const rect& area, int radius, int mouth_x0,
+                                     int mouth_x1, const color& line)
+{
 	const int r = std::clamp(radius, 0, std::min(area.width, area.height) / 2);
-	target.fill_rect(rect{area.x + r, area.y, area.width - 2 * r, 1}, line);                   // top
-	target.fill_rect(rect{area.x + r, area.y + area.height - 1, area.width - 2 * r, 1}, line); // bottom
+	const int bottom_y = area.y + area.height - 1;
+	const int edge_x0 = area.x + r;                  // where the straight bottom run starts...
+	const int edge_x1 = area.x + area.width - r - 1; // ...and its last pixel
+	target.fill_rect(rect{edge_x0, area.y, area.width - 2 * r, 1}, line); // top
+	// THE BOTTOM EDGE, minus the mouth. The two posts THEMSELVES stay drawn - they are the corners the
+	// tail's own edges rise into - so what is removed is only the span strictly between them. A mouth
+	// outside the straight run, or an empty one, leaves the edge whole.
+	const bool has_mouth = mouth_x1 - mouth_x0 >= 2 && mouth_x0 >= edge_x0 && mouth_x1 <= edge_x1;
+	if (has_mouth)
+	{
+		target.fill_rect(rect{edge_x0, bottom_y, mouth_x0 - edge_x0 + 1, 1}, line);
+		target.fill_rect(rect{mouth_x1, bottom_y, edge_x1 - mouth_x1 + 1, 1}, line);
+	}
+	else
+	{
+		target.fill_rect(rect{edge_x0, bottom_y, area.width - 2 * r, 1}, line);
+	}
 	target.fill_rect(rect{area.x, area.y + r, 1, area.height - 2 * r}, line);                  // left
 	target.fill_rect(rect{area.x + area.width - 1, area.y + r, 1, area.height - 2 * r}, line); // right
 	for (int row = 0; row < r; ++row)

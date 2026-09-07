@@ -43,6 +43,28 @@ Spell level:
 - `cast_ms` - the post-cast movement lock.
 - `spread` - how each shot re-aims: an explicit `tiles` pattern in world or facing space, a `radius`
   disk, a `width` x `height` rectangle, or `path_width` along the caster-to-target line.
+- `end_burst` - a cluster fired once at the aim tile when the cast finishes, parsed as a small spell
+  of its own: `count`, `jitter_ms` and a `spread`. `path_width` inside it is rejected with a warning,
+  because a burst is a cluster at a point and has no path to lie along.
+
+**`count` and the `spread` FOOTPRINT are local-only on a server-driven cast** (measured 2026-09-06,
+`spell_player.cpp`). There are two entry points and they do not agree:
+
+| | `spell_player::cast` (:1474) | `spell_player::cast_beat` (:1656) |
+|---|---|---|
+| used by | a local/dev-page cast | every cast the server resolves |
+| footprint | INVENTED here - `count` shots over `spread.tiles` / `path_width_tiles` | the server's beat schedule, one shot per beat |
+| `count` | honoured | ignored |
+| `spread.path_width` / `.tiles` | honoured | ignored |
+| `spread` at all | full re-aim | survives only as a +/-0.5 tile scatter inside the tile the server named |
+
+Everything else - the per-layer art, `scatter`, emitter `jitter_ms`, layering, timing, `end_burst` -
+goes through the same `spawn_shot` on both paths and therefore transfers.
+
+**So the shape of a real spell's footprint is the SERVER'S, from `spell_outcomes`; the authored entry
+owns what a shot looks like where it lands.** Tuning a corridor's width by editing `path_width` looks
+right on a dev-page cast and changes nothing in the game - it has already cost one tuning pass. Judge
+any footprint change from a cast made through the spell book against a running server.
 
 Two layer GROUPS, `projectile` and `impact`. Each is a single object, a bare array, or
 `{ "mode": ..., "layers": [...] }` with mode `all` / `single` / `order` / `random` / `random_cast`.

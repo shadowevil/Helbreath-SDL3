@@ -1,7 +1,10 @@
 #pragma once
 
 #include "shared/db/database.h"
+#include "shared/game/spell.h"
 
+#include <cstdint>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -9,6 +12,28 @@
 
 namespace hb::server
 {
+
+// THE BEAT RAMP'S PRE-MIGRATION FALLBACK, in milliseconds per TILE of distance from the caster: the 1999
+// client's own controller cadence, eight frames at 80 ms (reference/original/Client/Game.cpp:15287, case
+// 191). This is what a world.db that predates spells.beat_step_ms ramps at.
+//
+// IT IS NOT THE COLUMN'S DEFAULT, and the difference is deliberate. The column defaults to 40 (user's
+// number, 2026-09-06); this constant stays at the OLD 80 so an unmigrated database keeps behaving exactly
+// as it did rather than silently picking up the new tuning. Loud and old beats quiet and new - the boot
+// warning in the loader is how the gap gets noticed.
+//
+// The ramp is per-spell (design/plans/spells.md 4.45) because one shared number was doing two unrelated
+// jobs: a SWEEP CADENCE for a corridor spell, and for a single-tile direct spell the entire arrival time.
+// Nothing overrides the column today - at 40 the bolts land within 4% of their authored speed_tiles and
+// Blizzard's wire span (440 ms) falls under its authored storm (483 ms), so the client stops compressing
+// the picture and no per-row value is needed. The column exists for tunability, not for a current
+// disagreement.
+inline constexpr int spell_beat_step_fallback_ms = 80;
+// The largest beat offset the WIRE can state: hb::shared::net::spell_beat::offset_ms is a u16. Derived
+// rather than written out, because it is that field's ceiling and nothing else - if the field ever widens,
+// this follows it. An authored beat_step_ms is clamped to it at load: a value above this cannot describe
+// even a ONE-tile ramp, so it is authoring nonsense rather than a schedule.
+inline constexpr int max_beat_offset_ms = std::numeric_limits<std::uint16_t>::max();
 
 // One entry of a spell's outcome set (world.db spell_outcomes): what actually happens, to whom, for how
 // much. Named, typed fields rather than value1..valueN - the 1999 file gave m_sValue4 eight incompatible
@@ -24,10 +49,14 @@ struct spell_outcome_def
 	                         // target the corridor kills is not left as a frozen corpse.
 	int kind = 0;            // hb::shared::game::outcome_kind
 	int target = 0;          // hb::shared::game::outcome_target
+	int pool = 0;            // hb::shared::game::stat_pool - WHICH vital restore_pool / drain_pool moves.
+	                         // Read by those two kinds ONLY; `heal` is HP-only and ignores it (spells.md 4.38).
 	int radius = 0;          // tiles, for the two area targets; 0 = the single tile
 	int chance_pct = 100;    // rolled PER TARGET (the original's per-target resistance roll inside the loop)
-	int roll_group = 0;      // 0 = always applies; a non-zero group is one weighted pick-one
-	int roll_weight = 1;
+	int roll_group = 0;      // 0 = always applies; a non-zero group is one weighted pick-one, resolved ONCE
+	                         // per cast in resolve_spell_cast - the loser is never scheduled, so it
+	                         // contributes no application AND no beat (its visual would be a lie)
+	int roll_weight = 1;     // relative weight inside roll_group; 0 = never picked
 	// magnitude as a plain RANGE, never dice: data declares the range, CODE owns the curve. The bonus is
 	// SEPARATE because scaling multiplies the roll and the bonus is a guaranteed floor it must not multiply.
 	int magnitude_min = 0;
@@ -43,6 +72,18 @@ struct spell_outcome_def
 	int creature_id = 0;
 	int quantity = 1;
 	bool grants_experience = false; // 1999 paid experience for the AIMED roll only, never for splash
+	// WHETHER THIS OUTCOME IS DRAWN (spells.md 4.42). The visual is still DERIVED from the damage data
+	// (4.33); this is the one thing an outcome may now say about itself - "apply me, do not draw me". 0
+	// emits no beat and therefore no projectile, while the damage, the caps, the chance roll and the
+	// spell_hit readout all run exactly as they would with 1.
+	//
+	// It exists because the derivation has no other way to express a narrow animation over a wider
+	// payload: Energy Bolt's radius-1 splash is nine tiles and drew nine bolts for a spell the user
+	// describes as a single cast. It is PRESENTATION ONLY and must never gate application.
+	//
+	// DEFAULTS TO TRUE, including when the column is absent - an outcome that silently stopped drawing is
+	// far harder to diagnose than one that draws too much, so the failure is toward the visible side.
+	bool emits_beats = true;
 };
 
 // One spell (world.db spells + its outcome set): everything needed to decide whether a cast may happen,
@@ -50,7 +91,12 @@ struct spell_outcome_def
 // client's data/spells.json, reached through display_id, which the server never validates.
 struct spell_definition
 {
-	int id = 0;                 // the 1999 magic number: 91 is Blizzard forever. Stable; the wire carries it.
+	// An ARBITRARY primary key, NOT the 1999 magic number (spells.md 4.40; world.db migration 0060 reseeds
+	// the table onto auto-increment, so Blizzard's 91 became 7 and nothing joins on either). Nothing in this
+	// server may hardcode one. It is stable only in the sense that the wire and the client cache carry it
+	// between a reseed and the next; the durable key for a spell is its `spell_name`, which is what
+	// player.db character_spells stores.
+	int id = 0;
 	std::string spell_name;     // canonical internal name, lowercase (localization key + raw fallback)
 	std::string display_id;     // client display catalog key; VISUAL ONLY
 	int outcome_set_id = 0;     // 0 = the cast does nothing yet
@@ -72,6 +118,17 @@ struct spell_definition
 	int cast_ms = 0;            // wind-up; the caster is rooted for it
 	int cooldown_ms = 0;
 	int duration_ms = 0;        // how long a FIELD this spell places persists (0 for a plain cast)
+	// THE BEAT RAMP, per spell (world.db migration 0066; design/plans/spells.md 4.45). Milliseconds of
+	// schedule per tile of distance from the caster, so a tile `reach` away is due at reach * this.
+	//
+	// It is the one number the DAMAGE DEADLINE is computed from, which is what settles the ownership
+	// question this column was deferred over: the client's authored `speed_tiles` is display data and
+	// stays the authority only for local, display-only casts that have no beat. Here the server is the
+	// truth, and the client fits its picture to the schedule rather than the other way round.
+	//
+	// 0 is a legitimate authoring choice - no ramp, the whole footprint at offset 0 - and reproduces the
+	// single instant resolution that shipped before the beat schedule existed.
+	int beat_step_ms = spell_beat_step_fallback_ms;
 
 	int cast_range_tiles = 0;
 	int area_x_tiles = 0;       // the CLIENT's ground-preview half-extents. NEVER read to resolve.
@@ -119,6 +176,17 @@ struct status_effect_definition
 	bool blocks_pickup = false;
 	int speed_scale_pct = 100;  // 150 = acts 50% slower
 	int damage_floor_hp = 0;    // 1 = its own ticks never kill (poison's rule)
+	// THE FIRST TWO COLUMNS A STATUS MOVES A NUMBER WITH (design/plans/spells.md 4.39). Everything above
+	// this line gates an ACTION; these change a COMPUTED VALUE, which is a different kind of column and
+	// the reason the milestone that added them was "build the first read".
+	//
+	// They compose differently on purpose, and the difference is the design: defense_bonus SUMS across
+	// every live status (two shields stack, in the same unit as items.defense) while magic_damage_pct
+	// MULTIPLIES (two 70% cuts leave 49%, never 40%) - so neither can be pushed past its own limit by
+	// piling statuses on, and neither needs a cap of its own to be safe.
+	int defense_bonus = 0;      // flat, same unit as items.defense; SUMS across live statuses
+	int magic_damage_pct = hb::shared::game::magic_damage_pct_unchanged; // MULTIPLIES; 100 = unchanged
+	std::string display_id;     // the AURA art key; VISUAL ONLY, never validated here (like spells.display_id)
 };
 
 // Loads the spell catalog, its outcome sets and the shared status catalog from world.db (the static

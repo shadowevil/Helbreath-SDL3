@@ -11,7 +11,8 @@
 # so a character with INT 10 and a 195-INT spell is refused at cast gate 4 no matter what is in
 # their book. This script therefore does both, and says so.
 #
-# Run it against the LIVE dev database with the servers STOPPED (they hold player.db open).
+# Run it against the live player.db with the servers STOPPED - they hold it open, and a live
+# session rewrites cur_mp/cur_hp from its own memory at every world save, silently undoing a write.
 
 param(
 	[string]$Character = 'Botfighter',

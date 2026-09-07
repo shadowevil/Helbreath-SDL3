@@ -80,7 +80,14 @@ int measure(const font& body, const font& emoji_face, std::string_view text)
 void draw_shadowed(renderer& target, font& body, font& emoji_face, std::string_view text, int x, int y,
                    const color& ink, const color& shadow)
 {
-	int pen = x;
+	draw_shadowed_scaled(target, body, emoji_face, text, static_cast<float>(x), static_cast<float>(y),
+	                     1.0f, ink, shadow);
+}
+
+void draw_shadowed_scaled(renderer& target, font& body, font& emoji_face, std::string_view text, float x,
+                          float y, float scale, const color& ink, const color& shadow)
+{
+	float pen = x;
 	std::size_t at = 0;
 	span token;
 	while (at < text.size() && next_token(text, at, token))
@@ -88,19 +95,19 @@ void draw_shadowed(renderer& target, font& body, font& emoji_face, std::string_v
 		const std::string_view lead = text.substr(at, token.begin - at);
 		if (!lead.empty())
 		{
-			body.draw_text_shadowed(target, lead, pen, y, ink, shadow);
-			pen += body.measure_text(lead);
+			body.draw_text_scaled_shadowed(target, lead, pen, y, scale, ink, shadow);
+			pen += static_cast<float>(body.measure_text(lead)) * scale;
 		}
 		// no shadow pass and no tint - an emoji is a painted, multi-layer picture carrying its own
 		// palette, so the only thing a caller may vary is how far it has faded
-		emoji_face.draw_emoji(target, token.codepoint, pen, y, ink.a);
-		pen += emoji_face.measure_emoji(token.codepoint);
+		emoji_face.draw_emoji_scaled(target, token.codepoint, pen, y, scale, ink.a);
+		pen += static_cast<float>(emoji_face.measure_emoji(token.codepoint)) * scale;
 		at = token.begin + token.length;
 	}
 	const std::string_view tail = text.substr(at);
 	if (!tail.empty())
 	{
-		body.draw_text_shadowed(target, tail, pen, y, ink, shadow);
+		body.draw_text_scaled_shadowed(target, tail, pen, y, scale, ink, shadow);
 	}
 }
 

@@ -1,16 +1,39 @@
-## Spells arrive - Blizzard can be cast, and the spell book is rebuilt around it
+## Magic arrives - twelve spells, wards you can stand in, and storms that hit whoever is actually standing in them
 
 **Added**
-- Spells are real. Blizzard can be cast: it costs mana, obeys a range, needs the intelligence to have learned it, freezes what it strikes, and the ice lands as a storm sweeping outward from you rather than all at once.
-- Everyone nearby now sees a caster wind up. The rune circle at a spellcaster's feet was only ever visible to the person casting it; it is now drawn for every player who can see them, along with the incantation.
+- Spells are real, and there are twelve. Blizzard, Magic Missile, Energy Bolt, Heal, Great Heal, Stamina Recovery, Great Stamina Recovery, Create Food, and four protections.
+- Casting is two steps - pick the spell to begin the incantation, then click where it should land. The aim can be given while you are still chanting.
+- Everyone nearby sees a caster wind up. The rune circle at a spellcaster's feet was only ever visible to the person casting it; it is now drawn for every player who can see them, along with the incantation.
+- **Protective wards you can see.** Defense Shield, Greater Defense Shield, Magic Protection and Arrow Protection lay a ward on a tile, and whoever is standing there carries a glowing aura at their feet for the whole minute it lasts - visible to every player nearby, not just to you. The two shields are the same ward in two strengths, told apart by colour.
+- Defence and magic protection actually change what a blow does to you, and the character sheet shows the buff in its total rather than quietly under-reporting.
 - A rebuilt spell book. Spells are organised into circles you page through with the mouse wheel, each showing its element in that element's colour and what it costs to cast.
 - Hovering a spell for a moment explains it - what it costs, what element it is, what intelligence it needs, and what it does, with its real numbers written into the description.
 - A spell you cannot cast yet still appears in the book, greyed, and tells you why. Losing the intelligence for a spell no longer takes it away from you; it simply waits until you meet the requirement again.
+- Create Food makes a meal on the ground - meat or bread, an even chance of either.
+- A training dummy that cannot be killed, so you can practise on something that stays put.
+- Speech appears in a proper bubble now - a panel with a tail pointing at whoever spoke.
+- The ornate damage-number lettering is a Graphics setting you can turn on and off, instead of an undocumented key that changed it by accident.
 
 **Fixed**
-- Cancelling a spell mid-incantation now stops the rune circle and the chanting instead of letting both play out over a cast you abandoned.
+- **A spell arrives when it looks like it should.** A bolt used to sit invisible for up to a second and only then set off, so distance was paid twice and the damage landed before the projectile did. It now leaves on your click, crosses the ground at the speed it was drawn for, and strikes exactly when it arrives.
+- An incantation lasts until you cast it or stop it, instead of expiring on a hidden timer.
+- You can walk away from a spell you have started. Moving cancels it, rather than refusing to let you move at all.
+- Taking a hit interrupts a spell you are casting, as does dying or being teleported away.
+- Right-clicking to abandon a spell now actually stops it. Previously the incantation ended on your screen but not in the world, which could leave your character unable to move, attack or cast anything until you logged out.
+- Blizzard's ice reaches as far as you are allowed to aim it, and its storm no longer plays faster than the damage it is doing.
+- The storm damages whoever is standing in each patch of ground as the ice reaches it - so walking into a blizzard hurts, walking out of one saves you, and someone caught mid-step takes a share rather than all or nothing.
+- Energy Bolt is one bolt again. Its splash still catches everything around the target, but you no longer see nine projectiles for a single cast.
+- Healing at full health does nothing at all - no number, no flinch - and a heal no longer makes its target stagger as though it had been struck, nor reads out as damage.
+- Clicking an enemy standing on top of you attacks it, instead of trying to pick something up off the floor.
+- The buttons along the bottom of the screen no longer stop working when a window is dragged underneath them, and a window can no longer be parked where its title bar is unreachable.
+- Damage numbers arriving at the same instant stack upward instead of piling into an unreadable smear, and no longer creep up the screen under sustained attack.
+- Practice dummies no longer drop gold, and a creature set to award no experience now awards none.
 
 **Changed**
-- Spell names now come from the server, so they can be translated like every other name in the game.
+- A day and a night are half an hour each.
+- Speech is larger, sits higher above the speaker, and text drawn in the world - names, speech, damage - scales with the world as you zoom out, so it belongs to the scene instead of staying one fixed size on top of it.
+- The spell name over a caster's head sits clear of their head and the rune circle.
+- Small damage numbers are larger and easier to read.
+- Spell names come from the server, so they can be translated like every other name in the game.
 
-Summary: the first spell is playable end to end - Blizzard costs mana, obeys its range, damages and freezes what it hits, and is visible to everyone nearby while it is being cast. The spell book has been rebuilt around circles, with tooltips that explain a spell in its own numbers. (2026-09-06)
+Summary: magic is playable end to end. Twelve spells cast, cost mana, obey their ranges, damage and heal and ward, and are visible to everyone nearby while they happen. Casting is two deliberate steps you can abandon at any point; a spell arrives when it looks like it arrives; and a storm harms whoever is actually standing in it as it sweeps past. Around that: protective wards that glow at your feet, speech in real bubbles, world-scaled text, and a long tail of fixes to clicking, layering and readouts. (2026-09-06)

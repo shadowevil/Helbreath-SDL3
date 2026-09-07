@@ -73,6 +73,13 @@ struct npc
 	double step_pause = 0.0;         // rest on the tile after arriving, before the next step (>= one tick)
 	double next_step_time = 0.0;     // earliest time the next step may begin
 	double next_decision_time = 0.0; // when to re-evaluate state / re-plan the path
+	// THE CURRENT STEP'S ORIGIN AND START, for spell beats (spells.md 4.4b). entity.tile_x/y is already the
+	// DESTINATION the instant a step starts, so a beat landing mid-glide sees only half the straddle without
+	// these. Stamped at the one place a creature steps; the glide runs for step_interval from
+	// step_started_seconds. Read ONLY through world_runtime::step_occupancy, which refuses a stale origin
+	// (settled, or not one tile from the destination), so a spawn or a teleport cannot revive an old tile.
+	int step_from_x = 0, step_from_y = 0;
+	double step_started_seconds = 0.0;
 
 	double next_attack_time = 0.0; // earliest time this creature may strike its target again (attack cadence)
 	double flinch_until = 0.0; // staggered by a hit until this time: cannot move or strike while it plays

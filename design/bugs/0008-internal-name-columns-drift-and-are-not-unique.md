@@ -95,6 +95,6 @@ It belongs in `claude_docs/`, alongside the versioning docs it will reference.
 
 ## what is NOT known
 
-- Whether any duplicate values exist in the live dev databases today. Not checked.
+- Whether any duplicate values exist in the live databases today. Not checked.
 - Whether `gamedata.db` has name-shaped columns worth auditing. The scan found none, but it holds
   runtime state rather than authored content, so that is expected rather than confirmed.

@@ -44,6 +44,7 @@ using hb::shared::db::cell_text;
 	case cache_resource::loc_creature: return "creature";
 	case cache_resource::loc_dialogue: return "dialogue";
 	case cache_resource::loc_spell: return "spell";
+	case cache_resource::loc_status: return "status_effect";
 	case cache_resource::archetype_presets:
 	default: return {};
 	}
@@ -339,9 +340,20 @@ using hb::shared::db::cell_text;
 		row.circle = static_cast<std::uint16_t>(cell_int(record, "circle"));
 		row.cast_ms = static_cast<std::uint16_t>(cell_int(record, "cast_ms"));
 		row.cooldown_ms = static_cast<std::uint16_t>(cell_int(record, "cooldown_ms"));
-		row.cast_range_tiles = static_cast<std::uint16_t>(cell_int(record, "cast_range_tiles"));
+		// THE CAST-RANGE FLOOR, the client's half of it. The cast GATE floors the same column with the same
+		// constant in server/spell_service.cpp; both must, or the book and ground preview promise a range
+		// the gate does not honour (or the reverse).
+		row.cast_range_tiles = static_cast<std::uint16_t>(
+			std::max(static_cast<int>(cell_int(record, "cast_range_tiles")),
+			         hb::shared::game::spell_view_range_tiles));
+		// THE VISIBLE FOOTPRINT, projected whole so the client can DERIVE its visual from the damage
+		// data instead of authoring a size of its own (spells.md 4.33). The line geometry has to travel
+		// or a corridor cannot be derived at all - area_x/area_y alone describe only the impact.
 		row.area_x_tiles = static_cast<std::uint16_t>(cell_int(record, "area_x_tiles"));
 		row.area_y_tiles = static_cast<std::uint16_t>(cell_int(record, "area_y_tiles"));
+		row.line_start_tiles = static_cast<std::uint16_t>(cell_int(record, "line_start_tiles"));
+		row.line_length_tiles = static_cast<std::uint16_t>(cell_int(record, "line_length_tiles"));
+		row.line_width_tiles = static_cast<std::uint16_t>(cell_int(record, "line_width_tiles"));
 		row.tick_count = static_cast<std::uint16_t>(cell_int(record, "tick_count"));
 		row.tick_interval_ms = static_cast<std::uint16_t>(cell_int(record, "tick_interval_ms"));
 		const auto found = tooltips.find(static_cast<int>(cell_int(record, "outcome_set_id")));
@@ -359,6 +371,46 @@ using hb::shared::db::cell_text;
 	return rows;
 }
 
+// the STATUS catalog the client cache carries (design/plans/spells.md 4.39). This resource is what turns
+// entity_status_effects' bare integer id into something a client can draw - before it existed the message
+// was received and could not be interpreted at all.
+//
+// Read with SELECT * rather than a named column list ON PURPOSE: display_id / defense_bonus /
+// magic_damage_pct arrive in a migration, and naming a column that a not-yet-migrated world.db does not
+// have makes the whole SELECT fail, which would empty the catalog instead of degrading one field. With *
+// a missing column simply reads as its type's zero - and magic_damage_pct is then repaired to
+// `unchanged`, because a 0 there would advertise total spell immunity to every client.
+//
+// The GATE columns are deliberately not projected: they are permissions and the server is their only
+// authority. Sorted by id for a stable hash.
+[[nodiscard]] std::vector<status_effect_cache_row> load_status_effects(hb::shared::db::database& world)
+{
+	std::vector<status_effect_cache_row> rows;
+	for (const hb::shared::db::row& record : world.select("status_effects", {}, {}))
+	{
+		status_effect_cache_row row;
+		row.id = static_cast<std::uint16_t>(cell_int(record, "id"));
+		row.internal_name = cell_text(record, "internal_name");
+		row.display_id = cell_text(record, "display_id"); // absent column / NULL -> "" = no aura drawn
+		row.positive = static_cast<std::uint8_t>(cell_int(record, "positive") != 0 ? 1 : 0);
+		row.defense_bonus = static_cast<std::int32_t>(cell_int(record, "defense_bonus"));
+		const bool has_magic_pct = record.find("magic_damage_pct") != record.end();
+		const int magic_pct = has_magic_pct ? static_cast<int>(cell_int(record, "magic_damage_pct"))
+		                                    : hb::shared::game::magic_damage_pct_unchanged;
+		// clamped to the same range the resolver applies, so the number a tooltip shows and the number a
+		// hit is multiplied by can never disagree. SILENT here on purpose: an out-of-range row is warned
+		// about ONCE at boot by spell_service, and this loader re-runs on every cache recheck timer - the
+		// same fault repeated every few seconds would train the reader to ignore it.
+		row.magic_damage_pct = static_cast<std::uint16_t>(
+			std::clamp(magic_pct, hb::shared::game::magic_damage_pct_immune,
+			           hb::shared::game::magic_damage_pct_unchanged));
+		rows.push_back(std::move(row));
+	}
+	std::sort(rows.begin(), rows.end(),
+	          [](const status_effect_cache_row& a, const status_effect_cache_row& b) { return a.id < b.id; });
+	return rows;
+}
+
 // serialize one locale-free STRUCTURE resource to its canonical bytes (each has its own loader + codec).
 // Returns an empty blob for an unknown structure resource (never happens with the registered owned set).
 [[nodiscard]] std::vector<std::uint8_t> serialize_structure(hb::shared::db::database& world,
@@ -371,6 +423,7 @@ using hb::shared::db::cell_text;
 	case cache_resource::creatures: return serialize_creatures_blob(load_creatures(world));
 	case cache_resource::npc_dialogue: return serialize_npc_dialogue_blob(load_npc_dialogue(world));
 	case cache_resource::spells: return serialize_spells_blob(load_spells(world));
+	case cache_resource::status_effects: return serialize_status_effects_blob(load_status_effects(world));
 	default: return {};
 	}
 }

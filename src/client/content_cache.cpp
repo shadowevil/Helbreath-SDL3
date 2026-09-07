@@ -34,12 +34,16 @@ namespace net = hb::shared::net;
 	case net::cache_resource::items: return "items";
 	case net::cache_resource::creatures: return "creatures";
 	case net::cache_resource::npc_dialogue: return "npc_dialogue";
+	case net::cache_resource::spells: return "spells";
+	case net::cache_resource::status_effects: return "status_effects";
 	case net::cache_resource::loc_archetype: return "loc_archetype";
 	case net::cache_resource::loc_item: return "loc_item";
 	case net::cache_resource::loc_effect: return "loc_effect";
 	case net::cache_resource::loc_map: return "loc_map";
 	case net::cache_resource::loc_creature: return "loc_creature";
 	case net::cache_resource::loc_dialogue: return "loc_dialogue";
+	case net::cache_resource::loc_spell: return "loc_spell";
+	case net::cache_resource::loc_status: return "loc_status";
 	default: return "unknown";
 	}
 }
@@ -148,9 +152,9 @@ void content_cache::load(std::span<const net::cache_resource> resources)
 	}
 	rebuild_derived();
 	hb::log::info("cache: loaded {} resource(s) from '{}' ({} string(s), {} preset(s), {} item(s), {} "
-	              "creature(s), {} spell(s))",
+	              "creature(s), {} spell(s), {} status(es))",
 	              m_blobs.size(), m_directory.string(), m_localization.size(), m_presets.size(),
-	              m_items.size(), m_creatures.size(), m_spells.size());
+	              m_items.size(), m_creatures.size(), m_spells.size(), m_status_effects.size());
 }
 
 net::cache_sync_request content_cache::build_request(std::string locale,
@@ -265,6 +269,20 @@ void content_cache::rebuild_derived()
 		}
 	}
 
+	// the status catalog, keyed by world.db status_effects id. entity_status_effects carries nothing but
+	// that integer, so without this table the client cannot name a status, tint an icon or draw an aura -
+	// it is the resolution table and the only reason the aura draw can exist (design/plans/spells.md 4.39).
+	m_status_effects.clear();
+	const auto statuses = m_blobs.find(net::cache_resource::status_effects);
+	if (statuses != m_blobs.end())
+	{
+		for (net::status_effect_cache_row& row : net::parse_status_effects_blob(statuses->second.bytes))
+		{
+			const std::uint16_t id = row.id;
+			m_status_effects.emplace(id, std::move(row));
+		}
+	}
+
 	// the NPC dialogue views: offerings fanned out under their creature id, greetings/nodes by id, choices
 	// under their node id. The blob rows arrive sorted by id; offerings/choices re-sort by their authored
 	// sort_order so the render order is the authoring order, not the id order.
@@ -329,6 +347,13 @@ const hb::shared::net::spell_cache_row* content_cache::spell_of(std::uint16_t sp
 {
 	const auto found = m_spells.find(spell_id);
 	return found != m_spells.end() ? &found->second : nullptr;
+}
+
+const hb::shared::net::status_effect_cache_row* content_cache::status_effect_of(
+	std::uint16_t status_effect_id) const
+{
+	const auto found = m_status_effects.find(status_effect_id);
+	return found != m_status_effects.end() ? &found->second : nullptr;
 }
 
 const std::vector<hb::shared::net::npc_offering_row>& content_cache::offerings_of(
