@@ -198,6 +198,13 @@ inline constexpr color spell_disabled{124, 117, 105, 255};
 // colour at all, short of it the row does not read as disabled.
 inline constexpr double spell_disabled_element_mix = 0.55;
 
+// REMAKE: the status row's countdown pie (content_box's fill_pie_sweep). A DARKENING VEIL over the part
+// of the duration already spent, not a bright wedge over what is left: the icon has to stay readable for
+// the whole of its life, and dimming the spent part keeps the symbol's own colours in front where a
+// coloured overlay would fight them. Alpha is the whole design here - opaque enough that the boundary
+// reads as a hand at 18x24, sheer enough that the symbol under it is still identifiable at 0 seconds left.
+inline constexpr color status_pie_veil{8, 6, 4, 168};
+
 // Blend `from` toward `to` by `amount` (0 = from, 1 = to), keeping `from`'s alpha. The one place the
 // disabled-row dimming happens, so the element line and anything that later needs the same fade cannot
 // disagree about what "dimmed" means.

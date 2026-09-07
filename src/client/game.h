@@ -104,7 +104,8 @@ public:
 	// overwrites the shared modifier state from the hardware EVERY frame, so a held modifier is not
 	// injectable at all through the event path - there is no key_up in the event vocabulary, so a `key`
 	// command can never express one either. The latch is OR-ed over the hardware state instead, which is
-	// what makes Alt criticals, Shift run/dash and held-Ctrl force attack reachable from a test.
+	// what makes Alt criticals, Shift run/dash and the held-Ctrl unsafe-attack override reachable from a
+	// test.
 	//
 	// A nullopt leaves that key's latch exactly as it was, so {"alt": true} does not silently release a
 	// held shift. `false` RELEASES the latch rather than forcing the key off: someone holding the key on

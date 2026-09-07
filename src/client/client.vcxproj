@@ -131,6 +131,8 @@
     <ClCompile Include="sdl_renderer.cpp" />
     <ClCompile Include="server_request.cpp" />
     <ClCompile Include="shadow.cpp" />
+    <ClCompile Include="status_icon_bar.cpp" />
+    <ClCompile Include="status_overlays.cpp" />
     <ClCompile Include="splash_screen.cpp" />
     <ClCompile Include="sprite.cpp" />
     <ClCompile Include="revive_dialog.cpp" />
@@ -266,6 +268,8 @@
     <ClInclude Include="sdl_renderer.h" />
     <ClInclude Include="server_request.h" />
     <ClInclude Include="shadow.h" />
+    <ClInclude Include="status_icon_bar.h" />
+    <ClInclude Include="status_overlays.h" />
     <ClInclude Include="settings_catalog.h" />
     <ClInclude Include="settings_controls.h" />
     <ClInclude Include="sound_bindings.h" />

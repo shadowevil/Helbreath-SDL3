@@ -224,6 +224,34 @@ bool run_self_test(const map_service& maps)
 	// rather than a crash, which is exactly what a boundary test catches and a play session does not.
 	check(world_runtime::self_test_roll_group_pick(), "spell outcome roll_group weighted pick");
 
+	// Multi-strike's footprint rules (spell_outcomes.strike_count / scatter_radius). Pure geometry over a
+	// strike list, so it belongs here rather than in a play session - and its two failure modes are a spell
+	// that damages a slightly wrong area and a volley worth less than it should be, neither of which looks
+	// like a fault from inside the game.
+	check(world_runtime::self_test_multi_strike_footprint(), "spell multi-strike footprint and clip");
+
+	// The corridor's per-step footprint (spell_outcomes.radius on a line target). Pure geometry again, and
+	// again the failures are ones a play session absorbs rather than reports: a splash of 0 that no longer
+	// reproduces the old tiles in the old order moves every line spell at once, and a splash ADDED to the
+	// 1999 plus instead of unioned with it doubles the damage on the corridor's spine - which reads in play
+	// as a spell that hits slightly harder than expected, not as a bug.
+	check(world_runtime::self_test_line_splash_footprint(), "spell corridor per-step splash footprint");
+
+	// How several statuses compose into one pace (status_effects.speed_modifier_factor). Pure arithmetic,
+	// and the only rule here that a play session cannot reach AT ALL: one status authors the column today
+	// and the same status never applies twice, so every composed case needs a second authored status that
+	// does not exist yet. Its failure modes are also the quietest in the batch - a slow that ties instead
+	// of compounding, a haste silently clipped back to normal, or the 0.25 floor rounding ordinary
+	// stacking up to itself: every one of those looks like a correctly working game from the inside.
+	check(world_runtime::self_test_speed_composition(), "status speed factor composition");
+
+	// The one-tile target tolerance (spells.md 4.56). Pure - four tiles and a range - and it is bounded
+	// TRUST of the client, so an off-by-one here is not a bug the game reports: one tile too generous and
+	// spells quietly follow a target who ran, one tile too mean and a nameplate click stops landing on
+	// anyone walking. Both read as feel rather than as failure, which is why the four decisions and the
+	// range re-check are pinned rather than played.
+	check(world_runtime::self_test_aim_tolerance(), "spell aim one-tile target tolerance");
+
 	log::info("world self-test {}", ok ? "PASSED" : "FAILED");
 	return ok;
 }

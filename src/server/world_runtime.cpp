@@ -15,6 +15,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <initializer_list>
 #include <limits>
 #include <map>
 #include <string>
@@ -177,8 +178,8 @@ constexpr double milliseconds_per_second = 1000.0;
 // A status_effects.max_stacks above this would be authored nonsense; the clamp is the wire's edge, not a
 // game rule (apply_status enforces the real cap from the catalog row).
 constexpr int max_wire_stacks = 255;
-// A status's magic_damage_pct is a PERCENTAGE and composes by multiplication, so the running scale is a
-// fraction and this is the divisor that turns one column into one. Named because a bare 100.0 in the
+// A status's magic_protection_pct is a PERCENTAGE and composes by multiplication, so the running scale is
+// a fraction and this is the divisor that turns one column into one. Named because a bare 100.0 in the
 // middle of a damage-mitigation product is exactly where a silent factor-of-100 hides.
 constexpr double percent_full = 100.0;
 // The cast-success roll. The 1999 formula reads the caster's magic-skill MASTERY plus (INT - 50)/2, and we
@@ -195,6 +196,31 @@ constexpr int spell_success_max_pct = 100; // the roll is dice(1, 100)
 // be able to grow it without limit - past this many the record says how many notes it dropped instead.
 // Blizzard's worst case is a handful of victims rolled three times each, so this is never reached today.
 constexpr int spell_debug_max_victim_notes = 24;
+// DIAGNOSTICS ONLY, the same bound applied to a multi-strike outcome's strike list (spells.md 4.48). The
+// four spells 4.49 names author between three and six strikes, so a real volley prints in full and this is
+// only ever reached by an authoring accident - which is exactly the case the record must stay readable in.
+constexpr std::size_t spell_debug_max_strike_notes = 12;
+// The footprint size at which an outcome names ONE target the caster chose, which is the only shape the
+// exclusive-ward gate judges (spells.md 4.46). caster, target_entity and target_tile all produce exactly
+// this many tiles, and so does an area outcome of radius 0; anything wider reaches a set nobody picked
+// individually and is left alone.
+constexpr std::size_t determinate_footprint_tiles = 1;
+// HOW FAR A NAMED TARGET MAY HAVE DRIFTED and still pull the aim onto its new tile (spells.md 4.56). One
+// tile, in Chebyshev, so the eight neighbours of the tile the client named all count and nothing further
+// does.
+//
+// IT IS A TOLERANCE, NOT A CHASE, and the number is the whole difference between the two. The user's
+// reason, 2026-09-07: "That avoids having to lead your targets too much." One tile is enough that a
+// nameplate click lands on a walking target; two would make every spell homing, and walking two tiles has
+// to leave the spell on the ground that was aimed at or the aim means nothing.
+//
+// IT IS ALSO THE BOUND ON A DELIBERATE TRUST OF THE CLIENT. The client's claim about what was clicked is
+// accepted and granted when it is plausible - the entity really is at or beside the named tile, checked
+// here by id against our own world - because the alternative is that hitting a moving target is a skill of
+// LEADING, which rewards a low-latency connection rather than a player. Granting it to everyone equally is
+// what makes it fair. So the worst a lying client can buy itself is exactly one tile, which is the
+// tolerance being granted on purpose. Do not "harden" this into a stricter check (PM, 2026-09-07).
+constexpr int spell_target_tolerance_tiles = 1;
 // THERE IS NO AIM WINDOW, AND THIS IS WHERE ONE IS NOT TO BE PUT BACK (spells.md 4.35a, 2026-09-06).
 // `spell_arm_aim_window_ms` = 2000 lived here and was DELETED, not raised. It existed as the only escape
 // from a mis-click back when the contract carried no cancel; now that moving cancels, right-clicking
@@ -1226,7 +1252,8 @@ void world_runtime::handle_move(client_session& session, const hb::shared::net::
 		return;
 	}
 	// 4. anti-speedhack: a step may not arrive faster than the floor allows (below the run cadence). A
-	//    status that slows the entity (status_effects.speed_scale_pct; 150 = acts 50% slower) STRETCHES
+	//    status that slows the entity (status_effects.speed_modifier_factor; 0.667 = acts 50% longer)
+	//    STRETCHES
 	//    that floor by the same factor, which is what "acts slower" means for a player - the server simply
 	//    refuses steps that arrive too close together, and the client's own animation is unchanged.
 	if (now - session.last_move_seconds < min_move_interval_seconds * move_gates.speed_scale)
@@ -3521,9 +3548,14 @@ void world_runtime::handle_attack(client_session& session, const hb::shared::net
 		           request.target_id);
 		return;
 	}
-	if (permission == game::attack_permission::needs_force && request.ctrl_attack == 0)
+	// SAFE ATTACK MODE (spells.md 4.58), and this is an INVERSION of the gate that stood here. It used to
+	// read `ctrl_attack == 0` - protection was the default and Ctrl forced through it. It now reads the
+	// player's persistent safe mode, sampled at the swing, and the bit means the opposite: 1 protects.
+	// The gate itself is unchanged in shape, which is the point - one line decides friendly fire for
+	// melee, and the cast path decides it with the same bit read the same way.
+	if (permission == game::attack_permission::needs_force && request.safe_attack != 0)
 	{
-		return; // a neutral/friendly target needs the force modifier; without it the swing is dropped
+		return; // a neutral/friendly target is protected while safe mode is on; the swing is dropped
 	}
 
 	// dealing combat ends any open NPC conversation (the keeper stops talking to a brawler)
@@ -3695,8 +3727,10 @@ void world_runtime::creature_attack(npc& subject, client_session& target, double
 	// next strike cadence: the creature's attack ATime (attack_delay_ms, == its move ATime in the original)
 	// with random variance shaved off and a floor, mirroring the original's NpcProcess attack timing - so a
 	// slow creature does not strike like a metronome and the effective rate sits in the ~0.6-ATime range.
-	// a slowing status (status_effects.speed_scale_pct) stretches the cadence by the same factor - the
-	// 1999 freeze's "+50% action time", which that game applied to NPCs and only to NPCs.
+	// a slowing status (status_effects.speed_modifier_factor) stretches the cadence by the reciprocal of the
+	// factor - the 1999 freeze's "+50% action time", which THAT game applied to NPCs and only to NPCs. We
+	// no longer do: the same scale gates a player's move floor and attack floor, so a chilled player is
+	// slowed exactly as a chilled creature is.
 	const double varied_ms =
 		static_cast<double>(subject.attack_delay_ms) - m_roll.range(0, creature_attack_variance_ms);
 	subject.next_attack_time =
@@ -3730,8 +3764,10 @@ void world_runtime::creature_attack_creature(npc& subject, npc& victim, double n
 	namespace game = hb::shared::game;
 
 	// same attack cadence as a strike against a player (the creature's ATime with variance + floor)
-	// a slowing status (status_effects.speed_scale_pct) stretches the cadence by the same factor - the
-	// 1999 freeze's "+50% action time", which that game applied to NPCs and only to NPCs.
+	// a slowing status (status_effects.speed_modifier_factor) stretches the cadence by the reciprocal of the
+	// factor - the 1999 freeze's "+50% action time", which THAT game applied to NPCs and only to NPCs. We
+	// no longer do: the same scale gates a player's move floor and attack floor, so a chilled player is
+	// slowed exactly as a chilled creature is.
 	const double varied_ms =
 		static_cast<double>(subject.attack_delay_ms) - m_roll.range(0, creature_attack_variance_ms);
 	subject.next_attack_time =
@@ -4201,7 +4237,15 @@ void world_runtime::reap_dead_creatures(double now)
 
 world_runtime::status_gates world_runtime::gates_of(const std::vector<active_status>& statuses) const
 {
+	namespace game = hb::shared::game;
+
 	status_gates gates;
+	// ONE RUNNING PRODUCT, because the column can point both ways (world.db 0078 replaced the action-time
+	// percentage `speed_scale_pct` with `speed_modifier_factor`, a SPEED factor where 1.0 is normal, below
+	// is slower and above is faster) and every live status multiplies into it. It starts at normal, so an
+	// entity carrying nothing - and an entity carrying only statuses that leave the column at its 1.0
+	// default - composes to exactly normal and no cadence moves.
+	double composed = game::speed_modifier_factor_normal;
 	for (const active_status& live : statuses)
 	{
 		const status_effect_definition* def = m_spells.status_of(live.status_effect_id);
@@ -4213,11 +4257,68 @@ world_runtime::status_gates world_runtime::gates_of(const std::vector<active_sta
 		gates.blocks_attack = gates.blocks_attack || def->blocks_attack;
 		gates.blocks_cast = gates.blocks_cast || def->blocks_cast;
 		gates.blocks_pickup = gates.blocks_pickup || def->blocks_pickup;
-		// the WORST scale wins: two slows do not compound into a stop, and a haste never cancels a freeze
-		// by averaging with it. Whichever is most restrictive is the one the entity feels.
-		gates.speed_scale = std::max(gates.speed_scale, static_cast<double>(def->speed_scale_pct) / 100.0);
+		composed = fold_speed_factor(composed, def->speed_modifier_factor);
 	}
+	// ONE inversion for the whole entity, after every status has folded in.
+	gates.speed_scale = speed_scale_of(composed);
 	return gates;
+}
+
+double world_runtime::fold_speed_factor(double running, double authored)
+{
+	// THE RULE, whole: an entity's speed factor is the PRODUCT of every live status's
+	// speed_modifier_factor. Nothing selects, nothing wins, and nothing stops at normal (the user,
+	// 2026-09-07: "All multiplications should be cumulative. i.e. speed at 1.0, and we get a reduction of
+	// 50%, then speed is now 0.5 - if we get another 50% reduction it's 0.25 and so on. The multiplication
+	// happens on the actual current value not the base value").
+	//
+	// SLOWS THEREFORE COMPOUND, and that is the chosen behaviour rather than an oversight: two 50%
+	// reductions are 0.25 speed, not 0.5. An earlier shape had the worst factor win outright so that they
+	// could not; that is gone rather than hedged. What stops the compounding running away is the single
+	// floor in speed_scale_of, not anything here - a third 50% slow finds the product already at 0.25 and
+	// changes nothing.
+	//
+	// INCREASES NEED NO SEPARATE RULE. A product handles any mix, so "the increase applies first, then the
+	// reduction" is satisfied automatically: 1.5 * 0.667 is normal whichever order it is written in.
+	//
+	// TWO SLOWS MEANS TWO DIFFERENT STATUSES. Re-applying the same status never appends a second entry -
+	// apply_status finds the existing one and lets its reapply_policy decide - so compounding needs two
+	// distinct status rows that both author the column. Nothing does today: Chill is the only status
+	// authoring it at all, and Haste (spells.md 4.50 item 17) is unbuilt, so every live number is unmoved
+	// by this and self_test_speed_composition() is the only thing that reaches a composed case.
+	//
+	// PER STATUS, NOT PER STACK: a status carrying stacks = 3 folds in once, exactly as
+	// status_defense_bonus counts a stacked shield once. `stacks` is a display count on the wire and
+	// nothing numeric reads it; making speed its first consumer would be a design decision nobody has
+	// taken.
+	//
+	// NOTHING IS CLAMPED HERE. A single row may author whatever the world.db CHECK (> 0) admits, and the
+	// only bound in the whole composition is the one speed_scale_of() puts on the finished product.
+	return running * authored;
+}
+
+double world_runtime::speed_scale_of(double composed_factor)
+{
+	namespace game = hb::shared::game;
+
+	// THE FLOOR, and it is a GAME RULE rather than a guard against the division below (the user,
+	// 2026-09-07: "a minimum of 0.25 speed would avoid the full stop"). Because factors compound, enough
+	// slows would otherwise approach a standstill; quarter speed is the slowest anything can be made by
+	// stacking, so a third 50% slow on top of two changes nothing and a full stop stays the exclusive job
+	// of blocks_move (Hold Person, Paralyze - spells.md 4.50 items 15-16).
+	//
+	// IT APPLIES ONCE, TO THE PRODUCT, never to an individual factor - which is why it lives here and not
+	// in fold_speed_factor. ONE clamp with ONE reason: there is deliberately no second, defensive
+	// epsilon-guard beside it, because 0.25 is nowhere near zero and the division below therefore cannot
+	// see a pathological divisor whatever the statuses did. The clamp IS the safety, and it is the rule.
+	//
+	// The increase direction is unbounded on purpose - no maximum was asked for.
+	const double applied = std::max(composed_factor, game::speed_modifier_factor_composed_minimum);
+	// back into ACTION TIME, which is what every cadence multiplies by and the reciprocal of a speed: a
+	// factor of 0.667 (the chilled entity) stretches an action to 1.5x its length, and the floor caps that
+	// stretch at 4x. The conversion happens once, here, so not one call site has to know the column
+	// changed shape.
+	return game::speed_modifier_factor_normal / applied;
 }
 
 int world_runtime::status_defense_bonus(const std::vector<active_status>& statuses) const
@@ -4240,13 +4341,26 @@ int world_runtime::status_defense_bonus(const std::vector<active_status>& status
 	return bonus;
 }
 
-double world_runtime::status_magic_damage_scale(const std::vector<active_status>& statuses) const
+double world_runtime::status_protection_scale(const std::vector<active_status>& statuses,
+                                              hb::shared::game::damage_type aspect) const
 {
-	// MULTIPLIED, because a percentage cut is a proportion of what is left rather than a slice off the
-	// original. Two 30% cuts leave 0.49 of the hit, not 0.40 - so protections can be piled up and still
-	// never reach immunity by arithmetic accident. A row that authors 0 IS immunity, deliberately and
-	// explicitly, and the resolver reports it as spell_hit_result::immune rather than as a 0 that looks
-	// like a miss.
+	namespace game = hb::shared::game;
+
+	// EACH PROTECTION TAKES ITS SHARE OF WHAT THE ONE BEFORE IT LEFT, so what they let through MULTIPLIES
+	// rather than what they stop adding up. Two 30s leave 0.49 of the hit, not 0.40, and two 60s leave 0.16
+	// rather than turning into an immunity neither row asked for. A protection of 100 leaves exactly 0.0
+	// and the resolver reports that as spell_hit_result::immune rather than as a 0 that looks like a miss.
+	//
+	// The subtraction below is the whole inversion (world.db 0078): a modifier says how much is STOPPED and
+	// this function needs how much GETS THROUGH. Clamped per row before the subtraction so an entry the
+	// catalog somehow admitted out of range cannot make a factor negative and flip the sign of a hit.
+	//
+	// ONE ASPECT AT A TIME, and a pass asks once per aspect it carries. A bow shot is {physical, arrow}, so
+	// it asks for `physical` and for `arrow` and multiplies the two answers - which composes protections
+	// across aspects by the same multiplied-remainders rule they already compose by within one aspect, so
+	// there is ONE composition rule in the system rather than two, and the order the aspects are asked in
+	// cannot matter. The MODIFIER LIST IS SPARSE: a status with no entry for this aspect protects against
+	// nothing here, which is why the inner loop simply skips rather than defaulting.
 	double scale = 1.0;
 	for (const active_status& live : statuses)
 	{
@@ -4255,7 +4369,16 @@ double world_runtime::status_magic_damage_scale(const std::vector<active_status>
 		{
 			continue;
 		}
-		scale *= static_cast<double>(def->magic_damage_pct) / percent_full;
+		for (const status_effect_definition::damage_modifier& modifier : def->damage_modifiers)
+		{
+			if (modifier.aspect != aspect)
+			{
+				continue;
+			}
+			const int protection = std::clamp(modifier.protection_pct, game::magic_protection_pct_none,
+			                                  game::magic_protection_pct_immune);
+			scale *= static_cast<double>(game::magic_protection_pct_immune - protection) / percent_full;
+		}
 	}
 	return std::clamp(scale, 0.0, 1.0);
 }
@@ -4515,6 +4638,53 @@ namespace
 	return "unknown";
 }
 
+// The BEAT MODE as it appears in the resolution record, already carrying its leading space so the common
+// case costs the record nothing. per_tile is the historical behaviour and prints as blank; the two modes
+// that draw LESS than the footprint are named, because "it hurt me and I saw nothing" and "one spell drew
+// twenty five times" are both read off this line and neither is inferable from a short beat list
+// (spells.md 4.42).
+[[nodiscard]] std::string_view beat_mode_note(int mode)
+{
+	switch (mode)
+	{
+	case beat_mode_none: return " UNDRAWN";
+	case beat_mode_single_at_aim: return " ONE-BEAT-AT-AIM";
+	default: return "";
+	}
+}
+
+// WHERE A VOLLEY'S STRIKES LANDED, as "(12,7)(14,9)(13,6)" for the resolution record (spells.md 4.48).
+// The tiles are the ONLY thing that explains a multi-strike cast's damage - the overlap that hit one
+// target twice is a fact about two coordinates and nothing else in the line carries it - so they are
+// listed rather than summarised into a count.
+//
+// Bounded like the victim notes and for the same reason: a resolution is ONE log line, and strike_count is
+// authored data that may be as large as max_strike_count. Past the cap the note says how many it did not
+// print, which is enough to tell a truncated list from a short volley.
+[[nodiscard]] std::string strike_list_note(const std::vector<strike_point>& strikes,
+                                           int strike_step_ms)
+{
+	std::string note;
+	std::size_t printed = 0;
+	for (const strike_point& strike : strikes)
+	{
+		if (printed >= spell_debug_max_strike_notes)
+		{
+			note += std::format("(+{} more)", strikes.size() - printed);
+			break;
+		}
+		// THE STAGGER IS PRINTED WITH THE TILE when the row authors one, because "why did those two land
+		// together" is a question about the ROLL INDEX and nothing else in the line carries it - and a
+		// volley whose strikes dropped off the map has holes in that sequence on purpose (4.48).
+		note += strike_step_ms > 0
+		            ? std::format("({},{})@{}ms", strike.tile.x, strike.tile.y,
+		                          strike.roll_index * strike_step_ms)
+		            : std::format("({},{})", strike.tile.x, strike.tile.y);
+		++printed;
+	}
+	return note.empty() ? std::string("none") : note;
+}
+
 [[nodiscard]] std::string_view attack_permission_name(hb::shared::game::attack_permission permission)
 {
 	switch (permission)
@@ -4524,6 +4694,39 @@ namespace
 	case hb::shared::game::attack_permission::forbidden: return "forbidden";
 	}
 	return "unknown";
+}
+
+// --- a tile as one hashable key ---
+//
+// x in the high half, y in the low. Written once and named because the resolver now packs a tile in two
+// places - the footprint sweep and the single beat a `single_at_aim` outcome drops on the aim - and two
+// hand-rolled copies of a shift-and-mask is exactly how a de-duplication set quietly stops de-duplicating.
+constexpr int tile_key_shift = 16;
+constexpr std::uint32_t tile_key_low_mask = 0xffffu;
+
+[[nodiscard]] constexpr std::uint32_t pack_tile_key(int tile_x, int tile_y)
+{
+	return (static_cast<std::uint32_t>(tile_x) << tile_key_shift) |
+	       (static_cast<std::uint32_t>(tile_y) & tile_key_low_mask);
+}
+
+// --- ONE STRIKE, PER TARGET, AS ONE HASHABLE KEY (spells.max_hits_per_target_per_strike) ---
+//
+// The victim's entity id in the low 32 bits, the roll index above it, the outcome index above that. All
+// three are needed and none is redundant: two outcomes roll their strikes INDEPENDENTLY, so "strike 3"
+// names a different projectile in each of them, and dropping the outcome would let one outcome's volley
+// spend another's budget.
+constexpr int strike_key_roll_shift = 32;
+constexpr int strike_key_outcome_shift = 48;
+constexpr std::uint64_t strike_key_field_mask = 0xffffu;
+
+[[nodiscard]] constexpr std::uint64_t pack_strike_key(std::size_t outcome_index, int roll_index,
+                                                      std::uint32_t victim_id)
+{
+	return ((static_cast<std::uint64_t>(outcome_index) & strike_key_field_mask)
+	        << strike_key_outcome_shift) |
+	       ((static_cast<std::uint64_t>(roll_index) & strike_key_field_mask) << strike_key_roll_shift) |
+	       static_cast<std::uint64_t>(victim_id);
 }
 
 } // namespace
@@ -4568,6 +4771,16 @@ void world_runtime::handle_spell_release(client_session& session,
 		return;
 	}
 
+	// THE PLAYER'S SAFE ATTACK MODE, READ ONCE HERE AND THEN CARRIED (spells.md 4.58). It is sampled at
+	// the RELEASE for the same reason melee samples it at the swing (4.36): the release click is the cast's
+	// swing, the moment the player commits to a target, and freezing the decision at the arm would freeze
+	// one the player had not made yet.
+	//
+	// Read once into a local rather than at each use because it is then SNAPSHOT onto the cast below and
+	// must be the same value everywhere - the aim gate, the ward gate and every beat that lands up to a
+	// second later all judge one cast under one set of rules.
+	const bool safe_attack = request.safe_attack != 0;
+
 	// 6. the aim: an IN-BOUNDS tile of the caster's own map, within cast_range_tiles.
 	//
 	//    NOT walkable. That check was here and was WRONG (user decision, 2026-09-06): where a BODY may
@@ -4578,16 +4791,65 @@ void world_runtime::handle_spell_release(client_session& session,
 	//    gated exactly as it was - handle_move is untouched.
 	int aim_x = static_cast<int>(request.tile_x);
 	int aim_y = static_cast<int>(request.tile_y);
+	// AN ENTITY IS A WAY OF CHOOSING A TILE, never a target in its own right (spells.md 4.56). The client
+	// picks pixel-perfectly against the sprite's hitmask - a standing humanoid's art covers tiles one to two
+	// rows north of the tile it stands on, so 63% of a male's pickable rows resolve to a tile the target is
+	// not on (client measurement, 2026-09-07) - and sends BOTH the id it hit and that entity's own tile.
+	// The server resolves the id against its OWN entity list and uses ITS tile; the tile fields are the
+	// fallback for a pick that named nobody, and are never trusted for a named entity.
+	//
+	// WHETHER AN UNRESOLVABLE ID IS A REFUSAL DEPENDS ON target_kind, and that split is the whole of the
+	// contract on this side:
+	//
+	//   entity  - the spell IS about that entity, so an id naming nothing is a refusal (no_valid_target),
+	//             exactly as it always was.
+	//   ground  - the pick only CHOSE the tile, and the client already sent the entity's tile. An id that
+	//             resolves to nothing (it died, logged out, or was never ours) falls back to that tile and
+	//             the cast proceeds. Refusing here would turn a legal ground cast into a dropped click on
+	//             the strength of an id the spell does not even need.
+	const bool entity_aimed = spell->target_kind == static_cast<int>(game::spell_target::entity);
 	client_session* target_player = nullptr;
 	npc* target_npc = nullptr;
+	// The id that ACTUALLY RESOLVED, which is what the one-tile tolerance re-reads at resolution. 0 once the
+	// aim fell back to the tile, so a fallback can never be followed by a search for an entity that is not
+	// there.
+	std::uint32_t aimed_entity_id = 0;
 	if (request.target_id != 0)
 	{
+		const bool aimed_at_self = request.target_id == session.entity.id();
 		target_npc = find_npc(request.target_id);
-		if (target_npc == nullptr && request.target_id != session.entity.id())
+		if (target_npc == nullptr && !aimed_at_self)
 		{
 			target_player = find_session(request.target_id);
 		}
-		if (target_npc == nullptr && target_player == nullptr && request.target_id != session.entity.id())
+		if (target_npc != nullptr)
+		{
+			aim_x = target_npc->entity.tile_x();
+			aim_y = target_npc->entity.tile_y();
+			aimed_entity_id = request.target_id;
+		}
+		else if (target_player != nullptr)
+		{
+			aim_x = target_player->entity.tile_x();
+			aim_y = target_player->entity.tile_y();
+			aimed_entity_id = request.target_id;
+		}
+		else if (aimed_at_self)
+		{
+			// THE CASTER'S OWN ID, RESOLVED HERE rather than left as whatever tile the client sent. The pick
+			// runs over our own sprite too since 4.56, so a self-aimed ward now arrives NAMED - and this was
+			// the one named entity whose tile the server took on trust, because the branch above deliberately
+			// never looks the caster up. That gap is what let the exclusive-ward gate below judge a tile the
+			// caster was not standing on.
+			//
+			// It stays OUT of target_player on purpose: the permission gate must not be able to ask what our
+			// relationship with ourselves is. The caster's exemption is can_target_self, applied per victim at
+			// the beat, and it is not a permission question.
+			aim_x = session.entity.tile_x();
+			aim_y = session.entity.tile_y();
+			aimed_entity_id = request.target_id;
+		}
+		else if (entity_aimed)
 		{
 			// Every refusal on this path answers the player with a notice and said NOTHING to the log, so a
 			// cast that never reached resolution left only an unanswered 'cast armed' behind. Each one now
@@ -4597,16 +4859,11 @@ void world_runtime::handle_spell_release(client_session& session,
 			send_action_notice(session, hb::shared::net::notice_code::no_valid_target);
 			return;
 		}
-		// an entity target names its CURRENT tile as the aim point; the tile fields are advisory
-		if (target_npc != nullptr)
+		else
 		{
-			aim_x = target_npc->entity.tile_x();
-			aim_y = target_npc->entity.tile_y();
-		}
-		else if (target_player != nullptr)
-		{
-			aim_x = target_player->entity.tile_x();
-			aim_y = target_player->entity.tile_y();
+			log::debug("release: player {} named unknown entity {} aiming '{}' - ground-aimed, so the cast "
+			           "falls back to the sent tile ({}, {})",
+			           session.entity.id(), request.target_id, spell->spell_name, aim_x, aim_y);
 		}
 	}
 	if (spell->target_kind == static_cast<int>(game::spell_target::self))
@@ -4675,11 +4932,18 @@ void world_runtime::handle_spell_release(client_session& session,
 		}
 	}
 
-	// 8. PERMISSION, against a named entity target only - a ground-aimed spell has nobody to ask about at
-	//    request time, and its permission is applied per victim as the resolution finds them. The gate is
-	//    the same compute_relationship / attack_permission_of pair melee already uses, plus the Ctrl rule,
-	//    so a cursor and a cast can never disagree about who may be struck.
-	if (spell->category == static_cast<int>(game::spell_category::offensive) &&
+	// 8. PERMISSION, against an ENTITY-AIMED spell's named target only - a ground-aimed spell has nobody to
+	//    ask about at request time, and its permission is applied per victim as the resolution finds them.
+	//    The gate is the same compute_relationship / attack_permission_of pair melee already uses, plus the
+	//    Ctrl rule, so a cursor and a cast can never disagree about who may be struck.
+	//
+	//    `entity_aimed` IS LOAD-BEARING AND IS NOT A TIDY-UP. Before 4.56 a ground-aimed spell arrived with
+	//    target_id 0 always, so "a named target" and "an entity-aimed spell" were the same condition and the
+	//    distinction cost nothing. Now the pick rides on EVERY spell, and without this term Blizzard aimed at
+	//    an ally's tile - a legal, ordinary cast - would refuse the WHOLE cast on can_target_friendly 0, where
+	//    it has always landed and skipped that one victim at the per-victim gate in apply_spell_beat. A ground
+	//    spell's aim names a TILE; who is standing on it is the resolution's question, not the aim's.
+	if (entity_aimed && spell->category == static_cast<int>(game::spell_category::offensive) &&
 	    (target_player != nullptr || target_npc != nullptr))
 	{
 		const game::attack_permission permission = game::attack_permission_of(
@@ -4687,16 +4951,29 @@ void world_runtime::handle_spell_release(client_session& session,
 			target_player != nullptr ? game::identity_of_player(target_player->entity)
 			                         : game::identity_of_creature(target_npc->entity),
 			m_combat.pvp);
-		// A spell has no Ctrl modifier on the wire, so needs_force is answered by the spell's own
-		// can_target_friendly column: a spell authored to reach a friendly IS its own force modifier, and
-		// one that is not stays refused. Blizzard seeds can_target_friendly = 0.
+		// TWO SKIPS, ORed, AND THEY ANSWER TWO DIFFERENT QUESTIONS (spells.md 4.58). A protectable target
+		// is refused when EITHER says so:
+		//
+		//   safe_attack       - THE PLAYER's persistent safe attack mode, sampled at this release exactly
+		//                       as melee samples it at the swing. This is the ally protection now, and it
+		//                       is the only one that moves.
+		//   can_target_friendly - THE SPELL's own reach: a row that cannot touch a friendly stays refused
+		//                       whatever the player's mode says. The column keeps doing its job; migration
+		//                       0082 seeds it 1 on all 34, so nothing today refuses on it - it is kept
+		//                       live for the row that seeds 0 again.
+		//
+		// WHY THIS GATE STILL EXISTS WITH THE DATA UNIFORM. Without the safe_attack term, aiming an
+		// offensive spell straight AT an ally with safe mode on would pass here and then be skipped
+		// silently by the per-victim sweep - the player pays a wind-up and watches nothing happen. Melee
+		// refuses that swing outright, so this refuses the cast outright, and both leave the arm held.
 		if (permission == game::attack_permission::forbidden ||
-		    (permission == game::attack_permission::needs_force && !spell->can_target_friendly))
+		    (permission == game::attack_permission::needs_force &&
+		     (safe_attack || !spell->can_target_friendly)))
 		{
 			log::debug("release refused: player {} may not aim '{}' at {} {} - permission={} "
-			           "(can_target_friendly {})",
+			           "(safe_attack {}, can_target_friendly {})",
 			           session.entity.id(), spell->spell_name, target_player != nullptr ? "player" : "npc",
-			           request.target_id, attack_permission_name(permission),
+			           request.target_id, attack_permission_name(permission), safe_attack ? 1 : 0,
 			           spell->can_target_friendly ? 1 : 0);
 			send_action_notice(session, hb::shared::net::notice_code::no_valid_target);
 			return;
@@ -4760,6 +5037,35 @@ void world_runtime::handle_spell_release(client_session& session,
 		}
 	}
 
+	// 8c. ONE WARD AT A TIME (spells.md 4.46). A spell whose status belongs to an exclusive group is
+	//     REFUSED while the target already carries a live member of that group - it is not allowed to
+	//     replace it, because replacing is how a player re-casting the cheap Defense Shield over Greater
+	//     silently drops from +30 defence to +15 with an aura still saying they are warded.
+	//
+	//     REFUSED HERE, AND THAT PLACEMENT IS THE POINT. 1999 refused the second cast too, but reached its
+	//     no-effect branch AFTER deducting the mana (Game.cpp:19327), so the player paid, watched the
+	//     animation, and got nothing with no message. Mana is spent in resolve_spell_cast, a whole wind-up
+	//     later, so every return above this line and this one are free.
+	//
+	//     ABOVE THE ROLL, for the same reason every other aim gate is: the roll SPENDS the cast (the dice
+	//     were thrown), while this refuses only the CLICK and leaves the arm held, so the player can aim at
+	//     an ally who is not warded without paying a second wind-up.
+	//
+	//     The rule only means anything because there is NO EARLY REMOVAL - a ward runs its full duration
+	//     and nothing the player does drops it. Without that, refusal would be a formality: drop the ward,
+	//     cast the other. The intended escape is a Cancellation spell, and outcome_kind::remove_status
+	//     already resolves, so it is a seeded row when it comes rather than code.
+	{
+		std::string blocked_by;
+		if (exclusive_ward_blocked(session, *spell, aim_x, aim_y, safe_attack, now, blocked_by))
+		{
+			log::debug("release refused: player {} cannot cast '{}' - {}", session.entity.id(),
+			           spell->spell_name, blocked_by);
+			send_action_notice(session, hb::shared::net::notice_code::already_protected);
+			return;
+		}
+	}
+
 	// 9. the CAST-SUCCESS ROLL. A fizzle costs no mana - the 1999 behaviour, and the kinder one. The roll
 	//    depends on a magic-skill mastery we do not have yet, so mastery defaults to 100 and INT
 	//    contributes (INT - 50)/2 on top: the MECHANIC is built and the numbers are honest, rather than
@@ -4787,9 +5093,17 @@ void world_runtime::handle_spell_release(client_session& session,
 	// cast_ms as authoritative as spell_cast_begin promised: a spell fires when it is WOUND UP, never as
 	// fast as the player can click. A release after the wind-up already elapsed resolves on the next poll.
 	session.cast_released = true;
-	session.cast_target_id = request.target_id;
+	// THE RESOLVED ID, NOT THE REQUESTED ONE. An id that named nothing has already fallen back to the tile
+	// above, and carrying it forward would send the tolerance search hunting an entity this server does not
+	// have - which cannot move the aim, but would put a phantom in the resolution record.
+	session.cast_target_id = aimed_entity_id;
 	session.cast_tile_x = aim_x;
 	session.cast_tile_y = aim_y;
+	// THE SAFE MODE THIS CAST WAS RELEASED UNDER, held until resolve_spell_cast copies it onto the pending
+	// cast. Kept here rather than re-read at resolution because the request is gone by then, and re-reading
+	// a live toggle a wind-up later would let a player arm safely, release safely, and have the beats judged
+	// by whatever the toggle says when they land.
+	session.cast_safe_attack = safe_attack;
 	// face the aim so the charge animation points the right way (the client predicted this; we are the
 	// authority). A self-cast keeps the facing it already had.
 	if (aim_x != session.entity.tile_x() || aim_y != session.entity.tile_y())
@@ -4797,8 +5111,11 @@ void world_runtime::handle_spell_release(client_session& session,
 		session.entity.set_direction(static_cast<std::uint8_t>(game::direction_from_delta(
 			aim_x - session.entity.tile_x(), aim_y - session.entity.tile_y())));
 	}
-	log::debug("cast released: player {} aimed '{}' at ({}, {}), resolving in {} ms", session.entity.id(),
-	           spell->spell_name, aim_x, aim_y,
+	log::debug("cast released: player {} aimed '{}' at ({}, {}) via {}, resolving in {} ms",
+	           session.entity.id(), spell->spell_name, aim_x, aim_y,
+	           aimed_entity_id != 0 ? std::format("entity {}", aimed_entity_id)
+	                                : std::format("the sent tile ({}, {})", static_cast<int>(request.tile_x),
+	                                              static_cast<int>(request.tile_y)),
 	           static_cast<int>(std::max(0.0, session.cast_resolve_seconds - now) * 1000.0));
 }
 
@@ -4878,8 +5195,8 @@ void world_runtime::resolve_pending_casts(double now)
 }
 
 void world_runtime::collect_line_tiles(int from_x, int from_y, int to_x, int to_y,
-                                       const spell_definition& spell,
-                                       std::vector<hb::shared::game::tile_coord>& tiles) const
+                                       const spell_definition& spell, int splash_radius,
+                                       std::vector<hb::shared::game::tile_coord>& tiles)
 {
 	namespace game = hb::shared::game;
 
@@ -4899,6 +5216,11 @@ void world_runtime::collect_line_tiles(int from_x, int from_y, int to_x, int to_
 	// combinations Blizzard's geometry can produce: zero mismatches. A target standing on the aim tile
 	// takes THREE rolls at Blizzard's seeded values - the corridor, the area and the aimed tile - which is
 	// exactly the figure migration 0055 records for the 1999 behaviour.
+	//
+	// THE CROSS-CHECK IS ABOUT THE WALK, NOT ABOUT THE FOOTPRINT, and the distinction matters now that
+	// `splash_radius` exists. The sequence of step tiles below is the 1999 line and must stay bit-exact;
+	// what each step then PAINTS is ours, and the splash square widens it deliberately. A splash of 0
+	// leaves both halves exactly where the cross-check found them.
 	const int dx_total = to_x - from_x;
 	const int dy_total = to_y - from_y;
 	if (dx_total == 0 && dy_total == 0)
@@ -4910,6 +5232,11 @@ void world_runtime::collect_line_tiles(int from_x, int from_y, int to_x, int to_
 	const int dx = std::abs(dx_total);
 	const int dy = std::abs(dy_total);
 	const int half_width = std::max(0, spell.line_width_tiles);
+	// THE PER-STEP SPLASH (spell_outcomes.radius; PM, 2026-09-07). Guarded the same way half_width is,
+	// against a negative that the schema forbids and this function should not have to trust. The upper
+	// bound is the LOADER's (max_line_splash_radius) and deliberately not repeated here - a clamp in two
+	// places is two rules that can disagree, and the resolution record must describe the number that ran.
+	const int splash = std::max(line_splash_none, splash_radius);
 
 	for (int step = std::max(1, spell.line_start_tiles); step <= spell.line_length_tiles; ++step)
 	{
@@ -4946,10 +5273,30 @@ void world_runtime::collect_line_tiles(int from_x, int from_y, int to_x, int to_
 			}
 		}
 
-		// the per-step footprint: the step tile plus a four-arm PLUS of half_width in each cardinal
-		// direction. With half_width 1 this is exactly the original's (tX,tY), (tX+-1,tY), (tX,tY+-1).
-		tiles.push_back({walked_x, walked_y});
-		for (int arm = 1; arm <= half_width; ++arm)
+		// --- THE PER-STEP FOOTPRINT: THE SPLASH SQUARE UNIONED WITH THE 1999 PLUS ---
+		//
+		// Two columns widen one corridor and they are read as a UNION, never concatenated (see
+		// spell_service.h's corridor block). `radius` gives every step a square of half-extent `splash`;
+		// `line_width_tiles` gives it a four-arm plus of half-extent `half_width`. Pushing both outright
+		// would push each plus tile TWICE per step, and since a corridor tile's duplicates are APPLIED
+		// rather than de-duplicated (see the sweep in resolve_spell_cast), that is a silent doubling of the
+		// damage down the corridor's spine - a new rule wearing an old one's name.
+		//
+		// SO THE SQUARE GOES DOWN FIRST AND THE ARM LOOP STARTS PAST IT. An arm at distance `arm` is
+		// already inside the square whenever arm <= splash, so only arms beyond it are pushed.
+		//
+		// SPLASH 0 IS THE OLD CODE, not an equivalent of it: the square degenerates to {walked_x,
+		// walked_y}, the arm loop runs 1..half_width, and the tiles come out in exactly the order they
+		// always did - which is what makes "every line spell is unchanged until a radius is seeded" a
+		// property of the code rather than a claim about it.
+		for (int splash_y = walked_y - splash; splash_y <= walked_y + splash; ++splash_y)
+		{
+			for (int splash_x = walked_x - splash; splash_x <= walked_x + splash; ++splash_x)
+			{
+				tiles.push_back({splash_x, splash_y});
+			}
+		}
+		for (int arm = splash + 1; arm <= half_width; ++arm)
 		{
 			tiles.push_back({walked_x - arm, walked_y});
 			tiles.push_back({walked_x + arm, walked_y});
@@ -5001,8 +5348,173 @@ void world_runtime::collect_outcome_tiles(const client_session& caster, const sp
 		rectangle(caster.entity.tile_x(), caster.entity.tile_y(), outcome.radius);
 		break;
 	case game::outcome_target::line_caster_to_target:
-		collect_line_tiles(caster.entity.tile_x(), caster.entity.tile_y(), aim_x, aim_y, spell, tiles);
+		// `radius` REACHES THE CORRIDOR TOO, since 2026-09-07. It used to stop at the two area cases above
+		// and a corridor row's radius was read by nothing at all, which is why Blizzard's authored splash
+		// never appeared however the row was seeded (user; decision 4.50 item 1). Here it is the PER-STEP
+		// square, unioned with the spell's own line_width_tiles plus - the same one number this switch
+		// hands every other target, spent on the shape a corridor has.
+		collect_line_tiles(caster.entity.tile_x(), caster.entity.tile_y(), aim_x, aim_y, spell,
+		                   outcome.radius, tiles);
 		break;
+	}
+}
+
+hb::shared::game::tile_coord world_runtime::multi_strike_anchor(const client_session& caster,
+                                                                const spell_outcome_def& outcome,
+                                                                int aim_x, int aim_y)
+{
+	namespace game = hb::shared::game;
+
+	// The outcome's own `target` already says which point it is about, and multi-strike changes nothing
+	// about that - only about what happens AROUND it. So the two caster-centred targets scatter around the
+	// caster and everything else scatters around the resolved aim, which is the same split
+	// collect_outcome_tiles makes one function up.
+	//
+	// line_caster_to_target cannot arrive here: spell_service strips the multi-strike pair off a corridor
+	// row at load, because a corridor has no single anchor to scatter around. The aim is the harmless
+	// answer if it ever does, and it is chosen rather than asserted - a resolver is the wrong place to
+	// die over an authoring fault the loader has already named.
+	switch (static_cast<game::outcome_target>(outcome.target))
+	{
+	case game::outcome_target::caster:
+	case game::outcome_target::area_around_caster:
+		return {caster.entity.tile_x(), caster.entity.tile_y()};
+	default:
+		return {aim_x, aim_y};
+	}
+}
+
+world_runtime::aim_tolerance_result world_runtime::resolve_aim_tolerance(int aim_x, int aim_y, int target_x,
+                                                                         int target_y, int caster_x,
+                                                                         int caster_y, int cast_range_tiles)
+{
+	namespace game = hb::shared::game;
+
+	// ORDER MATTERS, and it is the order the rule is stated in (spells.md 4.56). The tolerance is judged
+	// against the AIM - what the client claimed - and the range against the CASTER, so the two tests answer
+	// different questions and neither can stand in for the other.
+	const int drift = game::chebyshev_distance(target_x, target_y, aim_x, aim_y);
+	if (drift == 0)
+	{
+		return aim_tolerance_result::on_aim;
+	}
+	if (drift > spell_target_tolerance_tiles)
+	{
+		return aim_tolerance_result::beyond_tolerance;
+	}
+	// THE RANGE RE-CHECK, and it is here rather than at the caller because it is part of the decision, not
+	// part of the reporting. The release gate measured the range against the tile the client named; the
+	// tolerance is the only thing that can move an aim after that, so without this a target sitting at the
+	// edge of range could step one tile further out and still be struck - the tolerance would be a free
+	// tile of reach rather than a correction for a pixel-perfect pick.
+	if (game::chebyshev_distance(caster_x, caster_y, target_x, target_y) > cast_range_tiles)
+	{
+		return aim_tolerance_result::beyond_range;
+	}
+	return aim_tolerance_result::moved;
+}
+
+int world_runtime::strike_beat_offset_ms(int ramped_ms, int roll_index, int strike_step_ms, bool& clamped)
+{
+	// WIDENED BEFORE THE ADD, not after. Both terms are clamped to max_beat_offset_ms at load, so the sum
+	// tops out around 2 x 65535 plus max_strike_count x 65535 - roughly 16.8 million, which fits an int
+	// comfortably. The widening is here so that stays true if either ceiling is ever raised: an overflow
+	// would wrap NEGATIVE and hand the schedule a beat due before the cast, which is the one failure of
+	// this arithmetic that a clamp cannot catch afterwards.
+	const long long stagger = static_cast<long long>(roll_index) * strike_step_ms;
+	const long long total = static_cast<long long>(ramped_ms) + stagger;
+	if (total > max_beat_offset_ms)
+	{
+		clamped = true;
+		return max_beat_offset_ms;
+	}
+	return static_cast<int>(total);
+}
+
+void world_runtime::roll_strike_points(const client_session& caster, const spell_outcome_def& outcome,
+                                       int aim_x, int aim_y, const hb::shared::game::map_data* map,
+                                       std::vector<strike_point>& strikes, int& dropped_off_map)
+{
+	const hb::shared::game::tile_coord anchor = multi_strike_anchor(caster, outcome, aim_x, aim_y);
+
+	// A SQUARE, not a disc, because scatter_radius is a HALF-EXTENT like every other area this schema
+	// carries - `radius` 1 is a 3x3 and so is a scatter of 1. Rolling x and y independently over
+	// [-scatter, +scatter] draws uniformly from exactly that square, so the scatter box and the damage box
+	// are the same SHAPE and share a centre, and the clip in collect_strike_footprint has only their two
+	// sizes to reconcile.
+	//
+	// A scatter of 0 is legal and NOT degenerate: every strike lands on the anchor, strike_count of them
+	// still resolve there, so a target on the anchor takes the volley in full (subject to the hit caps)
+	// and, since 2026-09-07, strike_count SPRITES are drawn there rather than one - two strikes on one tile
+	// now carry different offsets, so they are no longer the same beat. Its splash still spreads, too: the
+	// damage box is max(scatter, radius), so a scatter-0 volley with radius 1 stacks N hits on the anchor
+	// AND covers the full 3x3 around it, which is exactly Mass Lightning Arrow's authored shape.
+	for (int strike = 0; strike < outcome.strike_count; ++strike)
+	{
+		const int tile_x = anchor.x + m_roll.range(-outcome.scatter_radius, outcome.scatter_radius);
+		const int tile_y = anchor.y + m_roll.range(-outcome.scatter_radius, outcome.scatter_radius);
+		if (map != nullptr && !map->in_bounds(tile_x, tile_y))
+		{
+			// DROPPED, NOT RE-ROLLED and not clamped. Re-rolling would bias the volley toward the map's
+			// interior and turn a uniform scatter into a shape nobody authored; clamping would stack
+			// strikes on the boundary tile. A footprint near a map edge legitimately runs off it - that is
+			// already true of every area outcome - and the record says how many were lost.
+			//
+			// The roll index is NOT reused by the next survivor, which is what leaves a gap in the volley's
+			// rhythm exactly where the lost strike would have been (see strike_point).
+			++dropped_off_map;
+			continue;
+		}
+		strikes.push_back({{tile_x, tile_y}, strike});
+	}
+}
+
+void world_runtime::collect_strike_footprint(const std::vector<strike_point>& strikes, int splash_radius,
+                                             hb::shared::game::tile_coord anchor, int scatter_radius,
+                                             std::vector<hb::shared::game::tile_coord>& tiles,
+                                             std::vector<int>& tile_rolls)
+{
+	// THE OUTCOME'S WHOLE DAMAGED AREA IS max(scatter, splash) and every splash is clipped into it (PM,
+	// 2026-09-07, amending the same day's scatter-only box). Computed once, outside the loop, because it is
+	// a property of the OUTCOME and not of any one strike - a per-strike box would be a different rule
+	// wearing the same name.
+	//
+	// THE MAX IS WHAT LETS A CONCENTRATED VOLLEY STILL SPREAD. At scatter 0 every strike lands on the
+	// anchor, so a scatter-only box would be one tile and clip the splash away entirely - "multiple hits on
+	// a single tile but spread damage as well" (user, on Mass Lightning Arrow) would be unsatisfiable.
+	// Where the scatter is the wider of the two, which is every row seeded to date, this is the same box
+	// the scatter-only rule produced and no tile moves.
+	const int box_radius = strike_box_radius(scatter_radius, splash_radius);
+	const int box_min_x = anchor.x - box_radius;
+	const int box_max_x = anchor.x + box_radius;
+	const int box_min_y = anchor.y - box_radius;
+	const int box_max_y = anchor.y + box_radius;
+
+	for (const strike_point& strike : strikes)
+	{
+		// The clip is applied to the LOOP BOUNDS rather than tested per tile, so a strike in the corner of
+		// the box walks only the tiles it may reach. Same tiles either way; this one cannot forget the
+		// test on a later edit.
+		const int from_x = std::max(strike.tile.x - splash_radius, box_min_x);
+		const int to_x = std::min(strike.tile.x + splash_radius, box_max_x);
+		const int from_y = std::max(strike.tile.y - splash_radius, box_min_y);
+		const int to_y = std::min(strike.tile.y + splash_radius, box_max_y);
+		for (int y = from_y; y <= to_y; ++y)
+		{
+			for (int x = from_x; x <= to_x; ++x)
+			{
+				// NO de-duplication. Two strikes overlapping one tile push it twice and it is applied
+				// twice - "splash damage per strike" is the request, and collapsing the overlap would
+				// quietly make a volley worth less the tighter it lands. The hit caps bound it instead.
+				//
+				// EACH TILE REMEMBERS WHOSE STRIKE IT IS, pushed in lockstep. Two entries for one tile are
+				// now genuinely different applications rather than merely duplicated ones: they carry
+				// different roll indices, so they fall due at different offsets and count against
+				// different per-strike budgets.
+				tiles.push_back({x, y});
+				tile_rolls.push_back(strike.roll_index);
+			}
+		}
 	}
 }
 
@@ -5104,6 +5616,389 @@ bool world_runtime::self_test_roll_group_pick()
 
 	return ok;
 }
+
+bool world_runtime::self_test_aim_tolerance()
+{
+	bool ok = true;
+	const auto check = [&ok](bool condition, const char* what)
+	{
+		if (condition)
+		{
+			log::info("self-test ok: {}", what);
+		}
+		else
+		{
+			log::error("self-test FAIL: {}", what);
+			ok = false;
+		}
+	};
+
+	// A CASTER, A NAMED AIM TWO TILES EAST, AND A COMFORTABLE RANGE - so every case below turns on the
+	// tolerance alone and the range only bites in the group that sets out to test it.
+	constexpr int caster_x = 10;
+	constexpr int caster_y = 10;
+	constexpr int aim_x = 12;
+	constexpr int aim_y = 10;
+	constexpr int wide_range = 13; // the seeded cast_range_tiles of all but one spell in world.db
+	const auto decide = [](int target_x, int target_y, int range)
+	{ return resolve_aim_tolerance(aim_x, aim_y, target_x, target_y, caster_x, caster_y, range); };
+
+	// THE NUMBER ITSELF, pinned first. Every case below describes a ONE-tile tolerance, so if the constant
+	// ever moves this line is what says the cases describe the old rule rather than silently failing four
+	// of them and reading as a broken tolerance.
+	check(spell_target_tolerance_tiles == 1, "aim tolerance: the tolerance is one tile");
+
+	check(decide(aim_x, aim_y, wide_range) == aim_tolerance_result::on_aim,
+	      "aim tolerance: a target still on the named tile holds the aim");
+	check(decide(aim_x + 1, aim_y, wide_range) == aim_tolerance_result::moved,
+	      "aim tolerance: one tile orthogonally moves the aim");
+	check(decide(aim_x + 1, aim_y + 1, wide_range) == aim_tolerance_result::moved,
+	      "aim tolerance: one tile DIAGONALLY moves the aim (Chebyshev, not Manhattan)");
+	check(decide(aim_x - 1, aim_y, wide_range) == aim_tolerance_result::moved,
+	      "aim tolerance: one tile back toward the caster moves the aim");
+	check(decide(aim_x + 2, aim_y, wide_range) == aim_tolerance_result::beyond_tolerance,
+	      "aim tolerance: two tiles is past the tolerance and holds the aim");
+	check(decide(aim_x + 2, aim_y + 2, wide_range) == aim_tolerance_result::beyond_tolerance,
+	      "aim tolerance: two tiles diagonally is past the tolerance");
+
+	// THE RANGE RE-CHECK, which is the half that never existed before: an aim that has ALREADY passed the
+	// release gate is being moved, so the new tile has to be judged again. A target at the very edge of
+	// range stepping one tile further out must not be followed.
+	constexpr int tight_range = 2; // the aim above sits exactly at this reach from the caster
+	check(decide(aim_x + 1, aim_y, tight_range) == aim_tolerance_result::beyond_range,
+	      "aim tolerance: a step out of range holds the aim rather than extending reach");
+	check(decide(aim_x, aim_y + 1, tight_range) == aim_tolerance_result::moved,
+	      "aim tolerance: a step that stays within range is still followed");
+	check(decide(aim_x - 1, aim_y, tight_range) == aim_tolerance_result::moved,
+	      "aim tolerance: a step toward the caster is always in range");
+
+	// PRECEDENCE between the two refusals, pinned because they overlap: a target who ran three tiles east is
+	// both past the tolerance AND out of a tight range, and the record must name the tolerance - that is the
+	// reason the aim was held, and "out of range" would send the reader looking at cast_range_tiles.
+	check(decide(aim_x + 3, aim_y, tight_range) == aim_tolerance_result::beyond_tolerance,
+	      "aim tolerance: past the tolerance is reported ahead of out of range");
+
+	// A ZERO-RANGE SPELL (nothing seeds it today, but cast_range_tiles 0 is legal): the aim can only ever be
+	// the caster's own tile, so ANY step off it is out of range and nothing is ever followed.
+	check(resolve_aim_tolerance(caster_x, caster_y, caster_x, caster_y, caster_x, caster_y, 0) ==
+	          aim_tolerance_result::on_aim,
+	      "aim tolerance: a zero-range aim on the caster's own tile holds");
+	check(resolve_aim_tolerance(caster_x, caster_y, caster_x, caster_y + 1, caster_x, caster_y, 0) ==
+	          aim_tolerance_result::beyond_range,
+	      "aim tolerance: a zero-range spell follows nobody off the caster's tile");
+
+	return ok;
+}
+
+bool world_runtime::self_test_multi_strike_footprint()
+{
+	namespace game = hb::shared::game;
+
+	bool ok = true;
+	const auto check = [&ok](bool condition, const char* what)
+	{
+		if (condition)
+		{
+			log::info("self-test ok: {}", what);
+		}
+		else
+		{
+			log::error("self-test FAIL: {}", what);
+			ok = false;
+		}
+	};
+
+	// --- THE PREDICATE, which IS the acceptance test for the whole feature ---
+	//
+	// "strike_count 1 with scatter_radius 0 is exactly today's behaviour, so every existing row is
+	// unchanged by construction" is true only while is_multi_strike says no to that pair - the resolver
+	// hangs the entire new path off this one answer.
+	spell_outcome_def single;
+	check(!is_multi_strike(single), "multi-strike: the default 1 strike / 0 scatter is NOT multi-strike");
+	spell_outcome_def volley;
+	volley.strike_count = 3;
+	check(is_multi_strike(volley), "multi-strike: a strike_count above 1 is multi-strike");
+	spell_outcome_def scattered;
+	scattered.scatter_radius = 2;
+	check(is_multi_strike(scattered), "multi-strike: a scatter_radius above 0 is multi-strike on its own");
+
+	// --- THE CLIP: THE DAMAGED AREA IS max(scatter, splash) (PM, 2026-09-07, amended the same day) ---
+	//
+	// Energy Strike's shape exactly: "a 3x3 damage area with splash damage per strike" is scatter 1 with
+	// splash 1, and without the clip that is a 5x5 and the sentence contradicts itself. Driven from the
+	// CORNER of the square, which is where an unclipped splash escapes furthest. The box here is
+	// max(1, 1) = 1, so this case is byte-identical under both spellings of the rule - which is the point:
+	// it is the regression guard for the seven seeded outcomes the amendment must not move.
+	constexpr int anchor_x = 50;
+	constexpr int anchor_y = 40;
+	constexpr int scatter = 1;
+	constexpr int splash = 1;
+	const game::tile_coord anchor{anchor_x, anchor_y};
+	std::vector<strike_point> strikes{{{anchor_x - scatter, anchor_y - scatter}, 0}};
+	std::vector<game::tile_coord> tiles;
+	std::vector<int> tile_rolls;
+	collect_strike_footprint(strikes, splash, anchor, scatter, tiles, tile_rolls);
+	check(tiles.size() == 4, "multi-strike: a corner strike's 3x3 splash clips to 4 tiles inside a 3x3 box");
+	// THE PARALLEL VECTOR IS A CONTRACT, not a convenience: the sweep indexes both with one subscript, so
+	// a length that drifts is an out-of-range read on the very next tile rather than a wrong number.
+	check(tile_rolls.size() == tiles.size(),
+	      "multi-strike: every footprint tile carries exactly one roll index");
+	// THE BOX IS PASSED IN rather than closed over, because the whole amendment is that it is no longer
+	// always the scatter: a helper that assumed the scatter would agree with every case below by
+	// construction and prove nothing about the one case the change exists for.
+	const auto inside_box = [&](const std::vector<game::tile_coord>& list, int box_radius)
+	{
+		for (const game::tile_coord& tile : list)
+		{
+			if (tile.x < anchor_x - box_radius || tile.x > anchor_x + box_radius ||
+			    tile.y < anchor_y - box_radius || tile.y > anchor_y + box_radius)
+			{
+				return false;
+			}
+		}
+		return true;
+	};
+	check(inside_box(tiles, strike_box_radius(scatter, splash)),
+	      "multi-strike: no clipped tile escapes the damage box");
+
+	// EVERY strike of a full volley, checked together - the property is about the OUTCOME's area, so one
+	// strike staying inside is not the claim. Three corners plus the centre still damage nine tiles and
+	// not one more, which is the size the player was promised.
+	tiles.clear();
+	tile_rolls.clear();
+	strikes = {{{anchor_x - scatter, anchor_y - scatter}, 0},
+	           {{anchor_x + scatter, anchor_y + scatter}, 1},
+	           {{anchor_x + scatter, anchor_y - scatter}, 2},
+	           {{anchor_x, anchor_y}, 3}};
+	collect_strike_footprint(strikes, splash, anchor, scatter, tiles, tile_rolls);
+	check(inside_box(tiles, strike_box_radius(scatter, splash)),
+	      "multi-strike: a whole volley's splash stays inside the damage box");
+	// EVERY STRIKE IS REPRESENTED IN THE ROLL INDICES, which is what makes the per-strike stagger and the
+	// per-strike hit cap addressable at all: a footprint that lost track of whose tile is whose would hand
+	// the whole volley one offset and one budget again.
+	check(std::count(tile_rolls.begin(), tile_rolls.end(), 0) > 0 &&
+	          std::count(tile_rolls.begin(), tile_rolls.end(), 3) > 0,
+	      "multi-strike: the footprint names the first and last strike that produced it");
+
+	// --- OVERLAPS ARE NOT DEDUPLICATED, which is the point of "splash per strike" ---
+	//
+	// Two strikes on one tile must produce TWO applications there, so whoever stands on it takes the
+	// volley twice (subject to the caps on the pending cast). A set here would look tidier and would
+	// quietly make a tight volley worth less than a loose one.
+	tiles.clear();
+	tile_rolls.clear();
+	strikes = {{{anchor_x, anchor_y}, 0}, {{anchor_x, anchor_y}, 1}};
+	collect_strike_footprint(strikes, 0, anchor, scatter, tiles, tile_rolls);
+	check(tiles.size() == 2, "multi-strike: two strikes on one tile stay two applications, not one");
+	// AND THEY ARE TOLD APART, which since 2026-09-07 is the difference between two sprites and one: the
+	// beat path draws per strike precisely because these two entries are no longer interchangeable.
+	check(tile_rolls.size() == 2 && tile_rolls[0] != tile_rolls[1],
+	      "multi-strike: two strikes on one tile keep their separate roll indices");
+
+	// --- THE AMENDMENT ITSELF: A CONCENTRATED VOLLEY THAT STILL SPREADS (PM, 2026-09-07) ---
+	//
+	// Mass Lightning Arrow's shape, and the ONLY case the two spellings of the rule disagree on: "Mass
+	// Lightning Arrow should be multiple hits on a single tile but spread damage as well" (user). scatter 0
+	// puts every strike on the anchor and radius 1 spreads each one over the 3x3 around it. Under the
+	// scatter-only box the damaged area was a single tile and the spread was clipped away entirely, so the
+	// request was unsatisfiable - which is the whole reason the box became max(scatter, splash).
+	constexpr int scatter_none = 0;
+	constexpr int splash_none = 0;
+	constexpr int stacked_count = 3;
+	constexpr int tiles_in_3x3 = 9;
+	tiles.clear();
+	tile_rolls.clear();
+	strikes = {{{anchor_x, anchor_y}, 0}, {{anchor_x, anchor_y}, 1}, {{anchor_x, anchor_y}, 2}};
+	collect_strike_footprint(strikes, splash, anchor, scatter_none, tiles, tile_rolls);
+	check(tiles.size() == stacked_count * tiles_in_3x3,
+	      "multi-strike: scatter 0 with splash 1 spreads every strike over the full 3x3");
+	check(inside_box(tiles, strike_box_radius(scatter_none, splash)),
+	      "multi-strike: a scatter-0 volley's damage box is its splash, not the one anchor tile");
+	// AND THE STACK IS STILL A STACK. The spread is the half that was missing; it must be ADDED to
+	// "multiple hits on a single tile", never traded for it, so the anchor still takes all N.
+	check(std::count(tiles.begin(), tiles.end(), anchor) == stacked_count,
+	      "multi-strike: scatter 0 still lands every strike on the anchor tile");
+
+	// A SPLASH OF 0 IS THE GENUINELY DEGENERATE END: the box is max(0, 0) and collapses to the anchor, so
+	// N strikes damage exactly that tile N times and nothing else. This is what the scatter-0 case used to
+	// assert for a splash of ANY size, and it stays true for the one splash that should produce it.
+	tiles.clear();
+	tile_rolls.clear();
+	collect_strike_footprint(strikes, splash_none, anchor, scatter_none, tiles, tile_rolls);
+	check(tiles.size() == stacked_count,
+	      "multi-strike: scatter 0 with no splash damages the anchor tile alone");
+
+	// THE CLIP STILL BITES AT THE WIDENED BOX, which is the half of this amendment that is easiest to
+	// lose: max() makes the box bigger, it does not remove the clip. A strike in the corner of the SCATTER
+	// splashing 2 would reach 3 tiles from the anchor unclipped, and the box is 2, so it reaches 2.
+	constexpr int wide_splash = 2;
+	// x and y each run [anchor - scatter, anchor + wide_splash] - the far side is what the box clips.
+	constexpr int clipped_span = 4;
+	tiles.clear();
+	tile_rolls.clear();
+	strikes = {{{anchor_x + scatter, anchor_y + scatter}, 0}};
+	collect_strike_footprint(strikes, wide_splash, anchor, scatter, tiles, tile_rolls);
+	check(inside_box(tiles, strike_box_radius(scatter, wide_splash)),
+	      "multi-strike: a splash wider than the scatter is still clipped, to the wider box");
+	check(tiles.size() == clipped_span * clipped_span,
+	      "multi-strike: a corner strike splashing 2 inside a 5x5 box covers 16 tiles, not 25");
+
+	// No strikes (every one of them rolled off the map) damages nothing at all rather than falling back to
+	// the anchor - the volley missed, and a footprint invented here would be damage nobody aimed.
+	tiles.clear();
+	tile_rolls.clear();
+	strikes.clear();
+	collect_strike_footprint(strikes, splash, anchor, scatter, tiles, tile_rolls);
+	check(tiles.empty(), "multi-strike: a volley with no surviving strike damages nothing");
+
+	// --- THE AUTHORED STAGGER (spell_outcomes.strike_step_ms; reversed 2026-09-07) ---
+	//
+	// The derived stagger this replaces was not wrong arithmetic, it was too SMALL to see, so the property
+	// worth pinning is that the authored step is what separates the strikes and the ramp still rides under
+	// it. Driven through the one expression both the wire beat and the damage deadline read.
+	constexpr int ramp_ms = 200;
+	constexpr int step_ms = 120;
+	bool clamped = false;
+	check(strike_beat_offset_ms(ramp_ms, 0, step_ms, clamped) == ramp_ms,
+	      "stagger: the first strike is due at its tile's ramp and nothing more");
+	check(strike_beat_offset_ms(ramp_ms, 3, step_ms, clamped) == ramp_ms + 3 * step_ms,
+	      "stagger: strike i adds i x strike_step_ms on top of the ramp");
+	check(!clamped, "stagger: an ordinary volley does not touch the wire ceiling");
+	// A STEP OF 0 IS THE OLD BEHAVIOUR EXACTLY, which is the acceptance test for the reversal: every row
+	// that does not author the column resolves byte-identically to what it did before.
+	check(strike_beat_offset_ms(ramp_ms, 7, strike_step_none_ms, clamped) == ramp_ms,
+	      "stagger: strike_step_ms 0 reproduces the derived-era offset for every strike");
+	// THE CEILING, which is the half that cannot be seen in play: past it two strikes collapse onto one
+	// offset, so the flag has to be raised rather than the schedule quietly flattening.
+	clamped = false;
+	check(strike_beat_offset_ms(ramp_ms, max_strike_count - 1, max_beat_offset_ms, clamped) ==
+	          max_beat_offset_ms,
+	      "stagger: a volley past the u16 ceiling clamps to it rather than wrapping");
+	check(clamped, "stagger: hitting the ceiling is reported, not silent");
+
+	return ok;
+}
+
+bool world_runtime::self_test_line_splash_footprint()
+{
+	namespace game = hb::shared::game;
+
+	bool ok = true;
+	const auto check = [&ok](bool condition, const char* what)
+	{
+		if (condition)
+		{
+			log::info("self-test ok: {}", what);
+		}
+		else
+		{
+			log::error("self-test FAIL: {}", what);
+			ok = false;
+		}
+	};
+
+	// A CORRIDOR WHOSE WALK IS KNOWN BY HAND, so every assertion below is about the FOOTPRINT and never
+	// about the Bresenham line (which has its own cross-check against the 1999 source). Due east, aimed far
+	// past the last resolved step, so the "stop within one tile of the aim" break never fires and the walk
+	// is exactly steps 1, 2, 3 at (101,100), (102,100), (103,100).
+	constexpr int from_x = 100;
+	constexpr int from_y = 100;
+	constexpr int far_aim_x = 140;
+	constexpr int steps_walked = 3;
+	spell_definition line_spell;
+	line_spell.line_start_tiles = 1;
+	line_spell.line_length_tiles = steps_walked;
+	line_spell.line_width_tiles = 1;
+
+	std::vector<game::tile_coord> tiles;
+	const auto walk = [&](int width, int splash)
+	{
+		line_spell.line_width_tiles = width;
+		tiles.clear();
+		collect_line_tiles(from_x, from_y, far_aim_x, from_y, line_spell, splash, tiles);
+	};
+
+	// --- SPLASH 0 IS THE OLD CODE, ORDER INCLUDED ---
+	//
+	// This is the acceptance test for the whole change: every line spell in the catalogue keeps its exact
+	// footprint until a radius is seeded on it. Asserted as the ORDER of a step's five tiles and not merely
+	// as their count, because the order is what the applications are pushed in - a footprint that agrees as
+	// a set but not as a sequence is a different schedule wearing the right total.
+	constexpr int plus_tiles = 5;
+	walk(1, line_splash_none);
+	check(tiles.size() == steps_walked * plus_tiles,
+	      "corridor: splash 0 with width 1 paints the 1999 five-tile plus at every step");
+	check(tiles.size() >= plus_tiles && tiles[0] == game::tile_coord{from_x + 1, from_y} &&
+	          tiles[1] == game::tile_coord{from_x, from_y} &&
+	          tiles[2] == game::tile_coord{from_x + 2, from_y} &&
+	          tiles[3] == game::tile_coord{from_x + 1, from_y - 1} &&
+	          tiles[4] == game::tile_coord{from_x + 1, from_y + 1},
+	      "corridor: splash 0 emits centre, W, E, N, S in exactly the pre-splash order");
+
+	// A WIDTH OF 0 IS THE BARE LINE, and a splash of 0 must not widen it back - the degenerate square is
+	// the centre tile the walk already stands on, not a tile more.
+	walk(0, line_splash_none);
+	check(tiles.size() == steps_walked, "corridor: width 0 and splash 0 paint the bare line, one per step");
+
+	// --- THE UNION, WHICH IS THE WHOLE OF THE CHANGE ---
+	//
+	// A radius-1 square IS the width-1 plus plus its four diagonal corners, so the step's footprint is 9
+	// tiles - NEVER 14 with the plus's five counted twice. The count is the assertion that catches the
+	// double-count, because a corridor's duplicates are applied rather than de-duplicated: 13 or 14 here is
+	// a silent doubling of the damage on the spine.
+	constexpr int square_1_tiles = 9;
+	walk(1, 1);
+	check(tiles.size() == steps_walked * square_1_tiles,
+	      "corridor: splash 1 over width 1 is 9 tiles per step - the plus unioned with its corners");
+	// AND NO TILE TWICE WITHIN ONE STEP, asserted directly rather than inferred from the count, so a future
+	// edit that pushes a duplicate and drops an unrelated tile cannot pass on arithmetic alone.
+	std::unordered_set<std::uint32_t> first_step;
+	for (int index = 0; index < square_1_tiles; ++index)
+	{
+		first_step.insert(pack_tile_key(tiles[index].x, tiles[index].y));
+	}
+	check(first_step.size() == square_1_tiles,
+	      "corridor: a step's splash square emits each of its tiles exactly once");
+	// The square is centred on the STEP TILE, not on the caster or the aim.
+	bool centred = true;
+	for (int index = 0; index < square_1_tiles; ++index)
+	{
+		centred = centred && std::abs(tiles[index].x - (from_x + 1)) <= 1 &&
+		          std::abs(tiles[index].y - from_y) <= 1;
+	}
+	check(centred, "corridor: the splash square is centred on its own step tile");
+
+	// --- THE ARMS THAT REACH PAST THE SQUARE STILL EXIST ---
+	//
+	// line_width_tiles is not retired by radius, only subsumed where radius is the wider of the two. At
+	// width 2 over splash 1 the square covers arms at distance 1 and the four arms at distance 2 remain:
+	// 9 + 4 = 13.
+	constexpr int square_1_with_outer_arms = 13;
+	walk(2, 1);
+	check(tiles.size() == steps_walked * square_1_with_outer_arms,
+	      "corridor: a width beyond the splash keeps the arms the square does not cover");
+	// AND THE SUBSUMED CASE: a splash at or above the width leaves the arm loop with nothing to do, so a
+	// wider plus adds not one tile. This is the case Blizzard lands in the moment a radius is seeded on it.
+	walk(1, 2);
+	constexpr int square_2_tiles = 25;
+	check(tiles.size() == steps_walked * square_2_tiles,
+	      "corridor: a splash at or above the width subsumes the plus entirely");
+
+	// --- THE GUARDS ---
+	//
+	// A negative splash is refused by the schema and clamped by the loader; the resolver must still not
+	// invert its own loop bounds if one ever reaches it.
+	walk(1, -3);
+	check(tiles.size() == steps_walked * plus_tiles,
+	      "corridor: a negative splash reads as none rather than emptying the step");
+	// Aimed at the caster's own feet there is no line at all, and a splash must not conjure one - a square
+	// around a step that was never walked would drop damage on the caster's own tile.
+	tiles.clear();
+	collect_line_tiles(from_x, from_y, from_x, from_y, line_spell, 2, tiles);
+	check(tiles.empty(), "corridor: a zero-length aim paints nothing, splash or no splash");
+
+	return ok;
+}
 #endif
 
 int world_runtime::roll_outcome_magnitude(const spell_outcome_def& outcome, const stat_block& caster)
@@ -5195,18 +6090,83 @@ void world_runtime::resolve_spell_cast(client_session& session, const spell_defi
 	// replayed - walking into a blizzard hurts and walking out saves you (spells.md 4.4). For an entity
 	// target that means re-reading where it stands NOW; a target that died or logged out during the
 	// wind-up leaves the aim on the tile it was last seen on, which is the honest answer.
+	//
+	// --- THE ONE-TILE TOLERANCE (spells.md 4.56), REPLACING AN UNBOUNDED CHASE ---
+	//
+	// This re-read used to take the target's current tile WHEREVER IT WAS, with no bound at all: a target
+	// who ran ten tiles during a 1280 ms wind-up dragged the aim ten tiles after them, and - since the range
+	// gate runs at RELEASE and nothing re-checked it here - dragged it clean past cast_range_tiles as well.
+	// A resolution-time retarget has never re-checked the range, so a MOVING target already extends a
+	// caster's reach today; that is a bug this bound closes, not a new restriction being invented.
+	//
+	// The rule, and it is by IDENTITY rather than occupancy - another entity standing on the named tile does
+	// not satisfy it:
+	//
+	//   the named entity is ON the named tile   -> use the named tile (nothing moved)
+	//   it is on a neighbour (Chebyshev <= 1)   -> use its NEW tile, provided that tile is still in range
+	//   anything further, or gone               -> fall back to the named tile
+	//
+	// The fallback is deliberately never a refusal. The cast is paid for and the aim was legal when it was
+	// given; a target who outran the tolerance leaves the spell on the ground the player pointed at, which
+	// is exactly what "it is a tolerance, not a chase" means from the target's side.
+	std::string aim_note;
 	if (spell.retarget_each_tick && session.cast_target_id != 0)
 	{
+		int moved_x = 0;
+		int moved_y = 0;
+		bool alive = false;
 		if (const npc* moved = find_npc(session.cast_target_id); moved != nullptr && !moved->dead)
 		{
-			aim_x = moved->entity.tile_x();
-			aim_y = moved->entity.tile_y();
+			moved_x = moved->entity.tile_x();
+			moved_y = moved->entity.tile_y();
+			alive = true;
 		}
 		else if (const client_session* other = find_session(session.cast_target_id);
 		         other != nullptr && other->entered && !other->dead)
 		{
-			aim_x = other->entity.tile_x();
-			aim_y = other->entity.tile_y();
+			moved_x = other->entity.tile_x();
+			moved_y = other->entity.tile_y();
+			alive = true;
+		}
+		if (!alive)
+		{
+			aim_note = std::format(" | target {} gone, aim held", session.cast_target_id);
+		}
+		else
+		{
+			// THE DECISION is resolve_aim_tolerance's; the two distances are recomputed here for the RECORD
+			// only, because a record that says "the aim was held" without saying how far the target had gone
+			// answers nothing. Both are Chebyshev, the metric every other distance on the cast path uses, so
+			// a diagonal step is one tile here exactly as it is to the range gate.
+			const int drift = game::chebyshev_distance(moved_x, moved_y, aim_x, aim_y);
+			const int reach = game::chebyshev_distance(session.entity.tile_x(), session.entity.tile_y(),
+			                                           moved_x, moved_y);
+			switch (resolve_aim_tolerance(aim_x, aim_y, moved_x, moved_y, session.entity.tile_x(),
+			                              session.entity.tile_y(), spell.cast_range_tiles))
+			{
+			case aim_tolerance_result::on_aim:
+				// the common case, and it is worth saying out loud: the record must be able to distinguish
+				// "did not move" from "the tolerance never ran".
+				aim_note = std::format(" | target {} still on the aim", session.cast_target_id);
+				break;
+			case aim_tolerance_result::beyond_tolerance:
+				aim_note =
+					std::format(" | target {} drifted {} tiles to ({},{}) - past the {}-tile tolerance, aim held",
+				                session.cast_target_id, drift, moved_x, moved_y, spell_target_tolerance_tiles);
+				break;
+			case aim_tolerance_result::beyond_range:
+				aim_note =
+					std::format(" | target {} moved to ({},{}), {} tiles out - beyond range {}, aim held",
+				                session.cast_target_id, moved_x, moved_y, reach, spell.cast_range_tiles);
+				break;
+			case aim_tolerance_result::moved:
+				aim_note =
+					std::format(" | TOLERANCE moved the aim {} tile to target {} at ({},{}) from ({},{})", drift,
+				                session.cast_target_id, moved_x, moved_y, aim_x, aim_y);
+				aim_x = moved_x;
+				aim_y = moved_y;
+				break;
+			}
 		}
 	}
 
@@ -5239,6 +6199,10 @@ void world_runtime::resolve_spell_cast(client_session& session, const spell_defi
 	pending.spell = spell;
 	pending.caster_stats = session.stats;
 	pending.caster_identity = game::identity_of_player(session.entity);
+	// SNAPSHOT, for exactly the reason caster_identity is one: a decision that governs who a cast may
+	// strike must not change under the cast. The player is free to toggle safe mode while the beats are in
+	// the air; the beats keep the mode the release was made under (spells.md 4.58).
+	pending.safe_attack = session.cast_safe_attack;
 	pending.aim_x = aim_x;
 	pending.aim_y = aim_y;
 	pending.started_at = now;
@@ -5253,14 +6217,26 @@ void world_runtime::resolve_spell_cast(client_session& session, const spell_defi
 	const bool locked = !spell.retarget_each_tick;
 
 	std::vector<hb::shared::game::tile_coord> tiles;
+	// WHICH STRIKE PUT EACH TILE IN `tiles`, one entry per entry, same subscript. It exists because the
+	// stagger made an offset a property of the STRIKE as well as of the tile (spell_outcomes.strike_step_ms),
+	// so a flattened footprint can no longer say when its tiles are due or whose hit budget they spend.
+	// Filled by collect_strike_footprint on the volley path and assigned all-zeroes on the other, so the
+	// sweep never has to ask which branch produced it.
+	std::vector<int> tile_rolls;
+	// A MULTI-STRIKE outcome's rolled strike points (spells.md 4.48), hoisted beside `tiles` so both are
+	// reused across the outcome loop rather than reallocated per outcome. Empty for every single-strike
+	// outcome, which is every row the four spells of 4.49 do not touch.
+	std::vector<strike_point> strikes;
 	std::vector<hb::shared::net::spell_beat> beats;
-	std::unordered_set<std::uint32_t> beat_tiles; // packed x<<16|y, so one DRAWN tile contributes one beat
+	// pack_tile_key'd tiles, so one DRAWN tile contributes one beat no matter how many outcomes reach it
+	// or in which mode they reach it.
+	std::unordered_set<std::uint32_t> beat_tiles;
 	// WHO IS STANDING ON EACH TILE OF THE FOOTPRINT, packed tile -> entity id (0 = nobody), looked up once
 	// per distinct in-bounds tile whether that tile is drawn or not. It feeds two things: the beat's anchor
 	// when the tile IS drawn, and pending.anchored - the record's "everyone the instant resolution this
 	// replaced could ever have struck" - either way. Driving anchored off the BEATS instead would make an
-	// emits_beats-0 outcome's every victim log as WALKED-IN, since no beat ever named them (spells.md 4.42
-	// is a presentation flag, and the walk-in/walk-out record is about the DAMAGE footprint).
+	// undrawn outcome's every victim log as WALKED-IN, since no beat ever named them (spells.md 4.42 is a
+	// presentation flag, and the walk-in/walk-out record is about the DAMAGE footprint).
 	std::unordered_map<std::uint32_t, std::uint32_t> tile_anchors;
 	// a footprint near a map edge legitimately runs off it - the corridor and the area are rectangles, not
 	// clipped shapes - so every tile is bounds-checked before it becomes a beat or an application. Sending an
@@ -5285,6 +6261,130 @@ void world_runtime::resolve_spell_cast(client_session& session, const spell_defi
 	// set when a tile's ramped offset hit the u16 ceiling - see the clamp in the tile loop for why a
 	// flattened far end has to be readable off the record instead of being inferred from equal offsets.
 	bool offsets_clamped = false;
+
+	// --- THE THREE THINGS A TILE IS WORTH, each written ONCE ---
+	//
+	// Lifted out of the sweep because `single_at_aim` (spells.md 4.42) now needs all three for a tile that
+	// may not be in the footprint at all, and a second hand-written copy of any of them is a place the
+	// picture and the damage can drift apart. In particular the OFFSET has to stay one expression: the
+	// same number becomes the wire beat's offset_ms and the scheduled_application's deadline, and that
+	// identity is the whole of 4.4a.
+
+	// WHEN a tile is due, as a function of the tile ALONE - so every application on one tile shares one
+	// offset whichever outcome contributed it, and a stable sort leaves a tile's applications in ordinal
+	// order. The cadence is the spell's own (spells.beat_step_ms, 4.45), ramped by Chebyshev distance from
+	// the CASTER, which is the only ordering that makes a storm sweep outward no matter which outcome
+	// contributed the tile.
+	//
+	// The ceiling is the wire field's, and it clamps BOTH consumers together - so even a nonsense cadence
+	// degrades to a flat far end rather than to a lie. It is said out loud in the record rather than left
+	// to be inferred, because past the ceiling two tiles at different distances collapse onto one offset
+	// and a schedule that reads as authored is not the one that ran.
+	//
+	// SINCE 2026-09-07 IT IS NO LONGER A FUNCTION OF THE TILE ALONE, and that is the whole of the stagger
+	// reversal: a multi-strike outcome passes the strike's roll index, and `roll * strike_step_ms` is added
+	// to the ramp (spell_outcome_def::strike_step_ms for why the derived stagger was not enough). Every
+	// other caller passes roll 0 and gets exactly the old number, so nothing that is not a volley moves.
+	auto beat_offset_of_tile = [&](int tile_x, int tile_y, int roll_index = 0, int strike_step_ms = 0)
+	{
+		const int reach =
+			game::chebyshev_distance(session.entity.tile_x(), session.entity.tile_y(), tile_x, tile_y);
+		const int ramped_ms = reach * spell.beat_step_ms;
+		return strike_beat_offset_ms(ramped_ms, roll_index, strike_step_ms, offsets_clamped);
+	};
+
+	// WHO is standing here AT THE RESOLVE. This is a beat's ANCHOR, never a hit list (spells.md 4.32):
+	// whoever's destination tile this is right now, whether or not any outcome goes on to affect them. It
+	// is deliberately NOT re-read when the beat lands - the client uses it to place a flinch and a number
+	// onto a beat, and a schedule it can only receive once cannot name someone who has not arrived yet.
+	//
+	// Cached per distinct tile because two outcomes sharing a tile must not disagree about who was on it.
+	// It does NOT touch pending.anchored: that set is the DAMAGE footprint's record, so it is filled by
+	// the footprint sweep alone. A `single_at_aim` beat may legitimately land on a tile no outcome damages
+	// (an area_around_caster set to draw once, say), and putting that bystander in `anchored` would make
+	// the retirement line report them as having walked OUT of a spell that never reached them.
+	auto occupant_of_tile = [&](std::uint32_t packed, int tile_x, int tile_y) -> std::uint32_t
+	{
+		if (const auto cached = tile_anchors.find(packed); cached != tile_anchors.end())
+		{
+			return cached->second;
+		}
+		const client_session* anchor_player = player_at(session.map_name, tile_x, tile_y);
+		const npc* anchor_npc =
+			anchor_player == nullptr ? npc_at(session.map_name, tile_x, tile_y) : nullptr;
+		const std::uint32_t anchor_id = anchor_player != nullptr ? anchor_player->entity.id()
+		                                : anchor_npc != nullptr  ? anchor_npc->entity.id()
+		                                                         : 0;
+		tile_anchors.emplace(packed, anchor_id);
+		return anchor_id;
+	};
+
+	// THE ONLY PLACE A BEAT IS PUSHED, which is what makes the de-duplication a property of the CAST
+	// rather than of one loop. Both drawing modes go through it, so a tile drawn by any visible outcome is
+	// drawn exactly once and the two modes cannot disagree about the cap.
+	//
+	// THE SHARED SET IS THE POINT, not a compromise. When a `single_at_aim` outcome claims the aim tile and
+	// a later `per_tile` outcome also covers it, the second one skips that ONE tile and draws all its
+	// others - and nothing is lost, because a beat is a pure function of its tile (same offset, same
+	// anchor, same variant) so the two would have been byte-identical. Exempting mode 2 from the set would
+	// re-introduce the exact duplicate-gust the mode exists to remove; letting mode 2 have its own set
+	// would draw the aim twice on any mixed set. Neither mode can suppress the other's OTHER tiles,
+	// because the unit of suppression is a tile, never an outcome.
+	//
+	// The insert runs BEFORE the cap test so a tile the cap turned away is distinguishable from one that
+	// was simply a repeat - a truncated beat list means the visual and the damage describe different
+	// footprints, which was previously an invisible candidate cause. The cap bounds the VISUAL only.
+	//
+	// THE CAP IS THE ONLY THING THIS INNER HALF ENFORCES. De-duplication is the caller's question, because
+	// since 2026-09-07 the two paths answer it differently and the difference is the point (see
+	// emit_strike_beat).
+	auto push_beat = [&](int tile_x, int tile_y, int offset_ms, std::uint32_t anchor_id)
+	{
+		if (beats.size() >= hb::shared::net::max_spell_beats)
+		{
+			beats_truncated = true;
+			return;
+		}
+		hb::shared::net::spell_beat beat;
+		beat.tile_x = static_cast<std::uint16_t>(tile_x);
+		beat.tile_y = static_cast<std::uint16_t>(tile_y);
+		beat.offset_ms = static_cast<std::uint16_t>(offset_ms);
+		beat.variant = 0;
+		beat.target_id = anchor_id;
+		beats.push_back(beat);
+	};
+	auto emit_beat_on_tile = [&](std::uint32_t packed, int tile_x, int tile_y, int offset_ms,
+	                             std::uint32_t anchor_id)
+	{
+		if (!beat_tiles.insert(packed).second)
+		{
+			return; // already drawn by an earlier outcome, in either mode
+		}
+		push_beat(tile_x, tile_y, offset_ms, anchor_id);
+	};
+
+	// --- A STRIKE'S BEAT, AND IT IS DELIBERATELY NOT DE-DUPLICATED (PM, 2026-09-07) ---
+	//
+	// THE STRIKE COUNT THE DATA AUTHORS IS THE SPRITE COUNT THE PLAYER SEES. That is the rule the whole
+	// multi-strike feature exists to keep, and the shared tile set broke it: the user seeded Energy Strike
+	// for 5 strikes over a 3x3 and counted 4 on screen. That is not a fault, it is arithmetic - 5 uniform
+	// draws from 9 tiles cover 9 x (1 - (8/9)^5) = 4.06 distinct tiles on average - so the picture was
+	// short by one about as often as not, and at the 8 strikes the ice spells are being seeded with it
+	// would be short every single time.
+	//
+	// THE REASONING THAT JUSTIFIED THE DE-DUPLICATION HAS EXPIRED, which is why this is a new lambda
+	// rather than a flag on the old one. It was sound: "a beat is a pure function of its tile (same
+	// offset, same anchor, same variant) so the second would be byte-identical". With strike_step_ms that
+	// sentence is false - two strikes on one tile now carry DIFFERENT offsets, because they were thrown at
+	// different moments - so they are two distinct beats and both belong on the wire.
+	//
+	// IT NEITHER READS NOR CLAIMS `beat_tiles`, in both directions on purpose. Reading it would let an
+	// earlier outcome's beat silently eat a strike and put the sprite count back below the strike count.
+	// Claiming it would let a volley suppress a later per_tile outcome's beat on that tile - and that beat
+	// is at the plain ramp offset, which a staggered strike no longer stands in for. The volley is simply
+	// outside the tile de-duplication; every non-multi-strike path keeps it exactly as it was.
+	auto emit_strike_beat = [&](int tile_x, int tile_y, int offset_ms, std::uint32_t anchor_id)
+	{ push_beat(tile_x, tile_y, offset_ms, anchor_id); };
 
 	// --- THE WEIGHTED PICK-ONE (spell_outcomes.roll_group / roll_weight) ---
 	//
@@ -5345,131 +6445,281 @@ void world_runtime::resolve_spell_cast(client_session& session, const spell_defi
 				continue;
 			}
 		}
+		// --- MULTI-STRIKE: N STRIKES SCATTERED IN A SQUARE, EACH SPLASHING (spells.md 4.48) ---
+		//
+		// THE ROLL HAPPENS HERE AND ONLY HERE, once per outcome per cast, and the list it fills is the sole
+		// source for BOTH the beats emitted below and the applications scheduled at the bottom of the loop.
+		// That identity is the same one 4.4a protects one level up - a second roll for the picture would
+		// draw the volley in tiles the damage never touched, and it is the single most likely way this
+		// feature goes wrong, so there is deliberately no second call site to get out of step.
+		//
+		// A SINGLE-STRIKE OUTCOME DOES NOT ENTER THIS PATH AT ALL. That is the acceptance test for the
+		// whole change stated as code: strike_count 1 with scatter_radius 0 is every row written before the
+		// columns existed, is_multi_strike says no, and the branch below is collect_outcome_tiles exactly
+		// as it has always been - not a re-derivation of it that happens to agree.
+		const bool multi_strike = is_multi_strike(outcome);
+		strikes.clear();
+		int strikes_off_map = 0;
 		tiles.clear();
-		collect_outcome_tiles(session, spell, outcome, aim_x, aim_y, tiles);
+		tile_rolls.clear();
+		if (multi_strike)
+		{
+			roll_strike_points(session, outcome, aim_x, aim_y, cast_map, strikes, strikes_off_map);
+			collect_strike_footprint(strikes, outcome.radius,
+			                         multi_strike_anchor(session, outcome, aim_x, aim_y),
+			                         outcome.scatter_radius, tiles, tile_rolls);
+		}
+		else
+		{
+			collect_outcome_tiles(session, spell, outcome, aim_x, aim_y, tiles);
+			// A NON-MULTI-STRIKE OUTCOME IS ONE STRIKE, roll 0, filled here rather than left short so the
+			// sweep below can index the two vectors together without asking which branch produced them.
+			// It is also the honest reading for the hit cap: an outcome that throws nothing separable threw
+			// one thing (spells.max_hits_per_target_per_strike).
+			tile_rolls.assign(tiles.size(), 0);
+		}
 		tiles_collected += static_cast<int>(tiles.size());
+
+		// --- THE BEATS THIS OUTCOME DRAWS, AHEAD OF THE TILE SWEEP ---
+		//
+		// Two of the three shapes emit their beats from OUTSIDE the sweep, and for one reason: these are
+		// the beats the outcome exists to draw, so they must not be the ones the beat cap turns away after
+		// a wide `per_tile` outcome has already filled the list. The third shape (per_tile, single-strike)
+		// draws in the sweep itself, one beat per damaged tile, which is the historical behaviour.
+		std::string aim_beat_note(beat_mode_note(outcome.beat_mode));
+		if (multi_strike)
+		{
+			// --- ONE BEAT PER STRIKE (PM, 2026-09-07; spells.md 4.48) ---
+			//
+			// The strikes ARE the picture, so the count the table authors is the count the player sees:
+			// N strikes, N sprites, at the tiles the damage is about to land on. Not one beat per damaged
+			// tile - that would draw each splash square as a field of little impacts and lose the volley -
+			// and not one beat at the aim, which is a point the volley deliberately scattered away from.
+			//
+			// AHEAD OF THE TILE SWEEP for the same reason mode 2 is: these are the beats this outcome
+			// exists to draw, and they must not be the ones the cap turns away after a wide earlier
+			// outcome has filled the list.
+			//
+			// THE STAGGER IS AUTHORED, NOT DERIVED (spell_outcomes.strike_step_ms; reversed 2026-09-07).
+			// It was derived from the distance ramp, which was cheap and wrong: inside a 5x5 the Chebyshev
+			// reach differs by at most 2 tiles - about 80 ms at the seeded beat_step_ms of 40 - and the
+			// user read that as simultaneous. Strike i is now due at its tile's ramp PLUS i * the authored
+			// step, and the two terms go through one expression so the damage deadline moves with the beat.
+			//
+			// MODE 0 STILL MEANS DRAW NOTHING: an invisible outcome stays invisible however many strikes
+			// it resolves. MODE 2 IS MEANINGLESS HERE - "one beat at the aim" cannot describe a volley
+			// that is not at the aim - so the strike beats win and the record says the mode was ignored,
+			// rather than silently collapsing the picture back to the point 4.48 exists to spread.
+			std::string_view drawn_note = " UNDRAWN";
+			if (outcome.beat_mode != beat_mode_none && cast_map != nullptr)
+			{
+				for (const strike_point& strike : strikes)
+				{
+					// ONE BEAT PER STRIKE, INCLUDING TWO ON ONE TILE. emit_strike_beat is outside the tile
+					// de-duplication entirely (see its comment): two strikes that rolled the same tile were
+					// byte-identical beats while the offset was a pure function of the tile, and with the
+					// stagger they are not - they are two throws that land at two different moments, and
+					// the player counts two sprites because five strikes must look like five strikes.
+					const std::uint32_t packed_strike = pack_tile_key(strike.tile.x, strike.tile.y);
+					emit_strike_beat(strike.tile.x, strike.tile.y,
+					                 beat_offset_of_tile(strike.tile.x, strike.tile.y, strike.roll_index,
+					                                     outcome.strike_step_ms),
+					                 occupant_of_tile(packed_strike, strike.tile.x, strike.tile.y));
+				}
+				drawn_note = outcome.beat_mode == beat_mode_single_at_aim
+				                 ? " (emits_beats 2 IGNORED - a volley is not one beat at the aim)"
+				                 : std::string_view();
+			}
+			// WHERE THE STRIKES LANDED, spelled out, because "why did that hit me three times" has to be
+			// answerable from this one line: the count, the square they were drawn from, the splash each
+			// carried, the damage box they were clipped into, and the tiles they actually took. Without the
+			// list the overlap that stacked the damage is invisible and the only remaining explanation is a
+			// bug in the caps.
+			//
+			// THE BOX IS PRINTED EVEN THOUGH IT IS DERIVED, because it is the number that answers "why did
+			// that reach me two tiles out when the scatter is 0" - and since it is max(scatter, splash),
+			// which of the two authored it is not obvious from either alone.
+			aim_beat_note = std::format(" | {} strikes at {} scatter {} splash {} box {} step {} ms{}{}",
+			                            strikes.size(), strike_list_note(strikes, outcome.strike_step_ms),
+			                            outcome.scatter_radius, outcome.radius,
+			                            strike_box_radius(outcome.scatter_radius, outcome.radius),
+			                            outcome.strike_step_ms,
+			                            strikes_off_map > 0
+			                                ? std::format(" ({} off-map)", strikes_off_map)
+			                                : std::string(),
+			                            drawn_note);
+		}
+		else if (outcome.beat_mode == beat_mode_single_at_aim)
+		{
+			// --- MODE 2: ONE BEAT, AT THE AIM (spells.md 4.42) ---
+			//
+			// An AREA-ONLY spell whose art depicts a single event - one gust, one meteor, one quake - had
+			// no way to say so. `per_tile` drew Chill Wind's two radius-2 boxes as 25 little gusts, and
+			// mode 0 could not help: mode 0 only works when something ELSE in the set still draws, and an
+			// area-only spell's box IS its only outcome, so switching it off draws nothing at all (user,
+			// 2026-09-06).
+			//
+			// OUTSIDE THE TILE LOOP, and that placement is not cosmetic. The aim tile is not guaranteed to
+			// be IN the footprint - area_around_caster and a corridor that stops short both miss it - so a
+			// tile-loop `if (tile == aim)` would silently draw nothing for those shapes. Taking the aim
+			// directly means the mode means the same thing for every outcome_target there is.
+			//
+			// SINGLE-STRIKE ONLY, now that it is an `else`: on a multi-strike outcome "one beat at the
+			// aim" is a contradiction - the volley scattered away from the aim on purpose - so the branch
+			// above claims it and says in the record that the mode was ignored (4.48).
+			//
+			// The aim is the RESOLVED aim - the same aim_x/aim_y the schedule below is built from and the
+			// same pair spell_cast_resolved carries, after retarget_each_tick has read a moving target
+			// down to where it stands now. It is never recomputed here; the picture and the damage have to
+			// agree about where the spell landed.
+			//
+			// Bounds-checked exactly as a footprint tile is: an off-map aim draws nothing rather than a
+			// beat the client would place at a clamped (0, y). An EMPTY in-bounds aim is not a special
+			// case at all - anchor 0 is "nobody is standing here", the beat draws, and the cast
+			// legitimately hurts no one.
+			if (cast_map == nullptr || !cast_map->in_bounds(aim_x, aim_y))
+			{
+				aim_beat_note = " ONE-BEAT-AT-AIM (aim off-map, nothing drawn)";
+			}
+			else
+			{
+				const std::uint32_t packed_aim = pack_tile_key(aim_x, aim_y);
+				const int aim_offset_ms = beat_offset_of_tile(aim_x, aim_y);
+				const std::uint32_t aim_anchor_id = occupant_of_tile(packed_aim, aim_x, aim_y);
+				// Read BEFORE the emit, because the two reasons this outcome may add no beat are not the
+				// same fact and both read as a short beat list: the aim was already drawn by an earlier
+				// outcome (fine - the picture is still exactly one beat there, which is the intent), or the
+				// beat cap turned it away (not fine - the visual and the damage now disagree).
+				const bool aim_already_drawn = beat_tiles.find(packed_aim) != beat_tiles.end();
+				const std::size_t beats_before = beats.size();
+				emit_beat_on_tile(packed_aim, aim_x, aim_y, aim_offset_ms, aim_anchor_id);
+				if (aim_already_drawn)
+				{
+					aim_beat_note = " ONE-BEAT-AT-AIM (aim already drawn)";
+				}
+				else if (beats.size() == beats_before)
+				{
+					aim_beat_note = " ONE-BEAT-AT-AIM (aim beat lost to the cap)";
+				}
+			}
+		}
+
+		// --- WHAT SHAPE THE CORRIDOR ACTUALLY WAS (PM, 2026-09-07) ---
+		//
+		// A tile COUNT cannot describe a corridor, because two columns widen it - spells.line_width_tiles
+		// as a plus and spell_outcomes.radius as a square - and they are unioned, so 98 tiles is the same
+		// number for a wide-splash short line and a narrow long one. Worse, the count is of tiles PUSHED,
+		// and consecutive steps overlap heavily: at Blizzard's geometry a radius-1 corridor pushes up to 98
+		// tiles onto at most 30 distinct ones, so a target on the spine is rolled six times. That overlap
+		// is the mechanic, but it is invisible in the old line, and "why did that hit me six times" then
+		// has no answer but a guess at the caps.
+		//
+		// BOTH NUMBERS, THEREFORE: pushed and distinct. Their ratio IS the overlap, which is the only thing
+		// in this shape that multiplies damage without appearing anywhere else in the record. Built ONLY
+		// for a corridor - it is the one target whose footprint is not a rectangle you can read off two
+		// authored numbers - so no other outcome pays for the set.
+		std::string corridor_note;
+		if (!multi_strike && static_cast<game::outcome_target>(outcome.target) ==
+		                         game::outcome_target::line_caster_to_target)
+		{
+			std::unordered_set<std::uint32_t> distinct_tiles;
+			distinct_tiles.reserve(tiles.size());
+			for (const hb::shared::game::tile_coord& tile : tiles)
+			{
+				distinct_tiles.insert(pack_tile_key(tile.x, tile.y));
+			}
+			corridor_note = std::format(" | corridor steps {}..{} width {} splash {} -> {} distinct",
+			                            std::max(1, spell.line_start_tiles), spell.line_length_tiles,
+			                            std::max(0, spell.line_width_tiles), outcome.radius,
+			                            distinct_tiles.size());
+		}
+
 		if (!outcome_notes.empty())
 		{
 			outcome_notes += ", ";
 		}
-		// UNDRAWN is stated rather than left to be inferred from a short beat list: an outcome whose tiles
-		// hurt but never appear is exactly the thing a player reports as "it did nothing", and the record
-		// has to be able to answer that from one line (spells.md 4.42).
-		outcome_notes += std::format("o{} {}/{} tiles {}{}{}", outcome.ordinal,
+		// THE DRAWING MODE is stated rather than left to be inferred from a short beat list: an outcome
+		// whose tiles hurt but never appear is exactly the thing a player reports as "it did nothing", and
+		// a 25-tile outcome that drew once is the thing they report as "it looks right now" - the record
+		// has to answer both from one line (spells.md 4.42).
+		outcome_notes += std::format("o{} {}/{} tiles {}{}{}{}", outcome.ordinal,
 		                             outcome_kind_name(outcome.kind), outcome_target_name(outcome.target),
-		                             tiles.size(), outcome.emits_beats ? "" : " UNDRAWN",
+		                             tiles.size(), corridor_note, aim_beat_note,
 		                             outcome.roll_group != 0
 		                                 ? std::format(" PICKED (group {})", outcome.roll_group)
 		                                 : std::string());
 
-		for (const hb::shared::game::tile_coord& tile : tiles)
+		// INDEXED, because a tile can no longer say when it is due on its own: `tile_rolls` carries which
+		// strike threw it, and that decides both its offset and which per-strike hit budget it spends. The
+		// two vectors are filled in lockstep by collect_strike_footprint (and by the assign above on the
+		// single-strike branch), so one subscript reads both.
+		for (std::size_t tile_index = 0; tile_index < tiles.size(); ++tile_index)
 		{
+			const hb::shared::game::tile_coord& tile = tiles[tile_index];
+			const int tile_roll = tile_rolls[tile_index];
 			if (cast_map == nullptr || !cast_map->in_bounds(tile.x, tile.y))
 			{
 				++tiles_off_map;
 				continue;
 			}
-			// THE SCHEDULE: one beat per DISTINCT tile this cast touches, timed by how far that tile is from
-			// the CASTER. A storm sweeping outward is what the beat schedule has to describe, and distance is
-			// the only ordering that produces it no matter which outcome contributed the tile - an index into
-			// the tile list would restart at zero for every outcome and turn the area into a raster scan, and
-			// an index within one outcome would spread a single corridor step's five-tile plus over five beats.
-			//
-			// The cadence is the SPELL'S OWN (spells.beat_step_ms, spells.md 4.45), not one constant for
-			// every spell. At the column's 40 ms/tile Blizzard's corridor - tiles 2..13 from the caster -
-			// arrives over 80-520 ms, a 440 ms span under its authored 483 ms storm, so the client no longer
-			// compresses the picture to fit and the damage lands with it; the bolts, at 25 tiles/sec, land
-			// within 4% of their authored speed_tiles. No row overrides the default today: the per-spell
-			// column is the tunability, not a disagreement anything currently has.
-			//
-			// THE OFFSET IS A FUNCTION OF THE TILE ALONE, which is the property the whole change rests on:
-			// every application on one tile shares one offset whichever outcome contributed it, so a stable
-			// sort by offset leaves a given tile's applications in ordinal order and a stationary target is
-			// rolled in exactly the sequence it was before.
+			// THE SCHEDULE: at most one beat per DISTINCT tile this cast touches, timed by how far that
+			// tile is from the CASTER. A storm sweeping outward is what the beat schedule has to describe,
+			// and distance is the only ordering that produces it no matter which outcome contributed the
+			// tile - an index into the tile list would restart at zero for every outcome and turn the area
+			// into a raster scan, and an index within one outcome would spread a single corridor step's
+			// five-tile plus over five beats. The cadence and the ceiling live in beat_offset_of_tile.
 			//
 			// ONE EXPRESSION, TWO CONSUMERS, and that identity IS 4.4a: this same number becomes the wire
 			// beat's offset_ms and the scheduled_application's deadline a few lines below, so the damage
-			// cannot drift away from the picture. That includes the ceiling - a clamped offset clamps for
-			// BOTH, so even a nonsense cadence degrades to a flat far end rather than to a lie.
-			const int reach = game::chebyshev_distance(session.entity.tile_x(), session.entity.tile_y(),
-			                                           tile.x, tile.y);
-			const int ramped_ms = reach * spell.beat_step_ms;
-			const int offset_ms = std::min(ramped_ms, max_beat_offset_ms);
-			if (ramped_ms != offset_ms)
+			// cannot drift away from the picture.
+			//
+			// THE STRIKE'S OWN STAGGER RIDES HERE TOO, through the same call the beat used, which is what
+			// keeps 4.4a true now that the offset is not a function of the tile alone: a splash tile of
+			// strike 3 is due when strike 3 lands, not when the first strike did.
+			//
+			// THE STEP IS GATED ON multi_strike AS WELL AS ON THE ROLL, which is one guard more than the
+			// arithmetic needs - a single-strike outcome's roll is always 0, so the product is 0 whatever
+			// the column says. It is deliberate: strike_step_ms is the gap BETWEEN strikes and means
+			// nothing on a row that has only one, so a stray value on such a row must not become a delay
+			// the moment anyone gives the single-strike branch a non-zero roll index.
+			const int offset_ms =
+				beat_offset_of_tile(tile.x, tile.y, tile_roll, multi_strike ? outcome.strike_step_ms : 0);
+			const std::uint32_t packed = pack_tile_key(tile.x, tile.y);
+			const std::uint32_t anchor_id = occupant_of_tile(packed, tile.x, tile.y);
+			if (anchor_id != 0)
 			{
-				// Said out loud in the resolution record rather than left to be inferred, for the same
-				// reason the beat cap is: past the ceiling two tiles at different distances collapse onto
-				// one offset, so the sweep flattens at its far end and a schedule that reads as authored
-				// is not the one that ran. A clamp at the LOAD end already refuses a step that cannot
-				// describe one tile, so reaching this needs a large step and a deep footprint together.
-				offsets_clamped = true;
+				// the old target set, kept for the record only: everyone the instant resolution this
+				// replaced could ever have struck. What the beats go on to FIND is compared against it
+				// when the cast retires, which is what makes a walk-in and a walk-out readable off one
+				// log line instead of being inferred from silence. Filled from the FOOTPRINT sweep, so it
+				// stays a statement about the damage even when the picture is narrower than the damage.
+				pending.anchored.insert(anchor_id);
 			}
 
-			const auto packed = static_cast<std::uint32_t>((tile.x << 16) | (tile.y & 0xffff));
-			// WHO is standing here AT THE RESOLVE. This is the beat's ANCHOR, never a hit list
-			// (spells.md 4.32): whoever's destination tile this is right now, whether or not any outcome
-			// goes on to affect them. It is deliberately NOT re-read when the beat lands - the client uses
-			// it to place a flinch and a number onto a beat, and a schedule it can only receive once cannot
-			// name someone who has not arrived yet.
+			// THE DRAWING MODE (spells.md 4.42). Only `per_tile` draws here. `none` draws nowhere, and
+			// `single_at_aim` already dropped its one beat above the loop - so both of them skip the beat
+			// block ENTIRELY, the beat_tiles insert included. Claiming a tile and then declining to draw
+			// it would make a later outcome on the same tile see a repeat and draw nothing either, so a
+			// set's visual would silently depend on its ordinal order: Energy Bolt survives only because
+			// its aimed outcome happens to be ordinal 1. Skipping outright keeps the rule
+			// order-independent - a tile drawn by ANY visible outcome is drawn, and a tile only an
+			// invisible one touches is not.
 			//
-			// Looked up ONCE PER DISTINCT TILE and cached, because two outcomes sharing a tile must not
-			// disagree about who was on it, and because an undrawn outcome still has to record its
-			// occupants for the walk-in/walk-out record below.
-			auto anchor = tile_anchors.find(packed);
-			if (anchor == tile_anchors.end())
-			{
-				const client_session* anchor_player = player_at(session.map_name, tile.x, tile.y);
-				const npc* anchor_npc = anchor_player == nullptr ? npc_at(session.map_name, tile.x, tile.y)
-				                                                 : nullptr;
-				const std::uint32_t anchor_id = anchor_player != nullptr ? anchor_player->entity.id()
-				                                : anchor_npc != nullptr  ? anchor_npc->entity.id()
-				                                                         : 0;
-				anchor = tile_anchors.emplace(packed, anchor_id).first;
-				if (anchor_id != 0)
-				{
-					// the old target set, kept for the record only: everyone the instant resolution this
-					// replaced could ever have struck. What the beats go on to FIND is compared against it
-					// when the cast retires, which is what makes a walk-in and a walk-out readable off one
-					// log line instead of being inferred from silence.
-					pending.anchored.insert(anchor_id);
-				}
-			}
-
-			// THE PRESENTATION FLAG (spells.md 4.42). An outcome that declares emits_beats 0 contributes
-			// NO beat - and the skip has to be here, ABOVE the beat_tiles insert, not merely at the
-			// push_back. Claiming the tile and then declining to draw it would make a later outcome on the
-			// same tile see a repeat and draw nothing either, so a set's visual would silently depend on
-			// its ordinal order: Energy Bolt survives only because its aimed outcome happens to be
-			// ordinal 1. Skipping outright keeps the rule order-independent - a tile drawn by ANY visible
-			// outcome is drawn, and a tile only an invisible one touches is not.
+			// NOTE THE ABSENCE OF A `continue`: whatever the mode, the outcome falls straight through to
+			// the application build below and is scheduled exactly as a per_tile one is. THE DAMAGE DOES
+			// NOT FOLLOW THE PICTURE - every in-bounds tile of the footprint still gets its application,
+			// with its caps, its chance roll and its occupancy graze. Collapsing the schedule here
+			// alongside the beats would turn "damage you cannot see" into "no damage at all", which is the
+			// one failure mode of this whole column that would look correct in a screenshot.
 			//
-			// NOTE THE ABSENCE OF A `continue`: an undrawn outcome falls straight through to the
-			// application build below and is scheduled exactly as a drawn one is. The flag is
-			// presentation and must never gate what happens - skipping the schedule here would turn
-			// "damage you cannot see" into "no damage at all", which is the one failure mode of this
-			// change that would look correct in a screenshot.
-			if (outcome.emits_beats)
+			// A MULTI-STRIKE OUTCOME IS EXEMPT, whatever its mode: it already drew ONE BEAT PER STRIKE
+			// above the sweep, and its footprint here is those strikes' splash squares. Drawing per tile
+			// as well would put a sprite on every splashed tile - the field of little impacts that "N
+			// strikes, N sprites" exists to replace - and would double-draw the strike tiles themselves.
+			// The mode still decides whether it draws at all; it no longer decides the UNIT (4.48).
+			if (!multi_strike && outcome.beat_mode == beat_mode_per_tile)
 			{
-				// The insert runs FIRST so a tile the cap turned away is distinguishable from one that was
-				// simply a repeat - a truncated beat list means the visual and the damage describe
-				// different footprints, which is a candidate cause that was previously invisible. The cap
-				// bounds the VISUAL only: the applications below are built for every in-bounds tile either
-				// way, so a footprint too wide to draw is still a footprint that hurts.
-				const bool first_time_on_tile = beat_tiles.insert(packed).second;
-				if (first_time_on_tile && beats.size() >= hb::shared::net::max_spell_beats)
-				{
-					beats_truncated = true;
-				}
-				if (first_time_on_tile && beats.size() < hb::shared::net::max_spell_beats)
-				{
-					hb::shared::net::spell_beat beat;
-					beat.tile_x = static_cast<std::uint16_t>(tile.x);
-					beat.tile_y = static_cast<std::uint16_t>(tile.y);
-					beat.offset_ms = static_cast<std::uint16_t>(offset_ms);
-					beat.variant = 0;
-					beat.target_id = anchor->second;
-					beats.push_back(beat);
-				}
+				emit_beat_on_tile(packed, tile.x, tile.y, offset_ms, anchor_id);
 			}
 
 			// THE APPLICATION. Built for EVERY in-bounds tile, occupied or not - which is the change:
@@ -5483,6 +6733,10 @@ void world_runtime::resolve_spell_cast(client_session& session, const spell_defi
 			application.tile_x = tile.x;
 			application.tile_y = tile.y;
 			application.offset_ms = locked ? 0 : offset_ms;
+			// WHICH STRIKE THREW IT, kept even on a LOCKED spell whose offsets are all flattened to 0: the
+			// per-strike hit cap is about which projectile hit you, not about when it arrived, so
+			// collapsing the schedule must not also collapse the budgets into one.
+			application.strike_index = tile_roll;
 			pending.applications.push_back(application);
 		}
 	}
@@ -5495,13 +6749,17 @@ void world_runtime::resolve_spell_cast(client_session& session, const spell_defi
 	                 { return left.offset_ms < right.offset_ms; });
 	const int schedule_span_ms =
 		pending.applications.empty() ? 0 : pending.applications.back().offset_ms;
+	// `aim_note` carries the target resolution (spells.md 4.56) so "why did that land a tile off my click"
+	// is answerable from this one line: whether an entity was named, whether it had moved, and whether the
+	// tolerance took its new tile, held the aim, or was refused by the range re-check.
 	pending.schedule_note = std::format(
-		"aim ({},{}) map '{}' | outcomes {} [{}] | tiles {} off-map {} | beats {}/{}{} | ramp {} ms/tile | "
+		"aim ({},{}) map '{}'{} | outcomes {} [{}] | tiles {} off-map {} | beats {}/{}{} | ramp {} ms/tile | "
 		"schedule {} over {} ms{}{}",
-		aim_x, aim_y, session.map_name, spell.outcomes.size(), outcome_notes, tiles_collected, tiles_off_map,
-		beats.size(), hb::shared::net::max_spell_beats, beats_truncated ? " CAP REACHED" : "",
-		spell.beat_step_ms, pending.applications.size(), schedule_span_ms,
-		offsets_clamped ? " OFFSET CEILING" : "", locked ? " LOCKED (retarget_each_tick 0)" : "");
+		aim_x, aim_y, session.map_name, aim_note, spell.outcomes.size(), outcome_notes, tiles_collected,
+		tiles_off_map, beats.size(), hb::shared::net::max_spell_beats,
+		beats_truncated ? " CAP REACHED" : "", spell.beat_step_ms, pending.applications.size(),
+		schedule_span_ms, offsets_clamped ? " OFFSET CEILING" : "",
+		locked ? " LOCKED (retarget_each_tick 0)" : "");
 
 	// ONE resolve broadcast carrying the whole beat schedule (spells.md 4.18), sent NOW even though the
 	// beats have not landed yet - it is the client's copy of the schedule and it has to arrive before the
@@ -5516,9 +6774,11 @@ void world_runtime::resolve_spell_cast(client_session& session, const spell_defi
 	resolved.origin_x = static_cast<std::uint16_t>(std::max(0, static_cast<int>(session.entity.tile_x())));
 	resolved.origin_y = static_cast<std::uint16_t>(std::max(0, static_cast<int>(session.entity.tile_y())));
 	resolved.direction = session.entity.facing();
-	// The RESOLVED aim - after retarget_each_tick has read a moving entity target down to where it stands
-	// NOW, so it is the tile the cast actually landed on, not the one the click named. The client anchors
-	// aim-centred visuals to this; it cannot infer it from the beats (see the struct comment).
+	// The RESOLVED aim - after the one-tile tolerance (spells.md 4.56) has either taken a named target's new
+	// tile or held the tile the release named. So it is where the cast actually landed, never where the
+	// click pointed, and picture and damage cannot disagree about it: this same aim built the beats above.
+	// The client anchors aim-centred visuals to it and cannot infer it from the beats (see the struct
+	// comment).
 	resolved.aim_x = static_cast<std::uint16_t>(std::max(0, aim_x));
 	resolved.aim_y = static_cast<std::uint16_t>(std::max(0, aim_y));
 	resolved.beats = std::move(beats);
@@ -5637,6 +6897,105 @@ bool world_runtime::self_test_step_occupancy()
 	// nothing rather than resurrect a tile the entity is nowhere near.
 	check(near(step_occupancy(dest_x, dest_y, 40, 40, started, ends, 40, 40, 10.5), 0.0),
 	      "occupancy: a stale origin two tiles away is refused");
+
+	return ok;
+}
+
+bool world_runtime::self_test_speed_composition()
+{
+	namespace game = hb::shared::game;
+
+	bool ok = true;
+	const auto check = [&ok](bool condition, const char* what)
+	{
+		if (condition)
+		{
+			log::info("self-test ok: {}", what);
+		}
+		else
+		{
+			log::error("self-test FAIL: {}", what);
+			ok = false;
+		}
+	};
+	// the factors under test are halves, thirds and their products, so they compare far inside a tolerance
+	// this loose - which is deliberately wider than the arithmetic needs, because this test is pinning a
+	// RULE and must not start failing over a last-bit difference in how a product is rounded
+	constexpr double tolerance = 1e-9;
+	const auto near = [](double value, double expected) { return std::abs(value - expected) < tolerance; };
+
+	// Compose a list exactly as gates_of does: start at normal, fold each status in, invert once.
+	const auto scale_of = [](std::initializer_list<double> factors)
+	{
+		double composed = game::speed_modifier_factor_normal;
+		for (const double factor : factors)
+		{
+			composed = fold_speed_factor(composed, factor);
+		}
+		return speed_scale_of(composed);
+	};
+
+	// The two numbers the live catalogue actually authors, and the ones a chilled player feels.
+	constexpr double chill = 0.667;   // status_effects.speed_modifier_factor on Chill - the 1999 Frozen
+	constexpr double haste = 1.5;     // what Haste (spells.md 4.50 item 17) would author, when it exists
+
+	// NOTHING ON THE ENTITY is the case every un-statused entity in the world takes, and the one that must
+	// cost nothing: an empty fold is exactly normal, so no cadence anywhere is multiplied by 1.0000001.
+	check(near(scale_of({}), 1.0), "speed: no statuses composes to exactly normal");
+	// A status that does not touch the column carries the 1.0 default and must be invisible here - a
+	// poison tick has no opinion about speed and folding it in must not create one.
+	check(near(scale_of({game::speed_modifier_factor_normal, game::speed_modifier_factor_normal}), 1.0),
+	      "speed: statuses at the 1.0 default leave the pace alone");
+
+	// ONE REDUCTION - the only case reachable in a running game today. 0.667 speed is 1.5x action time.
+	check(near(scale_of({chill}), 1.0 / chill), "speed: one chill stretches actions to 1.5x");
+
+	// ONE INCREASE ALONE, unreachable until Haste exists: it must actually take effect rather than being
+	// clipped back to normal, which is what the pre-0078 integer column would have done to it.
+	check(near(scale_of({haste}), 1.0 / haste), "speed: one haste alone shortens actions to two thirds");
+
+	// AN INCREASE AND A REDUCTION - the user's ruling, and the case the whole change exists for. 1.5 *
+	// 0.667 is 1.0005, so a hasted chill is a hair off normal rather than the slow winning outright.
+	check(near(scale_of({haste, chill}), 1.0 / (haste * chill)),
+	      "speed: a haste against a chill composes to ~normal");
+	// AND IN THE OTHER ORDER, which is what makes "increase first, then reduction" a non-statement: a
+	// product is commutative, so the rule needs no ordering pass and cannot acquire an order bug.
+	check(near(scale_of({haste, chill}), scale_of({chill, haste})),
+	      "speed: composition does not depend on the order statuses were applied");
+
+	// TWO REDUCTIONS COMPOUND. This is the case the user ruled on directly and the one an earlier shape
+	// deliberately prevented, so it is pinned with their own numbers rather than the catalogue's: two 50%
+	// reductions are 0.25 speed, not 0.5 - a quarter of the pace, four times the action time.
+	check(near(scale_of({0.5, 0.5}), 1.0 / 0.25), "speed: two 50% reductions compound to 0.25");
+	check(near(scale_of({chill, chill}), 1.0 / (chill * chill)), "speed: two chills compound, and do not tie");
+
+	// TWO INCREASES COMPOUND SYMMETRICALLY. Stated because an earlier rule made them select instead, so
+	// this is the half of the reversal that is easy to forget to change. Nothing caps this direction.
+	check(near(scale_of({haste, haste}), 1.0 / (haste * haste)), "speed: two hastes compound, and do not tie");
+
+	// THE FLOOR, and it is the GAME RULE: two 50% slows land exactly on it, and a third must change
+	// nothing at all rather than pushing on toward a standstill.
+	check(near(scale_of({0.5, 0.5, 0.5}), 1.0 / game::speed_modifier_factor_composed_minimum),
+	      "speed: a third 50% reduction cannot slow past the 0.25 floor");
+	check(near(scale_of({0.5, 0.5, 0.5}), scale_of({0.5, 0.5})),
+	      "speed: piling on more slows past the floor changes nothing");
+	check(near(scale_of({0.5, 0.5, 0.5, 0.5, 0.5, 0.5}), 1.0 / game::speed_modifier_factor_composed_minimum),
+	      "speed: six reductions still bottom out at the floor and no further");
+	// THE FLOOR IS THE WHOLE SAFETY STORY, so the worst action time this can ever hand a cadence is a
+	// finite 4x - there is no separate divisor guard to check because there is no divisor left to protect.
+	check(near(scale_of({0.5, 0.5, 0.5}), 4.0), "speed: the slowest possible pace is 4x action time");
+	// AND IT DOES NOT BITE ABOVE ITSELF: two chills compose to ~0.445, comfortably clear of 0.25, so the
+	// floor must not be quietly rounding ordinary stacking up to it.
+	check(scale_of({chill, chill}) < 1.0 / game::speed_modifier_factor_composed_minimum,
+	      "speed: ordinary stacking above the floor is left alone");
+
+	// A DEGENERATE ROW cannot invert or stop the pace. Nothing clamps an individual factor any more - the
+	// world.db CHECK (> 0) is what keeps rows sane - so the composed floor is the only thing standing
+	// between a bad row on an older database and a divide that means nothing.
+	const double zeroed = speed_scale_of(0.0);
+	check(std::isfinite(zeroed) && near(zeroed, 4.0), "speed: a zero product floors rather than dividing by zero");
+	const double negated = speed_scale_of(-1.0);
+	check(std::isfinite(negated) && near(negated, 4.0), "speed: a negative product cannot invert the pace");
 
 	return ok;
 }
@@ -5842,6 +7201,10 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 	std::vector<tile_occupancy> occupants;
 	collect_tile_occupants(pending.map_name, application.tile_x, application.tile_y, now, occupants);
 
+	// IS THIS AN ATTACK? The one question safe attack mode hangs off (spells.md 4.58), and it is a property
+	// of the cast rather than of a victim, so it is answered once. Both skips below consult it.
+	const bool offensive = spell.category == static_cast<int>(game::spell_category::offensive);
+
 	for (const tile_occupancy& who : occupants)
 	{
 		client_session* victim_player = who.player;
@@ -5882,10 +7245,28 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 			(victim_player != nullptr ? victim_player->entity.tile_y() : victim_npc->entity.tile_y()) ==
 				application.tile_y;
 
-		// the caster is only ever a victim of its own spell when the spell says so
-		if (victim_id == caster_id && !spell.can_target_self)
+		// THE CASTER, STANDING IN THEIR OWN SPELL - two skips ORed, answering two different questions
+		// (spells.md 4.58). Whichever fires, the caster is not touched by this beat:
+		//
+		//   can_target_self 0  - THE SPELL cannot reach its own caster at all. Migration 0082 seeds it 1 on
+		//                        all 34, so nothing today skips on it; the term stays because it is the
+		//                        column's job and a future row may seed 0 again.
+		//   safe mode ON       - THE PLAYER asked not to be caught in their own area. This is the ally
+		//                        protection reaching its most literal case: *"This also includes damaging
+		//                        yourself"* (user, 2026-09-07). With safe mode OFF, your own Blizzard hurts
+		//                        you, which is 1999 behaviour and the honest consequence of an area spell
+		//                        that does not know who cast it.
+		//
+		// AND IT IS SCOPED TO AN OFFENSIVE SPELL, which is the whole reason the four wards still work. Safe
+		// ATTACK mode is a statement about attacks: a defensive or support cast has nobody to protect its
+		// caster from, so Magic Protection lands on you with safe mode on exactly as it always did, by its
+		// own can_target_self 1. If this skip were unconditional, the default-on mode would have made every
+		// self-ward uncastable - the sharpest edge in 4.58, and category is what removes it.
+		if (victim_id == caster_id && (!spell.can_target_self || (offensive && pending.safe_attack)))
 		{
-			note_victim(std::format("{} skip self (can_target_self 0)", label));
+			note_victim(std::format("{} skip self (can_target_self {}, safe_attack {}, offensive {})", label,
+			                        spell.can_target_self ? 1 : 0, pending.safe_attack ? 1 : 0,
+			                        offensive ? 1 : 0));
 			continue;
 		}
 
@@ -5897,7 +7278,14 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 		// The ATTACKER side is the snapshot taken when the cast fired, not the caster as they stand now.
 		// A beat that brands the caster a criminal must not change who the beats after it are allowed to
 		// hit - one cast is judged under one set of rules.
-		if (spell.category == static_cast<int>(game::spell_category::offensive) && victim_id != caster_id)
+		//
+		// AND THE PROTECTABLE VICTIM IS NOW THE PLAYER'S CALL (spells.md 4.58). `needs_force` names a
+		// target that is not hostile; whether that target is skipped is answered by the SAFE ATTACK MODE
+		// the cast was released under, ORed with the spell's own can_target_friendly (which keeps its
+		// meaning - the spell cannot reach a friendly - and is seeded 1 on all 34 by migration 0082, so
+		// nothing today skips on it). `forbidden` is unaffected: safe mode off does not open a traveler, a
+		// civilian or an invulnerable keeper.
+		if (offensive && victim_id != caster_id)
 		{
 			const game::attack_permission permission = game::attack_permission_of(
 				pending.caster_identity,
@@ -5905,14 +7293,15 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 				                         : game::identity_of_creature(victim_npc->entity),
 				m_combat.pvp);
 			if (permission == game::attack_permission::forbidden ||
-			    (permission == game::attack_permission::needs_force && !spell.can_target_friendly))
+			    (permission == game::attack_permission::needs_force &&
+			     (pending.safe_attack || !spell.can_target_friendly)))
 			{
 				// the permission VALUE, not just the fact of a refusal: 'forbidden' and 'needs_force'
-				// are two different bugs (an invulnerable/immune target versus a non-hostile one that
-				// only a can_target_friendly spell may reach), and they were indistinguishable.
-				note_victim(std::format("{} skip permission={} (can_target_friendly {})", label,
-				                        attack_permission_name(permission),
-				                        spell.can_target_friendly ? 1 : 0));
+				// are two different bugs (an invulnerable/immune target versus a non-hostile one the
+				// caster's own safe mode is protecting), and they were indistinguishable.
+				note_victim(std::format("{} skip permission={} (safe_attack {}, can_target_friendly {})",
+				                        label, attack_permission_name(permission),
+				                        pending.safe_attack ? 1 : 0, spell.can_target_friendly ? 1 : 0));
 				continue;
 			}
 		}
@@ -5939,6 +7328,27 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 			                        spell.max_hits_per_target_total, taken));
 			continue;
 		}
+		// --- AND THE PER-STRIKE CAP (spells.max_hits_per_target_per_strike; user, 2026-09-07) ---
+		//
+		// "The hits are per spawned projectile per target. So if a target is hit by multiple projectiles,
+		// hits can be more than 2." A strike IS a spawned projectile, so this counter is keyed by
+		// (outcome, strike, victim) and a target caught by five drops has five separate budgets. The two
+		// caps above are cast-wide and still apply on top; the tightest of the three wins.
+		//
+		// THE OUTCOME IS IN THE KEY, not just the strike index: two outcomes roll their strikes
+		// independently, so "strike 3" names a different projectile in each and sharing a budget between
+		// them would cap a spell by how many outcomes it happens to be written as.
+		int& taken_this_strike =
+			pending.hits_this_strike[pack_strike_key(application.outcome_index, application.strike_index,
+			                                         victim_id)];
+		if (spell.max_hits_per_target_per_strike > 0 &&
+		    taken_this_strike >= spell.max_hits_per_target_per_strike)
+		{
+			note_victim(std::format("{} skip hit cap per_strike {} (strike {} taken {})", label,
+			                        spell.max_hits_per_target_per_strike, application.strike_index,
+			                        taken_this_strike));
+			continue;
+		}
 
 		// the per-target chance roll. This is where the original's per-target resistance check lives:
 		// it is DATA (spell_outcomes.chance_pct) rather than a hard-coded resist formula, because we
@@ -5947,6 +7357,10 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 		// so the client can say "resisted" rather than showing a silent nothing.
 		const bool resisted = outcome.chance_pct < 100 && m_roll.range(1, 100) > outcome.chance_pct;
 		++taken;
+		// SPENT ALONGSIDE THE CAST-WIDE BUDGET, on the same line and for the same reason: a RESISTED hit
+		// is still a hit that reached you, so it costs a hit from every cap or a target could be pelted
+		// indefinitely by a spell it keeps resisting.
+		++taken_this_strike;
 
 		switch (static_cast<game::outcome_kind>(outcome.kind))
 		{
@@ -5963,17 +7377,24 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 			//
 			// IT IS NOT ARMOUR. Worn defence deliberately does NOT reduce spell damage - that would be a
 			// far larger balance decision than this milestone, and it would silently make every plate
-			// wearer a mage-counter. Only a status reduces a spell, and only through magic_damage_pct.
+			// wearer a mage-counter. Only a status blunts a spell, and only through magic_protection_pct.
 			//
 			// Rounded to nearest with NO FLOOR, matching the graze immediately above it rather than
 			// melee's mitigated_damage (which floors at 1 so a swing always lands). A floor of 1 here
-			// would let damage through a magic_damage_pct of 0, and total immunity is the one thing that
-			// value exists to express. Every status seeded today leaves the column at 100, so this
+			// would let damage through a magic_protection_pct of 100, and TOTAL IMMUNITY IS THE ONE THING
+			// THAT VALUE EXISTS TO EXPRESS. The no-floor rule follows the MEANING, not the old literal:
+			// it used to be a column reading 0 that had to leak nothing, and world.db 0078 inverted which
+			// end of the range that is. Every status seeded today leaves the column at 0, so this
 			// multiplies by exactly 1.0 until a row says otherwise - the day one does, EVERY damage
 			// spell changes, which is why it is flagged rather than merely written.
 			const std::vector<active_status>& victim_statuses =
 				victim_player != nullptr ? victim_player->statuses : victim_npc->statuses;
-			const double magic_scale = status_magic_damage_scale(victim_statuses);
+			// EVERY DAMAGING SPELL IS `magic` AND NOTHING ELSE TODAY. One code path resolves them all, so a
+			// fire spell and an ice spell are indistinguishable here - the aspect is a constant, not a
+			// lookup, until it arrives as DATA on the spell or outcome row (shared/game/damage.h). The
+			// three melee sites are the `physical` half of the same split and do not name an aspect yet.
+			const double magic_scale =
+				status_protection_scale(victim_statuses, hb::shared::game::damage_type::magic);
 			const bool immune = !resisted && magic_scale <= 0.0;
 			const int amount = static_cast<int>(std::lround(static_cast<double>(grazed) * magic_scale));
 			// EXPERIENCE is a property of the PAYLOAD, not of the spell: 1999 paid it for the aimed
@@ -6102,15 +7523,26 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 			const int tick_ms = outcome.tick_ms > 0 ? outcome.tick_ms : status->default_tick_ms;
 			std::vector<active_status>& list =
 				victim_player != nullptr ? victim_player->statuses : victim_npc->statuses;
+			// READ BEFORE, so the record can name WHICH refusal this was. The two are different findings
+			// and were reported with one string: an exclusive-slot refusal means the target is already
+			// warded by something else (4.46) and the cast gate normally catches it, so seeing one HERE
+			// says the gate was bypassed - a second occupant of the tile, or someone warded during the
+			// wind-up - which is precisely the case worth being able to read off the log.
+			const status_effect_definition* rival = live_exclusive_rival(list, *status);
 			const bool applied =
 				apply_status(list, *status, magnitude, outcome.duration_ms, tick_ms, caster_id, now);
 			if (applied)
 			{
 				broadcast_status_effects(victim_id, list, now);
 			}
-			note_victim(std::format("{} status {} {} ({} ms)", label, outcome.status_effect_id,
-			                        applied ? "applied" : "refused by reapply policy",
-			                        outcome.duration_ms));
+			note_victim(std::format(
+				"{} status {} {} ({} ms)", label, outcome.status_effect_id,
+				applied ? "applied"
+				        : (rival != nullptr
+				               ? std::format("refused - '{}' holds exclusive group {}", rival->internal_name,
+				                             status->exclusive_group)
+				               : std::string("refused by reapply policy")),
+				outcome.duration_ms));
 			break;
 		}
 		case game::outcome_kind::remove_status:
@@ -6298,18 +7730,23 @@ bool world_runtime::apply_status(std::vector<active_status>& statuses,
 		return false;
 	}
 	bool changed = false;
-	// exclusive groups first: two statuses sharing a non-zero group cannot coexist, so anything else in
-	// this one goes before the new arrival is considered at all.
-	if (status.exclusive_group != 0)
+	// EXCLUSIVE GROUPS FIRST, AND THE ARRIVAL LOSES (spells.md 4.46). Two statuses sharing a non-zero
+	// group cannot coexist, and what happens when the second one arrives is now REFUSAL rather than the
+	// replacement this used to do: it erased the live member and let the newcomer in, so re-casting the
+	// cheap Defense Shield over Greater silently took a player from +30 defence to +15 with an aura still
+	// glowing to say they were warded. A ward runs its full duration and nothing shortens it - there is no
+	// early removal, by design, and the intended escape is a Cancellation spell (outcome_kind::
+	// remove_status, which already resolves) rather than a cheaper cast of the same school.
+	//
+	// This is the ENFORCEMENT, not the player-facing half. handle_spell_release refuses the cast before
+	// the mana is spent, which is what a player sees; this is what makes the rule true for every other
+	// route into a status list - a second occupant of the aimed tile, a target who was warded during the
+	// wind-up, or any future creature caster that never passes through the cast gate at all.
+	if (const status_effect_definition* rival = live_exclusive_rival(statuses, status); rival != nullptr)
 	{
-		const std::size_t before = statuses.size();
-		std::erase_if(statuses, [&](const active_status& live)
-		{
-			const status_effect_definition* other = m_spells.status_of(live.status_effect_id);
-			return other != nullptr && other->id != status.id &&
-			       other->exclusive_group == status.exclusive_group;
-		});
-		changed = statuses.size() != before;
+		log::debug("statuses: '{}' refused - '{}' already holds exclusive group {}", status.internal_name,
+		           rival->internal_name, status.exclusive_group);
+		return false;
 	}
 
 	const double expires_at = now + static_cast<double>(duration_ms) / 1000.0;
@@ -6372,6 +7809,183 @@ bool world_runtime::apply_status(std::vector<active_status>& statuses,
 		return changed;
 	}
 	return changed;
+}
+
+const status_effect_definition* world_runtime::live_exclusive_rival(
+	const std::vector<active_status>& statuses, const status_effect_definition& status) const
+{
+	if (status.exclusive_group == 0)
+	{
+		// exclusive_group 0 is the DEFAULT and means "shares the slot with nothing" - freeze is in that
+		// state and must go on stacking exactly as it does. Answering nullptr here is what keeps every
+		// ungrouped status untouched by 4.46.
+		return nullptr;
+	}
+	for (const active_status& live : statuses)
+	{
+		const status_effect_definition* other = m_spells.status_of(live.status_effect_id);
+		// `other->id != status.id` is the whole reason this is not just a group test: re-applying the SAME
+		// status is reapply_policy's decision, a seeded column, and pre-empting it in code would leave that
+		// column dead on exactly the rows that authored it.
+		if (other != nullptr && other->id != status.id && other->exclusive_group == status.exclusive_group)
+		{
+			return other;
+		}
+	}
+	return nullptr;
+}
+
+bool world_runtime::exclusive_ward_blocked(client_session& caster, const spell_definition& spell,
+                                           int aim_x, int aim_y, bool safe_attack, double now,
+                                           std::string& why)
+{
+	namespace game = hb::shared::game;
+
+	// THE GATE for 4.46, and it is at the AIM rather than at resolution because of what the 1999 original
+	// got wrong: Game.cpp:19327 reaches its no-effect branch AFTER deducting the mana, so a player paid 35,
+	// watched the animation, and got nothing with no message. Refusing here costs nothing, says why, and
+	// leaves the arm held so the next click re-aims for free.
+	//
+	// IT ONLY WORKS ON THE ID-RESOLVED AIM, and that is a precondition of the caller rather than a detail.
+	// The four protections are GROUND-aimed rows (migration 0064), so before 4.56 the aim reaching here was
+	// the tile under the CURSOR - one to two tiles north of the body for a standing humanoid - and this gate
+	// then read the occupants of empty ground. It found nobody, refused nothing, and the player paid a full
+	// wind-up to drop a ward on a tile their ally had never stood on. handle_spell_release now resolves every
+	// named id, the caster's own included, to THAT ENTITY'S tile before calling this, so the occupants read
+	// here are the ones the cast will actually reach.
+	why.clear();
+	std::vector<game::tile_coord> tiles;
+	std::vector<tile_occupancy> occupants;
+	for (const spell_outcome_def& outcome : spell.outcomes)
+	{
+		if (static_cast<game::outcome_kind>(outcome.kind) != game::outcome_kind::apply_status)
+		{
+			continue;
+		}
+		if (outcome.roll_group != 0)
+		{
+			// A GROUPED OUTCOME IS A MAYBE, and this gate refuses only certainties. The weighted pick-one
+			// is drawn in resolve_spell_cast, after this gate, so a member judged here might well lose and
+			// never be applied - refusing on it would kill a cast that was going to work. The bag-room gate
+			// above takes the same optimistic reading of a group for the same reason. No seeded spell puts
+			// an apply_status in a roll_group today.
+			continue;
+		}
+		const status_effect_definition* status = m_spells.status_of(outcome.status_effect_id);
+		if (status == nullptr || status->exclusive_group == 0)
+		{
+			continue; // an unknown row applies nothing, and an ungrouped status shares its slot with nobody
+		}
+		if (is_multi_strike(outcome))
+		{
+			// A VOLLEY NAMES NOBODY, so it is never gated (spells.md 4.48 meeting 4.46). Its strikes are
+			// rolled at RESOLVE, inside a square, and this gate runs at the AIM - so there is no target
+			// here for "you already carry a protection" to be a statement about. Checked ahead of the
+			// footprint test rather than relying on it, because collect_outcome_tiles does not know about
+			// strikes: it would hand back the aim tile alone for a target_tile row and the gate would then
+			// judge whoever happens to stand on a point the volley is about to scatter away from.
+			continue;
+		}
+		tiles.clear();
+		collect_outcome_tiles(caster, spell, outcome, aim_x, aim_y, tiles);
+		if (tiles.size() != determinate_footprint_tiles)
+		{
+			// A MULTI-TILE FOOTPRINT IS NOT GATED, deliberately. An area or corridor ward reaches a set
+			// nobody has chosen one by one, and refusing the whole cast because one entity in it is already
+			// warded would make such a spell unusable in exactly the crowd it exists for. The rule this
+			// gate serves is "you already carry a protection", which is a statement about a target the
+			// caster picked - so it is applied only where the caster picked one. No such spell is seeded
+			// today; the four protections are all single-tile (migration 0064).
+			continue;
+		}
+		occupants.clear();
+		collect_tile_occupants(caster.map_name, tiles.front().x, tiles.front().y, now, occupants);
+
+		// EVERY REACHABLE OCCUPANT MUST BE BLOCKED before the cast is refused, and the two degenerate cases
+		// are the ones that matter:
+		//
+		//   NOBODY THERE  - an empty tile is a legal cast that wards nobody (migration 0064 says so in as
+		//                   many words). reachable stays 0, so this is never a refusal.
+		//   ONE OCCUPANT  - the ordinary case, where "all of them" is "them", and the player is told.
+		//
+		// A tile can legitimately hold two entities at once, since an entity mid-step is on its origin and
+		// its destination in proportion (4.4b). If one of the two is unwarded the cast still has somewhere
+		// to land, so it proceeds - and the warded one is protected from a downgrade by apply_status, which
+		// refuses the arrival on its own.
+		int reachable = 0;
+		int blocked = 0;
+		const status_effect_definition* first_rival = nullptr;
+		std::uint32_t first_blocked_id = 0;
+		for (const tile_occupancy& who : occupants)
+		{
+			const std::uint32_t victim_id =
+				who.player != nullptr ? who.player->entity.id() : who.creature->entity.id();
+			// MIRRORS THE RESOLVER'S OWN SKIPS, so the gate can only ever judge entities apply_spell_beat
+			// would in fact have applied to. A gate that counted a victim the resolution skips would refuse
+			// a cast that was going to work. The safe_attack terms are here for that reason and no other -
+			// every ward seeded today is category 2, so neither of them can fire on current data; they are
+			// what keeps this a MIRROR rather than a copy that has started to drift.
+			const bool offensive = spell.category == static_cast<int>(game::spell_category::offensive);
+			if (victim_id == caster.entity.id() && (!spell.can_target_self || (offensive && safe_attack)))
+			{
+				continue;
+			}
+			if (offensive && victim_id != caster.entity.id())
+			{
+				const game::attack_permission permission = game::attack_permission_of(
+					game::identity_of_player(caster.entity),
+					who.player != nullptr ? game::identity_of_player(who.player->entity)
+					                      : game::identity_of_creature(who.creature->entity),
+					m_combat.pvp);
+				if (permission == game::attack_permission::forbidden ||
+				    (permission == game::attack_permission::needs_force &&
+				     (safe_attack || !spell.can_target_friendly)))
+				{
+					continue;
+				}
+			}
+			++reachable;
+
+			const std::vector<active_status>& live =
+				who.player != nullptr ? who.player->statuses : who.creature->statuses;
+			const status_effect_definition* rival = live_exclusive_rival(live, *status);
+			if (rival == nullptr && static_cast<game::reapply_policy>(status->reapply_policy) ==
+			                            game::reapply_policy::refuse)
+			{
+				// THE SAME WARD, RE-CAST, AND THE COLUMN DECIDES IT - not this gate. reapply_policy is
+				// seeded `refresh` on all four protections, so topping up the ward you already carry is
+				// allowed and resets its clock; that is a data decision (migration 0061) and code must not
+				// pre-empt it, or the column goes dead on the rows that authored it. A row seeded `refuse`
+				// is the opposite instruction - apply_status would drop the arrival silently - so the gate
+				// says so up front instead of charging for a cast that cannot change anything.
+				const auto same = std::find_if(live.begin(), live.end(),
+				                               [status](const active_status& carried)
+				                               { return carried.status_effect_id == status->id; });
+				if (same != live.end())
+				{
+					rival = status;
+				}
+			}
+			if (rival != nullptr)
+			{
+				++blocked;
+				if (first_rival == nullptr)
+				{
+					first_rival = rival;
+					first_blocked_id = victim_id;
+				}
+			}
+		}
+		if (reachable > 0 && blocked == reachable && first_rival != nullptr)
+		{
+			why = std::format("'{}' would ward entity {} at ({}, {}), which already carries '{}' from "
+			                  "exclusive group {}",
+			                  status->internal_name, first_blocked_id, tiles.front().x, tiles.front().y,
+			                  first_rival->internal_name, status->exclusive_group);
+			return true;
+		}
+	}
+	return false;
 }
 
 hb::shared::net::entity_status_effects world_runtime::build_status_effects(
@@ -8249,7 +9863,7 @@ void world_runtime::tick_npcs(double now)
 
 		// statuses on the creature (design/plans/spell_effects.md sect. 7). blocks_move / blocks_attack are
 		// hard gates; `pace` stretches every cadence this creature sets from here on, which is what
-		// status_effects.speed_scale_pct means for an NPC - the 1999 freeze's "+50% action time", applied to
+		// status_effects.speed_modifier_factor means for an NPC - the 1999 freeze's "+50% action time", applied to
 		// the schedule rather than to the animation. It costs one vector walk per active creature and the
 		// vector is empty for every creature that has nothing on it.
 		const status_gates npc_gates = gates_of(subject.statuses);

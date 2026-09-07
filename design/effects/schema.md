@@ -37,7 +37,22 @@ _Split out of `design/effects.md` to keep lookups cheap. Section numbers are UNC
 
 Spell level:
 
-- `speed_tiles` - flight speed, and the impact's wait.
+- `speed_tiles` - the speed of something CROSSING THE GROUND, and nothing else. It is read three
+  different ways depending on what the spell actually puts in the air, and only the first two do
+  anything (`spell_player::spawn_shot`):
+  - **travels** (a projectile layer anchored to the caster) - the flight, and the impact's wait. A
+    server-resolved beat ignores the number entirely and fits the flight to the server's arrival
+    (4.44), so this is the authority only for a local, display-only cast.
+  - **falls** (a projectile layer with `spawn_point: target` + `fall_ms`) - a FLOOR under the
+    authored fall: the impact waits for `max(flight, fall_ms)`. All four falling spells author
+    `500.0` so the flight collapses under the 0.05 s `min_flight_seconds` floor and the wait is the
+    fall alone at every cast distance. **That 500.0 is load-bearing, not a leftover** - a real speed
+    lets a long cast outlast its own drop (at 60 tiles/sec, past ~17 tiles) and the shard then
+    lingers on the ground with its shatter firing late.
+  - **neither** (no `projectile` group at all) - INERT. The impact waits exactly 0 and lands on its
+    beat whatever this says (4.51). The `500.0` on those 51 entries is a RETIRED idiom from when the
+    wait was billed from the cast distance regardless of whether anything was in the air; the fix is
+    in the client, so an unconverted entry still reading `60.0` is no longer paying anything.
 - `count` - volley size.
 - `jitter_ms` - an even step, or a random `{min,max}` window.
 - `cast_ms` - the post-cast movement lock.

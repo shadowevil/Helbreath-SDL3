@@ -1,0 +1,142 @@
+#include "status_overlays.h"
+
+#include "asset_archives.h"
+
+#include "shared/util/log.h"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cstdint>
+#include <vector>
+
+namespace hb::client
+{
+namespace
+{
+
+// The manifest packed inside effects.hba - one record per status that authors any presentation. It
+// rides in effects.hba rather than general.hba because it is presentation for a status, alongside
+// effects.json and spells.json, and because a record's natural neighbour is the aura sheet it describes.
+constexpr std::string_view manifest_path = "data/statuses.json";
+
+// The two spellings `aura_anchor` accepts. Anything else is a typo, and is reported rather than
+// silently taken as the default - a status whose anchor was meant to be overhead and quietly is not
+// looks exactly like the bug this field was added to fix.
+constexpr std::string_view anchor_ground = "ground";
+constexpr std::string_view anchor_overhead = "overhead";
+
+// An "overlay" is authored as [r, g, b, a]; alpha is required rather than defaulted, because it is the
+// strength knob and a silent 255 would flatten the entity to a solid cutout.
+constexpr std::size_t overlay_channel_count = 4;
+constexpr std::size_t channel_r = 0;
+constexpr std::size_t channel_g = 1;
+constexpr std::size_t channel_b = 2;
+constexpr std::size_t channel_a = 3;
+
+// Fade defaults, in milliseconds, for an entry that authors none. The ramp OUT is the longer of the two
+// on purpose: a status arriving is an event and wants to be noticed, while one ending is the absence of
+// an event and should not draw the eye back to it.
+constexpr double default_fade_in_ms = 220.0;
+constexpr double default_fade_out_ms = 380.0;
+// One frame at 60 fps. The ramp rate is 1 / duration, so a zero would divide by nothing; this is the
+// floor every authored value is clamped up to, and it is already below the threshold of noticing.
+constexpr double min_fade_ms = 16.0;
+constexpr double milliseconds_per_second = 1000.0;
+
+[[nodiscard]] std::uint8_t channel_of(const nlohmann::json& array, std::size_t index)
+{
+	return array[index].get<std::uint8_t>();
+}
+
+} // namespace
+
+bool status_overlays::load(asset_archives& archives)
+{
+	m_overlays.clear();
+	const std::vector<std::uint8_t> bytes = archives.read_data(manifest_path);
+	if (bytes.empty())
+	{
+		log::warning("statuses: {} not found (no status draws a body overlay)", manifest_path);
+		return false;
+	}
+	nlohmann::json doc;
+	try
+	{
+		// ignore_comments, matching effects.json and spells.json - the catalogue is hand-authored and
+		// wants explaining, and a single // must not take the whole file down with it.
+		doc = nlohmann::json::parse(bytes, nullptr, true, true);
+	}
+	catch (const nlohmann::json::exception& error)
+	{
+		log::error("statuses: cannot parse {}: {}", manifest_path, error.what());
+		return false;
+	}
+
+	for (const nlohmann::json& record : doc.value("statuses", nlohmann::json::array()))
+	{
+		// the key is world.db status_effects.internal_name - the same string the loc keys are built from
+		const std::string name = record.value("status", std::string{});
+		if (name.empty())
+		{
+			log::warning("statuses: a record carries no 'status' name - skipped");
+			continue;
+		}
+		status_overlay entry;
+		// THE OVERLAY IS OPTIONAL - a status may author only an aura anchor and no tint at all. A record
+		// that carries the key but not four channels is still a mistake and is called out, because a
+		// half-written colour is a typo rather than a choice; an absent key just leaves alpha 0, which the
+		// draw path already reads as "tints nothing".
+		const auto found = record.find("overlay");
+		if (found != record.end())
+		{
+			if (!found->is_array() || found->size() < overlay_channel_count)
+			{
+				log::warning("statuses: '{}' authors a malformed overlay (want [r,g,b,a]) - skipped", name);
+				continue;
+			}
+			entry.overlay = color{channel_of(*found, channel_r), channel_of(*found, channel_g),
+			                      channel_of(*found, channel_b), channel_of(*found, channel_a)};
+		}
+		const std::string anchor = record.value("aura_anchor", std::string{anchor_ground});
+		if (anchor == anchor_overhead)
+		{
+			entry.aura_anchor = status_aura_anchor::overhead;
+		}
+		else if (anchor != anchor_ground)
+		{
+			log::warning("statuses: '{}' names an unknown aura_anchor '{}' - kept at '{}'", name, anchor,
+			             anchor_ground);
+		}
+		if (entry.overlay.a == 0 && entry.aura_anchor == status_aura_anchor::ground)
+		{
+			// A record that authors NOTHING is the one shape that is always a mistake: it changes no
+			// pixel, and the file exists for nothing else. Say which status rather than dropping it
+			// quietly, because a status with no visible treatment is otherwise indistinguishable from a
+			// status whose entry was never read.
+			log::warning("statuses: '{}' authors neither an overlay nor an aura anchor - skipped", name);
+			continue;
+		}
+		entry.priority = record.value("priority", 0);
+		entry.fade_in_seconds =
+			std::max(min_fade_ms, record.value("fade_in_ms", default_fade_in_ms)) / milliseconds_per_second;
+		entry.fade_out_seconds =
+			std::max(min_fade_ms, record.value("fade_out_ms", default_fade_out_ms)) / milliseconds_per_second;
+		m_overlays.insert_or_assign(name, entry);
+		log::debug("status '{}': rgba({},{},{},{}) priority {} fade {:.0f}/{:.0f} ms, aura {}", name,
+		           entry.overlay.r, entry.overlay.g, entry.overlay.b, entry.overlay.a, entry.priority,
+		           entry.fade_in_seconds * milliseconds_per_second,
+		           entry.fade_out_seconds * milliseconds_per_second,
+		           entry.aura_anchor == status_aura_anchor::overhead ? anchor_overhead : anchor_ground);
+	}
+	log::info("statuses: loaded {} status presentation record(s)", m_overlays.size());
+	return true;
+}
+
+const status_overlay* status_overlays::find(std::string_view internal_name) const
+{
+	const auto found = m_overlays.find(internal_name);
+	return found != m_overlays.end() ? &found->second : nullptr;
+}
+
+} // namespace hb::client

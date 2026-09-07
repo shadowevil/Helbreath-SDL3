@@ -151,16 +151,17 @@ font& say_bubbles::face_for(bool cast) const
 	return cast ? m_context.font_damage : m_context.font_label;
 }
 
-font& say_bubbles::draw_face_for(bool cast, float world_scale) const
+font& say_bubbles::draw_face_for(bool cast, float glyph_scale) const
 {
-	// The same face at the same LOGICAL size, baked at the density the world scale lands on. Asking the
-	// cache rather than minifying the pinned atlas is the whole "native resolution" half of the world-text
+	// The same face at the same LOGICAL size, baked at the density the glyphs land on. Asking the cache
+	// rather than minifying the pinned atlas is the whole "native resolution" half of the world-text
 	// rule: the glyph boxes are rasterized at the size they occupy on screen instead of a nearest-sampled
-	// atlas dropping rows out of them at the far zoom. The camera zoom takes five discrete values, so this
-	// mints at most five sizes per face and the cache's LRU carries them.
+	// atlas dropping rows out of them at the far zoom. The camera zoom takes five discrete values and each
+	// channel folds in one constant text scale, so this mints at most five sizes per face and the cache's
+	// LRU carries them.
 	const font& measured = face_for(cast);
 	return m_context.fonts.at(cast ? font_face::damage : font_face::body, measured.get_pixel_height(),
-	                          world_scale);
+	                          glyph_scale);
 }
 
 std::vector<say_row> say_bubbles::wrap_message(const std::string& text, bool cast) const
@@ -205,17 +206,15 @@ say_bubbles::speaker& say_bubbles::speaker_for(std::uint32_t speaker_id)
 void say_bubbles::show_front(speaker& who, double carry_seconds)
 {
 	const bubble_message& current = who.queue.front();
-	// a cast is retired on its own, shorter clock: it is an announcement, not a sentence
-	const double lifetime = current.cast ? say_bubble_cast_seconds : say_bubble_seconds;
-	who.seconds_left = lifetime + carry_seconds;
+	who.seconds_left = say_bubble_seconds + carry_seconds;
 
 #ifdef DEF_CLAUDE_TESTING
 	journal_record(journal_channel::chat_message, "say_message", [&](journal_fields& fields)
 	{
 		fields.add("speaker_id", who.id)
 			.add("rows", current.rows.size())
-			.add("seconds", lifetime)
-			.add("cast", current.cast)
+			.add("seconds", say_bubble_seconds)
+			.add("cast", false) // the queue is SPEECH now; a cast reports itself from announce_cast
 			.add("queued", who.queue.size())
 			.add("text", message_text(current.rows));
 	});
@@ -279,13 +278,24 @@ void say_bubbles::announce_cast(std::uint32_t caster_id, const std::string& spel
 	text += say_bubble_cast_suffix; // the `!` is the renderer's, never the stored name (4.11)
 
 	speaker& who = speaker_for(caster_id);
-	// A CAST CLEARS THE SPEAKER, it never queues. The original called _RemoveChatMsgListByObjectID before
-	// pushing at both of its sites, and the reason survives the port: our queue holds up to six messages
-	// and a cast shown behind them would appear long after the spell had landed, which is exactly when it
-	// is worthless. What a caster is saying gives way to what they are casting.
-	who.queue.clear();
-	who.queue.push_back(bubble_message{wrap_message(text, true), true});
-	show_front(who, 0.0);
+	// THE CAST LINE HAS ITS OWN SLOT AND ITS OWN CLOCK - it neither queues behind speech nor clears it
+	// (say_bubbles.h, announce_cast). It cannot be made late by a queue it is not in, which is the whole
+	// of what the original's _RemoveChatMsgListByObjectID was protecting; and leaving the speech alone is
+	// what lets a bubble outrank it on screen instead of erasing it.
+	who.cast_rows = wrap_message(text, true);
+	who.cast_seconds_left = say_bubble_cast_seconds;
+
+#ifdef DEF_CLAUDE_TESTING
+	journal_record(journal_channel::chat_message, "say_message", [&](journal_fields& fields)
+	{
+		fields.add("speaker_id", who.id)
+			.add("rows", who.cast_rows.size())
+			.add("seconds", say_bubble_cast_seconds)
+			.add("cast", true)
+			.add("queued", who.queue.size()) // speech waiting UNDER it now, not displaced by it
+			.add("text", message_text(who.cast_rows));
+	});
+#endif
 }
 
 void say_bubbles::clear_cast(std::uint32_t caster_id)
@@ -301,18 +311,14 @@ void say_bubbles::clear_cast(std::uint32_t caster_id)
 		return; // this caster has nothing up: a cancel arriving after the line aged out is normal
 	}
 	speaker& who = *found;
-	const bool front_was_cast = !who.queue.empty() && who.queue.front().cast;
-	std::erase_if(who.queue, [](const bubble_message& message) { return message.cast; });
+	// ONLY THE CAST SLOT. Speech is a separate line on a separate clock and was never interrupted by the
+	// announcement, so there is nothing to resume - a bubble that was riding above the cast line simply
+	// settles back to its own place on the next frame.
+	who.cast_rows.clear();
+	who.cast_seconds_left = 0.0;
 	if (who.queue.empty())
 	{
 		m_speakers.erase(found); // an emptied speaker is dropped here exactly as update() drops one
-		return;
-	}
-	if (front_was_cast)
-	{
-		// speech that was waiting behind the announcement starts NOW rather than inheriting whatever was
-		// left of the cast line's two seconds - show_front is what re-arms the timer for the new front.
-		show_front(who, 0.0);
 	}
 }
 
@@ -320,6 +326,17 @@ void say_bubbles::update(double step_seconds)
 {
 	for (speaker& who : m_speakers)
 	{
+		// TWO INDEPENDENT CLOCKS over one head. A cast line is retired on its own, shorter one (2s against
+		// speech's 6s) and neither ages the other - which is what makes the pair legible: the announcement
+		// goes when the spell has landed, the sentence stays for as long as a sentence takes to read.
+		if (who.cast_seconds_left > 0.0)
+		{
+			who.cast_seconds_left -= step_seconds;
+			if (who.cast_seconds_left <= 0.0)
+			{
+				who.cast_rows.clear();
+			}
+		}
 		if (who.queue.empty())
 		{
 			continue;
@@ -336,7 +353,8 @@ void say_bubbles::update(double step_seconds)
 			}
 		}
 	}
-	std::erase_if(m_speakers, [](const speaker& who) { return who.queue.empty(); });
+	std::erase_if(m_speakers,
+	              [](const speaker& who) { return who.queue.empty() && who.cast_rows.empty(); });
 }
 
 void say_bubbles::clear()
@@ -360,7 +378,9 @@ void say_bubbles::render(renderer& target, const anchor_resolver& anchor, float 
 	font& emoji_face = m_context.font_emoji; // pinned at screen density - the bubbles' own density
 	for (speaker& who : m_speakers)
 	{
-		if (who.queue.empty())
+		const bool has_say = !who.queue.empty();
+		const bool has_cast = !who.cast_rows.empty();
+		if (!has_say && !has_cast)
 		{
 			continue;
 		}
@@ -384,53 +404,94 @@ void say_bubbles::render(renderer& target, const anchor_resolver& anchor, float 
 		{
 			continue; // the viewer does not know this entity: draw nothing (the line still ages)
 		}
-		const bubble_message& current = who.queue.front();
-		const std::vector<say_row>& message_rows = current.rows;
-		const int rows = static_cast<int>(message_rows.size());
-		// THE BUBBLE'S OWN DENSITY. Speech draws 25% larger than the authored chat density
-		// (say_bubble_text_scale); a CAST line does not, and takes the world scale bare. Everything the
-		// block is made of reads this one number - the glyphs, the row pitch, the row widths, and the
-		// plate's padding, radius and tail - so the whole thing is a single uniform scale of the authored
-		// layout rather than text that has outgrown its own chrome.
-		const float glyph_scale = current.cast ? world_scale : world_scale * say_bubble_text_scale;
-		// The widths in `rows` were measured ONCE, through face_for, at the authored (unscaled) size. The
-		// atlas resolved here reports its metrics in the same LOGICAL units, so nothing moves and a zoom
-		// change never re-wraps a live bubble - which is what makes the bubble's COLUMN a world
-		// measurement too: the wrap is fixed in world terms and the whole block shrinks, rather than the
-		// text re-flowing every time the camera moves. The same holds for the +25%: the column is applied
-		// at MEASURE time, so a bigger face makes the block wider, never taller in rows.
-		font& face = draw_face_for(current.cast, glyph_scale);
-		const color text_color = current.cast ? ui_colors::chat_cast : ui_colors::chat_say;
-		// the LAST row is pinned above the head and the block grows UPWARD from it, exactly as the
-		// original stacked its lines - so a one-row line and a six-row one sit at the same height over
-		// the sprite instead of the whole block sliding down as it shortens. The lift off the foot is a
-		// WORLD distance and the row pitch is a world distance at the bubble's own density, so the block
-		// keeps its place over the head at any zoom.
-		const float row_pitch = static_cast<float>(say_bubble_line_height) * glyph_scale;
-		// A cast line rides HIGHER than speech on its own constant: it has the rune circle to clear as
-		// well as the head, and speech does not (say_bubbles.h, say_bubble_cast_foot_offset).
-		const int foot_offset =
-			current.cast ? say_bubble_cast_foot_offset : say_bubble_foot_offset;
-		const float last_row_top = foot_y - static_cast<float>(foot_offset) * world_scale;
-		const float top = last_row_top - static_cast<float>(rows - 1) * row_pitch;
-		if (!current.cast)
+		// ONE HOME FOR AN OVERHEAD LINE - say_bubble_foot_offset - and whichever block is alone takes it.
+		// The lift is a WORLD distance, so it holds its place over the head at any zoom.
+		const float home_row_top = foot_y - static_cast<float>(say_bubble_foot_offset) * world_scale;
+		// WHEN BOTH ARE UP, THE BUBBLE YIELDS THE HOME AND RISES (say_bubbles.h, say_bubble_cast_yield_gap):
+		// the spell name keeps the spot clear of the caster's head and the bubble stacks above it. The rise
+		// is the cast row's own depth, the gap, and the bubble's OWN chrome depth - measured off the live
+		// faces rather than assumed, so a descender or a swapped face cannot push one block into the other.
+		// A multi-row bubble needs nothing extra here: it grows UPWARD from this point, which is away from
+		// the spell name, never back down onto it.
+		const float say_row_top =
+			has_say && has_cast
+				? home_row_top - block_depth_below(true, world_scale)
+					  - static_cast<float>(say_bubble_cast_yield_gap) * world_scale
+					  - block_depth_below(false, world_scale)
+				: home_row_top;
+		if (has_say)
 		{
-			// SPEECH gets the bubble; a cast announcement stays bare text over its caster's head
-			draw_bubble_chrome(target, message_rows, center_x, top, last_row_top,
-			                   face.get_line_height(), glyph_scale);
+			draw_block(target, who.queue.front().rows, false, center_x, say_row_top, world_scale,
+			           emoji_face);
 		}
-		for (int index = 0; index < rows; ++index)
+		if (has_cast)
 		{
-			const say_row& row = message_rows[static_cast<std::size_t>(index)];
-			// the channel's one colour over the original three-offset shadow - the shadow is kept even on
-			// the plate, because it is what holds the glyph edges apart from the scrim as well as from
-			// the world. An authored ":shortcode:" draws as its own colour glyph and takes neither
-			// (emoji_text.h).
-			emoji_text::draw_shadowed_scaled(target, face, emoji_face, row.text,
-			                                 center_x - static_cast<float>(row.width) * glyph_scale / 2.0f,
-			                                 top + static_cast<float>(index) * row_pitch, glyph_scale,
-			                                 text_color, ui_colors::text_shadow);
+			draw_block(target, who.cast_rows, true, center_x, home_row_top, world_scale, emoji_face);
 		}
+	}
+}
+
+float say_bubbles::block_depth_below(bool cast, float world_scale) const
+{
+	const float glyph_scale = glyph_scale_for(cast, world_scale);
+	const float line_box = static_cast<float>(draw_face_for(cast, glyph_scale).get_line_height())
+	                       * glyph_scale;
+	if (cast)
+	{
+		return line_box; // bare text: the row's own box is the whole of it
+	}
+	// the plate's bottom padding and the tail that hangs under it, in the same units draw_bubble_chrome
+	// lays them out in - so this cannot disagree with what is actually drawn
+	return line_box
+	       + static_cast<float>(tooltip_style::pad_y + say_bubble_tail_height) * glyph_scale;
+}
+
+void say_bubbles::draw_block(renderer& target, const std::vector<say_row>& rows, bool cast,
+                             float center_x, float last_row_top, float world_scale,
+                             font& emoji_face) const
+{
+	const int row_count = static_cast<int>(rows.size());
+	if (row_count <= 0)
+	{
+		return;
+	}
+	// THE BLOCK'S OWN DENSITY, one per channel on top of the world scale: speech takes
+	// say_bubble_text_scale (1.0 today - see the constant) and a CAST line takes
+	// say_bubble_cast_text_scale (0.75). Everything the block is made of reads this one number - the
+	// glyphs, the row pitch, the row widths, and the plate's padding, radius and tail - so the whole
+	// thing is a single uniform scale of the authored layout rather than text that has outgrown its
+	// own chrome.
+	const float glyph_scale = glyph_scale_for(cast, world_scale);
+	// The widths in `rows` were measured ONCE, through face_for, at the authored (unscaled) size. The
+	// atlas resolved here reports its metrics in the same LOGICAL units, so nothing moves and a zoom
+	// change never re-wraps a live bubble - which is what makes the bubble's COLUMN a world
+	// measurement too: the wrap is fixed in world terms and the whole block shrinks, rather than the
+	// text re-flowing every time the camera moves. The same holds for the two text scales: the
+	// column is applied at MEASURE time, so a bigger face makes the block wider, never taller in rows.
+	font& face = draw_face_for(cast, glyph_scale);
+	const color text_color = cast ? ui_colors::chat_cast : ui_colors::chat_say;
+	// the LAST row is pinned by the caller and the block grows UPWARD from it, exactly as the original
+	// stacked its lines - so a one-row line and a six-row one sit at the same height over the sprite
+	// instead of the whole block sliding down as it shortens.
+	const float row_pitch = static_cast<float>(say_bubble_line_height) * glyph_scale;
+	const float top = last_row_top - static_cast<float>(row_count - 1) * row_pitch;
+	if (!cast)
+	{
+		// SPEECH gets the bubble; a cast announcement stays bare text over its caster's head
+		draw_bubble_chrome(target, rows, center_x, top, last_row_top, face.get_line_height(),
+		                   glyph_scale);
+	}
+	for (int index = 0; index < row_count; ++index)
+	{
+		const say_row& row = rows[static_cast<std::size_t>(index)];
+		// the channel's one colour over the original three-offset shadow - the shadow is kept even on
+		// the plate, because it is what holds the glyph edges apart from the scrim as well as from
+		// the world. An authored ":shortcode:" draws as its own colour glyph and takes neither
+		// (emoji_text.h).
+		emoji_text::draw_shadowed_scaled(target, face, emoji_face, row.text,
+		                                 center_x - static_cast<float>(row.width) * glyph_scale / 2.0f,
+		                                 top + static_cast<float>(index) * row_pitch, glyph_scale,
+		                                 text_color, ui_colors::text_shadow);
 	}
 }
 

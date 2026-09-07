@@ -107,6 +107,38 @@ public:
 	               double to_x, double to_y, double launch_height, double delay_seconds, int variant,
 	               bool play_launch_sound);
 
+	// Play a resolve that carries EXACTLY ONE BEAT as the spell's AUTHORED VOLLEY - `count` shots over the
+	// authored `spread` - around the tile that beat named, arriving `delay_seconds` from now.
+	//
+	// WHY THIS EXISTS. On the wire, sprites equal beats: cast_beat() lays one shot per beat and ignores
+	// def.count / def.spread outright, because a multi-beat resolve already carries the footprint the
+	// damage landed on and inventing a second one on top of it would double the picture. That reasoning
+	// holds for a sweep and fails for a single beat - a spell whose art multiplies itself (ice_strike's 21
+	// shards, energy_strike's 8 strikes) then drew exactly ONE sprite, which is not the spell anyone
+	// authored (user, 2026-09-06: "Ice Strike ... right now it only drops 1 ice sprite").
+	//
+	// THE RULE IS THE BEAT COUNT AND NOTHING ELSE: one beat means "the art is the whole picture", many
+	// beats mean "the server owns the footprint". It needs no wire change and no new column, because the
+	// distinction the two paths were built for is already on the wire.
+	//
+	// It is cast()'s footprint with cast_beat()'s CLOCK: `delay_seconds` is the beat's ARRIVAL (the moment
+	// the server applies the damage), and the authored jitter rides on top of it, so the volley keeps its
+	// own rhythm without drifting off the damage. `variant` and `play_launch_sound` mean what they mean on
+	// cast_beat(); a variant of 0 composes the layer picks the way a local cast does, since a beat that
+	// named no look is not a beat asking for layer 0. No-op for an unknown id.
+	//
+	// block_width_tiles / block_height_tiles are the SERVER'S damage footprint for this cast, in whole
+	// tiles, and they SIZE the volley the same way they already size the climax (see cast_end_burst and
+	// with_stated_footprint). Without them the authored `spread` decided where the shots landed while the
+	// resolver harmed a box of its own, and the two were free to disagree: ice_strike's 21 shards drew a
+	// 3.5 x 1.75 cloud inside a 5x5 the server damaged, which is precisely the "ice landing on people
+	// standing outside the visible burst" that spells.md 4.33 exists to prevent. Pass 0 for either when
+	// the server states none (a display-only cast with no world.db row) and the authored shape stands.
+	void cast_volley_beat(std::string_view spell_id, hb::shared::game::direction dir, double from_x,
+	                      double from_y, double to_x, double to_y, double launch_height,
+	                      double delay_seconds, int variant, bool play_launch_sound,
+	                      double block_width_tiles, double block_height_tiles);
+
 	// Does `spell_id` author an `end_burst`? Asked by the caller before it goes looking for the aim point
 	// a burst needs, so a spell without one costs nothing. False for an unknown id.
 	[[nodiscard]] bool has_end_burst(std::string_view spell_id) const;
@@ -488,8 +520,15 @@ private:
 	struct spell_def
 	{
 		std::string id;
-		double speed_tiles = 9.0;      // MOVEMENT speed (tiles/sec): projectiles cross the gap at this, and
-		                               // impacts wait this long to fire (flight = distance / speed).
+		// MOVEMENT speed (tiles/sec) of something CROSSING THE GROUND, and that is the only thing it
+		// describes. What a shot does with it depends on what the spell puts in the air (spawn_shot):
+		//   travels  - the flight (distance / speed), and the impact's wait. A wire beat ignores it and
+		//              fits the flight to the server's deadline instead.
+		//   falls    - a FLOOR under the authored fall_ms, so a long cast cannot outlast its own drop.
+		//              This is why the four falling spells author 500: it keeps arrival == fall_ms at
+		//              every range. Do not "tidy" it away.
+		//   neither  - INERT. A spell with no projectile group waits exactly 0 whatever this says.
+		double speed_tiles = 9.0;
 		int count = 1;                 // volley: how many shots the cast fires
 		jitter_spec jitter;            // how those shots spread over TIME (absent = all at once)
 		// Seconds the caster is rooted. ABSENT = derived from the longest jitter chain, so a streamed
@@ -649,6 +688,30 @@ private:
 	// inline. Called once per frame from update(), before anything reads the geometry.
 	static void rebuild_bolt_geometry(live_fx& fx, double life);
 
+	// The `variant` that means "NOBODY NAMED A LOOK - compose the picks here". A local cast passes it, and
+	// so does a beat whose variant is the default 0, because pinning every layer group to index 0 is a
+	// choice and a beat that named nothing has not made one. Negative so it can never collide with a real
+	// layer index the wire might carry.
+	static constexpr int volley_variant_compose = -1;
+
+	// The authored volley itself: `count` shots re-aimed over the authored `spread`, each handed to
+	// spawn_shot. ONE implementation behind both cast() and cast_volley_beat(), so a wire-driven volley
+	// cannot drift from the locally composed one the dev Magic page draws - which is exactly the oracle a
+	// one-beat resolve is supposed to match.
+	//
+	// `base_delay` is added to every shot's authored jitter, and `delay_is_arrival` says which end of the
+	// flight all of that describes (see spawn_shot). `journal_id` is the def's own key, used only by the
+	// testing journal - the caller already holds it from the lookup, so this does not repeat the find.
+	//
+	// block_width_tiles / block_height_tiles are the server's damage footprint in whole tiles, or 0 when
+	// there is none. A local cast passes 0 and keeps the authored numbers outright, which is what makes
+	// the dev Magic page the oracle a wire cast is checked against (spells.md 4.33a).
+	void play_volley(const spell_def& def, const std::string& journal_id, std::string_view spell_id,
+	                 hb::shared::game::direction dir, double from_x, double from_y, double to_x,
+	                 double to_y, double launch_height, double base_delay, int variant,
+	                 bool delay_is_arrival, bool play_launch_sound, double block_width_tiles,
+	                 double block_height_tiles);
+
 	// Lay ONE shot of a cast: its projectile layers, then the impact layers they cause, with all the
 	// timing that sits between the two (flight, a falling layer's own clock, a beam's contact moment).
 	// Shared by cast() - which calls it once per volley shot at a point it scattered itself - and by
@@ -679,6 +742,26 @@ private:
 	// loader warns rather than silently reading it as something else).
 	void cluster_offset(const spread_spec& spread, int index, hb::shared::game::direction dir,
 	                    double& off_x, double& off_y);
+
+	// The SERVER'S footprint substituted for whatever shape the spell authored: `block_width_tiles` x
+	// `block_height_tiles` whole tiles, world axes, centred on the aim. Both places a stated size reaches
+	// - the authored volley and the climax - hand their spread through here, so the two can never drift
+	// on what a stated size means.
+	//
+	// WHY IT REPLACES THE SHAPE RATHER THAN SCALING IT. The disk case is ELLIPTICAL (ground_ring_offset
+	// squashes y by ground_ellipse_squash so a scatter lies on the floor), and no ellipse of that fixed
+	// 2:1 ratio covers a square box without spilling far outside it: a 5x5 would need a 5.6-tile radius,
+	// drawing 11 tiles wide. The squash belongs to a scatter AROUND A POINT, which is a look; a stated
+	// footprint is a MEASUREMENT IN TILES, which is the server's, and squashing a measurement is what made
+	// the drawn cloud half as deep as the damaged box in the first place. cluster_offset's rectangle is
+	// already un-squashed and already world-axis, for exactly that reason, so it is the shape a stated
+	// size becomes.
+	//
+	// The shot COUNT is untouched - that is the art's, and only where the shots land moves. A size of 0 on
+	// either axis hands the authored spread straight back.
+	[[nodiscard]] static spread_spec with_stated_footprint(const spread_spec& authored,
+	                                                       double block_width_tiles,
+	                                                       double block_height_tiles);
 
 	// Spawn one layer's emitter instances (its position offsets x count, each + scatter) into m_live, as
 	// projectile or impact. `start_delay` is when the instance begins - for an impact that is the whole of

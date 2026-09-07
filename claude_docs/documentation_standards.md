@@ -161,3 +161,22 @@ Two things the move does NOT change:
 **Moving a plan obliges you to repair every reference to it** - section 5, and it bites here harder
 than anywhere, because plan paths are cited from source comments as well as docs. The 2026-09-05 sort
 of seven files moved had **56 live citations**, 41 of them in `src/`.
+
+## 9. citing code from a document that cannot be edited later
+
+**Cite the FUNCTION, never the line.** A migration header, a decision entry and a plan all outlive the
+code they describe, and a migration in particular is append-only and checksummed - it can never be
+corrected. A line number rots on every edit above it, and it rots **silently**: it keeps pointing at
+something, just not the thing it was written about. A function name survives every edit that does not
+rename or delete the function, and when it IS renamed the citation fails LOUDLY - a grep returns
+nothing and the reader knows to go looking.
+
+    GOOD   world_runtime.cpp, world_runtime::handle_spell_release, gate 8
+    BAD    world_runtime.cpp:4900
+
+**If a line number is genuinely useful for navigation, parenthesise it and date it** - `(line 4900 as
+of 2026-09-07)` - so it reads as a snapshot rather than a fact.
+
+Proposed by the `sql` agent 2026-09-07 after finding that migration 0079's header cites
+`world_runtime.cpp:4864 / 6975` for gates that had already moved to 4931 / 7224 - by the time anyone
+read it, both numbers pointed at unrelated code. **Nothing is retrofitted**; this governs new documents.

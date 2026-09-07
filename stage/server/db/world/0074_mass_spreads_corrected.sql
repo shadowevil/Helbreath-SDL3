@@ -1,0 +1,401 @@
+-- release: 0.1.1-alpha
+-- world.db schema v74: TWO MASS SPELLS GET THE SPREAD THE USER ASKED FOR, in opposite directions.
+-- Mass Fire Strike's 9x9 collapses to a 3x3 and its splash magnitude is divided by 3 to match; Mass
+-- Lightning Arrow's scatter collapses to nothing so its five arrows stack on the aim tile. No column is
+-- added and no column changes meaning - 0074 only writes values.
+--
+-- WHY. The user played what 0072 and 0073 shipped and returned two corrections. Verbatim:
+--
+--     "Mass Fire Strike should do what Mass Magic Missile does, spread wise."
+--     "Mass Lightning Arrow should be multiple hits on a single tile but spread damage as well"
+--
+-- and then, on Mass Fire Strike again, narrowing what "spread wise" meant:
+--
+--     "The fire strike should be in the 3x3 target area dealing target damage in 3 of the tiles, and
+--      splash damage around each 3 tiles."
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 1. WHAT EACH SENTENCE RESOLVES TO, AND THE TWO THINGS THEY DELIBERATELY DO NOT CHANGE.
+--
+--   MASS FIRE STRIKE   scatter_radius 4 -> 1. Mass Magic Missile's spread is scatter 1 (0073), so a 9x9
+--       becomes a 3x3. THE STRIKE COUNT STAYS 3 and is not raised to Mass Magic Missile's 8: the user
+--       scoped the sentence to the SPREAD, their original words for this spell were "3 strikes at once"
+--       (2026-09-06), and the second sentence says "3 of the tiles" again. Copying the count as well
+--       would be reading past the qualifier. `radius` stays 1.
+--
+--   MASS LIGHTNING ARROW   scatter_radius 1 -> 0, `radius` staying 1. A scatter of 0 puts every strike
+--       on the anchor - roll_strike_points calls that case out in its own comment - so all five arrives
+--       land on the aim tile, staggered, and the splash spreads from there. "multiple hits on a single
+--       tile" is the scatter; "but spread damage as well" is the radius that survives it.
+--
+-- THE ONE AMBIGUITY IN MASS FIRE STRIKE'S SECOND SENTENCE, decided by the PM (2026-09-07) rather than
+-- hedged: "3x3 target area" could have bounded only where the STRIKES land, letting each splash reach
+-- outside it for a 5x5, 25-tile damaged area. It is read as the BOUNDED 3x3 - 9 damaged tiles - because
+-- the user tied this spell to Mass Magic Missile themselves and defined that one as "a 3x3 damage area".
+-- THE MAGNITUDE BELOW IS DIVIDED FOR THE 3x3 AND ONLY FOR IT; the 25-tile reading has a different
+-- divisor entirely (1.08 rather than 3) and would need a different band. It is not seeded here and it is
+-- not hedged toward - the report carries the single statement that opens it if the reading was wrong.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 2. THE CLIP RULE IS AMENDED, AND MASS LIGHTNING ARROW IS THE ONLY ROW IN THE CATALOGUE IT REACHES.
+--
+-- collect_strike_footprint clipped every splash to the SCATTER box, which the PM had ruled and which
+-- world_runtime.cpp states in its own words ("THE SCATTER SQUARE IS THE OUTCOME'S WHOLE DAMAGED AREA").
+-- At scatter 0 that box is one tile, so the splash would be clipped out of existence and "spread damage
+-- as well" would be unsatisfiable. The rule is amended (PM, 2026-09-07) to
+--
+--     the damaged area is a square of half-extent max(scatter_radius, radius)
+--
+-- and the server agent is building it. THE IDENTITY WAS VERIFIED RATHER THAN ASSUMED, against the live
+-- world.db at schema 73, over every row the change could possibly reach - all eight rows where
+-- `strike_count > 1 OR scatter_radius > 0`, which is the exact predicate is_multi_strike() uses:
+--
+--   spell                    o   sc   sr   r    box before   box after   identical
+--   ----------------------  --  ---  ---  ---   ----------   ---------   ---------
+--   energy_strike            1    8    1   1       3x3          3x3         YES
+--   ice_strike               1   21    2   0       5x5          5x5         YES
+--   lightning_strike         1    6    2   1       5x5          5x5         YES
+--   mass_fire_strike         2    3    4   1       9x9          9x9         YES
+--   mass_ice_strike          1   33    2   1       5x5          5x5         YES
+--   mass_lightning_arrow     1    5    1   1       3x3          3x3         YES
+--   mass_magic_missile       1    8    1   1       3x3          3x3         YES
+--   triple_energy_bolt       2    3    1   1       3x3          3x3         YES
+--
+-- Every seeded row has scatter >= radius, so max(scatter, radius) IS scatter on all eight and the
+-- amendment changes NO existing behaviour. A separate query confirmed there is no row anywhere in
+-- `spell_outcomes` with `radius > scatter_radius` among these, and none with scatter > 0 at count 1.
+--
+-- THIS SUPERSEDES A RULE 0072 STATED IN ITS OWN HEADER, and it is restated here because migrations are
+-- append-only and 0072 cannot be corrected in place (server agent, 2026-09-07). 0072 lines 65-68 read:
+--
+--     "radius GREATER THAN scatter_radius IS INERT ... that is why Mass Lightning Arrow could not simply
+--      be given radius 1 over its live scatter of 0 - it would have been a decorative column value."
+--
+-- THAT IS NO LONGER TRUE. Under the amendment `radius` 1 over `scatter_radius` 0 is the SUPPORTED
+-- spelling of "multiple hits on a single tile but spread damage as well", and it is the spelling section
+-- 1 seeds. A reader who finds 0072's sentence first must take this one instead: radius above scatter is
+-- live, it widens the box to the radius, and it is the only way to author a stacked volley that splashes.
+--
+-- IT MATTERS IN EXACTLY ONE PLACE, and 0074 creates that place: mass_lightning_arrow at scatter 0,
+-- radius 1, where the old rule gives a 1x1 box (1 tile) and the amended rule a 3x3 (9 tiles). That is
+-- the whole reach of the amendment today. If it is ever reverted, this one row silently loses its
+-- splash and becomes five arrows on one tile with no spread - which is half of what the user asked for -
+-- so the two are a matched pair and neither ships alone.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 3. THE DAMAGE BUDGET. Same exact-rational method as 0071, 0072 and 0073, re-derived rather than
+-- adjusted, because both spells move a lot and in opposite directions.
+--
+--     E[hits on centre] = strike_count * (2 * min(radius, scatter_radius) + 1)^2 / (2 * scatter_radius + 1)^2
+--
+-- computed in exact rational arithmetic over every scatter position, not sampled. The anchor is the
+-- box's own centre so the clip can never exclude it, under the amended rule as under the old one.
+--
+-- MASS FIRE STRIKE'S DIVISOR GOES 1/3 -> 3, A NINEFOLD MULTIPLIER ON THE CENTRE. Three strikes over an
+-- 81-tile box reached the clicked tile 0.33 times in expectation; three strikes over a 9-tile box reach
+-- it 3 times WITH CERTAINTY - at scatter 1 and radius 1 every strike position is within splash range of
+-- the anchor, so there is no variance left to report. The magnitude is therefore divided by 3.
+--
+-- MASS LIGHTNING ARROW'S DIVISOR DOES NOT MOVE AT ALL, AND THIS CONTRADICTS THE BRIEF. The expectation
+-- was that its five strikes now land guaranteed where before they took "a probabilistic share", so its
+-- 0073 magnitude would overshoot badly. IT WAS ALREADY GUARANTEED. At scatter 1 with radius 1 a strike
+-- lands somewhere in the 3x3 and its radius-1 splash covers the anchor from every one of those nine
+-- positions, so the divisor was exactly 5 before and is exactly 5 after:
+--
+--     before   5 * (2*min(1,1)+1)^2 / (2*1+1)^2  =  5 * 9/9  =  5
+--     after    5 * (2*min(1,0)+1)^2 / (2*0+1)^2  =  5 * 1/1  =  5
+--
+-- 0073's own table says so in the row it wrote ("mass_lightning_arrow 1 -> 5 ... 37.50 EXACT"). SO ITS
+-- MAGNITUDE IS NOT TOUCHED. Dividing it would have broken an exactly conserved centre to correct an
+-- overshoot that does not exist, which is why the divisor was recomputed instead of taken on trust.
+--
+-- EXPECTED DAMAGE ON A CENTRE TARGET, at MAG 0 and MAG 150, counting ALL of a spell's outcomes. Mass
+-- Fire Strike carries three columns because the value it is being restored TO is not the live one:
+--
+--                          pre-0072      live (0072/0073)   after 0074      after / pre-0072
+--   ---------------------  -----------   ----------------   ------------    ----------------
+--   mass_fire_strike
+--       MAG 0                 86.00           48.33            85.00            -1.16%
+--       MAG 150              111.45           62.12           110.00            -1.31%
+--   mass_lightning_arrow
+--       MAG 0                    -            37.50            37.50            EXACT
+--       MAG 150                  -            45.45            45.45            EXACT
+--
+-- WHY MASS FIRE STRIKE IS RESTORED TO ITS PRE-0072 CENTRE AND NOT HELD AT ITS LIVE ONE. This is the
+-- largest judgement in the file and it is arithmetic rather than taste:
+--
+--   - 7..70+18 IS THE PRE-0072 MAGNITUDE, NEVER DIVIDED. 0072 deliberately left it alone because its
+--     divisor had fallen to 1/3 and "dividing by less than one is multiplying". So the number sitting in
+--     the live row is still the one calibrated for ONE application on the centre. Dividing it by the new
+--     divisor of 3 is the plain operation, and it lands on the pre-0072 value by construction.
+--   - 48.33 WAS NEVER A DESIGNED VALUE. 0072 called the 44% drop "the loudest consequence in the file",
+--     refused to compensate it because compensating would have meant inventing a number, and named the
+--     remedy: "the honest fix is a smaller scatter or a fourth strike, decided by the user". The user has
+--     now decided, and they chose the smaller scatter. Conserving 48.33 would preserve an accident.
+--
+-- HOW THE BAND IS ROUNDED, and 0073's rule is followed here WITHOUT the exception that file had to make.
+-- The rule: divide the ROLL BAND as closely as integers allow and let the BONUS carry the residue,
+-- because roll_outcome_magnitude scales the roll and adds the bonus afterwards, so a residue parked in
+-- the bonus is a fixed number of hit points at every MAG rather than a percentage that grows.
+--
+--     7/3 = 2.33 -> 2      70/3 = 23.33 -> 23      18/3 = 6 exactly
+--
+-- Both endpoints are the NEAREST integer to their ideal and the band width is 63/3 = 21 EXACTLY, so the
+-- literal rule and the closest-endpoints reading agree. The roll mean lands at 12.5 against an ideal
+-- 12.8333 - a roll mean can only be a half-integer - and the residue rounds out of the bonus, leaving
+-- -1.16% at MAG 0 and -1.31% at MAG 150. That is inside the tolerance every prior file accepted
+-- (lightning_strike -1.0%, mass_magic_missile +3.4%, mass_ice_strike -5.4%) and it errs LOW, which is
+-- the right direction for a change that is already restoring a 76% increase over the live value.
+--
+-- THE ALTERNATIVE WAS WEIGHED AND REJECTED, named so it is not re-litigated: band 3..23 + 6 (or the
+-- identical-in-expectation 2..24 + 6) puts the roll mean on 13 and reads +0.58% / +0.65%, which is more
+-- accurate. It costs both of the properties above - one endpoint stops being the nearest integer and the
+-- width stops being 63/3 - and 0073 was explicit that departing from the rule is "a knowing exception
+-- for one row, not a new rule". A 1.2% residue does not earn an exception.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 4. THE REACH CHANGES, NAMED AS LOUDLY AS 0072 NAMED ITS 44% CENTRE LOSS.
+--
+-- MASS FIRE STRIKE DAMAGES 9 TILES, DOWN FROM 81, AND ITS TOTAL OUTPUT FALLS TO 0.23x. Expected tile-hits
+-- summed over the whole damaged box, times the per-application damage at MAG 0:
+--
+--   pre-0072   5x5, 25 tiles   25.00 tile-hits   1412.5 total     centre 86.00
+--   live       9x9, 81 tiles   23.15 tile-hits   1307.9 total     centre 48.33
+--   after      3x3,  9 tiles   16.33 tile-hits    302.2 total     centre 85.00
+--
+-- THAT COLLAPSE IS FORCED, not chosen: conserving the centre while the box shrinks from 81 tiles to 9
+-- can only take the total with it. The spell is being turned from a wide, thin carpet into a tight,
+-- heavy one, which is what "do what Mass Magic Missile does, spread wise" asks for. IT STILL NEVER
+-- WHIFFS - ordinal 1 is an untouched aimed entity hit at 5..30+12, so the clicked target takes at least
+-- 29.5 expected before any splash. The trade is stated rather than buried because a player who has been
+-- casting this into a crowd for a day will notice the crowd surviving.
+--
+-- MASS LIGHTNING ARROW'S CENTRE IS UNCHANGED, ITS EXTENT IS UNCHANGED, AND ITS TOTAL OUTPUT RISES 65%.
+-- The damaged area is a 3x3 before and after - the box was scatter 1 before and is max(0, 1) after, both
+-- a half-extent of 1 - so nothing about its footprint moves. What changes is the coverage INSIDE it:
+--
+--   tile              before          after      before -> after
+--   ---------------   ------------    -------    ---------------
+--   centre             5.000 hits      5.000     unchanged, and it was already guaranteed
+--   4 edge tiles       3.333 hits      5.000     1.50x
+--   4 corner tiles     2.222 hits      5.000     2.25x
+--   whole box         27.222 hits     45.000     1.65x
+--
+-- Every tile in the 3x3 now takes the full volley, because every strike sits on the anchor and its
+-- radius-1 splash is the whole box. A lottery became a certainty. AT SCATTER 0 THE DIVISOR IS
+-- strike_count ACROSS THE WHOLE BOX, not only on the aim tile - there is no scatter left to make any tile
+-- luckier than another - and the server agent flagged that independently (2026-09-07) as the one place
+-- where "expected hits on the centre" stops being the whole story.
+--
+-- THAT IS A REAL BUFF TO THE EIGHT TILES AROUND THE TARGET AND IT IS AN EXPLICIT DECISION, not a side
+-- effect. It is NOT compensated, for three reasons: the method 0071, 0072 and 0073 established conserves
+-- the CENTRE, no prior file has ever budgeted the periphery, and dividing the magnitude to hold the total
+-- flat would break the one figure in this spell that is currently exact. It follows directly from the
+-- user's own two clauses - stacking the hits is the first, spreading the damage is the second.
+--
+-- WHICH BASELINE THE 1.65x IS AGAINST, because a larger number is available and would be misleading. It
+-- is against the LIVE row, which 0073 already gave a 3x3 footprint - the same baseline every figure in
+-- this file uses. Measured instead against the row as it stood before 0073 (a single aimed hit on ONE
+-- tile, no area at all) the footprint is 9 tiles rather than 1, which is a far bigger multiple; but that
+-- widening is 0073's and was budgeted there, not this file's to claim or to answer for.
+--
+-- SAID WITHOUT SOFTENING, BECAUSE IT IS WHAT THE PLAYER WILL MEET: ALL NINE TILES TAKE THE SAME EXPECTED
+-- DAMAGE - 37.50 at MAG 0 and 45.45 at MAG 150 - AND NO TILE FALLS OFF FROM ANY OTHER. Mass Lightning
+-- Arrow has exactly one outcome, so there is no aimed component sitting on top of the aim tile, and at
+-- scatter 0 there is no coverage falloff either. A creature standing on the tile the player clicked and a
+-- creature standing beside it take IDENTICAL damage. Where the change actually lands is the second one:
+--
+--   target's position           hits before -> after     MAG 0 damage       MAG 150 damage
+--   -------------------------   --------------------   -----------------   -----------------
+--   on the aim tile              5.000 -> 5.000         37.50 -> 37.50      45.45 -> 45.45     unchanged
+--   one tile off, orthogonal     3.333 -> 5.000         25.00 -> 37.50      30.30 -> 45.45     +50%
+--   one tile off, diagonal       2.222 -> 5.000         16.67 -> 37.50      20.20 -> 45.45    +125%
+--
+-- NO FALLOFF IS INVENTED TO SOFTEN THAT (PM, 2026-09-07). A distance falloff inside a splash is a
+-- mechanic this schema does not have, and adding one would be an agent deciding a mechanic. The flat 3x3
+-- is what the user's sentence describes and it is theirs to judge in play.
+--
+-- AND "SPLASH DAMAGE" MEANS TWO DIFFERENT THINGS IN THIS CATALOGUE, which matters because the user is
+-- asking for it on several spells and the two are not interchangeable:
+--
+--   A SECOND OUTCOME at its own, usually smaller magnitude (Energy Bolt, Meteor Strike, Lightning Arrow,
+--     Fire Strike). The aim tile takes the aimed outcome PLUS the splash; a neighbour takes the splash
+--     only. The falloff is the aimed outcome's absence.
+--   A MULTI-STRIKE `radius`, which pays the outcome's FULL magnitude on every tile it covers. There is no
+--     reduction with distance at all - only the coverage probability thins, and at scatter 0 not even
+--     that.
+--
+--   MASS FIRE STRIKE GETS BOTH and therefore still falls off: ordinal 1 is aim-only, and ordinal 2's
+--     coverage thins from 3 hits on the aim tile to 2 orthogonally and 1.33 diagonally. Its MAG 0 figures
+--     are 85.00 on the aim tile, 37.00 one tile off orthogonally, 24.67 diagonally.
+--   MASS LIGHTNING ARROW GETS ONLY THE SECOND, which is why it is flat. It is the ONLY row in the
+--     catalogue that is multi-strike at scatter 0 - seventeen other outcomes carry radius > 0 at scatter
+--     0, and every one of them is strike_count 1 - so it is the first spell whose whole damaged area is
+--     delivered as a stacked volley with no aimed component anywhere in it.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 5. THE HIT CAPS DO NOT BIND ON EITHER SPELL, CHECKED RATHER THAN ASSUMED.
+--
+-- All three caps read 0 on both spells in the live table - `max_hits_per_target_per_tick`,
+-- `max_hits_per_target_total` and `max_hits_per_target_per_strike` - and 0 is uncapped by the convention
+-- all three share. So a target on the aim tile takes all five arrows, and all three fire strikes.
+--
+-- AND THE PER-STRIKE CAP WOULD NOT BIND EVEN IF IT WERE SEEDED, which is the part worth stating because
+-- "five hits on one tile" reads like exactly the thing a per-strike cap exists to stop. It is keyed by
+-- (outcome, strike, victim) - pack_strike_key packs the roll index into its own field - so FIVE STRIKES
+-- ON ONE TILE ARE FIVE SEPARATE BUDGETS, not one budget spent five times. A cap of 1 on Mass Lightning
+-- Arrow would still let all five arrows land. The cap bounds one projectile's splash, exactly as the
+-- user scoped it ("The hits are per spawned projectile per target"), and stacking projectiles is outside
+-- it by design. Neither spell is given a cap here.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 6. MASS LIGHTNING ARROW'S STAGGER STILL READS RIGHT, AND IT GETS CLEANER, NOT WORSE.
+--
+-- `strike_step_ms` stays 130, derived in 0073 from its own art's authored `jitter_ms`. Five strikes at
+-- 130 ms is a 520 ms volley on one spot, which is the drum roll the user is describing, and TWO THINGS
+-- MAKE IT MORE REGULAR THAN IT WAS RATHER THAN LESS:
+--
+--   - THE DISTANCE RAMP NO LONGER VARIES BETWEEN STRIKES. A beat's offset is its tile's ramp plus
+--     roll_index * 130. With the strikes scattered over a 3x3 the ramp differed by up to 2 tiles between
+--     them - 34 ms at this spell's `beat_step_ms` of 17 - so the cadence wobbled. On one tile the ramp is
+--     a single shared constant and the beats fall at exactly 0, 130, 260, 390, 520 ms after it.
+--   - THE CLIENT DOES NOT REDITHER IT. spell_player::beat_delays takes the TRAVELLING path for this spell
+--     (its art carries a `projectile` block with no `spawn_point`), which passes the server's deadlines
+--     through verbatim with no scale and no dither. The 130 ms is what plays.
+--
+-- No clamp risk: strike_beat_offset_ms tops out at max_beat_offset_ms = 65535, and the worst case here is
+-- a 13-tile ramp plus 520 ms of stagger, around 741 ms.
+--
+-- THE ONE THING THIS DEPENDS ON, and it is a dependency rather than an assumption: beats are NOT
+-- de-duplicated per tile any more. 0072's header recorded the opposite ("two strikes landing on one tile
+-- draw one picture, because there is one tile"), and under that behaviour this migration would collapse
+-- all five arrows into ONE sprite - the exact fault the user reported in 0073's third correction, brought
+-- back by the fix for their tenth. It was changed on 2026-09-07 and the resolver now says so where the
+-- beats are emitted: "ONE BEAT PER STRIKE, INCLUDING TWO ON ONE TILE ... five strikes must look like five
+-- strikes". Verified in the committed source before this row was written.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 7. THE GROUND PREVIEW follows the amended box, or the drawn-versus-damaged mismatch 0071 exists to
+-- close reopens. `spells.area_x_tiles` / `area_y_tiles` are never read by the resolver - world_runtime.cpp
+-- says so where collect_outcome_tiles begins - which is exactly why they have to be moved by hand.
+--
+--   mass_fire_strike       4 -> 1    max(scatter 1, radius 1) = 1, a 3x3. Was drawing the 9x9.
+--   mass_lightning_arrow   1 -> 1    max(scatter 0, radius 1) = 1, a 3x3. ALREADY CORRECT, and restated
+--                                    below rather than omitted so this file states the whole preview
+--                                    contract for the rows it touches instead of only its delta. It is a
+--                                    no-op and produces no diff - AND IT IS ONLY A NO-OP BECAUSE OF THE
+--                                    AMENDMENT: under the old scatter-box rule the honest preview for
+--                                    this row would have been a single tile.
+--
+-- `area_shape` is already 1 (rect) on both and is not touched.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 8. A FINDING THIS FILE CREATES AND DOES NOT RESOLVE: MASS FIRE STRIKE AND TRIPLE ENERGY BOLT BECOME
+-- GEOMETRICALLY IDENTICAL AND STILL DISAGREE ABOUT DRAWING.
+--
+-- The client agent measured mass_fire_strike emitting FOUR beats and triple_energy_bolt ONE. That is
+-- real, it is deliberate, and after this file its justification is gone. Both spells are the same two
+-- outcomes - an aimed entity hit at radius 0 and `emits_beats 1`, plus an area splash at strike_count 3,
+-- scatter_radius 1, radius 1 - and once 0074 lands the ONLY difference between their two splash rows is
+-- the magnitude. Their `emits_beats` still differ: mass_fire_strike o2 is 1, triple_energy_bolt o2 is 0.
+--
+-- WHY THEY DIVERGED. 0072 moved mass_fire_strike o2 from 0 to 1 for a reason it stated explicitly - its
+-- damage had moved OFF the tile its sibling draws on, so "a player would see one fireball on their cursor
+-- while a creature nine tiles away died with no picture on it". THIS FILE REMOVES THAT 9x9. The same
+-- header left triple_energy_bolt at 0 and flagged it as unresolved: "three strikes drawing nothing is
+-- arguably not that. It is one UPDATE the day it is wanted."
+--
+-- NEITHER IS CHANGED HERE, and the refusal is the point. 0072's own rule is that a beat mode moves only
+-- where the old value has become UNREADABLE or where the damage left the tiles being drawn - never on
+-- taste - and neither applies now: mode 1 is live and meaningful on a multi-strike row, and mode 0 still
+-- means draw nothing. Moving mass_fire_strike to 0 would REMOVE three fireballs the user is watching
+-- today; moving triple_energy_bolt to 1 would ADD three to a look 0069 tuned and the user signed off.
+-- Both are visible changes nobody asked for. MASS FIRE STRIKE'S 1 IS STILL THE MORE TRUTHFUL OF THE TWO -
+-- its three strikes land on tiles that are usually not the aimed one even inside a 3x3, so mode 0 would
+-- leave a smaller version of the same mismatch - so the asymmetry should resolve by moving TRIPLE ENERGY
+-- BOLT UP, not mass_fire_strike down, on the day the user rules on it. It is a look, so it belongs to
+-- whoever is watching the screen.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 9. WHAT THIS FILE DELIBERATELY DOES NOT TOUCH.
+--
+--   MASS FIRE STRIKE ORDINAL 1   the aimed entity hit, 5..30+12. Untouched by 0072 and untouched here.
+--                     It is what keeps this spell from ever whiffing on the clicked target.
+--   MASS LIGHTNING ARROW'S MAGNITUDE   1..6+4, and NOT divided - its divisor did not move (section 3).
+--   MASS LIGHTNING ARROW'S `strike_step_ms`   130, still the right number (section 6).
+--   BOTH SPELLS' `strike_count`   3 and 5. The user corrected the SPREAD of one and the STACKING of the
+--                     other; neither sentence touches how many strikes there are.
+--   `target_kind` ON EITHER SPELL   both stay as they are. The cursor and what a click means are not in
+--                     question and changing them would alter how the spell is aimed.
+--   THE HIT CAPS      all three stay 0 on both spells (section 5).
+--   MASS MAGIC MISSILE   named throughout as the CALIBRATION and not edited. Its own row is exactly as
+--                     0073 left it.
+--   EVERY OTHER SPELL is unmentioned. Every statement below resolves its set through `spells.spell_name`,
+--                     so no row outside the two named can move.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- RE-RUNNABLE, and keyed on `spell_name` the way 0069, 0071, 0072 and 0073 all chose: outcome ids are
+-- internal plumbing and a set id says nothing about which spell it means, so every statement can be
+-- checked against the names in this header. Every statement is an unconditional UPDATE writing ABSOLUTE
+-- values, so it reaches the same state from any start including a re-run of itself. There are no schema
+-- changes in this file at all - no ALTER, no INSERT, no new id claimed.
+--
+-- VERIFIED ON A COPY OF THE LIVE world.db (schema v73, taken with its -wal and -shm sidecars as
+-- claude_docs/environment.md requires, with 0073 confirmed applied and the servers running on it),
+-- exactly as 0071, 0072 and 0073 were: applied to the copy, and the whole `spells` and `spell_outcomes`
+-- tables diffed row by row against the same copy unmigrated. Nothing outside the rows named here moves.
+
+-- ---------------------------------------------------------------------------------------------------
+-- 1. MASS FIRE STRIKE, ordinal 2 - THE SPLASH ONLY. The 9x9 becomes Mass Magic Missile's 3x3. Three
+-- strikes and radius 1 are unchanged, so what moves is `scatter_radius` alone: 4 -> 1.
+--
+-- The magnitude is divided by 3, the new expected strikes on the centre, restoring the centre damage this
+-- spell had before 0072 widened it (85.00 against 86.00 at MAG 0, -1.16%). 7..70+18 was never divided -
+-- 0072 left it whole because its divisor had fallen below 1 - so this is the plain division of a number
+-- that is still calibrated for one application, not a compensation stacked on a compensation.
+--
+-- READ SECTION 4 OF THE HEADER BEFORE JUDGING THIS STATEMENT: the damaged area goes from 81 tiles to 9
+-- and the spell's total output falls to 0.23x. The centre is what is conserved, deliberately.
+--
+-- Its ordinal 1 aimed hit is not named here and does not move. Its `emits_beats` is not touched either
+-- (header section 8).
+
+UPDATE spell_outcomes
+SET scatter_radius = 1,
+    magnitude_min = 2,
+    magnitude_max = 23,
+    magnitude_bonus = 6
+WHERE ordinal = 2
+  AND set_id = (SELECT outcome_set_id FROM spells WHERE spell_name = 'mass_fire_strike');
+
+-- ---------------------------------------------------------------------------------------------------
+-- 2. MASS LIGHTNING ARROW, ordinal 1: the scatter goes to ZERO so all five arrows land on the aim tile,
+-- 130 ms apart, and `radius` 1 survives to spread the damage from there. This is the one row in the whole
+-- catalogue that needs the amended max(scatter_radius, radius) clip box - under the old scatter-box rule
+-- its splash would be clipped to the single anchor tile and this statement would silently REMOVE the
+-- spread instead of keeping it (header section 2).
+--
+-- ITS MAGNITUDE IS NOT TOUCHED, AND THAT IS THE FINDING RATHER THAN AN OMISSION. Its divisor was already
+-- exactly 5 and stays exactly 5, so the centre target's damage is conserved to the point at every MAG.
+-- The eight tiles around the target take 1.5x to 2.25x more, which is the user's "spread damage as well"
+-- arriving, and is not budgeted away (header sections 3 and 4).
+
+UPDATE spell_outcomes
+SET scatter_radius = 0
+WHERE ordinal = 1
+  AND set_id = (SELECT outcome_set_id FROM spells WHERE spell_name = 'mass_lightning_arrow');
+
+-- ---------------------------------------------------------------------------------------------------
+-- 3. THE GROUND PREVIEW, moved onto the area each spell now actually damages: a half-extent of
+-- max(scatter_radius, radius), which is 1 for both. Never read by the resolver, so it moves by hand or
+-- not at all (header section 7).
+--
+-- Mass Fire Strike's 4 was the 9x9 and has to come down. Mass Lightning Arrow's 1 is ALREADY correct and
+-- is restated rather than omitted, so this file states the whole preview contract for the rows it touches
+-- rather than only its delta - the no-op produces no diff. Written as one statement because both rows
+-- take the same value for the same reason.
+
+UPDATE spells
+SET area_x_tiles = 1,
+    area_y_tiles = 1
+WHERE spell_name IN ('mass_fire_strike', 'mass_lightning_arrow');

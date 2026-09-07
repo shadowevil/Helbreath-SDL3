@@ -1291,6 +1291,7 @@ message spell_release_request::serialize() const
 	writer.write_u16(tile_x);
 	writer.write_u16(tile_y);
 	writer.write_u8(direction);
+	writer.write_u8(safe_attack);
 	return writer.take();
 }
 
@@ -1303,6 +1304,7 @@ std::optional<spell_release_request> spell_release_request::deserialize(const me
 		value.tile_x = reader.read_u16();
 		value.tile_y = reader.read_u16();
 		value.direction = reader.read_u8();
+		value.safe_attack = reader.read_u8();
 	});
 }
 
@@ -1900,7 +1902,7 @@ std::vector<std::uint8_t> serialize_status_effects_blob(const std::vector<status
 		writer.write_string(row.display_id);
 		writer.write_u8(row.positive);
 		writer.write_i32(row.defense_bonus);
-		writer.write_u16(row.magic_damage_pct);
+		writer.write_u16(row.magic_protection_pct);
 	}
 	return writer.take_bytes();
 }
@@ -1919,7 +1921,7 @@ std::vector<status_effect_cache_row> parse_status_effects_blob(std::span<const s
 		row.display_id = reader.read_string();
 		row.positive = reader.read_u8();
 		row.defense_bonus = reader.read_i32();
-		row.magic_damage_pct = reader.read_u16();
+		row.magic_protection_pct = reader.read_u16();
 		rows.push_back(std::move(row));
 	}
 	if (!reader.is_valid())
@@ -2197,7 +2199,7 @@ message attack_request::serialize() const
 	writer.write_u32(target_id);
 	writer.write_u8(attack_type);
 	writer.write_u8(stance);
-	writer.write_u8(ctrl_attack);
+	writer.write_u8(safe_attack);
 	return writer.take();
 }
 
@@ -2208,7 +2210,7 @@ std::optional<attack_request> attack_request::deserialize(const message& receive
 		value.target_id = reader.read_u32();
 		value.attack_type = reader.read_u8();
 		value.stance = reader.read_u8();
-		value.ctrl_attack = reader.read_u8();
+		value.safe_attack = reader.read_u8();
 	});
 }
 

@@ -729,6 +729,33 @@ a spell whose INT requirement is unmet is still SENT, with the client greying it
 the per-tile flag, for a spell whose `category` is offensive - and expect no test to prove it fires
 (4.31). Creatures are never gated, in either direction.
 
+**4.33a CORRECTION, 2026-09-06: 4.33 went too far, and it is the root of most of this effort's visual
+bugs.** User, after a day of them: *"we need to make all spells match the speed and general
+visualizations of each of the already locally authored spells"* - and *"that was the whole goal to
+begin with"*.
+
+4.33 is right that the server owns WHERE damage lands, and that the client must not invent a second
+footprint. But it was read as the server owning THE LOOK, and the authored art - the choreography in
+`data/spells.json`, playable today on the dev Magic tab - quietly stopped being the specification.
+`spell_player::cast_beat` ignores the entry's `count` and `spread` entirely; the flight speed came
+from the server's ramp rather than the authored `speed_tiles`. Every one of these has the same root:
+
+- Blizzard's corridor width could not be tuned, because `path_width` is read only on the LOCAL path.
+- Energy Bolt drew nine projectiles - one per splash tile.
+- Chill Wind drew twenty-five gusts; Mass Magic Missile drew 392 missiles.
+- Ice Strike then drew ONE, because collapsing to a single beat also discarded its authored `count 21`.
+- Bolts flew at 12.5 tiles/sec against an authored 24, and waited out their offset before starting.
+
+**The corrected rule: the ART is the specification for the LOOK; the server is the authority for the
+FOOTPRINT and the TIMING.** A wire cast should reproduce what the Magic tab plays - same shot count,
+same spread, same speed - while the damage lands where and when the server says. Where the two must
+agree on one number, **the server's is DERIVED from the art**, not the reverse: `beat_step_ms` comes
+from `1000 / speed_tiles`, so a spell arrives exactly as its own animation carries it.
+
+The test is now concrete rather than a matter of taste: **play a spell on the Magic tab, cast it for
+real, and compare.** If they differ, the client is wrong - and if the Magic tab itself looks wrong,
+the ART is wrong, which is a cheaper fix than either.
+
 **4.33 The VISUAL footprint is DERIVED from the damage data, never authored separately.** The user's,
 2026-09-06: *"if we change something about the spell's damage, i.e. its radius or something, I would
 want the visual to change too, not just the damage tiles. This gives it a more real feel."*
@@ -753,14 +780,18 @@ footprint column in `world.db` is a HALF-extent:
 There is no value that produces an even width, so a 2-wide corridor or a 4x4 impact cannot be
 expressed while the visual is derived from these columns. The choice is between accepting odd sizes
 and changing the schema to full widths - which would be a migration plus a re-reading of every
-existing column's meaning. Blizzard's live row already carries `line_width_tiles 1` and `radius 2`,
+existing column's meaning. **SUPERSEDED 2026-09-07: Blizzard's live `radius` is now 1, not 2** - the
+user dropped it deliberately ("I still think the radius at the end is too much"). Three statements in
+this file and one comment inside `data/spells.json` still assert 2; the ROW is the truth and the
+end-burst block already derives from it, so the behaviour is right and only the prose is stale.
+Blizzard's live row carries `line_width_tiles 1` and `radius 1`,
 i.e. a 3-wide corridor into a 5x5 impact.
 
-**The cache row must carry the line fields for this to work.** It ships `area_x_tiles` /
-`area_y_tiles` today but not `line_width_tiles` / `line_start_tiles` / `line_length_tiles`, so the
-client cannot currently derive a corridor. Adding them is a contract addition, and they are display
-geometry rather than an input to any outcome, so shipping them leaks nothing a player cannot already
-see land.
+**STALE, corrected 2026-09-07:** this paragraph said the cache row did not yet carry the line
+fields. It does - `protocol.h:1286` and `protocol.cpp:1836` ship them. A spell audit also found that
+`area_x_tiles`/`area_y_tiles` are described in both `protocol.h` and `cache_service.cpp` as feeding
+"the CLIENT'S ground preview", and **no ground preview exists** - the client's only consumer of those
+fields is the end-burst block size, and it reads none of the `line_*` fields at all.
 
 **4.34 PENDING SEED VALUES - live rows only, not yet in any migration.** Blizzard is being tuned by
 editing `world.db` directly rather than by writing a migration per change (`team_workflow.md`,
@@ -966,7 +997,26 @@ splash damage either side). **4.33 said the visual is DERIVED from the damage da
 resolver emits one beat per damaged tile - so Energy Bolt's `radius 1` splash is 9 tiles and draws 9
 projectiles for a spell that should look like one bolt.
 
-    spell_outcomes.emits_beats INTEGER NOT NULL DEFAULT 1   -- 0 = damage only, nothing drawn
+    spell_outcomes.emits_beats INTEGER NOT NULL DEFAULT 1 CHECK (emits_beats >= 0)
+        -- 0 = draw nothing        (damage only - a splash a sibling outcome already pictures)
+        -- 1 = one beat per tile   (a FIELD of impacts, like Blizzard's storm)
+        -- 2 = ONE beat at the aim (a single gust, one meteor, one quake)
+
+**AMENDED 2026-09-06: it is a three-value MODE, not a boolean.** The user, on Chill Wind: *"they
+authored chill wind, which is spawning a bunch of mini-chill winds instead of a single one."* Its two
+radius-2 outcomes put **25 gusts** on the wire, and `emits_beats 0` could not fix it - Chill Wind is
+AREA-ONLY, so switching its beats off draws nothing at all. Energy Bolt could take 0 only because its
+aimed outcome still drew the bolt.
+
+The catalogue walk found the fault far wider than the one report: **most of this art already
+multiplies itself.** An entry with `count`, `spread` or `along_path` paints a whole field from a
+single beat, so every extra beat duplicates the whole picture - Mass Magic Missile was drawing 49
+volleys of 8, or 392 missiles, for one cast. Eight outcomes moved to mode 2 and nine more to 0.
+
+The CHECK is a FLOOR rather than an enum list, matching the convention 0058 set for `pool` - a ceiling
+would demand another column rewrite the day a fourth mode appears, and one is easy to name (a nova
+drawing once at the CASTER). The server repairs an unknown value to mode 1 with a named warning, which
+that floor makes load-bearing rather than defensive.
 
 Default 1, so every existing spell is unchanged: Blizzard's corridor, its area and its aim tile all
 keep drawing. Energy Bolt sets **0 on its splash outcome only** - the aimed hit still draws its bolt,
@@ -1126,6 +1176,224 @@ casts that have no beat.
 Note the constant was doing two unrelated jobs with one number - a SWEEP CADENCE for a corridor spell
 and, for a single-tile direct spell, the entire arrival time. Making it per-spell separates them
 without either having to compromise.
+
+**4.46 One protection at a time, REFUSED at the gate, and no early removal.** User, 2026-09-06:
+*"the previous game only allowed one protection spell at a time"* and *"it did not allow early removal
+unless we used the spell cancellation"*.
+
+Exclusivity is already built - all four protections share `exclusive_group 1`, so only one can be
+live. What was open was what a SECOND cast does, and the two halves of the user's answer settle it
+together:
+
+- **A second protection is REFUSED while one is live.** That is 1999's rule (`Game.cpp:19327`: a
+  second reaches `MAGIC_NOEFFECT`).
+- **BUT refused at the GATE, before the mana is spent.** The original deducted the mana first, so a
+  player paid 35, watched the animation, and got nothing with no message. That is a bug we decline to
+  port. Ours answers a notice the player can act on.
+- **No early removal.** A ward runs its full minute; nothing the player does drops it. The only escape
+  is a **Cancellation** spell, which does not exist yet.
+
+**Refuse and no-removal only make sense TOGETHER.** Refusal alone, with removal, would be a formality
+- drop the ward, cast the other. Removal alone, with replace, is the downgrade trap: re-cast the cheap
+shield out of habit and silently go from +30 to +15 while an aura still says you are warded. Together
+they make the choice of ward a real commitment for its duration, which is the design.
+
+**This is CODE, not data.** `reapply_policy` governs re-applying the SAME status; the cross-status
+rule - "refuse because something else in this exclusive group is live" - is not expressible in the
+schema and the research said so. It wants a cast gate reading the target's live statuses against the
+spell's status's `exclusive_group`, plus a new `notice_code`.
+
+**Cancellation is cheap when it comes.** `outcome_kind::remove_status` already has a resolver, so the
+spell is largely a seeded row - and this decision is the reason to author it rather than a nice-to-have.
+
+**4.47 The FOURTH wave: elemental status visuals, as a tint on the entity itself.** User,
+2026-09-06:
+
+> "When a chilled, poisoned, burning or electrocuted status is applied, we should actually show that
+> on the entity as a color overlay over the entity and it's equipment."
+
+| status | treatment |
+|---|---|
+| chilled | blue-ish tint, emitting chilled smoke - the particle system, finally used or created |
+| poisoned | green tint, with green drops dripping off the entity |
+| burning | the `fire_flames_smoke` effect - **its pivots still need authoring from the legacy game** |
+| electrocuted | static sparking around them, using the existing lightning system scaled down to entity size and interacting with the entity |
+
+**This is a different mechanism from the aura wave (4.39), not an extension of it.** An aura is a
+separate sprite drawn UNDER the entity at tie 0. This tints the entity's own pixels - body AND worn
+equipment together - which nothing in the renderer does today. The two will coexist: a warded,
+poisoned player carries a ring at their feet and a green cast over their armour.
+
+**What already exists**, checked before scoping: a particle system (`src/client/particle_system.*`),
+procedural lightning as a per-layer `beam` in the effect schema, and `fire_flames_smoke` is present in
+`effects.hba`. So most of the raw material is there and the work is wiring rather than invention.
+
+**What does NOT exist**: three of the four statuses. `status_effects` holds only `freeze` and the four
+protections. `freeze` is almost certainly the "chilled" the user means - Blizzard applies it, so the
+chilled overlay is the one that can be seen the day it is built. `poisoned`, `burning` and
+`electrocuted` need authoring, and nothing applies them yet, so this is visual machinery landing ahead
+of its content - deliberately.
+
+**RESEARCHED 2026-09-06. The load-bearing findings:**
+
+- **The tint is nearly free, and the call already exists.** `player_renderer::draw_silhouette` draws
+  the body AND every worn piece in ONE call in one flat colour, from a white coverage-alpha bake that
+  preserves the source pivots - which is exactly a colour overlay, not a multiply. It is already
+  invoked every frame for the depth stamp, so the bakes are warm and a status overlay is a second
+  call into a hot cache. Insertion point: right after `draw_player_equipment`. A per-layer MULTIPLY
+  would instead need six-plus signature changes across both renderers.
+- **1999 tinted the BODY ONLY.** `Game.cpp:8630-8632` recolours the body sprite on the ICE bit and
+  leaves mantle, hair, boots and hands untouched. So "the entity and its equipment" is a deliberate
+  improvement, the same shape of divergence 4.43 recorded for the aura.
+- **The particle system is the rune-circle trap again.** Its `bounds` is copied at construction with
+  no setter, particles WRAP rather than living and dying, and there is no lifetime, gravity or
+  age-fade. Its three consumers are all front-end chrome; nothing in the world uses it. Chilled smoke
+  nearly fits; **poison drips do not** and need a real spawn/lifetime/gravity emitter.
+- **The lightning beam: the SHAPE is expressible, the ATTACHMENT is not.** Both ends already take an
+  anchor plus offset, so caster-to-caster with scattered emitter offsets IS "sparks arcing around an
+  entity", and scale is just smaller authored numbers. But endpoints are captured at spawn and the arc
+  is one-shot - so it must copy the AURA's stateless shape, not the spell's.
+- **`fire_flames_smoke`: 12 frames, all-zero pivots, and its rects match `Effect11.pak` sprite 4
+  exactly.** A pure pivot transfer, no re-extract and no re-bake - the same recovery already done four
+  times this session.
+
+**THE TINT LIVES CLIENT-SIDE.** A new `data/statuses.json` keyed by `status_effects.internal_name` -
+no column, no wire field, no server change. **This question was already settled once**: migration 0065
+says outright that a tinted alias needs no schema, wire or server change, and declined the tint column
+4.43 had contemplated. `display_id` cannot be reused because it already names the aura sheet, and a
+status may want both an aura and an overlay. The trade-off, stated so nobody is surprised: a reader of
+`status_effects` sees no hint that a status has an overlay.
+
+**CHILLED REUSES `freeze`.** 1999's ICE status bit IS the blue body recolour, so chilled-is-freeze is
+the original's own mapping. It is also the only one of the four visible the day it is built, because
+Blizzard already applies it - to players and creatures alike, broadcast to every observer.
+
+**PHASE 0 IS THE CHILLED TINT ALONE, and it is client-only** - no sql, no server. Ship it and stop:
+if a flat silhouette overlay does not READ well on screen, that must be discovered on one status, not
+after four are built on it. The named fallback is the per-layer multiply, which preserves internal
+detail and costs those six-plus signatures.
+
+Then, in order: chilled's smoke (needs the emitter decision), burning (cheapest after phase 0 - the
+existing aura path draws it for free once the pivots land), poisoned, and electrocuted last.
+
+**One cost sitting on phases 2-4**: there is exactly ONE debug wire message in the whole protocol, so
+poisoned, burning and electrocuted each need a real applier spell before they can be seen at all. That
+is the main reason chilled goes first.
+
+**4.48 MULTI-STRIKE outcomes: N strikes scattered in an area, each with its own splash.** User,
+2026-09-06, specifying four spells that the schema cannot currently express:
+
+| spell | asked for |
+|---|---|
+| Mass Lightning Arrow | a STAGGERED volley of strikes, splash damage |
+| Lightning Strike | a volley in a random radius 2, splash damage |
+| Mass Fire Strike | 3 strikes at once in 3 tiles of the 9x9, splash for each |
+| Triple Energy Bolt | 3 strikes at once of Energy Bolt, with its splash |
+
+**Why it does not fit today.** `spell_outcomes` gives an outcome ONE `radius`, applied around ONE
+point. "Three strikes somewhere in a 9x9, each splashing" needs two radii and a count: where the
+strikes land, and how far each one splashes.
+
+**APPROVED and BUILDING.** User, 2026-09-07: *"Yes build it"*. The contract below is the one being
+built, amended by the clipping rule and the settled stagger recorded underneath it.
+
+**THE CONTRACT:**
+
+    spell_outcomes.strike_count    INTEGER NOT NULL DEFAULT 1 CHECK (strike_count >= 1)
+    spell_outcomes.scatter_radius  INTEGER NOT NULL DEFAULT 0 CHECK (scatter_radius >= 0)
+
+`radius` STOPS being the outcome's footprint and becomes **each strike's own splash**.
+`scatter_radius` is the area the strikes are scattered WITHIN, and `strike_count` is how many. A
+`strike_count` of 1 with `scatter_radius` 0 is exactly today's behaviour, so every seeded row is
+unchanged by construction - that identity is the acceptance test for the whole change.
+
+**AMENDED 2026-09-07, and the amended form is the rule: the damaged area is a square of half-extent
+`max(scatter_radius, radius)`, and each strike's splash is clipped into THAT box.** The user
+specified Mass Lightning Arrow as *"multiple hits on a single tile but spread damage as well"* -
+`scatter_radius 0`. Under the original rule the box is then one tile and the splash is clipped out of
+existence, so the sentence is unsatisfiable. `scatter_radius` had been carrying two jobs, where the
+strikes land and how big the damaged area is, and those coincide only while the scatter is the wider
+of the pair. Taking the `max()` separates them while keeping ONE number the user can name. For every
+row seeded before this amendment `scatter >= radius`, so it changes no existing behaviour - it was
+verified as a no-op across all eight multi-strike outcomes rather than assumed to be one. A special
+case at `scatter_radius == 0` was rejected: it would have left the general rule wrong.
+
+**THE SCATTER BOX IS THE DAMAGED AREA, AND EACH STRIKE'S SPLASH IS CLIPPED TO IT.** PM, 2026-09-07,
+resolving a contradiction in the specs rather than a preference. The user asked Energy Strike for *"a
+3x3 damage area with splash damage per strike"*; scatter 1 plus splash 1 is a 5x5, so without
+clipping the sentence cannot be satisfied at all. With clipping it is exactly what was asked: the
+strikes land anywhere in the named box, their splashes overlap INSIDE it, and nothing leaves it. The
+map bound still applies on top. This also gives `scatter_radius` a single unambiguous job - it is the
+size the user names when they say "a 5x5" - and keeps `spells.area_x/area_y_tiles`, the client's
+ground preview, describing one number rather than a sum.
+
+    Energy Strike      strike_count 5, scatter_radius 1 (a 3x3), radius 1 (each splash)
+    Lightning Strike   strike_count 6, scatter_radius 2 (a 5x5), radius 1
+    Mass Fire Strike   strike_count 3, scatter_radius 4 (a 9x9), radius 1
+    Triple Energy Bolt strike_count 3, scatter_radius 1, radius 1
+    Mass Lightning Arrow  strike_count N, scatter_radius = its live footprint, radius 1, STAGGERED
+
+**Each strike is one BEAT**, so the picture falls out for free: N strikes means N beats means N
+sprites, which is the "sprites equal beats" rule (4.42) working with the grain instead of against it.
+It also makes `emits_beats 2` unnecessary for these four - the count is authored rather than
+collapsed.
+
+**"Staggered" is the beat offset, and it is DERIVED.** A beat already carries `offset_ms`, so
+scattering the strikes in TIME is spreading their offsets rather than a new field. Settled in favour
+of derived: each strike takes its own tile's distance ramp, so a strike further out lands later for
+free and Mass Lightning Arrow's "staggered volley" costs nothing. There is no per-strike delay column.
+
+**The scatter must be rolled ONCE** and the same tiles fed to both the beats and the scheduled
+applications, or the picture and the damage land in different places - the identity 4.4a exists to
+protect.
+
+**Overlapping splashes are the POINT and must not be deduplicated.** Two strikes covering one target
+is what "splash per strike" means; the only thing that may trim it is
+`max_hits_per_target_per_tick` / `_total`, whose accounting already lives on the pending cast. Beat
+de-duplication stays per TILE - two strikes on one tile draw one picture, because there is one tile.
+
+**The damage budget is the hazard.** N strikes each splashing is not one splash: a target at the
+centre can sit inside several splashes at once, so the same MAG can deal three rolls where it dealt
+one. Magnitudes are divided the way 0071 divided Meteor's by dice count, and the before/after
+expected damage on a centre target is stated per spell rather than assumed.
+
+**4.49 The four F2 spells' intended shapes.** User, 2026-09-07, answering the audit's finding that
+the drawn area is far smaller than the damaged one:
+
+| spell | asked for | expressible today? |
+|---|---|---|
+| Meteor Strike | a POINT with splash damage | **BUILT** - world 0071 |
+| Ice Strike | a **4x4** area, NO splash, applying chilled | **already correct at 5x5**; its fault is the art |
+| Energy Strike | a **3x3** damage area with splash PER STRIKE | multi-strike, 4.48 |
+| Lightning Strike | a **4x4** damage area with splash PER STRIKE | multi-strike at 5x5, 4.48 |
+
+**BLOCKER 1 is CLOSED: the user took 5x5.** Asked to choose between accepting an odd square and
+adding an even-size capability, the user answered *"5x5 is fine"* (2026-09-07). So no diameter column
+and no half-tile extents - the half-extent meaning is preserved everywhere, and both 4x4 spells are
+`radius 2`. The original statement of the blocker is kept below because it is the reason the question
+had to be asked at all.
+
+**BLOCKER 1: an even-sided area is not expressible.** `spell_outcomes.radius` and
+`spells.area_x/area_y_tiles` are HALF-EXTENTS, so they can only produce odd squares - radius 1 is 3x3,
+radius 2 is 5x5. There is no 4x4. The choices are to accept 3x3 or 5x5, or to add an even-size
+capability (a diameter column, or a half-extent expressed in half-tiles), which is a schema plus
+resolver change touching every existing row's meaning.
+
+**BLOCKER 2 is CLOSED: the user approved multi-strike** (*"Yes build it"*, 2026-09-07) and it is
+being built as a `sql` + `server` pair. See 4.48 for the settled contract, including the clipping
+rule that makes "a 3x3 damage area with splash per strike" mean something.
+
+**BLOCKER 2: "splash per strike" is the multi-strike shape from 4.48**, which was proposed and not
+built. An outcome has ONE radius applied around ONE point; "three strikes, each splashing" needs a
+strike count, a scatter area, and a per-strike splash. 4.48's proposal (`strike_count` +
+`scatter_radius`, with `radius` becoming each strike's own splash) is the shape that fits.
+
+**Meteor Strike needs neither** and can be corrected immediately: today it damages a 5x5 while drawing
+a single point, which is the worst of the eight F2 mismatches. A point plus a splash radius is
+ordinary data.
+
+**Ice Strike's "no splash" is a simplification, not an addition** - it is one damage area plus its
+existing chilled rider, which is what it already has apart from the size.
 
 **4.39 The THIRD wave: auras and timed statuses.** User, 2026-09-06, offered as the next venture
 after the stat-only spells:
@@ -1301,3 +1569,664 @@ rooted and its beats land on tiles), `create_dynamic`, and the other 64 spells.
   - **Do creatures get one?** The original's remote path keys off the object id and would cover any
     caster, but no 1999 creature casts by that route. Ours can choose. Not urgent - no creature casts
     until the server does.
+
+---
+
+**4.50 THE REMAINING 31 SPELLS, specified by the user.** 2026-09-07. The catalogue is 34 of
+`Magic.cfg`'s 65. Asked what was holding the rest up, the user answered every one of them in a single
+pass. This is the authoritative spec for all 31 - the numbering is the user's own reference list and
+must not be renumbered.
+
+Their words are quoted where the wording carries the requirement. Everything not quoted is the
+engine work each one implies, which is ours to state.
+
+### Ready - data only, no engine work
+
+**1. Earth Shock Wave** (1999 #96, INT 200, 180 mana). *"similar to blizzard, except it comes from
+the ground animation wise and deals damage and splash damage along the way."* Its `Magic.cfg` triples
+`5 1 20 / 7 8 16` are **identical to Blizzard's**; it is Blizzard's numbers with earth attributes,
+rising from the ground instead of falling.
+
+  **AND IT CHANGES BLIZZARD.** *"Which blizzard should also be doing."* Both spells want damage plus a
+  radius-1 splash per step. That is a change to a shipped spell, not new content, and must not be
+  smuggled in as part of authoring Earth Shock Wave.
+
+  **CORRECTION 2026-09-07, measured against the live rows.** This entry originally said "Blizzard's
+  corridor deals no splash along its path today - each step damages its own tile only." **That was
+  wrong.** All three corridor spells carry `spells.line_width_tiles 1`, which already paints a
+  FIVE-TILE PLUS at every Bresenham step. So the corridor was never splash-less, and seeding
+  `radius 1` adds only the four DIAGONAL CORNERS - 5 tiles per step becoming 9. The asked-for shape
+  is still delivered by seeding 1; only the premise about today was false.
+
+  Separately and genuinely broken: **`spell_outcomes.radius` did nothing at all on a
+  `line_caster_to_target` outcome.** `collect_line_tiles` took the spell and never the outcome, so it
+  read `line_start_tiles` / `line_length_tiles` / `line_width_tiles` and nothing else. The column was
+  authored-but-unreachable - the "bug 0018 pattern" again. It is now honoured as a per-step splash
+  square, unioned with the 1999 plus rather than added to it, since a corridor's duplicate tiles are
+  APPLIED rather than de-duplicated and a naive addition would have doubled the damage on the spine.
+
+  **A new ambiguity this creates, to be settled later:** `line_width_tiles` and `radius` now both
+  widen one corridor. On Blizzard (width 1) seeding radius 1 makes `line_width_tiles` INERT. Nothing
+  is broken, but two knobs describing one footprint is exactly the confusion that produced this task;
+  retiring one is a decision plus a migration, not a side effect of this change.
+
+**2. Earthworm Strike** (#64, INT 97). *"Single target damage with splash damage"* - Energy Bolt's
+shape exactly, at Earthworm Strike's numbers.
+
+**3. Absolute Magic Protection** (#65, INT 112, 60 s). *"what it says. Complete magic protection
+except for cancellation, which removes any protective magic."* So `magic_damage_pct` **0** - total
+immunity, which the mitigation path already reports as `immune` and already has no floor of 1
+precisely so a total immunity cannot leak. This ANSWERS the open "needs a number" question: the
+number is zero, and it was never an interpolation between Magic Protection's 2 and the shield pair's
+3/4. It joins the same exclusive group as the other four wards and is stripped by Cancellation, which
+already removes the four protections.
+
+**4. Celebrating Light** (#14, INT 25). *"just that, a firework spell. It must match the original, no
+damage just visual and sound."* An outcome set with NO damaging outcome - the first spell in the
+catalogue that does nothing mechanical. Confirm the resolver tolerates an empty outcome set rather
+than treating it as a malformed row.
+
+### One unimplemented resolver each
+
+**5. Stamina Drain** (#11, INT 22). *"literally opposite of Stamina Recovery"* - `drain_pool` (kind
+4) on `pool` sp. `apply_pool_delta` was deliberately written SIGNED so this reuses it; the cheapest
+of the four.
+
+**6. Recall** (#12, INT 20). *"similar to what escape on the client does right now, except it's an
+explicit spell."* `teleport` (kind 10). **AND: "Once this is implemented Escape should now do nothing
+except cancel things."** That is a second, separate change to a shipped client behaviour and must be
+tracked as one - Escape loses its teleport and keeps only its cancel.
+
+**7. Summon Creature** (#31, INT 38). *"allows users to summon from a select list of creatures based
+on a skill value that is not yet implemented, so at this time it would be one list and a list of
+creatures with weights and eventually a column specifying the skill level requirement. The allowed
+list would be selected based on their skill list and the entries at or below their level."*
+`summon` (kind 9) plus a weighted creature list - `roll_group` / `roll_weight` already implement
+weighted pick-one and should be reused rather than duplicated. The skill-requirement column is
+authored NOW as a forward slot and read when skills exist; one list until then.
+
+**8. Resurrection** (#94). *"a resurrection spell which can revive players when they are dead. It is
+a request revive not a forced revive. They revive at their death location not their recall point."*
+`resurrect` (kind 11). Two hard requirements beyond the resolver: a **consent prompt** to the dead
+player (a request, not an application - so a wire message and a client dialog), and revival at the
+**death location**, which means the death location must be persisted.
+
+  **Requirements, user 2026-09-07: INT 100 and SPIRIT 200.** `Magic.cfg` says INT 0, a 1999 artefact
+  this deliberately overrides. **`spells` carries `required_int` and `required_level` and NO
+  `required_spirit`** - so this needs a new column. `spirit` is a real stat: a `characters` column and
+  `scale_stat` value 6 (`src/shared/game/spell.h:178`).
+
+### Field spells - one mechanic unlocks all six (9-14)
+
+**9. Fire Wall** (#40, INT 45) - **10. Fire Field** (#41, 48) - **11. Poison Cloud** (#46, 49) -
+**12. Spike Field** (#54, 56) - **13. Ice Storm** (#55, 59) - **14. Cloud Kill** (#73, 120). All
+type 14, all lasting 30 s. A hazard that persists on the map and ticks on whoever enters it; nothing
+in the engine holds a lingering area today.
+
+  **The user's one addition: *"these are square specific field spells, so we might need to add the
+  ability to specify width and height columns, used by only the field type spells."*** This is the
+  even-sided-area problem (4.49 BLOCKER 1) returning in the one place it genuinely matters. Radius is
+  a HALF-EXTENT and can only make odd squares; a field wants a literal width and height. Adding
+  `field_width` / `field_height` used ONLY by field spells keeps the half-extent meaning intact
+  everywhere else, which is why it is acceptable here and was not for the strike spells.
+
+### Missing status capability
+
+**15. Hold Person** (#25, INT 26). *"Similar to Paralyze, it immobilizes the player or entity. Hold
+person released by damage and should last 30s."* Needs `breaks_on_damage` on the status plus a
+movement gate.
+
+**16. Paralyze** (#35, INT 36). *"should last only 15s because this is the one that does not release
+on damage. This is an indefinite hold on the person until the time is up or the spell is cancelled
+with the Cancellation spell."* **15 s, overriding `Magic.cfg`'s 50.** The pair is deliberate: Hold
+Person is longer but breakable, Paralyze is shorter and absolute. Cancellation must strip it.
+
+**17. Haste** (#78). **SKIPPED at the user's instruction** - *"This previously was something added, I
+chose not to add it right now. So this can be skipped."*
+
+  **Its mechanism now exists anyway.** User, 2026-09-07, on the speed column: *"This would also be part
+  of haste, if I ever decide to add it."* `status_effects.speed_modifier_factor` (REAL, 1.0 = normal,
+  < 1 slower, > 1 faster) replaces the old action-time percentage, and Haste is simply a value ABOVE
+  1.0 - the direction nothing uses today. So when the user decides to add it, the column is already
+  there and the spell is a seed rather than a schema change.
+
+  What is still open is the COMBINATION rule, which is what the `gates_of` max() split was about: the
+  server currently takes the worst scale, on the stated ground that *"two slows do not compound into a
+  stop, and a haste never cancels a freeze"*. Under a factor that rule means a chilled target stays
+  chilled while hasted. Whether that is still wanted is a decision for whenever Haste is authored -
+  not a blocker now, and not something to settle in advance of the spell.
+
+**18. Berserk** (#50, INT 59). *"a power up support spell for melee players. This increases physical
+damage output and is shown by an additive orange glow and tint on the player (armor included) and
+should last 60s."* **60 s, overriding `Magic.cfg`'s 40.** The tint is the elemental-overlay mechanism
+from 4.47 in a new colour, so the status-overlay work already shipped covers it - but ADDITIVE, which
+chilled and poisoned are not.
+
+**19. Inhibition Casting** (#83, INT 180). *"disables the targetted player or entity from using any
+spells for 15s."* A casting lockout - a gate column on the status, refused at the cast gate the way
+the protections already refuse.
+
+### Whole systems not started
+
+**20. Invisibility** (#32, INT 30, 60 s). *"additively blends the player character with a
+white/yellow hue, making them slightly transparent and hides them from enemy players or entities.
+Footstep particles and sounds are not muted or hidden."* Two halves: a render treatment (additive,
+translucent) and a real visibility rule on the server. The footstep exception is the counterplay and
+is explicit.
+
+**21. Detect Invisibility** (#34, INT 30). *"to reveal players nearby (5x5 area from target tile)
+that are invisible."* Radius 2 from the AIM, not from the caster.
+
+**22. Confuse Language** (#42, INT 42). *"jumbles the players incoming and outgoing chat messages. It
+makes it impossible to see what other players are saying anywhere for 15s."* **15 s, overriding
+`Magic.cfg`'s 120.** Both directions of chat, and it is total.
+
+**23. Confusion** (#62, INT 75). *"makes spells harder to cast for 30s. Mostly just reducing their
+probability of casting."* The cast-success roll already exists (mastery, defaulting to 100 pending
+skills) - this is a modifier on it, so the hook is built.
+
+**24. Mass Confusion** (#71, INT 130). *"same as Confusion, except it's an AoE spell, in a 5x5 area
+from the target tile."*
+
+**25. Illusion** (#80, INT 150). *"targets a single entity and makes the entities they see, nameplate
+wise, show as friendly. So an enemy player would appear as a friendly player."* A PER-VIEWER
+nameplate lie - the faction shown to one player differs from the truth. Nothing in the client models
+per-viewer state today.
+
+**26. Mass Illusion** (#90, INT 180). *"same as Illusion just an AoE spell in a 5x5 area from the
+target tile."*
+
+**27. Illusion Movement** (#77, INT 160). *"a single target which inverts the players movements."*
+
+**28. Mass Illusion Movement** (#95, INT 200). *"an AoE spell like Illusion Movement, but in a 5x5
+area."*
+
+**29. Possession** (#26, INT 26). *"takes any top ground item and pulls it into their inventory as if
+they were standing on the tile and using pickup. This includes when another player is standing on
+said item. It's like a thief spell."* Not mind control - a remote pickup, and the pickup path exists.
+
+**30. Scan** (#67, INT 70). *"I am not 100% sure what this one does persay. I would assume it scans
+the area for enemy players and indicates players nearby - but a dive into what it is legacy wise is
+needed."* **The only one not specified.** Research the 1999 handler before authoring anything.
+
+**31. Armor Break** (#66, INT 97). *"an attack on players equipped items. This deals a small amount
+of damage but deals 25% total per item durability on 3 random items. So 4 strikes of this can
+potentially strip an item off of the player. This would be a side effect because when an Item breaks
+it is supposed to auto-unequip."* Damage plus a durability outcome. The auto-unequip on break is
+stated as an EXISTING rule the spell leans on - verify it actually exists before relying on it.
+
+### The build order, set by the user 2026-09-07
+
+1. **The six field spells (9-14)** - chosen first over everything else because one mechanic unlocks
+   all six and they are the whole INT 45-120 band, which is why the catalogue currently jumps from
+   Fire Ball to the mass spells with little between.
+2. **The four data-only spells (1-4)** - no engine work at all.
+3. **The four resolvers (5-8)** - PM's placement. The user said *"Field spells first, then the
+   resolvers"*, then later listed fields, data-only, statuses, system without naming them. Slotted
+   here to honour both; correct it if they meant later.
+4. **The five status spells (15-19)**, Haste excepted.
+5. **The twelve system spells (20-31)** - the user: *"which will be the harder of the bunch"*.
+
+**No release bump until the catalogue is complete.** User, 2026-09-07: *"we still need the remainder
+of the spells we talked about before any bump of versions."* That overrides every agent's standing
+proposal - `client_release` 0.1.3-alpha and any `server_release` move are held, not declined.
+
+### What this list changes about work already shipped
+
+Three of these reach backwards, and each is a separate change from the spell that revealed it:
+
+- **Blizzard gains splash along its corridor** (from 1).
+- **Escape loses its teleport** and keeps only cancel (from 6).
+- **`spells` gains `required_spirit`** (from 8), the first requirement that is neither INT nor level.
+
+---
+
+**4.51 A SPELL PAYS FLIGHT TIME ONLY IF SOMETHING FLIES FROM THE CASTER.** User, 2026-09-07, after
+the server measured the post-click path and found no removable latency:
+
+> "Yes beat_step_ms 0 should make non-projectile spells land instantly. But like ice strike, it
+> spawns items above the targeted tile area, it should do that instantly, the projectiles those
+> spawn should travel as they do now"
+
+**The distinction the schema was blurring.** `spells.beat_step_ms` is the CASTER-TO-TILE ramp: a
+beat's arrival is `chebyshev(caster, tile) * beat_step_ms`. It was applied unconditionally, because
+the server has no idea whether anything actually crosses that distance - travel is client display
+data. So a spell whose ice falls out of the sky over the aim was still charged for a seven-tile
+journey it never makes, which is what the user was feeling as "spells should be fairly instant".
+
+**THERE ARE TWO KINDS OF TRAVEL AND ONLY ONE OF THEM IS THE SERVER'S:**
+
+- **Caster-to-tile flight** - a bolt leaves the caster's hand and crosses the ground. This is real
+  distance, it is the delay the user explicitly accepts, and it is `beat_step_ms`.
+- **The fall onto the tile** - a shard spawns above its destination and drops. This costs the same
+  time wherever the caster is standing, it is authored in the ART (`spawn_point: target` plus
+  `fall_ms`), and the server must not charge for it a second time.
+
+**THE RULE:** `beat_step_ms` is 0 for any spell whose projectiles do not travel from the caster. The
+footprint then lands the instant the aim is clicked, and the client's own fall plays on top exactly
+as it does today. **Nothing about the fall changes** - no `fall_ms` is touched and no art is retimed.
+
+**The discriminator is the ART, per 4.33a**: the client's `travels_from_caster` / `spawn_point`
+already says which kind a spell is, and it is the only place that knows. The server's number is
+DERIVED from it - the same relationship the beat schedule already has with the authored volley.
+`beat_step_ms` on a falling spell is therefore not "tuned to 0", it is 0 because there is no distance
+to cross.
+
+**This is not the same lever as the +50% speed-up.** That moved `beat_step_ms` DOWN for four spells
+that genuinely fly (Fire Strike 50 -> 33, Energy Bolt / Magic Missile / Mass Magic Missile 42 -> 28).
+Those keep a ramp because something really does cross the ground. Setting a faller to 0 is a
+correction of kind, not a tuning of degree, and the two must not be conflated in a changelog.
+
+**Consequence worth stating plainly:** a falling spell's damage lands at t=0 while its shards are
+still visibly in the air. That is correct and it is what 4.44 already settled - `offset_ms` is an
+ARRIVAL time, the client launches early and stretches the flight to meet it. At 0 there is nothing to
+stretch, so the client draws the fall from the moment it hears about it.
+
+---
+
+**4.52 CACHE FIRST: a new wire field needs a REASON, not merely a need.** User, 2026-09-07, when the
+status pie timer turned out to want a number the client does not have:
+
+> "If we rely on cache more, we can mitigate sending a lot of information over the wire during
+> gameplay, so that needs to be taken into account instead of just expanding the wire, unless there is
+> a good reason for it"
+
+**The asymmetry that makes this a rule rather than a preference.** A wire field is paid per message,
+per entity, per update, for the life of the game. A cache row is fetched once, versioned, and
+invalidated only when the content changes. `entity_status_effects` is sent to EVERY observer of an
+entity whenever ITS WHOLE SET changes, so eight bytes added to `active_status_entry` is eight bytes
+multiplied by observers, by statuses, by every change, forever. The same eight bytes in
+`cache_resource::status_effects` is eight bytes once.
+
+**The order to try:**
+
+1. **Is it static content?** Then it belongs in the cache - the client already receives the status,
+   item, map and localization catalogues that way, and un-cached server content is the exception.
+2. **Is it derivable from something already sent?** Then derive it, and comment WHY rather than leaving
+   the derivation to look like a guess.
+3. **Only then the wire** - and say what makes it per-instance rather than per-definition. That IS the
+   good reason the rule asks for; a value that genuinely differs per application cannot be cached.
+
+**Where this already bites, and it is why the rule is recorded here rather than in a chat log:**
+
+- **The status pie timer** needs a duration to draw a fraction against, and `active_status_entry`
+  carries only `remaining_ms`. `status_effects` has no duration column at all - duration is authored
+  per-OUTCOME. So the question is whether any status is ever applied at two different durations. If
+  not, a cached `default_duration_ms` is exactly right and the wire stays untouched.
+- **The ground-field design (`plans/ground_fields.md` sect. 8)** puts `age_ms` AND `remaining_ms` on
+  every `ground_field_appeared`, per cell. A 5x5 Cloud Kill is 25 messages carrying two u32 timers
+  each. `age_ms` is genuinely per-instance and cannot be cached - it is the whole point of a stream-in
+  arriving mid-burn. `remaining_ms` may be derivable from a cached duration minus `age_ms`, which
+  would halve the timing payload. **Revisit before that packet is frozen.**
+
+**This does not retroactively condemn the existing wire.** The messages already shipped were designed
+before the rule was stated, and churning them to satisfy it is not worth the risk. It governs what is
+added from 2026-09-07 onward.
+
+---
+
+**4.53 EVERY STATUS HAS A BODY VISUAL. The icon bar is SELF-ONLY.** User, 2026-09-07, settling how a
+status is seen:
+
+> "You would never see someone elses icon, so that example is mute"
+> "Users can see other peoples statuses based on the visual indication of the players body. Every
+> status should have a visual indication"
+
+**Two surfaces, two audiences, and they are not interchangeable:**
+
+- **The status icon bar is YOURS ALONE.** It shows only your own statuses, with the pie timer and the
+  hover tooltip. Nobody ever sees another player's icon row.
+- **The BODY carries the status to everyone else** - a tint, an aura, or both. That is the only channel
+  through which one player reads another's state, so **a status with no body visual is invisible in
+  PvP**, and that is a bug rather than an omission.
+
+**The rule: every status must author a body visual.** Two mechanisms already exist and either satisfies
+it - an AURA (`status_effects.display_id`, drawn at the feet or overhead) and a TINT (a record in
+`data/statuses.json`, the colour overlay from 4.47 that covers the entity and its equipment). A status
+may carry both.
+
+**Coverage as of 2026-09-07 - all six are covered:**
+
+    chilled (freeze)          tint only    blue [110,170,235] a110
+    poison                    tint + aura  green [100,220,70] a110 + poison_cloud_small overhead
+    defense_shield            aura only    fire_ring_blue
+    greater_defense_shield    aura only    fire_ring
+    magic_protection          aura only    spin_slash
+    arrow_protection          aura only    summon_swirl
+
+**The five that will need one**, whose ICONS the user has already authored (so the icon existing is not
+evidence the body visual does): `berserk` - the user has specified it, *"an additive orange glow and
+tint on the player (armor included)"*; `immobile` (Hold Person / Paralyze, 4.50 items 15-16);
+`absolute_magic_protection` (item 3); `burning` and `electrocuted` (4.47's fire and lightning overlays,
+specified and not yet reachable because no spell applies them).
+
+**This wants a CHECK, not a convention.** A status shipping with no visual is silent in exactly the
+situation it matters - someone else looking at you - so it should be caught at boot the way an outcome
+whose kind lacks its required reference already is. The aura half is server-side
+(`status_effects.display_id`) and the tint half is client data, so neither side can validate it alone:
+the honest form is a client-side check once the status cache has arrived, warning by name. Not built.
+
+**MULTIPLE STATUSES ON ONE BODY: accepted as a trade-off, not a problem to solve.** User, 2026-09-07:
+*"The only time that becomes difficult is when a user holds more than one status but that becomes more
+of a trade off instead of a real issue."* The mechanisms already answer it and no work is owed:
+
+- **Tints do not blend - the highest PRIORITY wins** (`data/statuses.json`, chilled 20, poisoned 30).
+  Blending two overlays would produce a colour that means neither, so one reads clearly and the other
+  is carried by its aura or by the loser's own effects. This is why priority exists.
+- **Auras stack**, and rarely have to: the four wards share one `exclusive_group`, so a body carries at
+  most one ward aura plus whatever an elemental status adds.
+
+So a chilled, poisoned, warded player reads as one tint (poisoned, priority 30), one ward aura, and the
+poison cloud overhead. Legible, and lossy by design. **Do not build a blending or cycling scheme** - the
+user has explicitly accepted the loss.
+
+**A consequence for the elemental overlays (4.47):** they were framed as ELEMENTAL - chilled, poisoned,
+burning, electrocuted. This rule generalises them. A tint is now the default answer for any status
+without an aura, elemental or not, and `berserk` is the first non-elemental one the user has specified.
+
+---
+
+**4.54 SPEED IS A CUMULATIVE FACTOR WITH A FLOOR AT 0.25.** User, 2026-09-07, settling a composition
+rule that had been rewritten three times. Recorded because the reasoning is not recoverable from the
+code and the intermediate rules were each defensible.
+
+**The column.** `status_effects.speed_modifier_factor`, REAL, `NOT NULL DEFAULT 1.0 CHECK (> 0)`,
+replacing `speed_scale_pct`. It is a SPEED factor, not an action-time percentage, so the direction
+inverts as well as the units:
+
+    1.0 = normal      < 1.0 = slower      > 1.0 = faster
+
+The conversion from the old column is `100.0 / speed_scale_pct` - an inversion, not a rescale.
+`chilled` was 150 (the 1999 "+50% action time") and becomes **0.6667**, which is a 33% speed loss, not
+50%. The user confirmed 0.667 over 0.5: *"0.667 is fine for chilled."*
+
+**THE RULE, and it is the whole rule:**
+
+    factor = max(0.25, product of every live status's speed_modifier_factor)
+
+> "All multiplications should be cumulative. i.e. speed at 1.0, and we get a reduction of 50%, then
+> speed is now 0.5 - if we get another 50% reduction it's 0.25 and so on. The multiplication happens
+> on the actual current value not the base value"
+>
+> "Also, a minimum of 0.25 speed would avoid the full stop"
+
+**What this REPLACES, so nobody restores it.** The old rule was *"the WORST scale wins: two slows do
+not compound into a stop, and a haste never cancels a freeze"* - a selection, not a product. Under it a
+factor above 1.0 could never take effect at all, so **Haste would have been dead on arrival**. The user
+retired it knowingly, having been shown the compounding in their own example.
+
+**The user's earlier "increase first, then reduction" is satisfied automatically** and is not a
+separate rule - multiplication is commutative, so a cumulative product orders itself.
+
+**The floor is a GAME RULE, not a division guard.** Each factor is `CHECK (> 0)` so a product can never
+reach zero, and 0.25 sits comfortably away from it - there is no pathological divisor to defend
+against, and a defensive epsilon beside the floor would be two clamps with one reason. Immobility is
+the exclusive job of `blocks_move` (Hold Person, Paralyze, 4.50 items 15-16); it must never be
+reachable by stacking slows.
+
+**AUTHORING GUIDANCE, user 2026-09-07:** *"Most slowdowns should be less than 35% on actual average.
+Almost nothing should apply 50% reduction for speed."* So a slow is authored around **0.65-0.75**, and
+anything at or below 0.5 needs a reason. Chilled's 0.667 is the reference point, and it lands there by
+faithful conversion rather than by tuning - a good sign the 1999 numbers and the user's instinct agree.
+
+That guidance and the floor are coherent by arithmetic rather than by coincidence: at 0.667 apiece,
+two slows give 0.444 and three give 0.296, so **the floor is not reached until four stack**. It is a
+backstop against an unforeseen combination, not a number the game is expected to sit on.
+
+**Nothing authors above 1.0 today**, so the increase direction is unreachable until Haste (4.50 item
+17) exists, and no maximum was specified. These are facts about the DATA, not about the rule - the rule
+has no exceptions and no special case for movement.
+
+**STACKING IS UNREACHABLE BY CONSTRUCTION, NOT MERELY UNBUILT.** User, 2026-09-07: *"Chilled is
+actually one of the only statuses that slows users down in legacy and here."* Measured against the
+live rows and the remaining catalogue:
+
+- **`chilled` is the only status with any speed effect at all** - 1 of 6, verified by query; the other
+  five sit at exactly 1.0.
+- **It cannot stack with itself.** `max_stacks 1`, so a second chill from a different spell resolves
+  through `reapply_policy` (refresh or refuse) into the SAME entry rather than a second one. Four
+  spells apply it - Blizzard, Chill Wind, Ice Strike and the coming Ice Storm - and none of them can
+  produce two live chills on one target.
+- **None of the 31 remaining spells (4.50) is a slow.** Hold Person and Paralyze IMMOBILISE, which is
+  `blocks_move`; Haste is an increase; Berserk is damage; Confusion is cast chance. Checked one by one
+  against the user's own specs.
+
+So the cumulative product can only ever have one term below 1.0, and the 0.25 floor cannot be reached
+by any authored combination in the planned catalogue. **That is a reason to keep the rule simple, not a
+reason to doubt it** - it is one line, it is correct for the case that exists, and it stays correct if
+a second slow is ever authored. Do not spend anything defending a combination the data cannot produce.
+
+---
+
+**4.55 THE STATUS PIPELINE: cache-driven, server-authoritative, client-drawn and interpolated.** User,
+2026-09-07, stating it in one line after working through the countdown drift and the client-hang case:
+
+> "the client is cache driven, server authority, client drawn and interpolated regarding statuses"
+
+Four responsibilities, and every future status question is answered by asking which one it belongs to:
+
+- **CACHE-DRIVEN** - what a status IS comes from the content cache: its name, description, tint, aura,
+  polarity, numbers. Fetched once, versioned, never per-update (4.52).
+- **SERVER AUTHORITY** - what a status DOES and when it ends is the server's alone. It decides
+  application, refresh, expiry and removal, and `remaining_ms` is *"a hint, still recomputed
+  server-side on every broadcast, still never a timer"* (`protocol.h`). **The client must never expire
+  a status on its own.**
+- **CLIENT-DRAWN** - the icon, the pie, the tint, the aura and the tooltip are presentation, and the
+  client owns them entirely. Nothing about how a status looks travels the wire.
+- **INTERPOLATED** - between the server's snapshots the client ages its own copy. It does not poll and
+  the server does not stream.
+
+**Why this makes the periodic resync unnecessary**, which is what the discussion was really about. The
+client ages from an ABSOLUTE DEADLINE (`deadline = now + remaining_ms` seeded once at receipt, then
+`remaining = deadline - now`), not by subtracting frame deltas. That is immune to a client hang, a
+frame-rate change, alt-tab, a debugger breakpoint and a clamped delta - the wall clock ran while the
+client did not. The only residual error is clock-RATE difference between two machines, which is
+microseconds over a minute.
+
+And the case a deadline cannot cover - a status the server changed while the client was hung - is a
+MISSED EVENT rather than drift, which the transport already solves: this is TCP, so the message is not
+lost, it is delivered late, and `entity_status_effects` always carries the COMPLETE set so a late one
+is self-healing by construction.
+
+**So no resync cadence, no `total_ms` on the wire, no polling.** The user's proposed
+"divide the duration by N and resync" was the right instinct for a countdown that accumulates deltas;
+it is unnecessary for one that reads a deadline. Recorded so the idea is not re-proposed - it was
+declined for a reason, not overlooked.
+
+---
+
+**4.56 TARGET RESOLUTION: ENTITY -> TILE, with a one-tile tolerance.** User, 2026-09-07, reporting that
+tile-aimed spells *"miss when they should not"* and then specifying the fix precisely.
+
+**The fault, and it was NOT what it first looked like.** The four wards are tile-aimed (migration 0064),
+and the obvious theory was that a target steps off the tile during the 1280 ms wind-up. The real cause
+is more basic:
+
+> "For spells, usually the targeted entity rules over tile targetting, but entities are pixel perfect
+> selections not tile selections"
+
+**Entity picking is a pixel-perfect hitmask test, so the entity under the cursor and the TILE under the
+cursor are routinely different tiles** - a character sprite stands well above its own tile in an
+isometric projection, so clicking a chest resolves to the tile behind them. The ward was landing on a
+tile the target had never stood on. A systematic error, not a timing race, which is why the user said
+it misses when it should not rather than misses sometimes.
+
+**The conceptual model, which removes the confusion that produced two wrong designs:**
+
+> "The entity is a target by product of tile. Because all entities hold a tile, so if we target said
+> entity, that tile is the direct correlation. If no entity, then tile"
+
+**There is no such thing as entity targeting.** The aim is always and only a TILE; an entity is a way of
+CHOOSING which tile. A ward therefore stays a ground ward, footprints, scatter, corridors, the clip box
+and occupancy all keep operating on tiles unchanged, and 0064's purpose survives. A PM proposal to
+"apply to the entity directly, ignoring tiles" was rejected for exactly this reason.
+
+**THE ALGORITHM.** The aim carries both an entity id and a tile; at resolution:
+
+    no entity id           -> use the tile
+    else find THAT entity at the named tile
+        found              -> use that tile
+        not found          -> search the ADJACENT tiles for THAT SAME entity
+            found          -> use the entity's NEW tile
+            not found      -> fall back to the named tile
+
+**It is a ONE-TILE TOLERANCE, not a chase**, and the user gave the reason: *"That avoids having to lead
+your targets too much."* One tile is enough that a nameplate click is reliable against a walking target;
+two would make spells homing. Walk two tiles and the spell lands on the ground you aimed at.
+
+**Identity, not occupancy** - it is that specific entity by id, and another entity standing on the tile
+does not satisfy it. **"Mid-flight" is the same rule at arrival**, so a travelling spell re-checks when
+it lands rather than when it launched.
+
+**The capture happens at CAST, not at wind-up start**: *"The windup is the times that the casting player
+can change it's target. We capture the target (entity/tile) on cast not windup."* Our two-step cast arms
+first and aims on release, so this may already be correct - to be verified, not assumed.
+
+**It is GENERAL.** *"All spells that are tile based"* - Blizzard, Fire Ball, the strike spells and the
+wards all take the same resolution. Not a ward fix.
+
+**This requires the entity id on the aim message.** An earlier PM message claiming no id was needed was
+wrong: the tile-and-adjacent search cannot be done client-side, because only the server knows where the
+entity is at resolution time. So it is a client <-> server packet contract, agreed before either side
+writes.
+
+**IT IS A DELIBERATE, BOUNDED TRUST OF THE CLIENT - and that is the point, not a compromise.** User,
+2026-09-07:
+
+> "This is a fix a lot of helbreath private servers use to avoid leading/predicting the players
+> movement. If they said they clicked the enemy player or entity. And within reasonable doubt the
+> player did actually click, we give it to them. Giving that to everyone makes it fair instead of only
+> some people which would be a cheat"
+
+The server normally trusts the client for nothing. Here it accepts the client's CLAIM about what was
+clicked, and grants it if the claim is plausible - the entity is where the client said, or one tile
+away. **Do not "harden" this into a stricter check.** Without it, hitting a moving target is a skill of
+LEADING - and leading rewards low latency and prediction, which is a hardware and connection advantage
+rather than a player one. A player on a good connection lands their spells and a player on a bad one
+does not, for identical play. Handing the tolerance to everyone equally is what makes it fair; the
+alternative is that only some players effectively have it, which the user correctly calls a cheat.
+
+**The one-tile bound is what keeps it honest.** The client cannot claim an arbitrary target: the entity
+must genuinely be at or adjacent to the named tile at resolution, checked server-side by id. So the
+trust is bounded by the server's own view of the world, and the worst a lying client can buy itself is
+one tile - which is exactly the tolerance being granted on purpose.
+
+This is prior art from the Helbreath private-server community, not an invention, which is worth knowing
+if the behaviour is ever questioned as non-authentic: it is what players of this game expect.
+
+---
+
+**4.57 THE NO-DAMAGE ZONE GATES DAMAGE, NOT "OFFENSIVE".** User, 2026-09-07, ruling on a finding from
+migration 0079:
+
+> "This should be an exception. The damage gate should mitigate damage and damaging spells such as
+> poisons. But spells that are offensive but cause no damage are valid."
+
+**The finding that prompted it.** Cancellation is `spells.category 1` (offensive) - it has to be, so
+that the permission gates run and stripping an enemy's wards is judged like an attack. But the
+no-damage-zone gate (`world_runtime.cpp:4840`) also tests `category`, so **once a town is flagged a
+player could not strip their own wards in town**: a cleanse refused as though it were an attack.
+
+It is not fixable in data. Moving Cancellation to `category 0` clears the zone gate but also deletes
+BOTH permission gates, so a player could strip an enemy's wards with no permission check and no
+criminal brand - the opposite of what the user confirmed as correct. **The spell is genuinely
+offensive and harmless at once, and `category` is a single value.**
+
+**THE RULE: the gate asks whether the spell DEALS DAMAGE, not whether it is offensive.** Those are
+different questions and only the first is what a no-damage zone exists to prevent.
+
+**"Damaging" must include damage over time**, per the user naming poisons explicitly. So a spell is
+gated if any of its outcomes is `outcome_kind::damage`, OR applies a status that deals periodic damage
+(`poison`'s tick, and `burning` when it exists). A spell whose every outcome is `remove_status`,
+`apply_status` of a non-damaging status, `heal`, `restore_pool` or `create_item` is not gated.
+
+**AMENDED SAME DAY - the user chose an AUTHORED flag over a derived one:**
+
+> "We could mitigate all of this with a column flag, 'Castable in no damage zone' but that makes it
+> explicit instead of implicit."
+
+    spells.castable_in_no_damage_zone  INTEGER NOT NULL DEFAULT 0
+        CHECK (castable_in_no_damage_zone IN (0, 1))
+
+**DEFAULT 0 = not castable**, so a new spell is refused in a safe zone until someone deliberately says
+otherwise. That is the safe direction: a forgotten flag on a harmless spell is a missing convenience,
+while a forgotten flag on a damaging one would let it be cast in town.
+
+The PM had proposed DERIVING it - walk the outcomes, gate anything with a `damage` outcome or a
+damaging status rider, computed once at catalogue load. The user's explicit column is better and the
+reason generalises: a derived rule answers *"does this spell deal damage"*, but the actual question is
+*"is this spell allowed here"*, and those come apart the moment a design wants a damaging spell
+permitted or a harmless one refused. Deriving would force that intent to be smuggled in by adding or
+removing an outcome. Explicit also means the value is READABLE in the table rather than reconstructed
+by reasoning about a resolver.
+
+The cost is real and accepted: an authored flag can disagree with the outcomes it summarises, where a
+derived one cannot. That is what hard rule 9 exists for - the loader should warn when a spell with a
+`damage` outcome is flagged castable, and disable nothing, because the author may well have meant it.
+
+**THE CONSEQUENCE, named because the user is choosing it:** every offensive-but-harmless spell becomes
+castable inside a no-damage zone. That is Cancellation today, and from 4.50 it will be **Hold Person,
+Paralyze, Inhibition Casting, Confusion and Mass Confusion** - so a player could be immobilised,
+silenced or confused in a supposed safe area without a blow being struck. That may be exactly right
+(they cannot be killed there) or it may want a second gate later; the user has ruled on damage and this
+records what the ruling admits.
+
+**Unreachable today.** All 79 rows in `maps` carry `damage_allowed = 1` and a byte scan of all 79
+compiled maps found zero `nodamage` (0x08) tiles, so nothing changes in play until a town is flagged.
+That is why it is recorded rather than rushed.
+
+---
+
+**4.58 SAFE ATTACK MODE REPLACES PER-SPELL ALLY PROTECTION.** User, 2026-09-07, on being told Blizzard
+aimed at an ally would need a per-victim permission decision:
+
+> "I think the original game did not protect allies from spells, it relied on the user to use safe
+> attack mode, which then did skip allies. So, instead of our gated CTRL I would like to go back to
+> that. This also includes damaging yourself"
+
+**The model this replaces.** Today an ally is protected by DATA - `spells.can_target_friendly`, with
+`relationship.cpp` returning `needs_force` and the resolver skipping that victim silently unless the
+player holds Ctrl (4.36). So protection is a property of the SPELL, and the player's only say is a
+modifier held at the moment of release.
+
+**The model the user wants, which is the original's.** Protection is a property of the PLAYER: a
+persistent **safe attack mode**. With it ON, a cast skips allies. With it OFF, everything standing in
+the area takes the hit - **including the caster.** The spell stops deciding; the player does, and they
+decide it once rather than per swing.
+
+**Self-damage is explicitly part of it** - *"This also includes damaging yourself."* So safe mode OFF
+means your own Blizzard hurts you if you stand in it, which is 1999 behaviour and is the honest
+consequence of an area spell that does not know who cast it.
+
+**What is NOT deleted - AMENDED, and the amendment reverses this paragraph's original argument.** This
+entry first argued that the columns should keep expressing what a spell is FOR - that Heal should keep
+`can_target_enemy 0` because healing a foe is not a thing the spell does. **The user then ruled
+otherwise**, in two steps:
+
+> "The column and functionality can stay, but the gameplay should change"
+> "All spells become flag 1 on those columns"
+
+So the columns and every line of code that reads them SURVIVE - nothing is deleted - but the data goes
+uniform (`world.db` 0082, all 34 rows at 1/1/1) and they stop constraining anything. **Protection is
+the player's mode, and only the player's mode.** The original paragraph is kept above so the reversal
+is visible rather than looking like the entry always said this.
+
+**A measurement that made the change cheaper than it looked:** `can_target_enemy` is **loaded and never
+read** - the whole tree contains exactly two mentions, the load in `spell_service::load` and the struct
+member. So "a player can now heal an enemy" was ALREADY true in the running game; 0082 does not enable
+it, it stops the data claiming otherwise. Its two siblings have three read sites between them.
+
+**THE ORDERING IS A HARD CONSTRAINT, not a preference.** Setting `can_target_self 1` on 23 offensive
+spells makes the caster a valid victim of their own spell, and the self-skip in `apply_spell_beat` is
+the only thing that has ever kept them out of their own blast. Safe mode defaults ON - but until the
+server's half exists there is no ON to default to. **A world.db at v82 under a pre-safe-mode server has
+unavoidable self-damage on every offensive spell, with no toggle to turn it off.** 0082 and the
+safe-mode code land in the same change set, or 0082 waits.
+
+**The toggle already half exists.** `in_game_screen.cpp:7792` toggles `m_force_attack` and
+`force_attack_armed()` ORs it with `m_context.ctrl_down`; the state rides as `ctrl_attack` on both the
+melee swing and `spell_release_request`. So this is an INVERSION and a rename rather than new
+machinery - and the field's meaning changes without its size changing, which is still a packet
+contract both sides land together.
+
+**Default ON**, matching the original: a new player is protected until they choose otherwise.

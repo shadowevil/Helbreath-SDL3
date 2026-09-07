@@ -163,7 +163,7 @@ a time.
 | `state.entity` | `entity_appeared`, `entity_left` |
 | `audio.sound` | `sound_play` |
 | `visual.damage` | `damage_number` |
-| `visual.effect` | `effect_start`, `spell_start` |
+| `visual.effect` | `effect_start`, `effect_stop`, `spell_cast_begin`, `spell_cast_resolved`, `spell_cast_cancelled`, `spell_cancel_sent`, `spell_start`, `spell_shot`, `cast_beat`, `shot_timing` |
 | `net.packet` | `packet_in`, `packet_out` |
 | `chat.message` | `chat_line` |
 | `ui.screen` | `screen_changed` |

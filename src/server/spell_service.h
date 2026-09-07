@@ -1,8 +1,10 @@
 #pragma once
 
 #include "shared/db/database.h"
+#include "shared/game/damage.h"
 #include "shared/game/spell.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <limits>
 #include <string>
@@ -35,6 +37,134 @@ inline constexpr int spell_beat_step_fallback_ms = 80;
 // even a ONE-tile ramp, so it is authoring nonsense rather than a schedule.
 inline constexpr int max_beat_offset_ms = std::numeric_limits<std::uint16_t>::max();
 
+// --- WHAT AN OUTCOME DRAWS (world.db spell_outcomes.emits_beats; design/plans/spells.md 4.42) ---
+//
+// A separate question from what the outcome DOES, and the only thing an outcome may now say about its own
+// appearance - the visual is otherwise DERIVED from the damage footprint (4.33). None of these three modes
+// changes application by a single tile: the damage, the hit caps, the chance roll, the occupancy graze and
+// the spell_hit readout are identical whichever is authored. They change the PICTURE ONLY.
+//
+// The column exists because the derivation has no other way to express an animation that is narrower than
+// its payload, and there are exactly two shapes of that:
+//
+//   `none`          - the outcome is invisible and something ELSE in the set draws. Energy Bolt's radius-1
+//                     splash: nine damaged tiles, no bolts, because its aimed outcome already drew the one
+//                     bolt the spell is. Useless on an AREA-ONLY spell, whose box is its only outcome - a
+//                     spell set entirely to `none` draws nothing at all.
+//   `per_tile`      - the historical behaviour and every pre-0063 row: one beat per damaged tile. Correct
+//                     for a spell whose picture really is a field of impacts, which is Blizzard's storm.
+//   `single_at_aim` - ONE beat, at the resolved aim tile. The answer for an AREA-ONLY spell that depicts a
+//                     single event over a wide footprint - one gust, one meteor, one quake. Chill Wind is
+//                     two radius-2 outcomes, so `per_tile` drew 25 little gusts and `none` would have
+//                     drawn nothing; this is the mode it needed (user, 2026-09-06).
+//
+// The set is CLOSED. An unknown value is authoring or a schema that has run ahead of this code, never a
+// fourth behaviour, and the loader repairs it to `per_tile` - the same direction the absent column falls,
+// and for the same reason: an outcome that silently stopped drawing is far harder to diagnose than one
+// that draws too much.
+inline constexpr int beat_mode_none = 0;
+inline constexpr int beat_mode_per_tile = 1;
+inline constexpr int beat_mode_single_at_aim = 2;
+
+[[nodiscard]] inline constexpr bool is_known_beat_mode(int mode)
+{
+	return mode == beat_mode_none || mode == beat_mode_per_tile || mode == beat_mode_single_at_aim;
+}
+
+// --- MULTI-STRIKE (world.db spell_outcomes.strike_count / scatter_radius; spells.md 4.48) ---
+//
+// An outcome used to be ONE point with ONE radius around it, so "three strikes somewhere in a 9x9, each
+// splashing" was unexpressible - it needs two radii and a count. These are the defaults that mean "not a
+// multi-strike outcome", and they are chosen so that EVERY ROW WRITTEN BEFORE THE COLUMNS EXISTED IS
+// UNCHANGED BY CONSTRUCTION: a count of 1 scattered over nothing is the single point the resolver has
+// always taken, and the resolver does not even enter the multi-strike path for it.
+inline constexpr int strike_count_single = 1;
+inline constexpr int scatter_radius_none = 0;
+// THE PER-STRIKE STAGGER (world.db spell_outcomes.strike_step_ms). 0 = every strike is due at its own
+// tile's distance ramp and nothing else, which is exactly the volley 4.48 shipped with.
+inline constexpr int strike_step_none_ms = 0;
+// THE PER-STRIKE HIT CAP (world.db spell_outcomes.max_hits_per_target_per_strike). 0 = uncapped, the same
+// convention spells.max_hits_per_target_per_tick / _total already use.
+inline constexpr int hits_per_strike_uncapped = 0;
+// The most sub-strikes one outcome may author. DERIVED, not chosen: each strike is exactly one beat
+// (4.48), and one spell_cast_resolved carries at most hb::shared::net::max_spell_beats of them, so a count
+// above that cannot be DRAWN however faithfully it is resolved - and the applications it would schedule
+// grow as count x (2 x radius + 1)^2, which is where an authoring typo stops being a wide spell and starts
+// being a stalled world loop. spell_service.cpp static_asserts the two numbers agree; the value is
+// restated here rather than included, exactly as max_beat_offset_ms restates the wire field's width.
+inline constexpr int max_strike_count = 256;
+
+// --- WHAT MULTI-STRIKE MEANS, IN ONE PLACE ---
+//
+// `scatter_radius` is a HALF-EXTENT like every other area in this schema, so it names a SQUARE around the
+// outcome's anchor (the aim, or the caster for a caster-centred target). Two rules hang off the pair and
+// both are load-bearing:
+//
+//   1. THE STRIKES land inside the SCATTER square - `strike_count` of them, rolled ONCE per cast.
+//   2. THE OUTCOME'S WHOLE DAMAGED AREA IS THE BOX max(scatter_radius, radius), and each strike's own
+//      `radius` splash is CLIPPED into THAT box (PM, 2026-09-07). Without a clip, "a 3x3 damage area with
+//      splash damage per strike" - the user's own words for Energy Strike - is a contradiction, because
+//      scatter 1 plus splash 1 would damage a 5x5. With it, one number the user can name IS the size the
+//      player was promised.
+//
+// WHY THE BOX IS THE MAX AND NOT THE SCATTER ALONE (amended PM, 2026-09-07, the same day the clip
+// landed). The first spelling of rule 2 made the scatter square the damaged area outright, which reads
+// identically for every spell whose scatter is the wider of the two - and that is every row seeded to
+// date. It cannot express "multiple hits on a single tile but spread damage as well" (user, on Mass
+// Lightning Arrow): multiple hits on ONE tile is scatter 0, a scatter-only box is then one tile, and the
+// splash that was supposed to spread is clipped away entirely. `scatter_radius` was quietly carrying two
+// jobs - where the strikes land, and how big the damaged area is - which coincide only while it is the
+// larger number. Taking the max splits the jobs without adding a column and without a special case at
+// scatter 0, which would have left the general case (any radius above the scatter) wrong.
+//
+// THE AMENDMENT MOVES NO TILE ON ANY ROW SEEDED SO FAR. All eight multi-strike outcomes in world.db have
+// radius <= scatter_radius, so max(scatter_radius, radius) is scatter_radius and the box is byte-identical
+// to the scatter-only one (verified against the live world.db, 2026-09-07).
+//
+// A strike near the edge of the box therefore splashes INWARD only. Nothing wraps and nothing extends.
+// The map bound still applies on top of this, the way it always has for a footprint tile.
+
+// THE DAMAGED AREA'S HALF-EXTENT, as ONE named expression rather than a `std::max` open-coded wherever a
+// footprint is needed. Both numbers are authored, neither is derived from the other, and the box is
+// simply the wider reach of the two: the scatter when the strikes spread further than they splash, the
+// splash when a concentrated volley still spreads damage.
+[[nodiscard]] inline constexpr int strike_box_radius(int scatter_radius, int splash_radius)
+{
+	return std::max(scatter_radius, splash_radius);
+}
+
+// --- THE CORRIDOR'S PER-STEP SPLASH (spell_outcomes.radius on a line_caster_to_target row) ---
+//
+// `radius` used to be read on exactly two of the five targets - the two areas - and was SILENTLY INERT on
+// a corridor: collect_line_tiles took the spell's line columns and never looked at the outcome at all.
+// That is why "Blizzard still does not have splash damage" was true no matter what the row said (user,
+// 2026-09-07), and why Earth Shock Wave's "damage and splash damage along the way" (decision 4.50 item 1)
+// was unexpressible. It is now honoured: each Bresenham step's tile carries a SQUARE of half-extent
+// `radius`, and the squares union along the path.
+//
+// IT IS A UNION WITH THE 1999 PLUS, NEVER A SECOND HELPING OF IT. `spells.line_width_tiles` already
+// widens the same corridor - a four-arm PLUS of that half-width at every step - so the two columns
+// describe one footprint from two directions and a naive "push the square as well" would push the plus's
+// five tiles TWICE per step and double the damage on the corridor's spine. The resolver emits the square
+// and then only the arms that reach BEYOND it, so:
+//
+//   - `radius` 0 is the plus alone: the same tiles in the same order as before this existed;
+//   - `radius` >= `line_width_tiles` subsumes the plus entirely (a radius-1 square IS the width-1 plus
+//     plus its four diagonal corners), and the width column goes inert on that spell;
+//   - `radius` < `line_width_tiles` keeps the arms that stick out past the square.
+//
+// STEPS STILL OVERLAP EACH OTHER, and that stays the mechanic it always was (collect_line_tiles): an
+// entity standing in the corridor really is rolled once per step that covers it. Only the WITHIN-a-step
+// double-count is excluded, because it would be a new rule wearing an old one's name.
+inline constexpr int line_splash_none = 0;
+// THE CEILING, DERIVED rather than chosen, exactly as max_strike_count is. A corridor's cost grows as
+// steps x (2 x radius + 1)^2 - far faster than an area outcome's, which is why the corridor gets a bound
+// the two area targets never needed - and one step's splash square alone cannot be DRAWN once it exceeds
+// the whole beat schedule. 15 x 15 = 225 fits hb::shared::net::max_spell_beats; 17 x 17 = 289 does not.
+// spell_service.cpp static_asserts that against the wire constant, so if either number moves the build
+// stops there instead of a typo quietly stalling the world loop.
+inline constexpr int max_line_splash_radius = 7;
+
 // One entry of a spell's outcome set (world.db spell_outcomes): what actually happens, to whom, for how
 // much. Named, typed fields rather than value1..valueN - the 1999 file gave m_sValue4 eight incompatible
 // meanings and nothing in the data said which applied.
@@ -51,7 +181,14 @@ struct spell_outcome_def
 	int target = 0;          // hb::shared::game::outcome_target
 	int pool = 0;            // hb::shared::game::stat_pool - WHICH vital restore_pool / drain_pool moves.
 	                         // Read by those two kinds ONLY; `heal` is HP-only and ignores it (spells.md 4.38).
-	int radius = 0;          // tiles, for the two area targets; 0 = the single tile
+	int radius = 0;          // tiles, for the two area targets; 0 = the single tile. On a MULTI-STRIKE
+	                         // outcome it means something narrower and is read on every target: each
+	                         // STRIKE's own splash, clipped to the max(scatter_radius, radius) box - so
+	                         // it is also half of what SIZES that box (see the block above). On a
+	                         // LINE_CASTER_TO_TARGET row it is the PER-STEP splash: every Bresenham step
+	                         // carries a square of this half-extent, unioned with the 1999 plus and with
+	                         // each other along the path (see the corridor block above). It was inert
+	                         // there until 2026-09-07 and 0 still means exactly what it meant then.
 	int chance_pct = 100;    // rolled PER TARGET (the original's per-target resistance roll inside the loop)
 	int roll_group = 0;      // 0 = always applies; a non-zero group is one weighted pick-one, resolved ONCE
 	                         // per cast in resolve_spell_cast - the loser is never scheduled, so it
@@ -72,19 +209,61 @@ struct spell_outcome_def
 	int creature_id = 0;
 	int quantity = 1;
 	bool grants_experience = false; // 1999 paid experience for the AIMED roll only, never for splash
-	// WHETHER THIS OUTCOME IS DRAWN (spells.md 4.42). The visual is still DERIVED from the damage data
-	// (4.33); this is the one thing an outcome may now say about itself - "apply me, do not draw me". 0
-	// emits no beat and therefore no projectile, while the damage, the caps, the chance roll and the
-	// spell_hit readout all run exactly as they would with 1.
+	// HOW THIS OUTCOME IS DRAWN: one of beat_mode_none / beat_mode_per_tile / beat_mode_single_at_aim,
+	// read from the `emits_beats` column (see the block above the struct for what each mode is for).
 	//
-	// It exists because the derivation has no other way to express a narrow animation over a wider
-	// payload: Energy Bolt's radius-1 splash is nine tiles and drew nine bolts for a spell the user
-	// describes as a single cast. It is PRESENTATION ONLY and must never gate application.
+	// NAMED FOR THE MODE, NOT FOR THE COLUMN, deliberately: while this was a bool, `if
+	// (outcome.emits_beats)` was the natural way to ask "does it draw?", and that spelling stays
+	// compilable but silently WRONG once 2 exists - it reads true for a mode whose whole point is that it
+	// does not draw per tile. A rename makes every existing use site a compile error the author has to
+	// look at, which is the only reliable way to find them.
 	//
-	// DEFAULTS TO TRUE, including when the column is absent - an outcome that silently stopped drawing is
-	// far harder to diagnose than one that draws too much, so the failure is toward the visible side.
-	bool emits_beats = true;
+	// PRESENTATION ONLY, in every mode. It must never gate application.
+	int beat_mode = beat_mode_per_tile;
+	// --- MULTI-STRIKE (world.db migration 0072; spells.md 4.48). See the block above the struct. ---
+	//
+	// The pair is read together and never apart: `strike_count` sub-strikes are scattered inside the
+	// `scatter_radius` square around this outcome's anchor, each splashing `radius` around itself, clipped
+	// to the strike_box_radius() box. The defaults are exactly today's single point, and the resolver checks
+	// is_multi_strike() rather than either field on its own - so a row that authors neither never reaches
+	// a line of the new path and cannot be changed by it.
+	int strike_count = strike_count_single;   // >= 1 (schema CHECK), clamped to max_strike_count at load
+	int scatter_radius = scatter_radius_none; // >= 0 (schema CHECK), tiles, a half-extent
+	// --- THE STAGGER, AUTHORED (world.db migration 0073; supersedes the derived one 4.48 shipped) ---
+	//
+	// Milliseconds added per STRIKE, in roll order: strike i is due at its own tile's distance ramp PLUS
+	// i * this. 0 reproduces the derived behaviour exactly, so every row that does not author it is
+	// unchanged.
+	//
+	// WHY IT IS A COLUMN AND NOT DERIVED. 4.48 said the stagger was free: beat_offset_of_tile ramps by
+	// Chebyshev distance from the caster, so a strike that scattered further out is simply due later, and
+	// no column was needed. That reasoning is arithmetically true and was wrong in practice, because the
+	// spread it produces is bounded by the SCATTER, not by the volley. Inside Lightning Strike's 5x5 the
+	// reach differs by at most 2 tiles - about 80 ms at the seeded beat_step_ms of 40 - and 80 ms across
+	// six strikes reads to a player as one simultaneous flash (user, 2026-09-07: "Lightning strike happens
+	// all at once instead of like Mass Magic Missile"). A derived stagger also SHRINKS as the scatter
+	// tightens, which is backwards: the tighter the volley, the more the eye needs the strikes separated
+	// in time to count them at all. So the rhythm of a volley is now authored next to the volley.
+	//
+	// IT IS ADDED TO THE RAMP, NEVER SUBSTITUTED FOR IT. The ramp is the flight from the caster and it is
+	// still real; this is when each strike is THROWN. Both terms go into one expression, because an
+	// offset_ms is an ARRIVAL time (4.44) and the damage deadline is the same number - the picture and the
+	// damage cannot be allowed to drift apart over a long volley any more than over a short one.
+	int strike_step_ms = strike_step_none_ms; // >= 0 (schema CHECK), clamped to max_beat_offset_ms at load
 };
+
+// IS THIS OUTCOME MULTI-STRIKE? The one predicate the whole change is gated on, written once so the
+// question cannot be asked two slightly different ways in two places.
+//
+// EITHER field alone is enough. A `scatter_radius` above 0 with a count of 1 is a legitimate authoring -
+// one strike landing somewhere random in a square, which is exactly Lightning Strike's "a volley in a
+// random radius 2" with the volley turned down to one - and it must take the scattered path, not the
+// aimed one. The inverse pair (count above 1, scatter 0) is equally legal and means N strikes stacked on
+// the anchor tile.
+[[nodiscard]] inline constexpr bool is_multi_strike(const spell_outcome_def& outcome)
+{
+	return outcome.strike_count > strike_count_single || outcome.scatter_radius > scatter_radius_none;
+}
 
 // One spell (world.db spells + its outcome set): everything needed to decide whether a cast may happen,
 // what it costs, how it sequences, and what it then does. Nothing about what it LOOKS like - that is the
@@ -135,13 +314,36 @@ struct spell_definition
 	int area_y_tiles = 0;
 	int line_start_tiles = 0;   // first line step resolved
 	int line_length_tiles = 0;  // last line step resolved
-	int line_width_tiles = 0;   // half-width around each step (1 = the four-arm plus the original walks)
+	// HALF-WIDTH AROUND EACH STEP, as the 1999 four-arm PLUS (1 = the plus the original walks). It is NOT
+	// the only column that widens a corridor any more: spell_outcomes.radius carries a per-step SQUARE and
+	// the two are unioned, so this one only decides the arms that reach past that square. On a row whose
+	// radius is >= this, it contributes nothing at all (see max_line_splash_radius above).
+	int line_width_tiles = 0;
 
 	int tick_count = 1;         // 1 reproduces 1999 exactly (one instant resolution)
 	int tick_interval_ms = 0;
 	int hits_per_tick = 1;
 	int max_hits_per_target_per_tick = 0; // 0 = uncapped
 	int max_hits_per_target_total = 0;    // 0 = uncapped
+	// --- THE PER-STRIKE HIT CAP (world.db migration 0073; user, 2026-09-07) ---
+	//
+	// The most times ONE STRIKE may hit ONE target. 0 = uncapped, like its two siblings above. The user's
+	// rule, verbatim: "The hits are per spawned projectile per target. So if a target is hit by multiple
+	// projectiles, hits can be more than 2." A strike IS a spawned projectile - one strike, one beat, one
+	// sprite (4.48) - so the cap is scoped to it and the counter restarts at each strike.
+	//
+	// IT SITS ON THE SPELL, BESIDE THE OTHER TWO, even though a strike belongs to an outcome (PM,
+	// 2026-09-07). Splitting one family of caps across two tables is worse than one number reaching down
+	// a level, and all three are read at the same point in apply_spell_beat.
+	//
+	// IT COMPOSES WITH THEM, it does not replace them. _per_tick and _total span the WHOLE cast - every
+	// outcome and every strike of it; this one is counted per (outcome, strike, target). All three are
+	// tested and the tightest wins.
+	//
+	// ON A NON-MULTI-STRIKE OUTCOME the whole outcome is one strike, so this reads as "per outcome, per
+	// target" - which is NOT the same as _per_tick unless the spell has exactly one outcome, since
+	// _per_tick also counts what every OTHER outcome landed on that target.
+	int max_hits_per_target_per_strike = hits_per_strike_uncapped; // 0 = uncapped
 	bool retarget_each_tick = true;       // resolve the target set FRESH at each tick
 
 	bool can_target_self = false;
@@ -159,7 +361,7 @@ struct spell_definition
 
 // One entry of the status catalog (world.db status_effects). The GATE columns are the design move: a row
 // that only combines them is DATA and needs no code - blocks_move + blocks_cast IS Paralyze, a bare
-// speed_scale_pct of 150 IS the 1999 Frozen, tick + damage_floor_hp IS Poison. Only a gate that is not
+// speed_modifier_factor of 0.667 IS the 1999 Frozen, tick + damage_floor_hp IS Poison. Only a gate not
 // yet a column is CODE.
 struct status_effect_definition
 {
@@ -174,19 +376,50 @@ struct status_effect_definition
 	bool blocks_attack = false;
 	bool blocks_cast = false;
 	bool blocks_pickup = false;
-	int speed_scale_pct = 100;  // 150 = acts 50% slower
+	// A FACTOR ON THE ENTITY'S SPEED (world.db 0078): 1.0 normal, 0.5 half speed, 1.5 half again as fast.
+	// It replaced `speed_scale_pct`, an ACTION-TIME percentage where 150 meant "an action takes 150% as
+	// long" - so BOTH the units and the direction inverted, and 150 became 0.667 rather than 1.5 or 0.5.
+	// world_runtime's status_gates turns it back into an action-time multiplier once, for the cadences.
+	double speed_modifier_factor = hb::shared::game::speed_modifier_factor_normal;
 	int damage_floor_hp = 0;    // 1 = its own ticks never kill (poison's rule)
 	// THE FIRST TWO COLUMNS A STATUS MOVES A NUMBER WITH (design/plans/spells.md 4.39). Everything above
 	// this line gates an ACTION; these change a COMPUTED VALUE, which is a different kind of column and
 	// the reason the milestone that added them was "build the first read".
 	//
 	// They compose differently on purpose, and the difference is the design: defense_bonus SUMS across
-	// every live status (two shields stack, in the same unit as items.defense) while magic_damage_pct
-	// MULTIPLIES (two 70% cuts leave 49%, never 40%) - so neither can be pushed past its own limit by
-	// piling statuses on, and neither needs a cap of its own to be safe.
+	// every live status (two shields stack, in the same unit as items.defense) while two PROTECTIONS
+	// compose by multiplying what each one LETS THROUGH (two 30s leave 0.7 * 0.7 = 49% of the hit, so they
+	// read as 51% protected and never as 60%) - so neither can be pushed past its own limit by piling
+	// statuses on, and neither needs a cap of its own to be safe. status_magic_damage_scale() is where that
+	// composition lives, and world_runtime.h states why addition was rejected.
 	int defense_bonus = 0;      // flat, same unit as items.defense; SUMS across live statuses
-	int magic_damage_pct = hb::shared::game::magic_damage_pct_unchanged; // MULTIPLIES; 100 = unchanged
 	std::string display_id;     // the AURA art key; VISUAL ONLY, never validated here (like spells.display_id)
+
+	// WHAT THIS STATUS DOES TO A DAMAGE PASS, keyed by the ASPECT it acts on (world.db 0078's
+	// status_effect_damage_modifiers). This replaced four columns - two protections and two damage factors
+	// - because the user wants fire, poison, electric, water, air, earth, blood, shadow and light to cost
+	// an enum value and a row rather than a column each.
+	//
+	// SPARSE, AND THE SPARSENESS IS PART OF THE CONTRACT: a status carries an entry only for an aspect it
+	// actually moves, so "no entry" and "an entry holding the defaults" mean the same thing and neither
+	// this loader nor any reader may expect one entry per aspect. Today the whole catalogue holds ONE
+	// entry (magic_protection, on `magic`).
+	//
+	// A VECTOR RATHER THAN A MAP because it is read on the damage path with typically zero or one element
+	// - scanning two pairs beats hashing an enum, and the vector is empty for every status that moves no
+	// damage at all, which is all but one of them.
+	struct damage_modifier
+	{
+		hb::shared::game::damage_type aspect = hb::shared::game::damage_type::none;
+		// percent of a matching pass STOPPED: 0 takes it in full (the default), 100 is total immunity.
+		int protection_pct = hb::shared::game::magic_protection_pct_none;
+		// A DECLARED FORWARD SLOT, and the one that points the OTHER WAY: protection blunts a pass coming
+		// IN, this scales a pass the carrier DEALS. 1.0 normal, above is harder, 0 deals nothing. Nothing
+		// reads it until Berserk (spells.md 4.50 item 18) is authored, and it is loaded and range-checked
+		// anyway so an authored value is validated on the day it is seeded, not the day it is first read.
+		double damage_modifier_factor = hb::shared::game::damage_modifier_factor_normal;
+	};
+	std::vector<damage_modifier> damage_modifiers;
 };
 
 // Loads the spell catalog, its outcome sets and the shared status catalog from world.db (the static

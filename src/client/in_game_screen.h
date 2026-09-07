@@ -25,6 +25,8 @@
 #include "light_field.h"      // the per-sprite sampling of the same emitters the light layer draws
 #include "light_source.h"
 #include "shadow.h"
+#include "status_icon_bar.h" // the status icon row above the action bar (+ its hover tooltip)
+#include "status_overlays.h" // the colour a status casts over the entity carrying it (spells.md 4.47)
 #include "sound_bindings.h" // what plays each sound (creature/action, weapon class, named events)
 #include "tile_atlas.h"
 #include "tile_variant.h"
@@ -83,6 +85,43 @@ struct ground_item
 	std::string item_name;                 // internal name (title-cased for the Alt label)
 };
 
+// ONE ENTITY'S STATUS BODY OVERLAY, mid-fade (spells.md 4.47, and the user's 2026-09-06 "the status
+// tints should fade in and fade out"). The tint itself is stateless - resolved from the entity's live
+// status list every frame - but a FADE is not: it is a value that has to remember where it was, and it
+// has to outlive the status it belongs to, because the ebb happens after the status is gone.
+//
+// TWO THINGS END A STATUS AND THEY REACH THE CLIENT DIFFERENTLY, so the fade-out is driven by both:
+//
+//  - it RUNS OUT. The server told us remaining_ms when it applied, so the ramp can be ANTICIPATORY -
+//    `level` follows the countdown down and reaches 0 as the status ends, rather than only starting to
+//    ebb once the expiry message lands. The countdown copy here is aged locally for exactly that, and
+//    for nothing else: it is the "display hint for a countdown ring" handle_status_effects sanctions,
+//    never a timer that decides anything. The status is still dropped by the server's word alone.
+//  - it is REMOVED EARLY - Cancellation, Cure, death, a warp. There is no warning at all, so nothing
+//    can anticipate it. The status simply LEAVES the entity's list, `target` snaps to 0, and the same
+//    fall rate carries the colour off.
+//
+// Both cases run through one line of arithmetic (`level` easing toward `target`), which is why the
+// early removal needs no special case: it is the scheduled ramp with a target that arrived early.
+struct status_overlay_fade
+{
+	// The colour being painted, HELD AFTER THE STATUS IS GONE so the ebb has something to draw. Alpha 0
+	// with level 0 is "this entity has never had one", which is every entity most of the time.
+	color overlay{0, 0, 0, 0};
+	int priority = 0;                // the winning status's priority, to decide a mid-fade swap
+	std::uint16_t status_id = 0;     // which status this colour came from (0 = none)
+	float level = 0.0f;              // 0 = invisible, 1 = the authored alpha. Multiplies overlay.a.
+	double fade_in_seconds = 0.0;    // the winning entry's authored ramps, copied so the ebb survives
+	double fade_out_seconds = 0.0;   // the status leaving the list (the authored value is gone with it)
+	// WHEN the winning status runs out, seeded ONCE from the packet's receipt time - an absolute deadline
+	// rather than a value stepped down per frame, for the reason status_icon_bar.h sets out: the frame
+	// loop caps and then DISCARDS its accumulator, so a subtracting countdown loses whole seconds across
+	// a hang and a status would fade early or outlive its fade.
+	std::chrono::steady_clock::time_point expires_at{};
+	bool timed = false;                // false = no countdown known: hold at full until the status leaves
+	std::uint32_t seeded_revision = 0; // which entity_status_effects the deadline was read from
+};
+
 // A remote entity the server streams into our interest area - a player OR a creature/npc - stored
 // polymorphically so the correct shared subclass drives its animation clock. is_creature selects the
 // renderer (creature_renderer vs player_renderer): display_id alone cannot, since display_id 0 is both
@@ -120,6 +159,19 @@ struct remote_entity
 	// every frame rather than registered anywhere, so it lives and dies with this record and warp, death
 	// and leaving view need no handling of their own. Sprite tint and overhead icons are still to come.
 	std::vector<hb::shared::net::active_status_entry> statuses;
+	// The BODY OVERLAY that set is currently painting, and how far along its fade is (spells.md 4.47).
+	// It lives on the entity for the same reason last_animation_step does - see that note: object ids are
+	// recycled, so a side map keyed by one outlives its entity and a new entity inheriting a retired id
+	// would inherit a half-faded tint with it. Here the fade dies with the record, exactly like the aura.
+	status_overlay_fade status_fade;
+	// Bumped on every entity_status_effects for this entity. The fade re-seeds its countdown copy from
+	// the message when this moves, which is the only thing that distinguishes "the server just told us
+	// 4 s remain" from "we have been counting down locally for 4 s". See status_overlay_fade.
+	std::uint32_t statuses_revision = 0;
+	// When that message was TAKEN DELIVERY OF, which is what the fade's deadline is measured from. The
+	// revision says a fresh number arrived; this says when, and the two together are what let the fade
+	// hold an absolute deadline instead of a value it has to step down every frame.
+	std::chrono::steady_clock::time_point statuses_received_at{};
 	// Last animation STEP the footstep watcher saw, so it can fire on a CHANGE (update_footstep_sounds).
 	// It lives on the entity rather than in a side map keyed by object id: object ids are recycled by the
 	// server, and a side map outlived its entity on every removal path but one - so a new entity landing
@@ -317,6 +369,16 @@ private:
 		// strength 0 by default, which is also how "this renderable casts nothing" is carried - a ground
 		// item and a rain streak never resolve a caster point, so they never get a projection
 		shadow_projection shadow_cast{0.0f, 0.0f, 0.0f};
+		// THE STATUS OVERLAY this entity draws, already resolved to a single colour (spells.md 4.47).
+		// ALPHA 0 IS "none", which is every renderable that is not an entity and every entity carrying no
+		// overlaying status. It is carried as a colour rather than an index into a pool - the pattern the
+		// worn list and the auras use - because a colour IS four bytes: the pool would cost an int of
+		// exactly the same width, plus an indirection, plus a container to keep alive.
+		//
+		// Resolved once in build_draw_items rather than at the draw, for the same reason worn_index is:
+		// resolving it means a cache lookup per status per entity, and the entity's status set is not
+		// reachable from a draw_item at all - the draw sees the entity, not the record holding it.
+		color status_tint{0, 0, 0, 0};
 	};
 
 	// THE STATUS AURA: a looping ring under an entity for as long as the server says the status is on it
@@ -350,6 +412,11 @@ private:
 		// hovers entirely above its tile is moved), x is a centring (every sheet is moved so its ink
 		// column is the entity's). Measured once in aura_art_of; the comment there carries the evidence.
 		int center_offset_x = 0;
+		// THE SHEET'S LOWEST INK, in anchor space (negative = above the anchor). ground_offset_y is derived
+		// from it, and an OVERHEAD aura needs the raw number as well: where a ring is floored on to a line
+		// fixed by the tile, a cloud is pinned to a line that belongs to the ENTITY and so cannot be
+		// resolved here at all. Measured once, in aura_art_of, alongside the floor.
+		int ink_bottom = 0;
 	};
 	// One aura to draw this frame: whose feet it sits at, which sheet, and where that sheet's name lives.
 	struct status_aura_draw
@@ -357,6 +424,11 @@ private:
 		const hb::shared::game::entity* subject = nullptr;
 		const status_aura_art* art = nullptr; // into m_status_aura_art (stable; never erased)
 		std::string_view effect_id;           // a view of that map's KEY, so nothing is copied per frame
+		// HOW FAR DOWN this sheet is pushed for THIS entity. It lives on the draw rather than on the art
+		// because the overhead anchor is measured off the entity's own silhouette, so two entities of
+		// different heights carrying one status get different numbers from the same sheet. A ground aura
+		// simply copies the art's cached floor into it, so the draw reads one field either way.
+		int offset_y = 0;
 	};
 
 	// The sun/moon caster, which is not in the emitter list as a shadow source: the celestial pair are
@@ -388,11 +460,17 @@ private:
 	// Gathers every renderable within the render radius and depth-sorts it into m_draw_items. Call once
 	// per frame BEFORE either consumer below - both read the list, neither builds it.
 	void build_draw_items(double extra_seconds);
-	// One entity's status auras, pushed into this frame's list as their own tie-0 renderables. Every
-	// status the entity holds is resolved through the content cache; a status the cache does not carry,
-	// or one whose row names no aura art (display_id ""), contributes nothing. `band` mirrors the
-	// entity's own draw band so the ring never floats out of the plane the body is in.
-	void push_status_auras(const hb::shared::game::entity& subject,
+	// One entity's status auras, pushed into this frame's list as renderables of their own. Every status
+	// the entity holds is resolved through the content cache; a status the cache does not carry, or one
+	// whose row names no aura art (display_id ""), contributes nothing. `band` mirrors the entity's own
+	// draw band so the ring never floats out of the plane the body is in.
+	//
+	// This is also where the GROUND/OVERHEAD split is applied, because both halves of it need the entity:
+	// the vertical offset (an overhead aura is measured off this entity's silhouette) and the depth tie
+	// (a ring goes UNDER the body at tie 0, a cloud OVER it at the air tie). `is_player` picks which set
+	// of hit masks the silhouette is measured from - a player put through the creature masks measures
+	// some other creature's art.
+	void push_status_auras(const hb::shared::game::entity& subject, bool is_player,
 	                       std::span<const hb::shared::net::active_status_entry> statuses, int band,
 	                       std::vector<draw_item>& items);
 	// The aura's art, resolved once and memoized. nullptr when effects.json does not know the id - which
@@ -401,6 +479,20 @@ private:
 	                                                 std::string_view& out_key);
 	// ONE aura at its depth slot: the sheet's current global frame, at the entity's live foot point.
 	void draw_status_aura(renderer& target, const draw_item& item, double extra_seconds);
+	// ONE ENTITY'S OVERLAY FADE, advanced by this frame (spells.md 4.47). It resolves the status set to a
+	// single colour - each status goes id -> content cache -> internal_name -> statuses.json, and the
+	// HIGHEST PRIORITY present wins outright, because flat colours do not blend and two laid over one
+	// another read as neither status - then eases `fade.level` toward it. The cache lookup is what makes
+	// any of it resolvable: the wire carries a bare integer and nothing else can say what it is.
+	// `revision` is the entity's statuses_revision, which is how the countdown copy knows a fresh
+	// remaining_ms has arrived rather than continuing to age the one it had.
+	void advance_status_overlay(std::span<const hb::shared::net::active_status_entry> statuses,
+	                            std::uint32_t revision,
+	                            std::chrono::steady_clock::time_point received_at,
+	                            status_overlay_fade& fade, double step_seconds) const;
+	// The colour that fade paints RIGHT NOW - the held overlay with its alpha scaled by `level`. Alpha 0
+	// means "draw nothing", which is both "no status" and "the ebb has finished".
+	[[nodiscard]] static color status_tint_of(const status_overlay_fade& fade);
 	// The SHADOW FIELD, drawn from that list. It goes into the LIGHT buffer, not the world: a shadow is
 	// the absence of light, not dark paint on the ground, and only a shadow that removes a specific
 	// light's contribution can be filled back in by a different light standing over it.
@@ -513,9 +605,12 @@ private:
 	void draw_ground_item_labels(renderer& target);
 	// Ages the floating damage numbers (rise + fade) and drops expired ones.
 	void update_damage_numbers(double step_seconds);
-	// Spawns a floating damage number rising from a foot world position (combat outcome / debug trigger).
+	// Spawns a floating damage number rising from a world position (combat outcome / debug trigger).
 	// `anchor_id` is the object the readout belongs to - it is what the column is keyed on, so two blows on
 	// one target stack instead of piling on the same pixels.
+	// TWO ANCHORS pass through `foot_world_y`, and the CALLER picks which: the silhouette top for damage,
+	// and the entity's render centre for a POOL change (a heal). Both then rise by the same gap and curve,
+	// so the difference is purely where the column starts (user, 2026-09-06).
 	void spawn_damage_number(std::uint32_t anchor_id, int amount, double foot_world_x, double foot_world_y,
 	                         bool is_heal = false);
 	// Where a NEW readout of `height` on this target starts, in pre-world-scale logical px above the head
@@ -550,14 +645,17 @@ private:
 	// TARGET: whether the player may swing at this streamed entity right now. Consults the SHARED
 	// permission rule (attack_permission_of, so the client's affordance and the server's damage gate can
 	// never disagree), the entity's kind - a player and a creature flatten to different identities, and
-	// getting that wrong drops the criminal/engagement rules silently - the no-damage zone, and the
-	// force-attack latch. A corpse is never a target. Drives the cursor, the click gate and the hold-repeat.
-	// It also carries the one CLIENT-ONLY rule on top of the shared verdict: any PLAYER target needs the
-	// force modifier (the 1999 input gate), which only ever narrows what the client asks for.
+	// getting that wrong drops the criminal/engagement rules silently - the no-damage zone, and safe
+	// attack mode. A corpse is never a target. Drives the cursor, the click gate and the hold-repeat.
+	// It also carries the one CLIENT-ONLY rule on top of the shared verdict: any PLAYER target needs safe
+	// attack mode OFF (the 1999 input gate), which only ever narrows what the client asks for.
 	[[nodiscard]] bool attackable_target(const remote_entity& remote) const;
-	// Whether the force modifier is on: the latched Ctrl+A mode, or Ctrl held as its immediate alias.
-	// Single source for the cursor affordance, the click gate and attack_request.ctrl_attack.
-	[[nodiscard]] bool force_attack_armed() const;
+	// SAFE ATTACK MODE as sampled right now (spells.md 4.58): the latched Ctrl+A mode, minus a held Ctrl
+	// as its momentary "unsafe this one action" override. TRUE means allies and the caster are PROTECTED
+	// - the cautious value - which is the reverse of the force_attack_armed() this replaced. Single
+	// source for the cursor affordance, the click gate, attack_request::safe_attack and
+	// spell_release_request::safe_attack, so none of them can disagree about the mode.
+	[[nodiscard]] bool safe_attack_armed() const;
 	// Whether a swing would be no-op'd by the zone: the whole map's damage flag, or a no-damage pad under
 	// either party. The server is the real authority; this keeps the cursor and the click honest.
 	[[nodiscard]] bool zone_blocks_damage(const hb::shared::game::entity& target) const;
@@ -694,6 +792,13 @@ private:
 	// LEFT-BUTTON ONLY now: `reason` is the closed set cast_ignored_aim_sent / cast_ignored_charging. The
 	// right button no longer swallows anything - it cancels (4.35 point 4), so `cancel_too_early` is gone.
 	void journal_cast_click_ignored(int screen_x, int screen_y, std::string_view reason);
+	// Agent journal: the AIM a spell release just put on the wire, next to the tile the cursor's own
+	// ground coordinate would have given. The two differ by one to two tiles whenever a body was clicked
+	// (its art stands north of its tile), so the pair is the whole evidence that an entity click aims at
+	// the entity rather than at the ground behind it - and that a bare-ground click still sends target 0
+	// with the cursor's tile untouched.
+	void journal_cast_aim(std::uint32_t target_id, hb::shared::game::tile_coord aim,
+	                      hb::shared::game::tile_coord cursor_tile, bool on_self);
 
 	// the debug overlays (grid/path/tints/overview), the free-cam, run latch, and the camera/minimap zoom now
 	// live in game_settings (m_context.game), the single source of truth shared by the Settings Debug tab and
@@ -907,14 +1012,19 @@ private:
 	bool m_prev_alt_down = false;         // previous-frame Alt state, for toggle-mode edge detection
 	bool m_alt_click_since_press = false; // a mouse click happened during this Alt hold (so it was Alt+click,
 	                                      // e.g. a crit-attack, not a clean tap - suppresses the label toggle)
-	// FORCE ATTACK, a LATCHED mode toggled by Ctrl+A - the original's m_bForceAttack with its on/off event
-	// message (reference/original/Client/Game.cpp:25003-25011), not a held modifier. Two reasons it is a
-	// latch: a four-tile chase with Ctrl held is not a real input (both the queued attack and the
-	// hold-repeat used to drop their target the instant Ctrl was released mid-approach), and a held
-	// modifier is unreachable from the test bridge at all - screen_context::shift/ctrl/alt_down are
-	// overwritten every frame from SDL_GetModState (window.cpp), while a Ctrl+A key chord is deliverable.
-	// Held Ctrl stays an immediate alias for the convenience.
-	bool m_force_attack = false;
+	// SAFE ATTACK MODE, a LATCHED mode toggled by Ctrl+A - the original's safe-attack setting, not a held
+	// modifier. Two reasons it is a latch: a four-tile chase with Ctrl held is not a real input (both the
+	// queued attack and the hold-repeat used to drop their target the instant Ctrl was released
+	// mid-approach), and a held modifier is unreachable from the test bridge at all -
+	// screen_context::shift/ctrl/alt_down are overwritten every frame from SDL_GetModState (window.cpp),
+	// while a Ctrl+A key chord is deliverable. Held Ctrl remains the momentary override, now meaning
+	// "unsafe for this one action" (safe_attack_armed()).
+	//
+	// TRUE IS THE DEFAULT AND THE SAFE VALUE (spells.md 4.58): a fresh player is protected from their own
+	// area spells and from their allies until they choose otherwise. Nothing persists it - the mode is
+	// client-held and re-defaults to ON at every login, which is deliberate: the dangerous setting is
+	// never inherited from a previous session.
+	bool m_safe_attack = true;
 
 	// click-to-move: the remaining planned steps (excludes the tile the player is on), the index of the
 	// next one to step into, and the standing destination (kept so a held mouse can re-path toward the
@@ -1123,14 +1233,9 @@ private:
 	// against one arm as an anti-cheat signal, which is what m_cast_arm's released state exists to stop.
 	void send_spell_release(std::uint16_t spell_id, std::uint32_t target_id, int tile_x, int tile_y,
 	                        hb::shared::game::direction facing);
-	// A SELF-CAST HAS NOTHING TO AIM AT, so the client must not make the player click the floor for it.
-	// spell_target::self spells (the shields and the protections) release themselves the moment the server
-	// confirms the arm - which is why this hangs off spell_cast_begin rather than off arm_spell: an arm the
-	// server REFUSED never confirms, and releasing on the ask would put a packet on the wire for a cast
-	// that does not exist. The aim still rides (the fields are fixed-size); the server overrides it with
-	// the caster's own tile either way, so this only has to be honest, not authoritative.
-	// A no-op for any other target kind, for an unresolved spell, and for an arm already released.
-	void release_self_cast(std::uint16_t spell_id);
+	// (There is no self-cast release here any more. It existed for spell_target::self spells, which have
+	// nothing to point at, and world.db 0064 left the catalogue with none - so every spell's aim now comes
+	// from the player's click and send_spell_release above is the only route it takes.)
 	// DROP WHATEVER I HAVE ARMED (spell_cancel_request, 0x00C5). No payload: the session names the caster
 	// and the server cancels that caster's cast, so there is nothing for the two sides to disagree about
 	// and a cancel that races the resolve is a harmless no-op. Never sent on its own - it always follows a
@@ -1275,6 +1380,11 @@ private:
 	// (m_cast_spell_id) casts at the next world click - mutually exclusive with an armed effect.
 	spell_player m_spells{m_effects};
 	std::string m_cast_spell_id; // the armed spell display_id (empty = no spell armed)
+	// data/statuses.json (also inside effects.hba): the client's per-status presentation - which statuses
+	// cast a colour over the entity holding them and how strongly, and which end of the entity a status's
+	// aura hangs at. Loaded beside the spell catalogue; read by advance_status_overlay (the colour) and
+	// push_status_auras (the anchor), both of which key it on the status's internal_name.
+	status_overlays m_status_overlays;
 	// the weather's ground probe: maps a view pixel to "is there walkable ground here?" - rain
 	// streaks, splashes, and lightning patches show over walkable tiles only
 	[[nodiscard]] ground_probe rain_ground_probe() const;
@@ -1640,6 +1750,24 @@ private:
 	// The local player's own status set, the twin of remote_entity::statuses. Same rule: the message is
 	// the complete list, so this is replaced whole and never merged.
 	std::vector<hb::shared::net::active_status_entry> m_player_statuses;
+	// the local body's own overlay fade + status revision - the two fields remote_entity carries, for the
+	// one entity that is not in m_remote_entities
+	status_overlay_fade m_player_status_fade;
+	std::uint32_t m_player_statuses_revision = 0;
+	// When the last entity_status_effects for the local player was TAKEN DELIVERY OF. Every countdown
+	// derived from that message is an absolute deadline measured from here rather than a value stepped
+	// down per frame - see status_icon_bar.h for why a per-frame subtraction loses time across a hang.
+	std::chrono::steady_clock::time_point m_player_statuses_received_at{};
+	// The icon row above the action bar, drawn from m_player_statuses. It lays out in HUD-LOCAL space and
+	// the render maps it through the frame's own hud_transform, so it scales and re-centres with the bar.
+	status_icon_bar m_status_icons{m_context};
+	// Which m_player_statuses_revision the row was last laid out from. The layout is a MEASURE pass over
+	// the live set, so it runs when that set changes rather than every frame.
+	std::uint32_t m_status_icons_revision = 0;
+	// The slot the cursor is resting on this frame (-1 = none), resolved once in the HUD render pass and
+	// reused by the tooltip draw that happens later, after the modals - so the hit test and the tooltip
+	// cannot disagree about which icon is hovered.
+	int m_status_icon_hover = -1;
 };
 
 } // namespace hb::client

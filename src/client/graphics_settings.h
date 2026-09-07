@@ -70,11 +70,26 @@ constexpr float default_camera_zoom = 1.25f; // locked default: the ~800x600 vie
 // pass, and resolves its glyph atlas at the density this scale lands on - so it behaves like part of the
 // world while still being rasterized at the display's native resolution, rather than being baked into
 // the composite and magnified soft along with the tiles.
-constexpr float min_world_text_scale = 1.0f / max_camera_zoom; // 0.5 - the far zoom, half world size
+//
+// THE REFERENCE POINT IS THE DEFAULT ZOOM, NOT 1.0 (user, 2026-09-06: "What we had before we moved it to
+// world zoom space was perfect. But what I did not like was that it stayed the same scale when I zoomed
+// out"). The ratio above is 1/zoom, which is 0.8 at the locked default of 1.25 - so the day world text
+// became world-scaled every label silently lost 20% of the size it had always drawn at, and each surface
+// has since been given its 20% back one constant at a time (1 / 0.8 = 1.25 exactly). Dividing the DEFAULT
+// zoom by the live one instead moves the 1.0x point onto the zoom the player actually plays at: the
+// default renders at the pre-world-scaling size, zooming in enlarges and zooming out shrinks, which is
+// the whole of what was asked for. It is still the same world-px -> UI-px ratio, just expressed relative
+// to the default view rather than to the 640x480 one nobody sits at.
+//
+//   zoom 1.00 (in)        -> 1.25   bigger when zoomed in
+//   zoom 1.25 (default)   -> 1.00   what world text drew at before it was world-scaled
+//   zoom 2.00 (out)       -> 0.625  smaller when zoomed out
+constexpr float min_world_text_scale =
+	default_camera_zoom / max_camera_zoom; // 0.625 - the far zoom, five eighths of default size
 
 [[nodiscard]] inline float world_text_scale(float camera_zoom)
 {
-	return 1.0f / std::clamp(camera_zoom, min_camera_zoom, max_camera_zoom);
+	return default_camera_zoom / std::clamp(camera_zoom, min_camera_zoom, max_camera_zoom);
 }
 
 // Action-bar scale: a user-driven RUNTIME multiplier on the in-game action bar, scaled about its

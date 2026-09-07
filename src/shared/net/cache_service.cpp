@@ -1,6 +1,7 @@
 #include "shared/net/cache_service.h"
 
 #include "shared/db/cell_readers.h"
+#include "shared/game/damage.h"
 #include "shared/game/item.h"
 #include "shared/game/spell.h"
 #include "shared/util/hash.h"
@@ -375,16 +376,39 @@ using hb::shared::db::cell_text;
 // entity_status_effects' bare integer id into something a client can draw - before it existed the message
 // was received and could not be interpreted at all.
 //
-// Read with SELECT * rather than a named column list ON PURPOSE: display_id / defense_bonus /
-// magic_damage_pct arrive in a migration, and naming a column that a not-yet-migrated world.db does not
-// have makes the whole SELECT fail, which would empty the catalog instead of degrading one field. With *
-// a missing column simply reads as its type's zero - and magic_damage_pct is then repaired to
-// `unchanged`, because a 0 there would advertise total spell immunity to every client.
+// Read with SELECT * rather than a named column list ON PURPOSE: display_id / defense_bonus arrive in a
+// migration, and naming a column that a not-yet-migrated world.db does not have makes the whole SELECT
+// fail, which would empty the catalog instead of degrading one field. With * a missing column simply reads
+// as its type's zero - which for a protection is "protects against nothing", the correct answer. It was
+// not always: until world.db 0078 protection was a column holding percent of damage TAKEN, and that same
+// zero advertised total spell immunity to every client, so it had to be repaired here before it could be
+// shipped. The inversion deleted that repair rather than relocating it, and 0078 then moved the value out
+// of this table entirely - see the lookup at the top of the function.
 //
 // The GATE columns are deliberately not projected: they are permissions and the server is their only
 // authority. Sorted by id for a stable hash.
 [[nodiscard]] std::vector<status_effect_cache_row> load_status_effects(hb::shared::db::database& world)
 {
+	// THE MAGIC PROTECTION, GATHERED FIRST, because it no longer lives on status_effects: world.db 0078
+	// moved every protection into status_effect_damage_modifiers, keyed by (status_effect_id, damage_type),
+	// so the one number this blob carries has to be looked up rather than read off the row.
+	//
+	// ONLY THE `magic` ASPECT TRAVELS, and that is deliberate rather than a first cut. Widening the blob to
+	// per-aspect rows is a packet change that needs the client agent's agreement, and there is nothing to
+	// show yet - no status protects against fire because nothing DEALS fire. The wire stays specific while
+	// the storage becomes general; the day elemental protections exist, the two sides design it together.
+	std::unordered_map<int, int> magic_protection_by_status;
+	for (const hb::shared::db::row& record : world.select("status_effect_damage_modifiers", {}, {}))
+	{
+		if (static_cast<int>(cell_int(record, "damage_type")) !=
+		    static_cast<int>(hb::shared::game::damage_type::magic))
+		{
+			continue;
+		}
+		magic_protection_by_status[static_cast<int>(cell_int(record, "status_effect_id"))] =
+			static_cast<int>(cell_int(record, "protection_pct"));
+	}
+
 	std::vector<status_effect_cache_row> rows;
 	for (const hb::shared::db::row& record : world.select("status_effects", {}, {}))
 	{
@@ -394,16 +418,18 @@ using hb::shared::db::cell_text;
 		row.display_id = cell_text(record, "display_id"); // absent column / NULL -> "" = no aura drawn
 		row.positive = static_cast<std::uint8_t>(cell_int(record, "positive") != 0 ? 1 : 0);
 		row.defense_bonus = static_cast<std::int32_t>(cell_int(record, "defense_bonus"));
-		const bool has_magic_pct = record.find("magic_damage_pct") != record.end();
-		const int magic_pct = has_magic_pct ? static_cast<int>(cell_int(record, "magic_damage_pct"))
-		                                    : hb::shared::game::magic_damage_pct_unchanged;
 		// clamped to the same range the resolver applies, so the number a tooltip shows and the number a
 		// hit is multiplied by can never disagree. SILENT here on purpose: an out-of-range row is warned
 		// about ONCE at boot by spell_service, and this loader re-runs on every cache recheck timer - the
 		// same fault repeated every few seconds would train the reader to ignore it.
-		row.magic_damage_pct = static_cast<std::uint16_t>(
-			std::clamp(magic_pct, hb::shared::game::magic_damage_pct_immune,
-			           hb::shared::game::magic_damage_pct_unchanged));
+		//
+		// SPARSE: a status with no `magic` row protects against nothing, which is the default and the safe
+		// direction - never immunity.
+		const auto protection = magic_protection_by_status.find(static_cast<int>(cell_int(record, "id")));
+		row.magic_protection_pct = static_cast<std::uint16_t>(std::clamp(
+			protection != magic_protection_by_status.end() ? protection->second
+			                                              : hb::shared::game::magic_protection_pct_none,
+			hb::shared::game::magic_protection_pct_none, hb::shared::game::magic_protection_pct_immune));
 		rows.push_back(std::move(row));
 	}
 	std::sort(rows.begin(), rows.end(),

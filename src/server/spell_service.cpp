@@ -3,6 +3,7 @@
 #include "shared/db/cell_readers.h"
 #include "shared/game/localization.h"
 #include "shared/game/spell.h"
+#include "shared/net/protocol.h"
 #include "shared/util/log.h"
 
 #include <algorithm>
@@ -11,6 +12,24 @@
 
 namespace hb::server
 {
+
+// max_strike_count RESTATES the wire's beat cap rather than including it into the header (the same trade
+// max_beat_offset_ms makes for the u16 offset field: spell_service.h is included by every service and the
+// protocol header is not cheap). This is what keeps the restatement honest - one strike is one beat, so a
+// count the wire cannot carry is a count that cannot be drawn, and if either number ever moves the build
+// stops here instead of silently truncating a volley.
+static_assert(max_strike_count == static_cast<int>(hb::shared::net::max_spell_beats),
+              "max_strike_count must equal hb::shared::net::max_spell_beats - each strike is one beat");
+// AND THE CORRIDOR SPLASH'S CEILING, restated in the header for the same reason and pinned here for the
+// same one. A step's splash square is (2r + 1)^2 tiles and a corridor walks many steps, so a square that
+// alone exceeds the whole beat schedule is a footprint no cast could ever draw - the point past which an
+// authoring typo stops being a wide spell and starts being a stalled world loop.
+static_assert((2 * max_line_splash_radius + 1) * (2 * max_line_splash_radius + 1) <=
+                  static_cast<int>(hb::shared::net::max_spell_beats),
+              "max_line_splash_radius must keep one step's splash square inside the beat schedule");
+static_assert((2 * (max_line_splash_radius + 1) + 1) * (2 * (max_line_splash_radius + 1) + 1) >
+                  static_cast<int>(hb::shared::net::max_spell_beats),
+              "max_line_splash_radius must be the LARGEST such radius, or the ceiling is arbitrary");
 
 namespace
 {
@@ -124,7 +143,9 @@ bool spell_service::load(hb::shared::db::database& world)
 		if (!status_columns_checked)
 		{
 			status_columns_checked = true;
-			for (const char* column : {"defense_bonus", "magic_damage_pct", "display_id"})
+			// PROTECTION IS NOT IN THIS LIST because it is no longer a column on this table - it moved to
+				// status_effect_damage_modifiers, whose absence is handled where that table is read.
+				for (const char* column : {"defense_bonus", "display_id", "speed_modifier_factor"})
 			{
 				if (record.find(column) == record.end())
 				{
@@ -147,36 +168,104 @@ bool spell_service::load(hb::shared::db::database& world)
 		status.blocks_attack = cell_int(record, "blocks_attack") != 0;
 		status.blocks_cast = cell_int(record, "blocks_cast") != 0;
 		status.blocks_pickup = cell_int(record, "blocks_pickup") != 0;
-		status.speed_scale_pct = std::max(1, static_cast<int>(cell_int(record, "speed_scale_pct")));
+		// THE FACTOR COLUMNS, AND THE ONE THING THAT MUST NOT BE SHORTENED HERE. A factor's safe value is
+		// 1.0 but an absent column reads as 0.0, which is an infinite action time for speed and "deals
+		// nothing" for damage - so PRESENCE is tested and a missing column is repaired to normal rather
+		// than trusted. This is the trap world.db 0078 removed from the protections by inverting them, and
+		// it lands here instead because a factor's neutral value simply is not its type's zero. It cannot
+		// be inverted away: see hb::shared::game::speed_modifier_factor_normal.
+		const auto factor_or_normal = [&record](const char* column, double normal) -> double
+		{
+			return record.find(column) != record.end() ? cell_real(record, column) : normal;
+		};
+		const double authored_speed =
+			factor_or_normal("speed_modifier_factor", game::speed_modifier_factor_normal);
+		status.speed_modifier_factor = std::max(authored_speed, game::speed_modifier_factor_floor);
+		if (authored_speed < game::speed_modifier_factor_floor)
+		{
+			// world.db CHECKs > 0, but a database older than that CHECK can hold a 0 or a negative, and a
+			// factor of 0 is a division by zero in status_gates one call later. Clamped and said out loud:
+			// an immobilised entity is blocks_move / blocks_attack, never a speed factor of nothing.
+			log::warning("spells: status '{}' (id {}) authors speed_modifier_factor {} - clamped to {}. A "
+			             "factor at or below zero is an infinite action time, not immobility; use "
+			             "blocks_move / blocks_attack for that (design/plans/spells.md 4.39)",
+			             status.internal_name, status.id, authored_speed, status.speed_modifier_factor);
+		}
+		// NEITHER PROTECTION NOR THE DAMAGE FACTOR IS READ HERE, and that is not an omission: both moved off
+		// this table into status_effect_damage_modifiers, which is read once after this loop closes.
 		status.damage_floor_hp = static_cast<int>(cell_int(record, "damage_floor_hp"));
 		status.defense_bonus = static_cast<int>(cell_int(record, "defense_bonus"));
 		status.display_id = cell_text(record, "display_id");
-		// THE ONE COLUMN THAT MUST NOT DEFAULT TO ZERO. An absent column reads as 0, and 0 here means
-		// "takes 0% of incoming spell damage" - blanket immunity for anything carrying any status. So an
-		// absent column is repaired to `unchanged` rather than trusted, and a present one is clamped into
-		// range: an out-of-range value is authoring, not a schema fault, and the CHECK may not exist yet.
-		const bool has_magic_pct = record.find("magic_damage_pct") != record.end();
-		const int authored_magic_pct = has_magic_pct
-			                               ? static_cast<int>(cell_int(record, "magic_damage_pct"))
-			                               : game::magic_damage_pct_unchanged;
-		status.magic_damage_pct = std::clamp(authored_magic_pct, game::magic_damage_pct_immune,
-		                                     game::magic_damage_pct_unchanged);
-		if (authored_magic_pct != status.magic_damage_pct)
-		{
-			// SAID OUT LOUD, because the schema deliberately carries no upper-bound CHECK on this column
-			// (world.db 0061, so a future vulnerability status can author 150 without a table rebuild) -
-			// which means the only thing stopping an above-100 value from becoming an undesigned damage
-			// AMPLIFIER is this clamp. A silent clamp would be authored content that looks wired and is
-			// not, which is exactly design/bugs/0018's shape. Amplification is a mechanic, not a number:
-			// it needs a decision before it needs a row.
-			log::warning("spells: status '{}' (id {}) authors magic_damage_pct {} - clamped to {}. Only "
-			             "MITIGATION is implemented ({}..{}); a value above {} would be an amplifier and "
-			             "no such mechanic exists yet (design/plans/spells.md 4.39)",
-			             status.internal_name, status.id, authored_magic_pct, status.magic_damage_pct,
-			             game::magic_damage_pct_immune, game::magic_damage_pct_unchanged,
-			             game::magic_damage_pct_unchanged);
-		}
 		m_statuses.emplace(status.id, std::move(status));
+	}
+
+	// THE PER-ASPECT DAMAGE MODIFIERS (world.db 0078's status_effect_damage_modifiers). A CHILD TABLE
+	// rather than a column per aspect, so a new element costs an enum value and a seed row - see
+	// shared/game/damage.h. Read AFTER the statuses because each row attaches to one of them.
+	//
+	// TOLERANT OF THE TABLE NOT EXISTING AT ALL: on a world.db older than 0078 the select prepares nothing
+	// and yields no rows, so every status keeps the defaults - no protection anywhere. That is exactly what
+	// an unmigrated world SHOULD mean, and it is the safe direction: the failure is "protections do
+	// nothing", never "everything is immune". This is the property the 0078 inversion bought and it is
+	// worth not throwing away by treating an empty table as an error.
+	std::size_t dropped_modifiers = 0;
+	for (const hb::shared::db::row& record : world.select("status_effect_damage_modifiers", {}, {}))
+	{
+		const auto owner = m_statuses.find(static_cast<int>(cell_int(record, "status_effect_id")));
+		if (owner == m_statuses.end())
+		{
+			// a modifier for a status that is not in the catalog resolves nothing; SQLite's foreign key
+			// already forbids it, so this is a completeness check rather than an expected path.
+			++dropped_modifiers;
+			continue;
+		}
+		status_effect_definition::damage_modifier modifier;
+		const int aspect = static_cast<int>(cell_int(record, "damage_type"));
+		if (aspect <= static_cast<int>(game::damage_type::none))
+		{
+			// `none` is reserved and is never a modifier row - a row on it would silently match nothing,
+			// which is worse than being told the row is junk.
+			++dropped_modifiers;
+			continue;
+		}
+		modifier.aspect = static_cast<game::damage_type>(aspect);
+		// CLAMPED, because an out-of-range value is authoring rather than a schema fault and the bound can
+		// be older than the row. Above 100 is not "more immune than immune": it would flip the sign of the
+		// scale and HEAL what it was hit by, and this clamp is the only thing standing between an authored
+		// 150 and that. Said out loud, because a silent clamp is authored content that looks wired and is
+		// not - design/bugs/0018's shape exactly.
+		const int authored_protection = static_cast<int>(cell_int(record, "protection_pct"));
+		modifier.protection_pct = std::clamp(authored_protection, game::magic_protection_pct_none,
+		                                     game::magic_protection_pct_immune);
+		if (authored_protection != modifier.protection_pct)
+		{
+			log::warning("spells: status '{}' (id {}) authors protection_pct {} on damage type {} - clamped "
+			             "to {}. Only PROTECTION is implemented ({}..{}); above {} would amplify the hit "
+			             "instead of blunting it (design/plans/spells.md 4.39)",
+			             owner->second.internal_name, owner->second.id, authored_protection, aspect,
+			             modifier.protection_pct, game::magic_protection_pct_none,
+			             game::magic_protection_pct_immune, game::magic_protection_pct_immune);
+		}
+		// the FORWARD SLOT: validated here, read by nothing until Berserk exists (spell_service.h). Zero is
+		// legal and means "deals nothing", so only a NEGATIVE factor is an authoring error worth a line.
+		const double authored_factor = record.find("damage_modifier_factor") != record.end()
+			                               ? cell_real(record, "damage_modifier_factor")
+			                               : game::damage_modifier_factor_normal;
+		modifier.damage_modifier_factor = std::max(authored_factor, game::damage_modifier_factor_floor);
+		if (authored_factor < game::damage_modifier_factor_floor)
+		{
+			log::warning("spells: status '{}' (id {}) authors damage_modifier_factor {} on damage type {} - "
+			             "clamped to {}. A negative factor would heal what it hits",
+			             owner->second.internal_name, owner->second.id, authored_factor, aspect,
+			             modifier.damage_modifier_factor);
+		}
+		owner->second.damage_modifiers.push_back(modifier);
+	}
+	if (dropped_modifiers > 0)
+	{
+		log::warning("spells: dropped {} status damage modifier row(s) - an unknown status_effect_id or a "
+		             "damage_type of none. Neither can resolve to anything at hit time",
+		             dropped_modifiers);
 	}
 
 	// the outcome rows, grouped by set. Sorted by (ordinal, id) so the apply ORDER is deterministic and
@@ -198,9 +287,39 @@ bool spell_service::load(hb::shared::db::database& world)
 			if (record.find("emits_beats") == record.end())
 			{
 				log::warning("spells: world.db spell_outcomes has no 'emits_beats' column - every outcome "
-				             "is treated as DRAWN (the visible default) and a splash authored to be unseen "
-				             "will still draw until world.db migration 0063 is applied "
+				             "draws one beat PER TILE (the visible default), so a splash authored to be "
+				             "unseen still draws and an area spell authored to draw once still draws once "
+				             "per tile, until world.db migration 0063 is applied "
 				             "(design/plans/spells.md 4.42)");
+			}
+			// THE MULTI-STRIKE PAIR, named as a pair because they are only meaningful together and an
+			// absent one of them is not recoverable from the other. Unlike emits_beats this fallback is
+			// SILENT IN PLAY - 1 strike over a scatter of 0 is exactly what every row did before the
+			// columns existed - so the only symptom of an unmigrated world.db is that the four spells 4.49
+			// names keep their single-point shape. That is a fault you can stare at without seeing it,
+			// which is precisely why it is said once at boot.
+			if (record.find("strike_count") == record.end() ||
+			    record.find("scatter_radius") == record.end())
+			{
+				log::warning("spells: world.db spell_outcomes has no 'strike_count' / 'scatter_radius' "
+				             "columns - every outcome resolves as ONE strike at its aim with no scatter "
+				             "(exactly the pre-multi-strike behaviour), so a spell authored as a volley "
+				             "lands as a single point until world.db migration 0072 is applied "
+				             "(design/plans/spells.md 4.48)");
+			}
+			// THE AUTHORED STAGGER, named separately from the pair above because its absence has a
+			// DIFFERENT symptom and the two would otherwise be diagnosed as one fault. Without 0072 a
+			// volley lands as a single point; without this column the volley is there but arrives all at
+			// once, which is the thing the user reported and is exactly what the derived stagger did
+			// (spell_outcome_def::strike_step_ms for why derived was not enough). Silent in play again,
+			// so again it is said once at boot.
+			if (record.find("strike_step_ms") == record.end())
+			{
+				log::warning("spells: world.db spell_outcomes has no 'strike_step_ms' column - every "
+				             "volley keeps the DERIVED stagger, so its strikes are spread only by their "
+				             "own distance from the caster and a tight scatter lands them within one "
+				             "beat of each other, until world.db migration 0073 is applied "
+				             "(design/plans/spells.md 4.48)");
 			}
 		}
 		spell_outcome_def outcome;
@@ -226,10 +345,123 @@ bool spell_service::load(hb::shared::db::database& world)
 		outcome.creature_id = static_cast<int>(cell_int(record, "creature_id"));           // NULL reads as 0
 		outcome.quantity = std::max(1, static_cast<int>(cell_int(record, "quantity")));
 		outcome.grants_experience = cell_int(record, "grants_experience") != 0;
-		// migration 0063. ABSENT reads as DRAWN, never as hidden - the fallback is deliberately the noisy
-		// side of the fault (spells.md 4.42), and the boot warning above names the column once.
-		outcome.emits_beats = record.find("emits_beats") == record.end() ||
-		                      cell_int(record, "emits_beats") != 0;
+		// migration 0063, widened from a flag to three modes by 0069. ABSENT reads as DRAWN PER TILE,
+		// never as hidden - the fallback is deliberately the noisy side of the fault (spells.md 4.42),
+		// and the boot warning above names the column once.
+		//
+		// AN UNKNOWN VALUE IS REPAIRED, NOT TRUSTED, and it is the one direction this column can be got
+		// wrong from the DATA side: the mode set is closed, so a 3 is either authoring or a world.db whose
+		// CHECK has run ahead of this binary. Trusting it would fall through to "not per_tile" in the
+		// resolver and make the outcome invisible, which is the failure mode 4.42 exists to avoid. The
+		// repair goes to per_tile - too much drawing, said out loud - and names the outcome, because
+		// unlike the absent column this is one row's fault and the row number is what fixes it.
+		const bool has_beat_mode = record.find("emits_beats") != record.end();
+		const int authored_beat_mode =
+			has_beat_mode ? static_cast<int>(cell_int(record, "emits_beats")) : beat_mode_per_tile;
+		outcome.beat_mode = is_known_beat_mode(authored_beat_mode) ? authored_beat_mode : beat_mode_per_tile;
+		if (outcome.beat_mode != authored_beat_mode)
+		{
+			log::warning("spells: outcome {} authors emits_beats {} which is not a known beat mode "
+			             "({} = none, {} = per tile, {} = one beat at the aim) - drawn per tile "
+			             "(design/plans/spells.md 4.42)",
+			             outcome.id, authored_beat_mode, beat_mode_none, beat_mode_per_tile,
+			             beat_mode_single_at_aim);
+		}
+
+		// --- MULTI-STRIKE (migration 0072; spells.md 4.48) ---
+		//
+		// ABSENT reads as the single point, and here that IS the reader's own 0 for scatter_radius - the
+		// one place in this loader where the fallback and the zero coincide, so no presence test is needed
+		// to tell them apart. strike_count is different: 0 would mean "no strikes at all", which is not a
+		// behaviour the resolver has, so it is floored at 1 whether it came from an absent column or from
+		// a row the CHECK has not seen.
+		//
+		// THE CEILING IS SAID OUT LOUD, like beat_step_ms's. The schema's CHECK is a lower bound only
+		// (>= 1), by the convention 0058 set and 0069 confirmed, so an authored 10000 is legal SQL - and
+		// it would schedule 10000 strikes' worth of applications on one cast while the wire could draw at
+		// most max_strike_count of them. Clamping without a word would be a spell that quietly resolves a
+		// different volley from the one in the table.
+		const bool has_strike_count = record.find("strike_count") != record.end();
+		const int authored_strike_count =
+			has_strike_count ? static_cast<int>(cell_int(record, "strike_count")) : strike_count_single;
+		outcome.strike_count = std::clamp(authored_strike_count, strike_count_single, max_strike_count);
+		if (authored_strike_count != outcome.strike_count)
+		{
+			log::warning("spells: outcome {} authors strike_count {} - clamped to {}. Each strike is one "
+			             "beat and one spell_cast_resolved carries at most {} of them, so a larger count "
+			             "cannot be drawn however it resolves (design/plans/spells.md 4.48)",
+			             outcome.id, authored_strike_count, outcome.strike_count, max_strike_count);
+		}
+		// NO UPPER CLAMP ON THE SCATTER, deliberately, and the asymmetry with strike_count is the point: a
+		// wide scatter costs nothing to resolve (it multiplies no list - the count does that) and its
+		// strikes are bounds-checked against the map like any other tile, so an absurd value degrades to
+		// "most of the strikes fell off the map", which the resolution record names per cast. Inventing a
+		// ceiling here would be inventing a maximum spell size with no decision behind it.
+		//
+		// STILL TRUE NOW THE DAMAGE BOX IS max(scatter_radius, radius) rather than the scatter alone (PM,
+		// 2026-09-07). The box only ever BOUNDS the per-strike splash, so widening it cannot push the tile
+		// count past count x (2 x radius + 1)^2 - the ceiling `radius` already carried on every area
+		// outcome in the table. The scatter remains the one number here that multiplies nothing.
+		outcome.scatter_radius =
+			std::max(scatter_radius_none, static_cast<int>(cell_int(record, "scatter_radius")));
+		// THE AUTHORED STAGGER. Absent reads as the reader's own 0, which IS the fallback - the same
+		// coincidence scatter_radius relies on - so no presence test is needed here and the boot warning
+		// above carries the diagnosis.
+		//
+		// CLAMPED TO THE WIRE'S CEILING for the same reason beat_step_ms is: the sum of the ramp and the
+		// stagger becomes a u16 offset_ms, and a single step larger than the whole field cannot describe
+		// any schedule at all. The resolver clamps the SUM as well - a legal step can still overflow once
+		// it is multiplied by the strike index - and says so in the resolution record.
+		const int authored_strike_step_ms = static_cast<int>(cell_int(record, "strike_step_ms"));
+		outcome.strike_step_ms = std::clamp(authored_strike_step_ms, strike_step_none_ms, max_beat_offset_ms);
+		if (authored_strike_step_ms != outcome.strike_step_ms)
+		{
+			log::warning("spells: outcome {} authors strike_step_ms {} - clamped to {}. A beat offset "
+			             "rides the wire as a u16, so a single strike's step cannot exceed the whole "
+			             "field (design/plans/spells.md 4.48)",
+			             outcome.id, authored_strike_step_ms, outcome.strike_step_ms);
+		}
+		// A CORRIDOR HAS NO ANCHOR TO SCATTER AROUND, so multi-strike on a line target is repaired rather
+		// than resolved. The strikes would REPLACE the corridor's footprint - the damage box is the whole
+		// damaged area - which silently turns a line spell into a blob centred on its aim. Repaired,
+		// not dropped: the row's damage and its corridor are still exactly what the table says, and only
+		// the pair that cannot be honoured is taken off it.
+		if (is_multi_strike(outcome) &&
+		    outcome.target == static_cast<int>(game::outcome_target::line_caster_to_target))
+		{
+			log::warning("spells: outcome {} authors strike_count {} / scatter_radius {} on a "
+			             "line_caster_to_target - multi-strike scatters around ONE anchor point and a "
+			             "corridor has none, so the pair is ignored and the row keeps its corridor "
+			             "(design/plans/spells.md 4.48)",
+			             outcome.id, outcome.strike_count, outcome.scatter_radius);
+			outcome.strike_count = strike_count_single;
+			outcome.scatter_radius = scatter_radius_none;
+			// AND THE STAGGER WITH THEM. It is the rhythm BETWEEN strikes, so on a row that has been
+			// repaired back to one strike it can only describe a delay before a single event - which is a
+			// different feature nobody authored. Left set, it would silently push a corridor's whole
+			// schedule later. The hit cap is NOT stripped: a corridor is one strike and the cap is exactly
+			// as meaningful there as anywhere else (it is the one shape where it binds today).
+			outcome.strike_step_ms = strike_step_none_ms;
+		}
+		// THE CORRIDOR SPLASH'S CEILING, applied only where the column means a corridor splash. A radius
+		// on an AREA row costs (2r + 1)^2 tiles once; on a corridor it costs that at EVERY step, and the
+		// schema's only bound is `radius >= 0` - so this is the shape where a fat-fingered extra digit
+		// stops being a wide spell and becomes a world loop that does not come back. Clamped rather than
+		// dropped, because the row's damage and its corridor are still exactly what the table says and
+		// only the one number that cannot be honoured is brought back into range.
+		if (outcome.target == static_cast<int>(game::outcome_target::line_caster_to_target))
+		{
+			const int authored_line_splash = outcome.radius;
+			outcome.radius = std::clamp(authored_line_splash, line_splash_none, max_line_splash_radius);
+			if (authored_line_splash != outcome.radius)
+			{
+				log::warning("spells: outcome {} authors radius {} on a line_caster_to_target - clamped "
+				             "to {}. A corridor pays a splash square at every step, so one square larger "
+				             "than the whole beat schedule is a footprint no cast could draw "
+				             "(design/plans/spells.md 4.50)",
+				             outcome.id, authored_line_splash, outcome.radius);
+			}
+		}
 
 		const std::string_view fault = outcome_fault(outcome);
 		if (!fault.empty())
@@ -296,6 +528,17 @@ bool spell_service::load(hb::shared::db::database& world)
 				             "until world.db migration 0066 is applied (design/plans/spells.md 4.45)",
 				             spell_beat_step_fallback_ms);
 			}
+			// THE PER-STRIKE HIT CAP. Absent reads as UNCAPPED, which is what every row authors today, so
+			// unlike beat_step_ms this one cannot change a number by being missing - it can only fail to
+			// hold one down. Said at boot anyway, because a spell seeded to cap its drops at 2 and quietly
+			// running uncapped is a damage figure nobody can explain from the table.
+			if (record.find("max_hits_per_target_per_strike") == record.end())
+			{
+				log::warning("spells: world.db spells has no 'max_hits_per_target_per_strike' column - one "
+				             "strike may hit one target as many times as its own footprint covers them, "
+				             "bounded only by the two cast-wide caps, until world.db migration 0073 is "
+				             "applied");
+			}
 		}
 		spell_definition spell;
 		spell.id = static_cast<int>(cell_int(record, "id"));
@@ -354,6 +597,11 @@ bool spell_service::load(hb::shared::db::database& world)
 		spell.max_hits_per_target_per_tick =
 			static_cast<int>(cell_int(record, "max_hits_per_target_per_tick"));
 		spell.max_hits_per_target_total = static_cast<int>(cell_int(record, "max_hits_per_target_total"));
+		// migration 0073. 0 = uncapped, exactly as its two siblings above; floored rather than clamped,
+		// because a cap larger than one strike's footprint simply never binds and no ceiling here would
+		// mean anything.
+		spell.max_hits_per_target_per_strike = std::max(
+			hits_per_strike_uncapped, static_cast<int>(cell_int(record, "max_hits_per_target_per_strike")));
 		spell.retarget_each_tick = cell_int(record, "retarget_each_tick") != 0;
 		spell.can_target_self = cell_int(record, "can_target_self") != 0;
 		spell.can_target_friendly = cell_int(record, "can_target_friendly") != 0;

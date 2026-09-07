@@ -1,7 +1,8 @@
-## Magic arrives - twelve spells, wards you can stand in, and storms that hit whoever is actually standing in them
+## Magic arrives - thirty-four spells, wards you can stand in, and storms that hit whoever is actually standing in them
 
 **Added**
-- Spells are real, and there are twelve. Blizzard, Magic Missile, Energy Bolt, Heal, Great Heal, Stamina Recovery, Great Stamina Recovery, Create Food, and four protections.
+- Spells are real, and there are thirty-four - the fire, lightning and ice families, the healing and stamina spells, Create Food, Poison and Cure, Tremor, Cancellation, and four protections.
+- **Spells that throw several strikes at once.** Energy Strike lands five, Lightning Strike six, Mass Fire Strike three across a wide field, and Triple Energy Bolt three - each strike scattered at random and splashing on its own, so no two casts look the same and the field of fire is genuinely uneven. The further a strike lands, the later it arrives, so a volley staggers itself.
 - Casting is two steps - pick the spell to begin the incantation, then click where it should land. The aim can be given while you are still chanting.
 - Everyone nearby sees a caster wind up. The rune circle at a spellcaster's feet was only ever visible to the person casting it; it is now drawn for every player who can see them, along with the incantation.
 - **Protective wards you can see.** Defense Shield, Greater Defense Shield, Magic Protection and Arrow Protection lay a ward on a tile, and whoever is standing there carries a glowing aura at their feet for the whole minute it lasts - visible to every player nearby, not just to you. The two shields are the same ward in two strengths, told apart by colour.
@@ -21,6 +22,14 @@
 - Taking a hit interrupts a spell you are casting, as does dying or being teleported away.
 - Right-clicking to abandon a spell now actually stops it. Previously the incantation ended on your screen but not in the world, which could leave your character unable to move, attack or cast anything until you logged out.
 - Blizzard's ice reaches as far as you are allowed to aim it, and its storm no longer plays faster than the damage it is doing.
+- **A spell's burst now covers the ground it actually harms.** Ice Strike dropped twenty-one shards into a patch a third the size of the area it damaged; the shards now fall across the whole of it. The same was true of Mass Ice Strike, Energy Strike, Lightning Strike and Mass Magic Volley.
+- Meteor Strike is a single impact with a splash around it, rather than one meteor that flattened a whole square of ground you never saw it touch.
+- **Spells aimed at a person now hit that person.** Clicking someone's body used to aim at the ground a tile or two behind them, so a shield cast on a friend simply missed. Every spell now lands on the tile of whoever you clicked, and still lands if they take a step while it is in the air.
+- **Spells that throw many projectiles now land many hits.** An ice storm dropped thirty shards and dealt damage once; each shard is now its own strike, staggered, with its own splash.
+- A spell with nothing to throw no longer waits for a projectile that does not exist - a heal on someone across the room lands the moment you cast it, instead of a third of a second later.
+- Magic Protection was protecting against nothing at all. It now turns aside half of what hostile magic would do.
+- Cancellation works on yourself and your allies, not only on enemies - and it strips wards and holds while leaving poison and chill to run their course.
+- Blizzard's storm now harms the ground beside its path as well as the path itself.
 - The storm damages whoever is standing in each patch of ground as the ice reaches it - so walking into a blizzard hurts, walking out of one saves you, and someone caught mid-step takes a share rather than all or nothing.
 - Energy Bolt is one bolt again. Its splash still catches everything around the target, but you no longer see nine projectiles for a single cast.
 - Healing at full health does nothing at all - no number, no flinch - and a heal no longer makes its target stagger as though it had been struck, nor reads out as damage.
@@ -30,10 +39,13 @@
 - Practice dummies no longer drop gold, and a creature set to award no experience now awards none.
 
 **Changed**
+- **Safe attack mode returns.** Rather than each spell deciding whether it can hurt a friend, you decide: safe mode is on by default and protects your allies and yourself, Ctrl+A turns it off, and holding Ctrl makes a single action unsafe. With it off, standing in your own blizzard hurts.
+- **A row of status icons above the action bar**, with a countdown ring on each and a tooltip naming what it does and how long is left. Yours are on the left if they help you and the right if they harm you; everyone else reads your state from the glow on your body.
+- The chill is called Chilled rather than Frozen, because it slows you and never held you still.
 - A day and a night are half an hour each.
 - Speech is larger, sits higher above the speaker, and text drawn in the world - names, speech, damage - scales with the world as you zoom out, so it belongs to the scene instead of staying one fixed size on top of it.
 - The spell name over a caster's head sits clear of their head and the rune circle.
 - Small damage numbers are larger and easier to read.
 - Spell names come from the server, so they can be translated like every other name in the game.
 
-Summary: magic is playable end to end. Twelve spells cast, cost mana, obey their ranges, damage and heal and ward, and are visible to everyone nearby while they happen. Casting is two deliberate steps you can abandon at any point; a spell arrives when it looks like it arrives; and a storm harms whoever is actually standing in it as it sweeps past. Around that: protective wards that glow at your feet, speech in real bubbles, world-scaled text, and a long tail of fixes to clicking, layering and readouts. (2026-09-06)
+Summary: magic is playable end to end. Thirty-four spells cast, cost mana, obey their ranges, damage and heal and ward, and are visible to everyone nearby while they happen. Casting is two deliberate steps you can abandon at any point; a spell arrives when it looks like it arrives; a storm harms whoever is actually standing in it as it sweeps past; and a burst covers the ground it harms rather than a patch in the middle of it. Around that: protective wards that glow at your feet, speech in real bubbles, world-scaled text, and a long tail of fixes to clicking, layering and readouts. (2026-09-07)

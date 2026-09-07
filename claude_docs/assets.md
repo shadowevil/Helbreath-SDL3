@@ -13,7 +13,7 @@ Verified by scanning the archives:
 | `general.hba` | `data/lang.json` - all client UI strings; `data/emoji.json` - the shipped emoji set (§5) |
 | `items.hba` | `data/items.json` |
 | `entities.hba` | `data/entity_registry.json` |
-| `effects.hba` | `data/effects.json`, `data/spells.json` |
+| `effects.hba` | `data/effects.json`, `data/spells.json`, `data/statuses.json` |
 | `sounds.hba` | `data/sounds.json`, `data/music.json` |
 | `tiles.hba` | `data/light_emitters.json`, `data/map_environments.json`, `data/tiles_{carnival,christmas,day_of_dead,easter,halloween}.json` |
 | `minimaps.hba` | (sprites only) |

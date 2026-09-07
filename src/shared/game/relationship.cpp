@@ -110,16 +110,17 @@ relationship compute_relationship(const combatant_identity& viewer, const combat
 attack_permission attack_permission_of(const combatant_identity& attacker, const combatant_identity& target,
                                        const pvp_rules& rules)
 {
-	// an invulnerable keeper is never damaged by anyone - the force modifier does not open it either
+	// an invulnerable keeper is never damaged by anyone - turning safe attack mode off does not open it
 	if (target.invulnerable)
 	{
 		return attack_permission::forbidden;
 	}
 
 	// NOT a player-vs-player pair. Creature combat is completely untouched by the PvP gates below: it
-	// keeps the plain relationship rule - a hostile target is swung at freely, anything else needs the
-	// force modifier. NOTE this inherits compute_relationship's rule 0: a CRIMINAL attacker swings at any
-	// creature with no force modifier, because everything reads hostile to them. That is deliberate and
+	// keeps the plain relationship rule - a hostile target is swung at freely, anything else is
+	// protectable and needs safe attack mode off. NOTE this inherits compute_relationship's rule 0: a
+	// CRIMINAL attacker swings at any creature with safe mode ON, because everything reads hostile to
+	// them and `allowed` ignores the mode entirely. That is deliberate and
 	// matches the original, where a criminal's plain left-click attacked anything the client drew as a foe
 	// (reference/original/Client/Game.cpp:31823, 31886, 32172 all gate the click on `_iGetFOE(...) >= 0`).
 	// The keeper check above still runs first, so no criminal can damage an invulnerable NPC.
@@ -156,7 +157,7 @@ attack_permission attack_permission_of(const combatant_identity& attacker, const
 		return attack_permission::allowed;
 	}
 
-	// same nation: friendly fire, permitted only with the force modifier held
+	// same nation: friendly fire, permitted only with the attacker's safe attack mode off
 	return attack_permission::needs_force;
 }
 

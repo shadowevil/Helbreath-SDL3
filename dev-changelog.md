@@ -1,14 +1,23 @@
-## Magic arrives - twelve spells, wards you can stand in, and storms that hit whoever is actually standing in them
+## Magic arrives - thirty-four spells, wards you can stand in, and storms that hit whoever is actually standing in them
 
 ### SQL
 
 **Added**
+- `spell_outcomes.strike_step_ms` and `spells.max_hits_per_target_per_strike` (0073): a volley's stagger is authored rather than derived, and a hit cap can be scoped to one projectile.
+- `status_effect_damage_modifiers` (0078), a sparse child table keyed by `(status_effect_id, damage_type)` carrying incoming protection and outgoing damage factors, so a new damage type costs a row rather than a column.
+- `status_effects.speed_modifier_factor` (0078) as a REAL speed factor, and the first six `status_effect.*.description` rows the tooltip has ever had.
+- `spells.castable_in_no_damage_zone` (0081), making a spell's permission in a safe zone explicit rather than derived - the derived form would have declared Poison harmless, since it carries no damage outcome at all.
+- `spell_outcomes.strike_count` and `spell_outcomes.scatter_radius` (world.db 0072): an outcome can now resolve N strikes scattered in a square, each splashing `radius` around itself and clipped into that square - the table previously gave an outcome one radius around one point.
+- Energy Strike seeded as 5 strikes in a 3x3, Lightning Strike as 6 in a 5x5, Mass Fire Strike as 3 in a 9x9 and Triple Energy Bolt as 3 in a 3x3; 53 of the 57 outcome rows are untouched at the `1 / 0` default, which is the identity the change is built on.
+- `world.db` 0071: Meteor Strike's splash outcome, so a spell that drew one impact stops damaging a flat 5x5.
 - `world.db` migration 0055: `spells`, `spell_outcome_sets`, `spell_outcomes` and `status_effects` - the spell system's static content, split so `spells` carries what a cast COSTS and `spell_outcomes` carries what it DOES.
 - Seeded Blizzard (id 91) alone, with its four-outcome set, the freeze status it applies, and `spell.blizzard.name` / `.description` in the unified `localization` table.
 - `player.db` migration 0012: `character_spells`, keyed by internal spell name, unique per `(character_id, internal_spell_name)` with `account_id` as a checked convenience rather than identity.
 - Magnitudes authored as a plain `min`/`max`/`bonus` range with no dice notation anywhere; MAG scaling is data (`scale_stat`/`scale_floor`/`scale_percent_per`) rather than a constant read at runtime.
 - `spell_outcomes.emits_beats` (0063, `NOT NULL DEFAULT 1`): whether an outcome's tiles produce a drawn beat, separating what an outcome DOES from what an observer SEES it do. Energy Bolt's splash is set to 0, so it draws one bolt instead of nine while still damaging all nine tiles - the amendment 4.33 needed for any spell whose animation is narrower than its damage.
 - `world.db` 0066: `spells.beat_step_ms`, defaulting to 40 - the beat cadence moves from a compile-time constant into per-spell data, and every spell's ramp halves from 80 ms to 40 ms per tile of reach. At 40 the arrival deadline implies 25 tiles/sec against the 24 that Magic Missile and Energy Bolt actually author, so a bolt now travels at its authored speed AND lands with its damage.
+- `world.db` 0067: the `poison` status - a 12 s tick, `damage_floor_hp 1`, overwrite reapply - the first PERIODIC status, which makes the server's damage-over-time loop reachable for the first time since it was written.
+- `world.db` 0068: 22 more spells from `Magic.cfg`, taking the catalogue from 12 to 34 - the fire, lightning and ice families, Tremor, the linears, Poison, Mass Poison, Cure and Cancellation. Cancellation strips freeze and the four protections in five `remove_status` outcomes and deliberately not poison, which Cure alone clears, matching the original handler.
 - `world.db` 0061: `status_effects.defense_bonus`, `.magic_damage_pct` and `.display_id` - the first columns that let a status MODIFY a number rather than gate an action.
 - Four defensive spells seeded - Defense Shield, Greater Defense Shield, Magic Protection and Arrow Protection - each a 60-second self-cast `apply_status` sharing one exclusive group.
 - The first `status_effect.*` localization rows ever authored, including a back-filled name for `freeze`, which has had none the client could show since it shipped.
@@ -21,11 +30,27 @@
 - `CHECK` constraints reject incoherent rows at authoring time: a non-lowercase internal name, a circle outside 0-9, `learnable 0` with `buyable 1`, an inverted magnitude range, a periodic outcome with no duration.
 
 **Changed**
+- Ice Strike, Mass Ice Strike and Mass Magic Missile became real multi-strike volleys (0073): every projectile the player sees is now a hit that happened, where before a shower of art applied a single roll.
+- Flight speeds cut twice: Fire Strike, Energy Bolt, Magic Missile and Mass Magic Missile in 0073, then Mass Magic Missile, Mass Fire Strike and Energy Strike again in 0076.
+- `beat_step_ms` set to 0 on the 23 spells whose art does not travel from the caster (0075), removing up to 520 ms of dead delay; Blizzard is held at 40 because its ramp IS its corridor sweep.
+- Blizzard's corridor gains a per-step splash (0076) and its aim tile now takes exactly 3 damage rolls at every aim, restoring the 1999 triple-roll that only held for some aims.
+- Status `freeze` renamed to `chilled` (0077) - it only slows and never immobilised - along with two spell descriptions that still promised to hold a body still.
+- Protection inverted to percent PROTECTED with 0 as the default (0078), and Magic Protection retuned from a 30% cut to 50%.
+- Cancellation can be cast on yourself and on allies (0079) and no longer strips chilled: it clears deliberate statuses, never elemental effects.
+- All 34 spells set to 1/1/1 on their targeting columns (0082), moving ally protection out of spell data and into the player's safe attack mode.
+- `spell_outcomes.radius` means each strike's own splash on a multi-strike row; the scatter square is the outcome's whole damaged area.
+- Multi-strike magnitudes are divided by the EXPECTED number of strikes reaching the centre tile, computed in exact rational arithmetic against the server's committed scatter and clip, so expected damage on the clicked tile is conserved - Triple Energy Bolt exactly, Energy Strike +2.4%, Lightning Strike -1.0%. Triple Energy Bolt's exact three-way split restores 1999's real `3 8 3` dice curve as a side effect.
+- Mass Fire Strike's splash now draws (`emits_beats` 0 -> 1), and Energy Strike's and Lightning Strike's `emits_beats` 2 -> 1 as a dead-value correction: `single_at_aim` is ignored on a multi-strike row, so the table no longer states something the reader discards.
+- `spells.area_x_tiles`/`area_y_tiles` moved onto the scatter box for Mass Fire Strike (2 -> 4) and Triple Energy Bolt (2 -> 1), keeping the client's ground preview on the area actually damaged.
+- Meteor Strike (0071) is an aimed tile plus a radius-1 splash rather than a flat 5x5, its `7 12 18` triple split by dice count - 4d12+18 on the tile, 3d12 on the splash - conserving the aim tile's 25..102 band and 63.5 mean exactly; its splash is undrawn and grants no experience, restoring the "the aimed roll pays, the splash never does" rule.
+- Energy Strike's damage area narrows from radius 2 to radius 1 (0071), and both spells' ground preview follows it down from 5x5 to 3x3.
 - `world.db` 0056 retargets migration 0011's dev practice spawn on the `default` map (id 259, tile 138,37) from the passive Dummy to the Training Dummy, so the unkillable target replaces the old one rather than joining it. Written as an upsert plus a guarded insert, so it converges on a fresh database and on the live one the rows were hand-authored in.
 - The four protection spells retargeted from self-cast to tile-aimed (0064): `target_kind` self -> ground and the outcome's target caster -> tile, so the ward lands on whoever stands on the clicked tile rather than casting itself at your feet. `can_target_friendly` / `can_target_enemy` opened to 1 now that the ward can reach someone else, and their descriptions rewritten - three of the four said the ward settles "about you", which the retarget makes false.
 - Each aura wears its own art again (0065): `defense_shield` -> `fire_ring_blue`, `greater_defense_shield` -> `fire_ring`, `magic_protection` -> `spin_slash`, `arrow_protection` -> `summon_swirl`. This REVERSES 0062, which routed around unauthored pivots by swapping the art instead of authoring them - an unauthored pivot is a missing asset, not a wrong sheet, and the swap is what put all four auras on one look.
 - Repointed the three aura art keys (0062) from the unauthored `fire_ring` / `spin_slash` sheets to the authored `shield_defense`, `shield_defense_great` and `magic_protect`, whose per-frame `pivotX = -w/2` centres an entity-anchored aura instead of hanging it down-and-right of the character; and repointed Greater Defense Shield's cast visual to its own `great_defense_shield` entry, which 0061 wrongly reported as absent.
 - `spells` reseeded onto auto-increment ids (0060) as an ORDER-PRESERVING compaction to a dense 1..N: `spells.id` turned out to be the spell book's within-circle sort tie-break, so a naive renumber would have silently reshuffled every page. The seed migrations no longer write `id` at all, keying their upserts on `spell_name`. The reserved id block above 1000 that 0059 introduced to dodge the client's `spell_id 0` sentinel is retired - auto-increment makes id 0 unreachable by construction.
+- Splash outcomes across the whole projectile family carry `emits_beats 0`, so a fireball draws one impact rather than one per splash tile.
+- Area-only spells grant experience, deviating from 1999's `bExp false`: their box is their ONLY outcome, so a faithful transcription would leave four high-circle spells killing things and paying nothing.
 - Energy Bolt's splash is seeded at radius 1 (3x3) rather than the 1999 file's 5x5, and both stamina spells are seeded single-target, dropping the area splash their second effect triple encoded - both at the user's explicit framing.
 - The new spells' circles are assigned by quantile banding over all 65 authored spells' required INT rather than by hand.
 - `sql_release` 0.0.2-alpha -> 0.1.1-alpha across the branch (user-approved). Migrations 0055-0057 shipped under 0.1.0-alpha and KEEP that header: an applied migration is checksummed (`schema_migrations.checksum`), so editing one after the fact would fail the runner's integrity check. 0.1.1-alpha is the release the next migration declares - releases repeat freely and one usually ships several migrations.
@@ -33,9 +58,21 @@
 ### Server (login/world)
 
 **Added**
+- Per-aspect protection and damage modifiers read from a child table, composing by multiplied remainders so two protections can never reach immunity by accident.
+- `hb::shared::game::damage_type`, numbered as a strict superset of `damage_element` so `spells.element` needs no migration.
+- A one-tile aim tolerance matched by entity id, with 12 self-test cases covering the diagonal, the range re-check and the tolerance-over-range precedence.
+- `spell_release_request.safe_attack`, completing a wire half that decision 4.36 designed and never built.
+- Multi-strike outcome resolution: `spell_outcomes.strike_count` sub-strikes scattered in the `scatter_radius` square around the outcome's anchor, each splashing `radius` around itself - the schema previously gave an outcome one radius around one point, so "three strikes, each splashing" was unsayable.
+- Each strike's splash is CLIPPED to the scatter square, so `scatter_radius` is the outcome's whole damaged area and a spell asked for "a 3x3 with splash per strike" damages exactly 3x3.
+- One beat per STRIKE rather than per damaged tile, staggered for free by the existing per-tile distance ramp - a strike further out already lands later, so no per-strike delay column was needed.
+- Boot warning naming world.db migration 0072 when `strike_count` / `scatter_radius` are absent; outcomes then resolve as a single unscattered strike, so the server runs unchanged against an un-migrated database.
+- Self-test `spell multi-strike footprint and clip`: the `is_multi_strike` truth table, the clip, and the non-de-duplication of overlapping splashes (9 new cases).
 - `cache_resource::status_effects` (6) and `loc_status` (17): the status catalogue and its strings now reach the client, so a status id resolves to a name, an aura key and its numbers - the client previously had no way to turn the integer `entity_status_effects` carries into anything at all.
 - `status_defense_bonus()` sums `status_effects.defense_bonus` across an entity's live statuses, folded into `player_defense()` and both NPC defence reads - the first time anything on the server reads a status to change a computed number.
 - **Spell damage mitigation, which did not exist**: rolled damage is multiplied by the product of the victim's live `magic_damage_pct` fractions, reporting `immune` at zero. Worn armour still does NOT reduce spell damage - only a status does - and there is deliberately no floor of 1, because a floor would leak damage through total immunity.
+- A second protection no longer replaces a live one: casting Defense Shield over Greater Defense Shield silently downgraded the target from +30 to +15 while the aura kept saying they were warded. It is refused at the cast gate BEFORE any mana is spent - the original refused too, but only after deducting the mana, so a player paid, watched the animation, and got nothing with no message.
+- `apply_status` no longer erases the live member of an exclusive group to admit a newcomer, so the rule holds on every route into a status list rather than only the cast path - a second occupant of a tile-aimed ward, or someone warded during the wind-up, reaches it without passing the gate.
+- The gate DEFERS to `status_effects.reapply_policy` for re-casting the same ward, rather than overriding a seeded column and leaving it dead on the rows that authored it. Both behaviours are reachable from data: `refresh` tops a ward up, and a row seeded `refuse` is now refused at the gate instead of costing mana for a silent no-op.
 - The beat ramp is per-spell, read from the new `spells.beat_step_ms`, replacing the compile-time constant. The wire beat and the damage deadline still derive from ONE expression, including the u16 clamp, so they cannot drift apart even at the ceiling; the resolution record now prints the ramp a cast actually ran at and flags `OFFSET CEILING` when a beat is clamped.
 - `spell_outcomes.emits_beats` is read into the outcome definition: an outcome declaring 0 emits no wire beat while its damage, hit caps, chance roll, occupancy graze and `spell_hit` all apply unchanged. The guard sits ABOVE the beat de-duplication, so an undrawn outcome never claims a tile a later visible one would then find taken and skip.
 - The resolve record marks an undrawn outcome ` UNDRAWN`, and its anchored set is built from the whole damage footprint rather than from the emitted beats - otherwise every victim of an invisible outcome logged as `WALKED-IN`, a lie in the one record 4.4a exists to make readable.
@@ -59,6 +96,16 @@
 - Beat-list truncation by `max_spell_beats` is reported; it was previously undetectable. Every aim-gate refusal and the cast-success fizzle now log a reason, where before they answered the player with a notice and left the log with nothing but an unanswered arm.
 
 **Changed**
+- A corridor outcome honours `radius` as a per-step splash, unioned with the 1999 plus rather than added to it, since a corridor's duplicate tiles are applied rather than de-duplicated.
+- Status speed is a cumulative product of every live factor, floored at 0.25 so stacked slows cannot compound into a stop; immobility stays the exclusive job of `blocks_move`.
+- A ground-aimed spell aimed at an entity resolves to that entity's own tile, and no longer refuses the whole cast on the caster's relationship with it.
+- Ally protection moved from spell data to a persistent per-player safe attack mode, scoped to offensive spells so a self-ward still lands at the default setting.
+- `emits_beats 2` is ignored on a multi-strike outcome - the strike beats are drawn instead, and the resolution record says so; `emits_beats 0` still draws nothing.
+- The resolution record names a multi-strike outcome's strike count, its scatter and splash radii, the tiles the strikes landed on, and how many fell off the map, so "why did that hit three times" is answerable from one line.
+- The exclusive-ward gate no longer judges a multi-strike outcome: `collect_outcome_tiles` knows nothing about strikes, so a multi-strike tile-aimed row would have handed the gate one tile and let it judge whoever stood on a point the volley scatters away from.
+- `strike_count` is clamped at load to `[1, 256]` (256 being the wire's beat cap, one strike being one beat) with a warning naming the authored value; a scatter is floored at 0 and left unbounded above, since a wide scatter only loses strikes off-map.
+- Multi-strike authored on a `line_caster_to_target` outcome is repaired to a single unscattered strike at load - a corridor has no anchor to scatter around, and the strikes would replace its footprint with a blob.
+- Off-map strikes are DROPPED rather than clamped or re-rolled: clamping stacks a volley against the map edge and re-rolling biases it inward, and the per-cast record names the count that fell out.
 - A pending beat schedule can no longer resolve through a stale caster: the schedule carries its own map name and snapshots of the caster's stats, identity and spell definition, the caster is re-fetched by id for every beat, and a disconnect abandons the remainder - letting beats land on a null session would have made pulling the plug mid-storm an unbranded player kill.
 - `perform_warp` collapses `settled_at_seconds` onto `last_move_seconds`, so a warped player is no longer briefly un-strikeable by creatures.
 - `creature_experience_award` returns 0 for a template authored `experience_max = 0` instead of paying the floor of 1: a floor is for a computed value that came out too small, not a licence to overrule an author who wrote zero on purpose (bug 0018).
@@ -84,6 +131,9 @@
 - `spell_arm_aim_window_ms` (2000 ms) and `cast_expire_seconds`: an armed cast lasts until it is cast or cancelled rather than decaying, with a comment at the constant's old site recording that a channeled spell would bound itself by its own channel duration and that nothing is channeled today.
 
 **Fixed**
+- `spell_outcomes.radius` was silently ignored on corridor outcomes - `collect_line_tiles` never received the outcome, so an authored splash was unreachable.
+- A resolution-time retarget could drag a cast past `cast_range_tiles` with no bound at all; the moved tile is now range-checked against the caster.
+- A named target's tile is resolved server-side for the caster's own id too, so the exclusive-ward gate judges the tile the ward will actually land on.
 - Energy Bolt drew nine projectiles for its 3x3 splash; the aimed bolt draws and the splash now lands unseen.
 - `spell_hit.amount` for a heal is the health ACTUALLY restored rather than the rolled magnitude, so a heal at full health announces 0 - and the client's existing "no number for 0" rule makes it silent with no client change. `restore_pool`'s hp branch already did this correctly; heal was the one restorative path still reporting its roll.
 - `spell_outcomes.roll_group` / `roll_weight` were loaded and never read, so every member of a pick-one group applied - Create Food would have granted both its items every cast and looked correct.
@@ -99,6 +149,11 @@
 ### Client
 
 **Added**
+- A status icon row above the action bar: one plate per active status, positives left and negatives right, each side half the bar, wrapping upward and scaling with the bar.
+- A radial countdown pie over every status icon with a duration, its denominator taken at first sight of the instance and raised but never lowered.
+- `fill_pie_sweep` in the UI kit, a clockwise radial sweep clipped to a rounded rect.
+- `cast_volley_beat` takes the server's `block_width_tiles` / `block_height_tiles`, the same pair `cast_end_burst` already took; 0 keeps the authored shape, so a local dev-page cast is unchanged.
+- Journal event `spell_shot` on `visual.effect` (per volley shot: `id`, `shot`, `dx_tiles`, `dy_tiles`), plus `area_w` / `area_h` on `spell_start` - the only way to measure a drawn footprint, since `spawn_point: target` art spawns about 220 px above its impact and a screenshot cannot catch it.
 - The player spell book, paging by circle with a 0-9 text strip (normal / hover / pressed / current inks) that never wraps and a wheel that changes circle without wrapping.
 - Spell rows drawing the name in `black_chancery`, its element beneath in the element's colour, and the mana cost in `avqest`.
 - The element palette (earth / air / fire / water) in `ui_colors.h`, keyed on the shared `damage_element` and shared with the future damage-number tint.
@@ -128,6 +183,8 @@
 - The `status_effects` and `loc_status` cache resources are consumed at world entry, with `content_cache::status_effect_of()` resolving the bare id `entity_status_effects` carries into a name, an aura art key and its display numbers - the client has never been able to do that.
 - A per-entity status AURA, drawn as a stateless tie-0 renderable read off the entity's held status set each frame at its live interpolated position, paced by one global clock so co-located auras pulse in unison. Deliberately NOT an `effect_player` instance: there is nothing registered, nothing with a lifetime, and warp, death and vanish are handled by construction rather than by cleanup.
 - A `spell_target::self` cast releases automatically on `spell_cast_begin`, so a self-cast spell no longer demands a meaningless world click. It hangs off the server's confirmation rather than the arm, so a refused arm never puts a release on the wire.
+- A heal on the local player drew TWO identical readouts - the spell path and the `entity_hp` pool push both firing. The spell path now stands down for the local player, and a heal on anyone else anchors at the entity's render centre (the pool position) rather than above the head, which is the damage position. The pool push is never sent for creatures, so suppressing the spell path outright would have blanked every ally and creature heal.
+- A ward refused for an existing protection printed nothing at all and left the client stuck mid-cast: `already_protected` now shows a reason and is treated as an aim refusal, so the arm returns and the player can re-aim without paying a second wind-up.
 - A server beat's `offset_ms` is honoured as the ARRIVAL: a travelling projectile launches immediately and its flight fills the offset, instead of waiting the offset out and then flying on top of it. Distance was being billed twice, and the impact landed a full flight AFTER the damage the server applied at the same moment.
 - `beat_delays` no longer rescales or dithers the server's schedule for spells whose shots travel from the caster, so those beats land exactly when the server said - `mass_magic_volley` was up to 700 ms late, `mass_lightning_arrow` 130 ms, `energy_strike` 80 ms.
 - `spell_player::travels_from_caster` distinguishes a shot that crosses the ground from one that appears over its own tile, which is what keeps Blizzard's falling ice spawning at its offset rather than being back-dated.
@@ -140,6 +197,12 @@
 - `font::draw_text_scaled_shadowed`, `draw_icon_scaled`, `draw_emoji_scaled` and `emoji_text::draw_shadowed_scaled` - the three-offset shadow and colour-emoji glyphs at an arbitrary text scale and float position.
 
 **Fixed**
+- Spell aim now runs the entity pick for every spell, not just entity-targeted ones, and sends that entity's own tile: the cursor's tile sat 1-2 tiles north of a humanoid's silhouette on 63% of its pickable rows, which made a radius-0 ward a total miss.
+- Status countdowns and the status tint fade aged by subtracting the frame delta, which the capped fixed-step loop discards on a stall; both now run off an absolute deadline, so a five-second hang costs nothing.
+- A spell with no projectile group billed its impact the cast distance, holding its burst back by ~117 ms at seven tiles after the damage had already landed.
+- Poisoned entities show the green body tint, and the poison cloud hangs over the head instead of at the feet - its 21 pivots were recovered verbatim from the 1999 pak.
+- A one-beat resolve's authored volley is now scattered across the server's damage footprint instead of its authored spread, so the drawn burst covers the tiles the cast harms - `ice_strike` drew 21 shards over 3.5 x 1.75 tiles inside a 5x5 it damaged, and `mass_magic_volley` 5.0 x 2.5 inside a 7x7.
+- The volley and the end burst now derive their footprint through one shared substitution (`spell_player::with_stated_footprint`), so the two cannot drift on what a stated size means.
 - A cancelled spell wind-up stops its rune effect and its cast voice instead of playing both out over an abandoned cast (IS-0011).
 - A right-click that abandoned an armed cast tore down only locally; it now sends `spell_cancel_request`, so the server stops holding a caster the player has already let go of.
 - An armed cast whose aim was sent but never resolved wedged the client, swallowing every later click as `cast_click_ignored {reason: aim_sent}` until Escape - it stranded the character until logout once the server learned to cancel on damage.
@@ -162,6 +225,8 @@
 - Spell book row order is stable across sessions (sorted by circle then id, rather than hash-set iteration order).
 
 **Changed**
+- A stated footprint REPLACES the authored shape with a world-axis rectangle rather than scaling it: the disk case is elliptical (y squashed 2:1), and no such ellipse covers a square box without spilling about twice outside it - containing a 5x5 would need radius 5.59 and draw 11 tiles wide.
+- Only a spell that already authors a spread is sized by the footprint - `meteor_strike`, `chill_wind` and `mass_chill_wind` depict one event at the aim and keep it, which is what `single_at_aim` exists for.
 - World-anchored text is a world object: overhead names, say bubbles, cast announcements, floating damage/heal numbers and Alt ground-item labels take `world_text_scale()` (`1 / camera_zoom`) for size and for every gap, row pitch and rise, so they shrink and slide with the sprite they belong to instead of holding a constant on-screen size.
 - World text resolves its glyph atlas at the density the world scale lands on rather than minifying a screen-density atlas, so world behaviour costs no sharpness; a damage number resolves at its resting density, never its live popping one.
 - A say bubble's wrap column is a world measurement - rows are measured once at the authored size and the whole block scales, so a zoom change shrinks a live bubble instead of re-flowing it.
@@ -170,6 +235,9 @@
 - A move intent cancels an armed cast instead of being refused while the caster is rooted.
 - `client_release` 0.1.1-alpha -> 0.1.2-alpha (user-approved).
 - The old two-tab dev spell book is `DEF_CLAUDE_TESTING`-only, behind the player book; the raw effect browser no longer ships.
+- A cast announcement draws at the say bubble's own lift rather than carrying a separate constant, and the two now CO-EXIST over one head: a bubble rises above the spell name by the two blocks' measured depths plus a named gap. `announce_cast` used to clear the speaker's say queue - a port of the 1999 behaviour - so speech and a spell name could never be on screen together and the layering rule was literally unexpressible.
+- Cast text draws at three-quarter size, rasterised natively at that density rather than minified.
+- A resolve carrying exactly ONE beat draws the spell's authored volley rather than a single shot, so a wire cast reproduces what the dev Magic tab plays; multi-beat resolves are unchanged. `cast` and the new `cast_volley_beat` share one implementation, so a wire volley cannot drift from the local oracle.
 - Say bubble text draws 25% larger, carrying its row pitch, row widths, plate padding, radius and tail with it; the wrap column is applied at MEASURE time, so a message gains width rather than rows and never grows down toward the speaker's head.
 - Say bubbles sit 25% higher above the speaker (65 -> 81 world px). The cast announcement's lift is measured off its own base constant, so it stays where it was and takes neither the larger text nor the chrome.
 - Low (sub-threshold) damage numbers are 25% larger (`damage_number_low_scale` 0.7 -> 0.875).
@@ -182,6 +250,7 @@
 **Removed**
 - `"name"` from all 66 `data/spells.json` entries and from `spell_player::spell_entry` / `spell_def`.
 - The spell book's Clear button; a right-click in the world clears the arm.
+- `release_self_cast` and its call site: no spell carries `target_kind 0` since the protections became tile-aimed, so every spell's aim now comes from the player's click and the branch was unreachable.
 - `cast_click_ignored` reason `cancel_too_early` (a right click is never too early now), the one-arm-at-a-time early return in `arm_spell`, and `issue_move_to`'s movement block while charging.
 - The undocumented `u` hotkey that flipped and persisted the damage-number face with no on-screen feedback - the hidden key that had silently switched the decorative face off in the user's own config.
 
@@ -195,6 +264,8 @@
 - `design/plans/spells.md` sect. 4.12-4.32: twenty further decisions and the frozen wire contract, making that file canonical for the effort.
 
 **Changed**
+- Hard rule 9 added to the decisions ledger: invalid authored data is logged by name and disabled, never silently accepted - written after a seeded enum value silently disabled a ward.
+- Documentation standards gain a citation rule: cite the function, never the line, because a line number rots silently while a renamed function fails loudly on a grep.
 - The changelogs are cleared **when a new branch is cut, never at a commit**, so the living entry accumulates the whole branch; the fresh-vs-merge test is the file's own emptiness rather than the working tree's state.
 - `design/effects/schema.md` documents `end_burst` and records that `count` and the `spread` footprint are LOCAL-ONLY: `cast_beat` lays one shot per server beat and ignores them, so a corridor width tuned by editing `path_width` looks right on a dev-page cast and changes nothing in the game.
 - The agent-bridge playbook's cast section and `spells.md` sect. 6 rewritten for the two-step cast - both still said to arm, wait out the wind-up, and only then click, which is now backwards.

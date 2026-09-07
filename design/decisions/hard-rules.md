@@ -47,3 +47,31 @@ _Split out of `design/decisions.md` to keep the ledger lean; this is still part 
    crashes always forced to `runtime_error.log` (entry-point catch + terminate handler).
    `log::initialize("<app>")` opens every `main()`. Full spec: `coding_standards.md` Â§13.
 8. **Coding standards: `claude_docs/coding_standards.md`** (summary in `CLAUDE.md`) â€” snake_case for all identifiers (no Hungarian/PascalCase/`k` prefixes), tabs + Allman braces, `m_` members, `hb::shared|client|server|tools::` namespaces, `unique_ptr`-only ownership, exceptions-for-fatal / bool-for-recoverable, `//` comments only. Sole exception: packed wire-protocol structs keep Hungarian field names to mirror the 1999 byte layout. JSON keys we author are snake_case.
+9. **INVALID AUTHORED DATA IS LOGGED AND DISABLED, NEVER SILENTLY ACCEPTED** (user, 2026-09-07) -
+   *"The C++ should log any SQL discrepancies not just allow it. Invalid configuration is real and
+   should be logged as an error or warning, effectively disabling that specific thing."* A row the
+   code cannot honour is a CONFIGURATION FAULT and must behave like one: **name it in the log, disable
+   that one thing, and keep running.** Three parts, all required:
+   - **Log at `warning` or `error`, naming the ROW and the OFFENDING VALUE** - not a count. A "dropped
+     N rows" line tells nobody which ward stopped working.
+   - **Disable the specific thing**, not the system. One bad outcome drops that outcome; it does not
+     refuse the spell, and it never takes the server down.
+   - **Validate against the C++ MEANING, not merely the column's range.** A value inside a CHECK can
+     still be one the code has no case for, and only the enum knows which integers are named.
+
+   **The rule exists because the silent path shipped a real bug.** Migration 0078 seeded Magic
+   Protection's modifier on `damage_type 2`; a PM ruling then renumbered the enum so 2 became `air` and
+   `magic` became 6. The loader validated only `aspect > none`, so the row loaded cleanly, attached to
+   the ward, and waited for a pass no code can produce - **the ward mitigated nothing in combat and
+   displayed 0%, with no warning anywhere.** Fixed by world.db 0080.
+
+   **The reusable half:** an enum lives in C++ and the rows live in SQL, so **neither language can
+   notice the disagreement** - which is why the check must be written deliberately and cannot be left
+   to a constraint. A `CHECK` cannot do this job: a ceiling makes every new enum member a full table
+   rebuild, and it would not have caught this bug anyway, since 2 is inside any range that admits 12.
+   And note what no automatic check can catch: a **wrong-but-named** value (a row on `fire` for a ward
+   that meant `magic`) is legal to both sides. What the rule buys is that a renumbering can never again
+   strand a row silently.
+
+   **A decision that renumbers an enum invalidates every row already seeded against it** - including
+   rows in migrations written but not yet applied. Whoever makes that ruling owns re-checking the seeds.

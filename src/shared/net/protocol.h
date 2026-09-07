@@ -1308,7 +1308,8 @@ struct creature_cache_row
 // resolution table for that id and nothing more.
 //
 // What rides is exactly what a client must DISPLAY, and no more. The GATES (blocks_move / blocks_cast /
-// speed_scale_pct) deliberately do NOT travel: they are permissions, the server is their sole authority,
+// speed_modifier_factor) deliberately do NOT travel: they are permissions, the server is their sole
+// authority,
 // and a client that held them would only be able to lie about what it may do. The numbers that DO travel
 // are the two a player reads off their own character sheet and tooltip - a shield the sheet does not
 // count is a sheet that lies, which is the whole reason defense_bonus is here.
@@ -1321,11 +1322,17 @@ struct status_effect_cache_row
 	std::string display_id;    // client display catalog key for the AURA art ("" = no aura is drawn)
 	std::uint8_t positive = 0; // 1 = a boon, 0 = an affliction (tints the icon; never a gameplay decision)
 	// the two numbers a status moves that a player can SEE. defense_bonus is flat and in the same unit as
-	// items.defense, so the character sheet adds it to the worn total the same way; magic_damage_pct is a
-	// multiplier where 100 = unchanged and 70 = "takes 70% of incoming spell damage". Both are DISPLAY
+	// items.defense, so the character sheet adds it to the worn total the same way; magic_protection_pct is
+	// how much of an incoming spell the status stops - 0 = none, 50 = half, 100 = immune. Both are DISPLAY
 	// copies of columns the server alone applies - the client never computes a mitigated number from them.
+	//
+	// THE FIELD INVERTED IN world.db 0078 AND THE BYTE LAYOUT DID NOT. It was `magic_damage_pct`, percent
+	// TAKEN, where 100 meant unchanged; it is now percent STOPPED, where 0 means unchanged. Same u16, same
+	// position, same blob size - this is a VALUE change on a field nothing on the client reads yet, not a
+	// packet-contract change, and it needed no client edit. The day a tooltip does read it, the number it
+	// wants is this one: "reduces magic damage by N%" reads straight off the field.
 	std::int32_t defense_bonus = 0;
-	std::uint16_t magic_damage_pct = 100;
+	std::uint16_t magic_protection_pct = 0;
 };
 
 // The NPC dialogue STRUCTURE as the client cache carries it (cache_resource::npc_dialogue): everything
@@ -1670,8 +1677,21 @@ struct attack_request
 	std::uint8_t attack_type = 0; // 0 = basic, 1 = dash, 2 = critical
 	std::uint8_t stance = 1;      // the attacker's stance at request time: 0 = peace, 1 = combat. A basic
 	                              // (type 0) swing in peace stance deals zero damage (animation only).
-	std::uint8_t ctrl_attack = 0; // 1 = Ctrl held: force-friendly swing (attack a same-faction/neutral player).
-	                              // The server still blocks travelers + invulnerable keepers. Inert until PvP.
+	// SAFE ATTACK MODE, AND THE BIT READS THE OPPOSITE WAY FROM THE ctrl_attack IT REPLACES (spells.md
+	// 4.58). This is the player's persistent protection setting sampled at the moment of the swing, not a
+	// force modifier:
+	//
+	//   1 = SAFE MODE ON (the default). A target that is not hostile - a same-faction player, a neutral
+	//       creature - is PROTECTED, and the swing at them is refused.
+	//   0 = SAFE MODE OFF. Everything the permission layer allows is struck, allies included.
+	//
+	// So 1 is the CAUTIOUS value and 0 is the dangerous one, which is the reverse of the old
+	// `ctrl_attack` (where 1 meant "force through the protection"). A client that sends 0 by omission
+	// hurts its own allies, so the struct default is 1 and stays 1.
+	//
+	// It never opens what the permission layer forbids: travelers, civilians and invulnerable keepers are
+	// still refused with safe mode off.
+	std::uint8_t safe_attack = 1;
 
 	[[nodiscard]] message serialize() const;
 	[[nodiscard]] static std::optional<attack_request> deserialize(const message& received);
@@ -1847,6 +1867,16 @@ enum class notice_code : std::uint16_t
 	cast_failed = 16,       // the cast-success roll fizzled (costs no mana)
 	magic_forbidden = 17,   // an offensive spell inside a no-damage zone
 	int_too_low = 18,       // required_int / required_level no longer met (the cast-time backstop)
+	already_protected = 19, // ONE WARD AT A TIME (spells.md 4.46). Every entity this cast's ward could
+	                        // reach already carries a status from the same exclusive_group, so the cast
+	                        // would replace a live ward rather than add one - and replacing it is how a
+	                        // player silently downgrades themselves. Refused at the AIM gate, so nothing
+	                        // is spent and the arm is held: another tile may still be a legal aim.
+	                        //
+	                        // Named for what the player is told rather than for the mechanism, because
+	                        // exclusive_group 1 is the protections and a code the client cannot phrase
+	                        // usefully is a code that ends up as "something went wrong". A future group
+	                        // that is not a ward wants its own code, not a rewording of this one.
 };
 
 // Server -> client: a brief reason an action was rejected (drop onto a full tile, pickup with a full bag,
@@ -2129,6 +2159,18 @@ struct spell_release_request
 	std::uint16_t tile_x = 0;    // the aimed tile; 0 when entity-targeted
 	std::uint16_t tile_y = 0;
 	std::uint8_t direction = 0;  // the caster's facing at release time (0-7)
+	// SAFE ATTACK MODE, the same bit and the same polarity as attack_request::safe_attack (spells.md
+	// 4.58): 1 = ON (allies and the caster are skipped), 0 = OFF (everything the cast reaches is struck,
+	// the caster included). 1 is the safe value; the default is 1 for the reason given there.
+	//
+	// SAMPLED AT THE RELEASE, NOT AT THE ARM (spells.md 4.36). The release click is the cast's swing -
+	// the moment the player commits - so the mode is read there, exactly as melee reads it per swing.
+	// The value is then SNAPSHOT onto the cast: an area spell's beats can span a second, and one cast is
+	// judged under one set of rules however the player toggles mid-flight.
+	//
+	// It applies only to an OFFENSIVE spell (spells.category 1). A support or defensive cast has no ally
+	// to protect anyone from, so a ward still lands on its caster with safe mode on.
+	std::uint8_t safe_attack = 1;
 
 	[[nodiscard]] message serialize() const;
 	[[nodiscard]] static std::optional<spell_release_request> deserialize(const message& received);

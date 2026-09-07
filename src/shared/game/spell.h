@@ -39,18 +39,80 @@ namespace hb::shared::game
 // 2026-09-06 - the book promising one number while the gate enforces another.
 constexpr int spell_view_range_tiles = 13;
 
-// A status's `magic_damage_pct` is a MULTIPLIER on incoming SPELL damage: 100 leaves the hit exactly as
-// rolled, 70 takes 70% of it (Magic Protection's 30% cut), 0 is total immunity. The bounds live here
-// because three places must agree on them and are in three different files - the catalog loader that
-// reads the column (server/spell_service.cpp), the resolver that multiplies by it
-// (server/world_runtime.cpp), and the cache loader that ships it to the client's tooltip
-// (shared/net/cache_service.cpp). See design/plans/spells.md 4.39.
+// THE PROTECTION CONVENTION (the user, 2026-09-07: "magic_protection_pct, 100 = full immunity, 0 full
+// damage" / "Same for all"). The value is HOW MUCH THE VICTIM IS PROTECTED against one damage aspect: 0
+// takes the pass exactly as rolled, 50 halves it, 100 is total immunity. The bounds live here because
+// three places must agree on them and are in three different files - the catalog loader that reads the
+// rows (server/spell_service.cpp), the resolver that applies them (server/world_runtime.cpp), and the
+// cache loader that ships one of them to the client's tooltip (shared/net/cache_service.cpp).
+// See design/plans/spells.md 4.39, and shared/game/damage.h for what an ASPECT is.
 //
-// UNCHANGED IS THE DEFAULT ON EVERY PATH THAT CAN FAIL, and that is not a nicety: a status whose column
-// is missing, unreadable or out of range must reduce nothing. A zero-valued default would turn an
-// un-migrated database into blanket spell immunity - the loudest possible failure, arrived at silently.
-constexpr int magic_damage_pct_unchanged = 100;
-constexpr int magic_damage_pct_immune = 0;
+// IT MEANT THE EXACT OPPOSITE UNTIL world.db 0078, and saying so is the whole point of this paragraph.
+// It was a column, `magic_damage_pct`, holding the percent of damage TAKEN, where 100 was unchanged and 0
+// was immunity - so every number in it inverted. IT WAS RENAMED WITH THE MEANING, deliberately and as a
+// rule rather than a courtesy: anything that inverts and keeps its name is read wrong by every comment
+// around it, by every future reader, and by us in six months. The rename is also what made the deploy
+// safe, because an old binary cannot find the new name and a new one cannot find the old - neither can
+// silently read the other's numbers under the other's meaning.
+//
+// 0078 THEN MOVED IT OFF status_effects ENTIRELY, into status_effect_damage_modifiers keyed by
+// (status_effect_id, damage_type), so a status can protect against several aspects at different strengths
+// and a new element costs a row rather than a column. `magic_protection_pct` and `arrow_protection_pct`
+// never shipped as columns; they exist only as rows on `magic` and `arrow`.
+//
+// NO PROTECTION IS THE DEFAULT ON EVERY PATH THAT CAN FAIL, and the inversion is what makes that free. A
+// status whose row is missing, unreadable or out of range must protect against NOTHING - and an absent row
+// (or an absent table, on an unmigrated world) already means exactly that. Under the old meaning the same
+// absence meant blanket spell immunity and had to be repaired away on every path that could see it; the
+// safe value and the failure value are now the same, so there is nothing left to get wrong.
+//
+// NOTE the neighbouring speed and damage numbers are NOT protections and follow the FACTOR convention
+// immediately below instead: they have no "immune" end to their range to point 100 at.
+constexpr int magic_protection_pct_none = 0;   // protects against nothing - the default everywhere
+constexpr int magic_protection_pct_immune = 100; // total immunity, and only ever when authored outright
+
+// THE FACTOR CONVENTION, for what a status SCALES rather than protects against (the user, 2026-09-07:
+// "we should treat it as a floating percentage. 1.0 = default, no reduction - 0.5 => 50% reduction. 1.5
+// => 50% increase"). A factor is a REAL where 1.0 is unchanged, below it is less and above it is more;
+// `speed_modifier_factor` (a column on status_effects) and `damage_modifier_factor` (a column on the
+// per-aspect modifier table) are both this shape. REAL is a deliberate departure from this schema's
+// integer-percentage convention and it is the user's explicit instruction - it also removes the rounding
+// an integer percentage forces on a value like two-thirds.
+//
+// THE UNSAFE DEFAULT IS BACK, IN A NEW PLACE, and it is the reason these constants exist rather than a
+// bare 1.0 at each site. A protection's safe value is 0 and an absent row reads as 0, so 0078 made that
+// whole class of bug impossible. A FACTOR's safe value is 1.0 and an absent column still reads as 0.0 -
+// which is an infinite action time for speed and "deals nothing" for damage. So every load path must test
+// the column's PRESENCE and repair it, exactly the way magic_damage_pct had to be repaired before 0078
+// retired that trap. Same trap, different column: never read a factor with a bare cell_real.
+constexpr double speed_modifier_factor_normal = 1.0;
+constexpr double damage_modifier_factor_normal = 1.0;
+// A FLOOR, not a game rule. world.db CHECKs speed_modifier_factor > 0 because a factor of 0 is an
+// infinite action time and a division by zero one line later; a database older than that CHECK can still
+// hold one, so the loader clamps here as well. 0.01 is "a hundred times slower" - far past anything
+// authorable as a slow, with nothing sane between it and zero. Immobility is blocks_move / blocks_attack
+// and never a factor of 0.
+constexpr double speed_modifier_factor_floor = 0.01;
+// THE SLOWEST ANYTHING CAN BE MADE BY STACKING, and a GAME RULE rather than an arithmetic guard (the
+// user, 2026-09-07: "a minimum of 0.25 speed would avoid the full stop"). Speed factors compose
+// CUMULATIVELY - the product of every live status - so without a floor enough slows approach a
+// standstill; this bounds the PRODUCT at quarter speed, four times the normal action time, and a further
+// slow past it changes nothing. It applies once, to the composed result, and never to an individual
+// factor: one row may still author whatever the world.db CHECK (> 0) admits.
+//
+// NOT the same thing as speed_modifier_factor_floor above, which bounds what ONE row may claim on a
+// database older than that CHECK. This one is the design's answer to "two slows should not equal
+// paralysis": immobility stays the exclusive job of blocks_move (Hold Person, Paralyze).
+//
+// There is deliberately NO ceiling on the increase direction - none was asked for, and nothing authors a
+// factor above 1.0 today.
+constexpr double speed_modifier_factor_composed_minimum = 0.25;
+// Damage has no such hazard and a genuine meaning at zero ("deals nothing"), so its floor is 0.0 and the
+// world.db CHECK is >= 0 rather than > 0. The asymmetry between the two is deliberate, not an oversight.
+constexpr double damage_modifier_factor_floor = 0.0;
+// NOTE the two damage_modifier_factor_* constants bound a column on the per-aspect modifier table rather
+// than on status_effects (see shared/game/damage.h). The value is loaded and range-checked today, but
+// nothing READS it until Berserk (spells.md 4.50 item 18) is authored - a declared forward slot.
 
 // Which RESOLVER runs when a cast lands. An enum of IMPLEMENTED BEHAVIOUR: a new value needs code on
 // both sides, so a spell seeded as `unimplemented` casts nothing and is greyed in the book.

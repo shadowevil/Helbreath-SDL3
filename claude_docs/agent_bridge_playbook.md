@@ -270,7 +270,7 @@ Three spaces:
 - **window / output pixels** - what a screenshot shows (1920x1080 by default here).
 - **logical UI** - 480 tall; **640** wide for menus, **`ui_width` (~853 at 16:9)** in-world (it widens
   to fill the window). Every `event.x/y` the game handles is in this space.
-- **world tile** - the map grid, e.g. `(138,37)`.
+- **world tile** - the map grid, e.g. `(141,35)`.
 
 The mouse tools take `space`:
 - **`space:"window"`** = the x,y are output pixels read off a screenshot; the bridge runs them through
@@ -389,7 +389,7 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
   lands hits. Toggle with **Tab** (or the HUD stance button). Confirm via `hb_probe` `combat_stance`.
 - **Camera-locked coordinates.** See section 4 - re-probe between moves; do not reuse a screen pixel.
 - **Town vs monster maps.** The starting spawn (map 1, "Traveler Zone") is a safe town with NPCs and a
-  practice `dummy` at tile **(138,37)** (attackable, great for combat tests). Real monsters
+  practice `dummy` at tile **(141,35)** (attackable, great for combat tests). Real monsters
   (slime/orc/skeleton/...) spawn on OTHER maps (see `bin/server/data/world.db` `creature_spawns`).
 - **Prefilled login field** -> `hb_set_text` (not `hb_text`, which appends and a full field ignores).
 - **`hb_get_state` is shallow** (screen id, cursor, mouse). For world position / creatures / tiles use
@@ -397,10 +397,15 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
   that implements it, so probing a menu returns `{}`. Its fields are nested under `detail`, and are
   conditional: `on_stance_button` appears only when `on_hud`, `world_tile`/`entity_id` only when not,
   and `creature_id` only when the pick is a creature rather than a player.
-- **`force_attack` in a probe is the ARMED value**, not the sticky toggle (corrected 2026-09-06 - it
-  used to report `m_force_attack` alone, so a held-Ctrl latch read `false` while blows were landing
-  and contradicted `attackable` in the same reply). The probe now also breaks out
-  `force_attack_toggle` and `ctrl_down`, so "why is it armed" needs no second call.
+- **`safe_attack` in a probe is the ARMED value**, not the sticky toggle (corrected 2026-09-06 - it
+  used to report the latch alone, so a held-Ctrl modifier read wrong while blows were landing and
+  contradicted `attackable` in the same reply). The probe also breaks out `safe_attack_toggle` and
+  `ctrl_down`, so "why is it armed" needs no second call.
+  **RENAMED AND INVERTED 2026-09-07** (`spells.md` 4.58): the keys were `force_attack` /
+  `force_attack_toggle`, and the sense has flipped. **`safe_attack` true means allies and the caster
+  are PROTECTED** - the safe default - where `force_attack` true meant forcing THROUGH the protection.
+  The armed value is `m_safe_attack && !ctrl_down`, so held Ctrl is a momentary unsafe override that
+  leaves the latch alone; `attackable` therefore reads TRUE when `safe_attack` is false.
 - **Held modifiers go through `hb_modifiers`** - and ONLY through it. `screen_context::shift_down` /
   `ctrl_down` / `alt_down` are refreshed every frame from `SDL_GetModState()`
   (`src/client/window.cpp:203-211`), so a bridge event's `shift`/`ctrl` flags decorate that one event
@@ -504,8 +509,8 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
   while `hb_probe` at that same pixel reports `attackable: true`. Attack from a diagonal or from the
   north instead. Twenty clicks produced zero `attack_event`s before this was spotted.
 - **The practice dummy is a RANGED spawn, not a fixed tile.** This playbook, `CLAUDE.md` and
-  `.claude/agents/test.md` all say (138,37); the live instance was at (141,35) and its successors
-  respawned at (138,37) then (136,38). Read it as "near (138,37)" and re-probe each time.
+  `.claude/agents/test.md` all say (141,35); the live instance was at (141,35) and its successors
+  respawned at (141,35) then (136,38). Read it as "near (141,35)" and re-probe each time.
 
 ## 8. Test fixtures + direct-wire check
 
@@ -525,7 +530,7 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
   character shipped empty and that made every item-facing check unverifiable: no shop NPC is
   reachable from the town spawn either (`tom`, the only interactable shop keeper, spawns on the
   `bsmith_*` interiors), so an empty inventory means no way to raise an item tooltip at all.
-- **Attack target:** the `dummy` at tile (138,37) near the town spawn.
+- **Attack target:** the `dummy` at tile (141,35) near the town spawn.
 - **A first-character-sensitive behaviour needs that character in its OWN `hb_text` call.** A
   multi-character `hb_text` arrives as ONE text-input event, so per-keystroke logic never runs on the
   head of the string: `hb_text "!hello"` leaves a literal bang in the chat field on the SAY channel,

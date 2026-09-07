@@ -1,0 +1,295 @@
+-- release: 0.1.1-alpha
+-- world.db schema v76: THREE PROJECTILES GET ANOTHER 50%, LIGHTNING STRIKE IS CULLED TO A 3x3, and
+-- BLIZZARD'S CORRIDOR GAINS THE PER-STEP SPLASH ITS ORDINAL 1 NEVER HAD. No column is added, no column
+-- changes meaning, and no new row is created: 0076 writes three integers on three spells, five on a
+-- fourth, and one on a fifth.
+--
+-- WHY. User, 2026-09-07 (design/plans/spells.md 4.52), after playing the build 0075 shipped. Verbatim,
+-- in the order they were given, and prefaced by "Other than that it looks good":
+--
+--     "Mass Magic Missile is still a bit too slow. Another 50% bump in speed."
+--     "Blizzard still does not have splash damage"
+--     "Lightning strike needs to be culled into a 3x3 area as well."
+--     "Mass Fire Strike and Energy Strike still travel fairly slow as well... I would say another 50%
+--      bump in speed."
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 1. THE THREE SPEED-UPS, AND ONE OF THEM IS A FIRST AND NOT A SECOND.
+--
+-- `beat_step_ms` is MILLISECONDS PER TILE, so faster is a SMALLER number and +50% is a division by 1.5.
+-- Written out because moving it the wrong way would look like a change and be a nerf. The ms column is
+-- the whole ramp at the seeded cast_range of 13 tiles, which is the number the user is actually feeling:
+--
+--   spell                 old   /1.5     new    ratio     err     ms at 13 tiles
+--   -------------------   ---  -------   ---   -------   ------   --------------
+--   mass_magic_missile     28   18.667    19   1.474x    -1.8%    364 -> 247 ms
+--   mass_fire_strike       50   33.333    33   1.515x    +1.0%    650 -> 429 ms
+--   energy_strike          17   11.333    11   1.545x    +3.0%    221 -> 143 ms
+--
+-- The rounding rule is 0073's, unchanged: the wire field is an integer, so take the nearest one. On all
+-- three the nearest integer to `old / 1.5` is ALSO the integer whose ratio sits closest to 1.500x, so the
+-- two readings of "round it" agree and no tie-break is needed. The rejected neighbours, named so they are
+-- not re-litigated: 18 (1.556x, +3.7%), 34 (1.471x, -2.0%), 12 (1.417x, -5.6%).
+--
+-- MASS FIRE STRIKE HAS NEVER BEEN SPED UP BEFORE. The user's "another 50%" is accurate for Mass Magic
+-- Missile and Energy Strike and is NOT accurate for this row, and the difference is worth stating because
+-- the obvious reading of 0073 is wrong. 0073 moved `fire_strike` 50 -> 33; `mass_fire_strike` is a
+-- different row that merely also sat on 50, and 0070 put it there. It has been at 50 since 0070 and this
+-- is its FIRST reduction. It lands on 33 - exactly where 0073 put fire_strike - which is a coincidence of
+-- both starting at 50, not a family rule.
+--
+-- ALL THREE ARE TRAVELLERS and keep a ramp that is buying something real. 0075 section 5 partitioned the
+-- catalogue by `spell_player::travels_from_caster` and these are three of the ten rows that kept their
+-- ramp because something genuinely crosses the ground. (mass_magic_missile displays as
+-- `mass_magic_volley`; 0075 section 1 records why that mapping is the easy one to get wrong.) Nothing
+-- here reverses 0075: no row it zeroed is touched, and no row it left alone changes class.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 2. THE FLOOR THESE VALUES NOW REACH, MEASURED - because it is a real consequence and it is small.
+--
+-- `spell_player::spawn_shot` fits a travelling shot's flight to the server's arrival offset and floors it:
+-- `shot_flight = std::max(min_flight_seconds, delay)` (spell_player.cpp:1945, min_flight_seconds 0.05).
+-- So when a cast's offset falls BELOW 50 ms the missile is drawn arriving at 50 ms while the damage lands
+-- at the offset, and the picture trails the damage by (50 - offset) ms.
+--
+-- A cast at reach R has offset R * beat_step_ms, so the floor bites at R <= floor(50 / step):
+--
+--   spell                 bites today at   bites after   worst desync after
+--   -------------------   --------------   -----------   ------------------
+--   mass_magic_missile    R = 1            R <= 2        31 ms (at R = 1)
+--   mass_fire_strike      never (R=1 is    R = 1         17 ms (at R = 1)
+--                         exactly 50)
+--   energy_strike         R <= 2           R <= 4        39 ms (at R = 1)
+--
+-- THIS IS NOT A NEW MECHANISM AND IT IS NOT A REGRESSION - it is the same floor 0073 already shipped when
+-- it put fire_strike on 33, and the worst case is 39 ms, under three frames at 60 Hz, on point-blank
+-- casts only. It is recorded rather than fixed: raising the value to dodge the floor would give back the
+-- speed the user asked for twice, and lowering min_flight_seconds is client code and not this file's.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 3. LIGHTNING STRIKE, CULLED TO A 3x3.
+--
+-- `scatter_radius` 2 -> 1. `strike_count` stays 6, `radius` stays 1, `strike_step_ms` stays 120.
+--
+-- THE DAMAGED AREA IS `max(scatter_radius, radius)` as a half-extent (spell_service.h:130,
+-- strike_box_radius, the rule 0074 section 2 amended into place), so:
+--
+--   before   max(2, 1) = 2   ->   5x5
+--   after    max(1, 1) = 1   ->   3x3      <- the user's "culled into a 3x3 area"
+--
+-- SIX STRIKES INTO NINE TILES INSTEAD OF TWENTY FIVE, and the effect on the centre is not a small one.
+-- A strike lands uniformly in the (2s+1)^2 scatter box and splashes a square of half-extent `radius`
+-- around itself, clipped to the box; a tile at offset (dx, dy) is therefore hit by one strike with
+-- probability P(dx) * P(dy) where P(d) = |[d-r, d+r] intersect [-s, s]| / (2s+1). Exactly, as rationals:
+--
+--   before  s=2 r=1  P(0) = 3/5    centre hits = 6 * (3/5)^2 = 54/25 = 2.16
+--   after   s=1 r=1  P(0) = 3/3    centre hits = 6 * 1       = 6    = 6.00
+--
+-- THE EXACT DIVISOR IS 25/9 = 2.7778, so magnitude is scaled by its reciprocal 9/25 = 0.36 to hold the
+-- centre. The ideals and the integers taken:
+--
+--   magnitude_min      3 * 9/25 = 1.08   ->  1
+--   magnitude_max     23 * 9/25 = 8.28   ->  8
+--   magnitude_bonus    9 * 9/25 = 3.24   ->  3
+--
+-- EVERY CRITERION AGREES ON 1..8 + 3, which is why it is taken without an exception: both endpoints are
+-- the nearest integer to their ideal, the band width 7 is the nearest integer to 20 * 0.36 = 7.2, the
+-- roll mean 4.5 is the nearest half-integer to 4.68 (a roll mean can only be a half-integer), and the
+-- bonus 3 is the nearest integer to 3.24. The residue is -5.30% at MAG 0, easing to -5.08% at MAG 100 and
+-- -4.79% at MAG 300; it errs LOW, which 0074 called the right direction, and it sits inside the tolerance
+-- every prior file accepted (0074's own list: lightning_strike -1.0%, mass_magic_missile +3.4%,
+-- mass_ice_strike -5.4%).
+--
+-- THE ALTERNATIVE WAS WEIGHED AND REJECTED, named so it is not re-litigated: 1..9 + 3 reads +1.01% at
+-- MAG 0 and +3.05% at MAG 300, which is more accurate at the low end. It costs the max endpoint - 9 is
+-- not the nearest integer to 8.28, 8 is - and 0073 was explicit that departing from the rule is "a
+-- knowing exception for one row, not a new rule". A residue already inside precedent does not earn one.
+--
+-- THE SHAPE CHANGES AS WELL AS THE SIZE, and this is the part that does not follow from "cull to a 3x3".
+-- At scatter 2 the inner 3x3 was FLAT - every one of those nine tiles took 54/25 hits. At scatter 1 it is
+-- PEAKED, because six strikes into nine tiles concentrate on the middle. Expected damage per tile at
+-- MAG 0 (per-hit expectation 13 + 9 = 22 before, 4.5 + 3 = 7.5 after):
+--
+--   tile          hits before   hits after   dmg before   dmg after    change
+--   -----------   -----------   ----------   ----------   ---------   -------
+--   centre             54/25            6        47.52       45.00      -5.3%
+--   edge  (1,0)        54/25            4        47.52       30.00     -36.9%
+--   corner(1,1)        54/25          8/3        47.52       20.00     -57.9%
+--   ring 2 edge        36/25            0        31.68        0.00     -100.0%
+--   ring 2 corner      24/25            0        21.12        0.00     -100.0%
+--
+-- So single-target damage on the aim is held (that is what conserving the centre MEANS) and everything
+-- off-centre falls away - which is the cull the user asked for, stated in numbers so nobody is surprised
+-- by it later. Total expected damage over the whole footprint goes 892.32 -> 245.00 at MAG 0 (-72.5%);
+-- a spell that damaged 25 tiles now damages 9, and that is the point of the correction.
+--
+-- THE GROUND PREVIEW FOLLOWS, which is the other half of the user's sentence. `spells.area_x_tiles` /
+-- `area_y_tiles` are the CLIENT's preview half-extents and are never read to resolve damage
+-- (world_runtime.cpp:5122); the client draws `area_x_tiles * 2 + 1` tiles wide
+-- (in_game_screen.cpp:4093). They carry 2 (a 5x5) and go to 1 (a 3x3) so the ring the player is shown is
+-- the box that is actually damaged. LEAVING THEM AT 2 WOULD HAVE SHIPPED A 5x5 PROMISE OVER A 3x3 SPELL -
+-- the exact failure 0073 recorded on Mass Magic Missile as "the ART IS NOW WRONG BY 2.5 TILES AGAINST THE
+-- DATA". No cache version is bumped by hand: the catalogue blob is content-hashed (fnv1a_64 over the
+-- projected bytes, cache_service.cpp:443), so the row change invalidates the client's copy on its own.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 4. THE CULL CANNOT DISTURB THE CADENCE 0075 JUST FIXED, AND THE REASON IS ARITHMETIC, NOT MEASUREMENT.
+--
+-- 0075 zeroed this row's `beat_step_ms` and found that its authored 6 x 120 volley thereby plays at
+-- scale 1.0 for the first time. A tighter scatter shortens the TILE-SPREAD contribution to the wire span,
+-- so the question is fair - but the tile spread enters the offset only through `beat_step_ms`:
+--
+--   strike_beat_offset_ms = ramped_ms + roll_index * strike_step_ms,  ramped_ms = reach * beat_step_ms
+--
+-- With `beat_step_ms` 0 the first term is 0 for EVERY tile at every reach, whatever the scatter. The
+-- schedule is exactly {0, 120, 240, 360, 480, 600} before the cull and exactly {0, 120, ..., 600} after
+-- it; the wire span is 600 ms in both cases. The client's authored span is `step * (count - 1)` =
+-- 120 * 5 = 600 ms (spell_player.cpp:262-271, against count 6 / jitter_ms 120 in the deployed
+-- data/spells.json), and `beat_delays` scales only when wire_span > authored_span. 600 > 600 is false, so
+-- the scale stays exactly 1.0. THE CULL IS CADENCE-NEUTRAL BY CONSTRUCTION.
+--
+-- The beat count is likewise safe: 6 strikes over at most 9 tiles is 54 applications worst case, before
+-- and after, far under net::max_spell_beats (256).
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 5. WHY THIS DOES NOT SUPERSEDE 0074 THE WAY 0074 SUPERSEDED 0072.
+--
+-- 0074 line 57 carries lightning_strike in its identity table as `sc 6, sr 2, r 1, box before 5x5, box
+-- after 5x5, identical YES`, and after this migration that row reads sr 1 and a 3x3. It would be easy to
+-- call that a falsification and write a supersede block. It is not one, and the distinction matters:
+--
+--   0072 stated a RULE ("the scatter square is the outcome's whole damaged area") which was later
+--   REPLACED by max(scatter, radius). A rule that no longer holds must be superseded, because a reader
+--   who applies it gets the wrong answer today.
+--
+--   0074 stated a dated VERIFICATION - explicitly "verified against the live world.db at schema 73", over
+--   the rows as they stood then. Its load-bearing claim is that the amendment moved no tile because every
+--   seeded row had scatter >= radius. AFTER THIS CULL THAT CLAIM STILL HOLDS: scatter 1 >= radius 1, so
+--   max(1, 1) is still the scatter and the amendment still changes nothing on this row. A snapshot that
+--   was true when taken is dated, not wrong.
+--
+-- What IS now historical is the descriptive "5x5" in that one table cell. It is recorded here so a reader
+-- who lands on 0074 first does not take it as current, and nothing in 0074 needs correcting.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 6. BLIZZARD'S CORRIDOR, AND THE THING THE CORRECTION ASSUMED THAT IS NOT TRUE.
+--
+-- `spell_outcomes.radius` 0 -> 1 on ordinal 1 - the `line_caster_to_target` DAMAGE corridor.
+--
+-- FIRST, THE CORRECTION TO THE PREMISE, because "Blizzard still does not have splash damage" is not what
+-- the deployed data does and the difference changes what this seed buys. `collect_line_tiles`
+-- (world_runtime.cpp ~5065) does not read `outcome.radius` at all today; it paints, per corridor step, a
+-- four-arm PLUS of `spells.line_width_tiles`, and Blizzard's `line_width_tiles` is 1:
+--
+--   tiles.push_back({walked_x, walked_y});
+--   for (int arm = 1; arm <= half_width; ++arm) { ...(x-arm,y),(x+arm,y),(x,y-arm),(x,y+arm)... }
+--
+-- SO THE CORRIDOR ALREADY SPLASHES CARDINALLY - five tiles per step, not one. The only tiles a radius-1
+-- SQUARE adds over that plus are the FOUR DIAGONAL CORNERS: 5 -> 9 tiles per step. What ordinal 3 gives
+-- is a 3x3 at the DESTINATION, which is why the spell looks like it splashes right up until you stand
+-- beside the path - the corners of the path are the gap, and they are what this closes.
+--
+-- SECOND, THE DOUBLE-COUNT THAT WAS CHECKED AND IS NOT THERE. The server agent is making `radius` mean a
+-- per-step splash on a line outcome, and a square laid ON TOP of the existing plus would push the five
+-- plus tiles TWICE per step. Agreed with the server agent before this row was seeded (2026-09-07): the
+-- implementation is a UNION, not an addition - it emits the square of half-extent `radius`, then only the
+-- arms `radius + 1 .. line_width_tiles` the square does not already cover. At radius 1 / width 1 the arm
+-- loop is empty and a step is NINE tiles, each pushed ONCE. At radius 0 the square degenerates to the
+-- centre tile and the arm loop is unchanged, so every existing row stays byte-identical. The server agent
+-- confirmed those counts out of the BUILT binary (5 tiles/step at radius 0, 9 at radius 1, each once),
+-- which is the same per-step footprint the simulation below is built on.
+--
+-- THE CEILING ON THIS COLUMN, FOR WHOEVER SEEDS THE NEXT ONE. The loader clamps `radius` to 7 on
+-- `line_caster_to_target` rows ONLY (max_line_splash_radius; 15x15 = 225 fits net::max_spell_beats 256,
+-- 17x17 = 289 does not) and logs the row it clamped. Anything 0..7 lands as authored, so the 1 seeded
+-- below is untouched by it. The clamp is server-side and adds no constraint to this table - the column's
+-- only CHECK is still `radius >= 0` - so a value above 7 would be silently reduced at load rather than
+-- rejected here, which is worth knowing before authoring one.
+--
+-- THIRD, WHAT IT ACTUALLY COSTS, simulated here over all 360 legal aims (cast_range 9, line_start 2,
+-- line_length 13, width 1) rather than taken on report:
+--
+--                        rolls per cast    distinct tiles    MOST rolls on any ONE tile
+--   radius 0 (today)     5..40, mean 22.5      mean 15.5                3
+--   radius 1 (seeded)    9..72, mean 40.5      mean 23.1                3
+--
+-- THE CEILING DOES NOT MOVE. The worst any single target can take from the corridor is 3 rolls before and
+-- 3 rolls after, and across the whole cast (corridor + the 3x3 at the aim + the aimed tile) it is 3
+-- before and 3 after. What grows is REACH, not spikiness: 1.49x the tiles, and 1.46x the rolls on tiles
+-- that were already being hit - a distributional average, under an unchanged peak.
+--
+-- SO MAGNITUDE IS DELIBERATELY NOT COMPENSATED, and the reasoning is recorded because the opposite is the
+-- reflex. Conserving would divide a magnitude to hold a peak THAT NEVER MOVED, and would nerf the tiles
+-- on the path - the ones the user has tuned by eye and likes - to pay for corners that previously took
+-- nothing at all. There is also no single honest divisor to use: the per-tile multiplier runs from 1.00x
+-- to 3.00x depending on where a tile sits relative to the walk, and 1.46x is a mean over aims, not a
+-- property of the spell. The user asked for splash, not for the same damage spread thinner.
+--
+-- A FIDELITY POINT THAT FALLS OUT OF THIS, worth recording because it was not the goal. 0055 documents
+-- the 1999 behaviour as "a target standing on the aim tile takes THREE rolls - the corridor, the area and
+-- the aimed tile". Today that is only true for SOME aims: the aim tile takes 2..3 rolls (mean 2.22),
+-- because the corridor's plus does not always cover it. At radius 1 it is exactly 3 at EVERY legal aim.
+-- The seed makes a documented 1999 figure hold universally where it currently holds by luck.
+--
+-- THE HIT CAPS ARE NOT A SAFETY NET HERE, and the record needs correcting on this. It has been said that
+-- Blizzard's caps are the mechanism its triple roll relies on. They are not: on the live row (schema 75,
+-- spells.id 7) `max_hits_per_target_per_tick`, `max_hits_per_target_total` and
+-- `max_hits_per_target_per_strike` are ALL 0, and 0 is the uncapped sentinel (spell_service.h:285-305).
+-- BLIZZARD IS ENTIRELY UNCAPPED AND NOTHING WOULD CLAMP A WIDER CORRIDOR. That is safe here only because
+-- the ceiling does not move; it would not be safe at a larger radius, and it is stated so that a future
+-- widening is costed rather than assumed.
+--
+-- TWO THINGS DELIBERATELY LEFT, each a named gap rather than a guess:
+--
+--   ORDINAL 2 (the freeze, kind 6 status, the same corridor) KEEPS radius 0 and its 5-tile plus. The user
+--   asked for splash DAMAGE; matching the freeze to the damage is a balance decision nobody has made, so
+--   the damage now reaches one tile diagonally further than the freeze does. If they should match it is
+--   one UPDATE in a later migration.
+--
+--   WHETHER radius 1 IS EVEN WHAT WAS MEANT. If "no splash damage" is about the corners, 1 is right and
+--   this is done. If it is about REACH - a visibly wider storm - then 1 will not read as a change on
+--   screen and radius 2 is the seed, at 2.8x the applications and a peak that DOES move (3 -> 5). That is
+--   a user question, not a migration's to answer, and 1 is seeded because 1 is what was asked for.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 7. WHAT DOES NOT MOVE. No new column, no column meaning, no row added or removed. No `strike_count`, no
+-- `strike_step_ms`, no `emits_beats`, no chance, no roll group. No spell other than the five named. No
+-- release bump - the user was explicit that the remaining spells come first - so the header above quotes
+-- `sql_release` 0.1.1-alpha as it stands, which is the release this migration ships in.
+--
+-- RE-RUNNABLE, and keyed on `spells.spell_name` rather than on id: ids have been auto-increment since
+-- 0060 and say nothing about which spell they mean. Every statement below is an unconditional UPDATE to a
+-- fixed value, so it reaches the same state from any starting point, including from a re-run of itself.
+
+-- ---------------------------------------------------------------------------------------------------
+-- 1. THE SECOND 50% (the first, for mass_fire_strike). Section 1.
+
+UPDATE spells SET beat_step_ms = 19 WHERE spell_name = 'mass_magic_missile';
+UPDATE spells SET beat_step_ms = 33 WHERE spell_name = 'mass_fire_strike';
+UPDATE spells SET beat_step_ms = 11 WHERE spell_name = 'energy_strike';
+
+-- ---------------------------------------------------------------------------------------------------
+-- 2. LIGHTNING STRIKE CULLED TO A 3x3. The scatter and the magnitude that holds the centre through it
+-- move together in ONE statement - they are one decision and a half-applied cull would be a 2.78x buff.
+-- Section 3.
+
+UPDATE spell_outcomes
+SET scatter_radius = 1,
+	magnitude_min = 1,
+	magnitude_max = 8,
+	magnitude_bonus = 3
+WHERE set_id = (SELECT outcome_set_id FROM spells WHERE spell_name = 'lightning_strike')
+	AND ordinal = 1;
+
+-- The client's ground preview, so the ring drawn is the box damaged. Half-extents: 1 is a 3x3.
+
+UPDATE spells SET area_x_tiles = 1, area_y_tiles = 1 WHERE spell_name = 'lightning_strike';
+
+-- ---------------------------------------------------------------------------------------------------
+-- 3. BLIZZARD'S DAMAGE CORRIDOR GAINS ITS PER-STEP SPLASH. Ordinal 1 only - ordinal 2 is the freeze and
+-- is deliberately left at 0, ordinal 3 is the destination area and already splashes. Section 6.
+
+UPDATE spell_outcomes
+SET radius = 1
+WHERE set_id = (SELECT outcome_set_id FROM spells WHERE spell_name = 'blizzard')
+	AND ordinal = 1;

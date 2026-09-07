@@ -112,6 +112,23 @@ void stroke_rounded_rect(renderer& target, const rect& area, int radius, const c
 void stroke_rounded_rect_open_bottom(renderer& target, const rect& area, int radius, int mouth_x0,
                                      int mouth_x1, const color& line);
 
+// A CLOCK SWEEP over `area`: the wedge that has already been swept, starting straight up (12 o'clock)
+// and turning CLOCKWISE by `swept_fraction` of a full turn, filled in `fill` and clipped to the rect.
+// 0 draws nothing, 1 fills the whole (rounded) rect, and the two bounding edges are radial lines from the
+// rect's centre - so a translucent `fill` over an icon reads as a countdown veil eating the icon, which is
+// what the status row uses it for.
+//
+// `radius` rounds the clip exactly the way fill_rounded_rect rounds its fill, sharing that function's
+// corner arc - so a veil over art with rounded corners stops at the art instead of painting the
+// transparent triangles outside it. Pass 0 for a square clip.
+//
+// It lives HERE rather than in that row for the same reason fill_rounded_rect does: it is a shape, not a
+// screen, and the second surface that wants a cooldown or a cast-time dial must not draw its own arc math
+// a second time. Built out of horizontal fill_rect runs like the rounded chrome above, so it needs no
+// renderer primitive that does not already exist and honours the same alpha blend.
+void fill_pie_sweep(renderer& target, const rect& area, double swept_fraction, int radius,
+                    const color& fill);
+
 // The inclusive range a cursor-anchored overlay's top-left may take on ONE axis, in the LOGICAL space the
 // caller lays the box out in. `high` is never below `low`, so a caller can clamp straight into it.
 struct overlay_bounds
