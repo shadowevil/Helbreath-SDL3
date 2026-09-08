@@ -382,6 +382,15 @@ private:
 		// the credit id on the damage - but the field does not need the caster to exist and never holds
 		// them. 0 is not special here: it is a real object id that may no longer resolve to a session.
 		std::uint32_t caster_id = 0;
+		// WHO THE CASTER IS ACROSS A RELOG, and the reason it is not `caster_id`. A field damages its own
+		// caster (see apply_field_cell_tick), so the tick has to recognise them - and an object id is minted
+		// fresh by world enter, so a caster who logs out and back in comes back as a DIFFERENT id, is judged
+		// as a same-faction bystander, and walks out of their own fire. That would make relogging the way to
+		// stand safely in your own wall, the same failure mode this struct already refuses for cancelling
+		// one. The character id is the durable identity, so it is what the rule is keyed on; `caster_id`
+		// stays the presentation/credit id and nothing else. 0 means "no character", which no placed field
+		// has, and is treated as "matches nobody".
+		std::int64_t caster_character_id = 0;
 		std::uint32_t cast_id = 0; // the cast that placed it, for the log line only
 		std::string map_name;      // NEVER re-read from the caster's session, which may warp
 		int spell_id = 0;
@@ -391,9 +400,14 @@ private:
 		double tick_interval = 0.0; // seconds, from the placement row's tick_ms
 		stat_block caster_stats;                              // snapshot: the field's power was set at placement
 		hb::shared::game::combatant_identity caster_identity; // snapshot: see the block above
-		bool safe_attack = true;    // snapshot of the mode the RELEASE was made under (spells.md 4.58)
+		// SNAPSHOT OF THE MODE THE RELEASE WAS MADE UNDER (spells.md 4.58), AND IT NO LONGER REACHES THE
+		// CASTER. It still decides who ELSE a field may strike; the caster is judged by neither of these
+		// two flags any more (apply_field_cell_tick has the reasoning).
+		bool safe_attack = true;
 		bool offensive = false;     // snapshot of spell.category == offensive
-		bool can_target_self = false;
+		// `can_target_self` USED TO LIVE HERE AND IS DELIBERATELY GONE. A field applies to whoever is
+		// standing on the tile, so the spell's self-targeting flag has no reader on this path; leaving it
+		// snapshotted would be dead state that reads like a rule.
 		bool can_target_friendly = false;
 		// THE OUTCOME SET APPLIED AT EACH CELL EACH TICK, copied at placement. A copy for the same reason
 		// pending_cast copies its spell_definition: a cache force-push after a content edit can rebuild the
@@ -819,6 +833,25 @@ public:
 	                                       std::vector<hb::shared::game::tile_coord>& offsets,
 	                                       bool& truncated);
 
+	// DOES CASTING THIS SPELL LEAVE A HAZARD ON THE GROUND? Asked of the OUTCOME KIND, never of a list of
+	// spell names, so a field spell authored next month inherits the safe-mode gate (release gate 7b)
+	// rather than having to be remembered. Pure and static so self_test_ground_field_rules can drive it.
+	[[nodiscard]] static bool spell_places_a_field(const spell_definition& spell);
+
+	// WHO A FIELD TICK MAY STRIKE (user rule, 2026-09-07). Pure and STATIC for the same reason
+	// collect_field_cell_offsets is: the rule it encodes - that a placed field burns its own caster, safe
+	// attack mode or not - is invisible from outside without standing in a fire for a second, so
+	// self_test_ground_field_rules drives it directly.
+	//
+	// `victim_is_caster` is decided by the CHARACTER id, not the object id (ground_field's comment says
+	// why). `permission` is the shared attack_permission_of verdict and is READ ONLY for a victim who is
+	// not the caster - a player is neither their own ally nor their own enemy, so there is no permission
+	// question to ask about themselves, and asking one would answer `needs_force` and hand the caster back
+	// the exemption this rule exists to remove. Callers pass attack_permission::allowed for the caster.
+	[[nodiscard]] static bool field_tick_may_strike(bool offensive, bool safe_attack,
+	                                                bool can_target_friendly, bool victim_is_caster,
+	                                                hb::shared::game::attack_permission permission);
+
 private:
 	// Count the bag-located item ROWS a session owns (drives the pickup panel-slot fan-out; equipped/storage
 	// excluded). NOT the cap metric - a stack is one row here regardless of quantity.
@@ -1200,7 +1233,7 @@ public:
 	//
 	//   THE PLACEMENT GATES + THE 64-CELL CLAMP. A field refused a tile looks exactly like a field that
 	//   was never that big - there is nothing on screen that says "two of these five cells were refused
-	//   because the tile is not walkable" - so a gate that silently stopped firing would read as art.
+	//   because the tile cannot be stood on" - so a gate that silently stopped firing would read as art.
 	//   THE WALL'S GEOMETRY is the sharpest of these: it must be PERPENDICULAR to the cast, and a wall
 	//   laid ALONG the cast instead is still five tiles of fire that still burns people.
 	//   THE STACKING RULES (6a/6b/6c). "One per tile per GROUP, newest wins" and "two DIFFERENT fields
@@ -1211,8 +1244,26 @@ public:
 	//   beats, and the failure mode of a writer that mishandles 0 is a malformed message rather than a
 	//   wrong number - which a play session finds only by the client falling over.
 	//
+	//   WHO A TICK MAY STRIKE, which since 2026-09-07 includes THE CASTER THEMSELVES with safe attack ON.
+	//   That one is invisible twice over: the wrong answer is a player standing unharmed in their own
+	//   fire, which is indistinguishable from the rule never having been written, and the natural
+	//   "simplification" of deleting the caster branch quietly restores the exemption through the
+	//   permission gate (a player is same-faction with themselves, so the verdict is needs_force).
+	//
 	// Pure: geometry, a shape, a group key and a beat count. No world, no map, no session.
 	[[nodiscard]] static bool self_test_ground_field_rules();
+
+	// A PERIODIC STATUS TICK ANNOUNCES ITS DAMAGE. Poison is the first periodic status ever shipped and
+	// it took health in total silence until 2026-09-07, because broadcast_spell_hit was reachable only
+	// from the spell resolver - so a player watched their HP fall with no number over their head and
+	// concluded the damage only happened inside the cloud. The failure mode is MISSING FEEDBACK for a
+	// mechanic that is working, which no amount of playing distinguishes from the mechanic not running.
+	//
+	// Pins the shape of the message a tick sends, including the three fields a tick has no natural
+	// answer for (cast_id, spell_id, element) - each is a deliberate 0/none, and each would look like an
+	// oversight to a later reader with nothing to say otherwise. Pure: it builds the message and reads
+	// it back, no world and no victim.
+	[[nodiscard]] static bool self_test_status_tick_readout();
 #endif
 
 private:
@@ -1346,6 +1397,14 @@ private:
 	// those two themselves). A union of two streamed sets, exactly like broadcast_attack, and for the same
 	// reason: a geometric test can address an observer that was never told about one of the two entities.
 	void broadcast_spell_hit(const hb::shared::net::spell_hit& event);
+	// THE spell_hit A PERIODIC STATUS TICK SENDS. Split out of tick_status_effects and made STATIC because
+	// three of its fields - cast_id, spell_id, element - are questions a tick genuinely has no answer to,
+	// and a deliberate 0 is indistinguishable from a forgotten one unless something pins it:
+	// self_test_status_tick_readout does. `applied` is the health actually taken (never the roll), and the
+	// caller only reaches here when that is above zero, so a floored tick draws nothing at all.
+	[[nodiscard]] static hb::shared::net::spell_hit make_status_tick_hit(std::uint32_t victim_id,
+	                                                                     std::uint32_t source_id,
+	                                                                     int applied, bool killed);
 
 	// --- statuses (design/plans/spell_effects.md sect. 7) ---
 	// Apply one status to a list, honouring its exclusive_group and its reapply_policy (refuse / refresh /

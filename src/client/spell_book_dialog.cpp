@@ -40,7 +40,19 @@ constexpr int row_pad_x = 8;
 constexpr int row_pad_top = 3;
 constexpr int row_pad_bottom = 5;
 constexpr int element_indent = 12; // the element line sits in from the name, as a subordinate of it
-constexpr int visible_rows = 7;    // rows shown before the page scrolls
+// Rows shown before the page scrolls. EIGHT, because the full 1999 catalogue's deepest circle holds
+// exactly eight: 64 spells over ten circles, five of which (2, 3, 5, 6, 7) land on 8 and none of which
+// exceeds it. A page of 8 therefore shows every circle whole and the common case never scrolls - the
+// wheel over the list only becomes a scroll gesture if a circle ever grows past this (see
+// handle_page_event's wheel).
+//
+// The row could NOT be condensed to buy the eighth inside the old panel, and the numbers say why: a row
+// is row_pad_top(3) + name(19) + element(11) + row_pad_bottom(5) = 38 logical px, the two text lines sit
+// flush (sub_y = name_y + m_name_line, zero leading), so the only slack in it is the 8 px of padding.
+// Eight rows in the old 266 px list needs a 33 px row - 5 of those 8 px gone, leaving 3 px between one
+// row's element line and the next row's name. That is the two faces' ink boxes touching, so the panel
+// grows by one row (38 px) instead.
+constexpr int visible_rows = 8;
 
 // The three faces a row draws with. Heights are LOGICAL px, asked of the cache rather than resampled off
 // a pinned binding at another size (coding_standards.md sect. 14).
@@ -265,11 +277,6 @@ void spell_book_dialog::layout_page(int /*page*/, const rect& area, int top_y, s
 	m_top_y = top_y;
 }
 
-bool spell_book_dialog::page_wheel_first(int page) const
-{
-	return page == book_page;
-}
-
 void spell_book_dialog::render_contents(renderer& target, int page, const rect& area, screen_context& ctx)
 {
 #ifdef DEF_CLAUDE_TESTING
@@ -437,10 +444,19 @@ bool spell_book_dialog::handle_page_event(const event& incoming, int page, scree
 
 	if (incoming.type == event_type::mouse_wheel)
 	{
-		// the wheel pages by CIRCLE and does NOT wrap: scrolling past 9 stays on 9 (4.25). A wrap would
-		// make the strip's two ends adjacent, and the strip's whole job is to be a scale with ends.
-		// One notch, one circle - and an event carrying several notches moves that many, so a fast flick
-		// pages as far as it was spun rather than one page per event.
+		// THE WHEEL IS REGION-AWARE, and the base's own routing is what makes it so: the page scroll gets
+		// first refusal and takes the wheel ONLY when the cursor is over the list viewport AND the list
+		// overflows it (scroll_view::handle_event tests both). Everything else reaches here - the circle
+		// strip, which is a FOOTER band outside that viewport, and a list short enough to fit - and pages
+		// by CIRCLE, which stays the book's primary gesture. With eight rows on the page no circle in the
+		// catalogue overflows, so today the wheel pages circles wherever it is spun, exactly as before;
+		// the day a ninth spell lands in a circle, the wheel over its list scrolls it and the strip below
+		// still pages.
+		//
+		// Paging does NOT wrap: scrolling past 9 stays on 9 (4.25). A wrap would make the strip's two ends
+		// adjacent, and the strip's whole job is to be a scale with ends. One notch, one circle - and an
+		// event carrying several notches moves that many, so a fast flick pages as far as it was spun
+		// rather than one page per event.
 		set_circle(m_circle - incoming.wheel); // wheel up (+) = toward circle 0
 		return true;
 	}

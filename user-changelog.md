@@ -17,6 +17,7 @@
 - **Six lingering field spells.** Fire Wall, Fire Field, Poison Cloud, Spike Field, Ice Storm and Cloud Kill leave a hazard on the ground that burns for thirty seconds and harms whoever is standing in it, tile by tile, once a second. Walk in and it hurts you; walk out and it stops. They stack by kind, so a fire field laid over a poison cloud leaves both ticking, while a second fire replaces the first.
 - A field placed out of sight keeps burning while you are away, and joins its animation mid-flame when you come back into view rather than restarting from the ignition.
 - A field outlives its caster. Lay one down, walk off, and it keeps burning without you.
+- **Your own fields burn you.** A fire or a poison cloud you laid down harms you exactly as it harms anyone else, and safe attack mode will not let you place one at all - once a field is on the ground it is a thing on the map, not something you are still doing.
 
 **Fixed**
 - **A spell arrives when it looks like it should.** A bolt used to sit invisible for up to a second and only then set off, so distance was paid twice and the damage landed before the projectile did. It now leaves on your click, crosses the ground at the speed it was drawn for, and strikes exactly when it arrives.
@@ -40,6 +41,9 @@
 - The buttons along the bottom of the screen no longer stop working when a window is dragged underneath them, and a window can no longer be parked where its title bar is unreachable.
 - Damage numbers arriving at the same instant stack upward instead of piling into an unreadable smear, and no longer creep up the screen under sustained attack.
 - Practice dummies no longer drop gold, and a creature set to award no experience now awards none.
+- **Poison damage after you leave the cloud was invisible.** It was always happening - it simply never drew a number, because no lingering effect in the game ever had. Poison, burn and anything else that harms you over time now show what they are doing.
+- A field laid on water no longer sits where nothing can stand.
+- Dying in your own spell can no longer mark you as a murderer.
 
 **Changed**
 - **Safe attack mode returns.** Rather than each spell deciding whether it can hurt a friend, you decide: safe mode is on by default and protects your allies and yourself, Ctrl+A turns it off, and holding Ctrl makes a single action unsafe. With it off, standing in your own blizzard hurts.
@@ -54,5 +58,6 @@
 - **Splash damage does half of a direct hit**, and it is drawn as a smaller number beside the main one, so you can tell which part of a strike landed on you and which merely spilled over.
 - No spell hits the same target more than three times, however many projectiles it throws. A shower of ice is still a shower, but it can no longer stack into an instant kill.
 - **Mana no longer regenerates on Magic alone.** Magic still drives most of how much you recover, but Spirit now decides how often - so a caster who invests in Spirit refills steadily, and one who invests only in Magic refills in bigger, rarer chunks.
+- The spell book page holds eight spells instead of seven, and the wheel now scrolls a page that overflows while still changing circle everywhere else.
 
 Summary: magic is playable end to end. Thirty-four spells cast, cost mana, obey their ranges, damage and heal and ward, and are visible to everyone nearby while they happen. Casting is two deliberate steps you can abandon at any point; a spell arrives when it looks like it arrives; a storm harms whoever is actually standing in it as it sweeps past; and a burst covers the ground it harms rather than a patch in the middle of it. Around that: protective wards that glow at your feet, speech in real bubbles, world-scaled text, and a long tail of fixes to clicking, layering and readouts. (2026-09-07)

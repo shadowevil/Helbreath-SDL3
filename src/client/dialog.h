@@ -152,11 +152,6 @@ protected:
 	// Whether the page is mid-interaction (e.g. an item drag) and must keep the event stream even when the
 	// cursor leaves the panel - ORed into is_capturing() so the manager routes move/release here first.
 	[[nodiscard]] virtual bool page_is_capturing() const { return false; }
-	// Whether the PAGE gets the wheel before the page scroll does. Default no: the scroll view takes it and
-	// the page only sees the wheel it did not use. A page whose wheel means something OTHER than scrolling
-	// (the spell book, where it changes circle) overrides this to yes - otherwise the meaning would depend
-	// on whether the list happened to overflow, which is the worst kind of intermittent.
-	[[nodiscard]] virtual bool page_wheel_first(int /*page*/) const { return false; }
 	// Whether the base draws the content-box close button (deferred, after the contents, so the scrollbar
 	// passes behind it). A window that draws its OWN background and has no X overrides this to false.
 	[[nodiscard]] virtual bool draws_content_box_chrome() const { return true; }

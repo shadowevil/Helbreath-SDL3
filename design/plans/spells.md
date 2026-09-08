@@ -372,7 +372,7 @@ supported zoom as the object AOI already does.
 tabs (Effects / Magic) and its own header calls it "the dev spell book... a verification harness" -
 it was never player-facing. The replacement pages by CIRCLE, as a bottom strip of plain text 0-9 in
 `avqest.ttf`, equally spaced across the full width, never wrapping (the panel widens instead), with
-four font colours for normal / hover / pressed / current. The wheel changes circle and does NOT wrap.
+four font colours for normal / hover / pressed / current. The wheel is REGION-AWARE (2026-09-07, when circle 5 first filled up): over a list that overflows the page it scrolls that list, and over the circle strip or a list that fits it changes circle. Neither wraps. The page shows EIGHT rows, not seven - eight is the deepest any circle reaches across the full 64-spell catalogue, so in practice no circle scrolls and the scroll is the safety net for spell 65 rather than the mechanism.
 Rows carry the spell name in `black_chancery.ttf` with its element beneath in the element's colour,
 indented and smaller, and the mana cost on the right; there is no MP pool in the dialog. A spell that
 cannot be cast still shows, greyed, with its reason. **Right-click in the WORLD clears the arm** -

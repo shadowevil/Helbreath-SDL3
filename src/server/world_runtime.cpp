@@ -3289,7 +3289,22 @@ bool world_runtime::apply_health_delta(client_session& victim, int delta, const 
 	// left kill - which is what the debug kill is.
 	const bool killed = !restorative && victim.current_hp <= 0;
 
-	if (harmful && source.player != nullptr)
+	// --- SELF-DAMAGE IS NOT PvP, AND MUST NEVER ENTER THE PvP RECORD ---
+	//
+	// A player can now hurt themselves for real: they stand in their own fire field (apply_field_cell_tick)
+	// or take their own self-targeted offensive spell. Without this the aggression record would list a
+	// player as THEIR OWN aggressor, and judge_player_kill would be asked to rule on a murder where the
+	// killer and the victim are one person. It happens to survive that today only by accident - the
+	// self-mark makes is_retaliating_against answer true, so the brand is skipped as "self-defense" - and
+	// that accident evaporates the moment mutual_combat_window_seconds is configured to 0, at which point
+	// dying in your own field would BRAND YOU A MURDERER for killing yourself. Killing yourself is not a
+	// crime and self-defense is not the reason; the reason is that there is no second party at all.
+	//
+	// Keyed on the ID rather than on the session pointer so it holds for a source that carries a causer id
+	// with no live session (a status tick, a field whose caster is gone), where the pointer is null and the
+	// comparison would silently be no comparison.
+	const bool self_inflicted = source.id != 0 && source.id == victim.entity.id();
+	if (harmful && source.player != nullptr && !self_inflicted)
 	{
 		// open (or refresh) the mutual-combat window between these two. Recorded on DAMAGE, not on the
 		// swing: a peace-stance or no-damage-zone attack harms nobody, so it makes nobody an aggressor and
@@ -3322,12 +3337,15 @@ bool world_runtime::apply_health_delta(client_session& victim, int delta, const 
 
 	if (killed)
 	{
-		if (source.player != nullptr)
+		if (source.player != nullptr && !self_inflicted)
 		{
 			// judge the kill BEFORE the death is applied: judge_player_kill reads the victim's criminal count
 			// and faction as they stood when the blow landed, and kill_player is about to shed one count off
 			// that same victim (the death decay). Judging afterwards would let a criminal victim's last count
 			// expire into innocence and turn a bounty into a murder.
+			//
+			// A SELF-KILL IS NEVER JUDGED: burning to death in your own field is a death, not a murder, and
+			// there is no second party for the brand to belong to (see the note above the aggression record).
 			judge_player_kill(*source.player, victim, now);
 		}
 		kill_player(victim, now);
@@ -4992,6 +5010,36 @@ void world_runtime::handle_spell_release(client_session& session,
 		}
 	}
 
+	// 7b. A FIELD SPELL IS NOT CASTABLE WITH SAFE ATTACK MODE ON (user rule, 2026-09-07).
+	//
+	//     THE OTHER HALF OF THAT RULE - "nor in a safe zone" - IS GATE 7 ABOVE AND NEEDS NOTHING NEW.
+	//     Every field spell is `category` offensive, and gate 7 already refuses every offensive spell
+	//     where the map or either tile forbids damage. `spells.castable_in_no_damage_zone` (world.db
+	//     0081) is the intended EXEMPTION column, seeded 0 on all six, so it would not open the gate even
+	//     once the server reads it. Writing a second zone gate here would be a duplicate that can drift.
+	//
+	//     KEYED ON THE OUTCOME KIND, NEVER ON A LIST OF SPELLS. A spell is refused because it PLACES A
+	//     FIELD, so the seventh field spell inherits the rule instead of having to remember it - the same
+	//     reasoning that put the caster-damage rule on the field TICK rather than on each spell.
+	//
+	//     WHY THE TWO RULES ARE ONE RULE. A placed field burns everyone standing in it, its caster
+	//     included, and nothing about a player's attack mode reaches it once it is on the ground
+	//     (apply_field_cell_tick). Safe attack is a promise that what you are doing right now will not
+	//     hurt the wrong person; a field cannot keep that promise, so the honest answer is to refuse the
+	//     cast rather than to place a hazard that quietly ignores the mode.
+	//
+	//     REFUSED AT THE AIM GATE, so nothing is spent: mana is paid at resolution, a whole wind-up
+	//     later, and every return above this line is free. The player toggles safe attack off and clicks
+	//     again without paying a second wind-up.
+	if (safe_attack && spell_places_a_field(*spell))
+	{
+		log::debug("release refused: player {} cannot cast '{}' - it places a ground field and safe attack "
+		           "mode is on",
+		           session.entity.id(), spell->spell_name);
+		send_action_notice(session, hb::shared::net::notice_code::safe_mode_forbids);
+		return;
+	}
+
 	// 8. PERMISSION, against an ENTITY-AIMED spell's named target only - a ground-aimed spell has nobody to
 	//    ask about at request time, and its permission is applied per victim as the resolution finds them.
 	//    The gate is the same compute_relationship / attack_permission_of pair melee already uses, plus the
@@ -6605,6 +6653,124 @@ bool world_runtime::self_test_ground_field_rules()
 	check(vanish_trip.has_value() && vanish_trip->field_cell_id == vanished.field_cell_id &&
 	          vanish_trip->reason == static_cast<std::uint8_t>(game::field_vanish_reason::left_area),
 	      "field wire: ground_field_vanished carries its REASON - the field an item's vanish never needed");
+
+	// --- A PLACED FIELD BURNS ITS OWN CASTER, SAFE ATTACK MODE OR NOT (user rule, 2026-09-07) ---
+	//
+	// THE HEADLINE CHECK IS THE FIRST ONE, and it is the one worth writing the rest around: an offensive
+	// field, released with SAFE ATTACK ON, still strikes the caster standing in it. That is the exact
+	// combination that used to skip - and the failure is a player standing unharmed in their own fire,
+	// which looks identical to the rule never having been written.
+	//
+	// The three that follow are the promise NOT to have broken anything: safe attack still governs who
+	// ELSE a field may strike, so the change is one victim wide. Without them "make fields fair" reads as
+	// licence to strip the gate entirely, which would set allies on fire and brand their killer.
+	constexpr bool offensive = true;
+	constexpr bool support = false;
+	constexpr bool safe_on = true;
+	constexpr bool safe_off = false;
+	constexpr bool friendly_ok = true;
+	constexpr bool friendly_no = false;
+	constexpr bool is_caster = true;
+	constexpr bool not_caster = false;
+	check(field_tick_may_strike(offensive, safe_on, friendly_no, is_caster,
+	                            game::attack_permission::allowed),
+	      "field caster: an offensive field strikes ITS OWN CASTER with safe attack ON - a placed field is "
+	      "not an attack the player is making, so their attack mode does not reach it");
+	// AND THE TRAP UNDER IT. Deleting the caster branch as a "simplification" does not restore the old
+	// behaviour, it restores the EXEMPTION by another road: a player is same-faction with themselves, so
+	// attack_permission_of hands back needs_force, which safe attack then refuses. Pinned by driving the
+	// caster case with the verdict they would in fact receive.
+	check(field_tick_may_strike(offensive, safe_on, friendly_no, is_caster,
+	                            game::attack_permission::needs_force),
+	      "field caster: the caster is struck even when their own permission verdict would be needs_force "
+	      "- the caster branch is what makes that unreachable, and it is not redundant");
+	check(!field_tick_may_strike(offensive, safe_on, friendly_no, not_caster,
+	                            game::attack_permission::needs_force),
+	      "field bystander: safe attack STILL protects a protectable third party - the rule moved one "
+	      "victim, not the whole gate");
+	check(field_tick_may_strike(offensive, safe_off, friendly_ok, not_caster,
+	                            game::attack_permission::needs_force),
+	      "field bystander: safe attack OFF plus can_target_friendly still lands on a protectable target");
+	check(!field_tick_may_strike(offensive, safe_off, friendly_ok, not_caster,
+	                            game::attack_permission::forbidden),
+	      "field bystander: `forbidden` is refused whatever the mode says - it was never the player's to "
+	      "decide");
+	check(field_tick_may_strike(support, safe_on, friendly_no, not_caster,
+	                            game::attack_permission::forbidden),
+	      "field support: a NON-offensive field asks nobody - it reaches whoever stands on it");
+
+	// --- THE SAFE-MODE CAST GATE IS KEYED ON THE OUTCOME KIND, NOT ON A LIST OF SPELLS (gate 7b) ---
+	//
+	// The failure this pins is the one that arrives LATER: the seventh field spell, authored by someone
+	// who never read this file, being castable in safe mode because the gate was a name list. Driven
+	// through the real predicate so a rewrite into "is this one of the six" fails here rather than in a
+	// play session six months from now.
+	spell_definition plain_spell;
+	spell_outcome_def damage_row;
+	damage_row.kind = static_cast<int>(game::outcome_kind::damage);
+	plain_spell.outcomes.push_back(damage_row);
+	check(!spell_places_a_field(plain_spell),
+	      "safe-mode gate: an ordinary damage spell places no field, so safe attack mode never refuses it");
+	spell_definition field_spell = plain_spell;
+	spell_outcome_def placement_row;
+	placement_row.kind = static_cast<int>(game::outcome_kind::place_field);
+	field_spell.outcomes.push_back(placement_row);
+	check(spell_places_a_field(field_spell),
+	      "safe-mode gate: ONE place_field row anywhere in the set makes it a field spell - a spell that "
+	      "burns on impact AND leaves a fire is still refused in safe mode");
+	check(!spell_places_a_field(spell_definition{}),
+	      "safe-mode gate: a spell with no outcomes at all places nothing and is never refused by it");
+
+	return ok;
+}
+
+bool world_runtime::self_test_status_tick_readout()
+{
+	namespace game = hb::shared::game;
+	bool ok = true;
+	const auto check = [&ok](bool condition, const char* what)
+	{
+		if (condition)
+		{
+			log::info("self-test ok: {}", what);
+		}
+		else
+		{
+			log::error("self-test FAIL: {}", what);
+			ok = false;
+		}
+	};
+
+	constexpr std::uint32_t victim_id = 8801;
+	constexpr std::uint32_t source_id = 8802;
+	constexpr int applied = 11;
+	const hb::shared::net::spell_hit tick = make_status_tick_hit(victim_id, source_id, applied, false);
+
+	check(tick.target_id == victim_id && tick.caster_id == source_id && tick.amount == applied &&
+	          tick.killed == 0,
+	      "status tick: the readout names the victim, the applier and the health ACTUALLY taken");
+	// THE THREE DELIBERATE ZEROES. Each is an honest "no answer" and each would read as an oversight to a
+	// later reader; a test is the only place that distinction survives.
+	check(tick.cast_id == 0, "status tick: cast_id is 0 - a tick belongs to NO cast, and 0 already means "
+	                         "that (m_next_cast_id starts at 1 for this reason)");
+	check(tick.spell_id == 0, "status tick: spell_id is 0 - a status is not a spell, and the status "
+	                          "catalogue is shared with items and potions");
+	check(tick.element == static_cast<std::uint8_t>(game::damage_element::none),
+	      "status tick: element is `none` - the status catalogue carries no element column, and `none` is "
+	      "the ordinary combat ink rather than a fallback");
+	// LANDED, NEVER RESISTED OR IMMUNE: the resist roll happened once, when the status was applied. A
+	// `resisted` here would print the word instead of the number and lose the damage entirely.
+	check(tick.result == static_cast<std::uint8_t>(game::spell_hit_result::landed) && tick.splash == 0,
+	      "status tick: a tick always LANDED and is never splash - it has no footprint to be the edge of");
+	check(make_status_tick_hit(victim_id, source_id, applied, true).killed == 1,
+	      "status tick: a killing tick carries the killed flag, so the corpse retires the same way a "
+	      "killing blow's does");
+	const std::optional<hb::shared::net::spell_hit> trip =
+		hb::shared::net::spell_hit::deserialize(tick.serialize());
+	check(trip.has_value() && trip->target_id == victim_id && trip->caster_id == source_id &&
+	          trip->amount == applied && trip->cast_id == 0,
+	      "status tick: the message round-trips - the readout is a real spell_hit, not a shape that only "
+	      "compiles");
 
 	return ok;
 }
@@ -8554,6 +8720,56 @@ void world_runtime::collect_field_cell_offsets(int shape, int width, int height,
 	}
 }
 
+bool world_runtime::spell_places_a_field(const spell_definition& spell)
+{
+	namespace game = hb::shared::game;
+
+	// ONE ROW IS ENOUGH. A set may hold a place_field beside ordinary damage - nothing forbids a spell that
+	// burns on impact AND leaves a fire behind - and such a spell is still a field spell for the purposes
+	// of the safe-mode gate, because the thing the gate objects to is the hazard it leaves on the ground.
+	return std::any_of(spell.outcomes.begin(), spell.outcomes.end(),
+	                   [](const spell_outcome_def& outcome)
+	                   {
+		                   return static_cast<game::outcome_kind>(outcome.kind) ==
+		                          game::outcome_kind::place_field;
+	                   });
+}
+
+bool world_runtime::field_tick_may_strike(bool offensive, bool safe_attack, bool can_target_friendly,
+                                          bool victim_is_caster,
+                                          hb::shared::game::attack_permission permission)
+{
+	namespace game = hb::shared::game;
+
+	// THE CASTER, STANDING IN THEIR OWN FIELD. No question is asked and no flag is consulted: not
+	// can_target_self, not safe attack, not the permission verdict. A placed field is a thing on the map,
+	// not an attack its caster is making, so there is nothing here for an attack-mode toggle to exempt.
+	// Removing this branch does NOT restore the old behaviour - it hands the caster back to the permission
+	// gate, which answers needs_force against their own identity and exempts them again by another road.
+	if (victim_is_caster)
+	{
+		return true;
+	}
+	// A NON-OFFENSIVE FIELD ASKS NOBODY. A healing or warding patch of ground reaches whoever stands on it,
+	// exactly as the beat resolver treats a non-offensive cast.
+	if (!offensive)
+	{
+		return true;
+	}
+	// EVERYBODY ELSE IS JUDGED EXACTLY AS THEY WERE. Safe attack still decides whether a field may strike a
+	// protectable third party, from the snapshot taken at the release - one placement is judged under one
+	// set of rules for its whole life, and only the CASTER'S half of that snapshot stopped mattering.
+	if (permission == game::attack_permission::forbidden)
+	{
+		return false;
+	}
+	if (permission == game::attack_permission::needs_force && (safe_attack || !can_target_friendly))
+	{
+		return false;
+	}
+	return true;
+}
+
 const world_runtime::ground_field* world_runtime::find_ground_field(std::uint32_t field_id) const
 {
 	for (const ground_field& field : m_ground_fields)
@@ -8729,14 +8945,13 @@ std::size_t world_runtime::place_ground_field(client_session& caster, const spel
 		// clouds hang inside buildings and inside walls. A hazard on a tile nobody can enter cannot hurt
 		// anybody and cannot be walked around either; it is scenery that lies about being dangerous.
 		//
-		// IT IS is_walkable AND NOT is_passable, WHICH LEAVES WATER PLACEABLE - a deliberate reading of
-		// ground_fields.md 9, which names is_walkable, and a KNOWN GAP rather than an oversight. Our
-		// movement rule is is_passable (blocked OR water), so a cell on water is a cell no player can ever
-		// stand on: the same "scenery that lies" this gate exists to prevent, arriving through the one
-		// predicate the plan did not name. Flagged to the PM as a finding; not changed here, because
-		// tightening a frozen gate is a design call and a fire wall stopping at a shoreline is a visible
-		// gameplay decision either way.
-		if (!map->is_walkable(x, y))
+		// THE GATE'S PURPOSE IS "NO FIELD WHERE A PLAYER CANNOT STAND", so the predicate is the one
+		// MOVEMENT uses - is_passable, which refuses blocked AND water - and not is_walkable, which
+		// refuses blocked alone. ground_fields.md 9 names is_walkable and that was taken literally at
+		// first; it put fire on water, a cell nothing can ever step onto, which is exactly the "scenery
+		// that lies about being dangerous" the paragraph above exists to prevent. One predicate, one
+		// question: can somebody be standing here to be burned?
+		if (!map->is_passable(x, y))
 		{
 			++refused_blocked;
 			continue;
@@ -8758,11 +8973,11 @@ std::size_t world_runtime::place_ground_field(client_session& caster, const spel
 		// LOGGED, AND NO NOTICE IS SENT: the cast's own gates all passed - the aim was legal, the range was
 		// legal, the target tile was legal - so an action_notice arriving after the wind-up finished reads
 		// to a player as a bug rather than as a refusal (ground_fields.md 9).
-		note = std::format(" | field NOT PLACED - all {} cell(s) refused ({} off-map, {} not walkable, {} "
+		note = std::format(" | field NOT PLACED - all {} cell(s) refused ({} off-map, {} not passable, {} "
 		                   "no-damage zone)",
 		                   offsets.size(), refused_bounds, refused_blocked, refused_nodamage);
 		log::info("fields: '{}' cast {} by {} at ({},{}) on '{}' placed NOTHING - every one of its {} "
-		          "cell(s) was refused ({} off-map, {} not walkable, {} no-damage). The mana is spent and "
+		          "cell(s) was refused ({} off-map, {} not passable, {} no-damage). The mana is spent and "
 		          "the cast does nothing, which is the 1999 behaviour",
 		          spell.spell_name, cast_id, caster.entity.id(), aim_x, aim_y, caster.map_name,
 		          offsets.size(), refused_bounds, refused_blocked, refused_nodamage);
@@ -8819,6 +9034,10 @@ std::size_t world_runtime::place_ground_field(client_session& caster, const spel
 	ground_field field;
 	field.field_id = m_next_field_id++;
 	field.caster_id = caster.entity.id();
+	// THE DURABLE HALF OF "WHO CAST THIS". The object id above is minted per world enter and is what the
+	// wire and the damage credit use; this is what the tick recognises the caster by, so a relog does not
+	// hand them a pass through their own fire (ground_field's comment has the reasoning).
+	field.caster_character_id = caster.character_id;
 	field.cast_id = cast_id;
 	field.map_name = caster.map_name;
 	field.spell_id = spell.id;
@@ -8834,7 +9053,8 @@ std::size_t world_runtime::place_ground_field(client_session& caster, const spel
 	field.caster_identity = game::identity_of_player(caster.entity);
 	field.safe_attack = caster.cast_safe_attack;
 	field.offensive = spell.category == static_cast<int>(game::spell_category::offensive);
-	field.can_target_self = spell.can_target_self;
+	// spell.can_target_self IS NOT SNAPSHOT. A field reaches whoever is standing on the tile, its caster
+	// included and unconditionally, so the flag has no reader here (apply_field_cell_tick says why).
 	field.can_target_friendly = spell.can_target_friendly;
 	field.payload = *payload;
 	// READ OFF THE STRUCT BEFORE THE MOVE. Both are needed by the cell loop below and `field` is a moved-from
@@ -8881,7 +9101,7 @@ std::size_t world_runtime::place_ground_field(client_session& caster, const spel
 	                   outcome.field_shape == field_shape_wall ? 1 : outcome.field_height,
 	                   static_cast<int>(facing), keep.size(),
 	                   refused_bounds > 0 ? std::format(" ({} off-map)", refused_bounds) : std::string(),
-	                   refused_blocked > 0 ? std::format(" ({} not walkable)", refused_blocked)
+	                   refused_blocked > 0 ? std::format(" ({} not passable)", refused_blocked)
 	                                       : std::string(),
 	                   refused_nodamage > 0 ? std::format(" ({} no-damage)", refused_nodamage)
 	                                        : std::string(),
@@ -9066,32 +9286,48 @@ void world_runtime::apply_field_cell_tick(const ground_field& field, const groun
 				const std::uint32_t victim_id =
 					victim_player != nullptr ? victim_player->entity.id() : victim_npc->entity.id();
 
-				// THE CASTER, STANDING IN THEIR OWN FIELD - the same two skips apply_spell_beat runs, from
-				// the SNAPSHOT taken at placement rather than from the caster as they stand now. Toggling
-				// safe mode does not reach a field already on the ground: one placement is judged under one
-				// set of rules, for its whole life.
-				if (victim_id == field.caster_id &&
-				    (!field.can_target_self || (field.offensive && field.safe_attack)))
-				{
-					continue;
-				}
+				// --- A FIELD BURNS ITS OWN CASTER, AND SAFE ATTACK DOES NOT EXCUSE THEM ---
+				//
+				// (User rule, 2026-09-07, and it is general: it holds for every field spell there is and
+				// every one there ever will be, which is why it lives on THE TICK and not on any spell.)
+				//
+				// THIS IS THE FIRST DAMAGE SOURCE IN THE GAME THAT IGNORES SAFE ATTACK MODE, so here is
+				// why that is not an inconsistency to be tidied away later. SAFE ATTACK IS A PROPERTY OF
+				// AN ATTACK THE PLAYER IS MAKING - a swing, a beat, a released cast. Once placed, a field
+				// is no longer the caster's action: it is a thing on the map. A tick two seconds later is
+				// not an attack the player is making, it is scenery being dangerous, and scenery does not
+				// read anybody's attack mode. That is why the exemption does not belong here, and it is
+				// also why safe attack keeps working exactly as it always did everywhere else - melee, the
+				// beat resolver and every other spell are untouched.
+				//
+				// THE CASTER IS RECOGNISED BY CHARACTER ID, NOT OBJECT ID. An object id is minted per world
+				// enter, so keying on it would let the caster relog into a new id, be judged as an ordinary
+				// same-faction bystander (needs_force + the safe-attack snapshot) and walk their own fire
+				// unharmed - relogging as the way to survive your own wall, the twin of the disconnect
+				// exploit ground_field already refuses. On ANOTHER character they are correctly a third
+				// party: a different character is a different person, and the field judges them as one.
+				const bool victim_is_caster = victim_player != nullptr &&
+				                              field.caster_character_id != 0 &&
+				                              victim_player->character_id == field.caster_character_id;
 				// PERMISSION, per victim, against the identity SNAPSHOT - so a brand the caster earned at
 				// second 3 cannot change who a tick at second 25 is allowed to strike. Same shared
 				// attack_permission_of melee and the beat resolver use, so a cursor, a swing, a cast and a
-				// field can never disagree about who may be hit.
-				if (field.offensive && victim_id != field.caster_id)
+				// field can never disagree about who may be hit. NOT ASKED FOR THE CASTER: a player is
+				// neither their own ally nor their own enemy, and the answer (needs_force, against their
+				// own identity) would quietly hand the exemption straight back.
+				game::attack_permission permission = game::attack_permission::allowed;
+				if (field.offensive && !victim_is_caster)
 				{
-					const game::attack_permission permission = game::attack_permission_of(
+					permission = game::attack_permission_of(
 						field.caster_identity,
 						victim_player != nullptr ? game::identity_of_player(victim_player->entity)
 						                         : game::identity_of_creature(victim_npc->entity),
 						m_combat.pvp);
-					if (permission == game::attack_permission::forbidden ||
-					    (permission == game::attack_permission::needs_force &&
-					     (field.safe_attack || !field.can_target_friendly)))
-					{
-						continue;
-					}
+				}
+				if (!field_tick_may_strike(field.offensive, field.safe_attack, field.can_target_friendly,
+				                           victim_is_caster, permission))
+				{
+					continue;
 				}
 				// ONE FIELD, ONE ENTITY, ONE CLAIM PER SWEEP (ground_fields.md 6c). Claimed AFTER the skips
 				// so a victim this cell was never going to touch does not burn the claim another cell of the
@@ -9654,6 +9890,25 @@ void world_runtime::broadcast_status_effects(std::uint32_t object_id,
 	broadcast_to_observers_of(object_id, build_status_effects(object_id, statuses, now).serialize(), true);
 }
 
+hb::shared::net::spell_hit world_runtime::make_status_tick_hit(std::uint32_t victim_id,
+                                                               std::uint32_t source_id, int applied,
+                                                               bool killed)
+{
+	namespace game = hb::shared::game;
+
+	hb::shared::net::spell_hit hit;
+	hit.cast_id = 0; // there is no cast; 0 is already this project's word for that
+	hit.caster_id = source_id;
+	hit.target_id = victim_id;
+	hit.spell_id = 0;                                                    // a status is not a spell
+	hit.element = static_cast<std::uint8_t>(game::damage_element::none); // and it names no element
+	hit.result = static_cast<std::uint8_t>(game::spell_hit_result::landed);
+	hit.killed = killed ? 1 : 0;
+	hit.splash = 0; // a tick has no footprint, so it is never the splashed part of one
+	hit.amount = applied;
+	return hit;
+}
+
 void world_runtime::tick_status_effects(double now)
 {
 	// ONE sweep, and it touches only entities that actually carry a status - which is what makes it free in
@@ -9671,6 +9926,43 @@ void world_runtime::tick_status_effects(double now)
 		std::uint32_t source_id = 0;
 	};
 	std::vector<due_tick> due;
+
+	// --- A PERIODIC TICK ANNOUNCES ITSELF, exactly as every other damage source does ---
+	//
+	// IT NEVER DID, AND NOTHING HAD EXPOSED IT: broadcast_spell_hit was reachable only from the spell
+	// resolver, so a status that damages over time took health away in silence. Poison is the first
+	// periodic status ever shipped, which is why "the mechanic is correct, the feedback is missing"
+	// (user, 2026-09-07: damage after the cloud ended was real and invisible). NOT poison-specific and
+	// not field-specific - burn has the same shape and inherits this.
+	//
+	// THE THREE FIELDS THAT HAVE NO OBVIOUS ANSWER, and what each one honestly is:
+	//
+	//   cast_id 0    - THERE IS NO CAST, and 0 is already this project's word for that (m_next_cast_id
+	//                  starts at 1 precisely so 0 can mean "no cast"). The client looks a hit's cast up
+	//                  to place it on that cast's beat schedule; finding none it falls through to
+	//                  delay = 0, which is exactly right for a tick that has already landed. Inventing a
+	//                  synthetic id would buy nothing and would collide with a real one the day the
+	//                  ranges met.
+	//   spell_id 0   - a status is not a spell. The applier may have been a spell, a potion or an item,
+	//                  and the status catalogue is deliberately shared between all three; putting the
+	//                  STATUS id in a field the client resolves against the SPELL catalogue would be a
+	//                  lie that only shows up in a tooltip much later.
+	//   element none - the status catalogue carries no element column, so there is nothing to name. The
+	//                  client already reads `none` as "use the ordinary combat ink", the same ink a melee
+	//                  blow uses, so this is a real answer rather than a fallback.
+	//
+	// `landed`, ALWAYS: a tick is neither resisted nor immune - the resist roll happened once, when the
+	// status was applied. And it is only ever sent for a tick that actually took health (the callers
+	// apply nothing when `applied` is 0), so poison's damage_floor_hp stopping a tick dead cannot draw a
+	// misleading 0 over anybody's head.
+	//
+	// The message itself is built by make_status_tick_hit, which is static and pure so
+	// self_test_status_tick_readout can pin every one of those answers without a world.
+	const auto announce_status_tick = [this](std::uint32_t victim_id, std::uint32_t source_id, int applied,
+	                                         bool killed)
+	{
+		broadcast_spell_hit(make_status_tick_hit(victim_id, source_id, applied, killed));
+	};
 
 	const auto sweep = [&](std::vector<active_status>& statuses, std::uint32_t object_id, auto&& damage)
 	{
@@ -9732,7 +10024,14 @@ void world_runtime::tick_status_effects(double now)
 			                              : amount;
 			      if (applied > 0)
 			      {
-				      apply_health_delta(session, -applied, health_source{nullptr, source_id}, nullptr, now);
+				      const std::uint32_t victim_id = session.entity.id();
+				      const bool killed = apply_health_delta(session, -applied,
+				                                             health_source{nullptr, source_id}, nullptr, now);
+				      // AFTER the health call, never before: apply_health_delta pushes the bar and (on a
+				      // kill) retires the body, and the wire order every other damage site uses is bar
+				      // first, number second. Read the id out BEFORE the call, because a kill can retire
+				      // the session out from under the reference.
+				      announce_status_tick(victim_id, source_id, applied, killed);
 			      }
 		      });
 	}
@@ -9750,7 +10049,10 @@ void world_runtime::tick_status_effects(double now)
 			                              : amount;
 			      if (applied > 0)
 			      {
-				      apply_health_delta(subject, -applied, health_source{nullptr, source_id}, nullptr, now);
+				      const std::uint32_t victim_id = subject.entity.id();
+				      const bool killed = apply_health_delta(subject, -applied,
+				                                             health_source{nullptr, source_id}, nullptr, now);
+				      announce_status_tick(victim_id, source_id, applied, killed);
 			      }
 		      });
 	}

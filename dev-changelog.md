@@ -111,6 +111,8 @@
 - Beat-list truncation by `max_spell_beats` is reported; it was previously undetectable. Every aim-gate refusal and the cast-success fizzle now log a reason, where before they answered the player with a notice and left the log with nothing but an unanswered arm.
 - `world_runtime::self_test_regen_stat_weighting` (23 checks) pins the seeded shares, the level ramp's own endpoints, HP/SP equivalence to the pre-map formula, and clamping of mis-authored weight maps.
 - Boot warning when a pool authors an `interval_cut_max` below what the build seeds - catching a config written before the weight maps, whose value now buys half what it used to - and when a weight map's shares do not sum to 1.0.
+- `notice_code::safe_mode_forbids` (20): a cast refused because the player's safe attack mode is on.
+- Self-test coverage for who a field tick may strike, for the outcome-kind safe-mode gate, and for the shape of a periodic status tick's damage readout.
 
 **Changed**
 - A corridor outcome honours `radius` as a per-step splash, unioned with the 1999 plus rather than added to it, since a corridor's duplicate tiles are applied rather than de-duplicated.
@@ -152,6 +154,9 @@
 - Per-cell placement gates - out of bounds, not walkable, no-damage zone, same-`field_group` replacement, and a 64-cell wire clamp. An all-refused placement logs and sends no notice, because the gates already passed and a late notice reads as a bug.
 - `ground_field_appeared` (0x00C7) and `ground_field_vanished` (0x00C8), streamed per cell with `age_ms`/`remaining_ms` as u32 and a vanish reason of expired / removed / left-area.
 - Boot validation for `place_field` rows, including a refusal of `create_item` and nested `place_field` payloads - a 5x5 Cloud Kill is 25 cells over 30 ticks, so a `create_item` payload would drop 750 items from one cast and a nested field would never terminate.
+- A placed field damages everyone standing in it, its own caster included; safe attack no longer exempts the caster, and the rule lives on the FIELD TICK so every future field spell inherits it. Once placed, a field is not the caster's action any more - it is a thing on the map, and safe attack is a property of an attack you are making.
+- A field recognises its caster by CHARACTER id rather than object id: object ids are minted per world enter, so keying on the object id meant relogging exempted you from your own wall.
+- A spell that places a field is refused at release while safe attack is on, keyed on the `place_field` outcome kind rather than a spell list. The no-damage-zone half needed nothing: every field spell is offensive, and the existing zone gate already refuses it.
 
 **Removed**
 - `spell_arm_aim_window_ms` (2000 ms) and `cast_expire_seconds`: an armed cast lasts until it is cast or cancelled rather than decaying, with a comment at the constant's old site recording that a channeled spell would bound itself by its own channel duration and that nothing is channeled today.
@@ -175,6 +180,9 @@
 - Spirit contributed nothing to any regen amount and shortened the interval by exactly as much as the primary stat did, making it strictly the weaker half of every regen pair.
 - Field ticks use binary occupancy at full magnitude rather than the beat resolver's proportional graze; splash falloff and magic mitigation still apply.
 - A field's damage, aggression mark and kill judgement all route through `apply_health_delta`, so criminal branding stays on the KILL with no field-specific code at all.
+- Periodic status damage (poison, and any future periodic effect) now broadcasts `spell_hit`, so it draws a number instead of taking HP silently. Poison was the first periodic status ever shipped, so nothing had exposed this.
+- Self-inflicted damage no longer enters the PvP aggression record and never reaches `judge_player_kill`. It had avoided branding only by accident - the self-mark made the retaliation check true - so with a zero mutual-combat window, dying in your own field would have branded you a murderer.
+- Ground-field placement gates on `is_passable` rather than `is_walkable`, so a field can no longer be laid on water where nothing can stand.
 
 ### Client
 
@@ -225,6 +233,7 @@
 - `say_bubble_cast_foot_offset` - the cast announcement's own lift, 30 world px above the say bubble's, so the spell name clears the caster's head and the rune circle instead of sitting on them. The chat bubble's own offset is untouched.
 - `world_text_scale(camera_zoom)` and `min_world_text_scale` in `graphics_settings.h` - one statement of the world-text rule, next to the zoom it derives from.
 - `font::draw_text_scaled_shadowed`, `draw_icon_scaled`, `draw_emoji_scaled` and `emoji_text::draw_shadowed_scaled` - the three-offset shadow and colour-emoji glyphs at an arbitrary text scale and float position.
+- Localized `notice_code::safe_mode_forbids`, telling the player safe attack mode refused the cast and that Ctrl+A clears it.
 
 **Fixed**
 - Spell aim now runs the entity pick for every spell, not just entity-targeted ones, and sends that entity's own tile: the cursor's tile sat 1-2 tiles north of a humanoid's silhouette on 63% of its pickable rows, which made a radius-0 ward a total miss.
@@ -279,6 +288,9 @@
 - `layer_total_seconds` and `layer_frame_at` take an explicit hold override with NO default value, so all four playback consumers must substitute a wire-supplied hold identically; one silently taking the authored duration while its neighbours took the wire's is the retire-mid-draw failure that trio exists to prevent.
 - Ground-field messages join `is_streamed_aoi`, so cells for a warp destination are buffered past the midpoint `spell_player::clear()` instead of being wiped by it.
 - `spike_field` and `cloud_kill` authored footprints widened from 3x3 to 5x5 to match their real half-extent, ordered centre-first then outward by ring. No re-bake was needed: the footprint is a `position.tiles` list, which is authoring data rather than art geometry.
+- The spell book page shows 8 rows instead of 7 (+38 px of panel). Eight is the deepest any circle reaches across the full 64-spell catalogue, so in practice no circle scrolls. Nothing was condensed because nothing was recoverable: the two text lines already sit flush and a row's only slack is 8 px of padding.
+- The spell book wheel is region-aware - over an overflowing list it scrolls that list, over the circle strip or a list that fits it changes circle, neither wrapping.
+- `apply_cast_notice` treats `safe_mode_forbids` as an aim refusal, holding the spell armed so recovery costs a toggle and a click rather than a second wind-up.
 
 **Removed**
 - `"name"` from all 66 `data/spells.json` entries and from `spell_player::spell_entry` / `spell_def`.
@@ -286,6 +298,7 @@
 - `release_self_cast` and its call site: no spell carries `target_kind 0` since the protections became tile-aimed, so every spell's aim now comes from the player's click and the branch was unreachable.
 - `cast_click_ignored` reason `cancel_too_early` (a right click is never too early now), the one-arm-at-a-time early return in `arm_spell`, and `issue_move_to`'s movement block while charging.
 - The undocumented `u` hotkey that flipped and persisted the damage-number face with no on-screen feedback - the hidden key that had silently switched the decorative face off in the user's own config.
+- `dialog::page_wheel_first` and the spell book's override of it: the base scroll view's own viewport-and-overflow test already gives the wheel its region routing, so the fix was deleting code.
 
 ### Project
 

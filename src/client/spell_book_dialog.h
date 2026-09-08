@@ -73,7 +73,10 @@ struct spell_book_callbacks
 
 // THE PLAYER'S SPELL BOOK (design/plans/spells.md 4.25 - 4.29). It pages by CIRCLE: a bottom strip of
 // plain text 0-9, four font colours for normal / hover / pressed / current, equally spaced across the full
-// panel width and never wrapping (the panel widens instead). The wheel changes circle and does NOT wrap.
+// panel width and never wrapping (the panel widens instead). The wheel is REGION-AWARE: over a list long
+// enough to overflow the page it scrolls that list, and everywhere else - the circle strip, a list that
+// fits - it changes circle, without wrapping. The page shows EIGHT rows, which is exactly what the
+// deepest circle of the full catalogue holds, so the common case never scrolls at all.
 // A row carries the spell name in black_chancery with its element beneath it in that element's colour,
 // indented and smaller, and the mana cost on the right in avqest - the split is measured, not taste
 // (4.26): black_chancery has old-style figures whose baselines vary by 254 units in a 1000-unit em, so ten
@@ -118,9 +121,6 @@ protected:
 	void layout_page(int page, const rect& area, int top_y, screen_context& ctx) override;
 	void render_contents(renderer& target, int page, const rect& area, screen_context& ctx) override;
 	bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
-	// The book takes the wheel before the scroll view does: the wheel's job here is to change CIRCLE, and
-	// a page that happened to overflow would otherwise silently steal it (4.25).
-	[[nodiscard]] bool page_wheel_first(int page) const override;
 
 	// The fixed, non-scrolling footer band: the circle strip on the book page, the dev buttons on the
 	// dev pages.

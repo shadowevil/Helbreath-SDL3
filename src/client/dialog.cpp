@@ -440,14 +440,11 @@ bool dialog::handle_event(const event& incoming_raw, screen_context& ctx)
 	switch (incoming.type)
 	{
 	case event_type::mouse_wheel:
-		// the page scroll gets first crack; if the page does not scroll (a window with its OWN nested scroll
-		// region instead), fall through to the page handler so that region can take the wheel. A page that
-		// OWNS the wheel (page_wheel_first) reverses the two, so its meaning cannot depend on whether the
-		// list currently overflows.
-		if (page_wheel_first(page) && handle_page_event(incoming, page, ctx))
-		{
-			return true;
-		}
+		// The page scroll gets first crack, and it is REGION-AWARE for free: scroll_view takes the wheel
+		// only when it overflows AND the cursor is over its viewport, which excludes the fixed header and
+		// footer bands. Everything else falls through to the page handler - a window with its OWN nested
+		// scroll region, a fixed band whose wheel means something else (the spell book's circle strip),
+		// or a list short enough that scrolling it would be a dead gesture.
 		if (sv.handle_event(incoming))
 		{
 			return true;

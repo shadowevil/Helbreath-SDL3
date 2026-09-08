@@ -3792,6 +3792,7 @@ void in_game_screen::apply_cast_notice(hb::shared::net::notice_code code)
 	case hb::shared::net::notice_code::no_valid_target:
 	case hb::shared::net::notice_code::magic_forbidden:
 	case hb::shared::net::notice_code::already_protected:
+	case hb::shared::net::notice_code::safe_mode_forbids:
 		// AN AIM REFUSAL REFUSES THE CLICK, NEVER THE CAST. The wind-up is real and either still running
 		// or already over with the arm still held, so the spell goes back to ARMED and the next click
 		// re-aims it for free. Making a mis-click cost another full wind-up would be a worse game and is
@@ -3801,6 +3802,13 @@ void in_game_screen::apply_cast_notice(hb::shared::net::notice_code code)
 		// AIM gate, before a point of mana is spent, and the protections are tile-aimed - so the very next
 		// tile may hold an unwarded ally. Dropping the arm would charge a second wind-up for pointing at
 		// the one square that was already covered, which is the mis-click case this group exists for.
+		//
+		// safe_mode_forbids belongs here too, and it is the one member RE-AIMING DOES NOT FIX - the cast
+		// is refused by the player's own attack mode, so every tile answers the same way. It is in this
+		// group because of what the group actually protects: the arm, when the server refused before
+		// arming anything and nothing was spent. The recovery is Ctrl+A and a second click, and charging
+		// a full wind-up for a toggle is exactly the tax the group exists to avoid. Holding the arm also
+		// keeps the book's lit row honest - the spell is still armed, because the server never took it.
 		if (m_cast_arm == spell_arm_state::released)
 		{
 			m_cast_arm = spell_arm_state::armed;
@@ -6507,6 +6515,10 @@ void in_game_screen::show_notice(hb::shared::net::notice_code code)
 	case hb::shared::net::notice_code::magic_forbidden: id = "world.notice.magic_forbidden"; break;
 	case hb::shared::net::notice_code::int_too_low: id = "world.notice.int_too_low"; break;
 	case hb::shared::net::notice_code::already_protected: id = "world.notice.already_protected"; break;
+	// SAFE ATTACK MODE refused the cast (protocol.h notice_code 20). Only the attack-mode half of the
+	// rule arrives here: a field spell cast inside a no-damage zone is refused by the ordinary offensive
+	// gate and answers magic_forbidden (17) above, so this string must not mention safe zones.
+	case hb::shared::net::notice_code::safe_mode_forbids: id = "world.notice.safe_mode_forbids"; break;
 	case hb::shared::net::notice_code::none:
 	default: return; // nothing to show
 	}

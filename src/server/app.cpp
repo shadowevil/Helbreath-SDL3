@@ -295,6 +295,16 @@ bool run_self_test(const map_service& maps)
 	// and whose failure mode is a malformed message rather than a wrong number.
 	check(world_runtime::self_test_ground_field_rules(), "persistent ground field rules");
 
+	// A PERIODIC STATUS TICK'S DAMAGE READOUT. Poison is the first periodic status ever shipped and its
+	// damage was invisible until 2026-09-07: broadcast_spell_hit was reachable only from the spell
+	// resolver, so a poisoned player's HP fell with no number over their head and the honest conclusion
+	// from playing it was that the damage only happened inside the cloud. That is the failure this pins -
+	// MISSING FEEDBACK for a mechanic that is working - and it cannot be told apart from a broken mechanic
+	// by playing, which is exactly when a self-test earns its place. It also pins the three fields a tick
+	// has no natural answer for (cast_id, spell_id, element), each a deliberate zero that would otherwise
+	// read to a later reader as something nobody had got round to filling in.
+	check(world_runtime::self_test_status_tick_readout(), "periodic status tick damage readout");
+
 	log::info("world self-test {}", ok ? "PASSED" : "FAILED");
 	return ok;
 }

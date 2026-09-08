@@ -1897,6 +1897,19 @@ enum class notice_code : std::uint16_t
 	                        // exclusive_group 1 is the protections and a code the client cannot phrase
 	                        // usefully is a code that ends up as "something went wrong". A future group
 	                        // that is not a ward wants its own code, not a rewording of this one.
+	safe_mode_forbids = 20, // THE CAST IS REFUSED BECAUSE SAFE ATTACK MODE IS ON (user rule, 2026-09-07).
+	                        // Today that is every spell placing a ground field, and the reason is that a
+	                        // placed field damages whoever stands in it INCLUDING ITS CASTER, safe mode or
+	                        // not - so safe attack cannot keep its promise about that cast and the honest
+	                        // answer is to refuse it rather than to place a hazard that ignores the mode.
+	                        //
+	                        // NAMED FOR THE RULE, NOT FOR THE SPELL CLASS. "field spells" is what the rule
+	                        // covers this week; what the code MEANS is "your attack mode will not allow
+	                        // this cast", which is what the player needs told, and a future spell class
+	                        // refused for the same reason wants this code rather than a second one.
+	                        //
+	                        // AN AIM REFUSAL, so the arm is held and the wind-up is not charged twice: the
+	                        // recovery is a toggle and a second click, not a different tile.
 };
 
 // Server -> client: a brief reason an action was rejected (drop onto a full tile, pickup with a full bag,
