@@ -312,6 +312,21 @@ combat_config parse_combat_config(const nlohmann::json& combat)
 		{
 			config.spells.summon_default_lifetime_ms = summon_lifetime;
 		}
+		const int placement_radius = spells.value("summon_placement_radius_tiles",
+		                                          config.spells.summon_placement_radius_tiles);
+		if (placement_radius <= 0)
+		{
+			// A radius of 0 searches no tiles at all, so every summon cast would be refused at the gate on
+			// perfectly open ground - a spell switched off by a number that reads like a tight setting.
+			// summon_max_per_caster 0 is the honest way to disable summoning and says so in its own name.
+			hb::log::warning("combat config: combat.spells.summon_placement_radius_tiles must be positive "
+			                 "(got {}) - keeping {}",
+			                 placement_radius, config.spells.summon_placement_radius_tiles);
+		}
+		else
+		{
+			config.spells.summon_placement_radius_tiles = placement_radius;
+		}
 		const int follow_distance = spells.value("summon_follow_distance_tiles",
 		                                         config.spells.summon_follow_distance_tiles);
 		if (follow_distance < 0)

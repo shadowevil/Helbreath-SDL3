@@ -677,6 +677,34 @@ struct status_effect_definition
 	// breaker runs its stated duration and expires visibly, while a hold that vanished for no reason
 	// would be indistinguishable from the status system dropping it.
 	bool breaks_on_damage = false;
+	// --- THE TWO ACTION-BREAK COLUMNS (world.db 0104; Invisibility becomes indefinite, user 2026-09-08) ---
+	//
+	// THEY ARE THE SAME KIND OF COLUMN AS breaks_on_damage AND NOT A GATE. A gate says "you may not do
+	// this"; these say "doing this ends the status" - the carrier acts freely, and the acting is what
+	// costs them the state. So they are read at the ACTION, exactly where breaks_on_damage is read at the
+	// blow, and they are deliberately NOT part of status_gates (which folds only the four blocks_*, the
+	// speed factor and the cast-success shift).
+	//
+	// WHY TWO COLUMNS AND NOT ONE "breaks_on_action". Because a future status genuinely wants one without
+	// the other - a concealment that survives your own spells but not your blade is a different spell from
+	// one that survives neither, and collapsing them would make that authoring impossible without code.
+	// Invisibility happens to seed both, which is a property of Invisibility rather than of the mechanism.
+	//
+	// FALSE IS THE SAFE DEFAULT and is what an unmigrated world.db reads: no status ends because its
+	// carrier did anything, which is exactly how the world behaved before the migration (the 0018 rule).
+	//
+	// ENDS WHEN THE CARRIER SPENDS A CAST. Read at the point handle_spell_release commits the cast - past
+	// every gate that merely refuses the CLICK and holds the arm, and ABOVE the success roll, so a fizzle
+	// breaks it too: the dice were thrown, the cast was spent, and a spell that failed was still cast.
+	// An arm that is never released, or one the player cancels, spends nothing and breaks nothing.
+	bool breaks_on_cast = false;
+	// ENDS WHEN THE CARRIER COMMITS AN ATTACK. Read where handle_attack stamps last_attack_seconds - past
+	// every validation gate, so a refused swing (out of reach, a forbidden target, still on the swing
+	// floor) breaks nothing. A PEACE-STANCE swing and a swing inside a no-damage zone DO break it: both
+	// commit the swing, play the animation and consume the cooldown, and the rule is about the act rather
+	// than the damage. That is the deliberate opposite of breaks_on_damage, which reads a zero delta as
+	// "nothing was taken" - the two columns answer different questions about the same swing.
+	bool breaks_on_attack = false;
 	// --- THE FOUR SYSTEM-SPELL COLUMNS (world.db 0101; spells.md 4.50 items 20, 22, 23, 27) ---
 	//
 	// EACH ONE IS A GATE ON A SYSTEM THAT ALREADY EXISTS, which is the whole reason they are columns rather

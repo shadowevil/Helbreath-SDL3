@@ -356,6 +356,16 @@ const hb::shared::net::status_effect_cache_row* content_cache::status_effect_of(
 	return found != m_status_effects.end() ? &found->second : nullptr;
 }
 
+bool content_cache::has_status_named(std::string_view internal_name) const
+{
+	// A LINEAR SCAN, on purpose. The table is the whole status catalogue - seventeen rows today - and this
+	// runs once per cache rebuild, not per frame, so a second index keyed by name would be a permanently
+	// carried map to save a few dozen comparisons a session. See the header for what this is for.
+	return std::any_of(m_status_effects.begin(), m_status_effects.end(),
+	                   [internal_name](const auto& entry)
+	                   { return entry.second.internal_name == internal_name; });
+}
+
 const std::vector<hb::shared::net::npc_offering_row>& content_cache::offerings_of(
 	std::uint16_t creature_id) const
 {

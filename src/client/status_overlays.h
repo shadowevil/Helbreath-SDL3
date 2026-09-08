@@ -5,8 +5,10 @@
 #include <cmath>
 #include <cstdint>
 #include <map>
+#include <numbers>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace hb::client
 {
@@ -115,6 +117,43 @@ enum class status_tint_model
 // does not make the entity translucent".
 inline constexpr std::uint8_t opaque_body_alpha = 255;
 
+// THE SHIMMER'S WAVEFORM, returned in -1..+1 and multiplied by an amplitude by whoever asked. It lives
+// here, as a free function on three bare numbers, because BOTH the record and the fade's copy of it need
+// it and neither owns the other - the same reason `scaled_offsets` sits on the record rather than at the
+// draw. One definition means a body cannot shimmer to one shape while it is held and another while it
+// ebbs.
+//
+// TWO SINES, NOT ONE, when a beat ratio is authored. A single sine is a METRONOME: the eye locks on to
+// its period within two cycles and what should read as light catching a half-there body reads as a
+// pulsing marker. Adding a second wave at an incommensurate period gives an envelope that wanders and
+// never quite repeats - measured at the authored 1500 ms / 1.37, the pair realigns only every 5.6 s -
+// which is what makes it read as shimmer rather than as a blink. The two are weighted EQUALLY, so the
+// amplitude the caller passes is still the exact peak-to-centre swing; it is simply reached rarely (the
+// typical excursion is about half of it), and that under-driving is deliberate - it is the difference
+// between a body that mostly sits at its authored alpha and one that is always moving.
+//
+// A ratio of 0 means "one wave", and that is a real choice rather than a disabled feature: a treatment
+// that wants a clean, countable pulse - a heartbeat, a charge cycle - should have one.
+[[nodiscard]] inline double status_shimmer_swing(double phase_seconds, double period_seconds,
+                                                 double beat_ratio)
+{
+	constexpr double two_pi = 2.0 * std::numbers::pi;
+	// A floor of one frame at 60 fps on the period, for the same reason the fades have one: the period is
+	// a divisor, and an authored 0 would divide by nothing. The loader already clamps, and this guards the
+	// fade's copy, which can be seeded from anywhere.
+	constexpr double min_shimmer_period_seconds = 1.0 / 60.0;
+	// Equal weights, so the sum's peak is exactly 1 and `shimmer_alpha` keeps meaning "the peak swing".
+	constexpr double beat_weight = 0.5;
+	const double period = std::max(min_shimmer_period_seconds, period_seconds);
+	const double primary = std::sin(two_pi * phase_seconds / period);
+	if (beat_ratio <= 0.0)
+	{
+		return primary;
+	}
+	const double beat = std::sin(two_pi * phase_seconds / (period * beat_ratio));
+	return beat_weight * (primary + beat);
+}
+
 // One status's authored presentation.
 struct status_overlay
 {
@@ -169,6 +208,37 @@ struct status_overlay
 	// THE FADE RAMPS IT TOO, from 255 down to the authored value, so a body dissolves rather than
 	// blinking out - the same `level` the colour rides, for the same reason.
 	std::uint8_t body_alpha = opaque_body_alpha;
+	// THE SHIMMER - a periodic modulation of `body_alpha`, and the whole of it (user, 2026-09-08: "I would
+	// also like to add a shimmering effect to it"). It is NOT a sixth draw model and deliberately so: a
+	// shimmer is a thing that HAPPENS to a treatment over time, not a different way of laying one on, so
+	// making it a model would have forced every future combination to be its own model. It rides on the
+	// one number the `translucent` model already has, which is why it needs no new draw, no new pass and
+	// no new bake - `status_body_alpha_of` returns a different answer each frame and everything
+	// downstream is untouched.
+	//
+	// THIS IS AN ADDITION, NOT A RESTORATION, and it is worth saying plainly next to the numbers: 1999's
+	// invisibility is a flat `PutTransSprite` (Game.cpp:8623) with no colour and no animation at all. The
+	// shimmer is ours.
+	//
+	//   shimmer_alpha  the PEAK swing in alpha steps, either side of the authored `body_alpha`. 0 is the
+	//                  default and means "no shimmer", which is every record but one.
+	//   period         the primary wave's period.
+	//   beat_ratio     the second wave's period as a MULTIPLE of the first, or 0 for a single wave. See
+	//                  status_shimmer_swing for why two waves and not one.
+	//
+	// THE AUTHORED ALPHA STAYS THE CENTRE, not a floor and not a ceiling, and that is the constraint the
+	// amplitude lives inside. Invisibility's `body_alpha` is 120 because 96 was rejected outright ("the
+	// Invisibility is slightly too much transparency. Makes it super hard to see the player") - so a
+	// shimmer clamped ABOVE 120 would make an invisible player easier to see than the spell allows, and
+	// one clamped BELOW it would quietly re-darken past the value that was accepted. Centred, the MEAN
+	// visibility is exactly the accepted number and only the instant-by-instant reading moves. That
+	// invariance is the argument; keep it if the amplitude is ever retuned.
+	//
+	// IT RIDES THE FADE LEVEL like everything else here, so a status arriving does not wobble a body that
+	// is still solid - the swing grows with the translucency it is modulating.
+	std::uint8_t shimmer_alpha = 0;
+	double shimmer_period_seconds = 0.0;
+	double shimmer_beat_ratio = 0.0;
 	// WHICH ONE WINS when an entity carries several overlaying statuses at once. They are NOT blended:
 	// N flat colours over one another average out to mud and read as neither status, so exactly one
 	// draws and it is the highest priority present. Ties resolve to whichever the server listed first,
@@ -215,15 +285,16 @@ struct status_overlay
 	// `translucent`, and so `translucent` can keep one if a treatment ever wants that.
 	bool casts_shadow = true;
 
-	// DOES THIS RECORD TOUCH THE ENTITY'S OWN PIXELS AT ALL? Any one of the four counts on its own: a
-	// colour to lay over it, an offset to shift it by, a translucency to draw it at, or a shadow to take
-	// away. It is one predicate rather than four tests spelled out at each of the sites that need it,
-	// because they are all the same claim - "this status changes how the body reads" - and a site that
-	// checked only the colour would drop every `replace` and every `translucent` record in the file.
+	// DOES THIS RECORD TOUCH THE ENTITY'S OWN PIXELS AT ALL? Any one of the five counts on its own: a
+	// colour to lay over it, an offset to shift it by, a translucency to draw it at, a shimmer to move
+	// that translucency, or a shadow to take away. It is one predicate rather than five tests spelled out
+	// at each of the sites that need it, because they are all the same claim - "this status changes how
+	// the body reads" - and a site that checked only the colour would drop every `replace` and every
+	// `translucent` record in the file.
 	[[nodiscard]] bool treats_body() const
 	{
-		return overlay.a != 0 || body_alpha < opaque_body_alpha || offset_r != 0 || offset_g != 0 ||
-		       offset_b != 0 || !casts_shadow;
+		return overlay.a != 0 || body_alpha < opaque_body_alpha || shimmer_alpha != 0 || offset_r != 0 ||
+		       offset_g != 0 || offset_b != 0 || !casts_shadow;
 	}
 
 	// THE `replace` OFFSETS AT A GIVEN STRENGTH - the authored triple scaled by `overlay.a` (the record's
@@ -251,6 +322,18 @@ public:
 	// The record authored for `internal_name`, or nullptr when that status has none (the common case).
 	// Takes a string_view and looks up transparently, so the per-frame draw path allocates nothing.
 	[[nodiscard]] const status_overlay* find(std::string_view internal_name) const;
+
+	// EVERY KEY IN THE FILE, for the boot-time audit that checks each one against the status cache. The
+	// views borrow the map's own strings and are valid for as long as this object is, which is the whole
+	// run; the audit reads them once and drops them.
+	//
+	// It exists because a record whose key matches no status is SILENTLY INERT - `find` simply never
+	// reaches it, and a status with no authored treatment looks exactly like a status whose record was
+	// never read. That failure has cost this project a shipped bug once already (statuses.json authored
+	// invisibility's translucency under `invisibility` while world.db calls the status `invisible`, so
+	// the model was correct and nothing ever looked it up), and it is the reverse of the lookup, so the
+	// draw path can never catch it. Only an enumeration can.
+	[[nodiscard]] std::vector<std::string_view> authored_keys() const;
 
 	[[nodiscard]] std::size_t size() const
 	{

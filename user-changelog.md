@@ -73,5 +73,6 @@
 - **Invisibility carries no colour at all**, as in the original - the pale hue is the ground showing through you - and an invisible body casts no shadow.
 - The spell book page holds eight spells instead of seven.
 - Earth Shock Wave travels as a single wave along the ground instead of three lines at once, and moves half again as fast.
+- **Invisibility no longer runs out.** It holds until you cast, attack, take damage, are revealed by Detect Invisibility, or are dispelled - and it now actually turns you translucent, with a slow shimmer over it.
 
 Summary: magic is playable end to end. Thirty-four spells cast, cost mana, obey their ranges, damage and heal and ward, and are visible to everyone nearby while they happen. Casting is two deliberate steps you can abandon at any point; a spell arrives when it looks like it arrives; a storm harms whoever is actually standing in it as it sweeps past; and a burst covers the ground it harms rather than a patch in the middle of it. Around that: protective wards that glow at your feet, speech in real bubbles, world-scaled text, and a long tail of fixes to clicking, layering and readouts. (2026-09-07)

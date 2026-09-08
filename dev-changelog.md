@@ -37,6 +37,7 @@
 - Migrations 0100-0103 complete the catalogue at **64 spells**: Confusion, Mass Confusion, Confuse Language, Invisibility, Detect Invisibility, Possession, Armor Break, Stamina Drain, Recall, Summon Creature, Resurrection, Scan, and the four Illusions.
 - `status_effects` gains `cast_success_modifier_pct`, `jumbles_chat`, `hides_from_enemies`, `inverts_movement` and `disguises_factions`.
 - Summon Creature carries 1999's ten-creature ladder as one weighted `roll_group` (slime 30% down to cyclops 0.5%), with `required_skill_level` authored into the dormant forward slot.
+- world.db 0104: `status_effects.breaks_on_cast` and `.breaks_on_attack`, same shape and default as 0096's `breaks_on_damage`; Invisibility set indefinite (`spell_outcomes` 204 `duration_ms` 60000 -> 0, where 0 now means unbounded) and breaking on all three causes.
 
 **Changed**
 - Ice Strike, Mass Ice Strike and Mass Magic Missile became real multi-strike volleys (0073): every projectile the player sees is now a hit that happened, where before a shower of art applied a single roll.
@@ -217,6 +218,9 @@
 - `remove_status` never read `spell_outcomes.chance_pct` on either path, so an authored 50% Cancellation would have dispelled every time. Inert on current data (all 16 rows carry 100) - the FIFTH instance of a seeded column that nothing read.
 - A summon would have hunted its own summoner if that summoner was a criminal: `compute_relationship` reads a criminal player as an enemy to a same-faction creature, so matching factions never covered it.
 - A summon caught in its owner's own splash would have turned the whole pack on them - the damage funnel reports a player standing in their own field as both source and victim.
+- An indefinite status failed silently in THREE places: `apply_status` dropped it on `duration_ms <= 0`, the expiry sweep would have erased it within one 2 ms poll (0.0 is the sentinel), and the boot validator rejected the seed as "apply_status without a duration" - blaming the author for correct data. All three now agree 0 means indefinite and only a negative is an error.
+- A timed reapply could put a clock back on an indefinite status: `0.0` sorts BELOW every real deadline while meaning later than all of them, so the comparison goes through `expiry_outlasts` rather than a bare `>`.
+- Summons are placed on the nearest free tile around the summoner rather than the aim tile, tested with `is_passable` - a summon could previously be conjured standing on water, or on top of its own caster.
 
 ### Client
 
@@ -276,6 +280,8 @@
 - Illusion Movement and Mass Illusion Movement: the walk goal is reflected through the player, applied at the two player-intent sites only, so a re-path after a server correction is never inverted.
 - `spell_player`'s four cast entry points log a one-shot warning per unknown display id instead of returning silently.
 - `cast_beat` journal events carry `instances`, the sprites a beat actually laid. That number is what hid the multiplication: the server log said ten beats, the screen showed two hundred sprites, and no row on either side reported the two hundred.
+- `audit_status_key_bindings()` warns by name on any authored body treatment or icon binding matching no cached status, once per content-cache rebuild. Proven non-vacuous by pushing a bogus key, capturing the warning, and restoring the archive byte-for-byte.
+- A shimmer on Invisibility: an alpha modulation on the translucent model, two waves at 1500 ms and a 1.37 beat, **centred** on `body_alpha` so the mean visibility is exactly the value that survived tuning - a ceiling-clamped shimmer would only ever dim below a number that was already the floor.
 
 **Fixed**
 - Spell aim now runs the entity pick for every spell, not just entity-targeted ones, and sends that entity's own tile: the cursor's tile sat 1-2 tiles north of a humanoid's silhouette on 63% of its pickable rows, which made a radius-0 ward a total miss.
@@ -310,6 +316,8 @@
 - A server-resolved cast no longer replays each impact layer's TILE-SPACE emitter pattern per beat. `cast_beat` already suppressed the spell-level footprint; the per-layer emitter went straight through, so `along_path` (which runs caster -> this beat's tile) repainted the whole corridor once per beat. Earth Shock Wave drew **200 sprites for a 10-beat schedule** and read as a solid smear; it now draws 2 per beat.
 - Mass Fire Strike painted its authored five-tile plus pattern at every strike - the same bug, never reported. Each strike now draws one impact.
 - `design/effects/schema.md` stated that every per-layer emitter key transfers to the wire path, which was the opposite of what it should say, and its `cast` / `cast_beat` line citations were stale.
+- Invisibility applied no transparency at all: the body record was keyed `invisibility` while the status is named `invisible`, so the `translucent` model was correct and nothing ever looked it up.
+- Two dead `freeze` keys removed from the body-treatment table and the icon bindings - a pre-0077 alias for `chilled`, each carrying its own written removal condition, both binding a status that no longer exists.
 
 **Changed**
 - A stated footprint REPLACES the authored shape with a world-axis rectangle rather than scaling it: the disk case is elliptical (y squashed 2:1), and no such ellipse covers a square box without spilling about twice outside it - containing a 5x5 would need radius 5.59 and draw 11 tiles wide.

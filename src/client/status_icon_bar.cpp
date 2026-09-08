@@ -42,7 +42,7 @@ struct icon_binding
 	std::size_t symbol_frame;
 };
 
-constexpr std::array<icon_binding, 11> icon_bindings = {{
+constexpr std::array<icon_binding, 10> icon_bindings = {{
 	{"defense_shield", status_icons::defense_shield},
 	{"greater_defense_shield", status_icons::greater_defense_shield},
 	{"arrow_protection", status_icons::protection_from_arrow},
@@ -59,14 +59,14 @@ constexpr std::array<icon_binding, 11> icon_bindings = {{
 	// difference is stated outright rather than by colour.
 	{"absolute_magic_protection", status_icons::absolute_protection_from_magic},
 	{"poison", status_icons::poisoned},
-	// TWO KEYS FOR ONE STATUS, deliberately and TEMPORARILY. world.db migration 0077 renames status id 1
-	// from `freeze` to `chilled` (it only slows; it never immobilised anything), and at the time of
-	// writing the migration is authored but NOT applied to the deployed database. Binding both spellings
-	// is what makes the icon correct on either side of that deploy, in either order, with no machinery -
-	// two rows in a table nobody has to run. DELETE the `freeze` row once 0077 is applied everywhere;
-	// nothing else has to change, because the id is untouched by the rename.
+	// ONE KEY, AND IT USED TO BE TWO. world.db migration 0077 renamed status id 1 from `freeze` to
+	// `chilled` (it only slows; it never immobilised anything), and while that migration was authored but
+	// not yet deployed BOTH spellings were bound here - scaffolding with a stated removal condition, so
+	// the icon was correct on either side of the deploy in either order. The condition is met: world.db
+	// is at migration 103 and its status_effects row for id 1 reads `chilled`, so the `freeze` row was
+	// binding a status that no longer exists and has been removed. The audit below (bound_status_names,
+	// called from in_game_screen) is what would have said so on its own.
 	{"chilled", status_icons::chilled},
-	{"freeze", status_icons::chilled},
 	// BERSERK. The symbol has been in the sheet since the icon art was authored; only the binding was
 	// missing, because at the time there was no `berserk` row in status_effects to bind it to and a
 	// guessed internal name is worse than a visible gap. The body treatment is now built (spells.md 4.50
@@ -92,7 +92,10 @@ constexpr std::array<icon_binding, 11> icon_bindings = {{
 	// read as fact. They draw the backing plate alone, which is exactly the visible "a status with no
 	// icon" hole this table is designed to leave.
 	//
-	//   invisibility (4.50 item 20) - nothing in the sheet reads as unseen.
+	//   invisible    (4.50 item 20) - nothing in the sheet reads as unseen. The status's internal_name is
+	//                                 `invisible`, not `invisibility`; that distinction cost a shipped bug
+	//                                 in data/statuses.json and is written out here so the spelling is on
+	//                                 record beside the table that would have to carry it.
 	//   inhibited    (4.50 item 19) - nothing in the sheet reads as silence. The sheet was looked at
 	//                                 frame by frame rather than judged by file name, and the two
 	//                                 plausible candidates are both WARDS drawn on the same barred-disc
@@ -106,7 +109,7 @@ constexpr std::array<icon_binding, 11> icon_bindings = {{
 	//
 	// Both need a new symbol authored on the sheet; neither is a code change. And neither is silent in
 	// PvP any more, which is the half 4.53 actually cares about: both author a BODY visual in
-	// data/statuses.json - invisibility's additive shimmer, inhibited's muted violet wash. What is
+	// data/statuses.json - invisibility's translucent shimmer, inhibited's muted violet wash. What is
 	// missing is only the owner's own icon symbol.
 }};
 
@@ -176,6 +179,17 @@ constexpr double max_remaining_ms = 24.0 * 60.0 * 60.0 * 1000.0;
 
 status_icon_bar::status_icon_bar(screen_context& context) : m_context(context)
 {
+}
+
+std::vector<std::string_view> status_icon_bar::bound_status_names()
+{
+	std::vector<std::string_view> names;
+	names.reserve(icon_bindings.size());
+	for (const icon_binding& binding : icon_bindings)
+	{
+		names.emplace_back(binding.internal_name);
+	}
+	return names;
 }
 
 bool status_icon_bar::load()

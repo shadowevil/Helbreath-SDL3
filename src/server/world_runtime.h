@@ -26,6 +26,7 @@
 #include "shared/util/rng.h"
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -1358,8 +1359,43 @@ private:
 	// INHERITANCE (summons_engage). What it still is NOT is a source of experience - a summon's kill
 	// credits nobody, exactly as before, because struck_by(const npc&) carries no session (see the note
 	// there). That is a deliberate hold, not an oversight.
+	//
+	// IT IS PLACED NEAR THE SUMMONER AND NOT ON THE AIM (user, 2026-09-08: *"Summon creature spawns the
+	// creature on the tile I am on. It should spawn on a free tile near the summoner"*). The aim tile is
+	// therefore NOT a parameter of this function at all - the click chooses nothing for this spell, the
+	// same answer Recall already gives for the same reason: a ground-aimed spell whose outcome is anchored
+	// to the caster has nothing useful to read off the click.
 	npc* summon_creature(const client_session& caster, const spell_outcome_def& outcome,
-	                     const std::string& map_name, int x, int y, double now, std::string& note);
+	                     const std::string& map_name, double now, std::string& note);
+	// --- WHERE A CONJURED BODY GOES (user, 2026-09-08) ---
+	//
+	// THE SEARCH, PURE AND STATIC so self_test_summon_placement_search can drive every case - including
+	// the boxed-in one, which cannot be built in play without walling a player in. Rings outward from
+	// (origin_x, origin_y) by Chebyshev distance and answers the FIRST tile `is_free` accepts, writing it
+	// to out_x / out_y; false when the whole radius is taken.
+	//
+	// RING 0 IS NEVER TESTED, and that is a statement of intent rather than an optimisation: the summoner
+	// is standing on it. That single tile is the entire bug this function exists to fix, and skipping it
+	// by construction means no predicate anywhere can accidentally allow it back.
+	//
+	// NEAREST FIRST, then a fixed reading order within a ring. Deterministic on purpose: a random pick
+	// would make the boxed-in case flaky to reproduce and the self-test unpinnable, and it buys nothing -
+	// the one-body-per-tile rule already stops a second summon taking the first one's tile.
+	//
+	// `is_free` IS THE CALLER'S, and everything that makes a tile unfit lives inside it: passable ground
+	// (NOT merely walkable - a summon standing on water is the same fault a field cell on water was) and
+	// unoccupied by any live body, the summoner included. None of that is a dial; only the radius is.
+	[[nodiscard]] static bool find_free_tile_near(int origin_x, int origin_y, int radius,
+	                                              const std::function<bool(int, int)>& is_free, int& out_x,
+	                                              int& out_y);
+	// THE CAST GATE for the placement, and it is a gate for the same reason 4.46's ward gate is: mana is
+	// spent a whole wind-up later, so refusing HERE costs the player nothing and holds the arm, while
+	// discovering it at resolution would spend the mana and conjure nothing - the silent nothing this
+	// project keeps finding. True when this spell summons and the caster has nowhere to put it.
+	//
+	// Only a spell carrying a `summon` outcome is judged at all; every other cast passes straight through.
+	[[nodiscard]] bool summon_placement_blocked(const client_session& caster,
+	                                            const spell_definition& spell) const;
 	// How many creatures this CHARACTER currently has alive. Walks m_npcs, which is the only place a
 	// summon exists - they are never persisted, so there is no second count to reconcile against.
 	//
@@ -1591,6 +1627,29 @@ public:
 	// inside a no-damage zone both take that path and land nothing. Also pins the pairing that IS the
 	// design: the same blow that breaks Hold Person leaves Paralyze standing.
 	[[nodiscard]] static bool self_test_damage_break_rule();
+	// THE TWO ACTION-BREAK COLUMNS (world.db 0104), driven as the whole 3x3 grid of cause against column.
+	// Three near-identical booleans read by three near-identical call sites is precisely the shape a
+	// copy-paste wires to the wrong one, and the result compiles, runs, and produces a concealment that
+	// ends on the wrong action - which a play session experiences as "invisibility is flaky" and does not
+	// report, because by the time they notice they are visible they have done several things. Also pins
+	// the default row (breaks on nothing, which is what an unmigrated world.db reads) and the
+	// independence of cast from attack, which is the reason there are two columns rather than one.
+	[[nodiscard]] static bool self_test_action_break_rules();
+	// AN INDEFINITE STATUS (user, 2026-09-08: Invisibility "doesn't expire. It is indefinite"). The
+	// sentinel is 0.0 and the sweep used to compare `expires_at <= now` inline, so an unbounded status was
+	// applied, broadcast and swept inside a single 2 ms poll - which from a client is not "it expired
+	// early", it is "the spell does nothing". Pins BOTH directions, because the other failure is equally
+	// silent: a guard that made every status immortal would look like a well-buffed server. Also pins
+	// expiry_outlasts, where the sentinel breaks the ordering - a 60-second reapply must not put a clock
+	// on an indefinite status, and an indefinite one must lift the clock off a timed one.
+	[[nodiscard]] static bool self_test_indefinite_status_lifetime();
+	// WHERE A CONJURED BODY GOES (user, 2026-09-08: *"It should spawn on a free tile near the summoner"*).
+	// The bug was a creature placed on the AIM tile, so a caster clicking their own feet got a wolf on top
+	// of themselves; the assertion that answers it is "the origin tile is never chosen". Its other cases
+	// cannot be built in play at all - boxing a caster in needs terrain nobody has authored - and the
+	// nearest-first property is the one that would degrade quietly: a search that ran the rings in the
+	// wrong order would still find a tile, just a needlessly distant one, which reads as a quirk.
+	[[nodiscard]] static bool self_test_summon_placement_search();
 	// BERSERK'S OUTPUT FACTOR (spells.md 4.50 item 18), whose every failure mode is a number that is
 	// merely close. The identity at 1.0 is the acceptance test for the change not having moved a single
 	// live damage number - every status seeded today leaves the column at its default, so if 1.0 is not
@@ -1924,12 +1983,50 @@ private:
 	// authoring 0.0 - "deals nothing" - still dealt 1, which is the one thing that value exists to say.
 	[[nodiscard]] static int scale_damage_output(int raw, double factor);
 
-	// --- a status that ENDS when its carrier is hurt (world.db 0096; spells.md 4.50 item 15) ---
-	// Drop every live status whose catalog row carries breaks_on_damage. Returns whether the list changed,
-	// so the caller broadcasts only when something moved. Called from BOTH apply_health_delta overloads,
-	// on the harmful branch and nowhere else: that is the single funnel every blow in the world already
-	// passes through (a claw, a blade, a spell outcome, a status tick, the debug kill), which is the same
-	// argument that put the cast-cancel there rather than a hook per damage site (spells.md 4.35a2).
+	// --- a status that ENDS BECAUSE OF SOMETHING THAT HAPPENED TO OR BY ITS CARRIER ---
+	//
+	// THREE CAUSES, ONE MECHANISM, THREE COLUMNS (world.db 0096 breaks_on_damage; 0104 breaks_on_cast and
+	// breaks_on_attack). None of them is a GATE: the carrier is never stopped from doing anything, they
+	// simply lose the status by doing it. That is why none appears in status_gates, and why each is read
+	// at the one site where the thing it names actually happens.
+	//
+	// AUTHORED PER STATUS AND NOT PER SPELL. Invisibility seeds all three, but a status is free to carry
+	// any subset - a ward that survives your own blade but not a blow, a concealment that survives a cast
+	// - and each of those is a seeded row rather than a code change. That was the whole point of shaping
+	// Invisibility's two new conditions as columns rather than as an `if (status_id == invisible)`.
+	enum class status_break_cause : std::uint8_t
+	{
+		damage, // the carrier took a harmful blow  (breaks_on_damage)
+		cast,   // the carrier spent a cast         (breaks_on_cast)
+		attack, // the carrier committed an attack  (breaks_on_attack)
+	};
+	// WHICH COLUMN A CAUSE READS. PURE and static so self_test_action_break_rules can drive the whole
+	// 3x3 grid without a world, and that grid is the point: three causes and three columns is exactly the
+	// shape a copy-paste wires to the wrong one, and a concealment that broke on the wrong action would
+	// read in play as "invisibility is flaky" rather than as a bug. An unknown cause reads FALSE - it
+	// breaks nothing - because a new cause must fail toward leaving statuses alone.
+	[[nodiscard]] static bool status_breaks_on(const status_effect_definition& definition,
+	                                           status_break_cause cause);
+	// Drop every live status whose catalog row carries the column this cause reads. Returns whether the
+	// list CHANGED, so the caller broadcasts only when something moved - and the caller must broadcast
+	// through broadcast_status_effects rather than build the message itself, because that is where the
+	// concealment reconcile hangs (an entity whose invisibility just broke has to be re-streamed to its
+	// enemies in the same beat, or it stays unseen with no status left to explain why).
+	//
+	// A STATUS WHOSE CATALOG ROW WENT AWAY IS LEFT ALONE, matching every other walk over a live list:
+	// guessing that an unknown row was breakable would delete a status on a content edit.
+	bool break_statuses_for(std::vector<active_status>& statuses, status_break_cause cause) const;
+	// THE DAMAGE CAUSE, which keeps its own entry point because it is the one with a rule in front of it.
+	// Called from BOTH apply_health_delta overloads, on the harmful branch and nowhere else: that is the
+	// single funnel every blow in the world already passes through (a claw, a blade, a spell outcome, a
+	// status tick, the debug kill), which is the same argument that put the cast-cancel there rather than
+	// a hook per damage site (spells.md 4.35a2).
+	//
+	// IT IS DELIBERATELY BLIND TO WHO DEALT THE BLOW, and that is the one thing about it that must not be
+	// "tidied" into agreement with its neighbours. Standing in your own poison cloud IS taking damage, so
+	// it breaks a concealment exactly as an enemy's arrow does. The self-damage guard three blocks below
+	// it in apply_health_delta - the one that keeps a caster out of their own PvP record and keeps their
+	// summons off them - answers the opposite question and must never be extended over this call.
 	bool break_statuses_on_damage(std::vector<active_status>& statuses, int delta) const;
 	// THE RULE ITSELF, pure: does THIS health delta break a status carrying breaks_on_damage? Only a
 	// NEGATIVE delta does. A heal leaves a hold alone, and so does a delta of ZERO - a peace-stance swing
@@ -1938,6 +2035,33 @@ private:
 	// already uses one line above it, and it is pinned here because the zero case is invisible in play:
 	// a hold that popped on a harmless swing looks exactly like a hold that expired early.
 	[[nodiscard]] static bool damage_breaks_status(int delta, bool breaks_on_damage);
+	// Break every status the CAST cause reads, and answer whether anything went. Called from exactly one
+	// place: the point in handle_spell_release where the cast stops being refusable and starts being
+	// SPENT - below every gate that merely refuses the click and holds the arm, above the success roll,
+	// so a fizzle breaks it too (the dice were thrown; a spell that failed was still cast).
+	bool break_statuses_on_cast(std::vector<active_status>& statuses) const;
+	// Break every status the ATTACK cause reads. Called from exactly one place: the point in handle_attack
+	// where the swing is committed (last_attack_seconds is stamped), below every validation gate, so a
+	// refused swing breaks nothing and a peace-stance one - which still swings - breaks it.
+	bool break_statuses_on_attack(std::vector<active_status>& statuses) const;
+
+	// --- INDEFINITE STATUSES: expires_at 0.0 means "until something ends it" (user, 2026-09-08) ---
+	//
+	// HAS THIS STATUS RUN OUT? PURE and static. The naive `expires_at <= now` that stood in the sweep is
+	// TRUE for an indefinite status on the very first tick after it lands, so an unbounded status did not
+	// merely fail to work - it was applied, broadcast, and swept away within one poll, which on a client
+	// looks like the spell doing nothing at all. That is the failure this function exists to make
+	// impossible to write again, and it is why the sentinel is never compared inline anywhere.
+	[[nodiscard]] static bool status_expired(double expires_at, double now);
+	// DOES `candidate` OUTLAST `current`? PURE and static. The reapply policies that must never SHORTEN a
+	// live status (refresh, stack) ask this instead of `>`, because the sentinel breaks the ordering: 0.0
+	// compares below every real deadline while MEANING later than all of them. Without it, re-casting an
+	// indefinite Invisibility on somebody who already had it would compare 0.0 > 0.0, answer no, and be a
+	// harmless no-op by luck - while a TIMED reapply over an indefinite one would answer yes and quietly
+	// put a sixty-second clock on a status that had none.
+	[[nodiscard]] static bool expiry_outlasts(double candidate, double current);
+	// The value that MEANS indefinite, named once so no site writes a bare 0.0 and no reader has to guess.
+	static constexpr double status_indefinite_expiry = 0.0;
 
 	// --- NPC dialogue (design/plans/npc-dialogue.md) ---
 	// Open an interaction: validate the target (a live, interactable creature on this map, relationship

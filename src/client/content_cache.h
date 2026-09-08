@@ -122,6 +122,16 @@ public:
 	// nothing rather than guessing - the same rule spell_of follows.
 	[[nodiscard]] const hb::shared::net::status_effect_cache_row* status_effect_of(
 		std::uint16_t status_effect_id) const;
+	// HOW MANY statuses the cache holds, and whether any of them carries this internal name. They exist for
+	// the client's boot-time audit of the tables that are KEYED BY THAT NAME - data/statuses.json's body
+	// treatments and status_icon_bar's icon bindings - and that audit is the reverse of every other lookup
+	// here: everything else asks "what is status 13", where this asks "is there a status called
+	// `invisibility` at all". Nothing on the draw path can answer the second question, which is why a
+	// misspelled key was silently inert rather than an error, and why these are worth exporting for one
+	// caller. The count is the audit's readiness test - the cache is empty until the handshake lands, and
+	// an audit run against an empty cache would report every key as unmatched.
+	[[nodiscard]] std::size_t status_effect_count() const { return m_status_effects.size(); }
+	[[nodiscard]] bool has_status_named(std::string_view internal_name) const;
 	// NPC dialogue views (cache_resource::npc_dialogue): a creature's menu offerings (ordered for display;
 	// empty when it has none - the "is this NPC interactable" client signal), one greeting/node by id
 	// (nullptr on a miss), and a node's ordered choice buttons. The wire only carries ids

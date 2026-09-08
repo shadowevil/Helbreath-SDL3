@@ -128,6 +128,22 @@ struct status_overlay_fade
 	// HOW SOLID THE BODY IS at level 1 (opaque_body_alpha = untouched). The drawn alpha is interpolated
 	// between opaque and this by `level`, so the translucency arrives and leaves on the colour's ramp.
 	std::uint8_t body_alpha = opaque_body_alpha;
+	// THE SHIMMER, copied from the winning record for the same reason the colour and the model are: the
+	// ebb outlives the status, and a shimmer that stopped the instant the record went away would freeze
+	// the body flat halfway through its dissolve - the one moment it is most obviously moving.
+	std::uint8_t shimmer_alpha = 0;
+	double shimmer_period_seconds = 0.0;
+	double shimmer_beat_ratio = 0.0;
+	// THE SHIMMER'S OWN CLOCK, in seconds since this treatment took the body. It is a FREE-RUNNING
+	// accumulator, not a deadline like `expires_at`, and the difference is deliberate: nothing depends on
+	// a shimmer being at a particular phase at a particular moment, so it costs a `+=` rather than a
+	// steady_clock read per entity per step, and a dropped frame loses a few milliseconds of a wave
+	// nobody is counting. (The fade's countdown could NOT be built this way - see `expires_at`.)
+	//
+	// It starts at 0 with the treatment and is cleared with it, so two bodies that went invisible at
+	// different moments shimmer out of step with each other for free. Two that went invisible in the same
+	// frame will move together, which is accepted: it needs no per-entity seed, and the case is rare.
+	double shimmer_phase_seconds = 0.0;
 	int priority = 0;                // the winning status's priority, to decide a mid-fade swap
 	std::uint16_t status_id = 0;     // which status this colour came from (0 = none)
 	float level = 0.0f;              // 0 = invisible, 1 = the authored alpha. Multiplies overlay.a.
@@ -552,6 +568,24 @@ private:
 	// instead of the body blinking to translucent the instant the status lands (spells.md 4.50 item 20).
 	// Returns opaque_body_alpha whenever no translucent status is on the entity, which is the common case.
 	[[nodiscard]] static std::uint8_t status_body_alpha_of(const status_overlay_fade& fade);
+	// THE KEY AUDIT. Every table the client keys on a status's internal_name - data/statuses.json's body
+	// treatments and status_icon_bar's icon bindings - checked against the status names the content cache
+	// actually holds, with one warning per key that matches none.
+	//
+	// IT EXISTS BECAUSE THE FAILURE IS SILENT. A record under a key no status carries is never found, and
+	// "this status authors no treatment" is a legitimate, common answer - so a misspelled key produces
+	// exactly the same pixels as a status nobody has authored yet, and nothing anywhere reports it. That
+	// is not hypothetical: data/statuses.json authored invisibility's translucency under `invisibility`
+	// while world.db's status_effects row 13 is named `invisible`, the model was correct, and it shipped
+	// drawing nothing because nothing was ever looking it up. One line at boot would have caught it the
+	// first time the client entered the world.
+	//
+	// IT RUNS ONCE PER CACHE REBUILD, not once per frame and not once per run: the status catalogue is
+	// server content that arrives in the world-enter handshake and can be pushed again live, so a rename
+	// on the server can introduce (or clear) a drift mid-session. `m_status_key_audit_generation` is the
+	// watermark, and the cache being non-empty is the readiness test - an audit against a cache that has
+	// not arrived yet would report every key in the file.
+	void audit_status_key_bindings();
 #ifdef DEF_CLAUDE_TESTING
 	// The held preview's own ramp, standing in for advance_status_overlay on the local body while a
 	// preview is latched. It seeds the same fields the real resolution seeds and eases `level` toward 1
@@ -1591,6 +1625,11 @@ private:
 	// aura hangs at. Loaded beside the spell catalogue; read by advance_status_overlay (the colour) and
 	// push_status_auras (the anchor), both of which key it on the status's internal_name.
 	status_overlays m_status_overlays;
+	// THE KEY AUDIT'S WATERMARK - the content cache generation the last audit ran against, so it re-runs
+	// exactly when the status catalogue changes and at no other time. 0 is "never audited", and the cache
+	// generation starts above it on its first rebuild, so a client that never receives the statuses
+	// resource never audits and never reports a drift it cannot actually see.
+	std::uint64_t m_status_key_audit_generation = 0;
 	// the weather's ground probe: maps a view pixel to "is there walkable ground here?" - rain
 	// streaks, splashes, and lightning patches show over walkable tiles only
 	[[nodiscard]] ground_probe rain_ground_probe() const;

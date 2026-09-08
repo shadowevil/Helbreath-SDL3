@@ -95,9 +95,12 @@ nlohmann::json default_config()
 		  // The three summon PET dials joined them on 2026-09-08: how closely a summon heels, how far from
 		  // its summoner it will chase before breaking off, and the floor between two inherited targets -
 		  // plus the one switch, whether it also defends the summoner (the half the user did not name).
+		  // summon_placement_radius_tiles joined them the same day: how far the conjuring search looks for
+		  // a free tile before it refuses. What counts as FREE is correctness and is not a key here.
 		  {"spells",
 		   {{"summon_max_per_caster", 3},
 		    {"summon_default_lifetime_ms", 60000},
+		    {"summon_placement_radius_tiles", 3},
 		    {"summon_follow_distance_tiles", 2},
 		    {"summon_leash_tiles", 12},
 		    {"summon_retarget_delay_ms", 1500},
@@ -335,6 +338,30 @@ bool run_self_test(const map_service& maps, const spell_service& spells)
 	// Cancellation, and a ZERO delta that broke one would let a player mime a punch to free an ally, since
 	// a peace-stance swing and a swing in a no-damage zone both take this path and land nothing.
 	check(world_runtime::self_test_damage_break_rule(), "status breaks-on-damage rule");
+
+	// THE TWO ACTION BREAKS (world.db 0104). Invisibility stopped being a 60-second buff and became
+	// indefinite, ended only by what its carrier does - so the four break conditions ARE the spell now,
+	// and two of them are new columns. Three causes against three near-identical booleans is the shape a
+	// copy-paste wires to the wrong one; the result compiles and produces a concealment that ends on the
+	// wrong action, which a session experiences as "invisibility is flaky" and rationalises rather than
+	// reports. The 3x3 grid is the only thing that can tell the six wrong wirings apart.
+	check(world_runtime::self_test_action_break_rules(), "status breaks-on-cast / breaks-on-attack rules");
+
+	// AN UNBOUNDED STATUS, which did not work at all before this change and failed SILENTLY in the worst
+	// possible way: the sweep's inline `expires_at <= now` is true for the 0.0 sentinel, so an indefinite
+	// status was applied, broadcast, and deleted within one 2 ms poll. Nothing on a client can tell that
+	// apart from the spell never landing. The reverse failure is just as quiet - a guard that made every
+	// status immortal reads as a generously buffed server - so both directions are pinned, along with the
+	// reapply comparison, where the sentinel sorts below every deadline while meaning later than all.
+	check(world_runtime::self_test_indefinite_status_lifetime(), "indefinite status lifetime and reapply");
+
+	// WHERE A SUMMON'S BODY IS PLACED. It was conjured on the AIM tile, so casting it at your own feet -
+	// the natural way to cast it - put the creature on top of you, which the user hit in live play. The
+	// assertion that answers it is that the summoner's own tile is never chosen; the rest of the table is
+	// unreachable in play (boxing a caster in needs terrain nobody has authored) and the nearest-first
+	// ordering is the property that would degrade quietly rather than break - a wrong ring order still
+	// finds a tile, just a needlessly distant one, which reads as a quirk of the spell.
+	check(world_runtime::self_test_summon_placement_search(), "summon free-tile placement search");
 
 	// SAFE ATTACK MODE'S SELF-SKIP, which shipped testing the wrong question. It asked whether the SPELL
 	// was categorised offensive; the question that matters is whether the OUTCOME can hurt the caster.

@@ -70,6 +70,30 @@ constexpr int max_channel_offset = 255;
 constexpr int min_body_alpha = 0;
 constexpr int max_body_alpha = 255;
 
+// THE SHIMMER'S AUTHORED RANGES - see status_overlay::shimmer_alpha.
+//
+// The amplitude's ceiling is HALF the alpha range rather than the whole of it, and that is a real limit
+// rather than a formality: the swing is centred on the authored body_alpha, so an amplitude past 127
+// cannot be reached at either end without clamping, and a shimmer that spends part of its cycle flat
+// against a clamp is a stutter rather than a wave. Out of range is reported and dropped, exactly as
+// body_alpha and the offsets are, for the same reason - clamping a typo hides it behind a value that
+// looks deliberate.
+constexpr int min_shimmer_alpha = 0;
+constexpr int max_shimmer_alpha = 127;
+// The period's floor is a tenth of a second, well above the frame time but far below anything anyone
+// would author: under it a body is not shimmering, it is STROBING, and "one that makes it flicker
+// distractingly is worse than none" is the constraint this whole feature lives inside. The ceiling of a
+// minute is only there so a mistyped value cannot silently produce a shimmer nobody will ever see move.
+constexpr double min_shimmer_ms = 100.0;
+constexpr double max_shimmer_ms = 60000.0;
+constexpr double default_shimmer_ms = 1500.0;
+// The beat wave's period as a multiple of the primary's. 0 = a single wave, which is why the floor here
+// is checked only for a NON-ZERO value. Below 1.05 the two waves are so close that their envelope takes
+// minutes to turn over - indistinguishable from a single wave, but at half the amplitude, which is a
+// confusing thing to author by accident. Above 8 the second wave is a slow drift rather than a beat.
+constexpr double min_shimmer_beat = 1.05;
+constexpr double max_shimmer_beat = 8.0;
+
 // An "overlay" is authored as [r, g, b, a]; alpha is required rather than defaulted, because it is the
 // strength knob and a silent 255 would flatten the entity to a solid cutout.
 constexpr std::size_t overlay_channel_count = 4;
@@ -217,6 +241,43 @@ bool status_overlays::load(asset_archives& archives)
 		{
 			entry.body_alpha = static_cast<std::uint8_t>(authored_body_alpha);
 		}
+		// THE SHIMMER, three authored numbers and no code (status_overlay::shimmer_alpha). Absent on every
+		// record but invisibility's, and absent means a flat body - amplitude 0 is read as "no shimmer" by
+		// the draw, so nothing has to say so twice.
+		const int authored_shimmer_alpha = record.value("shimmer_alpha", 0);
+		if (authored_shimmer_alpha < min_shimmer_alpha || authored_shimmer_alpha > max_shimmer_alpha)
+		{
+			log::warning("statuses: '{}' authors shimmer_alpha {} outside {}-{} - shimmer dropped", name,
+			             authored_shimmer_alpha, min_shimmer_alpha, max_shimmer_alpha);
+		}
+		else
+		{
+			entry.shimmer_alpha = static_cast<std::uint8_t>(authored_shimmer_alpha);
+		}
+		const double authored_shimmer_ms = record.value("shimmer_ms", default_shimmer_ms);
+		if (authored_shimmer_ms < min_shimmer_ms || authored_shimmer_ms > max_shimmer_ms)
+		{
+			log::warning("statuses: '{}' authors shimmer_ms {:.0f} outside {:.0f}-{:.0f} - shimmer dropped",
+			             name, authored_shimmer_ms, min_shimmer_ms, max_shimmer_ms);
+			entry.shimmer_alpha = 0;
+		}
+		else
+		{
+			entry.shimmer_period_seconds = authored_shimmer_ms / milliseconds_per_second;
+		}
+		// 0 IS A VALID VALUE and means a single wave, so it is tested apart from the range rather than
+		// inside it - a record that wants a clean countable pulse authors nothing here and gets one.
+		const double authored_shimmer_beat = record.value("shimmer_beat", 0.0);
+		if (authored_shimmer_beat != 0.0 &&
+		    (authored_shimmer_beat < min_shimmer_beat || authored_shimmer_beat > max_shimmer_beat))
+		{
+			log::warning("statuses: '{}' authors shimmer_beat {:.2f} outside {:.2f}-{:.2f} - single wave",
+			             name, authored_shimmer_beat, min_shimmer_beat, max_shimmer_beat);
+		}
+		else
+		{
+			entry.shimmer_beat_ratio = authored_shimmer_beat;
+		}
 		const std::string anchor = record.value("aura_anchor", std::string{anchor_ground});
 		if (anchor == anchor_overhead)
 		{
@@ -273,14 +334,23 @@ bool status_overlays::load(asset_archives& archives)
 			entry.has_aura_tint ? std::format(" tint({},{},{})", entry.aura_tint.r, entry.aura_tint.g,
 			                                  entry.aura_tint.b)
 			                    : std::string{};
+		// The shimmer prints only when there IS one, so the line stays readable for the eight records
+		// that author none - and so a record that was MEANT to shimmer and lost its numbers to a range
+		// warning is visibly missing it here rather than reading as a zero somebody typed.
+		const std::string shimmer_text =
+			entry.shimmer_alpha != 0
+				? std::format(" shimmer +-{} @ {:.0f} ms beat {:.2f}", entry.shimmer_alpha,
+			                  entry.shimmer_period_seconds * milliseconds_per_second,
+			                  entry.shimmer_beat_ratio)
+				: std::string{};
 		log::debug("status '{}': {} rgba({},{},{},{}) offset({},{},{}) body_alpha {} shadow {} "
-		           "priority {} fade {:.0f}/{:.0f} ms, aura {}{}",
+		           "priority {} fade {:.0f}/{:.0f} ms, aura {}{}{}",
 		           name, spelling_of(entry.model), entry.overlay.r, entry.overlay.g, entry.overlay.b,
 		           entry.overlay.a, entry.offset_r, entry.offset_g, entry.offset_b, entry.body_alpha,
 		           entry.casts_shadow, entry.priority, entry.fade_in_seconds * milliseconds_per_second,
 		           entry.fade_out_seconds * milliseconds_per_second,
 		           entry.aura_anchor == status_aura_anchor::overhead ? anchor_overhead : anchor_ground,
-		           tint_text);
+		           tint_text, shimmer_text);
 	}
 	log::info("statuses: loaded {} status presentation record(s)", m_overlays.size());
 	return true;
@@ -290,6 +360,17 @@ const status_overlay* status_overlays::find(std::string_view internal_name) cons
 {
 	const auto found = m_overlays.find(internal_name);
 	return found != m_overlays.end() ? &found->second : nullptr;
+}
+
+std::vector<std::string_view> status_overlays::authored_keys() const
+{
+	std::vector<std::string_view> keys;
+	keys.reserve(m_overlays.size());
+	for (const auto& entry : m_overlays)
+	{
+		keys.emplace_back(entry.first);
+	}
+	return keys;
 }
 
 } // namespace hb::client

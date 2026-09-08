@@ -2659,12 +2659,16 @@ void in_game_screen::draw_status_aura(renderer& target, const draw_item& item, d
 // mechanisms and coexist deliberately: a warded, chilled player carries a ring at their feet and a blue
 // cast over their armour.
 //
-// THREE KNOBS, ONE PATH. A record in statuses.json authors a COLOUR, a BLEND and a BODY ALPHA, and the
-// four treatments built so far are just points in that space rather than four mechanisms:
+// ONE PATH, A HANDFUL OF KNOBS. A record in statuses.json authors a DRAW MODEL, its numbers, a body
+// alpha and a shimmer, and every treatment built so far is a point in that space rather than its own
+// mechanism (status_overlays.h has the models; this note is stale the moment it disagrees with them):
 //
-//   chilled / poisoned  alpha blend, opaque body      an affliction washed over the sprite
-//   berserk             ADDITIVE blend, opaque body   a power-up glowing out of the armour
-//   invisibility        ADDITIVE blend, FAINT body    a body half-dissolved with a shimmer left behind
+//   chilled / poisoned      `replace`, opaque body      an affliction the body has GONE, by per-channel
+//   inhibited / holds                                   offsets applied to its own pixels
+//   berserk                 `composite`, opaque body    a power-up glowing out of the armour, the art's
+//                                                       own light added back over itself
+//   invisible               `translucent`, FAINT body   no colour at all - a body drawn at 120/255 with
+//                                                       a slow shimmer riding that alpha, and no shadow
 //
 // The additive blend is why Berserk reaches "armor included" convincingly: an ALPHA wash strong enough
 // to read as orange on dark plate also flattens the plate, because it replaces the sprite's own pixels
@@ -2688,6 +2692,11 @@ void in_game_screen::advance_status_overlay(
 	std::chrono::steady_clock::time_point received_at, status_overlay_fade& fade,
 	double step_seconds) const
 {
+	// THE SHIMMER'S CLOCK, advanced before anything else and for every entity, held or not. It is a free
+	// accumulator rather than a deadline (see status_overlay_fade::shimmer_phase_seconds) - a body with no
+	// treatment resets the whole struct at the bottom of this function, which zeroes it again, so an
+	// entity that never carries a status pays one add.
+	fade.shimmer_phase_seconds += step_seconds;
 	const status_overlay* winner = nullptr;
 	const hb::shared::net::active_status_entry* winning_entry = nullptr;
 	for (const hb::shared::net::active_status_entry& live : statuses)
@@ -2736,6 +2745,12 @@ void in_game_screen::advance_status_overlay(
 		fade.offset_b = winner->offset_b;
 		fade.casts_shadow = winner->casts_shadow;
 		fade.body_alpha = winner->body_alpha;
+		// AND ITS SHIMMER. The PHASE is deliberately not touched on a swap, exactly as `level` is not: two
+		// treatments handing over should change how far the body swings, not jump it to a new point in the
+		// cycle, which would read as a hitch at the moment of the swap.
+		fade.shimmer_alpha = winner->shimmer_alpha;
+		fade.shimmer_period_seconds = winner->shimmer_period_seconds;
+		fade.shimmer_beat_ratio = winner->shimmer_beat_ratio;
 		fade.priority = winner->priority;
 		fade.fade_in_seconds = winner->fade_in_seconds;
 		fade.fade_out_seconds = winner->fade_out_seconds;
@@ -2817,7 +2832,13 @@ void in_game_screen::status_offsets_of(const status_overlay_fade& fade, int& out
 
 std::uint8_t in_game_screen::status_body_alpha_of(const status_overlay_fade& fade)
 {
-	if (fade.body_alpha >= opaque_body_alpha || fade.level <= 0.0f)
+	// THE SHIMMER IS PART OF THE TEST, not only of the arithmetic: a record can author a shimmer without
+	// authoring any translucency at all (an opaque body breathing), and an early-out that looked only at
+	// body_alpha would drop it. Both are still gated on `level`, because at level 0 there is no treatment
+	// on the body and nothing to modulate.
+	const bool translucent = fade.body_alpha < opaque_body_alpha;
+	const bool shimmering = fade.shimmer_alpha != 0;
+	if ((!translucent && !shimmering) || fade.level <= 0.0f)
 	{
 		return opaque_body_alpha;
 	}
@@ -2825,9 +2846,86 @@ std::uint8_t in_game_screen::status_body_alpha_of(const status_overlay_fade& fad
 	// authored translucency. It rides the SAME ramp the colour does rather than a second one, so a status
 	// arriving dissolves the body in step with its glow blooming on; two clocks would let one finish
 	// first and the body would flicker solid under a half-faded shimmer.
-	const float faded = static_cast<float>(opaque_body_alpha) -
-	                    static_cast<float>(opaque_body_alpha - fade.body_alpha) * fade.level;
-	return static_cast<std::uint8_t>(std::lround(faded));
+	double faded = static_cast<double>(opaque_body_alpha) -
+	               static_cast<double>(opaque_body_alpha - fade.body_alpha) *
+	                   static_cast<double>(fade.level);
+	if (shimmering)
+	{
+		// THE SWING IS CENTRED ON THAT VALUE, added rather than clamped to either side of it - see
+		// status_overlay::shimmer_alpha for why the mean has to stay exactly where the authored alpha put
+		// it. It is scaled by `level` for the same reason the translucency is: a treatment arriving must
+		// not wobble a body that is still solid, and the two growing together is what makes the arrival
+		// read as one event.
+		faded += static_cast<double>(fade.shimmer_alpha) * static_cast<double>(fade.level) *
+		         status_shimmer_swing(fade.shimmer_phase_seconds, fade.shimmer_period_seconds,
+		                              fade.shimmer_beat_ratio);
+	}
+	// The clamp is a backstop for an authored amplitude that reaches an end of the range, not the shape of
+	// the effect - status_overlays.cpp caps the amplitude at half the alpha range precisely so a sensible
+	// record never sits against it.
+	return static_cast<std::uint8_t>(std::lround(
+		std::clamp(faded, 0.0, static_cast<double>(opaque_body_alpha))));
+}
+
+//=============================================================================
+// THE STATUS KEY AUDIT (see in_game_screen.h, audit_status_key_bindings).
+//
+// TWO CLIENT TABLES ARE KEYED ON A STATUS'S internal_name and neither can detect its own typo:
+//
+//   data/statuses.json  the body treatment - what the status does to the entity's pixels.
+//   status_icon_bar     the icon binding  - which symbol the owner's own plate carries.
+//
+// Both are LOOKUPS BY NAME, and in both a miss is a legitimate answer that happens far more often than a
+// hit: nine of the seventeen statuses author no body treatment, and two deliberately carry no icon. So a
+// key that matches nothing produces exactly the pixels a status nobody has authored produces, and no
+// amount of care at the lookup site can tell the two apart. The check has to run the other way round, and
+// it has to be told what the real names are - which is what the content cache holds.
+//
+// THIS IS NOT HYPOTHETICAL. statuses.json authored invisibility's translucency under `invisibility`; the
+// status is `invisible`. The `translucent` model, the alpha, the dropped shadow and the fades were all
+// correct and it shipped drawing a completely solid body, because nothing ever reached the record. One
+// warning at boot would have ended that on the first run.
+//=============================================================================
+
+void in_game_screen::audit_status_key_bindings()
+{
+	// THE CACHE IS THE AUTHORITY and it arrives over the wire, so this waits for it rather than assuming
+	// it. An empty catalogue is "not delivered yet", not "no statuses exist", and auditing against one
+	// would report every key in both tables as broken - the loudest possible way to be wrong.
+	if (m_context.content.status_effect_count() == 0)
+	{
+		return;
+	}
+	m_status_key_audit_generation = m_context.content.generation();
+	int unmatched = 0;
+	for (const std::string_view key : m_status_overlays.authored_keys())
+	{
+		if (!m_context.content.has_status_named(key))
+		{
+			// NAMED, and named as INERT rather than as an error, because that is the actual consequence:
+			// the file is well-formed, the record parsed, and it simply never draws. An author reading
+			// "unknown key" would go looking for a parse fault that is not there.
+			hb::log::warning("statuses: '{}' matches no status in the cache - its body treatment is inert",
+			                 key);
+			++unmatched;
+		}
+	}
+	for (const std::string_view key : status_icon_bar::bound_status_names())
+	{
+		if (!m_context.content.has_status_named(key))
+		{
+			hb::log::warning("status icons: '{}' matches no status in the cache - its binding is inert",
+			                 key);
+			++unmatched;
+		}
+	}
+	// The clean result is logged too, and deliberately: a guard that only ever speaks when something is
+	// wrong is a guard nobody can tell apart from one that was never wired up. This line is the proof it
+	// ran, and the count is the proof of what it looked at.
+	hb::log::info("status keys audited: {} authored treatment(s) + {} icon binding(s) against {} cached "
+	              "status(es), {} unmatched",
+	              m_status_overlays.authored_keys().size(), status_icon_bar::bound_status_names().size(),
+	              m_context.content.status_effect_count(), unmatched);
 }
 
 #ifdef DEF_CLAUDE_TESTING
@@ -2847,6 +2945,13 @@ void in_game_screen::advance_status_preview(status_overlay_fade& fade, double st
 	fade.offset_b = m_agent_preview_overlay->offset_b;
 	fade.casts_shadow = m_agent_preview_overlay->casts_shadow;
 	fade.body_alpha = m_agent_preview_overlay->body_alpha;
+	fade.shimmer_alpha = m_agent_preview_overlay->shimmer_alpha;
+	fade.shimmer_period_seconds = m_agent_preview_overlay->shimmer_period_seconds;
+	fade.shimmer_beat_ratio = m_agent_preview_overlay->shimmer_beat_ratio;
+	// THE SHIMMER'S CLOCK RUNS HERE TOO. This function stands in for advance_status_overlay entirely
+	// while a preview is latched, so a phase advanced only there would leave a previewed shimmer frozen -
+	// and a preview that does not move is exactly the evidence the bridge command exists to produce.
+	fade.shimmer_phase_seconds += step_seconds;
 	fade.priority = m_agent_preview_overlay->priority;
 	fade.fade_in_seconds = m_agent_preview_overlay->fade_in_seconds;
 	fade.fade_out_seconds = m_agent_preview_overlay->fade_out_seconds;
@@ -2901,10 +3006,13 @@ bool in_game_screen::agent_preview_status(std::string_view internal_name)
 	case status_tint_model::alpha:
 		break;
 	}
-	hb::log::info("status preview '{}': {} rgba({},{},{},{}) offset({},{},{}) body_alpha {} shadow {}",
+	hb::log::info("status preview '{}': {} rgba({},{},{},{}) offset({},{},{}) body_alpha {} shadow {} "
+	              "shimmer +-{} @ {:.0f} ms beat {:.2f}",
 	              m_agent_preview_status_name, model_name, authored->overlay.r, authored->overlay.g,
 	              authored->overlay.b, authored->overlay.a, authored->offset_r, authored->offset_g,
-	              authored->offset_b, authored->body_alpha, authored->casts_shadow);
+	              authored->offset_b, authored->body_alpha, authored->casts_shadow,
+	              authored->shimmer_alpha, authored->shimmer_period_seconds * milliseconds_per_second,
+	              authored->shimmer_beat_ratio);
 	return true;
 }
 #endif
@@ -3453,10 +3561,12 @@ void in_game_screen::draw_world_sprites(renderer& target, double extra_seconds)
 			// otherwise a frozen body dissolved out from under a tint that stayed at full strength, and the
 			// last thing on the tile was a flat blue ghost of a sprite that had gone.
 			//
-			// IT IS NOT SCALED BY THE STATUS'S OWN TRANSLUCENCY, and that is the whole shape of
-			// Invisibility's treatment (spells.md 4.50 item 20): the body goes faint, the glow does not.
-			// Folding the two together would have made the shimmer fade in exact step with the thing it is
-			// meant to replace, and the character would simply have got dimmer.
+			// IT IS NOT SCALED BY THE STATUS'S OWN TRANSLUCENCY, and the two are kept apart on purpose: a
+			// record authors "how faint the body is" and "how strongly it is treated" as two independent
+			// numbers, so a treatment folded into the translucency would fade in exact step with the thing
+			// it is laid over and the entity would simply have got dimmer. (Invisibility itself no longer
+			// exercises this - `translucent` lays no colour on at all - but a future faint-bodied record
+			// that DOES tint depends on it, which is why the split stays.)
 			color tint = item.status_tint;
 			tint.a = (tint.a > 0 && corpse_alpha > 0)
 				         ? static_cast<std::uint8_t>((static_cast<int>(tint.a) *
@@ -9646,6 +9756,16 @@ void in_game_screen::update(double step_seconds)
 		it = m_pending_impacts.erase(it);
 	}
 	update_damage_numbers(step_seconds); // age + retire the floating combat numbers
+	// THE STATUS KEY AUDIT, gated on the content cache having been rebuilt since the last one. That is one
+	// integer compare in the steady state and a full pass only when the status catalogue actually
+	// changes - the world-enter handshake, a live push, or the startup disk load. It sits here, next to
+	// the code that consumes those keys, rather than at world entry: the handshake answer and the enter
+	// response arrive in the same burst and their order is the server's business, so anything keyed to
+	// entry would be racing the delivery it depends on.
+	if (m_status_key_audit_generation != m_context.content.generation())
+	{
+		audit_status_key_bindings();
+	}
 	// THE STATUS BODY OVERLAYS' FADES (spells.md 4.47). Advanced here rather than in build_draw_items
 	// because a fade is state and the draw list is not: it must keep running for an entity whose tint is
 	// already gone, so the ebb finishes, and it must run exactly once per frame however many passes read

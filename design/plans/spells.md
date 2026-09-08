@@ -1717,11 +1717,30 @@ the protections already refuse.
 
 ### Whole systems not started
 
-**20. Invisibility** (#32, INT 30, 60 s). *"additively blends the player character with a
+**20. Invisibility** (#32, INT 30). *"additively blends the player character with a
 white/yellow hue, making them slightly transparent and hides them from enemy players or entities.
-Footstep particles and sounds are not muted or hidden."* Two halves: a render treatment (additive,
-translucent) and a real visibility rule on the server. The footstep exception is the counterplay and
-is explicit.
+Footstep particles and sounds are not muted or hidden."* Two halves: a render treatment and a real
+visibility rule on the server. The footstep exception is the counterplay and is explicit.
+
+  **SUPERSEDED IN TWO WAYS BY LIVE PLAY, 2026-09-08.** Both corrections came from the user testing it.
+
+  **THE HUE WAS NEVER AUTHORED - it is the ground showing through.** 1999's invisibility is plain
+  `PutTransSprite` (`Client/Game.cpp:8627`) with no RGB arguments at all: no tint, no hue, no offset. The
+  pale white/yellow the user remembered, and that their own reference screenshot shows, is a translucent
+  body over green grass - over stone it would read grey. So the record is the `translucent` model with NO
+  colour, and our first additive white/gold was wrong twice over: it added a colour the original never had,
+  and it made the effect look the SAME on every background where 1999's changed with the ground under it.
+  An invisible body also casts **no shadow** (`:8615` guards the shadow draw on `!bInv`), which we match.
+
+  **A SHIMMER WAS ADDED, and it is ours, not a restoration.** The user: *"I would also like to add a
+  shimmering effect to it."* Authored as an alpha modulation on the translucent model - two waves at
+  1500 ms and a 1.37 beat, centred on `body_alpha` so the MEAN visibility is exactly the value the user
+  signed off after rejecting 96 as "super hard to see the player". Centring is the load-bearing choice: a
+  ceiling-clamped shimmer only ever dims below a value that was already the floor.
+
+  **60 s IS GONE - Invisibility is INDEFINITE** (4.62). It ends on casting, attacking, taking damage, or
+  Detect Invisibility, and on Cancellation as a fifth. The duration in this item's header is struck for
+  that reason.
 
 **21. Detect Invisibility** (#34, INT 30). *"to reveal players nearby (5x5 area from target tile)
 that are invisible."* Radius 2 from the AIM, not from the caster.
@@ -2423,3 +2442,41 @@ we are adopting from 1999, not its coverage.
 **This supersedes the flat additive orange** `(255, 110, 30)` that 4.50's wording ("an additive orange glow
 and tint") produced on first reading. The user's words were a description of a remembered look, not a
 specification of a blend mode - a distinction worth remembering the next time art is specified in prose.
+
+---
+
+**4.62 INVISIBILITY IS INDEFINITE AND IS SPENT BY ACTING.** User, 2026-09-08, testing it live:
+
+> "invisibility doesn't expire. It is indefinite. It does go away on spell cast, attacking, taking damage
+> or detect invisibility."
+
+This replaces 4.50 item 20's 60-second duration and turns the spell from a timer into a resource you spend
+by doing something. Cancellation is a true fifth end (outcome 212 removes the status), so the descriptions
+name five rather than the user's four - naming only four would reproduce the exact fault 0089 recorded
+against Cancellation's own description: a true statement that has become an incomplete enumeration.
+
+**AN UNBOUNDED STATUS DID NOT WORK, AND FAILED SILENTLY IN THREE PLACES.** This is the part worth keeping:
+
+1. `apply_status` returned `false` on `duration_ms <= 0` - the application was dropped with no error.
+2. The expiry sweep compared `expires_at <= now` inline, and `0.0` is the sentinel - so an indefinite
+   status would have been applied, broadcast, and **erased within one 2 ms poll**. To a player that is not
+   "it expired early", it is "the spell does nothing".
+3. The boot validator rejected `apply_status` with `duration_ms 0` as *"apply_status without a duration"* -
+   so the seed would have been dropped at boot **with a warning blaming the author for correct data**.
+
+All three now agree: **0 means indefinite, and only a negative is an error.** The sentinel is never
+compared inline again - `status_expired` and `expiry_outlasts` are pure and pinned. `expiry_outlasts` is
+the subtle one: `0.0` sorts BELOW every real deadline while MEANING later than all of them, so a bare `>`
+would have let a 60-second reapply quietly put a clock back on an indefinite Invisibility.
+
+**WHERE THE BREAKS SIT, and why the boundary was found rather than invented.** `handle_spell_release`
+already had a line: every gate above the success roll refuses the click and holds the arm, costing nothing;
+below it the cast is spent whatever the dice say. The break sits exactly there - **a fizzle breaks it** (the
+dice were thrown), a resist or a walked-away target cannot un-break it, and an armed-then-cancelled cast
+breaks nothing. Attacking breaks at the swing commit, so **a peace-stance punch still costs concealment** -
+deliberately the opposite of `breaks_on_damage`, which reads a zero delta as nothing happening. The two
+columns are MEANT to disagree about the same swing: one asks what was taken, the other what was done.
+
+**Ordering is load-bearing on the attack path.** `broadcast_attack` only reaches observers who KNOW the
+attacker, so breaking concealment after the swing would have left the victim taking damage from nobody with
+the animation dropped entirely.

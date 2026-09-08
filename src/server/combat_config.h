@@ -122,6 +122,18 @@ struct spell_tuning
 	// exists to prevent. Generous on purpose - long enough to fight beside, short enough that a logged-out
 	// player leaves nothing behind for more than a minute. Must be positive.
 	int summon_default_lifetime_ms = 60000;
+	// HOW FAR FROM THE SUMMONER THE PLACEMENT SEARCH LOOKS FOR A FREE TILE, in tiles (Chebyshev), when a
+	// summon is conjured (user, 2026-09-08: *"It should spawn on a free tile near the summoner"*). The
+	// search walks outward ring by ring and takes the first free tile, so this is the distance at which it
+	// GIVES UP rather than a distance it aims for - on open ground a summon always appears adjacent.
+	//
+	// IT IS THE DIAL AND NOTHING ELSE HERE IS. What counts as free - passable ground, one body per tile -
+	// is CORRECTNESS and stays in code with its reason stated at the search; how far a conjuring reaches
+	// is a feel and balance question ("can I put a wolf on the other side of that wall?"), and 3 is chosen
+	// as roughly a doorway plus its approach. Must be positive: a radius of 0 searches nothing at all and
+	// would refuse every summon on open ground, which is a disabled spell rather than a tight one (the way
+	// to switch summoning off is summon_max_per_caster 0, which says so).
+	int summon_placement_radius_tiles = 3;
 	// --- THE THREE PET DIALS (user, 2026-09-08: *"should follow the summoner at least 2 tiles in toe"*) ---
 	//
 	// HOW CLOSE A SUMMON HEELS, in tiles (Chebyshev). It closes the gap only while it stands FURTHER than

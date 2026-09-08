@@ -77,9 +77,19 @@ std::string_view spell_service::outcome_fault(const spell_outcome_def& outcome)
 		{
 			return "apply_status without a status_effect_id";
 		}
-		if (outcome.duration_ms <= 0)
+		// ZERO IS NOW A DURATION - it means INDEFINITE (user, 2026-09-08: Invisibility "doesn't expire.
+		// It is indefinite"). It used to be refused here as "no duration" because apply_status dropped it,
+		// so the two agreed; both changed together and this comment is the record of why the validator
+		// loosened. A NEGATIVE duration is still nonsense and still refused: it is not "longer" and it is
+		// not "indefinite", it is an authoring mistake that would otherwise land as an expiry in the past.
+		//
+		// AN INDEFINITE STATUS IS ONLY SAFE TO AUTHOR BECAUSE SOMETHING ELSE CAN END IT. Nothing here can
+		// check that - the ender may be a break column on the status row, a remove_status outcome on some
+		// other spell, or simply logging out (statuses are never persisted) - so this validator does not
+		// pretend to. What it must not do is refuse the shape outright.
+		if (outcome.duration_ms < 0)
 		{
-			return "apply_status without a duration";
+			return "apply_status with a negative duration_ms (0 means indefinite; below 0 means nothing)";
 		}
 		return {};
 	case game::outcome_kind::remove_status:
@@ -365,7 +375,7 @@ bool spell_service::load(hb::shared::db::database& world)
 			for (const char* column :
 			     {"defense_bonus", "display_id", "speed_modifier_factor", "breaks_on_damage",
 			      "cast_success_modifier_pct", "jumbles_chat", "hides_from_enemies", "inverts_movement",
-			      "disguises_factions"})
+			      "disguises_factions", "breaks_on_cast", "breaks_on_attack"})
 			{
 				if (record.find(column) == record.end())
 				{
@@ -376,7 +386,8 @@ bool spell_service::load(hb::shared::db::database& world)
 					             "spells.md 4.50 item 15; cast_success_modifier_pct / jumbles_chat / "
 					             "hides_from_enemies / inverts_movement: world.db 0101, spells.md 4.50 "
 					             "items 23, 22, 20, 27; disguises_factions: world.db 0103, spells.md 4.50 "
-					             "items 25-26)",
+					             "items 25-26; breaks_on_cast / breaks_on_attack: world.db 0104 - without "
+					             "them an INDEFINITE status can never be ended by its own carrier)",
 					             column);
 				}
 			}
@@ -398,6 +409,12 @@ bool spell_service::load(hb::shared::db::database& world)
 		// column reads 0 = unbreakable, which is the safe direction: every hold seeded before 0096 keeps
 		// running to its stated expiry instead of silently never landing.
 		status.breaks_on_damage = cell_int(record, "breaks_on_damage") != 0;
+		// world.db 0104. THE SAME KIND OF COLUMN AS THE ONE ABOVE and not an action gate either: they say
+		// the status ends when its carrier ACTS, and they are read at the two action sites rather than in
+		// status_gates. An absent column reads 0 = "acting ends nothing", which is the pre-migration
+		// behaviour and so the safe direction - the same argument breaks_on_damage makes.
+		status.breaks_on_cast = cell_int(record, "breaks_on_cast") != 0;
+		status.breaks_on_attack = cell_int(record, "breaks_on_attack") != 0;
 		// world.db 0101 - the four system-spell columns (spells.md 4.50 items 20, 22, 23, 27). Every one of
 		// them reads as its default on an unmigrated world, and every default is the pre-migration
 		// behaviour: no penalty, no jumble, nobody hidden, nobody reversed. cell_int on an absent column
@@ -1239,7 +1256,13 @@ bool spell_service::self_test_outcome_validator()
 	status.kind = static_cast<int>(game::outcome_kind::apply_status);
 	check(!sound(status), "validator: apply_status without a status_effect_id is dropped");
 	status.status_effect_id = 1;
-	check(!sound(status), "validator: apply_status without a duration is dropped");
+	// ZERO IS THE INDEFINITE SHAPE, AND IT MUST BE ACCEPTED (user, 2026-09-08). This assertion is the
+	// inverse of the one that stood here until Invisibility became indefinite: the row it pins is exactly
+	// the row the old validator rejected, so a re-tightening to `<= 0` would compile, pass everything else,
+	// and delete the spell at boot with a warning that says the author forgot a duration.
+	check(sound(status), "validator: apply_status with duration_ms 0 is accepted - 0 means INDEFINITE");
+	status.duration_ms = -1;
+	check(!sound(status), "validator: apply_status with a NEGATIVE duration is dropped");
 	status.duration_ms = 30000;
 	check(sound(status), "validator: apply_status with a status and a duration is accepted");
 

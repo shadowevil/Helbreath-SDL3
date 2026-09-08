@@ -3955,6 +3955,43 @@ void world_runtime::handle_attack(client_session& session, const hb::shared::net
 	}
 
 	session.last_attack_seconds = now;
+	// THE ATTACKER'S OUTPUT FACTOR, READ BEFORE THE BREAK BELOW CAN TOUCH THE SET (Berserk, spells.md 4.50
+	// item 18). It is used a long way down, inside the damage block, and hoisting the READ here is the
+	// only thing that keeps this path's answer to "which statuses judge this action?" the same as the cast
+	// path's: the ones that were on you when you COMMITTED it. A status carrying both a damage factor and
+	// breaks_on_attack - nothing seeds that pair today - would otherwise lose its boon on the very swing
+	// that spent it, which is the opposite of what breaking on an action means.
+	const double attacker_output_scale =
+		status_damage_output_scale(session.statuses, game::damage_type::physical);
+	// --- THE SWING IS NOW COMMITTED, AND THAT IS WHAT BREAKS A CONCEALMENT (world.db 0104
+	//     breaks_on_attack) ---
+	//
+	// EVERY RETURN ABOVE THIS LINE IS A SWING THAT NEVER HAPPENED: dead, mid-cast, gated by a status,
+	// inside the swing floor, an unresolvable or forbidden target, a target out of reach, a dash from the
+	// wrong distance. None of those plays an animation and none of them costs a cooldown, so none of them
+	// is an attack. This line is where the swing becomes real - the cooldown stamp is the commitment -
+	// which makes it the one honest place to read the column.
+	//
+	// A PEACE-STANCE SWING AND A SWING IN A NO-DAMAGE ZONE BOTH REACH HERE AND BOTH BREAK IT. They are
+	// decided a few lines below, they land no damage, and they still swing: the arm comes up, the
+	// animation broadcasts, and everyone watching sees who did it. breaks_on_damage reads exactly the same
+	// swing as harmless and leaves a hold standing; that disagreement is intended, because one column asks
+	// what was TAKEN and this one asks what was DONE.
+	//
+	// BEFORE THE BLOW RATHER THAN AFTER IT, AND THAT ORDER IS LOAD-BEARING. broadcast_attack reaches only
+	// observers who KNOW the attacker, and an enemy is not told a concealed entity exists at all - so a
+	// break that ran after the swing would leave the victim taking damage from nobody, with the swing
+	// animation dropped on the floor and the attacker appearing afterwards out of nowhere. Breaking here
+	// re-streams the attacker first, so the victim is told who they are and THEN watches them swing.
+	//
+	// It is also after the dash step, so the entity the victim is told about already stands on the tile
+	// the blow is thrown from rather than on the one it lunged out of.
+	if (break_statuses_on_attack(session.statuses))
+	{
+		log::debug("statuses: player {} broke a status by attacking target {}", session.entity.id(),
+		           request.target_id);
+		broadcast_status_effects(session.entity.id(), session.statuses, now);
+	}
 	// face the target so the swing animation points the right way (recomputed after a possible dash step)
 	const game::direction face = game::direction_from_delta(
 		target_entity.tile_x() - session.entity.tile_x(), target_entity.tile_y() - session.entity.tile_y());
@@ -4029,8 +4066,11 @@ void world_runtime::handle_attack(client_session& session, const hb::shared::net
 		// ABOVE mitigated_damage AND BELOW THE FLAT BONUSES, so a dash or a critical is scaled too: the
 		// bonus is part of what this swing deals, and a berserker's dash landing exactly as hard as a
 		// calm one's would read as the status not working on the attack players use it with.
-		total = scale_damage_output(
-			total, status_damage_output_scale(session.statuses, game::damage_type::physical));
+		//
+		// THE FACTOR ITSELF WAS READ AT THE SWING COMMIT, not here: breaks_on_attack may have emptied a
+		// status out of the set between the two points, and the swing is judged under what was on the
+		// attacker when they threw it. See the hoisted read above.
+		total = scale_damage_output(total, attacker_output_scale);
 		damage = mitigated_damage(total, target_defense);
 
 		// WEAR, both sides, before the blow is handed over. Deliberately OUTSIDE apply_health_delta: armour
@@ -4866,9 +4906,75 @@ void world_runtime::nudge_summon_aside(const client_session& owner, int x, int y
 	}
 }
 
+bool world_runtime::find_free_tile_near(int origin_x, int origin_y, int radius,
+                                        const std::function<bool(int, int)>& is_free, int& out_x,
+                                        int& out_y)
+{
+	// RING BY RING, NEAREST FIRST. `ring` is the Chebyshev distance from the origin, and it starts at 1
+	// rather than 0 because the origin is the summoner's own tile - the single tile this whole search
+	// exists to stop a creature landing on. A radius of 0 or less therefore searches nothing and answers
+	// no, which is why the configuration refuses that value rather than accepting it as a tight setting.
+	for (int ring = 1; ring <= radius; ++ring)
+	{
+		// The PERIMETER of the ring only. A full square walk would re-test every inner tile once per
+		// ring - correct but quadratic in the radius for no gain, and it would also break the nearest-
+		// first ordering by revisiting closer tiles after further ones have been rejected.
+		for (int dy = -ring; dy <= ring; ++dy)
+		{
+			for (int dx = -ring; dx <= ring; ++dx)
+			{
+				if (std::max(std::abs(dx), std::abs(dy)) != ring)
+				{
+					continue; // an inner tile: a previous ring already asked about it
+				}
+				const int candidate_x = origin_x + dx;
+				const int candidate_y = origin_y + dy;
+				if (is_free(candidate_x, candidate_y))
+				{
+					out_x = candidate_x;
+					out_y = candidate_y;
+					return true;
+				}
+			}
+		}
+	}
+	return false;
+}
+
+bool world_runtime::summon_placement_blocked(const client_session& caster,
+                                             const spell_definition& spell) const
+{
+	namespace game = hb::shared::game;
+
+	// ONLY A SPELL THAT SUMMONS IS JUDGED. Walked rather than flagged on the spell row, for the reason the
+	// ward gate walks too: the outcome list is the authority on what a cast does, and a summary column
+	// that disagreed with it would refuse casts that summon nothing.
+	const bool summons = std::any_of(spell.outcomes.begin(), spell.outcomes.end(),
+	                                 [](const spell_outcome_def& outcome)
+	                                 {
+		                                 return static_cast<game::outcome_kind>(outcome.kind) ==
+		                                        game::outcome_kind::summon;
+	                                 });
+	if (!summons)
+	{
+		return false;
+	}
+	const game::map_data* map = m_maps.map_of(caster.map_name);
+	if (map == nullptr)
+	{
+		return false; // no map to search: leave the refusal to the resolver, which says so in its note
+	}
+	int placed_x = 0;
+	int placed_y = 0;
+	return !find_free_tile_near(
+		caster.entity.tile_x(), caster.entity.tile_y(), m_combat.spells.summon_placement_radius_tiles,
+		[this, map, &caster](int x, int y)
+		{ return map->is_passable(x, y) && !tile_occupied(caster.map_name, x, y, 0); },
+		placed_x, placed_y);
+}
+
 npc* world_runtime::summon_creature(const client_session& caster, const spell_outcome_def& outcome,
-                                    const std::string& map_name, int x, int y, double now,
-                                    std::string& note)
+                                    const std::string& map_name, double now, std::string& note)
 {
 	namespace game = hb::shared::game;
 
@@ -4904,20 +5010,50 @@ npc* world_runtime::summon_creature(const client_session& caster, const spell_ou
 		return nullptr;
 	}
 	const game::map_data* map = m_maps.map_of(map_name);
-	if (map == nullptr || !map->is_walkable(x, y))
+	if (map == nullptr)
 	{
-		// THE SAME GUARD create_item TAKES, and for a stronger reason: an item on an unwalkable tile is
-		// merely unreachable, but a creature on one cannot move, cannot be reached and cannot be fought.
-		// This is NOT the aim rule - a spell may land on water or a wall (2026-09-06) - it is a rule about
-		// what is being placed.
-		note = "skip - the tile is not walkable";
+		note = std::format("skip - '{}' is not a loaded map", map_name);
 		return nullptr;
 	}
-	if (tile_occupied(map_name, x, y, caster.entity.id()))
+	// --- WHERE IT GOES, AND THE AIM HAS NOTHING TO SAY ABOUT IT (user, 2026-09-08) ---
+	//
+	// THE SUMMONER IS THE ANCHOR: *"It should spawn on a free tile near the summoner"*. Summon Creature is
+	// a ground-aimed spell, so before this the outcome placed the creature on the AIM tile - and a caster
+	// clicking their own feet, which is the natural way to cast it, got a wolf conjured on top of
+	// themselves. The click now chooses nothing for this spell at all, the same answer Recall gives.
+	//
+	// FREE MEANS TWO THINGS AND BOTH ARE CORRECTNESS, NOT TUNING:
+	//
+	//   is_passable, NOT is_walkable - which is a REAL change, and the fault it removes is the one the
+	//   ground fields had before 0093's correction: is_walkable is "in bounds and not blocked" and says
+	//   nothing about water, so a summon could be conjured standing on a lake. is_passable is the
+	//   movement rule the client's pathfinder and this server's move validator both already use, so a
+	//   summon can now only appear somewhere it could itself have walked to.
+	//
+	//   unoccupied by ANY live body, and exclude_id is 0 rather than the caster's - the summoner's own
+	//   tile is exactly the tile that must be refused, so excluding them would restore the bug. One body
+	//   per tile is an invariant the move validator already enforces, and violating it at conjure time is
+	//   worse than at a step because nothing pushed the creature there.
+	//
+	// THE RADIUS IS THE ONLY DIAL (combat.spells.summon_placement_radius_tiles).
+	int x = 0;
+	int y = 0;
+	if (!find_free_tile_near(caster.entity.tile_x(), caster.entity.tile_y(),
+	                         m_combat.spells.summon_placement_radius_tiles,
+	                         [this, map, &map_name](int tile_x, int tile_y)
+	                         { return map->is_passable(tile_x, tile_y) &&
+	                                  !tile_occupied(map_name, tile_x, tile_y, 0); },
+	                         x, y))
 	{
-		// One body per tile is an invariant the move validator already enforces; a summon that ignored it
-		// would put two entities on one tile and leave the mover to discover it.
-		note = "skip - the tile is occupied";
+		// THE BOXED-IN CASE, and reaching it is normally impossible because summon_placement_blocked
+		// refuses the cast at the release gate before a coin of mana is spent. It is still written, and
+		// still says so, because the gate ran a WIND-UP ago: a second player or another creature can step
+		// into the last free tile while the spell is being cast. That is a race rather than a rule, so it
+		// is a note in the record and not a notice - a refusal arriving after the mana is spent reads as
+		// a bug, which is the same argument place_ground_field and resurrect both make.
+		note = std::format("skip - no free tile within {} of the summoner at ({},{})",
+		                   m_combat.spells.summon_placement_radius_tiles, caster.entity.tile_x(),
+		                   caster.entity.tile_y());
 		return nullptr;
 	}
 
@@ -4970,8 +5106,11 @@ npc* world_runtime::summon_creature(const client_session& caster, const spell_ou
 	// with no spawn to cap it nothing would ever remove it.
 	m_npcs.push_back(std::move(instance));
 	npc* placed = &m_npcs.back();
-	note = std::format("'{}' guid {} for {:.0f}s ({} of {} alive)", placed->internal_name,
-	                   placed->entity.id(), lifetime, alive + 1, summon_cap);
+	// THE PLACED TILE IS IN THE NOTE because it is no longer the aim tile the caller already printed - the
+	// record has to be able to say where a summon actually landed, and how far from its summoner it had to
+	// go to find room.
+	note = std::format("'{}' guid {} at ({},{}) for {:.0f}s ({} of {} alive)", placed->internal_name,
+	                   placed->entity.id(), x, y, lifetime, alive + 1, summon_cap);
 	return placed;
 }
 
@@ -5581,6 +5720,42 @@ bool world_runtime::damage_breaks_status(int delta, bool breaks_on_damage)
 	return breaks_on_damage && delta < 0;
 }
 
+bool world_runtime::status_breaks_on(const status_effect_definition& definition, status_break_cause cause)
+{
+	// THREE CAUSES, THREE COLUMNS, AND NO CLEVERNESS. A switch rather than a table or a member pointer,
+	// because the ONE failure this function exists to prevent is a cause reading the wrong column, and a
+	// switch is the form in which that mistake is visible on the page. `default:` is deliberately absent -
+	// the enum is closed, so adding a fourth cause is a compiler error here rather than a silent `false`
+	// discovered in play.
+	switch (cause)
+	{
+	case status_break_cause::damage:
+		return definition.breaks_on_damage;
+	case status_break_cause::cast:
+		return definition.breaks_on_cast;
+	case status_break_cause::attack:
+		return definition.breaks_on_attack;
+	}
+	// An out-of-range value cast in from outside the enum: break NOTHING. A new cause must fail toward
+	// leaving statuses alone, exactly as every absent column reads as its pre-migration default.
+	return false;
+}
+
+bool world_runtime::break_statuses_for(std::vector<active_status>& statuses, status_break_cause cause) const
+{
+	// A STATUS WHOSE CATALOG ROW WENT AWAY IS LEFT ALONE, matching every other walk here: it gates nothing
+	// and scales nothing, and the expiry sweep will drop it if it ever had a clock. Guessing that an
+	// unknown row was breakable would delete a status on a content edit.
+	const std::size_t before = statuses.size();
+	std::erase_if(statuses,
+	              [this, cause](const active_status& live)
+	              {
+		              const status_effect_definition* def = m_spells.status_of(live.status_effect_id);
+		              return def != nullptr && status_breaks_on(*def, cause);
+	              });
+	return statuses.size() != before;
+}
+
 bool world_runtime::break_statuses_on_damage(std::vector<active_status>& statuses, int delta) const
 {
 	// THE SAME FUNNEL THE CAST CANCEL USES, and that is the whole placement argument (spells.md 4.35a2):
@@ -5589,21 +5764,63 @@ bool world_runtime::break_statuses_on_damage(std::vector<active_status>& statuse
 	// rather than five copies of one rule waiting to fall out of step. A hold that only broke on melee
 	// would be exactly that bug, and it would look like a balance quirk rather than a missing hook.
 	//
-	// A STATUS WHOSE CATALOG ROW WENT AWAY IS LEFT ALONE, matching every other walk here: it gates nothing
-	// and scales nothing, and the expiry sweep will drop it. Guessing that an unknown row was breakable
-	// would delete a status on a content edit.
-	//
 	// THE DELTA IS PASSED IN RATHER THAN ASSUMED HARMFUL so that damage_breaks_status - the pure rule the
 	// self-test drives - is the rule production actually runs, and not a second copy of it that can drift
-	// from the caller's own `harmful` test.
-	const std::size_t before = statuses.size();
-	std::erase_if(statuses,
-	              [this, delta](const active_status& live)
-	              {
-		              const status_effect_definition* def = m_spells.status_of(live.status_effect_id);
-		              return def != nullptr && damage_breaks_status(delta, def->breaks_on_damage);
-	              });
-	return statuses.size() != before;
+	// from the caller's own `harmful` test. Asked with `true` for the column so it answers the DELTA half
+	// alone; the column half is status_breaks_on's, one call below, per live status.
+	if (!damage_breaks_status(delta, true))
+	{
+		return false; // a heal, or a zero blow: nothing was taken, so nothing is released
+	}
+	return break_statuses_for(statuses, status_break_cause::damage);
+}
+
+bool world_runtime::break_statuses_on_cast(std::vector<active_status>& statuses) const
+{
+	// NO RULE IN FRONT OF IT, unlike damage. There is no "harmless cast" to filter out: by the time this
+	// is called the cast is SPENT, and spending it is the whole event. What a cast then goes on to do -
+	// land, resist, find nobody on the tile - is decided a wind-up later and cannot un-spend it.
+	return break_statuses_for(statuses, status_break_cause::cast);
+}
+
+bool world_runtime::break_statuses_on_attack(std::vector<active_status>& statuses) const
+{
+	// NO RULE IN FRONT OF IT EITHER, and here that is a DECISION rather than an absence. A peace-stance
+	// swing and a swing inside a no-damage zone reach this line: they commit the swing, play the animation
+	// and consume the cooldown, and this column is about the ACT. That is the deliberate opposite of
+	// breaks_on_damage's zero-delta reading, and the two are supposed to disagree about the same swing -
+	// a mimed punch frees nobody from a hold, and it still costs you your concealment.
+	return break_statuses_for(statuses, status_break_cause::attack);
+}
+
+bool world_runtime::status_expired(double expires_at, double now)
+{
+	// AN INDEFINITE STATUS NEVER EXPIRES, and the sentinel is tested FIRST rather than folded into the
+	// comparison, because the naive `expires_at <= now` is true for it on the very first sweep after it
+	// lands. That is not a status that expires early - it is a status that is applied, broadcast, and
+	// gone within one 2 ms poll, which from a client looks exactly like the spell not working at all.
+	if (expires_at <= status_indefinite_expiry)
+	{
+		return false;
+	}
+	return expires_at <= now;
+}
+
+bool world_runtime::expiry_outlasts(double candidate, double current)
+{
+	// THE SENTINEL BREAKS THE ORDERING, which is the entire reason this is a function. 0.0 sorts BELOW
+	// every real deadline while MEANING later than all of them, so `>` gives the wrong answer in both
+	// directions: it would let a 60-second reapply put a clock on an indefinite status, and it would stop
+	// an indefinite reapply from lifting the clock off a timed one.
+	if (current <= status_indefinite_expiry)
+	{
+		return false; // nothing outlasts forever - not even another forever, which changes nothing
+	}
+	if (candidate <= status_indefinite_expiry)
+	{
+		return true; // forever outlasts every deadline
+	}
+	return candidate > current;
 }
 
 void world_runtime::load_character_spells(client_session& session)
@@ -6107,9 +6324,15 @@ void world_runtime::handle_spell_release(client_session& session,
 	//     lands, exactly as a Blizzard in the air lands after its caster is silenced.
 	//
 	//     WALKED ONCE, HELD, AND READ AGAIN AT THE SUCCESS ROLL. `gates` also carries the Confusion shift
-	//     (world.db 0101), and the roll is a hundred lines below with nothing between that can change the
-	//     status set - the release handler never applies or expires one - so a second walk of the vector
-	//     would be the same answer at the cost of a second walk.
+	//     (world.db 0101), and the roll is a hundred lines below.
+	//
+	//     SOMETHING BETWEEN THEM NOW *DOES* CHANGE THE STATUS SET, and the held value is still the right
+	//     one - which is why this is stated rather than re-walked. breaks_on_cast (world.db 0104) drops
+	//     statuses just above the roll, so a status carrying BOTH a cast-success shift and that column
+	//     would be gone by the time the roll runs. This cast was nonetheless made while it was on: the
+	//     break is caused BY this cast, so the affliction applies to it and is lifted for the next one.
+	//     Re-walking the vector at the roll would give the opposite answer - the first cast out of a
+	//     Confusion that broke on casting would be the only one that escaped its penalty.
 	const status_gates gates = gates_of(session.statuses);
 	if (gates.blocks_cast)
 	{
@@ -6456,6 +6679,58 @@ void world_runtime::handle_spell_release(client_session& session,
 			send_action_notice(session, hb::shared::net::notice_code::already_protected);
 			return;
 		}
+	}
+
+	// 8d. NOWHERE TO PUT IT (user, 2026-09-08). A summoning cast is refused while the caster has no free
+	//     tile within the placement radius - boxed into a doorway, or standing in a crowd. REFUSED HERE
+	//     for the reason 8c is: mana is spent at resolution, so this costs the player nothing and holds
+	//     the arm, and they recover by taking one step rather than by paying another wind-up.
+	//
+	//     THE ALTERNATIVE WAS TO SPEND THE MANA AND CONJURE NOTHING, and that is the shape this project
+	//     keeps finding as a bug rather than as a rule - it is 1999's own mistake at Game.cpp:19327, where
+	//     the no-effect branch sits below the deduction. A refusal that arrives before anything is paid
+	//     can say why; one that arrives after reads as the spell being broken.
+	//
+	//     IT IS NOT THE ENFORCEMENT. summon_creature searches again at resolution and refuses with a note
+	//     if the ground closed up during the wind-up, exactly as apply_status re-checks the ward rule that
+	//     8c gates. The gate is the player-facing half; the resolver is what makes it true on every route.
+	//
+	//     no_valid_target IS THE NEAREST HONEST EXISTING CODE - "the aim tile is out of bounds /
+	//     impassable, or the target is not castable on". It is a compromise: what the player needs told is
+	//     "there is no room around you", and a dedicated code would say that. Adding one is a WIRE change
+	//     (the client localizes this enum out of lang.json), so it is proposed rather than taken.
+	if (summon_placement_blocked(session, *spell))
+	{
+		log::debug("release refused: player {} cannot cast '{}' - no free tile within {} of ({}, {})",
+		           session.entity.id(), spell->spell_name, m_combat.spells.summon_placement_radius_tiles,
+		           session.entity.tile_x(), session.entity.tile_y());
+		send_action_notice(session, hb::shared::net::notice_code::no_valid_target);
+		return;
+	}
+
+	// --- THE CAST IS NOW SPENT, AND THAT IS WHAT BREAKS A CONCEALMENT (world.db 0104 breaks_on_cast) ---
+	//
+	// EVERY LINE ABOVE THIS ONE REFUSES THE CLICK AND HOLDS THE ARM. Nothing above has cost the player
+	// anything: the aim gates all leave the wind-up running so a mis-click can be re-aimed for free, and a
+	// player who never releases, or who right-clicks the arm away, has not cast. Below this line the cast
+	// is gone whichever way the dice fall. That boundary IS the rule - "the CAST is the giveaway" - and it
+	// is why this sits between gate 8c and the roll rather than at either end of the function.
+	//
+	// SO A FIZZLE BREAKS IT TOO, deliberately. The roll below SPENDS the cast (see its own note): the
+	// player made the gesture and the magic failed, which is precisely the "a spell that fails" case, and
+	// a concealment that survived every failed cast would let a player roll for a free spell from hiding
+	// as often as they liked. Anything that happens LATER - a resist, a target that walked away, an
+	// outcome refused at resolution - happens to a cast that was already spent and cannot un-break it.
+	//
+	// THROUGH broadcast_status_effects, NOT build_status_effects. That function reconciles concealment
+	// before it sends, so the caster is re-streamed to their enemies in the same beat the status leaves.
+	// A player who broke invisibility and stayed unstreamed would be worse off than one who was never
+	// invisible: they would be unseen with nothing on their own icon bar to say they still were.
+	if (break_statuses_on_cast(session.statuses))
+	{
+		log::debug("statuses: player {} broke a status by casting '{}'", session.entity.id(),
+		           spell->spell_name);
+		broadcast_status_effects(session.entity.id(), session.statuses, now);
 	}
 
 	// 9. the CAST-SUCCESS ROLL. A fizzle costs no mana - the 1999 behaviour, and the kinder one. The roll
@@ -9693,6 +9968,249 @@ bool world_runtime::self_test_damage_break_rule()
 	return ok;
 }
 
+bool world_runtime::self_test_action_break_rules()
+{
+	bool ok = true;
+	const auto check = [&ok](bool condition, const char* what)
+	{
+		if (condition)
+		{
+			log::info("self-test ok: {}", what);
+		}
+		else
+		{
+			log::error("self-test FAIL: {}", what);
+			ok = false;
+		}
+	};
+
+	// --- THREE CAUSES AGAINST THREE COLUMNS, THE WHOLE GRID (world.db 0104) ---
+	//
+	// THE FAILURE THIS PINS IS A COPY-PASTE, and it is the only one this rule has: three near-identical
+	// booleans read by three near-identical call sites, where wiring `cast` to breaks_on_attack compiles,
+	// runs, and produces a concealment that ends on the wrong action. In play that reads as "invisibility
+	// is flaky" rather than as a bug, because the player has usually done several things by the time they
+	// notice they are visible - which is exactly the class of fault a session rationalises instead of
+	// reporting.
+	//
+	// A ROW PER COLUMN, each carrying ONLY its own flag, so a cause reading a neighbour's column fails
+	// here rather than passing by coincidence.
+	status_effect_definition on_damage;
+	on_damage.breaks_on_damage = true;
+	status_effect_definition on_cast;
+	on_cast.breaks_on_cast = true;
+	status_effect_definition on_attack;
+	on_attack.breaks_on_attack = true;
+
+	check(status_breaks_on(on_damage, status_break_cause::damage) &&
+	          !status_breaks_on(on_damage, status_break_cause::cast) &&
+	          !status_breaks_on(on_damage, status_break_cause::attack),
+	      "action breaks: breaks_on_damage answers the damage cause and ONLY the damage cause");
+	check(!status_breaks_on(on_cast, status_break_cause::damage) &&
+	          status_breaks_on(on_cast, status_break_cause::cast) &&
+	          !status_breaks_on(on_cast, status_break_cause::attack),
+	      "action breaks: breaks_on_cast answers the cast cause and ONLY the cast cause");
+	check(!status_breaks_on(on_attack, status_break_cause::damage) &&
+	          !status_breaks_on(on_attack, status_break_cause::cast) &&
+	          status_breaks_on(on_attack, status_break_cause::attack),
+	      "action breaks: breaks_on_attack answers the attack cause and ONLY the attack cause");
+
+	// THE DEFAULT ROW BREAKS ON NOTHING, which is what an unmigrated world.db reads on all three columns
+	// and what every status seeded before 0104 keeps doing. A default that broke on anything would end
+	// every ward in the catalogue the first time its carrier swung.
+	const status_effect_definition unbreakable;
+	check(!status_breaks_on(unbreakable, status_break_cause::damage) &&
+	          !status_breaks_on(unbreakable, status_break_cause::cast) &&
+	          !status_breaks_on(unbreakable, status_break_cause::attack),
+	      "action breaks: a row authoring none of the three columns is ended by no action at all");
+
+	// INVISIBILITY'S OWN SHAPE, all three at once (user, 2026-09-08: it "does go away on spell cast,
+	// attacking, taking damage or detect invisibility"). The fourth condition is Detect Invisibility,
+	// which is a remove_status outcome and needs no column - it is named here so the absence of a fourth
+	// cause is recorded as a decision rather than looking like something left out.
+	status_effect_definition invisible;
+	invisible.breaks_on_damage = true;
+	invisible.breaks_on_cast = true;
+	invisible.breaks_on_attack = true;
+	check(status_breaks_on(invisible, status_break_cause::damage) &&
+	          status_breaks_on(invisible, status_break_cause::cast) &&
+	          status_breaks_on(invisible, status_break_cause::attack),
+	      "action breaks: a row authoring all three columns is ended by every one of the three causes");
+
+	// AND THE COLUMNS ARE INDEPENDENT. A status that survives its carrier's own spells but not their
+	// blade is a spell nobody has authored yet, and it must be authorable without touching code - that is
+	// the whole reason these are two columns and not one `breaks_on_action`.
+	status_effect_definition blade_only;
+	blade_only.breaks_on_attack = true;
+	check(!status_breaks_on(blade_only, status_break_cause::cast) &&
+	          status_breaks_on(blade_only, status_break_cause::attack),
+	      "action breaks: cast and attack are independently authorable, not one collapsed flag");
+
+	// AN OUT-OF-RANGE CAUSE BREAKS NOTHING. Unreachable through the enum, and pinned because the direction
+	// of the fallthrough is the safety property: a fourth cause added carelessly must leave statuses
+	// standing rather than silently ending every one it is asked about.
+	constexpr int not_a_cause = 99;
+	check(!status_breaks_on(invisible, static_cast<status_break_cause>(not_a_cause)),
+	      "action breaks: an unrecognised cause ends nothing, even on a row that breaks on all three");
+
+	return ok;
+}
+
+bool world_runtime::self_test_indefinite_status_lifetime()
+{
+	bool ok = true;
+	const auto check = [&ok](bool condition, const char* what)
+	{
+		if (condition)
+		{
+			log::info("self-test ok: {}", what);
+		}
+		else
+		{
+			log::error("self-test FAIL: {}", what);
+			ok = false;
+		}
+	};
+
+	// --- A STATUS THAT HOLDS UNTIL SOMETHING ENDS IT (user, 2026-09-08) ---
+	//
+	// THE BUG THIS EXISTS TO MAKE UNWRITEABLE. The expiry sweep compared `expires_at <= now` inline, and
+	// an indefinite status carries the sentinel 0.0 - so it was applied, broadcast, and swept away inside
+	// one 2 ms poll. From a client that is not "the buff expired early", it is "the spell does nothing",
+	// and the icon never appears long enough to see. Every assertion below is invisible in play for the
+	// same reason: a status that never lands and a status that was never applied look identical.
+	constexpr double now = 1234.5;
+	constexpr double indefinite = status_indefinite_expiry;
+
+	check(!status_expired(indefinite, now), "indefinite status: the sentinel has NOT expired at any time");
+	check(!status_expired(indefinite, 0.0), "indefinite status: nor at time zero, before the loop moves");
+	check(!status_expired(indefinite, 1.0e9),
+	      "indefinite status: nor after a world has been up for thirty years");
+
+	// AND A TIMED STATUS IS UNCHANGED, both sides of its deadline. The sentinel test must not have made
+	// every status immortal, which is the way this change fails silently in the other direction: nothing
+	// in a running game distinguishes "durations stopped working" from "everybody is well buffed".
+	check(!status_expired(now + 1.0, now), "timed status: one still running has not expired");
+	check(status_expired(now - 0.001, now), "timed status: one a millisecond past its deadline has");
+	check(status_expired(now, now), "timed status: expiry is inclusive at the deadline, as it always was");
+
+	// A NEGATIVE expires_at IS TREATED AS THE SENTINEL rather than as a deadline long past. Nothing writes
+	// one - apply_status refuses a negative duration outright - so this pins the DIRECTION of the guard:
+	// `<= 0` rather than `== 0`, so no float that arrived at a small negative can delete a status.
+	check(!status_expired(-1.0, now), "indefinite status: a negative expiry reads as the sentinel, not as long past");
+
+	// --- expiry_outlasts: THE COMPARISON THE REAPPLY POLICIES USE ---
+	//
+	// The sentinel sorts BELOW every real deadline while MEANING later than all of them, so a bare `>` is
+	// wrong in both directions and both are pinned. The one that actually bites: a 60-second reapply
+	// landing on an indefinite Invisibility and quietly putting a clock on it - the spell would look
+	// correct for a minute and then end for no reason the player could name.
+	check(!expiry_outlasts(now + 60.0, indefinite),
+	      "indefinite status: a TIMED reapply never shortens an indefinite one to its own deadline");
+	check(!expiry_outlasts(indefinite, indefinite),
+	      "indefinite status: an indefinite reapply over an indefinite status changes nothing");
+	check(expiry_outlasts(indefinite, now + 60.0),
+	      "indefinite status: an INDEFINITE reapply lifts the clock off a timed status");
+
+	// AND THE ORDINARY TIMED CASE IS UNTOUCHED - the never-shorten rule refresh and stack have always had.
+	check(expiry_outlasts(now + 60.0, now + 30.0), "timed status: a longer reapply extends a shorter one");
+	check(!expiry_outlasts(now + 30.0, now + 60.0), "timed status: a shorter reapply never cuts a longer one");
+	check(!expiry_outlasts(now + 30.0, now + 30.0), "timed status: an identical reapply is not a change");
+
+	return ok;
+}
+
+bool world_runtime::self_test_summon_placement_search()
+{
+	bool ok = true;
+	const auto check = [&ok](bool condition, const char* what)
+	{
+		if (condition)
+		{
+			log::info("self-test ok: {}", what);
+		}
+		else
+		{
+			log::error("self-test FAIL: {}", what);
+			ok = false;
+		}
+	};
+
+	// --- WHERE A CONJURED BODY GOES (user, 2026-09-08) ---
+	//
+	// DRIVEN WITH SYNTHETIC PREDICATES because the case that matters cannot be built in play: walling a
+	// player into a single tile needs terrain nobody has authored, and the race that reaches the same
+	// answer at resolution needs a second player to step into the last free tile during a wind-up.
+	constexpr int origin_x = 50;
+	constexpr int origin_y = 50;
+	constexpr int radius = 3;
+	int x = 0;
+	int y = 0;
+
+	// OPEN GROUND: something adjacent, never the origin. THE ORIGIN IS THE WHOLE BUG - the summoner is
+	// standing on it - so "not the origin" is the single assertion this function was written for.
+	const auto anything = [](int, int) { return true; };
+	check(find_free_tile_near(origin_x, origin_y, radius, anything, x, y),
+	      "summon placement: open ground finds a tile");
+	check(!(x == origin_x && y == origin_y),
+	      "summon placement: the summoner's OWN tile is never chosen - the bug this search exists to fix");
+	check(std::max(std::abs(x - origin_x), std::abs(y - origin_y)) == 1,
+	      "summon placement: on open ground the tile is ADJACENT - nearest ring first, not merely inside "
+	      "the radius");
+
+	// NEAREST FIRST, PROVEN AGAINST A REAL OBSTACLE rather than against an empty map. The whole ring at
+	// distance 1 is refused, so the answer must come from ring 2 and must not skip past it to ring 3.
+	const auto ring_one_blocked = [](int tile_x, int tile_y)
+	{
+		return std::max(std::abs(tile_x - origin_x), std::abs(tile_y - origin_y)) > 1;
+	};
+	check(find_free_tile_near(origin_x, origin_y, radius, ring_one_blocked, x, y),
+	      "summon placement: a blocked adjacent ring does not refuse the summon");
+	check(std::max(std::abs(x - origin_x), std::abs(y - origin_y)) == 2,
+	      "summon placement: it steps out exactly one ring, not to the edge of the radius");
+
+	// BOXED IN. A caster in a doorway with nowhere to put a wolf: every tile refused, so the search says
+	// no rather than placing a creature inside a wall or on top of its summoner. This is the answer
+	// summon_placement_blocked turns into a refusal BEFORE the mana is spent.
+	const auto nothing = [](int, int) { return false; };
+	check(!find_free_tile_near(origin_x, origin_y, radius, nothing, x, y),
+	      "summon placement: a boxed-in summoner is refused rather than placed anywhere");
+
+	// THE ANSWER IS ALWAYS INSIDE THE RADIUS. Pinned against a predicate that would happily accept a tile
+	// far outside it, because a ring walk that ran one past its bound would conjure creatures through
+	// walls in a way no play session would attribute to the radius.
+	const auto far_away_only = [](int tile_x, int tile_y)
+	{
+		return std::max(std::abs(tile_x - origin_x), std::abs(tile_y - origin_y)) == radius;
+	};
+	check(find_free_tile_near(origin_x, origin_y, radius, far_away_only, x, y) &&
+	          std::max(std::abs(x - origin_x), std::abs(y - origin_y)) == radius,
+	      "summon placement: the search reaches the last ring and stops there");
+	check(!find_free_tile_near(origin_x, origin_y, radius - 1, far_away_only, x, y),
+	      "summon placement: a smaller radius never reaches a tile outside it");
+
+	// A NON-POSITIVE RADIUS SEARCHES NOTHING. The configuration refuses such a value and keeps the
+	// default, so this is unreachable through worldserver.json - it is pinned because the alternative
+	// implementation (starting the ring walk at 0) would place the creature on the summoner at radius 0,
+	// which is precisely the reported bug arriving through a dial.
+	check(!find_free_tile_near(origin_x, origin_y, 0, anything, x, y),
+	      "summon placement: radius 0 searches nothing at all and never falls back to the origin tile");
+	check(!find_free_tile_near(origin_x, origin_y, -1, anything, x, y),
+	      "summon placement: a negative radius searches nothing either");
+
+	// DETERMINISTIC. The same map answers the same tile every time - which is what makes the boxed-in
+	// case reproducible and this whole function pinnable. A random pick would buy nothing: one body per
+	// tile already stops a second summon taking the first one's place.
+	int repeat_x = 0;
+	int repeat_y = 0;
+	check(find_free_tile_near(origin_x, origin_y, radius, ring_one_blocked, x, y) &&
+	          find_free_tile_near(origin_x, origin_y, radius, ring_one_blocked, repeat_x, repeat_y) &&
+	          x == repeat_x && y == repeat_y,
+	      "summon placement: the search is deterministic - the same ground answers the same tile");
+
+	return ok;
+}
+
 bool world_runtime::self_test_damage_output_composition(const spell_service& spells)
 {
 	namespace game = hb::shared::game;
@@ -10416,19 +10934,24 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 	{
 		const std::string tile_label = tile_label_of();
 		std::string summon_note;
-		const npc* placed =
-			summon_creature(caster, outcome, pending.map_name, application.tile_x, application.tile_y, now,
-			                summon_note);
+		// THE AIM IS NOT PASSED, and that is the fix rather than an omission (user, 2026-09-08). The
+		// creature is placed on a free tile near the SUMMONER; the aim tile only names which occupant
+		// loop this outcome ran under, which for a summon is nobody.
+		const npc* placed = summon_creature(caster, outcome, pending.map_name, now, summon_note);
 		note_victim(std::format("{} summon {}", tile_label, summon_note));
 		if (placed != nullptr)
 		{
 			// AUDITED at info, exactly as a conjured ITEM is. A creature entering the world out of nothing
 			// leaves no other trace either, and a cap that stopped working would otherwise be invisible
 			// until the map was full.
+			//
+			// THE TILE IT LANDED ON, which since 2026-09-08 is NOT the aim: the audit has to name where a
+			// body actually entered the world, and reading the aim here would print a tile the creature
+			// is not standing on for every cast that had to search past the summoner's feet.
 			log::info("spell audit: caster {} SUMMONED '{}' (creature {}) on '{}' ({},{}) via '{}' cast {} "
 			          "- guid {}, {}/{} summons alive",
 			          caster_id, placed->internal_name, placed->creature_id, pending.map_name,
-			          application.tile_x, application.tile_y, spell.spell_name, pending.cast_id,
+			          placed->entity.tile_x(), placed->entity.tile_y(), spell.spell_name, pending.cast_id,
 			          placed->entity.id(), live_summon_count(caster.character_id),
 			          m_combat.spells.summon_max_per_caster);
 		}
@@ -12455,7 +12978,16 @@ bool world_runtime::apply_status(std::vector<active_status>& statuses,
 {
 	namespace game = hb::shared::game;
 
-	if (duration_ms <= 0)
+	// ZERO IS INDEFINITE (user, 2026-09-08: Invisibility "doesn't expire. It is indefinite. It does go
+	// away on spell cast, attacking, taking damage or detect invisibility"). This line used to refuse it,
+	// which meant an unbounded status could not be AUTHORED at all: seeding duration_ms 0 dropped the
+	// application here silently, the spell landed nothing, and the boot validator refused the row on top.
+	// Both of those changed with this, and the sweep below stopped comparing expires_at inline - all three
+	// were required, and any one of them left out is an invisible failure rather than a compile error.
+	//
+	// A NEGATIVE DURATION IS STILL NOTHING. It is not "longer" and it is not "indefinite"; it is an
+	// authoring mistake that would otherwise land as a deadline already in the past.
+	if (duration_ms < 0)
 	{
 		return false;
 	}
@@ -12479,7 +13011,10 @@ bool world_runtime::apply_status(std::vector<active_status>& statuses,
 		return false;
 	}
 
-	const double expires_at = now + static_cast<double>(duration_ms) / 1000.0;
+	// The sentinel, never a computed `now + 0` - which would be a deadline that has already passed and
+	// would be swept on the next poll. See active_status::expires_at.
+	const double expires_at = duration_ms > 0 ? now + static_cast<double>(duration_ms) / 1000.0
+	                                          : status_indefinite_expiry;
 	const double status_tick_seconds = tick_ms > 0 ? static_cast<double>(tick_ms) / 1000.0 : 0.0;
 	const auto found = std::find_if(statuses.begin(), statuses.end(), [&status](const active_status& live)
 	                                { return live.status_effect_id == status.id; });
@@ -12511,14 +13046,22 @@ bool world_runtime::apply_status(std::vector<active_status>& statuses,
 		return changed;
 	case game::reapply_policy::refresh:
 		// keep the magnitude that is already on them, extend the clock. Never SHORTEN it: a weak reapply
-		// must not be able to cut a strong one short.
-		if (expires_at > found->expires_at)
+		// must not be able to cut a strong one short - and expiry_outlasts is what makes that true across
+		// the indefinite sentinel, which sorts below every deadline while meaning later than all of them.
+		// Invisibility is a `refresh` row, so re-casting it on yourself while already concealed lands here
+		// and correctly changes nothing at all.
+		if (expiry_outlasts(expires_at, found->expires_at))
 		{
 			found->expires_at = expires_at;
 			changed = true;
 		}
 		return changed;
 	case game::reapply_policy::overwrite:
+		// OUTRIGHT, INCLUDING ACROSS THE SENTINEL IN BOTH DIRECTIONS. `overwrite` is the one policy whose
+		// stated meaning is "the arrival wins", so a timed application over an indefinite one really does
+		// put a clock on it, and an indefinite one over a timed one really does lift the clock off. That is
+		// why this branch does NOT ask expiry_outlasts: doing so would quietly turn overwrite into refresh
+		// for exactly the rows that most need the difference (poison is the overwrite row).
 		found->magnitude = magnitude;
 		found->expires_at = expires_at;
 		found->tick_interval = status_tick_seconds;
@@ -12531,7 +13074,8 @@ bool world_runtime::apply_status(std::vector<active_status>& statuses,
 			++found->stacks;
 			changed = true;
 		}
-		if (expires_at > found->expires_at)
+		// the same never-shorten rule refresh states, and the same sentinel-aware comparison
+		if (expiry_outlasts(expires_at, found->expires_at))
 		{
 			found->expires_at = expires_at;
 			changed = true;
@@ -12747,7 +13291,17 @@ hb::shared::net::entity_status_effects world_runtime::build_status_effects(
 		// remaining_ms is 64-bit on the wire (spells.md 4.41), so there is no saturation to explain and no
 		// duration a countdown ring can be wrong about. It used to be a u16 and a status past ~65 s
 		// reported a flatly wrong number, silently - the failure the widening exists to remove.
-		const double remaining = std::max(0.0, live.expires_at - now) * milliseconds_per_second;
+		//
+		// AN INDEFINITE STATUS REPORTS 0, AND THAT IS AN AGREED ENCODING RATHER THAN A FALLBACK. The
+		// client's icon bar already reads 0 as "no duration" and deliberately draws NO countdown pie for
+		// it ("a dial that never moves reads as a broken widget"), and the status overlay's fade already
+		// reads it as untimed - so an unbounded status needed no wire change, no new field and no new
+		// message. Written as an explicit branch rather than left to `max(0, 0 - now)` arriving at the
+		// same number by accident: the accident holds only while `now` is positive, and the meaning of
+		// this value is worth stating where it is produced.
+		const double remaining = live.expires_at <= status_indefinite_expiry
+		                             ? 0.0
+		                             : std::max(0.0, live.expires_at - now) * milliseconds_per_second;
 		entry.remaining_ms = static_cast<std::uint64_t>(remaining);
 		entry.stacks = static_cast<std::uint8_t>(std::clamp(live.stacks, 1, max_wire_stacks));
 		message.statuses.push_back(entry);
@@ -12881,7 +13435,12 @@ void world_runtime::tick_status_effects(double now)
 			}
 		}
 		const std::size_t before = statuses.size();
-		std::erase_if(statuses, [now](const active_status& live) { return live.expires_at <= now; });
+		// THROUGH status_expired, NEVER `live.expires_at <= now`. The inline comparison that used to be
+		// here is TRUE for an indefinite status (expires_at 0.0) on the first sweep after it lands, so it
+		// would apply, broadcast and delete an Invisibility inside one 2 ms poll - which on a client is
+		// indistinguishable from the spell doing nothing.
+		std::erase_if(statuses, [now](const active_status& live)
+		              { return status_expired(live.expires_at, now); });
 		if (statuses.size() != before)
 		{
 			// the COMPLETE current set, which is empty when the last status expired - that empty list IS

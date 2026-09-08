@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <functional>
 #include <span>
+#include <string_view>
 #include <vector>
 
 namespace hb::client
@@ -98,6 +99,15 @@ public:
 	// Loads the icon sheet. Returns false (after logging) when the group is absent - the row then draws
 	// nothing rather than failing the screen, exactly as the NPC portraits do.
 	[[nodiscard]] bool load();
+
+	// EVERY internal_name the icon table binds a symbol to, for the boot-time audit that checks each one
+	// against the status cache. The table itself stays private - it is an implementation detail of the
+	// row - but its KEYS are the same class of drift data/statuses.json's are: a binding naming a status
+	// that does not exist draws nothing and reports nothing, because `bound_symbol` simply misses and a
+	// miss is a legitimate outcome (a status with no icon draws the plate alone, on purpose). The two
+	// tables are audited together because they are keyed on the same string and have drifted together
+	// before - the `freeze` -> `chilled` rename left a dead row in each.
+	[[nodiscard]] static std::vector<std::string_view> bound_status_names();
 
 	// Rebuilds the row from the player's CURRENT status list. Cheap and idempotent, but it is a measure
 	// pass and not a draw: the owner calls it when the set changes, not every frame.
