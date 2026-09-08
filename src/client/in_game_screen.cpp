@@ -97,6 +97,12 @@ constexpr color name_color_friendly{30, 200, 30, 255};
 // blue ground. Brightened toward azure (more green channel = higher luminance) so it stays clearly "blue"
 // but reads against any background; paired with the near-opaque shadow above.
 constexpr color name_color_neutral{96, 156, 255, 255};
+// the ALLEGIANCE-WITHHELD colour, used for the "(Unknown)" line a viewer under Confusion or Illusion
+// gets instead of a faction (world.db 0106 `disguises_factions`). Verbatim from the original's own
+// (150,150,150) at reference/original/Client/Game.cpp:29127 - unlike the neutral blue above it needs no
+// brightening, because a mid grey already carries against both dark ground and daylight, and reading
+// clearly as NEITHER of the three relationship colours is the entire point of it.
+constexpr color name_color_unknown{150, 150, 150, 255};
 // the NAME line (line 1): white, or red when the entity is a flagged criminal player (the original keeps the
 // name white and shows the "Criminal" status on the faction line; we additionally redden the name itself).
 constexpr color name_line_color{255, 255, 255, 255};
@@ -209,6 +215,16 @@ constexpr std::size_t stat_spirit_index = 5;
 // onto the beat that struck its target and is retired as soon as no hit can still refer to it.
 constexpr double spell_cast_memory_seconds = 70.0;
 // Played at the caster's feet for the whole charge, paced to fill it whatever the art was authored at.
+//
+// ITS HEIGHT IS AUTHORED ON THE SHEET, not here. The rune read as sitting a tile behind the caster
+// rather than under them (user, 2026-09-08), and the comparison that settles a placement question like
+// this is the 1999 art: `energy_ball_8` is effect5.pak sprite 7, and our frame table carried its
+// seventeen pivots VERBATIM - same rects, same pvx, same pvy - so the height was faithful and the drop
+// is a deliberate change rather than a correction. (There is nothing else to match on the 1999 side:
+// that sprite's only draw site is effect case 57, which the 1999 server never dispatches - every
+// DEF_COMMONTYPE_MAGIC effect it sends is magic_number + 100 - so the original never drew a rune circle
+// under a casting player at all.) Every frame's pivotY moved down 10 px in effects.hba, which keeps the
+// authored per-frame track (it compensates the sheet's 35 -> 60 px growth) and only lowers it.
 constexpr std::string_view spell_charge_effect = "energy_ball_8";
 // How long the wind-up CLIP itself runs (character/spellcast.ogg). The sound is not named here: it comes
 // from the character binding table like every other player voice line (sound_bindings character_sound::
@@ -2243,6 +2259,12 @@ void in_game_screen::build_draw_items(double extra_seconds)
 		}
 		items.push_back({live_draw_band, object.tile_y, object.tile_x, 0, &object, nullptr});
 	}
+	// ILLUSION'S APPEARANCE SWAP, resolved once for the frame (world.db 0106 `masks_identity`;
+	// reference/original/Client/Game.cpp:2097-2106). Read here rather than per entity because it is a
+	// property of the VIEWER, not of the thing being drawn - it cannot differ between two entities in one
+	// frame, and local_status_flag_active walks the local status set on every call.
+	const bool mask_identity = illusion_masks_identity();
+	std::size_t disguise_slot = 0;
 	for (const auto& remote : m_remote_entities)
 	{
 		const game::entity& other = *remote.second.sim;
@@ -2263,6 +2285,27 @@ void in_game_screen::build_draw_items(double extra_seconds)
 		                  items.back().status_offset_g, items.back().status_offset_b);
 		items.back().status_casts_shadow = remote.second.status_fade.casts_shadow;
 		items.back().status_body_alpha = status_body_alpha_of(remote.second.status_fade);
+		// EVERY OTHER PLAYER WEARS YOUR FACE. 1999 gated the substitution on
+		// `strcmp(_tmp_cName, m_cPlayerName) != 0 && _tmp_sOwnerType < 10` - "not me, and a player" - and
+		// owner type 10 is where GetNpcName's table STARTS (Game.cpp:30008, case 10 = Slime), so `< 10`
+		// is exactly "is a player". CREATURES ARE EXCLUDED, which is also the user's own wording for the
+		// spell ("makes other players look like the affected user"): a cyclops redrawn as a human would
+		// not be a disguise, it would be a different monster.
+		//
+		// "NOT ME" NEEDS NO TEST HERE. m_remote_entities holds only OTHER entities - the local body is
+		// pushed separately below - so the viewer keeps their own appearance for free, where 1999 had to
+		// compare names for it.
+		//
+		// A CORPSE IS DISGUISED TOO. 1999 swapped on the drawn tile with no regard for the dying pose,
+		// and the reason survives the port: a body on the ground is exactly as identifying as a standing
+		// one, and leaving corpses honest would let a victim read the field by counting the dead.
+		if (mask_identity && !remote.second.is_creature)
+		{
+			items.back().entity =
+				disguised_body(static_cast<const game::player&>(other), disguise_slot);
+			items.back().disguised = true;
+			++disguise_slot;
+		}
 	}
 	// the local body follows the same rule - m_player_dead is its own dead marker (mark_local_player_dead
 	// sets it; the revive warp clears it)
@@ -2406,7 +2449,15 @@ void in_game_screen::build_draw_items(double extra_seconds)
 			continue; // only a player wears anything separable from its own art
 		}
 		const std::vector<panel_item>* equipped = nullptr;
-		if (item.entity == &m_player)
+		// THE DISGUISE BRANCH COMES FIRST, and it has to: a stand-in body keeps the real player's id (the
+		// pose was copied wholesale), so the lookup below would find them and hand back the very gear the
+		// swap exists to hide - a crowd with your face wearing their own armour. 1999 had this for free,
+		// because its four packed appearance values WERE the equipment; ours are two systems and both
+		// halves have to be replaced.
+		//
+		// LIVE, like the look - see disguised_body for why we do not snapshot. A victim who swaps armour
+		// mid-illusion re-dresses the whole crowd on the next frame.
+		if (item.disguised || item.entity == &m_player)
 		{
 			equipped = &m_equipped_items;
 		}
@@ -2875,11 +2926,16 @@ std::uint8_t in_game_screen::status_body_alpha_of(const status_overlay_fade& fad
 //   data/statuses.json  the body treatment - what the status does to the entity's pixels.
 //   status_icon_bar     the icon binding  - which symbol the owner's own plate carries.
 //
-// Both are LOOKUPS BY NAME, and in both a miss is a legitimate answer that happens far more often than a
-// hit: nine of the seventeen statuses author no body treatment, and two deliberately carry no icon. So a
-// key that matches nothing produces exactly the pixels a status nobody has authored produces, and no
-// amount of care at the lookup site can tell the two apart. The check has to run the other way round, and
-// it has to be told what the real names are - which is what the content cache holds.
+// Both are LOOKUPS BY NAME, and in both a miss is a legitimate answer. It stays legitimate even now that
+// the icon table is complete: ten of the eighteen statuses author no body treatment (measured off this
+// very audit's boot line, 2026-09-08 - 8 authored treatments against 18 cached statuses), so a key that
+// matches nothing produces exactly the pixels a status nobody has authored produces, and no amount of
+// care at the lookup site can tell the two apart. The check has to run the other way round, and it has
+// to be told what the real names are - which is what the content cache holds.
+//
+// The icon half of that sentence used to read "two deliberately carry no icon" and no longer holds -
+// every status world.db seeds is bound (status_icon_bar's table). That makes the audit MORE useful, not
+// less: with no legitimate icon gaps left, any icon miss it reports is now unambiguously a fault.
 //
 // THIS IS NOT HYPOTHETICAL. statuses.json authored invisibility's translucency under `invisibility`; the
 // status is `invisible`. The `translucent` model, the alpha, the dropped shadow and the fades were all
@@ -5448,12 +5504,17 @@ bool in_game_screen::melee_safe_attack_armed() const
 {
 	// SAFE ATTACK MODE for a SWING, sampled for this one blow (spells.md 4.58). The latch is the mode; a
 	// held Ctrl is the momentary override that turns it off for the swing in flight, which is exactly what
-	// Ctrl did before the inversion - so no melee gesture regresses and the persistent default stays ON.
+	// Ctrl did before the inversion - so no melee gesture regresses.
+	//
+	// UNCHANGED BY THE DEFAULT MOVING OFF (2026-09-08), and worth stating because the override reads as if
+	// it should have: with the latch off this returns false whatever Ctrl is doing, so holding it is a
+	// no-op rather than a different answer. That is the same rule it always ran - Ctrl only ever REMOVED
+	// protection, never added it - and it becomes useful again the moment the player latches the mode on.
 	//
 	// THE one reading of "am I protected" for physical combat: the cursor affordance, the click gate, the
 	// hold-repeat and attack_request all come through here, so they cannot disagree about it (they did
 	// once - see send_attack_request).
-	return m_safe_attack && !m_context.ctrl_down;
+	return m_context.game.safe_attack && !m_context.ctrl_down;
 }
 
 bool in_game_screen::spell_safe_attack_armed() const
@@ -5465,7 +5526,7 @@ bool in_game_screen::spell_safe_attack_armed() const
 	// the player has no reason to associate with casting and which the bridge cannot deliver at all. So
 	// the cast reads the persistent mode and nothing else: Ctrl+A off, then click yourself or an ally with
 	// no key held. Holding Ctrl while casting is now a no-op rather than the precondition.
-	return m_safe_attack;
+	return m_context.game.safe_attack;
 }
 
 int in_game_screen::cursor_frame() const
@@ -5736,37 +5797,9 @@ void in_game_screen::draw_entity_overlays(renderer& target, double extra_seconds
 		{
 			const game::entity& subject = *found->second.sim;
 			const bool subject_is_player = !found->second.is_creature;
-			// the name: a player's own name, or a creature's registered kind name
-			std::string name;
-			if (subject_is_player)
-			{
-				name = found->second.display_name;
-			}
-			else
-			{
-				// the creature's kind name, localized through the content cache. Prefer the TEMPLATE id from
-				// the wire (creatures cache -> the exact template internal_name), which disambiguates shared
-				// art like the three guard templates; fall back to the entity_registry ART name when the
-				// template is not cached (still localizes 1:1 art, e.g. slime). A missing creature.<name>.name
-				// key shows the raw internal name.
-				namespace loc = hb::shared::game::localization;
-				std::string internal;
-				if (const hb::shared::net::creature_cache_row* tmpl =
-				        m_context.content.creature_of(found->second.creature_id))
-				{
-					internal = tmpl->internal_name;
-				}
-				else if (const game::entity_entry* registered =
-				             m_context.entity_registry.entry_of(subject.display_id()))
-				{
-					internal = registered->internal_name;
-				}
-				if (!internal.empty())
-				{
-					name = m_context.content.localization().resolve(loc::ns_creature, internal, loc::field_name,
-					                                                internal);
-				}
-			}
+			// line 1's text, masked or not. Resolved by the same helper the agent-bridge probe reports
+			// through, so what a harness asserts and what a player reads cannot drift apart.
+			const std::string name = plate_name_of(found->second);
 			if (!name.empty())
 			{
 				const float line_height = static_cast<float>(label_font.get_line_height());
@@ -5815,21 +5848,45 @@ void in_game_screen::draw_entity_overlays(renderer& target, double extra_seconds
 				const bool is_criminal = subject_is_player && displayed.criminal_count > 0;
 				draw_line(name, top_y, is_criminal ? name_line_criminal : name_line_color);
 
-				// line 2: the faction, tinted by the relationship. The nameplate colour follows the entity's
-				// FACTION, not the keeper rule - so an invulnerable shopkeeper (a neutral NPC) reads BLUE like
-				// any other neutral, not friendly-green. (The cursor still treats a keeper as interactable.)
-				game::combatant_identity target_identity = displayed;
-				target_identity.invulnerable = false;
-				const game::relationship rel =
-					game::compute_relationship(identity_of(m_player, true), target_identity);
-				const color faction_color = rel == game::relationship::enemy      ? name_color_enemy
-				                            : rel == game::relationship::friendly ? name_color_friendly
-				                                                                  : name_color_neutral;
-				const game::engagement eng =
-					subject_is_player ? static_cast<const game::player&>(subject).get_engagement()
-					                  : game::engagement::civilian;
-				draw_line(faction_label(displayed.team, subject_is_player, eng, is_criminal),
-				          top_y + scaled_line, faction_color);
+				// line 2: the allegiance.
+				//
+				// UNDER `disguises_factions` IT IS ONE FIXED STRING IN ONE FIXED GREY, and it asks
+				// compute_relationship nothing at all. That is 1999's own answer -
+				// `else if (m_bIsConfusion || (m_iIlusionOwnerH != 0))` writes "(Unknown)" at (150,150,150)
+				// (reference/original/Client/Game.cpp:29124) - and it is what makes CONFUSION a spell:
+				// Confusion carries no appearance swap and no name mask, so this line is the entirety of
+				// what it does, and "impossible to determine player allegience" is a promise only a
+				// refusal to answer can keep. Illusion carries the same flag, which is why it is a strict
+				// superset of Confusion rather than a sibling.
+				//
+				// IT REPLACES THE OLD LIE rather than joining it. This line used to print the VIEWER'S OWN
+				// faction on everything, so a field of enemies read friendly-green - a specific, confident
+				// falsehood. A player who learns the tell reads a green plate as "that one is lying to me"
+				// and has more information than before the spell landed; "(Unknown)" leaks nothing, and it
+				// is the string the original chose.
+				// The TEXT of both branches comes from one helper (the probe reads the same one); only the
+				// COLOUR is decided here, because the honest line's colour is a relationship the withheld
+				// line deliberately never computes.
+				const std::string allegiance = plate_allegiance_of(subject, subject_is_player);
+				if (illusion_disguises_factions())
+				{
+					draw_line(allegiance, top_y + scaled_line, name_color_unknown);
+				}
+				else
+				{
+					// the honest line: the faction, tinted by the relationship. The nameplate colour follows
+					// the entity's FACTION, not the keeper rule - so an invulnerable shopkeeper (a neutral
+					// NPC) reads BLUE like any other neutral, not friendly-green. (The cursor still treats a
+					// keeper as interactable.)
+					game::combatant_identity target_identity = displayed;
+					target_identity.invulnerable = false;
+					const game::relationship rel =
+						game::compute_relationship(identity_of(m_player, true), target_identity);
+					const color faction_color = rel == game::relationship::enemy      ? name_color_enemy
+					                            : rel == game::relationship::friendly ? name_color_friendly
+					                                                                  : name_color_neutral;
+					draw_line(allegiance, top_y + scaled_line, faction_color);
+				}
 			}
 		}
 	}
@@ -6395,39 +6452,117 @@ game::combatant_identity in_game_screen::viewed_identity_of(const game::entity& 
 	{
 		return id;
 	}
-	// THE LIE, and it is exactly one field wide: every entity wears the LOCAL PLAYER'S OWN faction, so
-	// compute_relationship's same-nation rules answer `friendly` and the faction line reads as the
-	// victim's own side. The criminal brand is dropped with it - a green plate reading "Elvine Criminal"
-	// in red is not a partial disguise, it is a broken one, and the label branches on criminal before it
-	// branches on faction.
+	// THE LIE. The allegiance LINE itself is not computed from this identity any more - under the flag the
+	// plate prints 1999's own "(Unknown)" in grey and never asks compute_relationship at all (see
+	// draw_entity_overlays) - so what is left here is the part of the deception that lives on the NAME
+	// line: the criminal brand is dropped, because a plate whose allegiance reads "(Unknown)" over a name
+	// burning red is not a partial disguise, it is a broken one. `team` is still overridden so that
+	// anything reading the DISPLAYED identity (the agent-bridge probe's plate_faction, and any future
+	// plate element) sees one consistent answer rather than the honest faction the line refuses to print.
 	id.team = m_player.get_faction();
 	id.criminal_count = 0;
 	//
-	// IT COVERS CREATURES AS WELL AS PLAYERS, which is the specification read literally - "makes the
-	// entities they see, nameplate wise, show as friendly" - and not an accident of where the override
-	// sits. A hostile monster wearing the victim's own colours is the same deception as a hostile
-	// player wearing them, and carving creatures out would need a rule the user never stated.
-	//
-	// A TRAVELER VICTIM IS THE ONE SOFT CASE, and it is left to compute_relationship rather than
-	// special-cased: everything takes the viewer's own `traveler`, which reads NEUTRAL for a player
-	// (rule 4's first branch) and friendly for a creature. Nothing reads hostile, so the disguise still
-	// holds; it is simply blue instead of green on half the field. A traveler has PvP immunity anyway,
-	// so there is very little for the spell to do to them.
+	// IT COVERS CREATURES AS WELL AS PLAYERS. That is 1999 read exactly: "(Unknown)" is written by
+	// DrawNpcName (Game.cpp:29124), which is the CREATURE plate - the player plate got its lie from the
+	// swapped status word instead. Applying the one string to both is the only reading under which
+	// Confusion, which does no appearance swap at all, does what its own notify string claims
+	// ("impossible to determine player allegience").
 	//
 	// THE LOCAL PLAYER NEVER REACHES HERE. The plate is drawn only for the hovered entry of
 	// m_remote_entities, which the local player is not in - so a victim's own criminal brand is never
 	// hidden from them by their own illusion.
 	//
-	// RULE 0 IS LEFT INTACT AND THE HOOK FOR IT SITS HERE. compute_relationship's first line is
-	// `if (viewer.criminal_count > 0) return enemy` (relationship.cpp), consulted before the target is
-	// looked at at all - so while the VIEWER is a flagged criminal, Illusion is a complete no-op on
-	// them: everything already reads enemy and nothing this function does to the target can change it.
-	// Suppressing the viewer's own count would go on the identity_of(m_player, true) side of the
-	// nameplate's compute_relationship call, and it is NOT DONE, on purpose and pending a ruling:
-	// "a criminal is someone the game has decided sees the world as hostile - may a spell talk them out
-	// of that?" is a gameplay question, not a rendering one. Note that the server-lies design could not
-	// have fixed this at all, because rule 0 is evaluated on the client from the viewer's own record.
+	// RULE 0 NO LONGER LEAKS THROUGH THE PLATE, and that is a side effect of the "(Unknown)" line worth
+	// recording. compute_relationship's first line is `if (viewer.criminal_count > 0) return enemy`
+	// (relationship.cpp), consulted before the target is looked at at all - so while the VIEWER was a
+	// flagged criminal the old faction-colour lie was a complete no-op on them: every plate already read
+	// enemy-red and nothing done to the target could change it. A line that prints one fixed string in one
+	// fixed grey asks compute_relationship nothing, so the viewer's own brand cannot colour it. The
+	// gameplay question underneath ("may a spell talk a criminal out of seeing the world as hostile?")
+	// is still unanswered and still belongs to the CURSOR, which stays honest either way.
 	return id;
+}
+
+std::string in_game_screen::plate_name_of(const remote_entity& remote) const
+{
+	if (!remote.is_creature)
+	{
+		// AND THE NAME IS THE HALF THAT ACTUALLY DELIVERS THE SPELL (world.db 0106 `masks_identity`;
+		// reference/original/Client/Game.cpp:29232, whose whole name block is guarded by
+		// `if (m_iIlusionOwnerH == 0)` and whose else branch writes "?????"). A field of identical bodies
+		// with their real names floating over them is not a disguise at all - the appearance swap on its
+		// own would ship a spell that fails its own description.
+		if (illusion_masks_identity())
+		{
+			return std::string(lang::get("world.nameplate_masked"));
+		}
+		return remote.display_name;
+	}
+	// PLAYERS ONLY, matching the swap and matching 1999: the masked string is written by DrawObjectName,
+	// while DrawNpcName goes on printing the creature's kind. A creature's plate names WHAT it is rather
+	// than WHO, its body was never disguised, and hiding "Cyclops" over a cyclops conceals nothing that is
+	// not already on screen.
+	//
+	// The creature's kind name, localized through the content cache. Prefer the TEMPLATE id from the wire
+	// (creatures cache -> the exact template internal_name), which disambiguates shared art like the three
+	// guard templates; fall back to the entity_registry ART name when the template is not cached (still
+	// localizes 1:1 art, e.g. slime). A missing creature.<name>.name key shows the raw internal name.
+	namespace loc = hb::shared::game::localization;
+	std::string internal;
+	if (const hb::shared::net::creature_cache_row* tmpl = m_context.content.creature_of(remote.creature_id))
+	{
+		internal = tmpl->internal_name;
+	}
+	else if (remote.sim != nullptr)
+	{
+		if (const game::entity_entry* registered =
+		        m_context.entity_registry.entry_of(remote.sim->display_id()))
+		{
+			internal = registered->internal_name;
+		}
+	}
+	if (internal.empty())
+	{
+		return {};
+	}
+	return m_context.content.localization().resolve(loc::ns_creature, internal, loc::field_name, internal);
+}
+
+std::string in_game_screen::plate_allegiance_of(const game::entity& subject, bool is_player) const
+{
+	if (illusion_disguises_factions())
+	{
+		return std::string(lang::get("world.faction.unknown"));
+	}
+	const game::combatant_identity displayed = viewed_identity_of(subject, is_player);
+	const game::engagement eng = is_player
+	                                 ? static_cast<const game::player&>(subject).get_engagement()
+	                                 : game::engagement::civilian;
+	return faction_label(displayed.team, is_player, eng, is_player && displayed.criminal_count > 0);
+}
+
+const game::entity* in_game_screen::disguised_body(const game::player& subject, std::size_t slot)
+{
+	while (slot >= m_disguise_pool.size())
+	{
+		m_disguise_pool.push_back(std::make_unique<game::player>());
+	}
+	game::player& body = *m_disguise_pool[slot];
+	// THE POSE IS THEIRS, THE LOOK IS YOURS. Everything the compositor reads other than the appearance -
+	// tile, slide origin and clock, facing, action, animation phase, stance - comes from the entity they
+	// really are, so a disguised player still walks where they walk and swings when they swing. Only
+	// look() is replaced, which is the whole of 1999's substitution once its four packed appearance values
+	// and its appearance colour are expressed as our appearance struct.
+	//
+	// THE STATUS WORD IS DELIBERATELY NOT COPIED, unlike 1999's `_tmp_iStatus = m_iStatus_IE`. Half of
+	// that word was the FOE/citizen/criminal bits, which are the FACTION lie and are handled by
+	// viewed_identity_of; the other half drove the body treatments, and ours are a far richer system than
+	// 1999's flat bits (status_overlays.h). Copying the viewer's treatment onto everyone would push an
+	// invisible player back to opaque and un-freeze a frozen one - a disguise that REVEALS is worse than
+	// no disguise, so the treatment stays with the body wearing it.
+	body = subject;
+	body.look() = m_player.look();
+	return &body;
 }
 
 game::tile_coord in_game_screen::illusion_mirror_goal(game::tile_coord goal) const
@@ -8691,20 +8826,31 @@ void in_game_screen::handle_event(const event& incoming)
 	// chord and announced by the same kind of on/off event line
 	// (reference/original/Client/Game.cpp:25003-25011). It is a mode, not a held key: a chase across four
 	// tiles with Ctrl held is not a real input, and the two "Ctrl released mid-approach" target drops in
-	// update() were the scar it left. It starts ON, so the chord's first press is what turns protection
-	// OFF - the reverse of the force-attack toggle it replaces.
+	// update() were the scar it left. It starts OFF (user, 2026-09-08 - see game_settings::safe_attack), so
+	// the chord's first press is what turns protection ON, and the mode reads like the force-attack toggle
+	// it replaces rather than inverting it.
 	if (incoming.type == event_type::key_down && incoming.key == key_code::a && incoming.ctrl)
 	{
-		m_safe_attack = !m_safe_attack;
+		m_context.game.safe_attack = !m_context.game.safe_attack;
+		// PERSISTED AT THE TOGGLE, not at exit - the same shape Ctrl+M's minimap flag uses just below. The
+		// client does not rewrite client.json on shutdown, only when a setting is applied, so saving here is
+		// the difference between a choice that survives the next login and one that survives only a clean
+		// one. That is the whole bug the user reported (2026-09-08): the latch was never written anywhere,
+		// so every login handed back the default and read as the setting not being retained.
+		if (m_context.persist_game_settings)
+		{
+			m_context.persist_game_settings();
+		}
 		// world.LOCAL_notice.*: the toggle is the client's own, so its two announcements are not wire
 		// notices and are not named as if they were (lang.json, the CLIENT-LOCAL NOTICES block). The
 		// REFUSAL this mode produces IS the server's, and stays world.notice.safe_mode_forbids.
-		show_local_notice(m_safe_attack ? "world.local_notice.safe_attack_on"
-		                                : "world.local_notice.safe_attack_off");
-		hb::log::info("safe attack mode {}", m_safe_attack ? "on" : "off");
+		show_local_notice(m_context.game.safe_attack ? "world.local_notice.safe_attack_on"
+		                                             : "world.local_notice.safe_attack_off");
+		hb::log::info("safe attack mode {}", m_context.game.safe_attack ? "on" : "off");
 #ifdef DEF_CLAUDE_TESTING
 		journal_record(journal_channel::state_player, "safe_attack_changed",
-		               [this](journal_fields& fields) { fields.add("safe_attack", m_safe_attack); });
+		               [this](journal_fields& fields)
+		               { fields.add("safe_attack", m_context.game.safe_attack); });
 #endif
 		return;
 	}
@@ -12127,9 +12273,29 @@ void in_game_screen::render(renderer& target)
 			draw_vbar(ui_widgets::hud_stamina_fill, hud_stamina_x, m_vital_fill[2]);
 			draw_vbar(ui_widgets::hud_hunger_fill, hud_hunger_x, m_vital_fill[3]);
 
-			// stance toggle: peace or combat per the player's current stance
-			blit(m_player.is_combat_stance() ? ui_widgets::hud_stance_combat : ui_widgets::hud_stance_peace,
-			     hud_x + hud_stance_x, hud_y + hud_stance_y);
+			// STANCE TOGGLE, and it now has all THREE of its authored faces. The sheet has carried a third
+			// medallion since the HUD was baked (ui_widgets::hud_stance_safe, frame 9 of sprites/ui_widgets/01
+			// - the same sword on an AMBER glow where peace is grey and combat is red), and nothing drew it;
+			// the user found it (2026-09-08) and it is what safe attack mode was missing. It goes here rather
+			// than anywhere new because the art is a button FACE, sized to this exact slot: it needs no
+			// layout, and it keeps a client-side mode out of the status-icon row, which is for server-cached
+			// status EFFECTS and splits positive left / negative right.
+			//
+			// THE THREE COLOURS ARE A SCALE OF HOW DANGEROUS THE PLAYER IS, which is what settles the
+			// mapping - the state has two axes (stance, latch) and the art has three faces, so one
+			// combination has to share:
+			//   grey  peace                 - a swing deals no damage at all; the safest thing you can be
+			//   amber combat + safe attack  - armed, but allies and yourself are protected
+			//   red   combat, no protection - armed, nothing held back
+			// Peace + safe therefore draws grey, and that is not a lie: peace is further UP the same scale
+			// than safe-combat is. What it does not show is the latch's value while at peace, which a CAST
+			// still reads (spell_safe_attack_armed ignores stance) - stated here rather than papered over,
+			// because closing it means a fourth face and that is asset work, not a code change.
+			const std::size_t stance_frame =
+				!m_player.is_combat_stance() ? ui_widgets::hud_stance_peace
+				: m_context.game.safe_attack ? ui_widgets::hud_stance_safe
+				                             : ui_widgets::hud_stance_combat;
+			blit(stance_frame, hud_x + hud_stance_x, hud_y + hud_stance_y);
 
 			// action-button grid: each cell drawn from its own sliced frame; the hovered or pressed cell
 			// swaps in its lit frame. Hover uses the cursor mapped back into unscaled HUD space.
@@ -12428,7 +12594,7 @@ void in_game_screen::journal_attack_request(std::uint32_t target_id, std::uint8_
 		fields.add("target_id", static_cast<std::int64_t>(target_id))
 			.add("attack_type", static_cast<int>(attack_type))
 			.add("safe_attack", safe_attack)
-			.add("safe_attack_toggle", m_safe_attack)
+			.add("safe_attack_toggle", m_context.game.safe_attack)
 			.add("ctrl_down", m_context.ctrl_down);
 	});
 }
@@ -12558,7 +12724,7 @@ void in_game_screen::journal_cast_aim(std::uint32_t target_id, game::tile_coord 
 			.add("target_id", static_cast<std::int64_t>(target_id))
 			.add("on_self", on_self)
 			.add("safe_attack", spell_safe_attack_armed())
-			.add("safe_attack_toggle", m_safe_attack)
+			.add("safe_attack_toggle", m_context.game.safe_attack)
 			.add("ctrl_down", m_context.ctrl_down)
 			.add("tile_x", aim.x)
 			.add("tile_y", aim.y)
@@ -12587,7 +12753,7 @@ std::string in_game_screen::agent_probe(int logical_x, int logical_y)
 	// `force_attack` / `force_attack_toggle` pair, which meant the opposite.
 	probe["safe_attack"] = melee_safe_attack_armed();
 	probe["safe_attack_spell"] = spell_safe_attack_armed(); // the cast's value: the latch, Ctrl ignored
-	probe["safe_attack_toggle"] = m_safe_attack;            // the sticky Ctrl+A mode on its own
+	probe["safe_attack_toggle"] = m_context.game.safe_attack;            // the sticky Ctrl+A mode on its own
 	probe["ctrl_down"] = m_context.ctrl_down;               // hardware Ctrl or the bridge's modifier latch
 
 	// THE TWO ILLUSION STATES, because neither is answerable from a screenshot. A nameplate colour has to
@@ -12596,6 +12762,11 @@ std::string in_game_screen::agent_probe(int logical_x, int logical_y)
 	// walked. Both are reported as the LOCAL PLAYER'S own state, which is where the statuses live.
 	probe["illusion_disguises_factions"] = illusion_disguises_factions();
 	probe["illusion_inverts_movement"] = illusion_inverts_movement();
+	// THE THIRD ONE IS THE LEAST ANSWERABLE OF ALL FROM A PICTURE: under `masks_identity` every other
+	// player is drawn wearing the viewer's own body and gear, so a screenshot of a successful disguise is
+	// a screenshot of an ordinary crowd - the harness cannot tell it from "the spell did nothing" without
+	// being told what the viewer is carrying.
+	probe["illusion_masks_identity"] = illusion_masks_identity();
 
 	// HUD hit-test first: a click on the bottom bar is consumed before any world command (see handle_event),
 	// so report whether this point lands on the bar and specifically on the stance toggle.
@@ -12669,6 +12840,15 @@ std::string in_game_screen::agent_probe(int logical_x, int logical_y)
 					probe["plate_relationship"] = rel == game::relationship::enemy      ? "enemy"
 					                              : rel == game::relationship::friendly ? "friendly"
 					                                                                    : "neutral";
+					// AND THE TWO LINES AS TEXT, through the SAME helpers the plate draws from. The
+					// numeric fields above cannot express either half of the identity mask: under
+					// `masks_identity` the name line reads the masked placeholder and no faction number
+					// changes at all, and under `disguises_factions` the second line is one fixed string
+					// that `plate_relationship` - still computed, still reported - no longer describes.
+					// `name` above stays the entity's TRUE display name, so a harness asserts the lie by
+					// the two disagreeing.
+					probe["plate_name"] = plate_name_of(*remote);
+					probe["plate_allegiance"] = plate_allegiance_of(subject, hit.is_player);
 				}
 			}
 		}

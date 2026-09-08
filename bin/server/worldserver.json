@@ -31,6 +31,17 @@
                                   "level":  2.0
                               },
                    "hunger_max":  100,
+                   "spells":  {
+                              "summon_max_per_caster":  3,
+                              "summon_default_lifetime_ms":  60000,
+                              "summon_placement_radius_tiles":  2,
+                              "summon_follow_distance_tiles":  2,
+                              "summon_leash_tiles":  12,
+                              "summon_retarget_delay_ms":  1500,
+                              "summon_defends_summoner":  true,
+                              "resurrect_hp_fraction":  0.5,
+                              "resurrect_offer_ms":  30000
+                   },
                    "stamina":  {
                                    "run_cost_per_tile":  0.5,
                                    "hunger_percent_per_stamina":  0.05,

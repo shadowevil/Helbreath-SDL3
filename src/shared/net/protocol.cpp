@@ -2032,6 +2032,13 @@ std::vector<std::uint8_t> serialize_status_effects_blob(const std::vector<status
 		// handshake - no new message, no new resource, no version field on the row.
 		writer.write_u8(row.disguises_factions);
 		writer.write_u8(row.inverts_movement);
+		// AND THE THIRD FLAG APPENDED THE SAME WAY (world.db 0106), for the same reason and with the
+		// same one cost: THIS ROW IS SHARED CODE THAT LINKS INTO THE WORLD SERVER, so widening it is a
+		// packet-contract change and not a client detail. On 2026-09-08 a client-only widening left a
+		// stale server writing narrow rows; the client's parser ran off the end, returned {}, and the
+		// whole status catalogue went from 18 rows to 0 with no error anywhere. Both binaries are built
+		// from one source state or the catalogue silently empties.
+		writer.write_u8(row.masks_identity);
 	}
 	return writer.take_bytes();
 }
@@ -2053,6 +2060,7 @@ std::vector<status_effect_cache_row> parse_status_effects_blob(std::span<const s
 		row.magic_protection_pct = reader.read_u16();
 		row.disguises_factions = reader.read_u8();
 		row.inverts_movement = reader.read_u8();
+		row.masks_identity = reader.read_u8();
 		rows.push_back(std::move(row));
 	}
 	if (!reader.is_valid())

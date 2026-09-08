@@ -136,6 +136,7 @@ game_settings load_game_settings(const std::filesystem::path& config_path)
 		// carried raw; the chat overlay owns the bounds and clamps these on load
 		settings.chat_log_width = game.value("chat_log_width", settings.chat_log_width);
 		settings.chat_log_height = game.value("chat_log_height", settings.chat_log_height);
+		settings.safe_attack = game.value("safe_attack", settings.safe_attack);
 	}
 	catch (const std::exception& error)
 	{
@@ -177,6 +178,7 @@ bool save_game_settings(const game_settings& settings, const std::filesystem::pa
 	game["chat_resizable"] = settings.chat_resizable;
 	game["chat_log_width"] = settings.chat_log_width;
 	game["chat_log_height"] = settings.chat_log_height;
+	game["safe_attack"] = settings.safe_attack;
 	document["game"] = std::move(game);
 
 	std::ofstream file(config_path);

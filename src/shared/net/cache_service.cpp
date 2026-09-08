@@ -11,7 +11,6 @@
 #include <array>
 #include <initializer_list>
 #include <map>
-#include <set>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -404,10 +403,11 @@ using hb::shared::db::cell_text;
 	row.magic_protection_pct = static_cast<std::uint16_t>(
 		std::clamp(magic_protection_pct, hb::shared::game::magic_protection_pct_none,
 		           hb::shared::game::magic_protection_pct_immune));
-	// THE TWO ILLUSION FLAGS (world.db `inverts_movement` 0101, `disguises_factions` 0103; spells.md 4.50
-	// items 25-28). protocol.h says of both "Both mirror a world.db status_effects column of the same
-	// name" - this is that mirror, and until it was written the fields shipped as their struct default 0
-	// forever and all four Illusion spells landed completely inert.
+	// THE THREE ILLUSION FLAGS (world.db `inverts_movement` 0101, `disguises_factions` 0103,
+	// `masks_identity` 0106; spells.md 4.50 items 25-28). protocol.h says of each "Each mirrors a
+	// world.db status_effects column of the same name" - this is that mirror, and until it was written
+	// the fields shipped as their struct default 0 forever and all four Illusion spells landed
+	// completely inert.
 	//
 	// NO PRESENCE TEST, and that is an argument rather than an omission. The SELECT is a `*`, so a column
 	// a not-yet-migrated world.db lacks is simply absent from the record and cell_int answers 0 - and 0 is
@@ -420,6 +420,9 @@ using hb::shared::db::cell_text;
 	// field is a boolean and a database older than a CHECK must not be able to put a 2 on it.
 	row.disguises_factions = static_cast<std::uint8_t>(cell_int(record, "disguises_factions") != 0 ? 1 : 0);
 	row.inverts_movement = static_cast<std::uint8_t>(cell_int(record, "inverts_movement") != 0 ? 1 : 0);
+	// The same argument a third time (world.db 0106): a boolean whose neutral value is its type's zero
+	// needs no presence test, and 0 here is the pre-migration meaning "nobody's identity is masked".
+	row.masks_identity = static_cast<std::uint8_t>(cell_int(record, "masks_identity") != 0 ? 1 : 0);
 	return row;
 }
 
@@ -529,6 +532,7 @@ bool cache_service::load(hb::shared::db::database& world, std::span<const cache_
 	m_owned.assign(owned.begin(), owned.end());
 	m_locales.assign(locales.begin(), locales.end());
 	m_entries = build(world);
+	m_recheck_cursor = 0; // everything is fresh as of now, so the sweep starts from the top
 
 	std::size_t bytes_total = 0;
 	for (const auto& [key, entry] : m_entries)
@@ -567,38 +571,71 @@ cache_sync_response cache_service::handle(const cache_sync_request& request) con
 	return response;
 }
 
-std::vector<cache_update> cache_service::recheck(hb::shared::db::database& world,
-                                                 const std::string& push_locale)
+std::vector<cache_update> cache_service::recheck_next(hb::shared::db::database& world,
+                                                      const std::string& push_locale)
 {
-	entry_map rebuilt = build(world);
-
-	std::set<cache_resource> changed;
-	for (const auto& [key, entry] : rebuilt)
-	{
-		const auto previous = m_entries.find(key);
-		if (previous == m_entries.end() || previous->second.hash != entry.hash)
-		{
-			changed.insert(key.first);
-		}
-	}
-	m_entries = std::move(rebuilt);
-
 	std::vector<cache_update> updates;
-	updates.reserve(changed.size());
-	for (const cache_resource resource : changed)
+	if (m_owned.empty())
 	{
-		const std::string locale = is_localized(resource) ? push_locale : std::string();
-		const auto found = m_entries.find({resource, locale});
-		if (found == m_entries.end())
-		{
-			continue;
-		}
-		cache_update update;
-		update.resource = static_cast<std::uint16_t>(resource);
-		update.server_hash = found->second.hash;
-		update.bytes = found->second.bytes;
-		updates.push_back(std::move(update));
+		return updates;
 	}
+	if (m_recheck_cursor >= m_owned.size())
+	{
+		m_recheck_cursor = 0; // owned set shrank under us (only load() can do that); start the sweep over
+	}
+	const cache_resource resource = m_owned[m_recheck_cursor];
+	m_recheck_cursor = (m_recheck_cursor + 1) % m_owned.size();
+
+	// ALL OF THE RESOURCE'S LOCALES ARE REBUILT TOGETHER, even though only push_locale's bytes are ever
+	// sent. That is not tidiness: `changed` has to mean "this resource's data moved", and a sweep that
+	// rebuilt one locale at a time could find a non-pushed locale changed and then push the OTHER locale's
+	// stale bytes - the whole-set recheck this replaces could not, because it rebuilt everything before it
+	// pushed anything. The slice is a resource, so that property survives.
+	bool changed = false;
+	if (!is_localized(resource))
+	{
+		resource_entry entry;
+		entry.bytes = serialize_structure(world, resource);
+		entry.hash = util::fnv1a_64(entry.bytes);
+		const auto key = std::make_pair(resource, std::string());
+		const auto previous = m_entries.find(key);
+		changed = previous == m_entries.end() || previous->second.hash != entry.hash;
+		m_entries[key] = std::move(entry);
+	}
+	else
+	{
+		const std::string_view name_space = namespace_of(resource);
+		for (const std::string& locale : m_locales)
+		{
+			const std::vector<localization_row> rows = load_localization_rows(world, name_space, locale);
+			resource_entry entry;
+			entry.bytes = serialize_localization_blob(rows);
+			entry.hash = util::fnv1a_64(entry.bytes);
+			const auto key = std::make_pair(resource, locale);
+			const auto previous = m_entries.find(key);
+			if (previous == m_entries.end() || previous->second.hash != entry.hash)
+			{
+				changed = true;
+			}
+			m_entries[key] = std::move(entry);
+		}
+	}
+	if (!changed)
+	{
+		return updates; // the common case: no data edit since this resource's last pass
+	}
+
+	const std::string locale = is_localized(resource) ? push_locale : std::string();
+	const auto found = m_entries.find({resource, locale});
+	if (found == m_entries.end())
+	{
+		return updates; // the pushed locale is not one this service loaded; nothing to send
+	}
+	cache_update update;
+	update.resource = static_cast<std::uint16_t>(resource);
+	update.server_hash = found->second.hash;
+	update.bytes = found->second.bytes;
+	updates.push_back(std::move(update));
 	return updates;
 }
 
@@ -644,36 +681,56 @@ bool cache_service::self_test_status_effect_projection()
 	// This is the assertion that says the two reads are safe without a record.find() guard, and it is the
 	// line that would fail first if a later edit made either flag's neutral value something other than 0.
 	const status_effect_cache_row unmigrated = project_status_effect_row(seeded({}), protection_none);
-	check(unmigrated.disguises_factions == 0 && unmigrated.inverts_movement == 0,
-	      "status projection: a record missing both illusion columns reads 0 (the pre-migration meaning)");
+	check(unmigrated.disguises_factions == 0 && unmigrated.inverts_movement == 0 &&
+	          unmigrated.masks_identity == 0,
+	      "status projection: a record missing every illusion column reads 0 (the pre-migration meaning)");
 
 	// --- AND A SEEDED 1 REACHES THE ROW, WHICH IS THE BUG THIS TEST WAS WRITTEN FOR ---
 	//
 	// Pinned SEPARATELY per flag, in both directions, because the failure the loader actually had was not
 	// a wrong value - it was no read at all, and a single both-flags-set case would also pass if one of
 	// the two reads were later deleted or if both were wired to the same column.
-	const status_effect_cache_row disguise =
-		project_status_effect_row(seeded({{"disguises_factions", 1}, {"inverts_movement", 0}}),
-		                          protection_none);
-	check(disguise.disguises_factions == 1 && disguise.inverts_movement == 0,
+	const status_effect_cache_row disguise = project_status_effect_row(
+		seeded({{"disguises_factions", 1}, {"inverts_movement", 0}, {"masks_identity", 0}}),
+		protection_none);
+	check(disguise.disguises_factions == 1 && disguise.inverts_movement == 0 &&
+	          disguise.masks_identity == 0,
 	      "status projection: a seeded disguises_factions reaches the cache row, and only it");
-	const status_effect_cache_row mirrored =
-		project_status_effect_row(seeded({{"disguises_factions", 0}, {"inverts_movement", 1}}),
-		                          protection_none);
-	check(mirrored.inverts_movement == 1 && mirrored.disguises_factions == 0,
+	const status_effect_cache_row mirrored = project_status_effect_row(
+		seeded({{"disguises_factions", 0}, {"inverts_movement", 1}, {"masks_identity", 0}}),
+		protection_none);
+	check(mirrored.inverts_movement == 1 && mirrored.disguises_factions == 0 &&
+	          mirrored.masks_identity == 0,
 	      "status projection: a seeded inverts_movement reaches the cache row, and only it");
-	const status_effect_cache_row honest =
-		project_status_effect_row(seeded({{"disguises_factions", 0}, {"inverts_movement", 0}}),
-		                          protection_none);
-	check(honest.disguises_factions == 0 && honest.inverts_movement == 0,
+	// world.db 0106. Pinned in isolation for the same reason the other two are - the failure this whole
+	// self-test exists for was a MISSING READ, and a case that set several flags at once would still pass
+	// with one of the reads deleted or two of them wired to the same column.
+	const status_effect_cache_row masked = project_status_effect_row(
+		seeded({{"disguises_factions", 0}, {"inverts_movement", 0}, {"masks_identity", 1}}),
+		protection_none);
+	check(masked.masks_identity == 1 && masked.disguises_factions == 0 && masked.inverts_movement == 0,
+	      "status projection: a seeded masks_identity reaches the cache row, and only it");
+	// THE SHAPE 0106 ACTUALLY SEEDS ON `illusion` (16), and the reason masks_identity is a second flag
+	// rather than a wider enum on the first: Illusion is a strict SUPERSET of Confusion (the 1999 notify
+	// strings, Client/Game.cpp:39302-39318), so the two flags must COMPOSE on one row. A projection that
+	// treated them as alternatives would pass every isolated case above and still break the actual seed.
+	const status_effect_cache_row illusion = project_status_effect_row(
+		seeded({{"disguises_factions", 1}, {"inverts_movement", 0}, {"masks_identity", 1}}),
+		protection_none);
+	check(illusion.disguises_factions == 1 && illusion.masks_identity == 1,
+	      "status projection: illusion's disguises_factions and masks_identity compose on one row");
+	const status_effect_cache_row honest = project_status_effect_row(
+		seeded({{"disguises_factions", 0}, {"inverts_movement", 0}, {"masks_identity", 0}}),
+		protection_none);
+	check(honest.disguises_factions == 0 && honest.inverts_movement == 0 && honest.masks_identity == 0,
 	      "status projection: an explicitly 0 illusion column stays 0");
 
 	// A value world.db's CHECK forbids but an older database can still hold. The wire field is a boolean;
 	// anything non-zero must arrive as exactly 1 rather than travelling as itself.
-	const status_effect_cache_row odd =
-		project_status_effect_row(seeded({{"disguises_factions", 2}, {"inverts_movement", -1}}),
-		                          protection_none);
-	check(odd.disguises_factions == 1 && odd.inverts_movement == 1,
+	const status_effect_cache_row odd = project_status_effect_row(
+		seeded({{"disguises_factions", 2}, {"inverts_movement", -1}, {"masks_identity", 7}}),
+		protection_none);
+	check(odd.disguises_factions == 1 && odd.inverts_movement == 1 && odd.masks_identity == 1,
 	      "status projection: a non-zero illusion column normalizes to exactly 1");
 
 	// --- THE SIX FIELDS THAT WERE ALREADY THERE, so appending two did not disturb a neighbour ---
@@ -688,26 +745,52 @@ bool cache_service::self_test_status_effect_projection()
 	// --- THE LAST HOP: THE BYTES A CLIENT ACTUALLY PARSES ---
 	//
 	// The projection being right is only half the path. This runs the row through the same codec the cache
-	// blob uses and reads it back, so the two flags are pinned at their real offsets - appended after
-	// magic_protection_pct, two trailing u8. A codec edit that inserted a field ahead of them, or dropped
-	// one of the two reads, would leave the loader correct and the client still deceived by nothing.
+	// blob uses and reads it back, so the three flags are pinned at their real offsets - appended after
+	// magic_protection_pct, three trailing u8 in declaration order (disguises_factions, inverts_movement,
+	// masks_identity). A codec edit that inserted a field ahead of them, or dropped one of the three
+	// reads, would leave the loader correct and the client still deceived by nothing.
+	//
+	// AND THE SIZE IS ASSERTED, not merely the values, because this row is SHARED CODE THAT LINKS INTO
+	// THE WORLD SERVER: widening it is a packet-contract change. On 2026-09-08 a client-only widening
+	// left the server writing narrow rows, the client's parser ran off the end and returned {}, and the
+	// status catalogue went from 18 rows to 0 with no error anywhere. A round trip alone cannot see that
+	// - both halves of it move together - so the byte count is written down here as the number the other
+	// side must parse.
 	status_effect_cache_row both = disguise;
 	both.inverts_movement = 1;
+	both.masks_identity = 1;
 	both.magic_protection_pct = 40;
-	const std::vector<status_effect_cache_row> parsed =
-		parse_status_effects_blob(serialize_status_effects_blob({both}));
+	const std::vector<std::uint8_t> blob = serialize_status_effects_blob({both});
+	// u16 count + u16 id + two length-prefixed strings + u8 positive + i32 defense + u16 protection +
+	// three u8 flags. The strings are what they are seeded as above, so this is an exact number.
+	const std::size_t expected_bytes = sizeof(std::uint16_t) + sizeof(std::uint16_t) +
+	                                   sizeof(std::uint16_t) + both.internal_name.size() +
+	                                   sizeof(std::uint16_t) + both.display_id.size() +
+	                                   sizeof(std::uint8_t) + sizeof(std::int32_t) +
+	                                   sizeof(std::uint16_t) + 3 * sizeof(std::uint8_t);
+	check(blob.size() == expected_bytes,
+	      "status blob: one row is exactly the three-flag byte layout the client must parse");
+	const std::vector<status_effect_cache_row> parsed = parse_status_effects_blob(blob);
 	check(parsed.size() == 1, "status blob: one row in, one row out");
 	if (parsed.size() == 1)
 	{
-		check(parsed.front().disguises_factions == 1 && parsed.front().inverts_movement == 1,
-		      "status blob: both illusion flags survive the round trip to the client's parser");
+		check(parsed.front().disguises_factions == 1 && parsed.front().inverts_movement == 1 &&
+		          parsed.front().masks_identity == 1,
+		      "status blob: all three illusion flags survive the round trip to the client's parser");
 		check(parsed.front().id == both.id && parsed.front().internal_name == both.internal_name &&
 		          parsed.front().display_id == both.display_id &&
 		          parsed.front().positive == both.positive &&
 		          parsed.front().defense_bonus == both.defense_bonus &&
 		          parsed.front().magic_protection_pct == both.magic_protection_pct,
-		      "status blob: every field ahead of the two flags keeps its offset");
+		      "status blob: every field ahead of the three flags keeps its offset");
 	}
+	// A row that sets ONLY masks_identity, so the flag cannot be riding on a neighbour's byte.
+	const std::vector<status_effect_cache_row> parsed_masked =
+		parse_status_effects_blob(serialize_status_effects_blob({masked}));
+	check(parsed_masked.size() == 1 && parsed_masked.front().masks_identity == 1 &&
+	          parsed_masked.front().disguises_factions == 0 &&
+	          parsed_masked.front().inverts_movement == 0,
+	      "status blob: masks_identity alone survives the round trip, and only it");
 
 	return ok;
 }

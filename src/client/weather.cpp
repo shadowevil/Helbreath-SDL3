@@ -2,9 +2,13 @@
 
 #include "ui_effects.h" // make_ring / make_cloud_puff / make_shaft, and the shared glow_falloff profile
 
+#include "shared/util/claude_testing.h" // DEF_CLAUDE_TESTING - the strike-placement debug line only
+#include "shared/util/log.h"
+
 #include <algorithm>
 #include <cmath>
-#include <limits>
+#include <numbers>
+#include <vector>
 
 namespace hb::client
 {
@@ -245,6 +249,31 @@ constexpr int strike_subdivisions = 5;          // 2 points -> 33
 constexpr double strike_jitter_pixels = 86.0;   // the first break's sideways throw
 constexpr double strike_jitter_falloff = 0.55;  // and how much smaller each pass gets
 constexpr double lightning_collision_fraction = 0.75; // how deeply clouds must overlap to "collide"
+// WHERE A STRIKE IS ALLOWED TO LAND, as a RING around the view centre rather than a point.
+//
+// The view centre IS the player - the camera anchors them at 320,248 of the 640x480 view - and two
+// separate faults both delivered bolts straight onto their tile (user, 2026-09-08: "the lightning
+// strikes from weather has striked the same spot (my tile) like 4-5 times"). A sky with no colliding
+// pair fell back to the view centre EXACTLY; a sky with pairs took the one whose midpoint was NEAREST
+// the view centre, which barely changes from strike to strike because clouds drift at 14 px/s and
+// strikes come 6-16 s apart. The ring answers the first, the random draw in begin_strike answers the
+// second, and neither touches WHERE lightning comes from - it is still born where two clouds collide
+// (design/decisions/shadows/sky-and-weather.md), only which collision is chosen has changed.
+//
+// All of these are FRACTIONS OF THE VIEW rather than pixel counts. The world view is 640x480 scaled by
+// the camera zoom, so a raw number would quietly mean something different at 2x; the reference is the
+// view's HALF-DIAGONAL (400 px at zoom 1), which is the one length that is already a radius.
+constexpr double lightning_near_exclusion_fraction = 0.35; // 140 px at zoom 1: never on the viewer
+constexpr double lightning_far_reach_fraction = 1.25;      // 500 px: far enough out to still be seen
+// And how far apart two CONSECUTIVE strikes must be. A random draw can still land twice in the same
+// place by chance, and one unlucky pair of rolls is indistinguishable from the old deterministic bug to
+// whoever is watching the sky - so the last strike's spot is remembered and excluded.
+constexpr double lightning_restrike_exclusion_fraction = 0.30; // 120 px at zoom 1
+// How many times the no-collision fallback re-rolls its scatter to clear that exclusion before taking
+// the last roll anyway. Bounded on purpose: the ring is wide enough that the first roll clears it
+// nearly always, and a loop that cannot end has no business on a per-strike path.
+constexpr int lightning_scatter_attempts = 4;
+constexpr double lightning_scatter_full_turn = 2.0 * std::numbers::pi; // the scatter's bearing range
 // How bright the strike reads at its centre at peak, on the 0..1 scale the rest of the lighting uses.
 // It lit the scene and cast shadows through this; now it is only the envelope the ambient director
 // tests for a rising edge, and it is kept in those units so the strike still describes itself the way
@@ -474,22 +503,45 @@ void weather_system::begin_strike()
 {
 	m_flash_age_seconds = 0.0;
 	m_flash_fade_seconds = m_rng.range_real(lightning_dim_min_seconds, lightning_dim_max_seconds);
-	// lightning is born where clouds COLLIDE: scan the drifting pairs for overlapping clusters and
-	// strike at the colliding pair's midpoint nearest the view center, sized off the bigger of the
-	// two clouds. A sky with no colliding pair (or no clouds at all) falls back to the view center
-	// with a typical doubled-cloud reach, so a storm never goes silent.
+	// LIGHTNING IS STILL BORN WHERE CLOUDS COLLIDE: scan the drifting pairs for overlapping clusters,
+	// take each colliding pair's midpoint as a CANDIDATE, and strike at one of them, sized off the
+	// bigger of the two clouds. What changed is which candidate (see the ring constants above): the
+	// strike used to be the minimum over that set - the pair nearest the view centre - which is the
+	// same pair for several strikes running because clouds drift far slower than strikes arrive, and
+	// the empty set fell through to the view centre itself, which is the player. Now the set is
+	// filtered to a ring the viewer is not standing in, one member is DRAWN AT RANDOM, and an empty
+	// set scatters on that same ring instead of pinning to the middle of it.
 	const double view_center_x = m_view_left + m_view_width * 0.5;
 	const double view_center_y = m_view_top + m_view_height * 0.5;
+	// The ring, in world px, off the view's half-diagonal so it tracks the camera zoom.
+	const double view_reach =
+		std::hypot(static_cast<double>(m_view_width), static_cast<double>(m_view_height)) * 0.5;
+	const double near_limit = view_reach * lightning_near_exclusion_fraction;
+	const double far_limit = view_reach * lightning_far_reach_fraction;
+	const double restrike_exclusion = view_reach * lightning_restrike_exclusion_fraction;
+	// Far enough from the last bolt to read as a different one. Vacuously true for the first strike of
+	// a storm, which has nothing to be too close to.
+	const auto clears_last_strike = [this, restrike_exclusion](double x, double y)
+	{
+		return !m_has_last_strike
+		       || std::hypot(x - m_last_strike_x, y - m_last_strike_y) >= restrike_exclusion;
+	};
 	constexpr double fallback_extent = cloud_spread_x + cloud_puff_radius_max;
-	double best_x = view_center_x;
-	double best_y = view_center_y;
-	double best_extent = fallback_extent;
-	double best_distance = std::numeric_limits<double>::max();
 	const double drift = m_drift_seconds * cloud_drift_speed;
 	// separations below are wrap-aware: the file-local wrap_delta, shared with the coverage sampler
 	// (it used to be a private lambda here and a second identical one there)
 	// only clouds that are substantially materialized can collide (half presence or better)
 	constexpr float collision_presence_floor = 0.5f;
+	// A plain local, on the same reasoning build_strike_path's `broken` gives: this runs once per
+	// strike, every 6-16 seconds, so a member reused across calls saves an allocation nobody is making
+	// often enough to notice.
+	struct strike_candidate
+	{
+		double x;
+		double y;
+		double extent;
+	};
+	std::vector<strike_candidate> candidates;
 	for (std::size_t i = 0; i < m_cloud_blobs.size(); ++i)
 	{
 		const cloud& first = m_cloud_blobs[i];
@@ -516,7 +568,10 @@ void weather_system::begin_strike()
 			{
 				continue; // drifting past each other, not colliding
 			}
-			// the collision midpoint, placed at its pattern instance nearest the view center
+			// The collision midpoint, placed at its pattern instance nearest the view centre. This part
+			// is NOT the bias - the cloud field tiles every 4096 px, so every collision has infinitely
+			// many instances and only the nearest one could ever be on screen. The bias was taking the
+			// minimum over the pairs afterwards, which is what the ring and the draw below replace.
 			const double mid_raw_x = first_x + delta_x * 0.5;
 			const double mid_raw_y = first_y + delta_y * 0.5;
 			const double mid_x =
@@ -524,18 +579,56 @@ void weather_system::begin_strike()
 			const double mid_y =
 				mid_raw_y + cloud_pattern_period * std::round((view_center_y - mid_raw_y) / cloud_pattern_period);
 			const double distance = std::hypot(mid_x - view_center_x, mid_y - view_center_y);
-			if (distance < best_distance)
+			if (distance < near_limit || distance > far_limit || !clears_last_strike(mid_x, mid_y))
 			{
-				best_distance = distance;
-				best_x = mid_x;
-				best_y = mid_y;
-				best_extent = std::max(first.extent, second.extent);
+				continue; // on the viewer, off past the horizon, or where the last bolt already went
+			}
+			candidates.push_back(strike_candidate{mid_x, mid_y, std::max(first.extent, second.extent)});
+		}
+	}
+	double strike_x = 0.0;
+	double strike_y = 0.0;
+	double strike_extent = fallback_extent;
+	if (!candidates.empty())
+	{
+		const auto drawn =
+			static_cast<std::size_t>(m_rng.range(0, static_cast<int>(candidates.size()) - 1));
+		strike_x = candidates[drawn].x;
+		strike_y = candidates[drawn].y;
+		strike_extent = candidates[drawn].extent;
+	}
+	else
+	{
+		// NO QUALIFYING COLLISION, and this is the branch that used to strike the player. A thin or
+		// fading storm has no pair at half presence or better, so it took this path every time and put
+		// every bolt on the same tile. Scatter on the ring instead: a bearing and a radius, re-rolled a
+		// bounded number of times if it lands on top of the last one.
+		for (int attempt = 0; attempt < lightning_scatter_attempts; ++attempt)
+		{
+			const double bearing = m_rng.range_real(0.0, lightning_scatter_full_turn);
+			const double radius = m_rng.range_real(near_limit, far_limit);
+			strike_x = view_center_x + std::cos(bearing) * radius;
+			strike_y = view_center_y + std::sin(bearing) * radius;
+			if (clears_last_strike(strike_x, strike_y))
+			{
+				break;
 			}
 		}
 	}
-	m_flash_x = static_cast<float>(best_x);
-	m_flash_y = static_cast<float>(best_y);
-	m_flash_radius = static_cast<float>(best_extent * lightning_flash_cloud_scale);
+	m_flash_x = static_cast<float>(strike_x);
+	m_flash_y = static_cast<float>(strike_y);
+	m_flash_radius = static_cast<float>(strike_extent * lightning_flash_cloud_scale);
+	m_last_strike_x = strike_x;
+	m_last_strike_y = strike_y;
+	m_has_last_strike = true;
+#ifdef DEF_CLAUDE_TESTING
+	// The one thing that makes this fault checkable rather than a matter of watching the sky: a dozen
+	// strikes should print a dozen different spots, none of them the view centre.
+	hb::log::debug("lightning strike at ({:.0f}, {:.0f}) - {} candidate(s), view centre ({:.0f}, "
+	               "{:.0f}), offset {:.0f} px",
+	               strike_x, strike_y, candidates.size(), view_center_x, view_center_y,
+	               std::hypot(strike_x - view_center_x, strike_y - view_center_y));
+#endif
 	build_strike_path();
 }
 

@@ -183,7 +183,16 @@ private:
 		std::string name;
 		std::string map_name; // the map the character is on (for move validation against its tiles)
 		hb::shared::game::player entity;
-		double last_move_seconds = 0.0;   // monotonic time of the last accepted step (anti-speedhack floor)
+		double last_move_seconds = 0.0;   // monotonic time of the last accepted step (diagnostics + the
+		                                  // settle collapse a warp does; NOT the anti-speedhack test)
+		// THE ANTI-SPEEDHACK BUDGET: the earliest arrival time at which the next step may be accepted.
+		// It is a token bucket, not a minimum gap - an accepted step pushes it forward by one movement
+		// floor from wherever it already stood, but never from further back than move_burst_steps floors
+		// behind real time. So a player who has been walking normally carries a small banked allowance
+		// and a burst of steps arriving together (a server hitch, a network stall) spends it instead of
+		// being refused, while the sustained rate stays bounded at one step per floor exactly as before.
+		// See move_burst_steps in world_runtime.cpp for the report this came out of.
+		double move_ready_at_seconds = 0.0;
 		double settled_at_seconds = 0.0;  // time the player's current step finishes sliding onto its tile;
 		                                  // creatures only strike a target that is fully settled (not gliding)
 		// THE TILE THIS PLAYER IS STEPPING OFF (spells.md 4.4b). entity.tile_x/y is already the DESTINATION
@@ -574,13 +583,25 @@ private:
 	                   double now);
 
 	void accept_clients();
-	void service_clients(double now);
+	// Flushes queued messages and drains + dispatches incoming client packets. tick_now is the tick's
+	// opening timestamp (used for the hitch report only); every REQUEST is handled against its own
+	// freshly-sampled arrival time, because a request serviced at the end of a slow tick did not arrive
+	// when that tick started - see the comment at the sampling site.
+	void service_clients(double tick_now);
 	[[nodiscard]] hb::shared::net::world_enter_response handle_world_enter(
 		client_session& session, const hb::shared::net::world_enter_request& request);
 	// Validates a client's one-tile step against the authoritative state (origin match, adjacency,
-	// standable destination, not occupied by another entity, anti-speedhack floor) and queues a confirm
-	// or a snap-back reject. now is the current monotonic loop time in seconds.
+	// standable destination, not occupied by another entity, the anti-speedhack budget) and queues a
+	// confirm or a snap-back reject. now is when the request ARRIVED, not when its tick opened.
 	void handle_move(client_session& session, const hb::shared::net::move_request& request, double now);
+	// This session's movement floor right now: the base floor stretched by any slowing status. One place,
+	// because the budget test, the budget stamp and the revive/resurrect reset must all use the same number.
+	[[nodiscard]] double move_floor_of(const client_session& session) const;
+	// Charge one step to the anti-speedhack budget and stamp the step clocks. Called by EVERY path that
+	// moves a player a tile - the ordinary step and the critical's dash lunge - so the budget cannot be
+	// side-stepped by a movement that is not a walk. floor_seconds is this session's move_floor_of(), taken
+	// as an argument because handle_move has already composed the status gates it comes from.
+	static void spend_move_budget(client_session& session, double now, double floor_seconds);
 
 	// --- entity streaming / area of interest ---
 	// True when two tiles on the same map are within the interest radius (Chebyshev). The primitive
@@ -1189,19 +1210,11 @@ private:
 		bool blocks_attack = false;
 		bool blocks_cast = false;
 		bool blocks_pickup = false;
-		// --- world.db 0101, and the first member of this struct that is NOT a permission ---
-		//
-		// The signed percentage-point shift this entity's live statuses put on the CAST-SUCCESS ROLL
-		// (Confusion #62 / Mass Confusion #71, spells.md 4.50 items 23-24). Negative is the affliction.
-		// It rides in this struct rather than a query of its own for the reason the struct exists: the
-		// release gate already walks the vector for blocks_cast, and asking a second time is how a
-		// per-cast sweep gets expensive.
-		//
-		// IT SUMS (see fold_action_gates), which is the third composition rule in this file and matches
-		// status_defense_bonus. Percentage POINTS add; the speed FACTOR beside it multiplies. Nothing is
-		// clamped here - the roll's own spell_success_min_pct floor is what stops any pile of confusions
-		// making a cast certain to fail, and it applies once, to the finished chance.
-		int cast_success_modifier_pct = 0;
+		// EVERY MEMBER OF THIS STRUCT IS NOW A PERMISSION AGAIN, and that is a fact worth stating rather
+		// than leaving to be noticed. world.db 0101 added `cast_success_modifier_pct` here, a signed
+		// percentage-point shift on the cast-success roll and the only NON-permission this struct ever
+		// held; 0106 removed its last author and, with it, every C++ consumer. See fold_action_gates for
+		// what a future quantity has to do differently.
 		// Is this entity HIDDEN FROM ENEMIES (Invisibility #32, spells.md 4.50 item 20)? Read by the entity
 		// streamer, which then never tells an enemy observer the subject exists. An OR like the four
 		// permissions above: one concealing status is enough, and no second status can hand visibility
@@ -1220,6 +1233,9 @@ private:
 	// is a permission and a factor is a quantity, so one is a disjunction and the other a product, and
 	// keeping them in two functions is what stops a future reader "unifying" them. `speed_scale` is left
 	// untouched here: fold_speed_factor owns it, and it is inverted exactly once by speed_scale_of.
+	//
+	// EVERY FIELD IT FOLDS IS NOW A PERMISSION - see the definition for why that is a hazard rather than a
+	// simplification, and for what a future QUANTITY in this struct must do instead of an OR.
 	//
 	// PURE and static so self_test_status_gate_composition() can drive it with synthetic definitions and
 	// no world - which is the only way to reach a two-status case at all, since Hold Person, Paralyze and
@@ -1516,6 +1532,12 @@ private:
 	// entity is wholly on its destination, which is what every settled or never-moved entity reports.
 	[[nodiscard]] static double step_occupancy(int dest_x, int dest_y, int from_x, int from_y, double started,
 	                                           double ends, int x, int y, double now);
+	// THE ANTI-SPEEDHACK BUDGET'S ONE LINE OF ARITHMETIC, pulled out so the rule has a single definition
+	// the self-test can drive. A step arriving at `now` is admitted when `now >= ready_at`; this returns
+	// where the budget stands after charging it. The clamp is the bucket's ceiling: the budget is pushed
+	// forward from wherever it stood, but never from further back than move_burst_steps floors behind
+	// real time, so idling banks an allowance of exactly that size and no more.
+	[[nodiscard]] static double advance_move_budget(double ready_at, double now, double floor_seconds);
 
 public:
 #ifdef DEF_CLAUDE_TESTING
@@ -1526,6 +1548,16 @@ public:
 	// 'self-test FAIL' line per case, in the shape app.cpp's run_self_test already uses, and returns
 	// whether every case passed.
 	[[nodiscard]] static bool self_test_step_occupancy();
+	// THE ANTI-SPEEDHACK BUDGET, which is the rule a play session is least able to judge and the one that
+	// already shipped wrong. Its two halves pull against each other - refuse a client stepping faster than
+	// a human can, accept a human whose steps ARRIVED bunched because the server or the network held them -
+	// and both failures are quiet: too strict rubber-bands an honest player a few times a minute (the
+	// report this came out of), too loose lets a speedhacker walk at double speed and looks like nothing at
+	// all from inside the game. So the cases are pinned here: a normal run cadence never refused over a long
+	// walk, a burst after a stall accepted up to the allowance and refused past it, a sustained flood held
+	// to the floor's own rate, and a slowing status stretching all of it by the same factor. Pure: a budget,
+	// a floor and a list of arrival times, no world and no session.
+	[[nodiscard]] static bool self_test_move_rate_budget();
 	// THE WEIGHTED PICK-ONE, checked at its boundaries rather than by sampling. Create Food's whole point is
 	// a 50/50 between two items, and a walk that is off by one still LOOKS plausible over a handful of casts
 	// - so the ticket range is driven exhaustively instead, where a skew is arithmetic rather than luck.
@@ -2238,8 +2270,19 @@ private:
 	double m_last_world_save_seconds = 0.0; // monotonic time of the last periodic world save
 	double m_last_respawn_seconds = 0.0;    // monotonic time of the last respawn refill pass
 	double m_last_sim_seconds = 0.0;        // monotonic time of the last simulation step (gated to tick_interval)
-	double m_last_cache_recheck_seconds = 0.0; // monotonic time of the last cache data re-hash (force-push)
+	double m_last_cache_recheck_seconds = 0.0; // monotonic time of the last cache SLICE (one resource of the
+	                                           // force-push sweep; see cache_service::recheck_next)
 	double m_last_clock_push_seconds = 0.0;    // monotonic time of the last world_clock broadcast
+	// WHAT THE LAST TICK SPENT before it got round to servicing clients, per phase, in seconds. Written by
+	// run() and read only by the hitch warning in service_clients, which reports them when the tick ran
+	// long. They exist because the fault they were added for - a repeating stall that surfaced as spurious
+	// movement rejections - could not be attributed from the log at all: every line in it was on time, and
+	// only arithmetic across two of them showed that the loop's own clock had fallen behind. A phase that
+	// did not run this tick reads 0.
+	double m_phase_sim_seconds = 0.0;
+	double m_phase_cache_seconds = 0.0;
+	double m_phase_sky_seconds = 0.0;
+	double m_phase_resolver_seconds = 0.0;
 	// per-spawn respawn countdown: spawn_id -> earliest time its next instance may roll (set when the spawn
 	// is first noticed under its limit; absent = at limit / not counting down).
 	std::unordered_map<int, double> m_spawn_respawn_time;

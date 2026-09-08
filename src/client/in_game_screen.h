@@ -406,6 +406,12 @@ private:
 		// a vector because a draw_item is sorted every frame and a container member would be copied on
 		// every swap.
 		int worn_index = -1;
+		// ILLUSION'S APPEARANCE SWAP (world.db 0106 `masks_identity`): true when `entity` no longer points
+		// at the streamed body at all but at a stand-in from m_disguise_pool wearing the LOCAL player's
+		// look. Carried as a flag rather than inferred, because the worn-gear resolve below has to answer
+		// "whose equipment" and the stand-in keeps the real entity's id - so a lookup by id would hand
+		// back the gear the disguise is meant to hide.
+		bool disguised = false;
 		int shadow_source = celestial_shadow_source; // index into the controller's emitters, or celestial
 		// strength 0 by default, which is also how "this renderable casts nothing" is carried - a ground
 		// item and a rain streak never resolve a caster point, so they never get a projection
@@ -817,12 +823,16 @@ private:
 	// two named accessors rather than one with a bool parameter, so a call site says which rule it takes
 	// without anyone having to open the accessor to find out:
 	//
-	//   melee_safe_attack_armed() = m_safe_attack && !ctrl_down   the latch, with Ctrl as a one-swing override
-	//   spell_safe_attack_armed() = m_safe_attack                 the latch ALONE; a held Ctrl changes nothing
+	//   melee_safe_attack_armed() = game.safe_attack && !ctrl_down   the latch, Ctrl as a one-swing override
+	//   spell_safe_attack_armed() = game.safe_attack                 the latch ALONE; a held Ctrl does nothing
 	//
 	// A player therefore turns safe mode off with Ctrl+A and casts on themselves or an ally with no
 	// modifier held. Holding Ctrl to self-cast was the complaint that produced this split: Ctrl is the
 	// melee momentary override and nothing else.
+	//
+	// Both read game_settings::safe_attack, which is PERSISTED and now starts OFF (2026-09-08), so out of
+	// the box both return false and neither an ally swing nor a self-cast asks for anything. Nothing about
+	// the two rules moved - only where the value lives and what it starts as.
 	[[nodiscard]] bool melee_safe_attack_armed() const;
 	[[nodiscard]] bool spell_safe_attack_armed() const;
 	// Whether a swing would be no-op'd by the zone: the whole map's damage flag, or a no-damage pad under
@@ -904,6 +914,27 @@ private:
 	{
 		return local_status_flag_active(&hb::shared::net::status_effect_cache_row::inverts_movement);
 	}
+	// Illusion #80 / Mass Illusion #90 (world.db 0106 `masks_identity`): while this holds, every OTHER
+	// PLAYER is drawn wearing the LOCAL player's own appearance and gear, and their nameplate name line
+	// reads the masked placeholder instead of who they are. See disguised_body for the swap and
+	// draw_entity_overlays for the name.
+	[[nodiscard]] bool illusion_masks_identity() const
+	{
+		return local_status_flag_active(&hb::shared::net::status_effect_cache_row::masks_identity);
+	}
+	// The stand-in body a disguised remote PLAYER is drawn from: `subject`'s pose (tile, slide, facing,
+	// action and animation clock) wearing the LOCAL player's appearance. `slot` indexes m_disguise_pool,
+	// which owns the copies for the frame - build_draw_items hands out consecutive slots.
+	//
+	// THE APPEARANCE IS READ LIVE, WHICH DIVERGES FROM 1999 ON PURPOSE. _SetIlusionEffect
+	// (reference/original/Client/Game.cpp:22499) SNAPSHOT the source's look once, when the status landed,
+	// because its source was an arbitrary entity handle that could walk out of view and stop being
+	// readable. Ours cannot: the source is always the viewer themself, who is by definition present and
+	// known every frame. Reading it live is strictly simpler - no snapshot to take, hold or invalidate -
+	// and it cannot go stale, so a victim who changes armour mid-illusion sees the crowd change with them
+	// instead of the disguise silently drifting off their real appearance.
+	[[nodiscard]] const hb::shared::game::entity* disguised_body(const hb::shared::game::player& subject,
+	                                                             std::size_t slot);
 	// Reflect a goal tile through the player: goal' = p + (p - goal). Returns the tile unchanged when no
 	// inverting status is live, so a call site reads as "the player asked for this" either way.
 	[[nodiscard]] hb::shared::game::tile_coord illusion_mirror_goal(
@@ -912,6 +943,19 @@ private:
 	// the nameplate and nothing else - see the definition for why the attack cursor stays honest.
 	[[nodiscard]] hb::shared::game::combatant_identity viewed_identity_of(
 		const hb::shared::game::entity& subject, bool is_player) const;
+	// THE TWO LINES OF THE HOVER NAMEPLATE, AS TEXT. Both the draw and the agent-bridge probe resolve
+	// through these rather than each building the string themselves - a probe that reported a plate the
+	// screen was not drawing would be worse than no probe, and there is no way to read a nameplate out of
+	// a screenshot to catch the drift.
+	//
+	// Line 1: a player's own name, a creature's localized kind name - or the masked placeholder when the
+	// viewer carries `masks_identity` and the subject is a player. Empty when nothing resolves.
+	[[nodiscard]] std::string plate_name_of(const remote_entity& remote) const;
+	// Line 2: the allegiance label - or 1999's "(Unknown)" when the viewer carries `disguises_factions`,
+	// in which case no relationship is computed at all. The caller picks the colour (name_color_unknown
+	// against the three relationship colours), because only the honest line has a relationship to tint by.
+	[[nodiscard]] std::string plate_allegiance_of(const hb::shared::game::entity& subject,
+	                                              bool is_player) const;
 	// When the current step's slide completes, start the next step of the planned path (re-pathing if
 	// the next tile became unwalkable). Idles when the path is exhausted.
 	void advance_along_path();
@@ -1238,11 +1282,12 @@ private:
 	// (melee_safe_attack_armed()) - and a swing is all it means: a cast reads this latch on its own
 	// (spell_safe_attack_armed()).
 	//
-	// TRUE IS THE DEFAULT AND THE SAFE VALUE (spells.md 4.58): a fresh player is protected from their own
-	// area spells and from their allies until they choose otherwise. Nothing persists it - the mode is
-	// client-held and re-defaults to ON at every login, which is deliberate: the dangerous setting is
-	// never inherited from a previous session.
-	bool m_safe_attack = true;
+	// THE LATCH ITSELF IS NO LONGER A MEMBER HERE. It moved to game_settings::safe_attack (the "game"
+	// section of client.json) because a member of this screen cannot outlive the screen: it was re-seeded
+	// from a literal every time the in-game screen was constructed, so every login threw the player's
+	// choice away and the user read that as the setting not being retained (2026-09-08). Nothing is
+	// mirrored back into a member here on purpose - one copy, in the settings struct, is what makes the
+	// loaded value the value the very first frame draws from.
 
 	// click-to-move: the remaining planned steps (excludes the tile the player is on), the index of the
 	// next one to step into, and the standing destination (kept so a held mouse can re-path toward the
@@ -1675,6 +1720,14 @@ private:
 	// entries it reuses instead of freeing them, which is what stops a screen of players re-allocating a
 	// list per player per frame. Rebuilt every frame with m_draw_items and never read across frames.
 	std::vector<std::vector<equipped_visual>> m_worn_pool;
+	// ILLUSION'S STAND-IN BODIES (draw_item::disguised). One entry per disguised player on screen this
+	// frame, each a copy of that player's own pose wearing the local player's look, so the sprite pass,
+	// the shadow pass and the depth stamp all read one consistent disguised body rather than three
+	// versions of the swap. unique_ptr rather than a plain vector of players because draw_item holds a
+	// RAW POINTER into this pool and the pool grows as more disguised players come into view - a
+	// vector<player> would reallocate and leave every earlier item pointing at freed storage.
+	// Rebuilt with m_draw_items every frame and never read across frames.
+	std::vector<std::unique_ptr<hb::shared::game::player>> m_disguise_pool;
 	// Resolved ONCE per aura display_id, the first frame that aura is seen, and never again: every lookup
 	// into effects.json is keyed by string and allocates, and this one would otherwise run per aura per
 	// entity per frame. unordered_map is chosen for its POINTER STABILITY - m_status_auras below holds a

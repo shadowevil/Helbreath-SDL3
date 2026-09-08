@@ -1,4 +1,4 @@
-## Magic arrives - thirty-four spells, wards you can stand in, and storms that hit whoever is actually standing in them
+## Magic arrives - sixty-four spells, fields that burn whoever stands in them, and magic you can see on a body
 
 **Added**
 - Spells are real, and there are thirty-four - the fire, lightning and ice families, the healing and stamina spells, Create Food, Poison and Cure, Tremor, Cancellation, and four protections.
@@ -27,6 +27,7 @@
 - **Broken equipment comes off, and stops helping you before it does.** A worn item at zero durability no longer quietly gives its defence or its damage.
 - **A summoned creature is yours.** It follows you two tiles behind, attacks what you attack, defends you when something attacks you, and steps aside instead of trapping you in a doorway. Lose it by logging out and it goes feral rather than hostile - and it remembers you if you come back before it fades.
 - **A resisted spell says so.** Scan, healing, dispels, drains and teleports all used to fail in total silence, which was indistinguishable from a broken spell.
+- **Inhibition Casting has a symbol of its own.** It was the one status in the row that drew an empty plate.
 
 **Fixed**
 - **A spell arrives when it looks like it should.** A bolt used to sit invisible for up to a second and only then set off, so distance was paid twice and the damage landed before the projectile did. It now leaves on your click, crosses the ground at the speed it was drawn for, and strikes exactly when it arrives.
@@ -54,9 +55,13 @@
 - A field laid on water no longer sits where nothing can stand.
 - Dying in your own spell can no longer mark you as a murderer.
 - **Earth Shock Wave is a wave again.** It was drawing its whole corridor once for every step it took, two hundred sprites deep, which fused into a solid smear of light. Mass Fire Strike had the same fault and nobody had noticed.
+- **Lightning no longer keeps striking your own tile.** During a storm it was picking whatever was nearest the middle of your view - which is you - so the same spot was hit again and again. Strikes are now spread across the sky and cannot land twice in the same place.
+- The rune circle under a caster sits at their feet rather than a tile behind them.
+- **Running no longer snaps you backwards.** Roughly one step in thirty was refused as "too fast" and rubber-banded you to the tile behind - not because you were moving too fast, but because the server stalled for a fifth of a second every five seconds and then judged every step that had piled up behind the stall as though it had arrived at once. The stall is gone and the speed limit now forgives a short burst without raising the speed you can actually sustain.
+- A refused step no longer manufactures a second one: being snapped back used to put you somewhere the next step disagreed with, so one rejection became two.
 
 **Changed**
-- **Safe attack mode returns.** Rather than each spell deciding whether it can hurt a friend, you decide: safe mode is on by default and protects your allies and yourself, Ctrl+A turns it off, and holding Ctrl makes a single action unsafe. With it off, standing in your own blizzard hurts.
+- **Safe attack mode returns.** Rather than each spell deciding whether it can hurt a friend, you decide: Ctrl+A protects your allies and yourself, holding Ctrl makes a single action unsafe, and standing in your own blizzard hurts while it is off. It starts off, it shows on the stance button in amber, and it remembers what you set.
 - **A row of status icons above the action bar**, with a countdown ring on each and a tooltip naming what it does and how long is left. Yours are on the left if they help you and the right if they harm you; everyone else reads your state from the glow on your body.
 - The chill is called Chilled rather than Frozen, because it slows you and never held you still.
 - A day and a night are half an hour each.
@@ -71,7 +76,6 @@
 - The spell book page holds eight spells instead of seven, and the wheel now scrolls a page that overflows while still changing circle everywhere else.
 - **Status effects now look the way the original's did.** Each one is drawn the way 1999 drew it rather than all of them sharing one colour wash - a held body flattens, a frozen one goes cold by having the red drained out of it, and Berserk's glow is the character's own art lit up rather than paint laid over it.
 - **Invisibility carries no colour at all**, as in the original - the pale hue is the ground showing through you - and an invisible body casts no shadow.
-- The spell book page holds eight spells instead of seven.
 - Earth Shock Wave travels as a single wave along the ground instead of three lines at once, and moves half again as fast.
 - **Invisibility no longer runs out.** It holds until you cast, attack, take damage, are revealed by Detect Invisibility, or are dispelled - and it now actually turns you translucent, with a slow shimmer over it.
 - **The status icons are sharper.** They were stored far larger than they are ever drawn, which sounds safe and is not: the renderer samples only a few pixels of a shrunken image, so most of the detail was thrown away every frame. They are now stored close to the size they appear at.

@@ -126,9 +126,12 @@ enum hud_frame : std::size_t
 	hud_mana_fill = 4,      // MP fill, clipped left-to-right
 	hud_stamina_fill = 5,   // stamina (green) vertical fill, clipped bottom-to-top
 	hud_hunger_fill = 6,    // hunger (yellow) vertical fill, clipped bottom-to-top
-	hud_stance_peace = 7,   // stance toggle: peace mode
-	hud_stance_combat = 8,  // stance toggle: combat mode
-	hud_stance_safe = 9,    // stance toggle: safe combat mode (unused until safe-combat exists)
+	hud_stance_peace = 7,   // stance toggle: peace mode (grey glow)
+	hud_stance_combat = 8,  // stance toggle: combat mode (red glow)
+	// stance toggle: combat WITH safe attack latched on (amber glow - the same sword, between the other
+	// two in temperature). Bound 2026-09-08; it sat unused for as long as safe attack had no indicator,
+	// and in_game_screen's stance blit is where the three-face mapping is stated.
+	hud_stance_safe = 9,
 	hud_status_area = 10,   // the decorative scrollwork inset over the wooden middle
 	// the exp bar, sliced into three layers: the background and gloss are always drawn full, only the
 	// green fill width-clips to progress (like the loading bar). NOTE: in the baked sheet frame 12 is the
@@ -274,45 +277,66 @@ enum button_frame : std::size_t
 
 // The status-effect icon sheet (general.hba `sprites/status_icons/00`), drawn as the icon row above the
 // action bar. It is ONE shared backing plate plus one CENTRED symbol per status, composited as two
-// layers at draw time rather than baked into thirteen flattened images: a new status then costs one
-// symbol frame and the plate stays authored once. Two of the symbols below already have no
-// status_effects row (the forward art), and more are staged, so cheap-to-extend is the property that
-// matters here.
+// layers at draw time rather than baked into eighteen flattened images: a new status then costs one
+// symbol frame and the plate stays authored once. That property is why the sheet reached completeness
+// cheaply - it now carries a symbol for every status world.db seeds, added four at a time.
 //
 // EVERY frame is the same 91x120 cell and every symbol is centred on that cell to within half a pixel
 // (measured off the authored art, not assumed), so the plate and the symbol take the SAME destination
 // rect and the centring costs no per-symbol offset.
+//
+// EVERY MEMBER HERE IS NAMED FOR THE ART FILE, NEVER FOR THE STATUS, and for four of the seventeen
+// symbols those are DIFFERENT WORDS: the art is named for the SPELL, the status for what happens to the
+// VICTIM. `confuse_language` is the status `babbling`, `confusion` is `confused`, `invisibility` is
+// `invisible`, and `inhibition_casting` is `inhibited`. That is the sheet's normal case, not an
+// exception list - a symbol drawn for a spell and a status named for its effect will keep diverging as
+// more are authored, so do not expect a string rule to close the gap.
+//
+// status_icon_bar's binding table is THE ONLY PLACE the two vocabularies meet. Nothing else may map one
+// spelling onto the other, and this split has already shipped two bugs on this sheet by being
+// rediscovered rather than read (data/statuses.json keyed a body treatment on `invisibility` and it was
+// inert; `inhibited` drew a bare plate for want of the same one-line join).
 namespace hb::client::status_icons
 {
 enum frame : std::size_t
 {
 	backing = 0, // the metal plate every occupied slot draws first; the symbol goes over it
 	// The symbols, alphabetical by their authored file name (working/status_effect_icons/<name>.png).
-	// TWO are deliberately absent from status_icon_bar's binding table rather than bound to a guessed
-	// internal name: `electrocuted`, which has no world.db status_effects row at all, and `burning`,
-	// whose resemblance to the seeded `burn` row is not the same thing as a stated binding (see that
-	// table). (absolute_protection_from_magic, berserk, immobile and invisibility were in that list
-	// until their statuses were seeded; all four are bound now.)
+	// Every one of them is bound in status_icon_bar's table, and every status world.db seeds is bound to
+	// one of them: the sheet has no unauthored gap left and neither does the table.
+	//
+	// Ordering is alphabetical by FILE NAME and members are therefore INSERTED, not appended - which
+	// renumbers whatever follows. That costs nothing: every consumer names its frame through this enum
+	// (verified 2026-09-08 - the only references anywhere are status_icon_bar's bindings and its
+	// `status_icons::backing` draw), so no index is ever written down.
 	absolute_protection_from_magic = 1,
 	berserk = 2,
-	burning = 3,
-	chilled = 4, // the world.db row is still called `freeze`; see status_icon_bar's binding table
-	defense_shield = 5,
-	electrocuted = 6,
-	greater_defense_shield = 7,
-	immobile = 8,
-	// THE FILE IS `invisibility`, THE STATUS IS `invisible`. This member is named for the ART, like every
-	// other member here, and the binding table is the one place the two spellings meet. Getting that
-	// wrong has already cost a shipped bug (data/statuses.json keyed the body treatment on
-	// `invisibility` and it was inert), so the mismatch is stated at BOTH ends rather than left to be
-	// rediscovered.
-	invisibility = 9,
-	poisoned = 10,
-	protection_from_arrow = 11,
-	protection_from_magic = 12,
+	burning = 3, // the world.db row is `burn`; the two names are one status - see the binding table
+	chilled = 4, // the world.db row was `freeze` until migration 0077; see the binding table
+	confuse_language = 5, // the status is `babbling` (see the header's naming rule)
+	confusion = 6,        // the status is `confused`
+	defense_shield = 7,
+	electrocuted = 8,
+	greater_defense_shield = 9,
+	illusion = 10,
+	illusion_movement = 11,
+	immobile = 12, // shared with `paralyzed`; the binding table says why that is correct
+	// Until this art existed (2026-09-08) `inhibited` drew its backing plate alone: the only two
+	// candidates on the sheet were both WARDS on the barred-disc glyph (protection_from_magic and
+	// absolute_protection_from_magic), which say "protected FROM magic" at the moment the player is cut
+	// off from casting it - the exact inverse - and a wrong symbol is read as fact where a gap is read
+	// as a gap.
+	inhibition_casting = 13,
+	invisibility = 14,
+	poisoned = 15,
+	protection_from_arrow = 16,
+	protection_from_magic = 17,
 };
 
-inline constexpr std::size_t frame_count = 13;
+// The sheet's frame count, for reference only - nothing indexes by it, because nothing indexes this
+// sheet by number at all (see the ordering note above). The sheet is a 4-wide grid of 91x120 cells,
+// so eighteen frames occupy five rows and the last two slots of row five are empty.
+inline constexpr std::size_t frame_count = 18;
 
 // The icon's on-screen (logical) HEIGHT, and the bake density that recovers it from the 253x333 cell.
 // Feeding this to load_group makes each frame report logical 21x28, so the row's geometry is DERIVED
@@ -352,11 +376,29 @@ inline constexpr std::size_t frame_count = 13;
 // Stored pixels went 253x333 -> 91x120, a 7.7x cut, and the sheet's compressed size 1.08 MB -> 0.18 MB.
 // A sheet baked above 1x samples LINEAR automatically (sprite_collection::load_group).
 //
+// THE RECIPE, recovered rather than remembered (2026-09-08): premultiply the 1012x1332 source with
+// TRUNCATION, resample to 91x120 with Lanczos, unpremultiply with round-half-even. It was re-derived by
+// scoring candidate filter/rounding combinations against the cells ALREADY in the archive, and it
+// reproduces all fourteen of them across all 611,520 bytes with zero mismatches - so a later addition
+// can be proved correct before it is written, instead of hoping the new cells match the old ones. Note
+// the truncation half is unfalsifiable on this art: exact-float premultiply gives byte-identical output
+// on all fourteen. Re-run the recovery rather than trusting this paragraph.
+//
+// WHAT THE FOUR-SYMBOL ADDITION COST (the derived-bake reporting rule). The sheet grew by one row,
+// 364x480 -> 364x600, because a fifth row is the only change that leaves the CELL alone; reflowing the
+// grid to fit eighteen into four rows would have resized it and moved the row's geometry. Raw pixels
+// 698,880 -> 873,600 bytes (+25%); the entry compressed 0.184 MB -> 0.241 MB (+59,823 bytes, +31%);
+// general.hba 35,934,404 -> 35,994,276 bytes (+0.17%). Twenty slots now, eighteen used. The resample
+// itself read 4 x 1012x1332 = 5,391,936 source pixels and stored 4 x 91x120 = 43,680, a 123.4x cut per
+// symbol.
+//
 // Feeding icon_cell_height to load_group is what keeps the LOGICAL size fixed across all of this:
 // load_group divides both axes by the one density, so 120/28 recovers 21x28 from a 91x120 cell exactly
-// as 333/28 did from 253x333. The row's geometry is derived from the frames, so the re-bake moved no
-// layout. That is also why the pair is not hand-written: 21 and 28 typed side by side drift apart the
-// first time either is edited, where one height and one cell keep the authored shape by construction.
+// as 333/28 did from 253x333. It divides the FRAME's own w/h, never the sheet's (verified 2026-09-08 -
+// sprite_collection::load_group walks source.frames), which is why the extra row cost no layout at all:
+// the cell did not move, so nothing derived from it could. That is also why the pair is not hand-written:
+// 21 and 28 typed side by side drift apart the first time either is edited, where one height and one
+// cell keep the authored shape by construction.
 //
 // THE +15% (the user, 2026-09-07: the icons "are a bit harder to see") IS THE LOGICAL SIZE, and it is
 // independent of the bake - it moves what the cell REPORTS, not how many pixels are stored.

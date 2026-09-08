@@ -713,31 +713,27 @@ struct status_effect_definition
 	// than the damage. That is the deliberate opposite of breaks_on_damage, which reads a zero delta as
 	// "nothing was taken" - the two columns answer different questions about the same swing.
 	bool breaks_on_attack = false;
-	// --- THE FOUR SYSTEM-SPELL COLUMNS (world.db 0101; spells.md 4.50 items 20, 22, 23, 27) ---
+	// --- THE SYSTEM-SPELL COLUMNS (world.db 0101; spells.md 4.50 items 20, 22, 27) ---
 	//
 	// EACH ONE IS A GATE ON A SYSTEM THAT ALREADY EXISTS, which is the whole reason they are columns rather
-	// than four resolvers: the cast-success roll, the chat delivery loop, the entity streamer and the move
-	// validator were all built before any of these spells were specified, and each of these says "and this
-	// status changes what you do". A status that combines them is DATA, exactly as blocks_move +
-	// blocks_cast is Paralyze.
+	// than resolvers: the chat delivery loop, the entity streamer and the move validator were all built
+	// before any of these spells were specified, and each of these says "and this status changes what you
+	// do". A status that combines them is DATA, exactly as blocks_move + blocks_cast is Paralyze.
 	//
-	// FALSE / 0 IS THE SAFE DEFAULT ON ALL FOUR, and it is what an unmigrated world.db reads: no spell is
-	// harder to cast, no line is jumbled, nobody is hidden and nobody's controls are reversed. Every one of
-	// them fails toward "the world behaves as it did before this migration", which is the direction a
-	// missing column must always fail in (the 0018 rule).
+	// FALSE / 0 IS THE SAFE DEFAULT ON ALL OF THEM, and it is what an unmigrated world.db reads: no line
+	// is jumbled, nobody is hidden and nobody's controls are reversed. Every one of them fails toward "the
+	// world behaves as it did before this migration", which is the direction a missing column must always
+	// fail in (the 0018 rule).
 	//
-	// HOW HARD THIS STATUS MAKES CASTING (Confusion #62, Mass Confusion #71). Added to the cast-success
-	// percentage at the release gate, so a NEGATIVE value is the affliction and a positive one would be a
-	// boon nobody has authored. It is a MODIFIER on a roll that already exists (world_runtime's
-	// spell_mastery_default + the INT term), never a second roll - which is why Confusion needed no
-	// resolver at all, only this number and a seed.
-	//
-	// IT SUMS ACROSS LIVE STATUSES (fold_action_gates), because it is a QUANTITY in percentage points and
-	// two afflictions really should be worse than one. That is the third composition rule on this struct
-	// and it matches defense_bonus, not the speed product: percentage POINTS add, factors multiply. The
-	// clamp that keeps it honest is the one already on the roll (spell_success_min_pct), so no amount of
-	// stacking can make a cast certain to fail.
-	int cast_success_modifier_pct = 0;
+	// THE FOURTH OF THEM, `cast_success_modifier_pct`, IS NO LONGER LOADED. 0101 added it for Confusion
+	// (#62 / #71), which we had seeded as a cast penalty we invented; the 1999 original's own notify
+	// string says the spell is "impossible to determine player allegience" (Client/Game.cpp:39302) - a
+	// faction lie and nothing else - so world.db 0106 moves Confusion onto `disguises_factions` and the
+	// penalty lost its only author. The COLUMN stays in world.db as a recorded future capability (the
+	// user, 2026-09-08: "It's a good thing to have for the future, so we can leave it but remove it from
+	// all consumers"); every C++ consumer, this field included, is gone. Restoring it means re-adding a
+	// field here, a read below, an addend in fold_action_gates and a term in the cast-success roll - and
+	// see the note on fold_action_gates for the composition rule that has to come back with it.
 	// DOES THIS STATUS SCRAMBLE CHAT (Confuse Language #42). Read PER RECIPIENT at delivery, and it fires
 	// when EITHER end carries it: the speaker's line reaches everyone jumbled, and a confused listener
 	// reads everyone jumbled. The user's spec is both directions and total - "it makes it impossible to

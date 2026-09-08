@@ -43,15 +43,52 @@ constexpr int max_accepts_per_tick = 8;
 // the write load trivial while bounding how much progress a hard kill could lose.
 constexpr double world_save_interval_seconds = 240.0;
 
-// How often the world re-reads its cache resources from world.db and pushes any that changed to connected
-// clients (design/plans/partial/cache-system.md, force-push). Short enough that a live localization edit shows up
-// promptly, cheap enough to poll (a few hundred localization rows, hashed); most passes find no change.
+// How long a live world.db edit may take to reach connected clients (design/plans/partial/cache-system.md,
+// force-push). It is the period of a FULL sweep, not the period of a call: the sweep is sliced one resource
+// per pass, so the loop calls the recheck this often divided by the resource count and no single tick pays
+// for the whole set. Measured before slicing, a whole-set recheck cost 110-260 ms on the loop thread in a
+// Debug build with no clients and no NPC load - a stall every five seconds, big enough to bunch a walking
+// player's steps into a burst the movement gate then refused.
 constexpr double cache_recheck_interval_seconds = 5.0;
 
 // Anti-speedhack floor: the minimum real time between two accepted steps. Below the run cadence
 // (0.304 s/tile) with margin for network jitter, so legitimate walking/running passes and a client
 // stepping faster than humanly possible is rejected. (The original used a ~200 ms floor.)
 constexpr double min_move_interval_seconds = 0.18;
+
+// --- WHY THE FLOOR IS A BUDGET AND NOT A MINIMUM GAP (user report 2026-09-08) ---
+//
+// The floor's only measurement is when a step ARRIVES, and arrival time is a proxy for send time only
+// while jitter is small. It is not: a server hitch or a network stall holds two client steps back and
+// then delivers them together, and a plain "this step is less than the floor after the last one" test
+// reads that pair as a speedhack. The user hit exactly that while walking normally - five refusals in
+// 170 steps, every one of them inside the same ~0.5 s window of a repeating 5 s cadence, two of them
+// with a real gap of 36 ms and 79 ms after a stall that had just swallowed 700-900 ms.
+//
+// So the gap test is replaced by a token bucket: a step may run the budget at most this many steps
+// AHEAD of real time, and the budget refills at one second per second. The SUSTAINED rate is bounded
+// exactly as it was (one step per min_move_interval_seconds, forever), which is the whole anti-cheat
+// value of the gate; what changes is that a short arrival burst spends banked allowance instead of
+// being refused. Two steps is the smallest allowance that covers one dropped tick's worth of bunching
+// and still refuses a client that simply floods steps.
+constexpr double move_burst_steps = 2.0;
+
+// A tick whose work pushed `service_clients` this far past the tick's own opening timestamp is a HITCH
+// worth a line in the log: at this size it is long enough to bunch a walking player's steps and to be
+// felt as a stutter. 50 ms is one whole simulation tick - the point at which the loop has missed a beat
+// rather than merely run late. The warning names the phase that ate it, because the fault this exists to
+// catch (a 5 s periodic stall manufacturing move rejections) was diagnosable only by arithmetic on log
+// timestamps until it did.
+constexpr double loop_hitch_warn_seconds = 0.05;
+
+// The runtime's monotonic clock as plain seconds - the one reading every `now` in this file comes from.
+// Sampled at the top of a tick for the SIMULATION, and again per incoming request for its ARRIVAL time;
+// the two are the same number only on a tick that did no work, and the difference between them is what
+// the hitch warning reports.
+[[nodiscard]] double monotonic_seconds()
+{
+	return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 
 // Divisor turning a "percent of max hunger" tuning value into an actual hunger-point cost/gain
 // (percent_of_max * max_hunger / 100). Shared by the eat-food gain and the regen hunger cost.
@@ -809,8 +846,34 @@ hb::shared::net::world_enter_response world_runtime::handle_world_enter(
 	return response;
 }
 
-void world_runtime::service_clients(double now)
+void world_runtime::service_clients(double tick_now)
 {
+	// THE HITCH REPORT, and the reason this function no longer trusts the tick's timestamp at all.
+	//
+	// `tick_now` is sampled at the TOP of the loop iteration, before the simulation tick, the cache
+	// recheck, the sky and the pending-cast/teleport resolvers. On a tick that does real work it is
+	// already stale by the time a request is dispatched here - and every gate that asks "how long since
+	// the last one?" was measuring against it, so a slow tick made every request on it look like it had
+	// arrived at the START of the stall. That is not a rounding error: a 5 s periodic stall was refusing
+	// a normally-walking player's steps as too_fast with real gaps of 363-588 ms against a 180 ms floor
+	// (user report 2026-09-08), because both timestamps in that subtraction came from the tick and only
+	// one of them was late.
+	//
+	// The simulation still runs on the tick's stamp - it must, or a fixed-step sim is no longer fixed -
+	// but a REQUEST is timed by when it was serviced, which is the closest this loop can get to when it
+	// arrived. That is measured per message rather than once per drain, so two requests drained together
+	// after a stall do not share a timestamp either.
+	const double service_lag = monotonic_seconds() - tick_now;
+	if (service_lag >= loop_hitch_warn_seconds)
+	{
+		log::warning("world: tick hitch - {:.0f} ms of work before servicing clients (sim {:.0f} ms, "
+		             "cache recheck {:.0f} ms, sky {:.0f} ms, resolvers {:.0f} ms)",
+		             service_lag * milliseconds_per_second, m_phase_sim_seconds * milliseconds_per_second,
+		             m_phase_cache_seconds * milliseconds_per_second,
+		             m_phase_sky_seconds * milliseconds_per_second,
+		             m_phase_resolver_seconds * milliseconds_per_second);
+	}
+
 	std::vector<hb::shared::net::message> received;
 	for (auto client = m_clients.begin(); client != m_clients.end();)
 	{
@@ -819,6 +882,8 @@ void world_runtime::service_clients(double now)
 		bool drop = false;
 		for (const auto& incoming : received)
 		{
+			// this request's ARRIVAL time - see the block comment above. One clock read per message.
+			const double now = monotonic_seconds();
 			const auto id = hb::shared::net::peek_message_id(incoming);
 			if (id == hb::shared::net::message_id::cache_sync_request)
 			{
@@ -1293,13 +1358,28 @@ void world_runtime::handle_move(client_session& session, const hb::shared::net::
 		reject(hb::shared::net::move_reject_reason::blocked_terrain);
 		return;
 	}
-	// 4. anti-speedhack: a step may not arrive faster than the floor allows (below the run cadence). A
-	//    status that slows the entity (status_effects.speed_modifier_factor; 0.667 = acts 50% longer)
-	//    STRETCHES
-	//    that floor by the same factor, which is what "acts slower" means for a player - the server simply
-	//    refuses steps that arrive too close together, and the client's own animation is unchanged.
-	if (now - session.last_move_seconds < min_move_interval_seconds * move_gates.speed_scale)
+	// 4. anti-speedhack: the step is charged to a movement BUDGET that refills at one second per second
+	//    and may run at most move_burst_steps floors ahead of real time (see move_burst_steps). A status
+	//    that slows the entity (status_effects.speed_modifier_factor; 0.667 = acts 50% longer) STRETCHES
+	//    the floor by the same factor - which is what "acts slower" means for a player, since the server
+	//    simply admits steps less often and the client's own animation is unchanged - and the burst
+	//    allowance stretches with it, being measured in floors.
+	//
+	//    The budget is only SPENT on an accepted step (further down, beside the other step clocks), so
+	//    losing a tile race still costs the player nothing.
+	const double move_floor = move_floor_of(session);
+	if (now < session.move_ready_at_seconds)
 	{
+		// EVERY NUMBER IN THE TEST, because the report that produced this gate could not be diagnosed
+		// without them: the wall-clock gap in the log said 588 ms against a 180 ms floor, and the only
+		// way to see that the server's own clock disagreed was to subtract two log timestamps by hand.
+		// A refusal is rare and already logs a line, so this costs nothing that matters.
+		log::debug("move too fast: object {} seq {} - now {:.3f}, ready at {:.3f} (short by {:.0f} ms), "
+		           "floor {:.0f} ms, speed scale {:.3f}, last step {:.3f}",
+		           session.entity.id(), request.sequence, now, session.move_ready_at_seconds,
+		           (session.move_ready_at_seconds - now) * milliseconds_per_second,
+		           move_floor * milliseconds_per_second, move_gates.speed_scale,
+		           session.last_move_seconds);
 		reject(hb::shared::net::move_reject_reason::too_fast);
 		return;
 	}
@@ -1337,11 +1417,11 @@ void world_runtime::handle_move(client_session& session, const hb::shared::net::
 	session.step_from_x = session.entity.tile_x();
 	session.step_from_y = session.entity.tile_y();
 	session.entity.start_move(step_dir, running);
-	// DELIBERATE: only an ACCEPTED step stamps the speed floor. A rejected one does not, so a player who
-	// lost a tile race may retry (and re-path) immediately instead of being throttled for losing. This
+	// DELIBERATE: only an ACCEPTED step charges the movement budget. A rejected one does not, so a player
+	// who lost a tile race may retry (and re-path) immediately instead of being throttled for losing. This
 	// mirrors the original's m_bIsMoveBlocked, which suppressed the next move-frequency check for exactly
-	// the same reason. Do not "tidy" this by moving the stamp above the validation.
-	session.last_move_seconds = now;
+	// the same reason. Do not "tidy" this by moving the charge above the validation.
+	spend_move_budget(session, now, move_floor);
 	// the player is "fully on" the destination tile only once this step's slide finishes. Creatures gate
 	// their strikes on this (no hitting a target that has merely committed to entering the tile).
 	session.settled_at_seconds = now + session.entity.action_duration(session.entity.action());
@@ -1402,6 +1482,28 @@ void world_runtime::handle_move(client_session& session, const hb::shared::net::
 		session.teleport_resolve_seconds =
 			now + session.entity.action_duration(static_cast<std::uint8_t>(slide_action));
 	}
+}
+
+double world_runtime::move_floor_of(const client_session& session) const
+{
+	return min_move_interval_seconds * gates_of(session.statuses).speed_scale;
+}
+
+double world_runtime::advance_move_budget(double ready_at, double now, double floor_seconds)
+{
+	// `now - floor * move_burst_steps` is the bucket's floor: however long the player has stood still, the
+	// budget never resumes from further back than that, so idling banks exactly move_burst_steps steps of
+	// allowance and never more. Without the clamp a player who stopped for a minute would carry a minute of
+	// credit and could cross a map in one drain.
+	return std::max(ready_at, now - floor_seconds * move_burst_steps) + floor_seconds;
+}
+
+void world_runtime::spend_move_budget(client_session& session, double now, double floor_seconds)
+{
+	session.move_ready_at_seconds = advance_move_budget(session.move_ready_at_seconds, now, floor_seconds);
+	// the step clock itself, which is NOT the anti-speedhack test: perform_warp collapses settled_at onto
+	// it to end a step in flight, and the reject log quotes it.
+	session.last_move_seconds = now;
 }
 
 bool world_runtime::within_interest(const std::string& map_a, int ax, int ay, const std::string& map_b,
@@ -3937,7 +4039,13 @@ void world_runtime::handle_attack(client_session& session, const hb::shared::net
 		session.step_from_x = session.entity.tile_x();
 		session.step_from_y = session.entity.tile_y();
 		session.entity.start_move(game::direction_from_delta(dx, dy), false);
-		session.last_move_seconds = now;
+		// AND IT IS CHARGED TO THE MOVEMENT BUDGET LIKE ANY OTHER TILE. The lunge is a tile change the
+		// player did not walk, so without this a dash + step would cover two tiles with one step's worth of
+		// budget - and a dash chain would be a speedhack the movement gate never sees. It logs its own line
+		// for the same reason: the dash was suspected of skewing a move-timing measurement precisely because
+		// it moved a player a tile and left nothing in the log.
+		spend_move_budget(session, now, move_floor_of(session));
+		log::debug("move ok (dash): object {} -> ({},{})", session.entity.id(), step_x, step_y);
 		// the dash slide travels the tile over the swing's duration (the client blends move+attack), so the
 		// player counts as "still arriving" until then and creatures cannot strike it mid-lunge
 		session.settled_at_seconds = now + static_cast<double>(m_combat.attack_swing_ms) / 1000.0;
@@ -4560,6 +4668,11 @@ void world_runtime::revive_player(client_session& session, double now)
 		           session.entity.id(), session.name);
 		return;
 	}
+	// A REVIVE IS NOT A STEP, so it does not spend the budget - it RESETS it. The player has just been put
+	// down somewhere else by the server, and starting them with a full burst allowance would let them cross
+	// two tiles the instant they materialise; starting them mid-budget would throttle a step they have every
+	// right to take. One floor from now is neither.
+	session.move_ready_at_seconds = now + move_floor_of(session);
 	session.last_move_seconds = now;
 	session.settled_at_seconds = now;
 	// A STANDING RESURRECTION OFFER DIES WITH THE CORPSE IT WAS MADE TO. Without this the offer outlives the
@@ -5277,6 +5390,9 @@ void world_runtime::revive_player_in_place(client_session& session, double now)
 		1, static_cast<int>(std::floor(static_cast<double>(session.max_hp) *
 		                               m_combat.spells.resurrect_hp_fraction)));
 	session.dead = false;
+	// the same reset revive_player does, for the same reason - the body stands up here rather than being
+	// moved, but it has still been immobile and its budget is still stale, so it restarts at one floor.
+	session.move_ready_at_seconds = now + move_floor_of(session);
 	session.last_move_seconds = now;
 	session.settled_at_seconds = now;
 	session.entity.start_rest();
@@ -5424,7 +5540,7 @@ world_runtime::status_gates world_runtime::gates_of(const std::vector<active_sta
 world_runtime::status_gates world_runtime::fold_action_gates(status_gates running,
                                                              const status_effect_definition& status)
 {
-	// OR, FOUR TIMES, AND NOTHING ELSE. A gate is a PERMISSION, so one status carrying it is enough and no
+	// OR, SIX TIMES, AND NOTHING ELSE. A gate is a PERMISSION, so one status carrying it is enough and no
 	// second status can hand it back - which is what makes Hold Person, Paralyze and Inhibition Casting
 	// pure data (spells.md 4.50 items 15, 16, 19): blocks_move IS the hold, blocks_cast IS the silence, and
 	// a row that sets both is a stronger hold without a line of code knowing either spell exists.
@@ -5442,11 +5558,23 @@ world_runtime::status_gates world_runtime::fold_action_gates(status_gates runnin
 	// undo the first one's.
 	running.concealed = running.concealed || status.hides_from_enemies;
 	running.inverts_movement = running.inverts_movement || status.inverts_movement;
-	// AND ONE QUANTITY, which is why this function's name is now half a lie and the comment above says so.
-	// The cast-success shift is percentage POINTS, so it SUMS - two confusions are worse than one. It is
-	// folded here rather than in a fourth function because, unlike speed, it needs no post-pass at all: no
-	// inversion, no floor, no clamp. The roll it feeds already carries the only bound that matters.
-	running.cast_success_modifier_pct += status.cast_success_modifier_pct;
+	// --- THE KNOWLEDGE THAT OUTLIVED ITS CODE: THIS FOLD IS ALL-OR, AND THAT IS NOT A RULE ---
+	//
+	// Every line above is a disjunction, so a reader arriving today would reasonably conclude that
+	// "fold every field the same way" is what this function means. IT IS NOT, and until world.db 0106
+	// this function proved it: `cast_success_modifier_pct` (0101, Confusion) was a QUANTITY in
+	// percentage points and was folded with `+=`, because two confusions have to be worse than one
+	// while two silences are exactly as silent as one. 0106 moved Confusion onto `disguises_factions`
+	// - the 1999 spell is a faction lie and nothing else - and the shift lost its last author, so the
+	// field, this addend and the self-test that pinned `fold({&confusion, &confusion}) == -80` were all
+	// removed with it. The column stays in world.db as a future capability; the C++ did not.
+	//
+	// SO THE NEXT QUANTITY ADDED TO status_gates MUST NOT COPY THE LINES ABOVE. A permission ORs, a
+	// percentage-point quantity SUMS (as status_defense_bonus does), and a factor MULTIPLIES with a
+	// single post-pass clamp (as fold_speed_factor does). Three composition rules, and picking the
+	// wrong one is silent: an ORed quantity simply makes the second application free, which reads as a
+	// balance decision nobody took. There is no live test guarding this any more, because there is no
+	// live field to guard - this comment is the guard, and it is why it is this long.
 	return running;
 }
 
@@ -6780,26 +6908,28 @@ void world_runtime::handle_spell_release(client_session& session,
 	//    thrown, so the player disarms and re-arms rather than re-rolling. Everything above may be clicked
 	//    again, as many times as the player likes, until they cast it or cancel it.
 	//
-	//    CONFUSION IS A TERM IN THIS SUM AND NOTHING ELSE (spells.md 4.50 items 23-24; world.db 0101). The
-	//    user: "makes spells harder to cast for 30s. Mostly just reducing their probability of casting."
-	//    That is a MODIFIER on the roll that was already here, so the spell needed no resolver, no second
-	//    roll and no new refusal path - only status_effects.cast_success_modifier_pct and this addend.
-	//    Mass Confusion is the identical status over an area and is therefore pure data.
+	//    NO STATUS SHIFTS THIS ROLL ANY MORE, and the absence is deliberate. world.db 0101 added
+	//    `status_effects.cast_success_modifier_pct` for Confusion (#62 / #71), read out of status_gates
+	//    and added inside the clamp below. That was our invention: the 1999 original's own notify string
+	//    says Confusion is "impossible to determine player allegience" (Client/Game.cpp:39302) - a
+	//    faction lie and nothing else - so world.db 0106 moves the spell onto `disguises_factions` and
+	//    the shift lost its only author. The COLUMN survives in world.db as a recorded future capability
+	//    (the user, 2026-09-08: "It's a good thing to have for the future, so we can leave it but remove
+	//    it from all consumers"); every consumer of it, this term included, was removed with 0106.
 	//
-	//    IT IS INSIDE THE CLAMP, deliberately: spell_success_min_pct is a floor on the FINISHED chance, so
-	//    however many confusions pile on, a cast is never certain to fail - the original's own rule, and
-	//    the reason no cap is needed on the column. A confused caster who fizzles still pays nothing: the
-	//    fizzle is below the mana spend, exactly as it is for everybody else.
-	const int confusion_pct = gates.cast_success_modifier_pct;
+	//    PUTTING IT BACK IS FOUR EDITS, not one: a field on status_effect_definition, a read in
+	//    spell_service, an addend in fold_action_gates that SUMS rather than ORs (see that function -
+	//    the composition rule is the part that is easy to get wrong), and a term here INSIDE this clamp,
+	//    because spell_success_min_pct is a floor on the FINISHED chance and is what stops any pile of
+	//    penalties making a cast certain to fail.
 	const int success_chance = std::clamp(spell_mastery_default +
 	                                          (session.stats.intelligence - spell_int_roll_floor) /
-	                                              spell_int_roll_divisor +
-	                                          confusion_pct,
+	                                              spell_int_roll_divisor,
 	                                      spell_success_min_pct, spell_success_max_pct);
 	if (m_roll.range(1, spell_success_max_pct) > success_chance)
 	{
-		log::debug("cast fizzled: player {} lost '{}' on the success roll (chance {}%, status shift {})",
-		           session.entity.id(), spell->spell_name, success_chance, confusion_pct);
+		log::debug("cast fizzled: player {} lost '{}' on the success roll (chance {}%)",
+		           session.entity.id(), spell->spell_name, success_chance);
 		cancel_cast(session, hb::shared::net::notice_code::cast_failed);
 		return;
 	}
@@ -9464,6 +9594,144 @@ double world_runtime::step_occupancy(int dest_x, int dest_y, int from_x, int fro
 }
 
 #ifdef DEF_CLAUDE_TESTING
+bool world_runtime::self_test_move_rate_budget()
+{
+	bool ok = true;
+	const auto check = [&ok](bool condition, const char* what)
+	{
+		if (condition)
+		{
+			log::info("self-test ok: {}", what);
+		}
+		else
+		{
+			log::error("self-test FAIL: {}", what);
+			ok = false;
+		}
+	};
+
+	// A WALK, AS THE GATE SEES IT: arrival times in, accept/reject out. `ready` is the session field, so
+	// this is the gate's whole state - the same two lines handle_move runs, with nothing else in scope.
+	const auto walk = [](double& ready, double now, double floor_seconds)
+	{
+		if (now < ready)
+		{
+			return false;
+		}
+		ready = advance_move_budget(ready, now, floor_seconds);
+		return true;
+	};
+
+	constexpr double floor_seconds = min_move_interval_seconds;
+	// the client's own run cadence (design: 0.304 s/tile). The floor sits below it ON PURPOSE, and that
+	// margin is the only thing that makes an honest run pass at all.
+	constexpr double run_cadence_seconds = 0.304;
+	constexpr int long_walk_steps = 400;
+
+	// 1. AN HONEST RUN IS NEVER REFUSED, and it is checked over a long walk rather than a few steps
+	//    because the failure this replaces was rare: five refusals in 170 steps. A budget that leaked a
+	//    few milliseconds per step would pass a five-step test and rubber-band a real player once a minute.
+	{
+		double ready = 0.0;
+		int refused = 0;
+		for (int step = 0; step < long_walk_steps; ++step)
+		{
+			if (!walk(ready, run_cadence_seconds * step, floor_seconds))
+			{
+				++refused;
+			}
+		}
+		check(refused == 0, "move budget: a full run cadence is never refused over a long walk");
+	}
+
+	// 2. THE BURST THIS BUG WAS, in the shape the log recorded it: a stall swallows most of a second, the
+	//    steps the player took during it arrive together, and the gate must take them. move_burst_steps
+	//    is the allowance, so exactly that many extra steps land and the one after it does not.
+	{
+		double ready = 0.0;
+		walk(ready, 0.0, floor_seconds);
+		// walk normally for a while so the budget is where a moving player's actually is
+		for (int step = 1; step < 10; ++step)
+		{
+			walk(ready, run_cadence_seconds * step, floor_seconds);
+		}
+		const double stalled_until = run_cadence_seconds * 9 + 0.6; // ~0.6 s of server hitch
+		check(walk(ready, stalled_until, floor_seconds),
+		      "move budget: the step that ends a stall is accepted");
+		check(walk(ready, stalled_until + 0.036, floor_seconds),
+		      "move budget: a step bunched 36 ms behind it is accepted (the reported case)");
+		check(walk(ready, stalled_until + 0.040, floor_seconds),
+		      "move budget: the allowance covers a second bunched step");
+		check(!walk(ready, stalled_until + 0.044, floor_seconds),
+		      "move budget: past the allowance the burst is refused");
+	}
+
+	// 3. THE ANTI-CHEAT HALF, which is the whole reason the gate exists: a client that simply sends steps
+	//    as fast as it can must still be held to the floor's rate over any long window. The allowance
+	//    lets it start slightly ahead, and that head start must not grow.
+	{
+		double ready = 0.0;
+		constexpr double flood_interval_seconds = 0.01; // 100 steps/s of requests
+		constexpr int flood_requests = 2000;            // 20 s of them
+		int accepted = 0;
+		for (int i = 0; i < flood_requests; ++i)
+		{
+			if (walk(ready, flood_interval_seconds * i, floor_seconds))
+			{
+				++accepted;
+			}
+		}
+		const double window_seconds = flood_interval_seconds * flood_requests;
+		const int rate_limit = static_cast<int>(window_seconds / floor_seconds);
+		// the burst allowance is a fixed head start, not a rate: over 20 s it may add at most its own size
+		check(accepted <= rate_limit + static_cast<int>(move_burst_steps) + 1,
+		      "move budget: a flooding client is held to the floor's sustained rate");
+		check(accepted >= rate_limit - 1, "move budget: the sustained rate is not throttled below the floor");
+	}
+
+	// 4. IDLING BANKS THE ALLOWANCE AND NOTHING MORE. Without the bucket's ceiling a player who stood
+	//    still for a minute would carry a minute of credit and cross a map in a single drain - which is a
+	//    worse bug than the one being fixed, and an invisible one, because it only fires after a pause.
+	{
+		double ready = 0.0;
+		walk(ready, 0.0, floor_seconds);
+		constexpr double idle_seconds = 60.0;
+		int burst = 0;
+		for (int i = 0; i < 100; ++i)
+		{
+			if (!walk(ready, idle_seconds, floor_seconds)) // every step at the SAME instant
+			{
+				break;
+			}
+			++burst;
+		}
+		// bounded on BOTH sides, and as a range rather than an equality because the last step of the burst
+		// lands exactly on the budget's edge - which side of it a double falls on is not a rule worth
+		// pinning. The rule is that a minute of idling buys the allowance and not a minute.
+		check(burst <= static_cast<int>(move_burst_steps) + 1,
+		      "move budget: a minute of standing still banks no more than the allowance");
+		check(burst >= static_cast<int>(move_burst_steps),
+		      "move budget: the banked allowance is actually there after a pause");
+	}
+
+	// 5. A SLOWING STATUS STRETCHES ALL OF IT BY THE SAME FACTOR, allowance included - the allowance is
+	//    counted in floors precisely so a slowed player is not quietly given a bigger burst than a fast
+	//    one. Checked at speed_scale 1.5, which is what a 0.667 speed_modifier_factor composes to.
+	{
+		constexpr double slowed_scale = 1.5;
+		const double slowed_floor = min_move_interval_seconds * slowed_scale;
+		double ready = 0.0;
+		walk(ready, 0.0, slowed_floor);
+		// the run cadence that passes at normal speed must now be refused: that IS "acts slower"
+		check(!walk(ready, run_cadence_seconds * 0.5, slowed_floor),
+		      "move budget: a slowing status refuses a step inside its stretched floor");
+		check(walk(ready, slowed_floor, slowed_floor),
+		      "move budget: a slowing status accepts a step at its stretched floor");
+	}
+
+	return ok;
+}
+
 bool world_runtime::self_test_step_occupancy()
 {
 	bool ok = true;
@@ -9743,58 +10011,44 @@ bool world_runtime::self_test_status_gate_composition()
 	check(fold({&hold_person, &berserk}).blocks_move && fold({&berserk, &hold_person}).blocks_move,
 	      "gates: a boon folded over a hold cannot release it, in either order");
 
-	// --- THE THREE COLUMNS world.db 0101 ADDED, AND THEY DO NOT ALL COMPOSE THE SAME WAY ---
+	// --- THE COLUMNS world.db 0101 ADDED TO THIS STRUCT ---
 	//
-	// This is the part of the fold that is easy to get wrong precisely because it LOOKS uniform. Two of
-	// the new columns are permissions and OR like the four above; one is a quantity in percentage points
-	// and SUMS. A reader tidying this function into "fold every field the same way" would silently make
-	// two confusions no worse than one, which is a balance change disguised as a refactor.
+	// THEY DID NOT ALL COMPOSE THE SAME WAY, AND THE THIRD ONE IS GONE. 0101 added a quantity here as
+	// well as these two permissions - `cast_success_modifier_pct`, folded with `+=` and pinned by a
+	// two-confusions-are-worse-than-one case that lived right below. world.db 0106 moved Confusion onto
+	// `disguises_factions` (the 1999 spell is a faction lie and nothing else), the shift lost its last
+	// author, and the field, the addend and that case went with it. What CANNOT go with it is the
+	// knowledge: the fold is now uniformly OR, which makes "fold every field the same way" look like the
+	// rule when it is not. The argument is kept in full on fold_action_gates itself, because a comment
+	// there is read by the person about to add a field and a comment here is not.
 	status_effect_definition invisibility;
 	invisibility.internal_name = "invisibility";
 	invisibility.positive = true;
 	invisibility.hides_from_enemies = true;
 
-	status_effect_definition confusion;
-	confusion.internal_name = "confused";
-	confusion.cast_success_modifier_pct = -40;
-
 	status_effect_definition illusion_movement;
 	illusion_movement.internal_name = "illusion_movement";
 	illusion_movement.inverts_movement = true;
 
-	// NOTHING ON THE ENTITY LEAVES ALL THREE AT NEUTRAL, and the zero on the modifier is the one that
-	// matters: it is added to a cast-success percentage, so a fold that started it anywhere but 0 would
-	// move every cast in the game.
-	check(!none.concealed && !none.inverts_movement && none.cast_success_modifier_pct == 0,
-	      "gates: no statuses conceals nobody, reverses nothing, and shifts no cast roll");
+	// NOTHING ON THE ENTITY LEAVES BOTH AT NEUTRAL.
+	check(!none.concealed && !none.inverts_movement,
+	      "gates: no statuses conceals nobody and reverses nothing");
 
-	// EACH COLUMN REACHES ITS OWN FIELD AND NO OTHER. Three single-status folds, each asserting the two
-	// fields it must NOT have touched - which is what catches a copy-paste in fold_action_gates, the one
-	// failure mode a "does it work" test cannot see.
+	// EACH COLUMN REACHES ITS OWN FIELD AND NO OTHER. Two single-status folds, each asserting the fields
+	// it must NOT have touched - which is what catches a copy-paste in fold_action_gates, the one failure
+	// mode a "does it work" test cannot see.
 	const status_gates hidden = fold({&invisibility});
-	check(hidden.concealed && !hidden.inverts_movement && hidden.cast_success_modifier_pct == 0 &&
-	          !hidden.blocks_move,
+	check(hidden.concealed && !hidden.inverts_movement && !hidden.blocks_move,
 	      "gates: invisibility conceals and does nothing else");
-	const status_gates confused = fold({&confusion});
-	check(confused.cast_success_modifier_pct == -40 && !confused.concealed && !confused.inverts_movement &&
-	          !confused.blocks_cast,
-	      "gates: confusion shifts the cast roll and does NOT silence - it makes casting harder, not "
-	      "impossible");
 	const status_gates reversed = fold({&illusion_movement});
 	check(reversed.inverts_movement && !reversed.blocks_move && !reversed.concealed,
 	      "gates: illusion movement reverses controls and does NOT immobilise");
 
-	// THE SUM, WHICH IS THE WHOLE REASON THIS COLUMN IS NOT AN OR. Two confusions are -80, not -40; a
-	// fold that ORed or maxed would make the second application free.
-	check(fold({&confusion, &confusion}).cast_success_modifier_pct == -80,
-	      "gates: two cast-success shifts SUM (percentage points add; they are not a permission)");
-
-	// AND A CONCEALING BOON CARRIES NO PENALTY WITH IT, in a mixed fold. The realistic live case - an
-	// invisible, confused player - must read as exactly one of each, not as either column bleeding into
-	// the other.
-	const status_gates mixed = fold({&invisibility, &confusion, &hold_person});
-	check(mixed.concealed && mixed.cast_success_modifier_pct == -40 && mixed.blocks_move &&
-	          !mixed.inverts_movement,
+	// AND A CONCEALING BOON CARRIES NOTHING ELSE WITH IT, in a mixed fold. The realistic live case - an
+	// invisible, held player with reversed controls - must read as exactly one of each, not as any column
+	// bleeding into another.
+	const status_gates mixed = fold({&invisibility, &illusion_movement, &hold_person});
+	check(mixed.concealed && mixed.inverts_movement && mixed.blocks_move && !mixed.blocks_cast,
 	      "gates: a mixed set composes each column independently");
 
 	return ok;
@@ -15788,8 +16042,10 @@ void world_runtime::regen_players(double now)
 void world_runtime::recheck_cache(double now)
 {
 	static_cast<void>(now);
+	// ONE resource per call - see cache_service::recheck_next. The caller's cadence is sized so the whole
+	// set still comes round every cache_recheck_interval_seconds.
 	const std::vector<hb::shared::net::cache_update> updates =
-		m_cache.recheck(m_world, std::string(hb::shared::net::cache_default_locale));
+		m_cache.recheck_next(m_world, std::string(hb::shared::net::cache_default_locale));
 	if (updates.empty())
 	{
 		return; // the common case: no data edit since the last pass, nothing to push
@@ -15843,6 +16099,12 @@ int world_runtime::run(double run_seconds)
 		const auto tick_start = std::chrono::steady_clock::now();
 		const double now = std::chrono::duration<double>(tick_start.time_since_epoch()).count();
 		m_now_seconds = now; // for the few paths that cannot take it as a parameter (see the member)
+		// this tick's phase costs, reported by the hitch warning in service_clients. Cleared here so a
+		// phase that does not run this tick reports 0 rather than the last tick it did run.
+		m_phase_sim_seconds = 0.0;
+		m_phase_cache_seconds = 0.0;
+		m_phase_sky_seconds = 0.0;
+		m_phase_resolver_seconds = 0.0;
 
 		// NETWORK every iteration (low latency): accept links + read/dispatch requests; service_clients
 		// below flushes the replies. Decoupled from the sim, so a request waits on the simulation, never
@@ -15856,6 +16118,7 @@ int world_runtime::run(double run_seconds)
 		// queued here flush in the service_clients pass immediately after (same ordering as before).
 		if (now - m_last_sim_seconds >= std::chrono::duration<double>(tick_interval).count())
 		{
+			const double sim_started = monotonic_seconds();
 			tick_npcs(now);
 			reap_dead_creatures(now); // finished corpses, and summons whose conjured lifetime ran out
 			// A RESURRECTION OFFER IS THE ONLY SERVER STATE WITH A DEADLINE THAT NOTHING ELSE TOUCHES
@@ -15908,14 +16171,24 @@ int world_runtime::run(double run_seconds)
 				m_last_despawn_seconds = now;
 			}
 			m_last_sim_seconds = now;
+			m_phase_sim_seconds = monotonic_seconds() - sim_started;
 		}
 
-		if (now - m_last_cache_recheck_seconds >= cache_recheck_interval_seconds)
+		// ONE RESOURCE PER PASS, so the sweep costs what it always did but no single tick pays for all of
+		// it. The slice interval is derived from the resource count rather than authored, so the FRESHNESS
+		// promise above is the thing that is configured and adding a cache resource cannot quietly stretch
+		// it. (max(1) guards a service with nothing loaded; the recheck is then a no-op anyway.)
+		const double cache_slice_interval_seconds =
+			cache_recheck_interval_seconds / static_cast<double>(std::max<std::size_t>(1, m_cache.recheck_resource_count()));
+		if (now - m_last_cache_recheck_seconds >= cache_slice_interval_seconds)
 		{
-			recheck_cache(now); // force-push any cache resource whose world.db data changed (queued below)
+			const double cache_started = monotonic_seconds();
+			recheck_cache(now); // force-push the next cache resource if its world.db data changed
 			m_last_cache_recheck_seconds = now;
+			m_phase_cache_seconds = monotonic_seconds() - cache_started;
 		}
 
+		const double sky_started = monotonic_seconds();
 		// the sky: advance the day-night clock + every map's weather sim, then stream the results -
 		// the clock to everyone on its push cadence, weather only to the maps that actually moved
 		m_sky.update(now);
@@ -15958,7 +16231,9 @@ int world_runtime::run(double run_seconds)
 		{
 			m_sky.save(); // the periodic checkpoint IS the crash tolerance (no shutdown signal)
 		}
+		m_phase_sky_seconds = monotonic_seconds() - sky_started;
 
+		const double resolvers_started = monotonic_seconds();
 		// the chat moderation log: push the buffered records to the OS on its own ~1s cadence and roll
 		// the day file at UTC midnight. Cheap per tick - it does real work about once a second, and
 		// never fsyncs, so the chat path never waits on a disk.
@@ -15979,6 +16254,7 @@ int world_runtime::run(double run_seconds)
 		// between the charge animation ending and the spell landing. What it queues flushes immediately
 		// below, in the same service_clients pass.
 		resolve_pending_casts(now);
+		m_phase_resolver_seconds = monotonic_seconds() - resolvers_started;
 
 		service_clients(now); // flush queued messages + read/dispatch incoming client packets, every iteration
 		if (now - m_last_world_save_seconds >= world_save_interval_seconds)

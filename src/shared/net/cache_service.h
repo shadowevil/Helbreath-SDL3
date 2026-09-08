@@ -36,11 +36,26 @@ public:
 	// the response never silently drops an entry.
 	[[nodiscard]] cache_sync_response handle(const cache_sync_request& request) const;
 
-	// Re-reads world.db, re-hashes every owned resource, and returns a ready-to-send cache_update for each
-	// resource whose hash CHANGED since the last load/recheck (localized resources use push_locale's bytes).
-	// The force-push driver sends each returned update to every connected client.
-	[[nodiscard]] std::vector<cache_update> recheck(hb::shared::db::database& world,
-	                                                const std::string& push_locale);
+	// Re-reads ONE owned resource from world.db, re-hashes it, and returns a ready-to-send cache_update if
+	// its hash CHANGED since the last pass over it (localized resources are rebuilt for every locale and
+	// pushed as push_locale's bytes). The force-push driver sends each returned update to every connected
+	// client.
+	//
+	// ONE RESOURCE PER CALL, ROUND-ROBIN, and that is the whole point of the shape. This used to re-read,
+	// re-serialize and re-hash the ENTIRE owned set in a single call on the world loop's own thread, which
+	// measured 110-260 ms in a Debug build with nothing else running - a stall the loop then paid every
+	// five seconds, long enough to bunch a walking player's steps into a burst the anti-speedhack gate
+	// refused (user report 2026-09-08, and the fault that put the tick-hitch warning in world_runtime).
+	// Sliced, the same sweep costs the same total and no single tick pays more than one resource's share.
+	//
+	// Call it every (the freshness you want) / recheck_resource_count() seconds: the full set is covered
+	// once per that many calls, so the staleness bound is unchanged from a whole-set recheck on the same
+	// period.
+	[[nodiscard]] std::vector<cache_update> recheck_next(hb::shared::db::database& world,
+	                                                     const std::string& push_locale);
+
+	// How many calls to recheck_next() cover the whole owned set once.
+	[[nodiscard]] std::size_t recheck_resource_count() const { return m_owned.size(); }
 
 #ifdef DEF_CLAUDE_TESTING
 	// DOES A SEEDED COLUMN ACTUALLY REACH THE CLIENT? Driven with synthetic world.db records and no
@@ -74,6 +89,10 @@ private:
 	entry_map m_entries;
 	std::vector<cache_resource> m_owned;
 	std::vector<std::string> m_locales;
+	// where the next recheck_next() picks up in m_owned. Wraps; reset by load(), which rebuilds everything
+	// anyway. A cursor rather than a timestamp per resource because the order is fixed and the only
+	// property that matters is that every resource comes round once per sweep.
+	std::size_t m_recheck_cursor = 0;
 };
 
 } // namespace hb::shared::net

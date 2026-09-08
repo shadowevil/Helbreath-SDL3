@@ -110,6 +110,22 @@ struct game_settings
 	// applies at boot, so "off" preserves the player's choice instead of reverting it.
 	int chat_log_width = 0;
 	int chat_log_height = 0;
+	// SAFE ATTACK MODE, the Ctrl+A latch: true PROTECTS allies and the caster from your own swings and
+	// area spells. It lives here rather than in in_game_screen because it has to SURVIVE A LOGIN - it was
+	// a bare member re-seeded from a literal at every construction, so a player who turned it off got it
+	// back on their next character select and read that (correctly) as the setting not being retained
+	// (user, 2026-09-08). It is a combat preference, not a graphics one, which is why it is in this
+	// section beside warn_before_dropping and the shop confirm rather than in "graphics".
+	//
+	// It is a bool, so it has no third state to range-check into: a JSON value of any other type throws
+	// inside load_game_settings' try and takes the whole section back to these defaults with a warning,
+	// which is the same protection the other flags here get.
+	//
+	// DEFAULT FALSE (user, 2026-09-08). It shipped true and that made notice_code::safe_mode_forbids the
+	// first thing a new player met - every field spell refused on the first cast until they found Ctrl+A -
+	// rather than the explanation for an unusual refusal it is meant to be. The notice is unchanged; it is
+	// now reached by latching protection ON, which is the deliberate act it should follow.
+	bool safe_attack = false;
 
 	// --- dev-only (DEF_CLAUDE_TESTING) view-state, session-only (never persisted to client.json) ---
 	// The Settings Debug tab and the keyboard shortcuts both drive these; the in-game screen reads them

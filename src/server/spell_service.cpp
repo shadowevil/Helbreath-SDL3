@@ -367,15 +367,19 @@ bool spell_service::load(hb::shared::db::database& world)
 			// PROTECTION IS NOT IN THIS LIST because it is no longer a column on this table - it moved to
 			// status_effect_damage_modifiers, whose absence is handled where that table is read.
 			//
-			// `disguises_factions` IS in it even though this server never reads that column into a
-			// status_effect_definition and never acts on the flag: the client does, through the status
-			// cache row, and this warning is the only thing in the system that catches a world.db which
-			// missed the migration. A column nothing on THIS side reads is exactly the one whose absence
-			// would otherwise be silent.
+			// `disguises_factions` and `masks_identity` ARE in it even though this server never reads
+			// either column into a status_effect_definition and never acts on the flags: the client does,
+			// through the status cache row, and this warning is the only thing in the system that catches
+			// a world.db which missed the migration. A column nothing on THIS side reads is exactly the
+			// one whose absence would otherwise be silent.
+			// `cast_success_modifier_pct` IS NOT IN IT ANY MORE, and that is the one deliberate omission:
+			// world.db 0106 removed every consumer of that column, so nothing anywhere reads it and its
+			// absence can no longer break anything. Warning about a column with no reader would train the
+			// eye to skip this line, which is the one thing this warning cannot afford.
 			for (const char* column :
 			     {"defense_bonus", "display_id", "speed_modifier_factor", "breaks_on_damage",
-			      "cast_success_modifier_pct", "jumbles_chat", "hides_from_enemies", "inverts_movement",
-			      "disguises_factions", "breaks_on_cast", "breaks_on_attack"})
+			      "jumbles_chat", "hides_from_enemies", "inverts_movement", "disguises_factions",
+			      "masks_identity", "breaks_on_cast", "breaks_on_attack"})
 			{
 				if (record.find(column) == record.end())
 				{
@@ -383,11 +387,13 @@ bool spell_service::load(hb::shared::db::database& world)
 					             "it as its default and whatever it drives is inert until the migration "
 					             "that adds it is applied (defense_bonus / display_id / "
 					             "speed_modifier_factor: spells.md 4.39; breaks_on_damage: world.db 0096, "
-					             "spells.md 4.50 item 15; cast_success_modifier_pct / jumbles_chat / "
-					             "hides_from_enemies / inverts_movement: world.db 0101, spells.md 4.50 "
-					             "items 23, 22, 20, 27; disguises_factions: world.db 0103, spells.md 4.50 "
-					             "items 25-26; breaks_on_cast / breaks_on_attack: world.db 0104 - without "
-					             "them an INDEFINITE status can never be ended by its own carrier)",
+					             "spells.md 4.50 item 15; jumbles_chat / hides_from_enemies / "
+					             "inverts_movement: world.db 0101, spells.md 4.50 "
+					             "items 22, 20, 27; disguises_factions: world.db 0103, spells.md 4.50 "
+					             "items 25-26; masks_identity: world.db 0106 - without it Illusion is "
+					             "only a faction lie and never redraws anyone; breaks_on_cast / "
+					             "breaks_on_attack: world.db 0104 - without them an INDEFINITE status can "
+					             "never be ended by its own carrier)",
 					             column);
 				}
 			}
@@ -415,12 +421,15 @@ bool spell_service::load(hb::shared::db::database& world)
 		// behaviour and so the safe direction - the same argument breaks_on_damage makes.
 		status.breaks_on_cast = cell_int(record, "breaks_on_cast") != 0;
 		status.breaks_on_attack = cell_int(record, "breaks_on_attack") != 0;
-		// world.db 0101 - the four system-spell columns (spells.md 4.50 items 20, 22, 23, 27). Every one of
-		// them reads as its default on an unmigrated world, and every default is the pre-migration
-		// behaviour: no penalty, no jumble, nobody hidden, nobody reversed. cell_int on an absent column
-		// yields 0, which is the neutral value for all four - unlike the FACTOR columns below, none of
-		// these has a neutral value that is not its type's zero, so none needs a presence test to be safe.
-		status.cast_success_modifier_pct = static_cast<int>(cell_int(record, "cast_success_modifier_pct"));
+		// world.db 0101 - the system-spell columns (spells.md 4.50 items 20, 22, 27). Every one of them
+		// reads as its default on an unmigrated world, and every default is the pre-migration behaviour:
+		// no jumble, nobody hidden, nobody reversed. cell_int on an absent column yields 0, which is the
+		// neutral value for all of them - unlike the FACTOR columns below, none of these has a neutral
+		// value that is not its type's zero, so none needs a presence test to be safe.
+		//
+		// `cast_success_modifier_pct` WAS THE FOURTH AND IS DELIBERATELY NOT READ. world.db 0106 left it
+		// with no author (see status_effect_definition for the whole argument); the column stays in the
+		// schema as a future capability and every consumer of it was removed with 0106.
 		status.jumbles_chat = cell_int(record, "jumbles_chat") != 0;
 		status.hides_from_enemies = cell_int(record, "hides_from_enemies") != 0;
 		status.inverts_movement = cell_int(record, "inverts_movement") != 0;

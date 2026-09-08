@@ -1374,11 +1374,11 @@ struct status_effect_cache_row
 	// wants is this one: "reduces magic damage by N%" reads straight off the field.
 	std::int32_t defense_bonus = 0;
 	std::uint16_t magic_protection_pct = 0;
-	// THE TWO ILLUSION FLAGS, AND WHY THEY RIDE THE VIEWER RATHER THAN THE WIRE (spells.md 4.50 items
+	// THE THREE ILLUSION FLAGS, AND WHY THEY RIDE THE VIEWER RATHER THAN THE WIRE (spells.md 4.50 items
 	// 25-28: Illusion #80, Mass Illusion #90, Illusion Movement #77, Mass Illusion Movement #95).
 	//
-	// Both spells are cast ON A VICTIM and change what THAT VICTIM sees. So the status sits on the
-	// VIEWER - who already knows their own status set from entity_status_effects - and the client
+	// All of these spells are cast ON A VICTIM and change what THAT VICTIM sees. So the status sits on
+	// the VIEWER - who already knows their own status set from entity_status_effects - and the client
 	// applies the deception at the point of DISPLAY. That is what makes them cost no wire at all:
 	// nothing per-observer is fanned out, entity_status_changed keeps its broadcast contract, and no
 	// entity's streamed faction is ever a lie. The alternative (the server telling each observer a
@@ -1390,11 +1390,25 @@ struct status_effect_cache_row
 	// entity and not about any viewer. It genuinely needs the wire. It is out of scope on purpose -
 	// the user's specification is victim-centric ("makes the entities THEY see ... show as friendly").
 	//
-	// Both mirror a world.db status_effects column of the same name; the server is still their only
+	// Each mirrors a world.db status_effects column of the same name; the server is still their only
 	// authority, and a client that flips one only fools its own player. 0 = the pre-migration
-	// behaviour on both, which is "nobody is deceived".
+	// behaviour on all three, which is "nobody is deceived".
 	std::uint8_t disguises_factions = 0; // 1 = every entity the carrier sees reads as the carrier's faction
 	std::uint8_t inverts_movement = 0;   // 1 = the carrier's own walk goal is mirrored through them
+	// THE THIRD FLAG, AND THE 1999 BEHAVIOUR IT RESTORES (world.db 0106). The original's own notify
+	// strings say what the two spells are: Confusion is "impossible to determine player allegience",
+	// Illusion is "impossible to tell who is who!" (Client/Game.cpp:39302-39318). So Confusion is the
+	// faction lie ALONE, and Illusion is a strict SUPERSET of it - every other entity the carrier sees
+	// is redrawn with the carrier's own appearance and every name is blanked, on top of the faction lie
+	// Illusion carries too (Game.cpp:2097-2106 substitutes the appearance, :29232 guards the name,
+	// :29124 tests confusion OR illusion for the faction). That superset relationship is why this is a
+	// SECOND flag and not a wider enum on the first: 0106 sets disguises_factions on both statuses and
+	// masks_identity on illusion alone, so the two compose instead of excluding one another.
+	//
+	// Like the other two it is display-only and rides the viewer. Nothing server-side reads it: the
+	// 1999 server sent the status and nothing else, and so does this one.
+	std::uint8_t masks_identity = 0; // 1 = every OTHER entity the carrier sees wears the carrier's look,
+	                                 //     and no name is drawn over any of them
 };
 
 // The NPC dialogue STRUCTURE as the client cache carries it (cache_resource::npc_dialogue): everything

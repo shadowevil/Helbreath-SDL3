@@ -1,0 +1,258 @@
+-- release: 0.1.1-alpha
+-- world.db schema v106: CONFUSION AND ILLUSION WERE SEEDED WITH MECHANICS THE ORIGINAL NEVER HAD.
+-- ONE column is added to `status_effects` and TWO rows are corrected. Nothing is inserted, nothing is
+-- deleted, and exactly one pre-existing row changes anywhere in the database - section 7 proves that by
+-- diffing all 23 tables rather than asserting it.
+--
+-- WHY. The user found the fault and approved the correction, 2026-09-08: match the 1999 original
+-- exactly. What we had seeded was not a port of Confusion at all - it was an invention that happened to
+-- share the name, and it had already reached the spell book's prose (section 6).
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 1. ALL OF THIS IS ONE 1999 MAGIC TYPE, DISCRIMINATED BY A CONFIG COLUMN.
+--
+-- reference/original/HGServer/Magic.h:29 - `#define DEF_MAGICTYPE_CONFUSE 16`, and its own comment names
+-- the family. The member is chosen by `Value4`, the first of the `effect456` columns in
+-- reference/original/Files/GameConfigs/Magic.cfg, read in HGServer/Game.cpp:19762 as
+-- `m_cMagicEffectStatus[DEF_MAGICTYPE_CONFUSE] = (char)m_pMagicConfigList[sType]->m_sValue4`:
+--
+--   cfg line 36   magic = 42  Confuse-Language   type 16   Last 120   Value4 = 1
+--   cfg line 55   magic = 62  Confusion          type 16   Last  20   Value4 = 2
+--   cfg line 63   magic = 71  Mass-Confusion     type 16   Last  60   Value4 = 2
+--   cfg line 71   magic = 80  Illusion           type 16   Last  20   Value4 = 3
+--   cfg line 76   magic = 90  Mass-Illusion      type 16   Last  60   Value4 = 3
+--
+-- A CORRECTION TO THE BRIEF THIS FILE WAS WRITTEN FROM, recorded because the next reader will hit the
+-- same trap. There is NO `Value4 = 4` in the shipped data. The client switch does carry a
+-- `case 4: // IllusionMouvement` (Client/Game.cpp:39317, marked "snoopy" - a later contributor), and
+-- Magic.h:29's comment does list Illusion-Movement and Mass-Illusion-Movement under type 16. Both are
+-- wrong about the data that actually shipped: cfg lines 68 and 79 give Illusion-Movement (#77) and
+-- Mass-Illusion-Movement (#95) TYPE 21, `DEF_MAGICTYPE_DAMAGE_AREA_NOSPOT`, with `Value4` 0. So the
+-- family under type 16 is THREE members, not four, and `case 4` is unreachable code. This changes
+-- nothing here - our id 17 `illusion_movement` is correct and this file does not touch it - but a
+-- future author porting from Magic.h's comment would seed a fourth member that never existed.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 2. WHAT THE ORIGINAL ACTUALLY DOES. FOUR SITES, EACH READ RATHER THAN INFERRED.
+--
+-- THE TWO NOTIFY STRINGS ARE THE SPECIFICATION, and they are unusually explicit
+-- (reference/original/Client/Game.cpp:39302-39318):
+--
+--   case 2: // Confusion "Confusion magic casted, impossible to determine player allegience."
+--           m_bIsConfusion = true;
+--   case 3: // Illusion  "Illusion magic casted, impossible to tell who is who!"
+--           _SetIlusionEffect(sOwnerH);
+--
+-- So Confusion is a FACTION LIE AND NOTHING ELSE, and Illusion is "who is who" - a different and larger
+-- claim. The three implementation sites say how much larger:
+--
+--   Game.cpp:29124  `else if (m_bIsConfusion || (m_iIlusionOwnerH != 0))` draws "(Unknown)" on the
+--                   allegiance line. The OR is the important token: ILLUSION DISGUISES FACTIONS AS WELL.
+--                   It is a strict SUPERSET of Confusion, not a sibling of it.
+--   Game.cpp:29232  `if (m_iIlusionOwnerH == 0)` guards the ENTIRE name-drawing block, so Illusion
+--                   blanks every name on screen.
+--   Game.cpp:2097   the draw substitutes a snapshot for every entity where
+--                   `strcmp(_tmp_cName, m_cPlayerName) != 0 && _tmp_sOwnerType < 10` - everyone but the
+--                   viewer, NPCs included. `_SetIlusionEffect` (Game.cpp:22499) takes that snapshot:
+--                   owner type, status, all four appearance values, appearance colour and name.
+--
+-- AND THE SERVER DOES NOTHING FOR EITHER OF THEM, which is the strongest evidence in the file. Across
+-- the whole 1999 server, `m_cMagicEffectStatus[DEF_MAGICTYPE_CONFUSE]` is read to GATE behaviour in
+-- exactly one place: HGServer/Game.cpp:9730, `== 1` - Confuse Language, scrambling chat. Every other
+-- occurrence is a `!= 0` reapply guard or the write itself. Value 2 and value 3 reach no server logic at
+-- all. Confusion could not have touched casting in 1999 because nothing on the casting path ever looked
+-- at it.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 3. WHAT OUR DATA HAD WRONG. MEASURED ON THE LIVE bin/server/data/world.db AT user_version 105.
+--
+--   id 15 `confused`   cast_success_modifier_pct = -100   INVENTED. 1999's Confusion never touched
+--                                                         casting. Applied by `confusion` and
+--                                                         `mass_confusion`, 30000 ms.
+--                      disguises_factions        = 0      MISSING. This is the whole spell.
+--   id 16 `illusion`   disguises_factions        = 1      CORRECT and it STAYS - section 2 shows the
+--                                                         original's OR puts the faction lie on Illusion
+--                                                         too. It is the superset half that is missing.
+--   id 17 `illusion_movement`  inverts_movement  = 1      CORRECT. NOT TOUCHED BY THIS FILE.
+--
+-- ONE DIVERGENCE THIS FILE DELIBERATELY DOES NOT CLOSE, named so it is not mistaken for an oversight.
+-- The DURATIONS do not match 1999 either: the original ran Confuse-Language 120 s, Confusion 20 s,
+-- Mass-Confusion 60 s, Illusion 20 s and Mass-Illusion 60 s (section 1's `Last` column, converted at
+-- Game.cpp:19765 by `*1000`), where we run 15 s, 30 s, 30 s, 20 s and 20 s. In particular the original
+-- gave every MASS form three times the duration of its single-target form and we give it the same. That
+-- is a separate decision about a seeded number, it belongs to whoever owns the spell ladder's balance,
+-- and it is not what the user asked to correct here. Recorded, not changed.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 4. ONE NEW COLUMN, `masks_identity`, AND WHY IT IS ONE COLUMN RATHER THAN TWO.
+--
+-- It means: every OTHER entity the carrier sees is drawn with the carrier's own appearance, and no name
+-- is drawn over any of them. That is two visible halves behind a single flag, deliberately.
+--
+--   - 1999 GATES BOTH HALVES ON THE SAME VARIABLE. `m_iIlusionOwnerH` drives the appearance swap at
+--     Game.cpp:2097 and the name blanking at :29232. There is no state in which the original does one
+--     and not the other, so a schema that could express that would be expressing something the port has
+--     no use for.
+--   - THE APPEARANCE SWAP ALONE WOULD NOT ACHIEVE THE SPELL. "Impossible to tell who is who" fails the
+--     moment names are drawn over a field of identical bodies - the nameplate would hand back exactly
+--     the information the swap removed. Half of this flag is not a feature.
+--
+-- IT COMPOSES WITH `disguises_factions` RATHER THAN REPLACING IT, which is why it is a second flag and
+-- not a wider enum on the first. After this file `confused` carries the faction lie alone and `illusion`
+-- carries both - the superset relationship of section 2, expressed as two booleans that add.
+--
+-- NOTHING SERVER-SIDE READS IT, exactly like the other two illusion flags. It rides the status cache row
+-- to the client, which applies it to its OWN player's view; the deception costs no packet and no
+-- per-observer state. The server agent has landed its half in the same wave: `std::uint8_t
+-- masks_identity` on `status_effect_cache_row` (shared/net/protocol.h) and the projection in
+-- `project_status_effect_row` (shared/net/cache_service.cpp), plus the missing-column warning in
+-- `spell_service.cpp` that catches a world.db which never got this migration.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 5. WARNING TO A FUTURE AUTHOR: `cast_success_modifier_pct` IS NOW INERT BY CONSTRUCTION.
+--
+-- READ THIS BEFORE SEEDING THAT COLUMN. As of this migration it is DELIBERATELY LIVE IN THE SCHEMA AND
+-- DELIBERATELY DEAD IN CODE. It exists, it accepts a value, it has a default, and NOTHING ANYWHERE READS
+-- IT. Setting it to -50 on a status today does exactly nothing, silently, with no warning in any log.
+--
+-- That is normally this project's worst recurring fault - a seeded column nothing reads - and it is that
+-- shape on purpose this time. `confused` was its only user, this file zeroes it, and the user ruled on
+-- the leftover mechanism, 2026-09-08:
+--
+--   "It's a good thing to have for the future, so we can leave it but remove it from all consumers"
+--
+-- So the column STAYS as a recorded future capability and MUST NOT BE DROPPED, while the server agent
+-- removes every C++ consumer in this same wave: the field on `status_effect_definition`, the read in
+-- `spell_service`'s projection, the field on `status_gates`, the addend in `fold_action_gates` and the
+-- consumption in the cast-success roll, along with the self-test cases that pinned the sum at -40.
+--
+-- WHAT RE-ENABLING IT COSTS, concretely, because the code that shows the shape is being deleted and this
+-- header becomes the only place it is written down. Five edits, all server-side, none of them schema:
+--
+--   1. a field on `status_effect_definition` (src/server/spell_service.h);
+--   2. the read into it in spell_service's status projection, beside the other status columns;
+--   3. a field on `status_gates` (src/server/world_runtime.h);
+--   4. an addend in `fold_action_gates` (src/server/world_runtime.cpp);
+--   5. a consumer in the cast-success roll, inside the existing clamp.
+--
+-- AND THE ONE DESIGN FACT THAT MUST NOT BE LOST WITH THE CODE: THIS IS A QUANTITY IN PERCENTAGE POINTS
+-- AND IT SUMS ACROSS STATUSES. Every other gate in that fold is a boolean OR - a permission you either
+-- have or do not. This one is not. Two confusions were -80, not -40, and the retired self-test pinned
+-- precisely that. Whoever revives it must fold it with `+=` and must not fold it like a permission. It
+-- also needs no cap of its own: the roll it feeds is clamped to a floor, so however much piles on, a
+-- cast is never certain to fail - which was the original's own rule.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 6. A DEBT THIS FILE DOES NOT PAY: FIVE LOCALIZATION ROWS ARE NOW WRONG OR INCOMPLETE.
+--
+-- Stated here rather than fixed here, because the scope of this migration was set as the mechanics
+-- alone and the replacement prose is player-visible text that wants the user's eye before it is made
+-- permanent. This is 0089's fault class exactly - "descriptions the reauthor made untrue" - and 0089
+-- exists because it has bitten us before, so it is named loudly rather than left to be discovered.
+--
+-- ACTIVELY FALSE after this file. All three describe the invented penalty it deletes, in detail:
+--
+--   status_effect.confused.description  "A hundred points are struck off the chance of any cast
+--                                        succeeding, less half a point for each point of Intelligence
+--                                        above 50..."
+--   spell.confusion.description         "...so that spells slip away half-spoken. A hundred points come
+--                                        off the chance of any cast succeeding..."
+--   spell.mass_confusion.description    "Everyone caught inside loses the same hundred points off every
+--                                        cast, and keeps back the same half point of it..."
+--
+-- INCOMPLETE after this file - true as far as they go, silent about what the status now does:
+--
+--   status_effect.confused.description  says nothing about faction masking, which after this file is
+--                                       the status's ONLY mechanic.
+--   status_effect.illusion.description  and spell.illusion.description describe the faction disguise
+--                                       only. Neither mentions the appearance swap or the blanked
+--                                       names that `masks_identity` turns on - the larger half of the
+--                                       spell, and the half a player will notice first.
+--
+-- The correction is one UPDATE per row in a LATER migration. It must not be made by editing this one:
+-- migrations are append-only.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 7. THE ACCEPTANCE TEST: 1 ROW CHANGED, 0 ADDED, 0 REMOVED, ACROSS ALL 23 TABLES.
+--
+-- Applied to a snapshot of the live bin/server/data/world.db (user_version 105, copied WITH its -wal and
+-- -shm sidecars and then checkpointed, so the snapshot is the live state and not the stale main file),
+-- then diffed against the same snapshot unmigrated - every table, every row, every column that existed
+-- at 105, keyed by primary key. Not five tables sampled: all 23.
+--
+--     RESULT: 1 row changed, 0 added, 0 removed. 22 of the 23 tables have a ZERO delta.
+--
+--       status_effects   1 changed   id 15 `confused`, and exactly two cells of it:
+--                                      cast_success_modifier_pct   -100 -> 0
+--                                      disguises_factions             0 -> 1
+--                                    Its other 22 columns are byte-identical, and so is every column of
+--                                    all 17 other status rows.
+--       everything else  0           `spells` (64), `spell_outcomes` (111), `localization` (446),
+--                                    `status_effect_damage_modifiers` (4) and the remaining 18 tables
+--                                    are byte-identical in and out. This file names none of them.
+--
+--     THE NEW COLUMN IS INVISIBLE TO THAT DIFF BY CONSTRUCTION - a column that did not exist at 105
+--     cannot show up as a changed value - so it is asserted separately, over all 18 rows:
+--
+--       masks_identity = 1 on id 16 `illusion`, and 0 on the other seventeen.
+--       id 16's pre-existing columns are byte-identical, `disguises_factions` still 1 as section 2
+--         requires - the flag it already had was not disturbed by the one it gained.
+--       id 17 `illusion_movement` is untouched: `inverts_movement` still 1, `masks_identity` 0.
+--       `cast_success_modifier_pct` is now 0 on ALL EIGHTEEN rows - the column has no user left in the
+--         data any more than it has one in the code (section 5).
+--
+--     ALSO CHECKED rather than assumed:
+--       - `PRAGMA integrity_check` returns ok after the ALTER;
+--       - the CHECK constraint is live - `UPDATE ... SET masks_identity = 2` is rejected with
+--         "CHECK constraint failed: masks_identity IN (0, 1)";
+--       - both UPDATE keys match exactly one row each (`confused` -> 15, `illusion` -> 16), so neither
+--         can silently hit nothing or hit two;
+--       - re-running both UPDATEs is a no-op: the second application writes the same bytes.
+--
+-- 8. RE-RUNNABLE AND REVERSIBLE. Both UPDATEs are idempotent, as verified above. The ALTER is not, and
+-- does not need to be - the runner applies a file exactly once and records it in `schema_migrations`.
+-- To put the old behaviour back, one statement, keyed by name so it says out loud which row it means:
+--
+--     UPDATE status_effects SET cast_success_modifier_pct = -100, disguises_factions = 0
+--     WHERE internal_name = 'confused';
+--
+-- (though nothing would read the -100 any more - section 5). That reversal belongs in a NEW migration,
+-- never in this one.
+
+-- ---------------------------------------------------------------------------------------------------
+-- 1. THE COLUMN. Section 4. The other three illusion-family flags are NOT re-added here - 0101 owns
+-- `inverts_movement` and 0103 owns `disguises_factions`, and adding either again would raise "duplicate
+-- column name" and take the whole file down.
+
+ALTER TABLE status_effects ADD COLUMN masks_identity INTEGER NOT NULL DEFAULT 0
+	CHECK (masks_identity IN (0, 1));
+
+-- ---------------------------------------------------------------------------------------------------
+-- 2. CONFUSION BECOMES THE FACTION LIE IT ALWAYS WAS (live id 15). Sections 2 and 3.
+--
+-- Both cells move in the same statement because they are one correction, not two: the -100 leaves and
+-- the mechanic that should have been there arrives. Keyed by NAME rather than by raw id (0100's
+-- practice), so it survives a renumber and says which row it means.
+--
+-- `cast_success_modifier_pct` is set to 0 EXPLICITLY rather than left alone. It is the column's default,
+-- so the assignment looks redundant - it is not. Zeroing it here is the entire point of the file's first
+-- half, and after this statement the column has no non-zero row anywhere in the table. READ SECTION 5
+-- BEFORE PUTTING A VALUE BACK IN IT: nothing reads this column any more.
+
+UPDATE status_effects
+SET cast_success_modifier_pct = 0,
+	disguises_factions        = 1
+WHERE internal_name = 'confused';
+
+-- ---------------------------------------------------------------------------------------------------
+-- 3. ILLUSION BECOMES THE SUPERSET (live id 16). Sections 2 and 4.
+--
+-- `disguises_factions` IS NOT LISTED HERE, AND ITS ABSENCE IS THE DECISION. It is already 1 on this row
+-- and it must stay 1: Game.cpp:29124's `m_bIsConfusion || (m_iIlusionOwnerH != 0)` puts the faction lie
+-- on Illusion as well, so Illusion carries BOTH flags. Writing it again would be harmless; leaving it
+-- out and saying why is the clearer record, because the risk on this row was never that the flag was
+-- missing - it was that somebody would read "Confusion gets disguises_factions" and move it across.
+
+UPDATE status_effects
+SET masks_identity = 1
+WHERE internal_name = 'illusion';

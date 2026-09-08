@@ -1,8 +1,16 @@
 # the spell system - plan
 
-**Status: designed, not started - but the design is now SETTLED.** Nothing is built; no code, no
-schema, no wire message. Pick this file up first: it carries the intent and every decision taken, so
-the three review documents beside it are evidence rather than reading you must repeat.
+**Status: the CATALOGUE IS COMPLETE AT 64 SPELLS and live** (world.db schema 105+, 18 statuses,
+first shipped 2026-09-06, catalogue closed 2026-09-08). What is NOT finished is the presentation layer
+and one system: six statuses have no bound icon, ten of eighteen change nothing about how a body looks,
+and the aspect forest (4.63) is designed and unbuilt, which is why 25 of 64 spells still read as
+elementless. Pick this file up first: it carries the intent and every decision taken, so the three
+review documents beside it are evidence rather than reading you must repeat.
+
+**THE STATUS LINE ABOVE IS THE ONE THING IN THIS FILE THAT ROTS.** It read "designed, not started -
+nothing is built, no code, no schema, no wire message" for two days after the first spell shipped and
+three days after schema 96. Sort this effort by the CODE, not by this line
+(`claude_docs/documentation_standards.md` sect. 7).
 
 **THIS FILE IS CANONICAL.** A long design session on 2026-09-05 settled ~19 further decisions
 (sect. 4.12 - 4.30) and overturned several conclusions in the evidence documents. Where any of them
@@ -2500,3 +2508,335 @@ with no opinion about WHEN a cause is raised - it passed untouched when the mome
 earlier. It still earns its place for the wiring, and it now says in as many words what it does not pin.
 There is no honest way to assert the placement in a pure static test; that gap is recorded rather than
 papered over.
+
+---
+
+**4.63 ELEMENTS GAIN SUB-ELEMENTS, AND ENERGY IS THE NEUTRAL ELEMENT.** User, 2026-09-08, after
+"all electric spells should apply it" turned out to have no exact answer:
+
+> "We might need to expand into sub-elements not just elements"
+> "Default element category, Energy. This allows us to have a default always as an element that covers
+> everything."
+> "We can then break down earth, air, fire and water into sub elements. Air: Electric ... Water: Ice"
+> "**Each one can have multiple sub-elements, if we ever get that far. So leave it open**"
+
+**THE PROBLEM THIS SOLVES, AND IT WAS FOUND BY HITTING IT.** Asked to hang the `electrocuted` rider on
+"all electric spells", there was no query that answers it. `spells.element` is ONE value from the five-code
+`damage_element` set, so Lightning Bolt, Energy Strike and Bloody Shock Wave all flatten to `air` before
+anything can tell them apart - and Resurrection and the two Illusion Movements are `air` as well, purely
+because that is where they landed. The seeding rule had to be my judgement ("element 2 AND carrying a
+damage outcome"), which is exactly the kind of proxy that is wrong the day someone authors a spell to the
+letter of the rule rather than its intent.
+
+**THE MECHANISM ALREADY EXISTS AND WAS NOT WIRED TO SPELLS.** `damage.h` (the user's own 2026-09-07
+design) already says an aspect is *"something a pass CARRIES, not a category it belongs to"*, that one pass
+carries a SET, and that a modifier row *"keys on ONE aspect and applies if the pass carries it"*. `electric`
+(8) and `blood` (9) are already distinct aspects from `air` (2). What was missing is that a SPELL carries
+one coarse element instead of an aspect set.
+
+**THE SHAPE:**
+
+- **`energy` is the neutral ELEMENT** - the floor of the elemental axis, so nothing is ever elementless.
+  Today 25 spells sit at `none`, which means "no element" rather than "the neutral one", and a future
+  Energy Protection would have nothing to key on for any of them.
+- **`magic` is a ROOT ASPECT WITH ITS OWN CHILDREN, not a second axis.** An earlier draft of this decision
+  split aspects into a "pass kind" axis and an "element" axis. **That distinction was invented and is
+  wrong**, and the user's own follow-up dissolved it: asked where shadow and light belong, they answered
+  *"Or sub-elements of magic"* - and `damage.h` already contains that exact relation, in the line that says
+  a bow shot is `{physical, arrow}` *"because arrow IS a kind of physical"*.
+
+  So there is ONE FOREST of aspects. Some are roots, some are kinds-of, and the elemental hierarchy is that
+  same relation applied to the elements rather than a new mechanism:
+
+      magic     -> energy, shadow, light, blood, force?   (the user, 2026-09-08)
+      physical  -> arrow                                  (already in damage.h, 2026-09-07)
+      earth     -> poison, stone?
+      air       -> electric
+      fire      -> burn
+      water     -> ice
+
+  **`physical` STAYS A ROOT AND `arrow` STAYS UNDER IT.** The user, closing the question: *"arrow would not
+  be under element or magic"* - a bow shot is neither cast nor elemental, so the mundane weapon root is
+  exactly where it belongs, unchanged from `damage.h`.
+
+  **AND `arrow` IS A LEAF FOREVER.** The user: *"An arrow is that. An arrow. It can inherit a weapon's
+  element/sub-element. But it cannot itself have an element."* So `arrow` is a DELIVERY KIND, never a
+  carrier of flavour: it can parent no element and no element parents it.
+
+  A flaming arrow is therefore NOT one pass tagged `{physical, arrow, fire}`. It is **two passes** -
+  `{physical, arrow}` from the shot, then `{fire}` from the weapon's pairing, the second with its own
+  magnitude, its own chance roll and its own status rider. That is `damage.h`'s pairing rule verbatim
+  (*"A PAIRING IS A SECOND PASS, NOT AN EXTRA ASPECT"*), applied to a bow rather than a sword - so archery
+  needs no new mechanism when it lands, only a second pass it already knows how to build.
+
+  **"PHYSICAL MAGIC" IS A CHILD OF `magic` AND CANNOT BE CALLED `physical`.** The user: *"Physical magic
+  doesn't exist yet, but it would fall under magic as well."* A magically-thrown blow is a kind of casting,
+  so it hangs off `magic` - but the name `physical` is already the mundane root, and one name in two places
+  with different parents is precisely the collision this forest exists to prevent. **`force` is the reserved
+  name**; the slot is recorded and deliberately NOT seeded, since nothing carries it yet.
+
+  **ENERGY AND BLOOD ARE KINDS OF MAGIC, NOT ROOTS** - the user corrected both in turn, and the rule that
+  emerges is the useful part: **a root exists in the world without a caster; a child of `magic` does not.**
+  Fire, water, earth and air are torches, rivers, stone and weather - a flaming sword's second pass is
+  `{fire}` with no `magic` at all. Energy, shadow, light and blood have no such existence; they are what
+  raw casting is made of. So `energy` is not a sixth element beside fire and water, it is the flavour of
+  undifferentiated magic - which is exactly what makes it the sensible default.
+
+  `magic` keeps doing exactly what it does: everything CAST carries it, which is why Magic Protection
+  reduces all spellcasting. Shadow and light REFINE it without displacing it - a shadow bolt is
+  `{magic, shadow}` precisely as a bow shot is `{physical, arrow}`, and Magic Protection still catches it
+  through the parent. A shock sword's second pass is `{electric}` with no `magic` at all, because it was
+  not cast.
+
+  **Base elements would have been the weaker answer**, which is worth recording since the user raised it
+  first: shadow and light would sit as siblings of earth and fire while being conceptually a kind of
+  casting, and Magic Protection would stop covering them unless every shadow spell ALSO carried `magic` -
+  at which point they are sub-elements anyway, merely undeclared.
+- **Sub-elements hang off an element, and an element may have MANY.** The user's explicit instruction, so
+  the relation is data and not a fixed pair: an aspect may name a parent element, several aspects may name
+  the same parent, and a parent may be added to later without touching code. **Do not seed a one-to-one
+  table and call it open.**
+
+**THE PATTERN THAT FILLS THE GAPS, and it is already in the data rather than borrowed from convention:
+each element's first sub-element is the one that carries its lingering status.**
+
+    Earth -> poison     status poisoned       aspect 7 EXISTS
+    Air   -> electric   status electrocuted   aspect 8 EXISTS
+    Fire  -> burn       status burn           aspect NEEDED
+    Water -> ice        status chilled        aspect NEEDED
+
+Three of the four corners were already built and nobody had connected them - `burn` and `chilled` are
+seeded statuses, `poison` and `electric` are seeded aspects. Fire and Water complete a square rather than
+adding two arbitrary names.
+
+**LEFT DELIBERATELY OPEN, per the user's instruction:**
+
+- **Earth almost certainly wants a second sub-element** for its impact half - Tremor, Spike Field, Earth
+  Shock Wave, Earthworm Strike and Armor Break are not poison. `stone` is the obvious name and is NOT
+  seeded here.
+- **`shadow` (10), `light` (11), `blood` (9) and `energy` are all kinds of `magic`** - all four settled by
+  the user. Nothing under `magic` is left open.
+- **Earth's second child is the one real gap.** Tremor, Spike Field, Earth Shock Wave, Earthworm Strike and
+  Armor Break are not poison; `stone` is the obvious name and is deliberately NOT seeded.
+- Nothing forces a sub-element to have a status, and nothing forces an element to have a sub-element.
+
+**WHAT IT BUYS, beyond answering the question that raised it.** A modifier row keying on one aspect applies
+to every pass carrying it, so **Lightning Protection is one seed row** and correctly reduces every spell
+carrying `electric` without having been written knowing which spells those are. And the elemental weapon
+pairing the user specified on 2026-09-07 - *"a single elemental damage type... a secondary damage pass"* -
+becomes exact: a shock sword's second pass is `{electric}` and **inherits the electrocuted rider for free**,
+because the rider keys on the aspect rather than on the spell. That is the first real user of the aspect
+design.
+
+**THE FOREST RE-CLASSIFIES FIVE SPELLS, AND THAT IS THE PROOF IT IS RIGHT.** `energy_bolt`,
+`magic_missile`, `triple_energy_bolt`, `energy_strike` and `mass_magic_missile` are all `element 2` (air)
+today - which is precisely why "all electric spells" had no exact answer. Under the forest they are
+`{magic, energy}` and carry no `air` at all, because nothing about Magic Missile is weather. Only the true
+lightning family keeps `{magic, air, electric}`. And `bloody_shock_wave` becomes `{magic, blood}`.
+
+So **both problem cases in my proxy rule answer themselves**: the energy spells drop out because they were
+never air, and Bloody Shock Wave drops out because it carries blood rather than electric. A taxonomy that
+resolves the exact ambiguity that motivated it, without being tuned to do so, is a taxonomy that is
+describing something real.
+
+**INTERIM STATE:** migration 0105 seeds the `electrocuted` rider by the proxy rule above. It is a stand-in.
+When the aspect set lands, the rider list is re-derived from `electric` exactly, and `bloody_shock_wave` -
+flagged in 0105 as the questionable one - answers itself by carrying `blood` and not `electric`.
+
+**4.64 A RIDER'S FOOTPRINT IS ITS OWN DESIGN LEVER, NOT A COPY OF THE DAMAGE FOOTPRINT.** User,
+2026-09-08, ruling on a finding I had reported as a probable defect:
+
+> "Chill should happen only in the center. Offers variety."
+
+**WHAT WAS REPORTED, AND WHY IT LOOKED WRONG.** Migration 0105's audit found that Blizzard damages a
+wider area than it chills. Its outcome set (set 1) is:
+
+    ord 1  damage       target 5 (corridor)  radius 1     37-59
+    ord 2  apply chill  target 5 (corridor)  radius 0     2000 ms
+    ord 3  damage       target 3 (aim)       radius 1     37-59
+    ord 4  damage       target 2 (self)      radius 0     37-59
+
+A corridor at `radius 1` paints a three-tile-wide band; the chill rider at `radius 0` paints the centre
+line alone. So the diagonal shoulders of every step take damage and never take the chill. Two outcomes
+in one set disagreeing on their footprint is the exact shape of the fault class this project keeps
+hitting - a seeded value nobody checked - so it was reported as one.
+
+**IT IS NOT A DEFECT. THE ASYMMETRY IS THE POINT.** A blizzard's killing cold falls in a band and its
+freezing core runs down the middle; standing at the edge of the storm should hurt without locking you
+in place. **Do not "correct" a rider radius to match its damage radius on the assumption that they
+ought to agree.** They are two independent questions - *what does this hurt* and *what does this
+leave behind* - and a spell whose answers differ is a spell with a shape.
+
+**THE GENERAL RULE:** a status rider states its own `target` and `radius`, and those numbers are a
+BALANCE DECISION under rule 10 of `design/decisions/hard-rules.md`, not a derived consequence of the
+damage pass beside it. A narrower rider is the standard lever for "wide threat, narrow control", and
+the user's word for why it exists is **variety** - spells in one element are meant to differ in this,
+not converge on a house shape.
+
+**WHAT THIS DOES NOT SAY.** It does not make centre-only the default. Chill Wind and Mass Chill Wind
+damage `radius 2` and chill `radius 2`, and a named wind that chills everything it touches is coherent
+- the ruling makes Blizzard's narrow core deliberate, it does not flatten every water spell onto one
+footprint. The test is whether the two numbers were CHOSEN, not whether they match.
+
+**THE ADJACENT CASE THE AUDIT ALSO TURNED UP, AND IT IS THE OPPOSITE FAULT.** Ice Strike (set 28) and
+Mass Ice Strike (set 30) both read:
+
+    ord 1  damage       target 3 (aim)  radius 0    21 / 33 strikes
+    ord 2  apply chill  target 3 (aim)  radius 2    2000 ms
+
+The damage lands on ONE tile and the chill covers a 5x5 disc - twenty-four tiles are frozen that were
+never hit at all. That is Blizzard's shape inverted, and unlike Blizzard's it reads as an accident:
+neither spell is named for an area, both carry `area_shape 1` with a `2` that the damage pass does not
+use, and a rider reaching two tiles past a single-target hit is control with no threat attached to it.
+**Flagged, not changed** - it is seeded data and a balance question, so it is the user's call.
+
+Related: 4.63 (the aspect forest, which is what will eventually let a rider be derived from an element
+rather than seeded per spell), and hard-rules rule 10.
+
+**4.65 CONFUSION HIDES ALLEGIANCE; ILLUSION MAKES EVERYONE WEAR YOUR FACE.** User, 2026-09-08,
+correcting a design fault they spotted in my own summary of the catalogue:
+
+> "So I misunderstood what Illusion and confusion is.
+> Confusion/Mass Confusion - Lies about who's friendly
+> Illusion/Mass Illusion - Makes other players look like the affected user. This is a local side only
+> change."
+
+**THE ORIGINAL SAYS IT IN ALMOST THOSE WORDS**, which is why this is a correction rather than a design
+change. All four spells are one 1999 magic type - `DEF_MAGICTYPE_CONFUSE = 16`, whose own header comment
+names the family - discriminated by `Magic.cfg`'s `Value4`: **1 Confuse Language, 2 Confusion,
+3 Illusion**. The client's notify strings (`Client/Game.cpp:39302-39318`) are the specification:
+
+    case 2: // Confusion "Confusion magic casted, impossible to determine player allegience."
+            m_bIsConfusion = true;
+    case 3: // Illusion  "Illusion magic casted, impossible to tell who is who!"
+            _SetIlusionEffect(sOwnerH);
+
+**THE FAMILY UNDER TYPE 16 IS THREE MEMBERS, NOT FOUR - MY OWN BRIEF HAD THIS WRONG.** I told the SQL
+agent the discriminator ran `1..4` with `4 = Illusion Movement`, and it checked rather than took it.
+`Magic.cfg` lines 68 and 79 give Illusion-Movement (#77) and Mass-Illusion-Movement (#95) **type 21**
+(`DAMAGE_AREA_NOSPOT`) with `Value4` 0 - they are not type 16 at all. The client's `case 4`
+(`Game.cpp:39317`) is a later community addition and is UNREACHABLE on shipped data, and `Magic.h:29`'s
+comment listing all four members is itself wrong about its own type. Nothing here changed as a result -
+`illusion_movement` (17) was already correct and is untouched - but a porter trusting that comment would
+seed a fourth member that never existed.
+
+**AND THE STRONGEST EVIDENCE CAME FROM THE SERVER, NOT THE CLIENT.** Across the whole 1999 server,
+`m_cMagicEffectStatus[DEF_MAGICTYPE_CONFUSE]` gates behaviour in EXACTLY ONE PLACE - `HGServer/
+Game.cpp:9730`, testing `== 1`, the Confuse Language chat scrambler. Values 2 and 3 reach no server
+logic whatsoever. **Confusion could not have touched casting, because nothing on the casting path ever
+read the flag.** That is a stronger proof than the notify string: the string says what the spell claims,
+this says what the code can possibly do.
+
+**AND ALL THREE ARE CLIENT FLAGS** - `m_bIsConfusion`, `m_iIlusionOwnerH`, `m_bIllusionMVT`. The 1999
+server sends the status and nothing else, so the user's "local side only" is not a simplification of the
+original, it IS the original. That confirms the mechanism already recorded at `protocol.h:1377-1390`: the
+status rides the VIEWER and the deception is applied at display, costing no wire at all.
+
+**WHAT WE HAD SEEDED, AND WHERE IT CAME FROM.** `confused` (15) carried `cast_success_modifier_pct
+-100` - a casting penalty that **1999 never had and that nobody asked for**. It was invented while
+seeding 0102 from the spell's NAME rather than from its behaviour, and it survived because it was
+plausible: a "confused" caster fumbling spells reads as sensible design. That is precisely what makes
+this fault class dangerous - the wrong answer was never implausible, only unsourced.
+
+**THREE THINGS THE ORIGINAL DOES THAT THE USER'S DESCRIPTION DID NOT COVER**, each surfaced before
+building and each approved ("Yes to all three, match the original"):
+
+1. **ILLUSION IS A SUPERSET OF CONFUSION, NOT A SIBLING.** `Game.cpp:29124` tests
+   `m_bIsConfusion || (m_iIlusionOwnerH != 0)` and draws `"(Unknown)"`. So `disguises_factions` is
+   ADDED to `confused` and STAYS on `illusion`.
+2. **ILLUSION REPLACES EVERY PLAYER NAME WITH `"?????"`.** `Game.cpp:29232`'s guard is
+   `if (m_iIlusionOwnerH == 0) { ...normal name... } else strcpy(cTxt, "?????");`. This is the half that
+   actually delivers "impossible to tell who is who" - identical bodies with names floating over them
+   stay perfectly readable, so the appearance swap alone would have shipped a spell that does not do
+   what its own text says.
+3. **EVERY OTHER PLAYER, AND NPCs ARE EXCLUDED.** The substitution runs where
+   `strcmp(_tmp_cName, m_cPlayerName) != 0 && _tmp_sOwnerType < 10` (`Game.cpp:2097-2106`). You still
+   see yourself as yourself. `_SetIlusionEffect` (`:22499`) snapshots owner type, status, all four
+   appearance values, appearance colour AND name, once, when the status lands.
+
+**POINTS 2 AND 3 ARE CORRECTIONS TO WHAT THIS SECTION FIRST SAID, and the client agent found them by
+checking a brief rather than building it.** I wrote "blanks every name" and "NPCs too". Both were wrong:
+
+- `_tmp_sOwnerType < 10` **IS the player test.** `GetNpcName` (`Game.cpp:30008`) begins at
+  `case 10: SLIME`, and every name call site dispatches `(_tmp_sOwnerType >= 1 && <= 6) ?
+  DrawObjectName : DrawNpcName`. So `< 10` means "is a player", and creatures are excluded - which
+  agrees with the user's own words, *"makes other PLAYERS look like the affected user"*.
+- The name is REPLACED, not removed, and only on the player path. `DrawNpcName` goes on printing the
+  creature's kind.
+
+**AND `"(Unknown)"` IS ON THE CREATURE PATH ALONE.** `Game.cpp:29124` lives in `DrawNpcName`
+(`:29115`); `DrawObjectName` (`:29216`) has no such line. In 1999 a PLAYER's plate got its faction lie
+from the SWAPPED STATUS WORD instead - so under Illusion a player read as the viewer's own faction, and
+**under Confusion alone a player's plate read UNCHANGED.** 1999's Confusion therefore did not do what
+its own notify string claimed for the case that string is about.
+
+**WE DIVERGE THERE DELIBERATELY.** `disguises_factions` prints `"(Unknown)"` for every entity, players
+included. It is the only reading under which Confusion - which has no appearance swap and no name mask -
+does anything at all. Matching 1999 literally would have shipped Confusion as a near-no-op on players,
+which is the exact failure this session spent the day removing.
+
+**THE SHAPE BUILT:** one new column, `status_effects.masks_identity`, seeded 1 on `illusion` alone. ONE
+column covers both the appearance swap and the name blanking because 1999 gates both on the same
+`m_iIlusionOwnerH`, and because splitting them would invite exactly the half-built spell point 2
+describes. `illusion_movement` (17, `inverts_movement`) was already correct and is untouched.
+
+**THE COST, RECORDED BECAUSE IT IS THE INVERSE OF THIS PROJECT'S RECURRING FAULT.** Removing the
+invented penalty leaves `cast_success_modifier_pct` with **zero producers**. The reader is real: summed
+at `world_runtime.cpp:5565`, consumed at `:6909`, pinned by a self-test at -40. Every earlier instance of
+this fault class was a seeded column nothing READ; this is a working reader with nothing to WRITE it.
+The user's call was to KEEP it as an unowned, documented dial rather than delete it - Inhibition Casting
+blocks casting outright via `blocks_cast`, so a partial penalty has no owner today but is an obvious
+future one. **It must not be read as dead code and removed.**
+
+Related: 4.50 items 25-28 (the four illusion spells), 4.53, and the `protocol.h` comment that already
+explains why these flags never touch the wire.
+
+**4.66 A DURATION BELONGS TO THE STATUS; A SPELL VARIANT DIFFERS ONLY IN FOOTPRINT.** User,
+2026-09-08, answering whether "match the original" reached the durations, after 0106 found ours diverge
+from 1999 on four of five spells in the confusion family:
+
+> "The durations are status specific. The specific spells are based on AoE and single target effect.
+> Mass prefix indicates an AoE, the base is just a single tile target. It is a divergence away from the
+> legacy version. But it is a design choice"
+
+**WHAT THIS SETTLES, AND IT IS A GENERAL RULE, NOT A RULING ON TWO SPELLS.** 1999 gave every `Mass-`
+form THREE TIMES its single-target form's duration - Confusion 20 s against Mass Confusion 60 s,
+Illusion 20 s against Mass Illusion 60 s. **We deliberately do not.** The `Mass-` prefix buys AREA and
+nothing else; how long the affliction lasts is a property of the AFFLICTION, and the same affliction
+lasts the same time however it was delivered.
+
+**WHY IT IS THE BETTER RULE**, recorded because the divergence will otherwise be "corrected" by the next
+person to open `Magic.cfg`: a mass form already costs more mana, more INT and a higher circle, and it
+already hits more targets. Paying three times the persistence ON TOP of that makes the single-target
+form strictly dominated - there is no situation in which you would rather cast Confusion than Mass
+Confusion except to save mana. Separating the two axes leaves the single-target form a real choice.
+
+**THE INVARIANT HOLDS TODAY, MEASURED ACROSS THE WHOLE CATALOGUE.** Eighteen statuses, seven of them
+applied by more than one spell, and **every one of the seven agrees with itself**:
+
+    burn                8000   mass_fire_strike, meteor_strike
+    chilled             2000   blizzard, chill_wind, ice_strike, mass_chill_wind, mass_ice_strike
+    confused           30000   confusion, mass_confusion
+    electrocuted        2000   lightning, lightning_arrow, lightning_bolt, lightning_strike,
+                               mass_lightning_arrow
+    illusion           20000   illusion, mass_illusion
+    illusion_movement  20000   illusion_movement, mass_illusion_movement
+    poison              8000   mass_poison, poison
+
+**BUT NOTHING ENFORCES IT.** `duration_ms` lives on `spell_outcomes`, not on `status_effects`, so the
+agreement above is discipline rather than a constraint - a future migration can seed Mass Confusion at
+60000 and no check anywhere will object. **This is now a stated rule, so a violation is a bug**; state
+that in any migration that adds an applier to an existing status, and check the sibling rows before
+seeding a duration.
+
+**DELIBERATELY NOT MOVED TO `status_effects`.** The column could be relocated to make the invariant
+structural, and that was considered and rejected here: it would forbid ever varying a duration on
+purpose (a longer poison from a stronger source is a reasonable future spell), and it would trade a
+real capability for a rule that has held unbroken across seven statuses without it. If it is ever
+violated twice, revisit.
+
+**NOT A LICENCE TO DRIFT GENERALLY.** Durations still come from 1999 unless a decision says otherwise -
+the four protections sit at 60 s for exactly that reason, with Great Defense Shield's 40 s recorded as
+deliberately not copied (sect. 4, the protections table). This decision covers the SINGLE-vs-MASS axis
+and nothing else. Confuse Language's 120 s in 1999 against our 15 s is NOT covered by it and remains
+unexamined.

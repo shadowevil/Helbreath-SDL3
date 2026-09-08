@@ -34,6 +34,12 @@ namespace ts = tooltip_style;
 // `arrow_protection`, `poisoned` carries `poison` - and no string rule turns one into the other, so
 // inventing one would be inventing arithmetic to reproduce a mapping somebody has to state anyway.
 //
+// FOUR of the pairs below are not near-misses but different WORDS, because the art is named for the
+// SPELL and the status for what happens to the VICTIM: `confuse_language`/`babbling`,
+// `confusion`/`confused`, `invisibility`/`invisible`, `inhibition_casting`/`inhibited`. asset_ids.h's
+// header states that as the sheet's general rule; THIS TABLE is the only place the two vocabularies
+// meet, and it is the reason the rule can stay stated once instead of footnoted per member.
+//
 // A status missing from this table draws the plate ALONE: a visible gap, on purpose. "An icon with no
 // status" and "a status with no icon" are different problems and neither may look like nothing.
 struct icon_binding
@@ -42,7 +48,7 @@ struct icon_binding
 	std::size_t symbol_frame;
 };
 
-constexpr std::array<icon_binding, 11> icon_bindings = {{
+constexpr std::array<icon_binding, 18> icon_bindings = {{
 	{"defense_shield", status_icons::defense_shield},
 	{"greater_defense_shield", status_icons::greater_defense_shield},
 	{"arrow_protection", status_icons::protection_from_arrow},
@@ -97,31 +103,41 @@ constexpr std::array<icon_binding, 11> icon_bindings = {{
 	// as unseen. Until then this status drew its backing plate alone - deliberately, because a wrong
 	// symbol is read as fact where a gap is read as a gap.
 	{"invisible", status_icons::invisibility},
+	// INHIBITED, and the KEY IS `inhibited` (world.db migration 0097 seeds it as status id 12) where the
+	// art file is `inhibition_casting` - the same art/status spelling split as `invisible` above, met
+	// here and nowhere else. Until 2026-09-08 this row could not exist: the audit below reported
+	// `inhibited` as the one status whose symbol was withheld ON PURPOSE rather than simply unauthored,
+	// because the only two frames that could have stood in were both WARDS on the barred-disc glyph
+	// (protection_from_magic, absolute_protection_from_magic) and either would have told the player they
+	// were PROTECTED from magic at the moment they were cut off from casting it - the exact inverse. The
+	// new symbol is the shape the gap actually called for: a hand whose arcane charge is breaking apart.
+	{"inhibited", status_icons::inhibition_casting},
+	// BURN, on the `burning` frame. Held back until 2026-09-08 for a reason worth keeping: the sheet's
+	// frame is a fire glyph and world.db seeds a `burn` row (id 7), and a resemblance between two
+	// independently authored names is not a statement that they mean one thing. Refusing that guess was
+	// correct - it is exactly what this table exists to refuse. It has since been ANSWERED rather than
+	// assumed: there is one burning status, applied by Mass Fire Strike and Meteor Strike, and one fire
+	// glyph for it. Confirmed, so bound.
+	{"burn", status_icons::burning},
+	// ELECTROCUTED. Held back for the other reason a binding gets withheld - the art existed and the
+	// status did not, so there was nothing to bind to and a row here would have named a status world.db
+	// never seeds. Migration 0105 seeds it as id 18, so the condition is met.
+	{"electrocuted", status_icons::electrocuted},
+	// THE FOUR AUTHORED 2026-09-08, which is what closes this table. Each drew a bare plate until its
+	// symbol existed, and two of them are the art/status spelling split the header describes - the file
+	// is named for the spell that inflicts it, the status for what the victim is doing.
+	{"babbling", status_icons::confuse_language},
+	{"confused", status_icons::confusion},
+	{"illusion", status_icons::illusion},
+	{"illusion_movement", status_icons::illusion_movement},
 	//
-	// STATUSES STILL DELIBERATELY ABSENT. world.db carries seventeen status_effects rows and this table
-	// binds eleven of them; the rest have no symbol on the sheet and draw the backing plate alone, which
-	// is the visible "a status with no icon" hole this table is designed to leave. `babbling`,
-	// `confused`, `illusion` and `illusion_movement` are simply unauthored art. The two worth naming:
-	//
-	//   burn         - the ONE case where a symbol exists and the binding is still withheld: the sheet's
-	//                  `burning` frame is a fire glyph and world.db seeds a `burn` row (id 7), but the
-	//                  two names were authored independently and nothing states they mean the same
-	//                  effect. Binding on the strength of the resemblance is the guess this table exists
-	//                  to refuse. Raised with the PM 2026-09-08; one line to add once it is confirmed.
-	//   inhibited    (4.50 item 19) - nothing in the sheet reads as silence. The sheet was looked at
-	//                                 frame by frame rather than judged by file name, and the two
-	//                                 plausible candidates are both WARDS drawn on the same barred-disc
-	//                                 glyph: protection_from_magic (a cyan orbit round the disc) and
-	//                                 absolute_protection_from_magic (the same disc with fire, ice,
-	//                                 lightning and void plumes turned away from it). Either would tell
-	//                                 the player they are PROTECTED from magic at the moment they are cut
-	//                                 off from casting it, which is the exact inverse of the truth.
-	//                                 Nothing on the sheet is struck through, broken or muted, which is
-	//                                 the shape a "cannot cast" symbol would have to take.
-	//
-	// `inhibited` needs a new symbol authored on the sheet; it is not a code change. It is not silent in
-	// PvP either, which is the half 4.53 actually cares about: it authors a BODY visual in
-	// data/statuses.json - a muted violet wash. What is missing is only the owner's own icon symbol.
+	// THIS TABLE IS COMPLETE. world.db carries eighteen status_effects rows and every one of them is
+	// bound above, so no status draws a bare backing plate any more and the sheet has no unauthored
+	// symbol left. That is a statement of fact at a point in time, not a property: the moment a
+	// migration seeds a nineteenth status it is incomplete again, and the boot-time audit
+	// (bound_status_names, called from in_game_screen) is what will say so. The deliberate gap this
+	// table leaves for an unbound status is still the designed behaviour - there is simply nothing in
+	// it today.
 }};
 
 [[nodiscard]] bool bound_symbol(std::string_view internal_name, std::size_t& symbol_frame)

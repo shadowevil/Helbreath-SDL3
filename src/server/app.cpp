@@ -249,6 +249,12 @@ bool run_self_test(const map_service& maps, const spell_service& spells)
 	// session. It logs its own ok/FAIL lines in the same shape, so the verify script's grep covers it too.
 	check(world_runtime::self_test_step_occupancy(), "spell beat occupancy rule");
 
+	// The anti-speedhack movement budget. Pure - a budget, a floor and a list of arrival times - and the
+	// one gate here that has already been observed refusing an honest player: it pulls in two directions
+	// at once (hold a cheat to a rate, do not punish a client whose steps ARRIVED bunched) and both
+	// failures are silent from inside the game. See self_test_move_rate_budget's own comment.
+	check(world_runtime::self_test_move_rate_budget(), "anti-speedhack movement budget");
+
 	// The weighted pick-one behind Create Food (spell_outcomes.roll_group / roll_weight). Also pure - a
 	// ticket walked over a member list - and also a rule whose failure mode is a plausible-looking skew
 	// rather than a crash, which is exactly what a boundary test catches and a play session does not.

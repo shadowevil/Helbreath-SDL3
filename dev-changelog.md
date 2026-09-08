@@ -1,4 +1,4 @@
-## Magic arrives - thirty-four spells, wards you can stand in, and storms that hit whoever is actually standing in them
+## Magic arrives - sixty-four spells, fields that burn whoever stands in them, and magic you can see on a body
 
 ### SQL
 
@@ -38,6 +38,7 @@
 - `status_effects` gains `cast_success_modifier_pct`, `jumbles_chat`, `hides_from_enemies`, `inverts_movement` and `disguises_factions`.
 - Summon Creature carries 1999's ten-creature ladder as one weighted `roll_group` (slime 30% down to cyclops 0.5%), with `required_skill_level` authored into the dormant forward slot.
 - world.db 0104: `status_effects.breaks_on_cast` and `.breaks_on_attack`, same shape and default as 0096's `breaks_on_damage`; Invisibility set indefinite (`spell_outcomes` 204 `duration_ms` 60000 -> 0, where 0 now means unbounded) and breaking on all three causes.
+- `status_effects.masks_identity` (world.db 0106), set on `illusion`: every other entity draws with the carrier's appearance and no names draw at all.
 
 **Changed**
 - Ice Strike, Mass Ice Strike and Mass Magic Missile became real multi-strike volleys (0073): every projectile the player sees is now a hit that happened, where before a shower of art applied a single roll.
@@ -70,6 +71,8 @@
 - The INT ladder re-authored end to end (0086-0089) - required INT, circle and mana across the whole catalogue, as a remake rather than a transcription - with burn unified against poison and every description the re-author made untrue rewritten.
 - A hard cap of 3 hits per target per spell (0090), plus six hand-tuned band cuts; Ice Strike and Mass Ice Strike lose their splash entirely, Bloody Shock Wave drops 25% and Cancellation gains a cap (0091).
 - **Every damage band re-derived from a curve on required INT and mana cost** (0092): `damage = 1.333 x (required_int x mana_cost)^0.481`, fitted through the two anchors the user set - Magic Missile 12 and Blizzard 200. It moved 26 rows and took the catalogue from sixteen INT-and-mana ordering violations to zero, replacing eight passes of hand tuning with one statement of intent. The guarantee is narrower than it looks: the curve is monotone in `int x mana`, which agrees with circle order only because no current spell's product crosses a circle boundary.
+- Illusion is a strict superset of Confusion, carrying both `disguises_factions` and `masks_identity`, matching the original's shared gate.
+- `status_effects.cast_success_modifier_pct` has no non-zero row left and no code consumer; the column is retained as a documented future dial, and 0106's header carries the warning a future author needs - seeding it today does nothing silently, and it SUMS where every other gate ORs.
 
 **Fixed**
 
@@ -82,6 +85,8 @@
 - Earth Shock Wave draws one line instead of three: its corridor moved to the new `direct_only` beat mode, taking a measured cast from 24 drawn tiles to 6.
 - Both Illusion Movement spells take an authored 20 s duration; `Magic.cfg` gives them 0, which the boot validator drops outright rather than applying - they would have been silent no-ops, not short spells.
 - `status_effect.chilled`, `.poison` and `.burn` no longer print raw `{slow_pct}` and `{tick_interval}` tokens at players.
+- Confusion no longer applies an invented -100 cast-success penalty (world.db 0106). The 1999 original never touched casting: across the whole 1999 server the confuse flag is read in exactly one place, testing `== 1` for Confuse Language's chat scrambler, so values 2 and 3 reached no server logic at all.
+- Confusion now carries `disguises_factions`, the faction lie that is its entire 1999 mechanic.
 
 ### Server (login/world)
 
@@ -136,6 +141,13 @@
 - Summoned creatures are pets: owned by the summoner's CHARACTER id (durable across a relog), heeling in a new `ai_state::follow`, and inheriting their summoner's target off both `apply_health_delta` overloads - the funnel every one of the five ways to engage passes through, where a hook in the attack handler would have caught the swing and silently missed every spell.
 - A summon YIELDS its tile when its summoner's step is blocked by it, rather than the one-body-per-tile invariant being bent - so a follower cannot trap its owner in a doorway.
 - `combat.spells.summon_follow_distance_tiles` (2), `summon_leash_tiles` (12), `summon_retarget_delay_ms` (1500) and `summon_defends_summoner` (true), each range-checked and keeping its seed with a warning on bad data.
+- Tick-hitch warning: `service_clients` reports any tick spending over 50 ms before servicing clients, broken down by phase (sim / cache recheck / sky / resolvers). Deliberately NOT `DEF_CLAUDE_TESTING`-gated - it is the instrument that found this fault.
+- `too_fast` rejections log `now`, the budget's ready time, the shortfall in ms, the floor, `speed_scale` and the last step time.
+- The dash lunge logs `move ok (dash)`, which it previously did silently - the path that moved a player a tile with no record of it.
+- `self_test_move_rate_budget` in `worldserver --self-test`: honest run cadence, post-stall burst, sustained-flood rate limit, idle allowance ceiling, and slowing-status stretch.
+- `status_effect_cache_row` carries `masks_identity` (u8, appended after `inverts_movement`), projected from world.db and serialized into the status cache blob.
+- The boot presence warning names `masks_identity`, so a world.db that missed 0106 is reported rather than silently disabling Illusion's larger half.
+- `self_test_status_effect_projection` pins `masks_identity` in isolation, composed with `disguises_factions` on one row, its normalization, its blob round trip, and an EXACT serialized row size - so a future widening cannot pass silently the way the 2026-09-08 one did.
 
 **Changed**
 - A corridor outcome honours `radius` as a per-step splash, unioned with the 1999 plus rather than added to it, since a corridor's duplicate tiles are applied rather than de-duplicated.
@@ -180,10 +192,15 @@
 - A placed field damages everyone standing in it, its own caster included; safe attack no longer exempts the caster, and the rule lives on the FIELD TICK so every future field spell inherits it. Once placed, a field is not the caster's action any more - it is a thing on the map, and safe attack is a property of an attack you are making.
 - A field recognises its caster by CHARACTER id rather than object id: object ids are minted per world enter, so keying on the object id meant relogging exempted you from your own wall.
 - A spell that places a field is refused at release while safe attack is on, keyed on the `place_field` outcome kind rather than a spell list. The no-damage-zone half needed nothing: every field spell is offensive, and the existing zone gate already refuses it.
+- `client_session::last_move_seconds` is now diagnostics plus the warp settle-collapse only; the anti-speedhack test moved to `move_ready_at_seconds`.
+- Revive and resurrect reset the movement budget to one floor rather than stamping the step clock, so materialising with a full banked burst cannot cross two tiles instantly.
+- Status cache blob row grew by one trailing byte (550 -> 568 bytes for the live 18-row catalogue); every pre-existing field keeps its offset and the resource hash moves, so clients refetch once through the existing handshake.
 
 **Removed**
 - `spell_arm_aim_window_ms` (2000 ms) and `cast_expire_seconds`: an armed cast lasts until it is cast or cancelled rather than decaying, with a comment at the constant's old site recording that a channeled spell would bound itself by its own channel duration and that nothing is channeled today.
 - `npc::summoner_id`, the object-id copy of the ownership link, which no rule read and which went stale the moment its owner relogged.
+- `cast_success_modifier_pct` dropped from every C++ consumer once 0106 left it with no author: the `status_effect_definition` field and its read, the `status_gates` field, the `+=` in `fold_action_gates`, the term in the cast-success roll, its boot presence warning and its three self-test cases. The world.db column is retained. `fold_action_gates` now carries the knowledge that left with the code - it is entirely permissions, and a future QUANTITY must SUM rather than OR.
+- The cast-fizzle debug line no longer reports a status shift.
 
 **Fixed**
 - `spell_outcomes.radius` was silently ignored on corridor outcomes - `collect_line_tiles` never received the outcome, so an authored splash was unreachable.
@@ -221,6 +238,11 @@
 - An indefinite status failed silently in THREE places: `apply_status` dropped it on `duration_ms <= 0`, the expiry sweep would have erased it within one 2 ms poll (0.0 is the sentinel), and the boot validator rejected the seed as "apply_status without a duration" - blaming the author for correct data. All three now agree 0 means indefinite and only a negative is an error.
 - A timed reapply could put a clock back on an indefinite status: `0.0` sorts BELOW every real deadline while meaning later than all of them, so the comparison goes through `expiry_outlasts` rather than a bare `>`.
 - Summons are placed on the nearest free tile around the summoner rather than the aim tile, tested with `is_passable` - a summon could previously be conjured standing on water, or on top of its own caster.
+- Movement no longer refuses legitimate steps as `too_fast`: `handle_move` measured against the tick's OPENING timestamp, so every request drained on a slow tick looked as though it had arrived at the start of the stall. Measured: all five rejections in the reported walk fell inside the same 0.52 s window of a repeating 5 s cycle.
+- Client requests are timed by their own arrival (`monotonic_seconds()` per drained message in `service_clients`) instead of sharing the tick's stamp; the simulation still runs on the tick stamp.
+- The anti-speedhack floor is a token bucket (`move_ready_at_seconds`, a 2-step burst allowance counted in floors so a slowing status stretches it identically) rather than a minimum arrival gap, so jitter cannot manufacture a rejection while the sustained rate stays bounded at one step per `min_move_interval_seconds`.
+- The critical-strike dash lunge is charged to the movement budget, closing a dash-plus-step that covered two tiles on one step's allowance.
+- `cache_service::recheck` re-read, re-serialized and re-hashed all 12 owned resources on the world loop thread every 5 s, costing 110-260 ms per pass in Debug; replaced by `recheck_next`, one resource per call round-robin, with the loop's slice interval derived from the resource count so the 5 s freshness bound cannot stretch as resources are added.
 
 ### Client
 
@@ -283,6 +305,15 @@
 - `audit_status_key_bindings()` warns by name on any authored body treatment or icon binding matching no cached status, once per content-cache rebuild. Proven non-vacuous by pushing a bogus key, capturing the warning, and restoring the archive byte-for-byte.
 - A shimmer on Invisibility: an alpha modulation on the translucent model, two waves at 1500 ms and a 1.37 beat, **centred** on `body_alpha` so the mean visibility is exactly the value that survived tuning - a ceiling-clamped shimmer would only ever dim below a number that was already the floor.
 - The `invisible` status is bound to its own icon symbol, so it no longer draws the backing plate alone.
+- Inhibition Casting's status symbol, baked into `sprites/status_icons/00` at frame 9 and bound to `inhibited`, which until now drew its backing plate alone.
+- Safe attack mode reads off the HUD stance button via the previously unused `hud_stance_safe` frame - amber between peace grey and combat red, so the three faces are one danger scale.
+- A `DEF_CLAUDE_TESTING` line reporting each weather strike's position, its candidate count and its offset from the view centre.
+- Illusion's appearance swap: every other PLAYER draws with the local player's live appearance and worn gear, carrying their own pose. Creatures and the viewer's own body are excluded, matching the original's `_tmp_sOwnerType < 10` - which is the PLAYER test, not an NPC one.
+- Under `masks_identity` a player's nameplate reads `?????`; creature kind names are untouched.
+- `plate_name_of` / `plate_allegiance_of` resolve the nameplate's two lines once, shared by the draw and the bridge probe so the two cannot drift.
+- `data/lang.json`: `world.faction.unknown` and `world.nameplate_masked`.
+- Four status symbols baked into `sprites/status_icons/00`: `confuse_language`, `confusion`, `illusion`, `illusion_movement`.
+- Six statuses bound to icons - `babbling`, `confused`, `illusion`, `illusion_movement`, `burn`, `electrocuted`. All eighteen world.db statuses now carry a symbol and the boot audit reports 18 bindings against 18 statuses, 0 unmatched.
 
 **Fixed**
 - Spell aim now runs the entity pick for every spell, not just entity-targeted ones, and sends that entity's own tile: the cursor's tile sat 1-2 tiles north of a humanoid's silhouette on 63% of its pickable rows, which made a radius-0 ward a total miss.
@@ -320,6 +351,10 @@
 - Invisibility applied no transparency at all: the body record was keyed `invisibility` while the status is named `invisible`, so the `translucent` model was correct and nothing ever looked it up.
 - Two dead `freeze` keys removed from the body-treatment table and the icon bindings - a pre-0077 alias for `chilled`, each carrying its own written removal condition, both binding a status that no longer exists.
 - Corrected the icon-sheet comment claiming `burning` has no `status_effects` row; the row exists as `burn` and its binding is withheld deliberately, the names having been authored independently.
+- Every `energy_ball_8` pivot dropped 10px so the cast rune sits under the caster's feet rather than a tile behind; the authored per-frame track is preserved, not flattened. Ours was byte-identical to the 1999 sheet, and 1999's only consumer of it (effect case 57) is unreachable, so there was no original placement to match.
+- Weather lightning no longer strikes the view centre: the no-collision fallback scatters on a ring instead of pinning to the camera anchor, which sits within 8px of the player.
+- Weather lightning no longer takes the collision NEAREST the view centre every time; every colliding pair is a candidate and one is drawn at random, with the previous strike's position excluded so a roll cannot stack two.
+- Safe attack mode persists to `client.json` at the toggle, so the choice survives a relog instead of being discarded - it had never been written anywhere.
 
 **Changed**
 - A stated footprint REPLACES the authored shape with a world-axis rectangle rather than scaling it: the disk case is elliptical (y squashed 2:1), and no such ellipse covers a square box without spilling about twice outside it - containing a 5x5 would need radius 5.59 and draw 11 tiles wide.
@@ -355,6 +390,15 @@
 - Status icons re-baked from their 1012x1332 sources at 91x120 per cell (was 253x333), sized to the MEASURED maximum drawn rect rather than to a density. Each output pixel now covers 4 texels instead of 31, so bilinear sampling is complete rather than 13% of coverage; `general.hba` 36.82 -> 35.92 MB and the sheet itself 1.08 -> 0.18 MB.
 - `max_action_bar_scale` 2.0 -> 1.5; a stored value above the cap clamps on load and renders clamped, confirmed at runtime rather than read off the clamp.
 - `asset_ids.h` records the BOUNDED bake rule - never upscale AND never downsample past ~2:1 - replacing "denser is safer", and adds the presentation-scale factor the old note omitted: the UI view is 480 logical px tall whatever the window is, so at 1080p one logical pixel is 2.25 output pixels.
+- Safe attack mode defaults OFF, so `safe_mode_forbids` is again the explanation for an unusual refusal rather than a new player's first cast.
+- Safe attack state moved out of `in_game_screen` into `game_settings`, so the loaded value IS the value the first frame draws from rather than a mirror of it.
+- Status icon frames 9-12 renumbered to 10-13 to keep the sheet alphabetical by source name; the 364x480 sheet and 91x120 cell are unchanged, so the row's 21x28 logical geometry does not move.
+- Under `disguises_factions` the nameplate's allegiance line reads "(Unknown)" in the original's grey for EVERY entity, players included, and computes no relationship. 1999 put that line on the creature path alone and gave players their faction lie through the swapped status word, so its Confusion left a player's plate unchanged - the spell did not do what its own text claimed. This is a deliberate divergence that makes Confusion functional.
+- Illusion reads the local player's appearance LIVE rather than snapshotting it at onset as 1999 did. The original snapshotted because its source was an arbitrary entity that could leave view; ours is always the viewer, so there is nothing to hold or invalidate and changing armour mid-illusion re-dresses the crowd.
+- The disguise deliberately does NOT copy 1999's status word: those were flat bits, ours drive the body-treatment system, and copying the viewer's treatment onto everyone would turn an invisible player opaque and un-freeze a frozen one.
+- Status-icon sheet grown 364x480 -> 364x600 (a fifth row, 18 of 20 slots) rather than reflowing, holding the 91x120 cell so the row's derived 21x28 geometry cannot move - confirmed against `sprite_collection.cpp`, which divides each FRAME's own size by the density, never the sheet's.
+- Nine `status_icons::frame` members renumbered to keep the sheet alphabetical by source file name.
+- The art-names-the-spell / status-names-the-victim split is documented once in `asset_ids.h` as the sheet's general rule, with the binding table named as the only place the two vocabularies meet. Four of seventeen symbols now differ from their status name.
 
 **Removed**
 - `"name"` from all 66 `data/spells.json` entries and from `spell_player::spell_entry` / `spell_def`.
@@ -363,6 +407,7 @@
 - `cast_click_ignored` reason `cancel_too_early` (a right click is never too early now), the one-arm-at-a-time early return in `arm_spell`, and `issue_move_to`'s movement block while charging.
 - The undocumented `u` hotkey that flipped and persisted the damage-number face with no on-screen feedback - the hidden key that had silently switched the decorative face off in the user's own config.
 - `dialog::page_wheel_first` and the spell book's override of it: the base scroll view's own viewport-and-overflow test already gives the wheel its region routing, so the fix was deleting code.
+- The "STATUSES STILL DELIBERATELY ABSENT" block and three stale claims it rested on (`electrocuted` has no world.db row; two symbols deliberately unbound; world.db carries seventeen statuses), plus a fourth in `in_game_screen.cpp` that miscounted both authored treatments and unbound icons.
 
 ### Project
 
