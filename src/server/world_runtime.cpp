@@ -719,6 +719,30 @@ hb::shared::net::world_enter_response world_runtime::handle_world_enter(
 		durability = std::clamp(durability, 0, def->max_durability);
 		item.current_durability = static_cast<std::uint16_t>(durability);
 		item.max_durability = static_cast<std::uint16_t>(def->max_durability);
+		// --- THE SYSTEM RULE, ENFORCED AT THE ONE PLACE DATA ENTERS FROM OUTSIDE ---
+		//
+		// A BROKEN ITEM IS NEVER WORN (the user, 2026-09-08: "The auto-unequip should be at system level
+		// because we don't want players walking around with broken armor and still using them").
+		// wear_item already unequips the moment durability reaches zero, so no wear path can produce this
+		// state - but the DATABASE can, and it is the one input this server does not author: a row edited
+		// by hand, a migration that lowered a definition's max_durability, or a character saved by a build
+		// older than the auto-unequip rule.
+		//
+		// STATE, NOT A REFUSAL. Repairing it here means every reader downstream - defence, the weapon
+		// pick, the worn overlay, the client's own bag - sees one consistent world in which a broken item
+		// simply is not equipped, instead of each of them having to remember to ask. The equip gate
+		// already refuses a broken item, so this closes the only remaining way into the state.
+		if (item.location == location_equipped && item.max_durability > 0 && item.current_durability == 0)
+		{
+			item.location = location_inventory;
+			m_player.update("player_items",
+			                {{"location", static_cast<std::int64_t>(location_inventory)},
+			                 {"last_updated", now_epoch_ms()}},
+			                {{"guid", static_cast<std::int64_t>(item.guid)}});
+			log::info("durability: character {} entered wearing BROKEN item guid {} - auto-unequipped on "
+			          "load (a broken item is never worn)",
+			          claimed->character_id, item.guid);
+		}
 		session.inventory.push_back(item);
 	}
 	log::info("inventory: character {} loaded {} item(s)", claimed->character_id, session.inventory.size());
@@ -1414,9 +1438,17 @@ bool world_runtime::stream_to(client_session& observer, std::uint32_t subject_id
                               const std::string& subject_name, hb::shared::net::entity_kind kind,
                               int attack_delay_ms)
 {
+	// INVISIBILITY IS A RANGE TEST (spells.md 4.50 item 20). A concealed subject is treated by this whole
+	// function exactly as one standing outside the interest radius - so the enemy who was watching them is
+	// sent entity_vanished by the `known` branch below, and an enemy who walks up is never sent anything at
+	// all. There is no second code path, no flag on the wire and nothing for a modified client to ignore.
+	//
+	// THE CHEAP TEST FIRST: m_concealed_ids is empty for every world in which nobody has cast the spell,
+	// and this runs once per (observer, subject) pair on every step anybody takes.
 	const bool in_range = within_interest(observer.map_name, observer.entity.tile_x(),
 	                                      observer.entity.tile_y(), subject_map, subject.tile_x(),
-	                                      subject.tile_y());
+	                                      subject.tile_y()) &&
+	                      !concealed_from(observer, subject_id, subject);
 	const bool known = known_contains(observer.known_ids, subject_id);
 	if (in_range)
 	{
@@ -1520,6 +1552,117 @@ bool world_runtime::stream_to(client_session& observer, std::uint32_t subject_id
 		std::erase(observer.known_ids, subject_id);
 	}
 	return false;
+}
+
+bool world_runtime::concealed_from_viewer(const hb::shared::game::combatant_identity& viewer,
+                                          std::uint32_t viewer_id, std::uint32_t subject_id,
+                                          const hb::shared::game::combatant_identity& subject) const
+{
+	namespace game = hb::shared::game;
+
+	if (m_concealed_ids.empty() || viewer_id == subject_id)
+	{
+		// NOBODY IS HIDDEN FROM THEMSELVES, and the identity test is not merely defensive: a session never
+		// appears in its own known_ids, but restream_subject walks every client and would otherwise ask
+		// the question of the carrier about themselves.
+		return false;
+	}
+	if (m_concealed_ids.find(subject_id) == m_concealed_ids.end())
+	{
+		return false;
+	}
+	// THE SHARED RELATIONSHIP, not a faction compare. "Enemy" here must mean exactly what the client's
+	// nameplate and cursor mean by it, criminal rule 0 included - a criminal viewer has no friends, so a
+	// criminal cannot be hidden from by anyone, and an invisible criminal is hidden from everyone. Both of
+	// those fall out of compute_relationship for free and neither would from a faction test.
+	//
+	// AND IT IS THE VIEWER -> SUBJECT DIRECTION, which is not symmetric: rule 0 makes a criminal see every
+	// entity as an enemy without making every entity see the criminal as one. Asking it the other way round
+	// would hide an ordinary player from a criminal, which is the opposite of what the brand costs.
+	return game::compute_relationship(viewer, subject) == game::relationship::enemy;
+}
+
+bool world_runtime::concealed_from(const client_session& observer, std::uint32_t subject_id,
+                                   const hb::shared::game::entity& subject) const
+{
+	namespace game = hb::shared::game;
+
+	if (m_concealed_ids.empty())
+	{
+		return false; // the hot-path early out, before either identity is built
+	}
+	const auto* as_player = dynamic_cast<const game::player*>(&subject);
+	return concealed_from_viewer(game::identity_of_player(observer.entity), observer.entity.id(),
+	                             subject_id,
+	                             as_player != nullptr ? game::identity_of_player(*as_player)
+	                                                  : game::identity_of_creature(subject));
+}
+
+void world_runtime::refresh_concealment(std::uint32_t object_id,
+                                        const std::vector<active_status>& statuses)
+{
+	const bool now_concealed = gates_of(statuses).concealed;
+	const bool was_concealed = m_concealed_ids.find(object_id) != m_concealed_ids.end();
+	if (now_concealed == was_concealed)
+	{
+		return; // the common case by an enormous margin - every status change that is not this spell
+	}
+	if (now_concealed)
+	{
+		m_concealed_ids.insert(object_id);
+	}
+	else
+	{
+		m_concealed_ids.erase(object_id);
+	}
+	// THE SET IS UPDATED BEFORE THE RE-STREAM, because stream_to reads it. Vanishing and re-appearing is
+	// the whole visible behaviour of this spell on an enemy's screen, and it happens here rather than at
+	// the outcome that applied the status - so the expiry sixty seconds later takes the identical path
+	// with no second implementation to keep in step.
+	restream_subject(object_id);
+	log::debug("invisibility: entity {} is now {} to its enemies", object_id,
+	           now_concealed ? "HIDDEN" : "visible");
+}
+
+void world_runtime::restream_subject(std::uint32_t subject_id)
+{
+	// Resolve the subject once, then reconcile every observer against it. A player and a creature are both
+	// legal subjects: nothing seeds hides_from_enemies on a creature today, but the column is on the shared
+	// status catalog and a concealed guard must not fall through a player-only path.
+	if (const client_session* owner = find_session(subject_id))
+	{
+		const std::string map = owner->map_name;
+		const std::string name = owner->name;
+		for (client_session& observer : m_clients)
+		{
+			if (!observer.entered || observer.entity.id() == subject_id)
+			{
+				continue;
+			}
+			// re-resolved inside the loop: stream_to takes non-const references and the subject is one of
+			// the sessions this loop walks, so the pointer is re-fetched rather than held across it
+			const client_session* subject = find_session(subject_id);
+			if (subject == nullptr)
+			{
+				return;
+			}
+			stream_to(observer, subject_id, map, subject->entity, name,
+			          hb::shared::net::entity_kind::player);
+		}
+		return;
+	}
+	if (npc* body = find_npc(subject_id))
+	{
+		for (client_session& observer : m_clients)
+		{
+			if (!observer.entered)
+			{
+				continue;
+			}
+			stream_to(observer, subject_id, body->map_name, body->entity, body->internal_name,
+			          hb::shared::net::entity_kind::creature, body->attack_delay_ms);
+		}
+	}
 }
 
 void world_runtime::broadcast_to_observers_of(std::uint32_t subject_id,
@@ -1899,6 +2042,13 @@ void world_runtime::resolve_pending_teleports(double now)
 void world_runtime::announce_leave(const client_session& leaver)
 {
 	const std::uint32_t leaver_id = leaver.entity.id();
+	// A LEAVER IS NOT CONCEALED, they are GONE. Statuses are not persisted (active_status.h), so a
+	// concealed player who logs out and back in returns visible - and leaving the id in the set would make
+	// the streamer keep asking a relationship question about an entity that no longer exists. Object ids
+	// are never reused within a server run, so this is hygiene rather than a correctness fix; it is done
+	// anyway because "the set only holds live concealed entities" is a much easier invariant to keep true
+	// than to reason about.
+	m_concealed_ids.erase(leaver_id);
 	for (client_session& other : m_clients)
 	{
 		if (&other == &leaver || !other.entered || !known_contains(other.known_ids, leaver_id))
@@ -2834,7 +2984,6 @@ void world_runtime::handle_drop(client_session& session, const hb::shared::net::
 
 void world_runtime::handle_pickup(client_session& session, const hb::shared::net::pickup_request& request)
 {
-	namespace game = hb::shared::game;
 	if (session.dead)
 	{
 		return; // a dead player cannot pick up items - only revive
@@ -2853,14 +3002,29 @@ void world_runtime::handle_pickup(client_session& session, const hb::shared::net
 	}
 	static_cast<void>(request.ground_instance_id); // the server re-resolves the authoritative top, ignoring it
 
-	const int px = session.entity.tile_x();
-	const int py = session.entity.tile_y();
+	// THE WHOLE BODY OF THIS HANDLER MOVED INTO take_top_ground_item, AND THE MOVE IS THE POINT.
+	// Possession (#26) is a REMOTE pickup - the user: "as if they were standing on the tile and using
+	// pickup" - so the two must be the same code or they will disagree about bag caps, stack merging, the
+	// currency exemption, durability restoration and the vanish broadcast within a month. What is left here
+	// is the two things that are true of a HAND pickup and of nothing else: it happens on your own tile,
+	// and blocks_pickup gates it.
+	std::string detail;
+	static_cast<void>(take_top_ground_item(session, session.map_name, session.entity.tile_x(),
+	                                       session.entity.tile_y(), true, detail));
+}
 
-	// re-resolve the TOP (highest z) item on the player's own tile
+bool world_runtime::take_top_ground_item(client_session& session, const std::string& map_name, int x,
+                                         int y, bool enforce_owner_window, std::string& detail)
+{
+	namespace game = hb::shared::game;
+	const int px = x;
+	const int py = y;
+
+	// re-resolve the TOP (highest z) item on the named tile
 	ground_item* top = nullptr;
 	for (ground_item& item : m_ground_items)
 	{
-		if (item.map_name == session.map_name && item.x == px && item.y == py &&
+		if (item.map_name == map_name && item.x == px && item.y == py &&
 		    (top == nullptr || item.z > top->z))
 		{
 			top = &item;
@@ -2868,23 +3032,34 @@ void world_runtime::handle_pickup(client_session& session, const hb::shared::net
 	}
 	if (top == nullptr)
 	{
+		detail = "nothing on the tile";
 		send_action_notice(session, hb::shared::net::notice_code::item_gone);
-		return;
+		return false;
 	}
 
 	const std::int64_t now = now_epoch_ms();
-	// owner window: before owner_protect_until, only the owner (by object id) may take it
-	if (top->owner_id != 0 && top->owner_id != static_cast<std::int64_t>(session.entity.id()) &&
+	// owner window: before owner_protect_until, only the owner (by object id) may take it.
+	//
+	// POSSESSION RESPECTS IT TOO (enforce_owner_window is true at both call sites today, and the parameter
+	// exists so that decision is visible rather than assumed). "It's like a thief spell" is about reaching
+	// past DISTANCE and past whoever is standing on the loot - not about defeating the few seconds a kill's
+	// own drops belong to the killer. Letting a spell bypass it would make the window meaningless, since
+	// the spell is cheaper than walking there. If the user wants the theft to be total, this is the one
+	// argument to flip and it needs no other change.
+	if (enforce_owner_window && top->owner_id != 0 &&
+	    top->owner_id != static_cast<std::int64_t>(session.entity.id()) &&
 	    now < top->owner_protect_until)
 	{
+		detail = "still inside the owner's protection window";
 		send_action_notice(session, hb::shared::net::notice_code::not_owner_yet);
-		return;
+		return false;
 	}
 	const item_definition* def = m_items.definition_of(top->item_id);
 	if (def == nullptr)
 	{
+		detail = "the ground instance names an item that is not in the catalog";
 		send_action_notice(session, hb::shared::net::notice_code::item_gone);
-		return;
+		return false;
 	}
 	// bag cap: stacks count toward it by quantity, so refuse a pickup that would push the carried total past the
 	// cap (no partial pickup yet - it is all-or-nothing). CURRENCY (gold) is the exception: it stacks freely and
@@ -2892,8 +3067,9 @@ void world_runtime::handle_pickup(client_session& session, const hb::shared::net
 	const bool is_currency = def->item_type == static_cast<int>(hb::shared::game::item_type::currency);
 	if (!is_currency && bag_item_load(session) + static_cast<int>(top->quantity) > m_ground.inventory_item_max)
 	{
+		detail = "the taker's bag is full";
 		send_action_notice(session, hb::shared::net::notice_code::inventory_full);
-		return;
+		return false;
 	}
 
 	// stack merging: top up existing bag stacks of the same item before minting a new one (stackable items
@@ -2973,8 +3149,9 @@ void world_runtime::handle_pickup(client_session& session, const hb::shared::net
 		{
 			log::warning("pickup: character {} could not mint a player_items row (insert failed)",
 			             session.character_id);
+			detail = "the player_items insert failed";
 			send_action_notice(session, hb::shared::net::notice_code::item_gone);
-			return; // nothing mutated yet - the ground item stays put for a retry
+			return false; // nothing mutated yet - the ground item stays put for a retry
 		}
 	}
 
@@ -3021,8 +3198,13 @@ void world_runtime::handle_pickup(client_session& session, const hb::shared::net
 	broadcast_ground_item_vanished(removed_id);
 
 	send_inventory_snapshot(session);
-	log::info("ground items: character {} picked up {}x ground item {} ({} merged, {} in a new stack)",
-	          session.character_id, picked_qty, removed_id, picked_qty - remaining, remaining);
+	detail = std::format("took {}x '{}' (instance {}, {} merged, {} in a new stack)", picked_qty,
+	                     def->item_name, removed_id, picked_qty - remaining, remaining);
+	log::info("ground items: character {} picked up {}x ground item {} at {} ({},{}) ({} merged, {} in a "
+	          "new stack)",
+	          session.character_id, picked_qty, removed_id, map_name, px, py, picked_qty - remaining,
+	          remaining);
+	return true;
 }
 
 void world_runtime::despawn_ground_items()
@@ -3095,6 +3277,14 @@ int world_runtime::player_defense(const client_session& session) const
 	for (const hb::shared::net::inventory_item& item : session.inventory)
 	{
 		if (item.location != location_equipped)
+		{
+			continue;
+		}
+		// A BROKEN PIECE PROTECTS NOBODY (the user, 2026-09-08: "we don't want players walking around with
+		// broken armor and STILL USING THEM"). The auto-unequip at wear_item and the load-time repair mean
+		// this should be unreachable - and it is written anyway, because "unreachable" here rests on every
+		// current path and not on a rule. THIS line is the rule; the unequip is the tidiness.
+		if (item.max_durability > 0 && item.current_durability == 0)
 		{
 			continue;
 		}
@@ -3735,6 +3925,15 @@ void world_runtime::handle_attack(client_session& session, const hb::shared::net
 		for (const hb::shared::net::inventory_item& worn : session.inventory)
 		{
 			if (worn.location != location_equipped)
+			{
+				continue;
+			}
+			// A BROKEN WEAPON SWINGS AS A BARE HAND - the other half of the same system rule as
+			// player_defense's skip. Falling through to the hand range is exactly right: the piece is
+			// still in the slot only if some path put it there, and "still using them" is what the rule
+			// forbids. See the note in player_defense for why this is written rather than assumed
+			// unreachable.
+			if (worn.max_durability > 0 && worn.current_durability == 0)
 			{
 				continue;
 			}
@@ -4735,7 +4934,68 @@ world_runtime::status_gates world_runtime::fold_action_gates(status_gates runnin
 	running.blocks_attack = running.blocks_attack || status.blocks_attack;
 	running.blocks_cast = running.blocks_cast || status.blocks_cast;
 	running.blocks_pickup = running.blocks_pickup || status.blocks_pickup;
+	// world.db 0101. Two more PERMISSIONS, folded the same way and for the same reason: concealment and a
+	// reversed control scheme are states you are in or are not, and a second status must not be able to
+	// undo the first one's.
+	running.concealed = running.concealed || status.hides_from_enemies;
+	running.inverts_movement = running.inverts_movement || status.inverts_movement;
+	// AND ONE QUANTITY, which is why this function's name is now half a lie and the comment above says so.
+	// The cast-success shift is percentage POINTS, so it SUMS - two confusions are worse than one. It is
+	// folded here rather than in a fourth function because, unlike speed, it needs no post-pass at all: no
+	// inversion, no floor, no clamp. The roll it feeds already carries the only bound that matters.
+	running.cast_success_modifier_pct += status.cast_success_modifier_pct;
 	return running;
+}
+
+bool world_runtime::outcome_harms_subject(int kind, bool status_is_affliction)
+{
+	namespace game = hb::shared::game;
+
+	switch (static_cast<game::outcome_kind>(kind))
+	{
+	case game::outcome_kind::damage:
+	case game::outcome_kind::drain_pool:
+		// The two that take something away by construction. drain_pool is the signed twin of restore_pool
+		// (4.38) and is only ever authored negative-going, which is what makes it a member here.
+		return true;
+	case game::outcome_kind::apply_status:
+		// THE ONLY KIND WHOSE ANSWER IS IN THE ROW IT NAMES. status_effects.positive is exactly this
+		// question already asked and answered by the content: 1 is a boon, 0 an affliction. Chilling
+		// yourself with your own Blizzard is harm and safe mode still stops it; warding yourself is not.
+		return status_is_affliction;
+	case game::outcome_kind::place_field:
+		// A HAZARD IS HARM, and it is listed for completeness rather than because it is reachable: a
+		// place_field is applied above the occupant loop (it acts on the map, not on whoever is standing
+		// there) and never reaches the self-skip. Answering it correctly anyway costs a line and means a
+		// future refactor that DOES route it through here does not quietly open a hole.
+		return true;
+	case game::outcome_kind::none:
+	case game::outcome_kind::heal:
+	case game::outcome_kind::restore_pool:
+	case game::outcome_kind::satiate_hunger:
+	case game::outcome_kind::remove_status:
+	case game::outcome_kind::create_item:
+	case game::outcome_kind::summon:
+	case game::outcome_kind::teleport:
+	case game::outcome_kind::resurrect:
+	case game::outcome_kind::scan_vitals:
+	case game::outcome_kind::steal_ground_item:
+	case game::outcome_kind::damage_durability:
+		break;
+	default:
+		break;
+	}
+	// EVERY REMAINING KIND IS NOT HARM, and the default direction is chosen rather than inherited. An
+	// unknown kind (a world.db newer than this binary) reaching here would be one the boot validator
+	// already dropped, so the choice only decides what a future kind does before somebody classifies it -
+	// and "the caster is not skipped" makes a new outcome VISIBLY wrong on a self-cast, where "silently
+	// skipped" is precisely the failure mode this whole function exists to have ended.
+	//
+	// damage_durability IS LISTED AS NOT-HARM and that is deliberate: Armor Break's durability outcome
+	// always travels beside a damage row, and that row is what safe mode protects the caster from. Making
+	// the durability half harm as well would change nothing about which casts are skipped and would only
+	// duplicate the decision in two places.
+	return false;
 }
 
 double world_runtime::fold_speed_factor(double running, double authored)
@@ -4813,6 +5073,21 @@ int world_runtime::status_defense_bonus(const std::vector<active_status>& status
 		bonus += def->defense_bonus;
 	}
 	return bonus;
+}
+
+bool world_runtime::status_jumbles_chat(const std::vector<active_status>& statuses) const
+{
+	// THE EARLY EXIT IS THE POINT. Almost every line in the world is spoken and heard by somebody carrying
+	// no status at all, and for them this is an empty-vector test and nothing else.
+	for (const active_status& live : statuses)
+	{
+		const status_effect_definition* def = m_spells.status_of(live.status_effect_id);
+		if (def != nullptr && def->jumbles_chat)
+		{
+			return true;
+		}
+	}
+	return false;
 }
 
 double world_runtime::status_protection_scale(const std::vector<active_status>& statuses,
@@ -5213,6 +5488,8 @@ namespace
 	case hb::shared::game::outcome_kind::resurrect: return "resurrect";
 	case hb::shared::game::outcome_kind::place_field: return "place_field";
 	case hb::shared::game::outcome_kind::scan_vitals: return "scan_vitals";
+	case hb::shared::game::outcome_kind::steal_ground_item: return "steal_ground_item";
+	case hb::shared::game::outcome_kind::damage_durability: return "damage_durability";
 	}
 	return "unknown";
 }
@@ -5244,16 +5521,22 @@ namespace
 }
 
 // The BEAT MODE as it appears in the resolution record, already carrying its leading space so the common
-// case costs the record nothing. per_tile is the historical behaviour and prints as blank; the two modes
+// case costs the record nothing. per_tile is the historical behaviour and prints as blank; the three modes
 // that draw LESS than the footprint are named, because "it hurt me and I saw nothing" and "one spell drew
 // twenty five times" are both read off this line and neither is inferable from a short beat list
 // (spells.md 4.42).
+//
+// `direct_only` IS NAMED FOR THE SAME REASON THE OTHER TWO ARE, and it is the one whose beat count looks
+// most like a fault from outside: a 54-tile corridor that drew 6 beats reads as a cap or a de-duplication
+// gone wrong unless the line says the mode asked for exactly that. The count it should have drawn is
+// already on the same line - `splash_pct N (6 of 54 tiles direct)` - so the two together are the check.
 [[nodiscard]] std::string_view beat_mode_note(int mode)
 {
 	switch (mode)
 	{
 	case beat_mode_none: return " UNDRAWN";
 	case beat_mode_single_at_aim: return " ONE-BEAT-AT-AIM";
+	case beat_mode_direct_only: return " DIRECT-ONLY";
 	default: return "";
 	}
 }
@@ -5458,7 +5741,13 @@ void world_runtime::handle_spell_release(client_session& session,
 	//     A CAST ALREADY RELEASED AND WINDING UP STILL LANDS. That window is at most one cast_ms and
 	//     closing it would need the cancel this gate deliberately does not do - a spell already thrown
 	//     lands, exactly as a Blizzard in the air lands after its caster is silenced.
-	if (gates_of(session.statuses).blocks_cast)
+	//
+	//     WALKED ONCE, HELD, AND READ AGAIN AT THE SUCCESS ROLL. `gates` also carries the Confusion shift
+	//     (world.db 0101), and the roll is a hundred lines below with nothing between that can change the
+	//     status set - the release handler never applies or expires one - so a second walk of the vector
+	//     would be the same answer at the cost of a second walk.
+	const status_gates gates = gates_of(session.statuses);
+	if (gates.blocks_cast)
 	{
 		log::debug("release refused: player {} is silenced by a status - '{}' held armed, nothing spent",
 		           session.entity.id(), spell->spell_name);
@@ -5813,14 +6102,27 @@ void world_runtime::handle_spell_release(client_session& session,
 	//    This is the ONE aim gate that SPENDS the cast rather than refusing the click: the dice were
 	//    thrown, so the player disarms and re-arms rather than re-rolling. Everything above may be clicked
 	//    again, as many times as the player likes, until they cast it or cancel it.
+	//
+	//    CONFUSION IS A TERM IN THIS SUM AND NOTHING ELSE (spells.md 4.50 items 23-24; world.db 0101). The
+	//    user: "makes spells harder to cast for 30s. Mostly just reducing their probability of casting."
+	//    That is a MODIFIER on the roll that was already here, so the spell needed no resolver, no second
+	//    roll and no new refusal path - only status_effects.cast_success_modifier_pct and this addend.
+	//    Mass Confusion is the identical status over an area and is therefore pure data.
+	//
+	//    IT IS INSIDE THE CLAMP, deliberately: spell_success_min_pct is a floor on the FINISHED chance, so
+	//    however many confusions pile on, a cast is never certain to fail - the original's own rule, and
+	//    the reason no cap is needed on the column. A confused caster who fizzles still pays nothing: the
+	//    fizzle is below the mana spend, exactly as it is for everybody else.
+	const int confusion_pct = gates.cast_success_modifier_pct;
 	const int success_chance = std::clamp(spell_mastery_default +
 	                                          (session.stats.intelligence - spell_int_roll_floor) /
-	                                              spell_int_roll_divisor,
+	                                              spell_int_roll_divisor +
+	                                          confusion_pct,
 	                                      spell_success_min_pct, spell_success_max_pct);
 	if (m_roll.range(1, spell_success_max_pct) > success_chance)
 	{
-		log::debug("cast fizzled: player {} lost '{}' on the success roll (chance {}%)",
-		           session.entity.id(), spell->spell_name, success_chance);
+		log::debug("cast fizzled: player {} lost '{}' on the success roll (chance {}%, status shift {})",
+		           session.entity.id(), spell->spell_name, success_chance, confusion_pct);
 		cancel_cast(session, hb::shared::net::notice_code::cast_failed);
 		return;
 	}
@@ -7016,6 +7318,143 @@ bool world_runtime::self_test_line_splash_footprint()
 	check(direct_count() == steps_walked,
 	      "corridor: arms reaching past the splash square are splash, never a second impact");
 
+	// --- ONE LINE, NOT THREE: THE `direct_only` BEAT MODE OVER A REAL CORRIDOR (user, 2026-09-08) ---
+	//
+	// *"Earth Shock Wave is supposed to be a single line of continuously repeated art unlike blizzards."*
+	// A radius-1 corridor's footprint is a band THREE TILES WIDE (asserted above as 9 tiles per step), and
+	// under `per_tile` all three rows draw - so the artefact the user counted is not three outcomes, it is
+	// one outcome's own splash square. This section is the fix stated as an assertion: over the SAME
+	// collected footprint, `direct_only` draws the spine and nothing else.
+	//
+	// DRIVEN THROUGH beat_mode_draws_tile RATHER THAN THROUGH resolve_spell_cast, deliberately. The
+	// predicate is the entire rule the sweep applies per tile, and reaching the sweep itself would need a
+	// session, a map, a cast and a schedule - none of which this is about. What the test must not do is
+	// re-derive "direct" from coordinates: it reads the same tile_source the collector filled and the
+	// resolver reads, so a collector that stopped marking the spine would fail here rather than be
+	// compensated for.
+	const auto beats_drawn = [&](int mode)
+	{
+		std::size_t drawn = 0;
+		for (std::size_t index = 0; index < tiles.size(); ++index)
+		{
+			drawn += beat_mode_draws_tile(mode, sources[index].direct) ? 1u : 0u;
+		}
+		return drawn;
+	};
+
+	// BLIZZARD'S AND EARTH SHOCK WAVE'S SHARED GEOMETRY - radius 1 over width 1, nine tiles per step - and
+	// the two readings of it side by side. This IS the divergence: one storm dropping ice across the band,
+	// one wave travelling along its spine, off one identical footprint.
+	walk(1, 1);
+	check(beats_drawn(beat_mode_per_tile) == tiles.size(),
+	      "beat mode: `per_tile` still draws every tile of the corridor - Blizzard's storm is unchanged");
+	check(beats_drawn(beat_mode_direct_only) == static_cast<std::size_t>(steps_walked),
+	      "beat mode: `direct_only` draws ONE beat per walked step - one line, not the three-wide band");
+	// AND NOT ONE SPLASH TILE, asserted per tile rather than inferred from the count: a mode that drew the
+	// right NUMBER of beats on the wrong tiles would draw a line that is not the corridor's.
+	bool splash_never_drawn = true;
+	bool every_step_drawn = true;
+	for (std::size_t index = 0; index < tiles.size(); ++index)
+	{
+		if (!sources[index].direct)
+		{
+			splash_never_drawn =
+				splash_never_drawn && !beat_mode_draws_tile(beat_mode_direct_only, sources[index].direct);
+		}
+		else
+		{
+			every_step_drawn =
+				every_step_drawn && beat_mode_draws_tile(beat_mode_direct_only, sources[index].direct);
+		}
+	}
+	check(splash_never_drawn, "beat mode: `direct_only` draws no beat on a splashed tile");
+	check(every_step_drawn, "beat mode: `direct_only` draws a beat on every impact tile, missing none");
+
+	// THE SWEEP SURVIVES, which is the whole look of the spell and the half a beat COUNT cannot show. A
+	// beat's offset is Chebyshev distance from the CASTER times spells.beat_step_ms, so the line only
+	// sweeps if its drawn tiles sit at DISTINCT and increasing distances. The corridor's spine does: step
+	// N's tile is N tiles along the walk. Asserted over the drawn set itself, because a mode that drew the
+	// spine of a corridor running some other way would still pass every count above and land all at once.
+	int expected_reach = 0;
+	bool ramp_is_a_sweep = true;
+	for (std::size_t index = 0; index < tiles.size(); ++index)
+	{
+		if (!beat_mode_draws_tile(beat_mode_direct_only, sources[index].direct))
+		{
+			continue;
+		}
+		++expected_reach;
+		ramp_is_a_sweep =
+			ramp_is_a_sweep &&
+			game::chebyshev_distance(from_x, from_y, tiles[index].x, tiles[index].y) == expected_reach;
+	}
+	check(ramp_is_a_sweep && expected_reach == steps_walked,
+	      "beat mode: `direct_only`'s beats ramp one tile at a time from the caster, so the line SWEEPS");
+
+	// A BARE LINE IS THE INERT CASE and it is worth pinning: with no splash to narrow, `direct_only` and
+	// `per_tile` draw the identical picture. The mode narrows a corridor's spread, never its spine, so
+	// authoring it on a row that has no spread changes nothing at all.
+	walk(0, line_splash_none);
+	check(beats_drawn(beat_mode_direct_only) == beats_drawn(beat_mode_per_tile) &&
+	          beats_drawn(beat_mode_direct_only) == static_cast<std::size_t>(steps_walked),
+	      "beat mode: on a bare line `direct_only` and `per_tile` are the same picture");
+
+	// BLOODY SHOCK WAVE'S SHAPE - radius 0 WITH a width, so the square degenerates and the four arms per
+	// step are splash. `direct_only` is not inert here: it drops the arms and keeps the spine.
+	walk(1, line_splash_none);
+	check(beats_drawn(beat_mode_direct_only) == static_cast<std::size_t>(steps_walked) &&
+	          beats_drawn(beat_mode_per_tile) == static_cast<std::size_t>(steps_walked) * plus_tiles,
+	      "beat mode: `direct_only` drops the 1999 plus's arms and keeps the walked line");
+
+	// A CORRIDOR THAT STARTS AWAY FROM THE CASTER STILL SWEEPS, and this is the seeded geometry rather
+	// than a corner: Blizzard and Earth Shock Wave both author line_start_tiles 2, so the spine's first
+	// tile is TWO out and the ramp's first beat is at 2 x beat_step_ms, not at one. What the sweep needs
+	// is not that the beats start at 1 but that consecutive spine tiles are ONE tile apart - which is what
+	// keeps them one beat_step_ms apart - so it is asserted here at the offset the real rows produce.
+	constexpr int line_start_away = 2;
+	line_spell.line_start_tiles = line_start_away;
+	walk(1, 1);
+	int reach_away = line_start_away - 1;
+	bool sweeps_from_the_start = true;
+	for (std::size_t index = 0; index < tiles.size(); ++index)
+	{
+		if (!beat_mode_draws_tile(beat_mode_direct_only, sources[index].direct))
+		{
+			continue;
+		}
+		++reach_away;
+		sweeps_from_the_start =
+			sweeps_from_the_start &&
+			game::chebyshev_distance(from_x, from_y, tiles[index].x, tiles[index].y) == reach_away;
+	}
+	check(sweeps_from_the_start && reach_away == steps_walked,
+	      "beat mode: a corridor starting 2 tiles out draws consecutive spine tiles, so it sweeps too");
+	line_spell.line_start_tiles = 1;
+
+	// --- AND THE OTHER THREE MODES ARE BIT-FOR-BIT WHAT THEY WERE, WHICH IS THE ACCEPTANCE TEST ---
+	//
+	// Every seeded row in the catalogue authors 0, 1 or 2, and 0085 exists because a beat-mode change had
+	// an unnoticed blast radius. So the old rule is written out as a literal - the sweep drew a tile if and
+	// only if the mode was `per_tile`, whatever the tile was - and the new predicate is required to agree
+	// with it on every one of those three modes, for BOTH answers to `direct`. Only the fourth value may
+	// differ, and it is excluded by name rather than by an inequality so that adding a fifth mode later
+	// cannot silently slip through this check.
+	bool old_modes_unchanged = true;
+	for (const int mode : {beat_mode_none, beat_mode_per_tile, beat_mode_single_at_aim})
+	{
+		for (const bool direct : {false, true})
+		{
+			old_modes_unchanged =
+				old_modes_unchanged && beat_mode_draws_tile(mode, direct) == (mode == beat_mode_per_tile);
+		}
+	}
+	check(old_modes_unchanged,
+	      "beat mode: none / per_tile / single_at_aim draw exactly what they always did, direct or splash");
+	// AND THE SET IS FOUR WIDE NOW, not three - a loader that still repaired 3 to per_tile would turn
+	// every authored `direct_only` row back into the three-wide band with only a boot warning to say so.
+	check(is_known_beat_mode(beat_mode_direct_only) && !is_known_beat_mode(beat_mode_direct_only + 1),
+	      "beat mode: `direct_only` is a known mode and the set is still closed above it");
+
 	return ok;
 }
 
@@ -7958,6 +8397,12 @@ void world_runtime::resolve_spell_cast(client_session& session, const spell_defi
 			// it resolves. MODE 2 IS MEANINGLESS HERE - "one beat at the aim" cannot describe a volley
 			// that is not at the aim - so the strike beats win and the record says the mode was ignored,
 			// rather than silently collapsing the picture back to the point 4.48 exists to spread.
+			//
+			// MODE 3 IS ALREADY WHAT THIS BRANCH DOES, which is why it gets no note and no special case.
+			// collect_strike_footprint marks each strike's own tile direct and its splash square splash,
+			// so "one beat per impact tile" and "one beat per strike" name the same beats - a volley is a
+			// set of single things travelling, which is exactly what the mode means. It is stated here
+			// only so a reader does not go looking for the branch that handles it.
 			std::string_view drawn_note = " UNDRAWN";
 			if (outcome.beat_mode != beat_mode_none && cast_map != nullptr)
 			{
@@ -8158,14 +8603,27 @@ void world_runtime::resolve_spell_cast(client_session& session, const spell_defi
 				pending.anchored.insert(anchor_id);
 			}
 
-			// THE DRAWING MODE (spells.md 4.42). Only `per_tile` draws here. `none` draws nowhere, and
-			// `single_at_aim` already dropped its one beat above the loop - so both of them skip the beat
-			// block ENTIRELY, the beat_tiles insert included. Claiming a tile and then declining to draw
-			// it would make a later outcome on the same tile see a repeat and draw nothing either, so a
-			// set's visual would silently depend on its ordinal order: Energy Bolt survives only because
-			// its aimed outcome happens to be ordinal 1. Skipping outright keeps the rule
-			// order-independent - a tile drawn by ANY visible outcome is drawn, and a tile only an
+			// THE DRAWING MODE (spells.md 4.42). Two modes draw here and beat_mode_draws_tile is which:
+			// `per_tile` on every tile, `direct_only` on this outcome's IMPACT tiles alone. `none` draws
+			// nowhere, and `single_at_aim` already dropped its one beat above the loop - so both of them
+			// skip the beat block ENTIRELY, the beat_tiles insert included. Claiming a tile and then
+			// declining to draw it would make a later outcome on the same tile see a repeat and draw
+			// nothing either, so a set's visual would silently depend on its ordinal order: Energy Bolt
+			// survives only because its aimed outcome happens to be ordinal 1. Skipping outright keeps the
+			// rule order-independent - a tile drawn by ANY visible outcome is drawn, and a tile only an
 			// invisible one touches is not.
+			//
+			// A `direct_only` OUTCOME'S SKIPPED SPLASH TILES ARE SKIPPED THE SAME WAY, and that is the
+			// half worth stating: they do not claim beat_tiles either, so a LATER `per_tile` outcome
+			// covering the same ground still draws them. The mode narrows this outcome's own picture, it
+			// does not reserve the tiles it declined.
+			//
+			// AND `direct_only` DRAWS FROM INSIDE THE SWEEP RATHER THAN AHEAD OF IT, unlike modes 2 and
+			// the volley. Those two hoist their beats above the sweep so a wide earlier outcome cannot
+			// spend the cap on them; this one cannot be hoisted, because its beats ARE footprint tiles and
+			// the footprint is what the sweep is walking. It is a small exposure and a bounded one - the
+			// direct set of a corridor is one tile per step, so a corridor long enough to be capped out
+			// from under is far longer than cast_range allows.
 			//
 			// NOTE THE ABSENCE OF A `continue`: whatever the mode, the outcome falls straight through to
 			// the application build below and is scheduled exactly as a per_tile one is. THE DAMAGE DOES
@@ -8179,7 +8637,7 @@ void world_runtime::resolve_spell_cast(client_session& session, const spell_defi
 			// as well would put a sprite on every splashed tile - the field of little impacts that "N
 			// strikes, N sprites" exists to replace - and would double-draw the strike tiles themselves.
 			// The mode still decides whether it draws at all; it no longer decides the UNIT (4.48).
-			if (!multi_strike && outcome.beat_mode == beat_mode_per_tile)
+			if (!multi_strike && beat_mode_draws_tile(outcome.beat_mode, source.direct))
 			{
 				emit_beat_on_tile(packed, tile.x, tile.y, offset_ms, anchor_id);
 			}
@@ -8577,6 +9035,209 @@ bool world_runtime::self_test_status_gate_composition()
 	// AND A BOON CANNOT UNSET AN AFFLICTION'S GATE, in either order. A held, berserk player is still held.
 	check(fold({&hold_person, &berserk}).blocks_move && fold({&berserk, &hold_person}).blocks_move,
 	      "gates: a boon folded over a hold cannot release it, in either order");
+
+	// --- THE THREE COLUMNS world.db 0101 ADDED, AND THEY DO NOT ALL COMPOSE THE SAME WAY ---
+	//
+	// This is the part of the fold that is easy to get wrong precisely because it LOOKS uniform. Two of
+	// the new columns are permissions and OR like the four above; one is a quantity in percentage points
+	// and SUMS. A reader tidying this function into "fold every field the same way" would silently make
+	// two confusions no worse than one, which is a balance change disguised as a refactor.
+	status_effect_definition invisibility;
+	invisibility.internal_name = "invisibility";
+	invisibility.positive = true;
+	invisibility.hides_from_enemies = true;
+
+	status_effect_definition confusion;
+	confusion.internal_name = "confused";
+	confusion.cast_success_modifier_pct = -40;
+
+	status_effect_definition illusion_movement;
+	illusion_movement.internal_name = "illusion_movement";
+	illusion_movement.inverts_movement = true;
+
+	// NOTHING ON THE ENTITY LEAVES ALL THREE AT NEUTRAL, and the zero on the modifier is the one that
+	// matters: it is added to a cast-success percentage, so a fold that started it anywhere but 0 would
+	// move every cast in the game.
+	check(!none.concealed && !none.inverts_movement && none.cast_success_modifier_pct == 0,
+	      "gates: no statuses conceals nobody, reverses nothing, and shifts no cast roll");
+
+	// EACH COLUMN REACHES ITS OWN FIELD AND NO OTHER. Three single-status folds, each asserting the two
+	// fields it must NOT have touched - which is what catches a copy-paste in fold_action_gates, the one
+	// failure mode a "does it work" test cannot see.
+	const status_gates hidden = fold({&invisibility});
+	check(hidden.concealed && !hidden.inverts_movement && hidden.cast_success_modifier_pct == 0 &&
+	          !hidden.blocks_move,
+	      "gates: invisibility conceals and does nothing else");
+	const status_gates confused = fold({&confusion});
+	check(confused.cast_success_modifier_pct == -40 && !confused.concealed && !confused.inverts_movement &&
+	          !confused.blocks_cast,
+	      "gates: confusion shifts the cast roll and does NOT silence - it makes casting harder, not "
+	      "impossible");
+	const status_gates reversed = fold({&illusion_movement});
+	check(reversed.inverts_movement && !reversed.blocks_move && !reversed.concealed,
+	      "gates: illusion movement reverses controls and does NOT immobilise");
+
+	// THE SUM, WHICH IS THE WHOLE REASON THIS COLUMN IS NOT AN OR. Two confusions are -80, not -40; a
+	// fold that ORed or maxed would make the second application free.
+	check(fold({&confusion, &confusion}).cast_success_modifier_pct == -80,
+	      "gates: two cast-success shifts SUM (percentage points add; they are not a permission)");
+
+	// AND A CONCEALING BOON CARRIES NO PENALTY WITH IT, in a mixed fold. The realistic live case - an
+	// invisible, confused player - must read as exactly one of each, not as either column bleeding into
+	// the other.
+	const status_gates mixed = fold({&invisibility, &confusion, &hold_person});
+	check(mixed.concealed && mixed.cast_success_modifier_pct == -40 && mixed.blocks_move &&
+	          !mixed.inverts_movement,
+	      "gates: a mixed set composes each column independently");
+
+	return ok;
+}
+
+bool world_runtime::self_test_chat_jumble()
+{
+	bool ok = true;
+	const auto check = [&ok](bool condition, const char* what)
+	{
+		if (condition)
+		{
+			log::info("self-test ok: {}", what);
+		}
+		else
+		{
+			log::error("self-test FAIL: {}", what);
+			ok = false;
+		}
+	};
+
+	// CONFUSE LANGUAGE (#42) SCRAMBLES A LINE, and every property worth pinning here is a property of the
+	// TRANSPORT rather than of the gibberish. The line has already passed the byte cap, the printable-ASCII
+	// check and the emptiness check by the time it is jumbled, and a jumble that broke any of those would
+	// send a message the receiving client's own validation could reject - which is a disconnect, not a
+	// spell. Nothing here asserts what the letters ARE; that is deliberately unspecified.
+	const std::string spoken = "meet me at the north gate";
+
+	const std::string jumbled = jumble_chat_text(spoken, 12345);
+	check(jumbled.size() == spoken.size(), "chat jumble: the scrambled line is the same LENGTH");
+
+	// WORD BOUNDARIES SURVIVE AND NOTHING ELSE DOES. Keeping the spaces is what makes the result read as
+	// somebody talking rather than as a transmission fault - the 1999 handler kept them for the same
+	// reason - and it is the only structure the user's "impossible to see what other players are saying"
+	// allows to remain.
+	bool spaces_match = true;
+	bool nothing_else_survived = true;
+	for (std::size_t i = 0; i < spoken.size(); ++i)
+	{
+		if ((spoken[i] == ' ') != (jumbled[i] == ' '))
+		{
+			spaces_match = false;
+		}
+		else if (spoken[i] != ' ' && (jumbled[i] < 'a' || jumbled[i] > 'z'))
+		{
+			nothing_else_survived = false;
+		}
+	}
+	check(spaces_match, "chat jumble: spaces are preserved exactly, in place");
+	check(nothing_else_survived, "chat jumble: every non-space byte becomes a lowercase ASCII letter");
+
+	// THE LINE IS ACTUALLY UNREADABLE. A jumble that returned its input would pass every property above
+	// and do nothing at all - the exact silent-nothing shape this project keeps finding - so the one
+	// assertion that says the spell WORKS is that the output differs from the input.
+	check(jumbled != spoken, "chat jumble: the scrambled line is not the line that was spoken");
+
+	// SEEDED, AND THE SEED IS WHAT MAKES IT VARY. Same seed, same output (which is what lets the
+	// broadcast scramble ONCE and reuse the bytes for every confused listener); different seed, different
+	// output (which is what stops the same sentence producing the same gibberish every time it is said).
+	check(jumble_chat_text(spoken, 12345) == jumbled, "chat jumble: the same seed gives the same result");
+	check(jumble_chat_text(spoken, 999) != jumbled, "chat jumble: a different seed gives a different result");
+
+	// THE DEGENERATE INPUTS. An empty line cannot reach the broadcast (the emptiness check refuses it
+	// first), and a line that is all spaces cannot either - both are pinned because the loop's shape, not
+	// any guard, is what makes them safe, and a rewrite could easily lose that.
+	check(jumble_chat_text("", 1).empty(), "chat jumble: an empty line stays empty");
+	check(jumble_chat_text("   ", 1) == "   ", "chat jumble: a line of only spaces is unchanged");
+
+	return ok;
+}
+
+bool world_runtime::self_test_self_harm_rule()
+{
+	namespace game = hb::shared::game;
+
+	bool ok = true;
+	const auto check = [&ok](bool condition, const char* what)
+	{
+		if (condition)
+		{
+			log::info("self-test ok: {}", what);
+		}
+		else
+		{
+			log::error("self-test FAIL: {}", what);
+			ok = false;
+		}
+	};
+
+	constexpr bool affliction = true;
+	constexpr bool boon = false;
+	const auto harms = [](game::outcome_kind kind, bool status_is_affliction)
+	{
+		return outcome_harms_subject(static_cast<int>(kind), status_is_affliction);
+	};
+
+	// THE ROW THE USER REPORTED, and it is the reason this function exists: "Cancellation still does not
+	// allow me to remove my own statuses." Cancellation is nine remove_status outcomes on a category-1
+	// (offensive) spell, safe attack mode defaults ON, and the old self-skip tested CATEGORY - so every
+	// self-cast was dropped silently, forever, for every player. This assertion is that fix, stated as a
+	// rule rather than as a special case for one spell.
+	check(!harms(game::outcome_kind::remove_status, affliction),
+	      "self-harm: remove_status is NEVER harm - this is the Cancellation self-cast fix");
+
+	// THE TWO THAT ARE HARM BY CONSTRUCTION. Safe attack mode exists to stop these two landing on you and
+	// your allies, and losing either would mean standing in your own Blizzard with safe mode on.
+	check(harms(game::outcome_kind::damage, boon) && harms(game::outcome_kind::drain_pool, boon),
+	      "self-harm: damage and drain_pool are harm whatever else is true");
+
+	// THE ONE KIND WHOSE ANSWER IS IN THE ROW IT NAMES, and both halves matter. A ward on yourself must
+	// land with safe mode on (that is 4.58's sharpest edge and the reason the old test scoped itself to
+	// `offensive` at all); your own Blizzard's chill must not.
+	check(!harms(game::outcome_kind::apply_status, boon),
+	      "self-harm: applying a POSITIVE status to yourself is not harm - self-wards still work");
+	check(harms(game::outcome_kind::apply_status, affliction),
+	      "self-harm: applying an AFFLICTION to yourself is harm - safe mode still protects you");
+
+	// THE RESTORATIVES AND THE GRANTS, pinned as a group because the failure would be silent in exactly
+	// the same way the Cancellation one was: a self-heal that never lands looks like a heal that healed
+	// for zero.
+	check(!harms(game::outcome_kind::heal, affliction) &&
+	          !harms(game::outcome_kind::restore_pool, affliction) &&
+	          !harms(game::outcome_kind::create_item, affliction) &&
+	          !harms(game::outcome_kind::teleport, affliction) &&
+	          !harms(game::outcome_kind::resurrect, affliction) &&
+	          !harms(game::outcome_kind::scan_vitals, affliction) &&
+	          !harms(game::outcome_kind::summon, affliction) && !harms(game::outcome_kind::none, affliction),
+	      "self-harm: no restorative, grant, teleport, raise, scan, summon or cosmetic outcome is harm");
+
+	// THE STATUS ARGUMENT IS READ FOR apply_status AND FOR NOTHING ELSE. Pinned as an equality across both
+	// values so that a rewrite which started consulting it for, say, damage fails here rather than in a
+	// fight - a damage row names no status, so the caller passes whatever its nullptr fallback said.
+	check(harms(game::outcome_kind::damage, affliction) == harms(game::outcome_kind::damage, boon) &&
+	          harms(game::outcome_kind::heal, affliction) == harms(game::outcome_kind::heal, boon),
+	      "self-harm: the status polarity is consulted ONLY for apply_status");
+
+	// ARMOR BREAK'S DURABILITY HALF IS NOT HARM ON ITS OWN, and this is a decision rather than an
+	// oversight: the damage row it always travels beside is what safe mode protects the caster from, and
+	// classifying both would put one decision in two places. Pinned so that flipping it is a deliberate
+	// act with a failing test to acknowledge.
+	check(!harms(game::outcome_kind::damage_durability, affliction),
+	      "self-harm: damage_durability leans on its companion damage row and is not classified as harm");
+
+	// AND A KIND NOBODY HAS CLASSIFIED IS NOT HARM, which is the direction that FAILS LOUDLY. A new
+	// outcome defaulting to "harm" would be silently skipped on every self-cast - which is precisely the
+	// bug this whole function was written to end - while defaulting to "not harm" makes a mistake visible
+	// the first time somebody casts it on themselves.
+	constexpr int not_a_kind = 999;
+	check(!outcome_harms_subject(not_a_kind, affliction),
+	      "self-harm: an unclassified kind is not harm, so a new outcome fails VISIBLY and not silently");
 
 	return ok;
 }
@@ -9133,6 +9794,40 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 		return std::format("tile ({},{}) o{} +{}ms", application.tile_x, application.tile_y,
 		                   outcome.ordinal, application.offset_ms);
 	};
+	// --- POSSESSION (#26): A REMOTE PICKUP, RESOLVED ON THE TILE (spells.md 4.50 item 29) ---
+	//
+	// THE THIRD OUTCOME THAT IS NOT ABOUT WHO IS STANDING HERE, and it is the user's own reasoning that
+	// puts it here: "This includes when another player is standing on said item." Occupancy is explicitly
+	// irrelevant, so this must resolve above the loop or a thief spell would fail on exactly the tile it is
+	// most wanted for - and it must work on empty ground, where the loop does not run at all.
+	//
+	// IT ROLLS NO chance_pct, matching every other tile-level outcome: the roll is the original's PER-
+	// TARGET resistance check, and a rucksack does not resist. The counterplay is the owner-protection
+	// window and the caster's own bag space, both of which take_top_ground_item answers.
+	//
+	// THE CASTER IS THE TAKER, always, whatever the outcome's target column says. "Pulls it into THEIR
+	// inventory" - the beneficiary of this spell is the person who cast it, and there is no shape of it in
+	// which an item is pulled into a stranger's bag. outcome_target still decides which TILES are reached
+	// (a radius would loot a square), which is the column doing its ordinary job.
+	if (static_cast<game::outcome_kind>(outcome.kind) == game::outcome_kind::steal_ground_item)
+	{
+		const std::string tile_label = tile_label_of();
+		std::string detail;
+		const bool took = take_top_ground_item(caster, pending.map_name, application.tile_x,
+		                                       application.tile_y, true, detail);
+		note_victim(std::format("{} possession: {}", tile_label, detail));
+		if (took)
+		{
+			// AUDITED at info for the reason a shop purchase is: an item changed hands without either
+			// party touching it, and a theft nobody can reconstruct from the log is a support ticket with
+			// no evidence. The ground-item pickup line take_top_ground_item already writes says WHAT
+			// moved; this one says it was a spell that moved it, and whose.
+			log::info("spell audit: caster {} POSSESSED the top ground item at {} ({},{}) via '{}' cast {}",
+			          caster_id, pending.map_name, application.tile_x, application.tile_y, spell.spell_name,
+			          pending.cast_id);
+		}
+		return; // a tile theft has no per-occupant half
+	}
 	if (static_cast<game::outcome_kind>(outcome.kind) == game::outcome_kind::summon)
 	{
 		const std::string tile_label = tile_label_of();
@@ -9247,16 +9942,31 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 		//                        you, which is 1999 behaviour and the honest consequence of an area spell
 		//                        that does not know who cast it.
 		//
-		// AND IT IS SCOPED TO AN OFFENSIVE SPELL, which is the whole reason the four wards still work. Safe
-		// ATTACK mode is a statement about attacks: a defensive or support cast has nobody to protect its
-		// caster from, so Magic Protection lands on you with safe mode on exactly as it always did, by its
-		// own can_target_self 1. If this skip were unconditional, the default-on mode would have made every
-		// self-ward uncastable - the sharpest edge in 4.58, and category is what removes it.
-		if (victim_id == caster_id && (!spell.can_target_self || (offensive && pending.safe_attack)))
+		// AND THE SECOND TERM IS SCOPED TO AN OUTCOME THAT CAN HARM YOU - not, as it used to be, to the
+		// spell's CATEGORY. That test was the bug: Cancellation is category 1 (offensive, so that stripping
+		// an enemy's wards goes through attack_permission_of) and every one of its outcomes is a
+		// remove_status, which on yourself is the spell doing its job. Safe attack mode defaults ON, so
+		// every self-cast Cancellation was skipped here, silently, for every player - the user reported it
+		// as "Cancellation still does not allow me to remove my own statuses". Safe mode protects you from
+		// HARM; see outcome_harms_subject for the whole rule and why category is no longer a term at all.
+		//
+		// The four wards still work for the same reason they did before - an apply_status naming a POSITIVE
+		// status is not harm - but now they work because of what they DO rather than because of how their
+		// row is categorised, which is what stops this bug arriving again from the other direction.
+		const status_effect_definition* named_status =
+			static_cast<game::outcome_kind>(outcome.kind) == game::outcome_kind::apply_status
+				? m_spells.status_of(outcome.status_effect_id)
+				: nullptr;
+		// AN UNKNOWN STATUS ROW READS AS AN AFFLICTION, which is the safe direction here: it means safe
+		// mode still protects the caster from an outcome nobody can classify, rather than letting an
+		// unresolvable row through onto them.
+		const bool self_harm = outcome_harms_subject(outcome.kind,
+		                                             named_status == nullptr || !named_status->positive);
+		if (victim_id == caster_id && (!spell.can_target_self || (self_harm && pending.safe_attack)))
 		{
-			note_victim(std::format("{} skip self (can_target_self {}, safe_attack {}, offensive {})", label,
+			note_victim(std::format("{} skip self (can_target_self {}, safe_attack {}, harms {})", label,
 			                        spell.can_target_self ? 1 : 0, pending.safe_attack ? 1 : 0,
-			                        offensive ? 1 : 0));
+			                        self_harm ? 1 : 0));
 			continue;
 		}
 
@@ -9889,6 +10599,110 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 				victim_player != nullptr ? victim_player->name : victim_npc->internal_name;
 			send_scan_result(caster, victim_id, subject_name, hp, max_hp, mp, max_mp);
 			note_victim(std::format("{} scan hp {}/{} mp {}/{}", label, hp, max_hp, mp, max_mp));
+			break;
+		}
+		case game::outcome_kind::damage_durability:
+		{
+			// --- ARMOR BREAK (#66): "25% total per item durability on 3 random items" (spells.md 4.50
+			//     item 31) ---
+			//
+			// TWO EXISTING COLUMNS CARRY THE WHOLE SPELL. magnitude is the PERCENT OF MAXIMUM durability
+			// taken off each piece; quantity is how many worn pieces are picked. Both are DATA precisely
+			// because both are what a balance pass would move - "so 4 strikes of this can potentially strip
+			// an item off of the player" is the user reading 25 and 3 off a design, not off a C++ header.
+			//
+			// PERCENT OF MAXIMUM, NOT OF REMAINING, and that is what makes the user's arithmetic true. Off
+			// the remaining value, 25% four times leaves 32% of the bar and strips nothing ever; off the
+			// maximum it is a fixed quarter each time and the fourth strike breaks the piece. Their
+			// sentence is the specification of which one this is.
+			//
+			// THE BREAK IS THE SYSTEM'S JOB, NOT THIS RESOLVER'S. wear_item is the one place durability
+			// reaches zero, and unequipping there is a rule every source inherits (the user, 2026-09-08:
+			// "The auto-unequip should be at system level because we don't want players walking around
+			// with broken armor and still using them"). This outcome spends durability through that exact
+			// path and does nothing about breakage itself - which is why "4 strikes strips an item" is a
+			// consequence rather than a feature anybody had to write twice.
+			if (resisted)
+			{
+				note_victim(std::format("{} armor break RESISTED", label));
+				break;
+			}
+			if (victim_player == nullptr)
+			{
+				// A CREATURE HAS NO EQUIPMENT. Its defence is a template number, not worn pieces, so there
+				// is nothing here to wear down and nothing to unequip. Silent-but-noted rather than an
+				// error: an area Armor Break sweeping a mixed crowd legitimately meets both kinds.
+				note_victim(std::format("{} skip armor break on a creature (no worn equipment)", label));
+				break;
+			}
+			if (!on_logical_tile)
+			{
+				// the straddle's other half - the same beat's application on the tile this player is
+				// logically standing on does the wear in full. Durability is a STATE CHANGE, not a
+				// quantity of damage, so it is never grazed (the rule apply_status and the restores use).
+				note_victim(std::format("{} skip armor break off the logical tile", label));
+				break;
+			}
+			// COLLECT, THEN WEAR - and the collection is by POINTER into the live inventory, exactly as
+			// apply_armor_wear does. Gathering first is what lets the random pick be over the whole worn
+			// set rather than a biased walk, and it is why an already-broken piece is excluded here rather
+			// than being picked and then silently skipped by wear_item.
+			std::vector<hb::shared::net::inventory_item*> worn;
+			for (hb::shared::net::inventory_item& item : victim_player->inventory)
+			{
+				if (item.location == location_equipped && item.max_durability > 0 &&
+				    item.current_durability > 0)
+				{
+					worn.push_back(&item);
+				}
+			}
+			if (worn.empty())
+			{
+				note_victim(std::format("{} armor break found nothing destructible equipped", label));
+				break;
+			}
+			// EVERY ITEM TYPE, not just armor. The user said "an attack on players equipped items" - a
+			// weapon and a shield are equipped items, and apply_armor_wear's armor/clothing filter is
+			// there because a MELEE BLOW lands on armour. A spell that shatters gear has no such reason to
+			// spare the sword.
+			const int percent = std::clamp(roll_outcome_magnitude(outcome, pending.caster_stats), 0,
+			                               static_cast<int>(percent_full));
+			// HOW MANY PIECES, capped at what is actually worn: a quantity of 3 on a player wearing two
+			// pieces hits both once, never one of them twice. Enforced by REMOVING each pick from the
+			// pool, which is also what makes "3 random items" mean three DIFFERENT items.
+			const int wanted = std::max(1, outcome.quantity);
+			const int picks = std::min(wanted, static_cast<int>(worn.size()));
+			int broke = 0;
+			int worn_count = 0;
+			for (int pick = 0; pick < picks; ++pick)
+			{
+				const std::size_t index =
+					static_cast<std::size_t>(m_roll.range(0, static_cast<int>(worn.size()) - 1));
+				hb::shared::net::inventory_item* piece = worn[index];
+				worn.erase(worn.begin() + static_cast<std::ptrdiff_t>(index));
+				// AT LEAST ONE POINT whenever the spell landed and the percentage is non-zero: a 25% bite
+				// out of a 3-durability trinket must not round to nothing and make the spell look broken on
+				// exactly the cheapest gear.
+				const int amount = std::max(percent > 0 ? 1 : 0,
+				                            static_cast<int>(piece->max_durability) * percent /
+				                                static_cast<int>(percent_full));
+				if (amount <= 0)
+				{
+					continue;
+				}
+				// THE POINTER IS RE-READ AFTER THE CALL, not held across it: wear_item may unequip the
+				// piece, which changes its location but never moves the vector (a break flips a field, it
+				// does not erase an entry), so the reference stays valid - and this comment is here so a
+				// future change that DOES erase is forced to notice.
+				wear_item(*victim_player, *piece, amount);
+				++worn_count;
+				if (piece->current_durability == 0)
+				{
+					++broke;
+				}
+			}
+			note_victim(std::format("{} armor break {}% off {} piece(s), {} broke", label, percent,
+			                        worn_count, broke));
 			break;
 		}
 		case game::outcome_kind::create_item:
@@ -11207,7 +12021,13 @@ bool world_runtime::exclusive_ward_blocked(client_session& caster, const spell_d
 			// every ward seeded today is category 2, so neither of them can fire on current data; they are
 			// what keeps this a MIRROR rather than a copy that has started to drift.
 			const bool offensive = spell.category == static_cast<int>(game::spell_category::offensive);
-			if (victim_id == caster.entity.id() && (!spell.can_target_self || (offensive && safe_attack)))
+			// THE MIRROR OF THE RESOLVER'S SELF-SKIP, updated with it. This loop only ever sees an
+			// apply_status outcome (the enclosing loop skips every other kind), so the harm question
+			// reduces to whether the status it names is an affliction - and a WARD is not, which is why a
+			// self-cast ward has always been reachable here and still is.
+			if (victim_id == caster.entity.id() &&
+			    (!spell.can_target_self ||
+			     (safe_attack && outcome_harms_subject(outcome.kind, !status->positive))))
 			{
 				continue;
 			}
@@ -11297,6 +12117,16 @@ hb::shared::net::entity_status_effects world_runtime::build_status_effects(
 void world_runtime::broadcast_status_effects(std::uint32_t object_id,
                                              const std::vector<active_status>& statuses, double now)
 {
+	// CONCEALMENT IS RECONCILED HERE, AND HERE IS THE WHOLE REASON IT IS RELIABLE. This function's contract
+	// is already "this entity's status set changed" - every apply, every removal, every expiry and every
+	// death funnels through it - so hanging invisibility's appear/vanish reconcile off it means there is no
+	// list of call sites to keep in step and no way to add a new status path that forgets to do it.
+	//
+	// BEFORE THE BROADCAST, not after: an enemy who just lost sight must be dropped from known_ids before
+	// the set goes out, or they receive a status update for an entity they have been told vanished. In the
+	// other direction stream_to sends the freshly-visible entity its own status set on appearance, so the
+	// broadcast below is not the only thing that informs them.
+	refresh_concealment(object_id, statuses);
 	// The COMPLETE current set, always - the client replaces its view wholesale and never accumulates, so
 	// an empty list is a valid and meaningful message: it is how an expiry is announced.
 	broadcast_to_observers_of(object_id, build_status_effects(object_id, statuses, now).serialize(), true);
@@ -12510,11 +13340,80 @@ void world_runtime::reject_chat(client_session& session, std::uint8_t channel, s
 	session.conn.queue_message(notice.serialize());
 }
 
+std::string world_runtime::jumble_chat_text(std::string_view text, std::uint32_t seed)
+{
+	// THE ALPHABET IS NOT A TUNABLE. Hard rule 10 puts balance numbers in data, and this is neither a
+	// number nor balance: the duration of the confusion and whether a status jumbles at all are both
+	// columns (spell_outcomes.duration_ms, status_effects.jumbles_chat), and those are the two things a
+	// designer would ever move. Which 26 letters the gibberish is drawn from is the ASCII alphabet.
+	constexpr std::string_view alphabet = "abcdefghijklmnopqrstuvwxyz";
+	// A tiny LCG rather than the server's roller: this function is PURE so a self-test can pin its output,
+	// and taking m_roll would make the result depend on every other roll the frame happened to make. The
+	// constants are Numerical Recipes' 32-bit LCG - it is scrambling chat, not generating keys.
+	constexpr std::uint32_t lcg_multiplier = 1664525U;
+	constexpr std::uint32_t lcg_increment = 1013904223U;
+	std::string out;
+	out.reserve(text.size());
+	std::uint32_t state = seed;
+	for (const char c : text)
+	{
+		if (c == ' ')
+		{
+			out.push_back(c); // word boundaries survive - see the header note on why
+			continue;
+		}
+		state = state * lcg_multiplier + lcg_increment;
+		// the high bits of an LCG are the good ones; the low bit alternates on every step and would make
+		// every other letter of the output come from half the alphabet
+		out.push_back(alphabet[(state >> 16) % alphabet.size()]);
+	}
+	return out;
+}
+
 int world_runtime::broadcast_chat(const client_session& speaker, const hb::shared::net::chat_message& line)
 {
 	const hb::shared::net::message serialized = line.serialize();
 	const std::uint32_t speaker_id = speaker.entity.id();
 	const hb::shared::game::faction speaker_side = speaker.entity.get_faction();
+	// --- CONFUSE LANGUAGE (#42), AND WHY IT LIVES HERE (spells.md 4.50 item 22; world.db 0101) ---
+	//
+	// THE JUMBLE IS APPLIED PER RECIPIENT AT DELIVERY, which is the one placement that can express the
+	// user's spec: "jumbles the players incoming and outgoing chat messages". Two directions, two ends,
+	// and only the delivery loop can see both at once -
+	//
+	//   OUTGOING - the SPEAKER carries it, so every listener gets the scrambled line;
+	//   INCOMING - the LISTENER carries it, so every line they receive is scrambled, whoever spoke.
+	//
+	// 1999 DID IT AT THE SENDER (HGServer/Game.cpp:9730 rewrites the packet buffer in place before
+	// routing), which can only ever implement the outgoing half - and does it by corrupting the one copy
+	// everybody shares. Ours leaves `serialized` untouched and builds a second message for the listeners
+	// that need one, so an unafflicted pair of players is byte-for-byte unaffected by somebody else's
+	// confusion.
+	//
+	// THE SPEAKER'S OWN ECHO IS SCRAMBLED TOO, because a confused speaker satisfies both tests and the
+	// client never echoes its own line locally - it draws what comes back. That matches 1999 (whose
+	// sender-side corruption also reached the speaker) and it is the honest read of "impossible to see
+	// what other players are saying anywhere".
+	//
+	// ONE SCRAMBLE PER LINE, NOT PER LISTENER. Two confused listeners see the same gibberish, which costs
+	// one serialize instead of N and is indistinguishable from the alternative to anyone who is not
+	// comparing screenshots. It is built LAZILY - the overwhelming majority of lines are spoken and heard
+	// by nobody confused, and those pay nothing at all.
+	const bool speaker_jumbles = status_jumbles_chat(speaker.statuses);
+	std::optional<hb::shared::net::message> scrambled;
+	const auto scrambled_message = [&]() -> const hb::shared::net::message&
+	{
+		if (!scrambled.has_value())
+		{
+			hb::shared::net::chat_message copy = line;
+			// SEEDED FROM THE ROLLER ONCE PER LINE, so the same sentence said twice does not produce the
+			// same gibberish twice - which it would if the seed came from the text.
+			copy.text = jumble_chat_text(line.text, static_cast<std::uint32_t>(
+			                                            m_roll.range(0, chat_jumble_seed_max)));
+			scrambled = copy.serialize();
+		}
+		return *scrambled;
+	};
 	int recipients = 0;
 	for (client_session& observer : m_clients)
 	{
@@ -12541,12 +13440,16 @@ int world_runtime::broadcast_chat(const client_session& speaker, const hb::share
 		}
 		if (hears)
 		{
-			observer.conn.queue_message(serialized);
+			// EITHER END, and the OR is the whole rule: outgoing when the speaker carries it, incoming
+			// when this listener does. Evaluated per listener because only the second half varies.
+			const bool jumbled = speaker_jumbles || status_jumbles_chat(observer.statuses);
+			observer.conn.queue_message(jumbled ? scrambled_message() : serialized);
 			++recipients;
 		}
 	}
-	log::debug("chat from '{}' on channel {}: {} recipient(s)", speaker.name,
-	           static_cast<unsigned>(line.channel), recipients);
+	log::debug("chat from '{}' on channel {}: {} recipient(s){}", speaker.name,
+	           static_cast<unsigned>(line.channel), recipients,
+	           speaker_jumbles ? " (speaker is confused - every line jumbled)" : "");
 	return recipients;
 }
 
@@ -13062,6 +13965,23 @@ void world_runtime::decide_npc(npc& subject, const hb::shared::game::map_data& m
 		if (prey != nullptr &&
 		    game::compute_relationship(self, game::identity_of_player(prey->entity)) !=
 		        game::relationship::enemy)
+		{
+			prey = nullptr;
+		}
+		// INVISIBILITY (#32) HIDES FROM "enemy players OR ENTITIES" - the user's own words, so a creature
+		// asks the same question a player's streamer asks. Dropped HERE, at ACQUISITION, and deliberately
+		// not in nearest_player: that function is also the DORMANCY test, and letting an invisible player
+		// put the world to sleep around them would freeze every creature they walked past - a far louder
+		// tell than the one the spell removes.
+		//
+		// AN ALREADY-ENGAGED CREATURE KEEPS ITS TARGET, because this gate is inside the `wander` branch and
+		// a chasing creature is in another state. Casting invisibility in the middle of a fight therefore
+		// does not shake off what is already hitting you; it stops the next thing from starting. That is a
+		// DECISION rather than an omission - breaking aggro on application would make the spell a
+		// combat escape, which is a different spell from the one that was specified.
+		if (prey != nullptr &&
+		    concealed_from_viewer(self, subject.entity.id(), prey->entity.id(),
+		                          game::identity_of_player(prey->entity)))
 		{
 			prey = nullptr;
 		}

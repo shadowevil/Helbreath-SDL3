@@ -15,6 +15,7 @@
 #include "shared/db/database.h"
 #include "shared/db/schemas.h"
 #include "shared/game/spawn.h"
+#include "shared/net/cache_service.h"
 #include "shared/net/ports.h"
 #include "shared/net/tcp_socket.h"
 #include "shared/util/claude_testing.h"
@@ -328,6 +329,22 @@ bool run_self_test(const map_service& maps, const spell_service& spells)
 	// a peace-stance swing and a swing in a no-damage zone both take this path and land nothing.
 	check(world_runtime::self_test_damage_break_rule(), "status breaks-on-damage rule");
 
+	// SAFE ATTACK MODE'S SELF-SKIP, which shipped testing the wrong question. It asked whether the SPELL
+	// was categorised offensive; the question that matters is whether the OUTCOME can hurt the caster.
+	// Cancellation is offensive (stripping an enemy's wards must go through attack_permission_of) and its
+	// outcomes are all remove_status, so with safe mode defaulting ON every self-cast was skipped
+	// silently - the user reported it as "Cancellation still does not allow me to remove my own statuses".
+	// A category test is one boolean off a row and cannot be pinned by anything; the per-kind rule can be,
+	// and this is it.
+	check(world_runtime::self_test_self_harm_rule(), "safe attack mode's self-harm rule");
+
+	// CONFUSE LANGUAGE'S SCRAMBLER (spells.md 4.50 item 22). Pinned for its TRANSPORT properties - same
+	// length, spaces in place, lowercase ASCII - because the line has already passed the byte cap and the
+	// printable-ASCII gate when it is scrambled, so a jumble that broke either would put a message on the
+	// wire that the receiving client's own validation could refuse. The "it actually changed" assertion is
+	// the one that says the spell works at all.
+	check(world_runtime::self_test_chat_jumble(), "confuse language chat scrambler");
+
 	// BERSERK'S DAMAGE OUTPUT FACTOR, whose failure modes are all numbers that are merely close. The
 	// identity at 1.0 is the acceptance test for the read having been added at all: every status seeded
 	// today leaves the column at its default, so if a factor of exactly 1.0 is not byte-for-byte the input
@@ -358,6 +375,19 @@ bool run_self_test(const map_service& maps, const spell_service& spells)
 	// single spell, and an unconditional re-tightening would compile, pass every other check, and delete a
 	// firework (spells.md 4.50 item 4).
 	check(spell_service::self_test_outcome_validator(), "spell outcome boot validator table");
+
+	// DOES A SEEDED COLUMN REACH THE CLIENT AT ALL? The status cache row's projection, driven with
+	// synthetic world.db records, end to end: record -> cache row -> canonical blob -> parsed row.
+	//
+	// This is the assertion nobody had for `roll_group`, `speed_scale_pct` or
+	// `castable_in_no_damage_zone`, and it is the one the two ILLUSION FLAGS needed - both were declared
+	// on the wire struct, written and read by the codec, migrated, seeded and consumed by the client,
+	// with the single hop that copies them off the record never written, so they shipped as the struct
+	// default 0 and all four Illusion spells landed inert. Nothing observable told the two states apart:
+	// the migration applied, the acceptance diff passed, the boot log was clean, and the flag read 0
+	// whether it was unseeded or unread. It is only decidable here.
+	check(hb::shared::net::cache_service::self_test_status_effect_projection(),
+	      "status cache row projection and blob round trip");
 
 	log::info("world self-test {}", ok ? "PASSED" : "FAILED");
 	return ok;

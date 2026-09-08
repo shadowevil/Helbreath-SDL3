@@ -2,6 +2,7 @@
 
 #include "shared/db/database.h"
 #include "shared/net/protocol.h"
+#include "shared/util/claude_testing.h"
 
 #include <cstdint>
 #include <map>
@@ -40,6 +41,23 @@ public:
 	// The force-push driver sends each returned update to every connected client.
 	[[nodiscard]] std::vector<cache_update> recheck(hb::shared::db::database& world,
 	                                                const std::string& push_locale);
+
+#ifdef DEF_CLAUDE_TESTING
+	// DOES A SEEDED COLUMN ACTUALLY REACH THE CLIENT? Driven with synthetic world.db records and no
+	// database, this walks one status_effects row all the way to the bytes a client parses: record ->
+	// cache row -> canonical blob -> parsed row.
+	//
+	// IT EXISTS BECAUSE THAT QUESTION HAS NOW BEEN ANSWERED WRONG FOUR TIMES. `roll_group`,
+	// `speed_scale_pct`, `castable_in_no_damage_zone` and now the two illusion flags were each decided,
+	// migrated, seeded and read by a consumer - with the ONE hop that copies the value out of the record
+	// never written. Every check passes in that state: the migration applies, the acceptance diff matches,
+	// the boot log is clean, and the feature is silently inert. Nothing that inspects the database or the
+	// running game can tell "the flag is 0 because nobody was seeded" from "the flag is 0 because nothing
+	// reads the column", so the assertion has to be made here or not at all.
+	//
+	// Add a case to this table for every future column that has to travel to the client.
+	[[nodiscard]] static bool self_test_status_effect_projection();
+#endif
 
 private:
 	struct resource_entry

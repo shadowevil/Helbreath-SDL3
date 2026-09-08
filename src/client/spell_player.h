@@ -13,6 +13,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -543,6 +544,21 @@ private:
 		// shatter on the ground is the impact; the server binds damage to the impact, so a fall modelled
 		// as an impact would land damage the moment the ice appeared overhead.
 		double fall_seconds = 0.0;
+		// HOW LONG THE LAST FRAME IS HELD once the window has played out ("hold_last_ms"). 0 = the old
+		// behaviour, which is what every layer but one does: the instance is retired the frame after its
+		// last, so a sheet whose final pose is a RESTING one pops out of existence at the moment it
+		// settles. Earthworm Strike is the case that named it (the user, 2026-09-08: "it closes its mouth
+		// and then disappears instantly and does not look flattering") - the worm's twelfth frame IS the
+		// closed mouth, so what the animation reads as is a beat that is never given.
+		//
+		// AUTHORED PER LAYER, IN spells.json, and not per effect: the layers of one impact finish
+		// together today, and holding the sparks and the slash arcs as long as the worm would make the
+		// whole burst outstay it. It sits beside frame_ms / blend / tint for that reason - all four are
+		// "how THIS spell plays that shared sheet".
+		//
+		// IT IS A HOLD, NOT AN EXTRA LOOP. The frame walk clamps to the last frame across the tail rather
+		// than cycling, so a longer hold can never turn a one-shot into a stutter - see layer_frame_at.
+		double hold_last_seconds = 0.0;
 		// PROJECTILE only: where the layer spawns. `caster` (the default, and what every projectile did
 		// before this) launches from the caster and travels to the aimed point. `target` spawns it at
 		// its OWN landing point instead, so it does not cross the ground at all - paired with
@@ -897,8 +913,23 @@ private:
 		}
 	}
 
+	// A DISPLAY ID THAT RESOLVES TO NOTHING IS AUTHORED-BUT-INERT, AND IT IS NOW SAID OUT LOUD (hard rule
+	// 9: invalid authored data is logged and disabled, never silently accepted). All four cast entry
+	// points used to `return` on an unresolved id with a bare "harmless no-op" comment, so a world.db
+	// spell row naming a display_id that data/spells.json does not carry drew nothing AND reported
+	// nothing - and the two failures are indistinguishable on screen from a spell whose art is simply
+	// subtle. It is not hypothetical: world.db 0101 seeded seven display ids with its own header noting
+	// that none of them was verified to exist.
+	//
+	// ONCE PER ID, not once per cast: a mis-seeded spell is cast repeatedly and a per-cast warning would
+	// be a scroll of one line, which trains the reader to ignore the log.
+	void warn_unknown_display_id(std::string_view spell_id) const;
+
 	effect_player& m_effects;
 	sound_sink m_sound_sink;
+	// Which unresolved display ids have already been reported. `mutable` because the warning is emitted
+	// from const-ish cast paths and is a logging concern, not state a cast reads.
+	mutable std::unordered_set<std::string> m_warned_unknown_ids;
 	mutable std::unique_ptr<texture> m_beam_texture; // the shared beam strip, built on first bolt
 	std::unordered_map<std::string, spell_def> m_defs;
 	std::vector<spell_entry> m_list; // authored order, for the spell book Magic tab

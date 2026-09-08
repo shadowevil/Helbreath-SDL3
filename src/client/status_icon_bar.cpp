@@ -42,11 +42,22 @@ struct icon_binding
 	std::size_t symbol_frame;
 };
 
-constexpr std::array<icon_binding, 10> icon_bindings = {{
+constexpr std::array<icon_binding, 11> icon_bindings = {{
 	{"defense_shield", status_icons::defense_shield},
 	{"greater_defense_shield", status_icons::greater_defense_shield},
 	{"arrow_protection", status_icons::protection_from_arrow},
 	{"magic_protection", status_icons::protection_from_magic},
+	// ABSOLUTE MAGIC PROTECTION (world.db migration 0095 seeds status id 8 as `absolute_magic_protection`).
+	// Its symbol has been on the sheet since the icon art was authored - the barred disc with fire, ice,
+	// lightning and void plumes turned away from it, frame 1 - and only the binding was missing, so the
+	// ward drew its backing plate alone. The user named the frame directly (2026-09-08: "it's not using
+	// it's status icon which is 1 in the status_icons, 00 in general.hba"), which agrees with what
+	// asset_ids.h has always called it.
+	//
+	// It is NOT the same symbol as magic_protection above, and that matters: the two wards deliberately
+	// share one AURA sheet (told apart there by an authored hue), so the icon is the one place their
+	// difference is stated outright rather than by colour.
+	{"absolute_magic_protection", status_icons::absolute_protection_from_magic},
 	{"poison", status_icons::poisoned},
 	// TWO KEYS FOR ONE STATUS, deliberately and TEMPORARILY. world.db migration 0077 renames status id 1
 	// from `freeze` to `chilled` (it only slows; it never immobilised anything), and at the time of
@@ -75,7 +86,7 @@ constexpr std::array<icon_binding, 10> icon_bindings = {{
 	{"immobile", status_icons::immobile},
 	{"paralyzed", status_icons::immobile},
 	//
-	// TWO STATUSES ARE DELIBERATELY ABSENT, and both are absent for the same reason: the icon sheet's
+	// TWO STATUSES ARE STILL DELIBERATELY ABSENT, and both are absent for the same reason: the icon sheet's
 	// eleven authored symbols are listed in asset_ids.h and neither is among them, so any binding would
 	// name a frame belonging to a different status - which is worse than a gap, because a wrong symbol is
 	// read as fact. They draw the backing plate alone, which is exactly the visible "a status with no

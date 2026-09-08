@@ -63,6 +63,12 @@ inline constexpr std::uint32_t ground_field_cell_id_base = 0x50000000;
 // beside the other tick tunables because a fresh session starts with a full bucket.
 inline constexpr double chat_rate_period_seconds = 2.0;
 inline constexpr int chat_rate_burst = 3;
+// The upper bound of the per-line seed Confuse Language draws for jumble_chat_text (world.db 0101). NOT a
+// tunable and never worldserver.json: it is the range of a nonce, not a balance number - what a designer
+// would move about that spell is its duration and whether the status jumbles at all, and both of those are
+// already columns. Named rather than written inline because a bare literal inside a roll range is exactly
+// where a "why that number" question goes unanswered.
+inline constexpr int chat_jumble_seed_max = 1'000'000;
 
 // --- SUMMONED CREATURES (#31) AND RESURRECTION (#94) - design/plans/spells.md 4.50 items 7 and 8 ---
 //
@@ -590,6 +596,49 @@ private:
 	bool stream_to(client_session& observer, std::uint32_t subject_id, const std::string& subject_map,
 	               const hb::shared::game::entity& subject, const std::string& subject_name,
 	               hb::shared::net::entity_kind kind, int attack_delay_ms = 0);
+
+	// --- INVISIBILITY (#32), AND THE ONLY PLACE IT IS ENFORCED (spells.md 4.50 item 20; world.db 0101) ---
+	//
+	// Is `subject_id` HIDDEN from this observer right now? True only when the subject carries a status with
+	// status_effects.hides_from_enemies AND the observer reads them as an ENEMY (the shared
+	// compute_relationship, so the server's concealment and the client's nameplate can never disagree about
+	// who that is). An ally, a neutral and the carrier themselves all see them normally - and see the
+	// client's translucent shimmer, which is that side's whole half of the spell.
+	//
+	// ENFORCED BY NOT SENDING, never by asking the client not to draw. stream_to treats a hidden subject
+	// exactly as one out of interest range: the enemy is told entity_vanished and is never told about them
+	// again until the spell ends. That is the entire security of the spell - a modified client cannot
+	// render an entity it was never sent - and it is why there is no "invisible" flag on entity_appeared.
+	//
+	// AND IT IS WHY THE FOOTSTEP EXCEPTION IS THE CLIENT'S, NOT OURS. The user's spec keeps footstep
+	// particles and sounds playing, and the client honours that by muting nothing on a status
+	// (in_game_screen.cpp's update_footstep_sounds says so in full). An enemy who has been told the entity
+	// vanished has nothing to play a footfall for, so making an invisible player AUDIBLE to their enemies
+	// needs a positional sound event that names a tile and no entity - a NEW MESSAGE, designed and
+	// reported, deliberately not landed here.
+	[[nodiscard]] bool concealed_from(const client_session& observer, std::uint32_t subject_id,
+	                                  const hb::shared::game::entity& subject) const;
+	// The same question asked of ANY viewer, flattened to the two identities compute_relationship wants -
+	// so a CREATURE can ask it too. Creature AI acquisition is the second consumer: the user's spec hides
+	// an invisible player from "enemy players or entities", and a monster that still walked over and hit
+	// them would make the spell useless in exactly the situation it is cast in.
+	[[nodiscard]] bool concealed_from_viewer(const hb::shared::game::combatant_identity& viewer,
+	                                         std::uint32_t viewer_id, std::uint32_t subject_id,
+	                                         const hb::shared::game::combatant_identity& subject) const;
+	// WHO IS CURRENTLY CONCEALED, maintained in exactly one place (refresh_concealment, called from
+	// broadcast_status_effects - the one function whose contract is "a status set changed"). It exists so
+	// the concealment test on the streaming hot path is an EMPTY-SET TEST in the case that is true of
+	// essentially every entity in the world, instead of a status-vector walk plus a relationship compute
+	// per observer per step.
+	std::unordered_set<std::uint32_t> m_concealed_ids;
+	// Recompute one entity's concealment from its live status set and, if it CHANGED, re-stream the entity
+	// to every player - which is what turns "the status was applied" into "every enemy was told it
+	// vanished" and, 60 seconds later, back again. A no-op when the state did not move, which is what makes
+	// it safe to call on every status change of every entity.
+	void refresh_concealment(std::uint32_t object_id, const std::vector<active_status>& statuses);
+	// Re-run stream_to for one subject against every entered player. Used by refresh_concealment; the
+	// subject is resolved by id (player session or npc), and a subject that is neither is ignored.
+	void restream_subject(std::uint32_t subject_id);
 	// THE one notion of visibility for anything about an ENTITY: queue a message to every entered session
 	// whose STREAMED interest set (known_ids) already holds subject_id. Using geometry instead can address
 	// an observer that was never told about the subject, which is a bug by construction - the receiver has
@@ -772,6 +821,20 @@ private:
 	// range, and the bag cap (notice on each failure), then move it into player_items, re-send the inventory,
 	// and broadcast the item's removal. Replaces the former scaffold that logged + ignored pickups.
 	void handle_pickup(client_session& session, const hb::shared::net::pickup_request& request);
+	// TAKE THE TOP GROUND ITEM ON ONE TILE INTO ONE PLAYER'S BAG - the whole of what a pickup IS, with the
+	// tile handed in rather than read off the taker. Answers the owner window, the bag cap, stack merging,
+	// the currency exemption, durability restoration, the player.db writes, the ground-item vanish
+	// broadcast and the inventory snapshot; sends the taker a notice on every refusal.
+	//
+	// IT EXISTS SO POSSESSION (#26) IS THE SAME CODE (spells.md 4.50 item 29). The user asked for a pickup
+	// performed "as if they were standing on the tile", so the only honest implementation is the pickup
+	// with the tile as a parameter. handle_pickup keeps exactly what is true of a HAND pickup and of
+	// nothing else - your own tile, and the blocks_pickup gate.
+	//
+	// `detail` is filled with a one-line human account of what happened (taken, or why not) for the
+	// caller's log or the resolver's per-victim note. Returns whether an item actually moved.
+	[[nodiscard]] bool take_top_ground_item(client_session& session, const std::string& map_name, int x,
+	                                        int y, bool enforce_owner_window, std::string& detail);
 	// Remove every ground item whose despawn_at has passed (a per-tick sweep, independent per item): delete
 	// its row and broadcast its vanish to observers who knew it.
 	void despawn_ground_items();
@@ -1125,6 +1188,28 @@ private:
 		bool blocks_attack = false;
 		bool blocks_cast = false;
 		bool blocks_pickup = false;
+		// --- world.db 0101, and the first member of this struct that is NOT a permission ---
+		//
+		// The signed percentage-point shift this entity's live statuses put on the CAST-SUCCESS ROLL
+		// (Confusion #62 / Mass Confusion #71, spells.md 4.50 items 23-24). Negative is the affliction.
+		// It rides in this struct rather than a query of its own for the reason the struct exists: the
+		// release gate already walks the vector for blocks_cast, and asking a second time is how a
+		// per-cast sweep gets expensive.
+		//
+		// IT SUMS (see fold_action_gates), which is the third composition rule in this file and matches
+		// status_defense_bonus. Percentage POINTS add; the speed FACTOR beside it multiplies. Nothing is
+		// clamped here - the roll's own spell_success_min_pct floor is what stops any pile of confusions
+		// making a cast certain to fail, and it applies once, to the finished chance.
+		int cast_success_modifier_pct = 0;
+		// Is this entity HIDDEN FROM ENEMIES (Invisibility #32, spells.md 4.50 item 20)? Read by the entity
+		// streamer, which then never tells an enemy observer the subject exists. An OR like the four
+		// permissions above: one concealing status is enough, and no second status can hand visibility
+		// back.
+		bool concealed = false;
+		// Are this entity's movement controls REVERSED (Illusion Movement #77 / #95)? Composed here so the
+		// answer has one definition, and DELIBERATELY UNREAD by the server - see
+		// status_effect_definition::inverts_movement for why the server cannot enforce an input transform.
+		bool inverts_movement = false;
 		double speed_scale = 1.0;
 	};
 	[[nodiscard]] status_gates gates_of(const std::vector<active_status>& statuses) const;
@@ -1140,6 +1225,31 @@ private:
 	// Inhibition Casting are all exclusive of nothing and no seeded pair overlaps in play.
 	[[nodiscard]] static status_gates fold_action_gates(status_gates running,
 	                                                     const status_effect_definition& status);
+
+	// --- DOES THIS OUTCOME HURT THE THING IT LANDS ON? (bug: Cancellation could not target its caster) ---
+	//
+	// PURE, so it can be driven with every kind and no world. `status_is_affliction` is read ONLY for
+	// apply_status and is ignored for every other kind - it is the caller's `!status_effects.positive` for
+	// the row the outcome names, which is the one place the answer cannot be derived from the kind alone: a
+	// poison and a shield are the same outcome_kind.
+	//
+	// WHY IT EXISTS. Safe attack mode's SELF-SKIP used to test the SPELL'S CATEGORY - "offensive and safe
+	// mode on, so skip the caster" - and that is the wrong question. Cancellation is category 1 (offensive)
+	// because stripping an ENEMY's wards is genuinely hostile and must go through attack_permission_of; but
+	// its outcomes are nine remove_status rows, and a remove_status on yourself is the spell working, not
+	// harm. With safe attack mode defaulting ON, every self-cast Cancellation was skipped silently, for
+	// every player, forever. The user reported it as "Cancellation still does not allow me to remove my own
+	// statuses".
+	//
+	// THE RULE IS NOW: safe attack mode protects you from HARM, not from your own spell's category. Damage
+	// and drain_pool are harm; a hostile status applied to yourself is harm; everything else is not.
+	//
+	// CATEGORY IS NO LONGER A TERM AT ALL, which is deliberate and slightly wider than the reported bug. A
+	// support-category spell carrying a damage outcome should still not be allowed to blow up its own
+	// caster with safe mode on, and under the old test it would have. Nothing seeded today is that shape,
+	// so this changes no live behaviour beyond the fix - it removes the possibility of the same class of
+	// bug arriving from the other direction.
+	[[nodiscard]] static bool outcome_harms_subject(int kind, bool status_is_affliction);
 
 	// THE SPEED COMPOSITION RULE, whole: an entity's speed factor is the PRODUCT of every live status's
 	// speed_modifier_factor, floored at speed_modifier_factor_composed_minimum. Fold one status into the
@@ -1434,6 +1544,22 @@ public:
 	// the server can produce - raising the dead somewhere other than a town spawn - so a term quietly
 	// dropped here is a player standing up on the wrong map with no way to tell it happened wrongly.
 	[[nodiscard]] static bool self_test_resurrect_eligibility();
+	// CONFUSE LANGUAGE'S SCRAMBLER (spells.md 4.50 item 22). Everything pinned here is a property of the
+	// TRANSPORT, not of the gibberish: same length, spaces in place, lowercase ASCII only, and actually
+	// different from the input. The line has already passed the byte cap and the printable-ASCII gate by
+	// the time it is scrambled, so a jumble that broke either of those would put a message on the wire the
+	// receiver's own validation could refuse - a disconnect rather than a spell. The "actually different"
+	// assertion is the one that says the spell WORKS: every other property is satisfied by returning the
+	// input unchanged, which is the silent nothing this project keeps finding.
+	[[nodiscard]] static bool self_test_chat_jumble();
+	// SAFE ATTACK MODE'S SELF-SKIP, as a truth table over every outcome kind (the Cancellation bug). The
+	// rule it replaces tested the SPELL'S CATEGORY, which is a different question from "will this hurt
+	// me", and the gap between the two made every self-cast Cancellation vanish silently for every player.
+	// A category test cannot be pinned by anything - it is one boolean off a row - so the fix is only
+	// durable as a per-KIND rule, and this is that rule. The unclassified-kind row is the important one:
+	// it asserts the DIRECTION a future outcome fails in, and "not harm" is the direction that fails
+	// visibly.
+	[[nodiscard]] static bool self_test_self_harm_rule();
 #endif
 
 private:
@@ -1623,6 +1749,14 @@ private:
 	// The flat defence a set of statuses adds, SUMMED - same unit as items.defense, so it goes into
 	// mitigated_damage() beside the worn total and needs no formula of its own. Two shields stack.
 	[[nodiscard]] int status_defense_bonus(const std::vector<active_status>& statuses) const;
+	// Does any status in this set scramble chat (status_effects.jumbles_chat; Confuse Language #42)? A
+	// plain OR, so it is asked of the SPEAKER once per line and of each LISTENER once per delivery.
+	//
+	// ITS OWN QUERY RATHER THAN A status_gates FIELD, and that is deliberate: gates_of() walks the vector
+	// and folds six things, and chat delivery wants exactly one of them for two different entities on a
+	// path that has nothing else to do with actions. The four gate flags are asked together at an action;
+	// this is asked alone at a message.
+	[[nodiscard]] bool status_jumbles_chat(const std::vector<active_status>& statuses) const;
 	// The scale a set of statuses puts on an incoming damage pass of ONE aspect: 1.0 changes nothing, 0.5
 	// halves the hit, 0.0 is immunity. THE RETURN DID NOT CHANGE MEANING when the protection column
 	// inverted in world.db 0078 - it is still simply what the rolled damage is multiplied by - only its
@@ -1779,6 +1913,22 @@ private:
 	// entity (plus the speaker), faction reaches the speaker's whole side plus every traveler, server-wide.
 	// Returns how many players it actually reached (the moderation log's "recipients").
 	[[nodiscard]] int broadcast_chat(const client_session& speaker, const hb::shared::net::chat_message& line);
+	// SCRAMBLE ONE LINE BEYOND READING (Confuse Language #42; spells.md 4.50 item 22, world.db 0101).
+	//
+	// PURE AND SEEDED, so a self-test can pin it without a world, a session or the roller - and so the same
+	// line jumbles the same way for every recipient of one broadcast, which is what lets the caller build
+	// the scrambled copy ONCE instead of per listener.
+	//
+	// WHAT SURVIVES: the byte LENGTH and the SPACES, and nothing else. Word shape is deliberately kept so
+	// the result still reads as somebody talking rather than as a transmission error - the user asked for
+	// speech nobody can understand, not for the line to disappear. Every other byte becomes a lowercase
+	// ASCII letter, which is total: there is no residual signal in a letter's identity, its case or its
+	// punctuation. The 1999 handler kept spaces for the same reason (HGServer/Game.cpp:9730).
+	//
+	// LENGTH-PRESERVING IS ALSO A SAFETY PROPERTY: the line has already passed the byte cap and the
+	// printable-ASCII check by the time it reaches here, and a same-length all-lowercase result cannot
+	// fail either one afterwards.
+	[[nodiscard]] static std::string jumble_chat_text(std::string_view text, std::uint32_t seed);
 	// Refill this player's chat bucket for the elapsed time and take one token. False when the bucket is
 	// empty, which is the rate-limit breach - the caller drops the line.
 	[[nodiscard]] bool take_chat_token(client_session& session, double now);

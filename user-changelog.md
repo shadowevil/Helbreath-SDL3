@@ -23,6 +23,8 @@
 - **Resurrection asks.** A dead player is offered a revival and can decline it; they come back where they fell, not at their recall point.
 - **Scan** tells you a target's health and mana, and only you - nobody else on screen learns it.
 - **Berserk doubles your physical damage** for a minute and shows it: your body and armour take an orange glow.
+- **All sixty-four spells are in.** The last of them: Confusion and Mass Confusion make spells harder to cast, Confuse Language scrambles what you read and write, Invisibility hides you from enemies while your footsteps still give you away, Detect Invisibility reveals them, Possession steals an item off the ground from across the room, Armor Break strips durability off what your target is wearing, Summon Creature calls something to fight for you, and the four Illusions lie to a victim about who is friendly and which way their feet are taking them.
+- **Broken equipment comes off, and stops helping you before it does.** A worn item at zero durability no longer quietly gives its defence or its damage.
 
 **Fixed**
 - **A spell arrives when it looks like it should.** A bolt used to sit invisible for up to a second and only then set off, so distance was paid twice and the damage landed before the projectile did. It now leaves on your click, crosses the ground at the speed it was drawn for, and strikes exactly when it arrives.
@@ -67,5 +69,6 @@
 - **Status effects now look the way the original's did.** Each one is drawn the way 1999 drew it rather than all of them sharing one colour wash - a held body flattens, a frozen one goes cold by having the red drained out of it, and Berserk's glow is the character's own art lit up rather than paint laid over it.
 - **Invisibility carries no colour at all**, as in the original - the pale hue is the ground showing through you - and an invisible body casts no shadow.
 - The spell book page holds eight spells instead of seven.
+- Earth Shock Wave travels as a single wave along the ground instead of three lines at once, and moves half again as fast.
 
 Summary: magic is playable end to end. Thirty-four spells cast, cost mana, obey their ranges, damage and heal and ward, and are visible to everyone nearby while they happen. Casting is two deliberate steps you can abandon at any point; a spell arrives when it looks like it arrives; a storm harms whoever is actually standing in it as it sweeps past; and a burst covers the ground it harms rather than a patch in the middle of it. Around that: protective wards that glow at your feet, speech in real bubbles, world-scaled text, and a long tail of fixes to clicking, layering and readouts. (2026-09-07)

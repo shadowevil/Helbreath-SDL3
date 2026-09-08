@@ -135,6 +135,7 @@
     <ClCompile Include="status_overlays.cpp" />
     <ClCompile Include="splash_screen.cpp" />
     <ClCompile Include="sprite.cpp" />
+    <ClCompile Include="resurrect_offer_dialog.cpp" />
     <ClCompile Include="revive_dialog.cpp" />
     <ClCompile Include="settings_dialog.cpp" />
     <ClCompile Include="shop_dialog.cpp" />
@@ -225,6 +226,7 @@
     <ClInclude Include="particle_system.h" />
     <ClInclude Include="pivot_reload.h" />
     <ClInclude Include="text_box.h" />
+    <ClInclude Include="resurrect_offer_dialog.h" />
     <ClInclude Include="revive_dialog.h" />
     <ClInclude Include="settings_dialog.h" />
     <ClInclude Include="shop_dialog.h" />

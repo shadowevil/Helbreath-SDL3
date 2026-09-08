@@ -728,12 +728,15 @@ void spell_book_dialog::draw_row_tooltip(renderer& target, screen_context& ctx,
 	const std::string display_desc =
 		strings.resolve(loc::ns_spell, entry.id, loc::field_description, entry.description);
 
-	// LISTED: mana, element, required INT (4.29). Each is a "Label: value" row from lang.json; an absent
-	// value returns "" and is simply not drawn.
+	// LISTED: mana, element, required INT, required SPI (4.29). Each is a "Label: value" row from
+	// lang.json; an absent value returns "" and is simply not drawn - which is why the SPI row costs
+	// nothing on the spells that have no spirit gate, i.e. all of them but the resurrection line.
 	const std::string mana_str = spell_text::mana_line(entry.mana);
 	const std::string element_str = spell_text::element_line(entry.element);
 	const std::string int_str = spell_text::required_int_line(entry.required_int);
+	const std::string spirit_str = spell_text::required_spirit_line(entry.required_spirit);
 	const bool int_unmet = entry.lock == spell_text::spell_lock::insufficient_int;
+	const bool spirit_unmet = entry.lock == spell_text::spell_lock::insufficient_spirit;
 
 	// WOVEN: the description's named placeholders, resolved against what the client actually holds. The
 	// three listed values are always available; anything else rides on the row.
@@ -741,6 +744,7 @@ void spell_book_dialog::draw_row_tooltip(renderer& target, screen_context& ctx,
 	values.reserve(entry.description_values.size() + 3);
 	values.emplace_back("mana", std::to_string(entry.mana));
 	values.emplace_back("required_int", std::to_string(entry.required_int));
+	values.emplace_back("required_spirit", std::to_string(entry.required_spirit));
 	values.emplace_back("element", spell_text::element_name(entry.element));
 	values.insert(values.end(), entry.description_values.begin(), entry.description_values.end());
 	const std::vector<spell_text::description_span> spans = spell_text::weave(display_desc, values);
@@ -750,7 +754,8 @@ void spell_book_dialog::draw_row_tooltip(renderer& target, screen_context& ctx,
 		[&body_font](std::string_view piece) { return body_font.measure_text(piece); });
 
 	const bool has_name = !display_name.empty();
-	const bool has_stats = !mana_str.empty() || !element_str.empty() || !int_str.empty();
+	const bool has_stats =
+		!mana_str.empty() || !element_str.empty() || !int_str.empty() || !spirit_str.empty();
 	const bool has_desc = !lines.empty();
 	if (!has_name && !has_stats && !has_desc)
 	{
@@ -765,6 +770,7 @@ void spell_book_dialog::draw_row_tooltip(renderer& target, screen_context& ctx,
 	content_w = std::max(content_w, ts::scaled_width(stat_font, mana_str, ts::spell_stat_scale));
 	content_w = std::max(content_w, ts::scaled_width(stat_font, element_str, ts::spell_stat_scale));
 	content_w = std::max(content_w, ts::scaled_width(stat_font, int_str, ts::spell_stat_scale));
+	content_w = std::max(content_w, ts::scaled_width(stat_font, spirit_str, ts::spell_stat_scale));
 	for (const std::vector<spell_text::description_span>& line : lines)
 	{
 		int width = 0;
@@ -784,7 +790,8 @@ void spell_book_dialog::draw_row_tooltip(renderer& target, screen_context& ctx,
 	if (has_stats)
 	{
 		box_h += (has_name ? ts::section_gap : 0) + (mana_str.empty() ? 0 : stat_h) +
-		         (element_str.empty() ? 0 : stat_h) + (int_str.empty() ? 0 : stat_h);
+		         (element_str.empty() ? 0 : stat_h) + (int_str.empty() ? 0 : stat_h) +
+		         (spirit_str.empty() ? 0 : stat_h);
 	}
 	if (has_desc)
 	{
@@ -830,8 +837,11 @@ void spell_book_dialog::draw_row_tooltip(renderer& target, screen_context& ctx,
 		// the element row carries the element's own colour: it is the same palette the row line and the
 		// floating damage number draw from, so the tooltip cannot say a different element than the row
 		stat_row(element_str, ui_colors::element_color(entry.element));
-		// an INT requirement the player VIOLATES is what tooltip_style::restriction_color already means
+		// a requirement the player VIOLATES is what tooltip_style::restriction_color already means. Only the
+		// gate that actually locked the row reddens: with both unmet the lock names INT, and reddening the
+		// SPI row too would claim two reasons where the greyed row states one.
 		stat_row(int_str, int_unmet ? ts::restriction_color : ts::stat_color);
+		stat_row(spirit_str, spirit_unmet ? ts::restriction_color : ts::stat_color);
 	}
 	if (has_desc)
 	{

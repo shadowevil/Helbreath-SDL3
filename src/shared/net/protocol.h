@@ -1296,6 +1296,16 @@ struct spell_cache_row
 	std::uint16_t category = 0;       // spell_category: support | offensive | defensive
 	std::uint16_t required_int = 0;   // book gating (DISPLAY only - the server enforces it)
 	std::uint16_t required_level = 0;
+	// THE THIRD GATE, and it was the one the book could not see. `spells.required_spirit` is loaded and
+	// enforced at the server's cast gate beside required_int / required_level, but it did not ride here -
+	// so a spirit-gated spell drew as castable in the book and was refused the moment it was cast. That is
+	// exactly the book/gate divergence the cast_range_tiles floor comment two fields down warns about,
+	// arrived at by omission rather than by disagreement. DISPLAY ONLY, like its two siblings: the client
+	// greys the row and states the requirement, and the server remains the only thing that refuses a cast.
+	//
+	// Resurrection cannot be seeded without it - it is the first spell whose gate is SPI - which is why
+	// this is the field that unblocks that content rather than a tidy-up.
+	std::uint16_t required_spirit = 0;
 	std::int32_t mana_cost = 0;       // book display + the client's own pre-check
 	std::int32_t learn_cost = 0;
 	std::uint16_t circle = 0;         // the book page it sits on, stored as displayed (0-9)
@@ -1364,6 +1374,27 @@ struct status_effect_cache_row
 	// wants is this one: "reduces magic damage by N%" reads straight off the field.
 	std::int32_t defense_bonus = 0;
 	std::uint16_t magic_protection_pct = 0;
+	// THE TWO ILLUSION FLAGS, AND WHY THEY RIDE THE VIEWER RATHER THAN THE WIRE (spells.md 4.50 items
+	// 25-28: Illusion #80, Mass Illusion #90, Illusion Movement #77, Mass Illusion Movement #95).
+	//
+	// Both spells are cast ON A VICTIM and change what THAT VICTIM sees. So the status sits on the
+	// VIEWER - who already knows their own status set from entity_status_effects - and the client
+	// applies the deception at the point of DISPLAY. That is what makes them cost no wire at all:
+	// nothing per-observer is fanned out, entity_status_changed keeps its broadcast contract, and no
+	// entity's streamed faction is ever a lie. The alternative (the server telling each observer a
+	// different faction for the same entity) needed a per-viewer packet, a refresh on every status
+	// change, and a server that renders - which is the composer/renderer split backwards.
+	//
+	// THE LIMIT THAT BUYS, STATED SO THE NEXT READER DOES NOT READ IT AS AN OVERSIGHT: "one entity
+	// looks friendly to EVERYONE" cannot be expressed this way, because it is a fact about the
+	// entity and not about any viewer. It genuinely needs the wire. It is out of scope on purpose -
+	// the user's specification is victim-centric ("makes the entities THEY see ... show as friendly").
+	//
+	// Both mirror a world.db status_effects column of the same name; the server is still their only
+	// authority, and a client that flips one only fools its own player. 0 = the pre-migration
+	// behaviour on both, which is "nobody is deceived".
+	std::uint8_t disguises_factions = 0; // 1 = every entity the carrier sees reads as the carrier's faction
+	std::uint8_t inverts_movement = 0;   // 1 = the carrier's own walk goal is mirrored through them
 };
 
 // The NPC dialogue STRUCTURE as the client cache carries it (cache_resource::npc_dialogue): everything

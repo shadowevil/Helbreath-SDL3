@@ -145,6 +145,31 @@ std::string_view spell_service::outcome_fault(const spell_outcome_def& outcome)
 			return "summon without a creature_id";
 		}
 		return {};
+	case game::outcome_kind::steal_ground_item:
+		// NOTHING ON THE ROW TO GET WRONG (Possession, #26). It names no item and no quantity - it takes
+		// whatever the TOP of the tile happens to be, which is the whole spell - and its only column is the
+		// target, which decides which tiles are reached and is checked for every kind alike.
+		//
+		// NO chance_pct GATE EITHER: it resolves above the occupant loop where the per-target roll is not
+		// taken, so a row authoring one is authoring something that is never read. That is worth a comment
+		// rather than a refusal, because a dropped row would cost the spell entirely and the stray column
+		// costs nothing.
+		return {};
+	case game::outcome_kind::damage_durability:
+		// ARMOR BREAK'S TWO NUMBERS ARE BOTH MANDATORY, and each alone makes the outcome a silent nothing:
+		// no percentage wears nothing off, and no quantity picks no pieces to wear it off. Both are exactly
+		// the authored-but-inert shape (bug 0018) this validator exists to catch at boot.
+		if (outcome.magnitude_max <= 0)
+		{
+			return "damage_durability with no magnitude - it is the PERCENT OF MAXIMUM durability taken "
+			       "off each piece, so a row without one wears nothing";
+		}
+		if (outcome.quantity <= 0)
+		{
+			return "damage_durability without a quantity - it is HOW MANY worn pieces are picked, so a "
+			       "row without one shatters nothing";
+		}
+		return {};
 	case game::outcome_kind::satiate_hunger:
 		return "satiate_hunger is an ITEM outcome - no spell feeds you";
 	case game::outcome_kind::place_field:
@@ -286,6 +311,21 @@ namespace game = hb::shared::game;
 		// the first tick, so 29 of its 30 ticks are dead weight. Refused until somebody means it.
 		return "a field payload row may not teleport - a hazard that recalls whoever enters it is a "
 		       "mechanic nobody has designed, not a side effect to fall into";
+	case game::outcome_kind::steal_ground_item:
+		// THE MISSING ANCHOR AGAIN, and this one would also be an item-laundering vector. A theft names a
+		// TAKER - the caster, whose bag the item lands in - and a placed field has none, so there is nobody
+		// for the loot to go to. Even given one, a 5x5 field ticking 30 times is a tile-vacuum that would
+		// strip every ground item in its square within one tick and then re-check 749 more times.
+		return "a field payload row may not steal_ground_item - the item goes into the CASTER's bag and a "
+		       "placed field has none";
+	case game::outcome_kind::damage_durability:
+		// THE ONE REFUSAL HERE THAT IS PURELY ABOUT CADENCE. It has an anchor (whoever is standing in the
+		// field) and it would work - which is exactly why it needs a decision. A 30-second field ticking a
+		// quarter of maximum durability off three pieces per tick destroys a full set of equipment in a
+		// second and a half. If a durability hazard is ever wanted it wants its own, much smaller, per-tick
+		// number - not this row reused at a cadence it was written without.
+		return "a field payload row may not damage_durability - a per-tick 25% would destroy a full set of "
+		       "equipment in the first second of the field";
 	default:
 		return {};
 	}
@@ -315,9 +355,17 @@ bool spell_service::load(hb::shared::db::database& world)
 		{
 			status_columns_checked = true;
 			// PROTECTION IS NOT IN THIS LIST because it is no longer a column on this table - it moved to
-				// status_effect_damage_modifiers, whose absence is handled where that table is read.
-				for (const char* column :
-				     {"defense_bonus", "display_id", "speed_modifier_factor", "breaks_on_damage"})
+			// status_effect_damage_modifiers, whose absence is handled where that table is read.
+			//
+			// `disguises_factions` IS in it even though this server never reads that column into a
+			// status_effect_definition and never acts on the flag: the client does, through the status
+			// cache row, and this warning is the only thing in the system that catches a world.db which
+			// missed the migration. A column nothing on THIS side reads is exactly the one whose absence
+			// would otherwise be silent.
+			for (const char* column :
+			     {"defense_bonus", "display_id", "speed_modifier_factor", "breaks_on_damage",
+			      "cast_success_modifier_pct", "jumbles_chat", "hides_from_enemies", "inverts_movement",
+			      "disguises_factions"})
 			{
 				if (record.find(column) == record.end())
 				{
@@ -325,7 +373,10 @@ bool spell_service::load(hb::shared::db::database& world)
 					             "it as its default and whatever it drives is inert until the migration "
 					             "that adds it is applied (defense_bonus / display_id / "
 					             "speed_modifier_factor: spells.md 4.39; breaks_on_damage: world.db 0096, "
-					             "spells.md 4.50 item 15)",
+					             "spells.md 4.50 item 15; cast_success_modifier_pct / jumbles_chat / "
+					             "hides_from_enemies / inverts_movement: world.db 0101, spells.md 4.50 "
+					             "items 23, 22, 20, 27; disguises_factions: world.db 0103, spells.md 4.50 "
+					             "items 25-26)",
 					             column);
 				}
 			}
@@ -347,6 +398,15 @@ bool spell_service::load(hb::shared::db::database& world)
 		// column reads 0 = unbreakable, which is the safe direction: every hold seeded before 0096 keeps
 		// running to its stated expiry instead of silently never landing.
 		status.breaks_on_damage = cell_int(record, "breaks_on_damage") != 0;
+		// world.db 0101 - the four system-spell columns (spells.md 4.50 items 20, 22, 23, 27). Every one of
+		// them reads as its default on an unmigrated world, and every default is the pre-migration
+		// behaviour: no penalty, no jumble, nobody hidden, nobody reversed. cell_int on an absent column
+		// yields 0, which is the neutral value for all four - unlike the FACTOR columns below, none of
+		// these has a neutral value that is not its type's zero, so none needs a presence test to be safe.
+		status.cast_success_modifier_pct = static_cast<int>(cell_int(record, "cast_success_modifier_pct"));
+		status.jumbles_chat = cell_int(record, "jumbles_chat") != 0;
+		status.hides_from_enemies = cell_int(record, "hides_from_enemies") != 0;
+		status.inverts_movement = cell_int(record, "inverts_movement") != 0;
 		// THE FACTOR COLUMNS, AND THE ONE THING THAT MUST NOT BE SHORTENED HERE. A factor's safe value is
 		// 1.0 but an absent column reads as 0.0, which is an infinite action time for speed and "deals
 		// nothing" for damage - so PRESENCE is tested and a missing column is repaired to normal rather
@@ -550,16 +610,22 @@ bool spell_service::load(hb::shared::db::database& world)
 		outcome.creature_id = static_cast<int>(cell_int(record, "creature_id"));           // NULL reads as 0
 		outcome.quantity = std::max(1, static_cast<int>(cell_int(record, "quantity")));
 		outcome.grants_experience = cell_int(record, "grants_experience") != 0;
-		// migration 0063, widened from a flag to three modes by 0069. ABSENT reads as DRAWN PER TILE,
-		// never as hidden - the fallback is deliberately the noisy side of the fault (spells.md 4.42),
-		// and the boot warning above names the column once.
+		// migration 0063, widened from a flag to three modes by 0069 and to four by `direct_only`
+		// (2026-09-08). ABSENT reads as DRAWN PER TILE, never as hidden - the fallback is deliberately the
+		// noisy side of the fault (spells.md 4.42), and the boot warning above names the column once.
 		//
 		// AN UNKNOWN VALUE IS REPAIRED, NOT TRUSTED, and it is the one direction this column can be got
-		// wrong from the DATA side: the mode set is closed, so a 3 is either authoring or a world.db whose
-		// CHECK has run ahead of this binary. Trusting it would fall through to "not per_tile" in the
+		// wrong from the DATA side: the mode set is closed, so a 4 is either authoring or a world.db whose
+		// data has run ahead of this binary. Trusting it would fall through to "not per_tile" in the
 		// resolver and make the outcome invisible, which is the failure mode 4.42 exists to avoid. The
 		// repair goes to per_tile - too much drawing, said out loud - and names the outcome, because
 		// unlike the absent column this is one row's fault and the row number is what fixes it.
+		//
+		// AND THAT REPAIR IS WHY THE BINARY LEADS THE MIGRATION, not the other way round. `emits_beats`
+		// carries no value CHECK since 0069 (it is `>= 0`), so a row authored at 3 loads clean against an
+		// OLD binary, is repaired to per_tile, and draws exactly the picture the new mode exists to
+		// replace - plus one warning per boot. A world.db seeded onto `direct_only` therefore wants this
+		// binary already deployed; the reverse order is merely a no-op, never a broken spell.
 		const bool has_beat_mode = record.find("emits_beats") != record.end();
 		const int authored_beat_mode =
 			has_beat_mode ? static_cast<int>(cell_int(record, "emits_beats")) : beat_mode_per_tile;
@@ -567,10 +633,10 @@ bool spell_service::load(hb::shared::db::database& world)
 		if (outcome.beat_mode != authored_beat_mode)
 		{
 			log::warning("spells: outcome {} authors emits_beats {} which is not a known beat mode "
-			             "({} = none, {} = per tile, {} = one beat at the aim) - drawn per tile "
-			             "(design/plans/spells.md 4.42)",
+			             "({} = none, {} = per tile, {} = one beat at the aim, {} = direct tiles only) - "
+			             "drawn per tile (design/plans/spells.md 4.42)",
 			             outcome.id, authored_beat_mode, beat_mode_none, beat_mode_per_tile,
-			             beat_mode_single_at_aim);
+			             beat_mode_single_at_aim, beat_mode_direct_only);
 		}
 
 		// --- MULTI-STRIKE (migration 0072; spells.md 4.48) ---
@@ -1146,8 +1212,16 @@ bool spell_service::self_test_outcome_validator()
 	inert.beat_mode = beat_mode_none;
 	check(!sound(inert), "validator: a `none` outcome that draws nothing either is still dropped");
 	check(!cosmetic_outcome_draws(beat_mode_none) && cosmetic_outcome_draws(beat_mode_per_tile) &&
-	          cosmetic_outcome_draws(beat_mode_single_at_aim),
+	          cosmetic_outcome_draws(beat_mode_single_at_aim) &&
+	          cosmetic_outcome_draws(beat_mode_direct_only),
 	      "validator: `none` is legal exactly when its beat mode draws");
+	// `direct_only` DRAWS, so it must not fall into the inert branch. It is the one mode whose name reads
+	// like a restriction, and `cosmetic_outcome_draws` is written as "not none" rather than as a list - so
+	// this pins the answer for the fourth value instead of leaving it to that spelling's good luck. A
+	// cosmetic outcome authored on it draws its impact tiles, which for every single-tile and area target
+	// is at least the centre.
+	firework.beat_mode = beat_mode_direct_only;
+	check(sound(firework), "validator: a `none` outcome that draws its direct tiles only is legal");
 
 	// --- THE REST OF THE TABLE, so a future edit to the `none` case cannot quietly loosen a neighbour ---
 	//

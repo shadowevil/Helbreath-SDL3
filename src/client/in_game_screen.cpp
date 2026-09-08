@@ -24,6 +24,7 @@
 #include "minimap_dialog.h"
 #include "object_tree_table.h"
 #include "portrait.h"
+#include "resurrect_offer_dialog.h"
 #include "revive_dialog.h"
 #include "settings_dialog.h"
 #include "shop_dialog.h"
@@ -200,6 +201,9 @@ constexpr double milliseconds_per_second = 1000.0;
 // Which of the seven primary stats INT is (str, vit, dex, INT, mag, spi, agi) - the book's cast gate
 // reads it, and an index into a 7-array is exactly the kind of literal that goes wrong silently.
 constexpr std::size_t stat_intelligence_index = 3;
+// And which one SPI is, in the same seven-stat order. The book's second cast gate reads it, for the same
+// reason the first one does: the server refuses a spirit-gated spell it never told the book about.
+constexpr std::size_t stat_spirit_index = 5;
 // How long a resolved cast is remembered for the sake of anchoring its hits onto its own beats. Beats
 // carry a u16 offset_ms, so a schedule cannot outrun this; the memory exists only to map a hit back
 // onto the beat that struck its target and is retired as soon as no hit can still refer to it.
@@ -240,6 +244,11 @@ constexpr double pickup_cooldown_seconds = 0.2;
 constexpr std::uint8_t ground_item_unowned_alpha = 110;
 // how long an action-rejection notice (full tile, full bag, ...) stays on screen, in seconds
 constexpr double ground_notice_seconds = 2.5;
+// HOW LONG THE SCAN READOUT HOLDS. Longer than a rejection notice on purpose: a refusal is one clause and
+// is done the moment it is understood, where the scan is a name and four numbers the player spent mana to
+// obtain. Still transient, because the reading is a SNAPSHOT - nothing updates it, so a line that stayed
+// would go on asserting a hit-point total that stopped being true.
+constexpr double spell_scan_notice_seconds = 6.0;
 // the notice baseline y in the 480-tall UI view (upper-middle, clear of the bottom HUD)
 constexpr float ground_notice_y = 158.0f;
 // Alt-revealed ground-item name labels: how far above the tile centre the label sits, and its colour.
@@ -1612,6 +1621,12 @@ void in_game_screen::apply_warp(const hb::shared::net::world_warp& warp)
 	{
 		m_player_dead = false;
 		m_dialogs.close(dialog_id::revive);
+		// A STANDING RESURRECTION OFFER GOES WITH IT. The server clears the offer when the player revives by
+		// their own hand and says nothing about it (there is no "your offer is gone" message and there
+		// should not be), so this close is the only thing that takes a Yes/No off the screen of a player
+		// who is already back on their feet. close() on an unopened dialog is a no-op, so this costs
+		// nothing on an ordinary teleport.
+		m_dialogs.close(dialog_id::resurrect_offer);
 	}
 #ifdef DEF_CLAUDE_TESTING
 	const std::string previous_map = m_map_name;
@@ -1650,6 +1665,7 @@ void in_game_screen::begin_warp(const hb::shared::net::world_warp& warp)
 	if (m_player_dead)
 	{
 		m_dialogs.close(dialog_id::revive);
+		m_dialogs.close(dialog_id::resurrect_offer); // the offer dies with the death, at the fade's start
 	}
 	else
 	{
@@ -2596,7 +2612,14 @@ void in_game_screen::push_status_auras(const hb::shared::game::entity& subject, 
 		// moves rather than hovering at a fixed height above a bobbing body.
 		const int offset_y = overhead ? m_hitmask.silhouette_top(subject, is_player) - art->ink_bottom
 		                              : art->ground_offset_y;
-		m_status_auras.push_back(status_aura_draw{&subject, art, key, offset_y});
+		// AND ITS COLOUR-MOD, from the same authored record. Absent on all but the ward that shares its
+		// sheet with another (statuses.json `aura_tint`), so nothing that already drew moves a pixel.
+		std::optional<color> tint;
+		if (authored != nullptr && authored->has_aura_tint)
+		{
+			tint = authored->aura_tint;
+		}
+		m_status_auras.push_back(status_aura_draw{&subject, art, key, offset_y, tint});
 	}
 }
 
@@ -2621,8 +2644,11 @@ void in_game_screen::draw_status_aura(renderer& target, const draw_item& item, d
 	// alike, so the sheet's per-frame pivots, which ARE its animation path, still play unaltered and only
 	// the whole animation has moved. The camera transform is strictly 1:1 world px to target px (camera.h
 	// set_viewport), so these world nudges are exactly that many screen pixels at every zoom.
+	// The authored colour-mod rides as draw_frame's own tint_override - the same argument a spell layer
+	// uses to tint a shared effect, which is exactly this case: two wards, one ring, told apart by hue.
+	// An unset optional is "the sheet's own colour", so every other aura takes the untouched path.
 	m_effects.draw_frame(target, m_camera, aura.effect_id, frame, center.x + aura.art->center_offset_x,
-	                     center.y + aura.offset_y, aura.art->blend);
+	                     center.y + aura.offset_y, aura.art->blend, aura.tint);
 }
 
 //=============================================================================
@@ -3611,6 +3637,12 @@ void in_game_screen::register_dialogs()
 	// Revive button asks the server to revive us at the home-town spawn.
 	m_dialogs.register_dialog(dialog_id::revive, [this]()
 	                          { return std::make_unique<revive_dialog>([this]() { revive_character(); }); });
+	// "<caster> offers to raise you": the dead player's Yes/No on a standing resurrection offer. Opened by
+	// resurrect_offer, closed by its own answer, by its own lapse countdown, or by the revive warp landing
+	// (a player who stood up by their own hand has nothing left to accept).
+	m_dialogs.register_dialog(dialog_id::resurrect_offer, [this]()
+	                          { return std::make_unique<resurrect_offer_dialog>(
+	                                [this](bool accept) { send_resurrect_answer(accept); }); });
 	// the Level-Up window: opened from the Character sheet, submits a staged stat-point batch to the server.
 	m_dialogs.register_dialog(dialog_id::stat_allocate, [this]() { return make_stat_allocate_dialog(); });
 	// the Shop window: opened by the server's shop_open (design/plans/shop-dialog.md); its tabs follow the
@@ -3718,6 +3750,7 @@ std::vector<spell_book_entry> in_game_screen::build_spell_book_rows() const
 	// from its own tables at cache-build time. Nothing here invents a figure.
 	std::vector<spell_book_entry> rows;
 	const int player_int = m_stats.attributes[stat_intelligence_index];
+	const int player_spirit = m_stats.attributes[stat_spirit_index];
 	for (const std::uint16_t spell_id : m_learned_spells)
 	{
 		const hb::shared::net::spell_cache_row* row = m_context.content.spell_of(spell_id);
@@ -3734,12 +3767,26 @@ std::vector<spell_book_entry> in_game_screen::build_spell_book_rows() const
 		entry.circle = static_cast<int>(row->circle);
 		entry.mana = static_cast<int>(row->mana_cost);
 		entry.required_int = static_cast<int>(row->required_int);
+		entry.required_spirit = static_cast<int>(row->required_spirit);
 		entry.element = static_cast<hb::shared::game::damage_element>(row->element);
-		// CASTABILITY IS DERIVED, never stored (4.17): losing the INT greys the row and unlearns nothing,
+		// CASTABILITY IS DERIVED, never stored (4.17): losing the stat greys the row and unlearns nothing,
 		// and restoring the points re-enables it with nothing to re-learn. The server enforces the same
-		// gate at cast time (int_too_low), so this is display only.
-		entry.lock = player_int < static_cast<int>(row->required_int) ? spell_text::spell_lock::insufficient_int
-		                                                             : spell_text::spell_lock::none;
+		// gates at cast time (int_too_low), so this is display only.
+		//
+		// TWO GATES NOW, AND A ROW CAN ONLY CARRY ONE REASON. required_spirit joined the cache row because
+		// the server has always gated on it and the book could not see it - a spirit-gated spell drew as
+		// castable and was refused at the gate. INT is checked FIRST where both are violated: INT is the
+		// stat that buys a spell in the first place, so it is the one a player is more likely to be able to
+		// act on, and a single row cannot say "and also".
+		entry.lock = spell_text::spell_lock::none;
+		if (player_int < static_cast<int>(row->required_int))
+		{
+			entry.lock = spell_text::spell_lock::insufficient_int;
+		}
+		else if (player_spirit < static_cast<int>(row->required_spirit))
+		{
+			entry.lock = spell_text::spell_lock::insufficient_spirit;
+		}
 		// The description itself is server-authored prose and resolves through loc_spell at render time;
 		// what the client supplies is the VALUES its named placeholders weave in, and those are the
 		// cache's resolved tooltip numbers. tooltip_damage_min/max are the pre-scaling band on purpose -
@@ -4084,6 +4131,32 @@ void in_game_screen::apply_cast_notice(hb::shared::net::notice_code code)
 		// A REFUSED ARM. No wind-up was ever started and no spell_cast_begin was broadcast, so there is
 		// nothing to end - but the book lit a row the server never armed, and it has to stop saying so.
 		disarm_spell();
+		break;
+	case hb::shared::net::notice_code::status_forbids:
+		// A STATUS ON US REFUSED THE ACTION, and it is the one code whose meaning depends on OUR OWN ARM
+		// STATE (protocol.h notice_code 21). One value serves both cast gates because the server is exact
+		// about which state each leaves behind, so the two can never disagree:
+		//
+		//   armed    - the ARM gate refused and the server armed NOTHING. Same as the refused-arm group
+		//              above: no wind-up ran, but the book lit a row that does not exist. Drop it.
+		//   released - the RELEASE gate refused. The server STILL HOLDS the arm and spent nothing, so this
+		//              is an AIM refusal: walk back to armed and the next click re-aims for free. Losing
+		//              the arm here would charge a second wind-up for a status the player has to wait out
+		//              either way, and would also disagree with the server about what is armed.
+		//   none     - an ATTACK or a PICKUP was refused. There is no cast to fix; the notice line is the
+		//              whole of the client's answer.
+		//
+		// Written as one case rather than folded into either group because it belongs to NEITHER: both
+		// groups act unconditionally, and the whole point of this code is that the correct action is not
+		// knowable from the code alone.
+		if (m_cast_arm == spell_arm_state::armed)
+		{
+			disarm_spell();
+		}
+		else if (m_cast_arm == spell_arm_state::released)
+		{
+			m_cast_arm = spell_arm_state::armed;
+		}
 		break;
 	default:
 		break; // every other notice is about something that is not a cast
@@ -5218,6 +5291,12 @@ bool in_game_screen::attackable_target(const remote_entity& remote) const
 	// flattened every target as a CREATURE, so compute_relationship took the creature rule instead of the
 	// PvP one - a criminal same-faction player read FRIENDLY and a criminal traveler read NEUTRAL, silently
 	// dropping the whole open-target mechanic. remote_entity knows the kind, so it is passed in.
+	// identity_of AND NOT viewed_identity_of, deliberately: Illusion's faction lie stops at the
+	// nameplate. This one predicate answers BOTH the cursor frame and the click routing (handle_event
+	// sends the swing on `hit.attackable`), so a disguised entity reading friendly here would not merely
+	// change a colour - it would take away the victim's ability to swing back at the thing deceiving
+	// them. That is a gameplay ruling nobody has made, and a cursor that lied while the server still
+	// accepted the attack would be the worst of both. Display may lie; an affordance may not.
 	const game::combatant_identity target_identity = identity_of(target, !remote.is_creature);
 	// the SHARED permission rule - the same function the server's damage gate calls, so the cursor's
 	// affordance and the server's verdict cannot disagree (an invulnerable keeper, traveler immunity and
@@ -5615,15 +5694,21 @@ void in_game_screen::draw_entity_overlays(renderer& target, double extra_seconds
 					plate_font.draw_text_scaled(target, text, x, y, plate_scale, tint);
 				};
 
+				// THE WHOLE PLATE IS DRAWN FROM ONE IDENTITY, and that is what makes Illusion (#80 / #90)
+				// a two-line change rather than a bug farm. The colour, the faction line and the criminal
+				// red were three independent reads of the entity - relationship(), get_faction() and
+				// is_criminal() - so a lie applied to one of them produced a green plate reading "Elvine
+				// Criminal" in red. viewed_identity_of is now the single answer all three take.
+				const game::combatant_identity displayed = viewed_identity_of(subject, subject_is_player);
+
 				// line 1: the name - white, or red for a flagged criminal player
-				const bool is_criminal =
-					subject_is_player && static_cast<const game::player&>(subject).is_criminal();
+				const bool is_criminal = subject_is_player && displayed.criminal_count > 0;
 				draw_line(name, top_y, is_criminal ? name_line_criminal : name_line_color);
 
 				// line 2: the faction, tinted by the relationship. The nameplate colour follows the entity's
 				// FACTION, not the keeper rule - so an invulnerable shopkeeper (a neutral NPC) reads BLUE like
 				// any other neutral, not friendly-green. (The cursor still treats a keeper as interactable.)
-				game::combatant_identity target_identity = identity_of(subject, subject_is_player);
+				game::combatant_identity target_identity = displayed;
 				target_identity.invulnerable = false;
 				const game::relationship rel =
 					game::compute_relationship(identity_of(m_player, true), target_identity);
@@ -5633,7 +5718,7 @@ void in_game_screen::draw_entity_overlays(renderer& target, double extra_seconds
 				const game::engagement eng =
 					subject_is_player ? static_cast<const game::player&>(subject).get_engagement()
 					                  : game::engagement::civilian;
-				draw_line(faction_label(subject.get_faction(), subject_is_player, eng, is_criminal),
+				draw_line(faction_label(displayed.team, subject_is_player, eng, is_criminal),
 				          top_y + scaled_line, faction_color);
 			}
 		}
@@ -6160,6 +6245,102 @@ void in_game_screen::face_cursor(int screen_x, int screen_y)
 	// entity_facing_changed it sends us, which poll_network applies over the local value.
 	m_player.set_direction(facing);
 	send_facing_change(facing);
+}
+
+// ============================ ILLUSION (spells.md 4.50 items 25-28) ============================
+//
+// Four spells, one mechanism: a status on the VICTIM that changes what the VICTIM sees. Illusion (#80)
+// and Mass Illusion (#90) share `disguises_factions`; Illusion Movement (#77) and Mass Illusion
+// Movement (#95) share `inverts_movement`. A "mass" form is the SAME status applied over a 5x5 from the
+// aim, so it needs nothing here at all - the server's wider footprint is the whole difference.
+//
+// WHY THE CLIENT AND NOT THE WIRE: the deception is per-viewer, and the viewer is the one holding the
+// status. Reading it off the local player's own set costs no packet, no per-observer fan-out and no
+// refresh problem - see protocol.h status_effect_cache_row for the full argument and for the one case
+// (an entity that looks friendly to EVERYONE) this shape deliberately cannot express.
+
+bool in_game_screen::local_status_flag_active(
+	std::uint8_t hb::shared::net::status_effect_cache_row::* flag) const
+{
+	for (const hb::shared::net::active_status_entry& live : m_player_statuses)
+	{
+		// A status the cache has not delivered yet resolves to nullptr and contributes NOTHING. That is
+		// the safe direction and the same rule the sheet's defence sum takes: an undelivered catalog
+		// must never invent a deception, because a player fooled by a cache miss could never be told why.
+		if (const hb::shared::net::status_effect_cache_row* row =
+		        m_context.content.status_effect_of(live.status_effect_id);
+		    row != nullptr && (row->*flag) != 0)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+game::combatant_identity in_game_screen::viewed_identity_of(const game::entity& subject,
+                                                            bool is_player) const
+{
+	game::combatant_identity id = identity_of(subject, is_player);
+	if (!illusion_disguises_factions())
+	{
+		return id;
+	}
+	// THE LIE, and it is exactly one field wide: every entity wears the LOCAL PLAYER'S OWN faction, so
+	// compute_relationship's same-nation rules answer `friendly` and the faction line reads as the
+	// victim's own side. The criminal brand is dropped with it - a green plate reading "Elvine Criminal"
+	// in red is not a partial disguise, it is a broken one, and the label branches on criminal before it
+	// branches on faction.
+	id.team = m_player.get_faction();
+	id.criminal_count = 0;
+	//
+	// IT COVERS CREATURES AS WELL AS PLAYERS, which is the specification read literally - "makes the
+	// entities they see, nameplate wise, show as friendly" - and not an accident of where the override
+	// sits. A hostile monster wearing the victim's own colours is the same deception as a hostile
+	// player wearing them, and carving creatures out would need a rule the user never stated.
+	//
+	// A TRAVELER VICTIM IS THE ONE SOFT CASE, and it is left to compute_relationship rather than
+	// special-cased: everything takes the viewer's own `traveler`, which reads NEUTRAL for a player
+	// (rule 4's first branch) and friendly for a creature. Nothing reads hostile, so the disguise still
+	// holds; it is simply blue instead of green on half the field. A traveler has PvP immunity anyway,
+	// so there is very little for the spell to do to them.
+	//
+	// THE LOCAL PLAYER NEVER REACHES HERE. The plate is drawn only for the hovered entry of
+	// m_remote_entities, which the local player is not in - so a victim's own criminal brand is never
+	// hidden from them by their own illusion.
+	//
+	// RULE 0 IS LEFT INTACT AND THE HOOK FOR IT SITS HERE. compute_relationship's first line is
+	// `if (viewer.criminal_count > 0) return enemy` (relationship.cpp), consulted before the target is
+	// looked at at all - so while the VIEWER is a flagged criminal, Illusion is a complete no-op on
+	// them: everything already reads enemy and nothing this function does to the target can change it.
+	// Suppressing the viewer's own count would go on the identity_of(m_player, true) side of the
+	// nameplate's compute_relationship call, and it is NOT DONE, on purpose and pending a ruling:
+	// "a criminal is someone the game has decided sees the world as hostile - may a spell talk them out
+	// of that?" is a gameplay question, not a rendering one. Note that the server-lies design could not
+	// have fixed this at all, because rule 0 is evaluated on the client from the viewer's own record.
+	return id;
+}
+
+game::tile_coord in_game_screen::illusion_mirror_goal(game::tile_coord goal) const
+{
+	if (!illusion_inverts_movement())
+	{
+		return goal;
+	}
+	// REFLECT THROUGH THE PLAYER: goal' = p + (p - goal). Click north-east and walk south-west, by the
+	// same number of tiles - which is what "inverts the players movements" means for a click-to-move
+	// game that has no movement keys to swap. Nothing is clamped here: issue_move_to re-reads
+	// walkability and occupancy from the mirrored tile and simply finds no path when the reflection
+	// lands off the map or inside a wall, which is the same outcome as clicking a wall honestly.
+	//
+	// THE REFLECTION MOVES WITH THE PLAYER, and on the HELD drag that is a real behaviour rather than a
+	// bug to file later. A single click mirrors ONCE and walks to a fixed tile, so it arrives and stops.
+	// The held drag re-mirrors every repath tick from the player's NEW tile, so the goal recedes by a
+	// tile for every tile walked and a victim holding the button toward somewhere flees from it for as
+	// long as they hold. That is the honest reading of the held drag (which already tracks the cursor
+	// continuously) run backwards, and it is a good deal more disorienting than a fixed inversion.
+	const int player_x = m_player.tile_x();
+	const int player_y = m_player.tile_y();
+	return game::tile_coord{player_x + (player_x - goal.x), player_y + (player_y - goal.y)};
 }
 
 void in_game_screen::issue_move_to(int tile_x, int tile_y)
@@ -6779,6 +6960,11 @@ void in_game_screen::show_notice(hb::shared::net::notice_code code)
 	// rule arrives here: a field spell cast inside a no-damage zone is refused by the ordinary offensive
 	// gate and answers magic_forbidden (17) above, so this string must not mention safe zones.
 	case hb::shared::net::notice_code::safe_mode_forbids: id = "world.notice.safe_mode_forbids"; break;
+	// A STATUS EFFECT ON US REFUSED THE ACTION (protocol.h notice_code 21) - one code for all three gates
+	// (blocks_cast / blocks_attack / blocks_pickup), so the string must NOT name a status or an action. It
+	// cannot: the player already knows which action they attempted, and WHICH status is answered by their
+	// own icon bar and its pie timer, which is where they have to look to find out how long it lasts.
+	case hb::shared::net::notice_code::status_forbids: id = "world.notice.status_forbids"; break;
 	case hb::shared::net::notice_code::none:
 	default: return; // nothing to show
 	}
@@ -6789,6 +6975,38 @@ void in_game_screen::show_local_notice(std::string_view lang_id)
 {
 	m_notice_text = std::string(lang::get(lang_id));
 	m_notice_seconds = ground_notice_seconds;
+}
+
+void in_game_screen::show_notice_text(std::string text, double seconds)
+{
+	m_notice_text = std::move(text);
+	m_notice_seconds = seconds;
+}
+
+void in_game_screen::handle_spell_scan_result(const hb::shared::net::spell_scan_result& result)
+{
+	// THE SCAN ANSWER (spells.md 4.60), caster-only and never broadcast. It is a SNAPSHOT taken when the
+	// beat resolved, so it is drawn as a READING and not as a bar: nothing re-sends it when the target's
+	// hp moves afterwards, and a bar the client kept on screen would go on asserting a number that stopped
+	// being true the moment the next blow landed. A line that says what was true, and then goes, cannot
+	// lie about when it was true.
+	//
+	// THE STRING IS COMPOSED HERE, and that is the localization rule rather than a convenience. The server
+	// sends the VALUES because the alternative - " Player: %s HP:%d MP:%d." assembled server-side, which
+	// is what 1999 did down its chat channel - is a pre-resolved localized string on the wire.
+	//
+	// THE NAME RESOLVES THROUGH THE CONTENT CACHE, or shows RAW. target_name is either a character's name
+	// or a creature's internal_name; a character has no localization entry and correctly misses, and an
+	// un-localized creature shows its internal name, which is the house rule working rather than a gap.
+	namespace loc = hb::shared::game::localization;
+	const std::string display_name = m_context.content.localization().resolve(
+		loc::ns_creature, result.target_name, loc::field_name, result.target_name);
+	show_notice_text(std::vformat(lang::get("world.spell_scan_result"),
+	                              std::make_format_args(display_name, result.hp, result.max_hp, result.mp,
+	                                                    result.max_mp)),
+	                 spell_scan_notice_seconds);
+	hb::log::debug("scan: target {} ({}) hp {}/{} mp {}/{}", result.target_id, result.target_name, result.hp,
+	               result.max_hp, result.mp, result.max_mp);
 }
 
 void in_game_screen::begin_attack(std::uint32_t target_id, std::uint8_t attack_type)
@@ -8180,16 +8398,35 @@ void in_game_screen::send_revive_request()
 	m_connection.queue(request.serialize());
 }
 
-void in_game_screen::send_recall_request()
+void in_game_screen::send_resurrect_answer(bool accept)
 {
-	constexpr double recall_cooldown_seconds = 1.0; // rate-limit Escape so it cannot be spammed
-	if (!m_networked || m_recall_cooldown_seconds > 0.0)
+	if (!m_networked)
 	{
-		return; // recall is a server warp; a local test has no server, and the cooldown blocks spam
+		return; // the raise is a server action; a local test has nobody to answer
 	}
-	m_recall_cooldown_seconds = recall_cooldown_seconds;
-	hb::shared::net::recall_request request;
-	m_connection.queue(request.serialize());
+	// THE MESSAGE NAMES NO OFFER, and it does not have to: the session says who is answering and the server
+	// holds exactly one standing offer per dead player. An answer naming no standing offer is dropped and
+	// logged there, which is also what makes a race with the lapse harmless - a Yes pressed a moment late
+	// is refused by the authority rather than guessed at here.
+	hb::shared::net::resurrect_answer answer;
+	answer.accept = accept ? 1 : 0;
+	m_connection.queue(answer.serialize());
+}
+
+void in_game_screen::handle_resurrect_offer(const hb::shared::net::resurrect_offer& offer)
+{
+	// A SECOND OFFER REPLACES THE FIRST rather than queueing behind it, because that is what the server
+	// does: the newest caster is the one most likely still standing over the body, and holding the first
+	// offer would turn one cast on a corpse into a lock on it. open() on an already-open dialog is a no-op,
+	// so this is one path for both the first offer and every replacement - set_offer restarts the countdown
+	// and re-fits the panel to the new name.
+	m_dialogs.open(dialog_id::resurrect_offer);
+	if (auto* prompt = m_dialogs.find_as<resurrect_offer_dialog>(dialog_id::resurrect_offer))
+	{
+		prompt->set_offer(offer.caster_name, offer.caster_id, offer.expires_ms, m_context);
+	}
+	hb::log::info("resurrection offered by {} ({}), {} ms to answer", offer.caster_name, offer.caster_id,
+	              offer.expires_ms);
 }
 
 void in_game_screen::send_allocate_stats(const std::array<int, 7>& deltas)
@@ -8325,13 +8562,13 @@ void in_game_screen::handle_event(const event& incoming)
 		m_npc_bar.close();
 		return;
 	}
-	if (incoming.type == event_type::key_down && incoming.key == key_code::escape)
-	{
-		// Escape no longer leaves the world (use the Settings window for that). As a debug convenience it now
-		// recalls the player to a random town spawn point.
-		send_recall_request();
-		return;
-	}
+	// ESCAPE CANCELS AND DOES NOTHING ELSE (design/plans/spells.md 4.50 item 6, the user: "Once this is
+	// implemented Escape should now do nothing except cancel things"). It used to warp the player to a random
+	// town spawn as a debug convenience, standing in for a Recall the game did not have; Recall is now a real
+	// spell, so the convenience has an owner and the key gives it up. Nothing is handled here on purpose - the
+	// three things Escape cancels all consumed it ABOVE and returned: an open modal / window (the dialog
+	// manager), the chat input line, and an NPC conversation. A press with none of those open now falls
+	// through to the world hotkeys, where it matches nothing, which is exactly "do nothing".
 	// Ctrl+R latches running on/off without holding shift (the original's run toggle). Like shift, it
 	// only takes effect when the next tile step begins - never mid-slide.
 	if (incoming.type == event_type::key_down && incoming.key == key_code::r && incoming.ctrl)
@@ -8598,7 +8835,9 @@ void in_game_screen::handle_event(const event& incoming)
 		m_pending_attack_id = 0;   // a plain ground click clears any queued attack
 		m_attack_target_id = 0;    // ...and disengages the hold-to-attack target
 		m_pending_interact_id = 0; // ...and abandons a walk-to-talk intent (the player changed their mind)
-		const game::tile_coord target = tile_at_screen(incoming.x, incoming.y);
+		// A PLAIN GROUND CLICK IS PLAYER INTENT, so it is one of the two places Illusion Movement's
+		// mirror applies (illusion_mirror_goal; a no-op when no inverting status is live).
+		const game::tile_coord target = illusion_mirror_goal(tile_at_screen(incoming.x, incoming.y));
 		m_mouse_held = true;
 		m_repath_timer_seconds = 0.0;
 		issue_move_to(target.x, target.y);
@@ -8885,10 +9124,6 @@ void in_game_screen::update(double step_seconds)
 	m_ambient.update(step_seconds, ambient_in, m_context.audio);
 	m_effects.update(step_seconds); // advance + retire any live effect-preview instances
 	m_spells.update(step_seconds);  // advance + retire any in-flight spell projectiles
-	if (m_recall_cooldown_seconds > 0.0)
-	{
-		m_recall_cooldown_seconds = std::max(0.0, m_recall_cooldown_seconds - step_seconds);
-	}
 	// feed the open Character window the live appearance + equipped items each frame.
 	if (auto* sheet = m_dialogs.find_as<character_sheet_dialog>(dialog_id::character_sheet))
 	{
@@ -9510,7 +9745,12 @@ void in_game_screen::update(double step_seconds)
 			if (m_repath_timer_seconds >= repath_interval_seconds)
 			{
 				m_repath_timer_seconds = 0.0;
-				const game::tile_coord cursor = tile_at_screen(m_context.mouse_x, m_context.mouse_y);
+				// MIRRORED FIRST, THEN COMPARED. The held drag is the second half of player intent, so
+				// Illusion Movement applies here too - but m_move_goal holds the tile the player is
+				// actually WALKING to, which is already the mirrored one. Comparing the raw cursor
+				// against it would differ on every tick under the status and re-path continuously.
+				const game::tile_coord cursor =
+					illusion_mirror_goal(tile_at_screen(m_context.mouse_x, m_context.mouse_y));
 				// reuse the current path when the goal tile is unchanged (cheap; the full prefix-splice
 				// optimization is deferred - see decisions.md)
 				if (!m_has_move_goal || cursor.x != m_move_goal.x || cursor.y != m_move_goal.y)
@@ -10340,6 +10580,24 @@ void in_game_screen::poll_network()
 					const auto code = static_cast<hb::shared::net::notice_code>(notice->code);
 					apply_cast_notice(code);
 					show_notice(code);
+				}
+			}
+			else if (id == hb::shared::net::message_id::resurrect_offer)
+			{
+				// someone cast Resurrection on our corpse: the question goes on OUR screen and nobody
+				// else's, and the answer is ours (spells.md 4.50 item 8)
+				if (const auto offer = hb::shared::net::resurrect_offer::deserialize(incoming))
+				{
+					handle_resurrect_offer(*offer);
+				}
+			}
+			else if (id == hb::shared::net::message_id::spell_scan_result)
+			{
+				// the Scan answer, to the CASTER alone: a snapshot of the target's pools, composed here
+				// from a lang.json template because the values ride and the sentence does not (4.60)
+				if (const auto result = hb::shared::net::spell_scan_result::deserialize(incoming))
+				{
+					handle_spell_scan_result(*result);
 				}
 			}
 			else if (id == hb::shared::net::message_id::world_warp)
@@ -12212,6 +12470,13 @@ std::string in_game_screen::agent_probe(int logical_x, int logical_y)
 	probe["safe_attack_toggle"] = m_safe_attack;            // the sticky Ctrl+A mode on its own
 	probe["ctrl_down"] = m_context.ctrl_down;               // hardware Ctrl or the bridge's modifier latch
 
+	// THE TWO ILLUSION STATES, because neither is answerable from a screenshot. A nameplate colour has to
+	// be read out of pixels to be asserted, and the movement mirror has NO pixels at all - the only thing
+	// it changes is which tile a click resolves to, which is invisible until the player has already
+	// walked. Both are reported as the LOCAL PLAYER'S own state, which is where the statuses live.
+	probe["illusion_disguises_factions"] = illusion_disguises_factions();
+	probe["illusion_inverts_movement"] = illusion_inverts_movement();
+
 	// HUD hit-test first: a click on the bottom bar is consumed before any world command (see handle_event),
 	// so report whether this point lands on the bar and specifically on the stance toggle.
 	int hud_px = 0;
@@ -12229,6 +12494,11 @@ std::string in_game_screen::agent_probe(int logical_x, int logical_y)
 		// attackable creature whose silhouette it lands on - so the harness can aim a move/attack exactly.
 		const game::tile_coord tile = tile_at_screen(logical_x, logical_y);
 		probe["world_tile"] = {static_cast<int>(tile.x), static_cast<int>(tile.y)};
+		// WHERE A GROUND CLICK HERE WOULD ACTUALLY SEND THE PLAYER. Equal to world_tile normally, and the
+		// reflection through the player under Illusion Movement - so a harness asserts the mirror by
+		// reading one field instead of clicking and watching where the character ends up.
+		const game::tile_coord walk_to = illusion_mirror_goal(tile);
+		probe["walk_goal_tile"] = {static_cast<int>(walk_to.x), static_cast<int>(walk_to.y)};
 		// the same pick a real click resolves, reported with BOTH verdicts separately: identify admits a
 		// player and a corpse, target does not, and a harness that only ever saw "attackable" could not
 		// tell "nothing is there" from "there is a player there I may not swing at".
@@ -12259,6 +12529,27 @@ std::string in_game_screen::agent_probe(int logical_x, int logical_y)
 			if (const remote_entity* remote = remote_of(hit.id); remote != nullptr)
 			{
 				probe["name"] = remote->display_name;
+				if (remote->sim != nullptr)
+				{
+					// WHAT THE NAMEPLATE WOULD SAY, resolved through the SAME viewed_identity_of the plate
+					// itself draws from - so this cannot drift from what is on screen, and a harness never
+					// has to read a colour out of a screenshot. `true_faction` sits beside it so the LIE is
+					// the assertion: under Illusion the two differ and plate_relationship reads friendly.
+					// faction values are shared/game/entity.h's enum (0 traveler, 1 neutral, 2 enemy,
+					// 3 aresden, 4 elvine).
+					const game::entity& subject = *remote->sim;
+					const game::combatant_identity shown = viewed_identity_of(subject, hit.is_player);
+					game::combatant_identity plate = shown;
+					plate.invulnerable = false; // the plate's own rule: a keeper reads by faction, not green
+					const game::relationship rel =
+						game::compute_relationship(identity_of(m_player, true), plate);
+					probe["true_faction"] = static_cast<int>(subject.get_faction());
+					probe["plate_faction"] = static_cast<int>(shown.team);
+					probe["plate_criminal"] = hit.is_player && shown.criminal_count > 0;
+					probe["plate_relationship"] = rel == game::relationship::enemy      ? "enemy"
+					                              : rel == game::relationship::friendly ? "friendly"
+					                                                                    : "neutral";
+				}
 			}
 		}
 	}

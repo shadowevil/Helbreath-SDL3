@@ -38,6 +38,7 @@
 #include "shared/game/map_file.h"
 #include "shared/game/pathfinding.h"
 #include "shared/game/player.h"
+#include "shared/game/relationship.h" // combatant_identity - what the nameplate/cursor resolve against
 #include "shared/util/claude_testing.h"
 
 #include <span>
@@ -472,6 +473,11 @@ private:
 		// different heights carrying one status get different numbers from the same sheet. A ground aura
 		// simply copies the art's cached floor into it, so the draw reads one field either way.
 		int offset_y = 0;
+		// THE AUTHORED COLOUR-MOD FOR THIS RING, resolved from data/statuses.json when the aura was
+		// pushed. Empty on every status but one that SHARES its sheet with another and is told apart by
+		// hue (Absolute Magic Protection borrows Magic Protection's ring). Resolved here rather than at
+		// the draw so the per-frame path does no map lookup and reads one optional either way.
+		std::optional<color> tint;
 	};
 
 	// The sun/moon caster, which is not in the emitter list as a shadow source: the celestial pair are
@@ -836,7 +842,42 @@ private:
 	void face_cursor(int screen_x, int screen_y);
 	// Pathfind from the player's current tile to (tile_x, tile_y) and adopt the result; the player then
 	// walks it one tile per step. Clears the path when no step is possible.
+	//
+	// DELIBERATELY HONEST ABOUT ITS ARGUMENT: Illusion Movement's mirror is applied at the CALL SITES
+	// that represent player INTENT (illusion_mirror_goal), never in here. Only a ground click and the
+	// held drag-repath are the player choosing a destination; a chase-to-attack, a walk-to-talk and the
+	// re-path after a move_reject all name a tile the game has already decided on, and inverting one of
+	// those would walk the player away from the tile the server just corrected them onto.
 	void issue_move_to(int tile_x, int tile_y);
+
+	// --- ILLUSION (spells.md 4.50 items 25-28) - both halves read the LOCAL player's own status set ---
+	//
+	// Is a status carrying `flag` live on the local player right now? The flag is a column of the status
+	// CACHE row (protocol.h status_effect_cache_row), so a status the cache cannot resolve contributes
+	// nothing rather than a guess - the same rule the character sheet's defence sum follows.
+	[[nodiscard]] bool local_status_flag_active(
+		std::uint8_t hb::shared::net::status_effect_cache_row::* flag) const;
+	// Illusion #80 / Mass Illusion #90: while this holds, every OTHER entity's NAMEPLATE reads as the
+	// local player's own faction. See viewed_identity_of for exactly how far the lie reaches.
+	[[nodiscard]] bool illusion_disguises_factions() const
+	{
+		return local_status_flag_active(&hb::shared::net::status_effect_cache_row::disguises_factions);
+	}
+	// Illusion Movement #77 / Mass #95: while this holds, a walk goal the PLAYER chose is mirrored
+	// through the player. This is the client input transform world_runtime.h:1211 states the server
+	// cannot enforce - a move_request carries a tile, never the input that picked it.
+	[[nodiscard]] bool illusion_inverts_movement() const
+	{
+		return local_status_flag_active(&hb::shared::net::status_effect_cache_row::inverts_movement);
+	}
+	// Reflect a goal tile through the player: goal' = p + (p - goal). Returns the tile unchanged when no
+	// inverting status is live, so a call site reads as "the player asked for this" either way.
+	[[nodiscard]] hb::shared::game::tile_coord illusion_mirror_goal(
+		hb::shared::game::tile_coord goal) const;
+	// The identity another entity is DISPLAYED with: identity_of, plus Illusion's faction lie. Used by
+	// the nameplate and nothing else - see the definition for why the attack cursor stays honest.
+	[[nodiscard]] hb::shared::game::combatant_identity viewed_identity_of(
+		const hb::shared::game::entity& subject, bool is_player) const;
 	// When the current step's slide completes, start the next step of the planned path (re-pathing if
 	// the next tile became unwalkable). Idles when the path is exhausted.
 	void advance_along_path();
@@ -1140,6 +1181,11 @@ private:
 	// The same notice line, driven by a LOCAL event rather than a server code (the force-attack latch).
 	// Takes the lang.json id; the two share one text slot so a notice can never stack on a notice.
 	void show_local_notice(std::string_view lang_id);
+	// The same slot again, for a line the client COMPOSED rather than looked up whole - the Scan readout,
+	// which is a lang.json template with the target's name and its four numbers woven in. It takes its own
+	// duration because a reading is not a rejection: a refusal is over the moment you understand it, where
+	// four numbers have to be read.
+	void show_notice_text(std::string text, double seconds);
 	std::string m_notice_text;       // the current action-rejection notice (empty = none shown)
 	double m_notice_seconds = 0.0;   // remaining display time for m_notice_text
 	double m_grab_anim_timer = 0.0;  // grab-hand cursor animation clock (wraps every two frame intervals)
@@ -1178,9 +1224,6 @@ private:
 	// sheet's Level-Up pulse). m_hud_pulse rides 0..1 off the accumulating phase, driven in update().
 	double m_hud_pulse_phase = 0.0;
 	double m_hud_pulse = 0.0;
-	// client-side cooldown so the Escape recall cannot be spammed (counts down in update()); a press is ignored
-	// while > 0.
-	double m_recall_cooldown_seconds = 0.0;
 	dialog_manager m_dialogs;       // in-game dialog windows (Settings, Character, and the inventory)
 	portrait_compositor m_portrait; // the character head portrait drawn inside the HUD portrait ring
 	// the player's bag contents, fed to the open inventory window each frame. Replaced wholesale from each
@@ -1242,9 +1285,13 @@ private:
 	void send_facing_change(std::uint8_t direction);
 	// Ask the server to revive the dead player at their home-town spawn (no-op when not networked).
 	void send_revive_request();
-	// Ask the server to recall (warp) the live player to a random town spawn - the Escape debug convenience.
-	// Rate-limited by m_recall_cooldown_seconds so it cannot be spammed. No-op when not networked.
-	void send_recall_request();
+	// Answer the standing resurrection offer: true raises us where we lie, false clears it and nothing
+	// happens. NEVER sent for a lapse - a timeout is the absence of an answer, not a "no". The message
+	// names no offer; the session and the server's one-offer-per-player rule identify it.
+	void send_resurrect_answer(bool accept);
+	// Someone cast Resurrection on our corpse: put (or REPLACE) the Yes/No question on screen. Seen only by
+	// the dead player - the caster is told neither the answer nor the silence, deliberately.
+	void handle_resurrect_offer(const hb::shared::net::resurrect_offer& offer);
 	// Submit a staged stat-point batch (per-stat deltas, canonical order) to the server (no-op when not
 	// networked). The server validates + recomputes vitals + persists and re-sends the authoritative stats.
 	void send_allocate_stats(const std::array<int, 7>& deltas);
@@ -1359,6 +1406,10 @@ private:
 	// not the cast), an interruption or a fizzle ends the wind-up and disarms, and a refused ARM disarms a
 	// row the server never armed. Every other notice is not about a cast and passes through untouched.
 	void apply_cast_notice(hb::shared::net::notice_code code);
+	// The Scan answer (spells.md 4.60): compose the caster's readout from a lang.json template, the four
+	// numbers, and the target's name resolved through the content cache (raw on a miss). A SNAPSHOT, drawn
+	// as a reading rather than as anything that keeps itself up to date.
+	void handle_spell_scan_result(const hb::shared::net::spell_scan_result& result);
 
 	// --- spells on the wire (protocol.h 0x00BB-0x00BF + 0x00C6 in, 0x00C3-0x00C5 out) ------------------
 	// Ask the server to WIND THIS SPELL UP (step 1). No aim rides it - there is none yet - only the

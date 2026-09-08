@@ -319,6 +319,12 @@ void chat_overlay::receive(const hb::shared::net::chat_message& incoming)
 	chat_line line;
 	line.speaker_id = incoming.speaker_id;
 	line.speaker_name = incoming.speaker_name;
+	// ILLUSION DOES NOT REACH THE CHAT LOG, AND THAT IS A DECIDED BOUNDARY RATHER THAN AN OVERSIGHT
+	// (spells.md 4.50 item 25). The nameplate lies to a victim carrying `disguises_factions`
+	// (in_game_screen::viewed_identity_of); this line does not, because it reads the SIDE THE MESSAGE
+	// ITSELF CARRIES rather than the entity's identity - and a deceived player who thinks to check the
+	// faction log and catches the deception is counterplay worth having. Extending the lie here would
+	// also mean lying about a speaker who may not even be on screen.
 	line.speaker_side = static_cast<faction>(incoming.speaker_side);
 	line.text = incoming.text;
 	line.own = own;

@@ -1,0 +1,324 @@
+-- release: 0.1.1-alpha
+-- world.db schema v100: EARTH SHOCK WAVE STOPS DRAWING LIKE A STORM, GETS 50% FASTER, and ABSOLUTE
+-- MAGIC PROTECTION GOES BACK TO MAGIC PROTECTION'S OWN AURA. No column is added, dropped, renamed or
+-- constrained. No row is created or deleted. This file moves FOUR values, one each on FOUR rows across
+-- THREE tables, and section 8 names every one of them.
+--
+-- WHY. User, 2026-09-08, on the build carrying 0095-0099:
+--
+--   item 1  "Earth Shock Wave does 3 lines of animation instead of the one. I presume it's the splash
+--            damage issue again."
+--           and, on being asked what it should look like instead:
+--           "Blizzard draws correctly because it shows more ice dropping. However Earth Shock Wave is
+--            supposed to be a single line of continuously repeated art unlike blizzards."
+--   item 2  "Earth Shock Wave needs a 50% speed boost."
+--   item 3  "Absolute Magic Protection aura is wrong. It should be using the same aura effect as Magic
+--            Protection except a bit tinted blue-ish."
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 1. THE MECHANISM IS NOT THE ONE THAT WAS SUSPECTED, AND THE DIFFERENCE DECIDES THE FIX.
+--
+-- THE SUSPICION was that Earth Shock Wave's three damage outcomes each draw their own corridor sweep -
+-- three emitters, three overlapping sweeps down one line - which is the shape of the 0084/0085 fault
+-- and is why the user recognised it ("the splash damage issue again"). IT IS NOT WHAT HAPPENS, and
+-- this was measured off live casts before a single row was touched.
+--
+-- A BEAT IS DE-DUPLICATED PER TILE, ACROSS THE WHOLE CAST. `beat_tiles` is declared once per cast
+-- (world_runtime.cpp:7860) and `emit_beat_on_tile` refuses a tile already in it (:7986), so a tile
+-- reached by any number of outcomes in any number of modes draws EXACTLY ONCE. The comment above it
+-- states the rule as an invariant: "a tile drawn by ANY visible outcome is drawn, and a tile only an
+-- invisible one touches is not". Three emitting outcomes therefore cannot produce three sweeps; they
+-- produce one union.
+--
+-- READ OFF TWO REAL CASTS rather than reasoned about (bin/server/worldserver.log, 2026-09-08 10:38):
+--
+--   cast 36  o1 corridor 54 tiles -> 24 distinct | o2 area 9 tiles | o3 aimed tile 1
+--            tiles 64 off-map 0 | beats 29/256 | ramp 40 ms/tile | schedule 64 over 360 ms
+--   cast 37  o1 corridor 36 tiles -> 22 distinct | o2 area 9 tiles | o3 aimed tile 1
+--            tiles 46 off-map 0 | beats 27/256 | ramp 40 ms/tile | schedule 46 over 280 ms
+--
+-- 64 footprint tiles became 29 beats and 46 became 27. If each outcome drew its own sweep the counts
+-- would be 64 and 46. The de-duplication is not a theory about the code, it is in the log.
+--
+-- SO WHERE DO THREE LINES COME FROM. From ONE outcome, not three: the corridor's own `radius 1`.
+-- `collect_line_tiles` paints a SQUARE of half-extent `radius` at every walked step
+-- (world_runtime.cpp:6255), so each of the ~7 steps lays down a 3x3 and the union is a band THREE
+-- TILES WIDE running from the caster to the aim. Simulated over the seeded geometry: a due-east cast at
+-- range 9 yields exactly 27 distinct tiles in a 3 x 9 block.
+--
+-- AND THE THREE ROWS SWEEP IN LOCKSTEP, which is why they read as three LINES and not as one wide
+-- smear. A beat's offset is `chebyshev(caster, tile) * beat_step_ms` (:7915-7922), and for a corridor
+-- running east the tiles (x, y-1), (x, y) and (x, y+1) all sit at Chebyshev distance x. Identical
+-- offsets, three parallel rows, one sprite each, all arriving together. That is the picture the user
+-- is describing, and the column they blamed - the splash radius - really is the column that makes it.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 2. EARTH SHOCK WAVE MUST DIVERGE FROM BLIZZARD, AND THIS IS THE ONE LINE A FUTURE READER NEEDS.
+--
+-- A STORM DROPS MANY THINGS DOWN ITS CORRIDOR; A SHOCK WAVE IS ONE THING TRAVELLING ALONG IT.
+--
+-- That sentence is the whole of the difference, and it is worth stating because nothing else in the
+-- data will say it. 0095 seeded this spell by copying Blizzard's geometry column for column, which was
+-- RIGHT FOR THE DAMAGE and WRONG FOR THE DRAWING, and after this file the two spells are still
+-- identical in every geometry column and differ only in `emits_beats`. A reader diffing them later will
+-- find one column apart and no reason, unless the reason is here.
+--
+-- BLIZZARD IS NOT BROKEN AND IS NOT TOUCHED. Its three emitting damage outcomes are CORRECT for it:
+-- more emitters mean more ice hitting more ground, which is what a blizzard is. The user said so
+-- directly - "Blizzard draws correctly because it shows more ice dropping" - so the earlier reading,
+-- that Earth Shock Wave had failed to copy something Blizzard does, had it backwards. There is nothing
+-- to copy. The fix is a DIVERGENCE.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 3. WHAT EMITS TODAY, AND WHAT EMITS AFTER.
+--
+--   outcome                                        before          after
+--   --------------------------------------------   -------------   ------------------------------
+--   o1 (189) corridor, line_caster_to_target, r1    1 per_tile      1 per_tile      <- UNCHANGED
+--   o2 (190) the 3x3 at the aim, r1, splash 100     1 per_tile      0 none
+--   o3 (191) the aimed tile itself, r0              1 per_tile      2 single_at_aim
+--
+-- O1 IS THE WAVE AND KEEPS `per_tile`, because `per_tile` IS "a single line of continuously repeated
+-- art" - the user's own phrase for what this spell should be. It is the only outcome with any extension
+-- along the line; the other two are both at the far end.
+--
+-- O2 GOES DARK AND THAT IS THE VISIBLE HALF OF THIS FIX. Measured on the two casts above, o2 is the
+-- ONLY outcome contributing beats the corridor had not already claimed: 29 = 24 + 5 and 27 = 22 + 5. So
+-- today the picture is a sweep with a 5-tile burst pasted over its far end, and after this file it is
+-- the sweep alone. Its DAMAGE is untouched - `splash_damage_pct 100` still pays every tile of that 3x3
+-- in full, which is what the description's "the ground at the far end heaves hardest, and is struck
+-- three times over" describes and why no description changes here.
+--
+-- O3 GOES TO MODE 2, NOT MODE 0, AND THAT IS ONE ROW DIFFERENT FROM "EVERYTHING ELSE STOPS DRAWING".
+-- Stated plainly so it can be overruled in one line rather than discovered:
+--
+--   IT COSTS NOTHING IN A NORMAL CAST. Mode 2 emits one beat at the resolved aim, and the corridor has
+--   already claimed the aim tile by then - `collect_line_tiles` breaks within Chebyshev 1 of the aim and
+--   paints a 3x3 around that step, which always contains the aim. The emit hits the de-duplication and
+--   the record says "aim already drawn" (world_runtime.cpp:8262). MEASURED: o3 is at mode 1 today and
+--   contributed 0 beats to both logged casts, for exactly this reason. Mode 0 and mode 2 are therefore
+--   indistinguishable whenever a corridor exists, which is every cast that has one.
+--
+--   IT IS NOT NOTHING WHEN THE CORRIDOR IS EMPTY. `collect_line_tiles` returns immediately when the aim
+--   is the caster's own tile - "aimed at your own feet: there is no corridor" (:6187) - and this spell
+--   is `target_kind` GROUND with `can_target_self 1` (0082's uniform targeting), so that cast is
+--   reachable. With o1 drawing nothing and o2 and o3 both at mode 0, the spell would apply o2's 3x3 and
+--   o3's tile and DRAW NOTHING AT ALL. That is precisely the failure 0085 section 3 stopped to check
+--   for and named: "mode 0 on this row would silently make an entire spell invisible while still
+--   killing people." Mode 2 closes it for the price of a beat that is discarded in every other cast.
+--
+-- THE INTENT - exactly one outcome DRAWS, and it is the corridor - is fully satisfied by this, because
+-- o3's beat only ever survives when there is no corridor to be the picture instead.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 4. THE RESIDUAL, MEASURED AND REPORTED RATHER THAN QUIETLY LEFT: THE BAND IS STILL THREE WIDE.
+--
+-- THIS FILE DOES NOT PROMISE ONE LINE. It removes the burst at the far end and leaves the sweep - 29
+-- beats become 24, and 27 become 22 - but the 24 that remain are still a band THREE TILES WIDE, because
+-- they are o1's own footprint and section 1 is where that width comes from. If the user still counts
+-- three lines after this deploys, this paragraph is the answer and nothing further should be guessed at.
+--
+-- WHY IT IS NOT FIXED HERE, both routes walked and both refused:
+--
+--   NARROWING THE CORRIDOR IS A DAMAGE CHANGE. `radius` is the per-step splash square and it is read by
+--   the damage and the picture from ONE footprint - there is no separate visual width. Dropping o1 to
+--   `radius 0` deletes "everything a pace to either side of the fracture takes half as much" from the
+--   spell, contradicts the user's own founding sentence for it ("deals damage and splash damage along
+--   the way", 4.50 item 1), invalidates the description, and moves the band 0092 fitted. AND IT DOES
+--   NOT EVEN WORK: at `radius 0` the `line_width_tiles 1` arm loop takes over and paints a plus at every
+--   step, which is still a three-row band (simulated: 23 distinct tiles instead of 27). It buys a
+--   damage nerf and keeps the fault.
+--
+--   NO VALUE OF `emits_beats` EXPRESSES IT. The set is CLOSED at 0 none / 1 per_tile / 2 single_at_aim
+--   (spell_service.h::is_known_beat_mode) and an unknown value is repaired to `per_tile` at load with a
+--   warning - so authoring a fourth mode today would ship the current behaviour plus log noise. Mode 0
+--   on o1 leaves the spell with no sweep; mode 2 collapses the sweep to one beat at the aim, which is
+--   Bloody Shock Wave's shape (o1 corridor `emits_beats 0`, o2 `emits_beats 2`, `beat_step_ms 0`) and
+--   would make item 2's speed boost meaningless because nothing would be paced by the ramp any more.
+--
+-- WHAT WOULD FIX IT, recorded because it is small and because the data is ready for it: a beat mode that
+-- draws an outcome's DIRECT tiles only. A corridor's direct tiles are exactly its walked spine, one per
+-- step - the logged casts report "6 of 54 tiles direct" and "4 of 36 tiles direct" - so such a mode
+-- draws ONE line of 6 and 4 beats, swept by the same `beat_step_ms` ramp, with the damage footprint
+-- untouched. `tile_source::direct` is already in hand at the beat block (world_runtime.cpp:8359). That
+-- is SERVER code and a new schema value, so it is not authored here on one agent's judgement; it is
+-- reported to the PM, and a later migration moves o1 onto it in one UPDATE if the user wants it.
+--
+-- A SEPARATE FINDING WHILE THE COLLECTOR WAS BEING READ, for the record and not acted on:
+-- `line_width_tiles 1` IS CURRENTLY A NO-OP on both Blizzard and Earth Shock Wave. The arm loop runs
+-- `arm = splash + 1 .. half_width` (:6262), which at `radius 1` and `line_width_tiles 1` is an empty
+-- range - every arm is already inside the splash square. The column reads as load-bearing geometry in
+-- both rows and contributes zero tiles. Nothing is changed on the strength of it.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 5. ITEM 2: THE 50% SPEED BOOST, WHICH IS A SMALLER NUMBER.
+--
+-- `beat_step_ms` is MILLISECONDS PER TILE, so faster is a SMALLER number and +50% is a division by 1.5.
+-- 0076 section 1 wrote that out for the same reason it is written out again: moving it the wrong way
+-- would look like a change and be a nerf.
+--
+--   spell              old   /1.5     new   ratio     err      ms at cast_range 9
+--   ----------------   ---  ------   ---   -------   ------   -------------------
+--   earth_shock_wave    40  26.667    27   1.481x    -1.2%    360 -> 243 ms
+--
+-- 0076'S ROUNDING RULE, UNCHANGED: the wire field is an integer, so take the nearest one - and the check
+-- that rule carries is that the nearest integer is ALSO the integer whose ratio sits closest to 1.500x,
+-- so the two readings of "round it" agree and no tie-break is needed. They agree here: 27 is nearest to
+-- 26.667 and its 1.481x beats 26's 1.538x (+2.6%) on distance from 1.5. The rejected neighbour is named
+-- so it is not re-litigated: 26.
+--
+-- 360 ms IS NOT AN ESTIMATE - the two logged casts print the ramp and its span directly, "ramp 40
+-- ms/tile | schedule 64 over 360 ms" at reach 9 and "over 280 ms" at reach 7. After this file the same
+-- casts run 243 ms and 189 ms.
+--
+-- THE DAMAGE MOVES WITH THE PICTURE AND THE AMOUNT DOES NOT CHANGE. The beat offset and the
+-- scheduled_application deadline are ONE expression with two consumers (world_runtime.cpp:8386, the
+-- 4.4a identity), so the wave landing sooner also lands its damage sooner. No band, no cap, no chance
+-- and no roll is touched - it is the same spell arriving earlier, which is what every speed pass since
+-- 0070 has meant.
+--
+-- BLIZZARD IS NOT TOUCHED, and its 40 is deliberate: 0075 kept it because its ramp IS its corridor
+-- sweep. Earth Shock Wave inherited that 40 from the same reasoning and the user has now asked for this
+-- one to be quicker. ONE SPELL MOVES.
+--
+-- NO CLIENT FLOOR BITES. The 50 ms `min_flight_seconds` clamp 0076 section 2 measured belongs to
+-- `spell_player::spawn_shot` and applies to TRAVELLING shots; this is a corridor whose ramp is the
+-- sweep, not a missile, and 0075 section 5 already partitioned the catalogue on exactly that. The wire
+-- ceiling is not near either: 9 * 27 = 243 ms against a u16 `offset_ms`.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 6. ITEM 3: THE AURA GOES BACK, AND THE ROUND TRIP IS A DECISION AND NOT A MISTAKE.
+--
+-- `status_effects.display_id` on status 8: 'magic_protect' -> 'spin_slash'.
+--
+-- THIS REVERSES 0098 SECTION 6, DELIBERATELY, and the history is recorded here so a reader who finds
+-- three migrations touching one column does not read it as churn:
+--
+--   0095  seeded 'spin_slash' - MAGIC PROTECTION's own aura - and called it "a knowing compromise",
+--         taken because it was one of five ids that file could VERIFY existed. It named the cost: an
+--         ABSOLUTE Magic Protection that looks identical to the ordinary one.
+--   0098  moved it to 'magic_protect' after the client identified a distinct, correctly-pivoted sheet,
+--         on the reasoning that the two wards should not share a picture.
+--   0100  moves it back, because the USER wants them to share a picture. Their sentence is "the same
+--         aura effect as Magic Protection except a bit tinted blue-ish" - sameness is the POINT, and
+--         the distinction is meant to be carried by COLOUR, not by a different sheet. 0095 read the
+--         requirement as a problem to be solved; the user reads it as the intended design.
+--
+-- SO THE COMPROMISE 0095 APOLOGISED FOR TURNS OUT TO BE THE ANSWER, and 0098 solved a problem nobody
+-- had. Both files were right about the facts and wrong about the intent, which is the only thing worth
+-- carrying forward from this.
+--
+-- WHAT IS NOT IN THIS FILE: THE TINT. It is client authoring and is being done separately. This half is
+-- the display id alone.
+--
+-- AND THE ONE WAY THIS ROUND TRIPS A FOURTH TIME, flagged rather than left to happen: the catalogue's
+-- EXISTING pattern for "the same aura in another colour" is a SEPARATE SHEET WITH ITS OWN ID - statuses
+-- 2 and 3 are `fire_ring_blue` and `fire_ring`. If the client's blue tint lands the same way, as a
+-- `spin_slash`-derived sheet with its own effect id rather than as a tint applied to `spin_slash`, then
+-- this column must move again to name it and 'spin_slash' becomes wrong a second time. Reported to the
+-- PM with this file; a one-line UPDATE either way.
+--
+-- 'spin_slash' IS SAFE TO POINT AT, on 0098's own test. Its section 6 warning was that every UNUSED
+-- effect sheet the client sampled has all-zero pivots and draws a blob growing down and to the right.
+-- `spin_slash` is not unused - status 4 `magic_protection` wears it live and always has - so its pivots
+-- are authored and this is a return to a known-good id, not a guess at a new one.
+--
+-- MAGIC PROTECTION ITSELF IS NOT TOUCHED. Status 4 keeps 'spin_slash' - it is that status's own aura -
+-- and statuses 2, 3 and 5 keep 'fire_ring_blue', 'fire_ring' and 'summon_swirl'. Only status 8 moves,
+-- exactly as in 0098.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 7. NO DESCRIPTION IN THE BOOK BECOMES UNTRUE, WHICH WAS CHECKED AND NOT ASSUMED (0089'S RULE).
+--
+-- 0089 exists because a re-authored ladder left six descriptions describing spells that no longer
+-- existed, so every value this file moves was walked back to the prose that quotes it:
+--
+--   THE TWO EARTH SHOCK WAVE CHANGES ARE INVISIBLE TO IT. `spell.earth_shock_wave.description` states
+--   the damage along the length, the half-damage a pace to either side, and that the far end "is struck
+--   three times over". All three are DAMAGE facts and this file changes no damage: `emits_beats` is a
+--   presentation flag that changes no application by a single tile (spell_service.h), and `beat_step_ms`
+--   changes WHEN the same damage arrives, not how much. The description carries no speed and no count of
+--   drawn things. Nothing to rewrite.
+--
+--   THE AURA CHANGE IS INVISIBLE TO IT. `status_effect.absolute_magic_protection.description` resolves
+--   `{magic_protection_pct}` from the child modifier row, which this file does not touch, and says
+--   nothing about what the ward looks like. `display_id` is named in no localization row in the
+--   database.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 8. EVERY VALUE THIS FILE MOVES, WHICH IS FOUR, ON FOUR ROWS ACROSS THREE TABLES.
+--
+--   spell_outcomes.emits_beats   id 190  (earth_shock_wave o2, the 3x3 at the aim)   1 -> 0
+--   spell_outcomes.emits_beats   id 191  (earth_shock_wave o3, the aimed tile)       1 -> 2
+--   spells.beat_step_ms                  (earth_shock_wave)                         40 -> 27
+--   status_effects.display_id            (status 8, absolute_magic_protection)  'magic_protect'
+--                                                                            -> 'spin_slash'
+--
+-- NOTHING ELSE IN world.db DIFFERS, and that is the acceptance test rather than a claim: apply to a
+-- copy, diff every row of every table, and account for each one that moved. Named explicitly because
+-- they are the rows most likely to be assumed collateral and are not - BLIZZARD's four outcomes and its
+-- `beat_step_ms 40`, earth_shock_wave's o1 (189), every band, radius, cap, chance, mana cost, INT
+-- requirement, duration and circle in the catalogue, status effects 1-7 and 9-12, the
+-- `status_effect_damage_modifiers` row that makes status 8 immune, Cancellation's outcome set, and
+-- every row of `localization`.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 9. RE-RUNNABLE BY CONSTRUCTION, AND NOT KEYED ON THE OLD VALUE.
+--
+-- 0085's rule, for 0085's reason: keying on `emits_beats = 1` would also make this a no-op on a second
+-- pass, but it would do so by accident of the value just written. Omitting it makes each statement
+-- plainly idempotent - it sets 0 where 0 already is - and keeps the predicate a description of WHICH
+-- ROW this is rather than of what it happened to hold. Row identity is carried by the SHAPE, which is
+-- unique within outcome set 47 and cannot be confused with the corridor:
+--
+--   o2  kind 1 damage, target 3 area_around_target, radius 1
+--   o3  kind 1 damage, target 2 target_tile,        radius 0
+--   o1  kind 1 damage, target 5 line_caster_to_target - matched by NEITHER predicate, by construction
+--
+-- The set is reached through `spells.spell_name`, which is UNIQUE, so a renumbered outcome set does not
+-- break the file and no literal outcome id appears in a WHERE clause. `status_effects.internal_name` is
+-- UNIQUE for the same reason, and naming the ABSOLUTE ward there is what keeps `magic_protection`'s own
+-- 'spin_slash' out of reach.
+
+-- ---------------------------------------------------------------------------------------------------
+-- ITEM 1, HALF ONE. The 3x3 at the aim stops drawing and keeps every point of its damage. Sections 3
+-- and 4. This is the statement that removes the burst pasted over the wave's far end - 5 beats on both
+-- logged casts.
+
+UPDATE spell_outcomes
+SET emits_beats = 0
+WHERE set_id = (SELECT outcome_set_id FROM spells WHERE spell_name = 'earth_shock_wave')
+  AND kind = 1
+  AND target = 3
+  AND radius = 1;
+
+-- ---------------------------------------------------------------------------------------------------
+-- ITEM 1, HALF TWO. The aimed tile draws at most one beat, which the corridor absorbs in every cast
+-- that has a corridor. Section 3: this is mode 2 rather than mode 0 solely so that a cast aimed at the
+-- caster's own feet - where there is no corridor to be the picture - is not an invisible spell that
+-- still deals damage.
+
+UPDATE spell_outcomes
+SET emits_beats = 2
+WHERE set_id = (SELECT outcome_set_id FROM spells WHERE spell_name = 'earth_shock_wave')
+  AND kind = 1
+  AND target = 2
+  AND radius = 0;
+
+-- ---------------------------------------------------------------------------------------------------
+-- ITEM 2. Section 5: milliseconds per tile, so +50% speed is a division by 1.5 and the number goes
+-- DOWN. Earth Shock Wave only - Blizzard keeps its 40.
+
+UPDATE spells
+SET beat_step_ms = 27
+WHERE spell_name = 'earth_shock_wave';
+
+-- ---------------------------------------------------------------------------------------------------
+-- ITEM 3. Section 6: back to Magic Protection's own aura, which the user wants SHARED, with the
+-- difference carried by a client-side blue tint. Scoped by `internal_name`, which is UNIQUE, so this
+-- touches exactly one row or none - and it names the ABSOLUTE ward, never `magic_protection`, whose own
+-- 'spin_slash' is correct and stays.
+
+UPDATE status_effects
+SET display_id = 'spin_slash'
+WHERE internal_name = 'absolute_magic_protection';

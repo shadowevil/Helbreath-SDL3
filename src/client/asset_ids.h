@@ -286,10 +286,11 @@ namespace hb::client::status_icons
 enum frame : std::size_t
 {
 	backing = 0, // the metal plate every occupied slot draws first; the symbol goes over it
-	// The symbols, alphabetical by their authored file name. FIVE of these have no world.db
-	// status_effects row yet - absolute_protection_from_magic, berserk, burning, electrocuted and
-	// immobile - and are deliberately absent from status_icon_bar's binding table rather than bound to
-	// a guessed internal name. They are forward art for spells that are specified but not built.
+	// The symbols, alphabetical by their authored file name. TWO of these still have no world.db
+	// status_effects row - burning and electrocuted - and are deliberately absent from status_icon_bar's
+	// binding table rather than bound to a guessed internal name. They are forward art for spells that
+	// are specified but not built. (absolute_protection_from_magic, berserk and immobile were in that
+	// list until their statuses were seeded; all three are bound now.)
 	absolute_protection_from_magic = 1,
 	berserk = 2,
 	burning = 3,

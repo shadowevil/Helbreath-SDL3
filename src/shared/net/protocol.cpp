@@ -1947,6 +1947,7 @@ std::vector<std::uint8_t> serialize_spells_blob(const std::vector<spell_cache_ro
 		writer.write_u16(row.category);
 		writer.write_u16(row.required_int);
 		writer.write_u16(row.required_level);
+		writer.write_u16(row.required_spirit);
 		writer.write_i32(row.mana_cost);
 		writer.write_i32(row.learn_cost);
 		writer.write_u16(row.circle);
@@ -1986,6 +1987,7 @@ std::vector<spell_cache_row> parse_spells_blob(std::span<const std::uint8_t> byt
 		row.category = reader.read_u16();
 		row.required_int = reader.read_u16();
 		row.required_level = reader.read_u16();
+		row.required_spirit = reader.read_u16();
 		row.mana_cost = reader.read_i32();
 		row.learn_cost = reader.read_i32();
 		row.circle = reader.read_u16();
@@ -2025,6 +2027,11 @@ std::vector<std::uint8_t> serialize_status_effects_blob(const std::vector<status
 		writer.write_u8(row.positive);
 		writer.write_i32(row.defense_bonus);
 		writer.write_u16(row.magic_protection_pct);
+		// APPENDED, so every field above keeps the offset it had. The row grows by two bytes, the
+		// resource hash moves, and every client refetches the blob once through the existing cache
+		// handshake - no new message, no new resource, no version field on the row.
+		writer.write_u8(row.disguises_factions);
+		writer.write_u8(row.inverts_movement);
 	}
 	return writer.take_bytes();
 }
@@ -2044,6 +2051,8 @@ std::vector<status_effect_cache_row> parse_status_effects_blob(std::span<const s
 		row.positive = reader.read_u8();
 		row.defense_bonus = reader.read_i32();
 		row.magic_protection_pct = reader.read_u16();
+		row.disguises_factions = reader.read_u8();
+		row.inverts_movement = reader.read_u8();
 		rows.push_back(std::move(row));
 	}
 	if (!reader.is_valid())

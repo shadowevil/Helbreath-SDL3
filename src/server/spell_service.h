@@ -41,12 +41,12 @@ inline constexpr int max_beat_offset_ms = std::numeric_limits<std::uint16_t>::ma
 // --- WHAT AN OUTCOME DRAWS (world.db spell_outcomes.emits_beats; design/plans/spells.md 4.42) ---
 //
 // A separate question from what the outcome DOES, and the only thing an outcome may now say about its own
-// appearance - the visual is otherwise DERIVED from the damage footprint (4.33). None of these three modes
+// appearance - the visual is otherwise DERIVED from the damage footprint (4.33). None of these four modes
 // changes application by a single tile: the damage, the hit caps, the chance roll, the occupancy graze and
 // the spell_hit readout are identical whichever is authored. They change the PICTURE ONLY.
 //
 // The column exists because the derivation has no other way to express an animation that is narrower than
-// its payload, and there are exactly two shapes of that:
+// its payload, and there are exactly three shapes of that:
 //
 //   `none`          - the outcome is invisible and something ELSE in the set draws. Energy Bolt's radius-1
 //                     splash: nine damaged tiles, no bolts, because its aimed outcome already drew the one
@@ -58,18 +58,63 @@ inline constexpr int max_beat_offset_ms = std::numeric_limits<std::uint16_t>::ma
 //                     single event over a wide footprint - one gust, one meteor, one quake. Chill Wind is
 //                     two radius-2 outcomes, so `per_tile` drew 25 little gusts and `none` would have
 //                     drawn nothing; this is the mode it needed (user, 2026-09-06).
+//   `direct_only`   - one beat per IMPACT tile, and none on the tiles splashed around them. The picture is
+//                     the outcome's direct set (tile_source::direct, the same flag splash_damage_pct is
+//                     paid off), which on a corridor is exactly its walked spine - ONE tile per step,
+//                     however wide the step is painted.
 //
-// The set is CLOSED. An unknown value is authoring or a schema that has run ahead of this code, never a
-// fourth behaviour, and the loader repairs it to `per_tile` - the same direction the absent column falls,
-// and for the same reason: an outcome that silently stopped drawing is far harder to diagnose than one
-// that draws too much.
+// --- WHY `direct_only` EXISTS, WHICH IS THE ONE LINE A FUTURE READER NEEDS (user, 2026-09-08) ---
+//
+// IT ENCODES "ONE THING TRAVELLING ALONG THE LINE" versus "MANY THINGS FALLING ACROSS IT", and that is the
+// distinction the user drew between Earth Shock Wave and Blizzard: *"Blizzard draws correctly because it
+// shows more ice dropping. However Earth Shock Wave is supposed to be a single line of continuously
+// repeated art unlike blizzards."*
+//
+// THE ARTEFACT IT REMOVES IS ARITHMETIC, NOT A BUG. A corridor with a splash `radius` paints a SQUARE of
+// that half-extent at every walked step (world_runtime::collect_line_tiles), so a radius-1 corridor's
+// footprint is a band THREE TILES WIDE - and a beat's offset is Chebyshev distance from the caster, so for
+// an east-running corridor the tiles at y-1, y and y+1 share an offset and arrive in lockstep. Under
+// `per_tile` that is three parallel rows sweeping together, from ONE outcome. Under `direct_only` it is
+// the spine alone: one line, swept by the same ramp, with the damage footprint completely untouched.
+//
+// SO IT IS OPT-IN, PER OUTCOME, AND NOTHING MOVES ONTO IT WITHOUT A MIGRATION SAYING SO. Every corridor
+// spell with a splash radius has the same three-row picture, and on BLIZZARD it is CORRECT - a storm
+// should drop ice across a band, which is why its four outcomes stay on `per_tile`. This mode is not a
+// repair applied to a class of rows; it is a second reading of one shape, chosen row by row.
+//
+// The set is CLOSED at these four. An unknown value is authoring or a schema that has run ahead of this
+// code, never a fifth behaviour, and the loader repairs it to `per_tile` - the same direction the absent
+// column falls, and for the same reason: an outcome that silently stopped drawing is far harder to
+// diagnose than one that draws too much.
 inline constexpr int beat_mode_none = 0;
 inline constexpr int beat_mode_per_tile = 1;
 inline constexpr int beat_mode_single_at_aim = 2;
+inline constexpr int beat_mode_direct_only = 3;
 
 [[nodiscard]] inline constexpr bool is_known_beat_mode(int mode)
 {
-	return mode == beat_mode_none || mode == beat_mode_per_tile || mode == beat_mode_single_at_aim;
+	return mode == beat_mode_none || mode == beat_mode_per_tile || mode == beat_mode_single_at_aim ||
+	       mode == beat_mode_direct_only;
+}
+
+// DOES AN OUTCOME IN THIS MODE DRAW A BEAT ON THIS TILE OF ITS FOOTPRINT, asked once per tile during the
+// resolver's sweep. PURE, and lifted out of the sweep on purpose: it is the whole of what the two
+// footprint-walking modes mean, so a self-test can drive it over a real collected corridor without
+// standing up a session, a map and a cast.
+//
+// THE TWO MODES THAT DO NOT WALK THE FOOTPRINT ANSWER `false` HERE AND THAT IS NOT A REFUSAL TO DRAW.
+// `none` draws nowhere; `single_at_aim` has already dropped its one beat ABOVE the sweep, at a tile that
+// need not be in the footprint at all. Both must skip the sweep's beat block entirely, the beat_tiles
+// insert included - claiming a tile and then declining to draw it would make a later outcome on the same
+// tile see a repeat and draw nothing either (see the sweep for why that would make a set's picture depend
+// on its ordinal order).
+//
+// `direct` IS tile_source::direct, carried by whichever collector produced the tile. It is NOT re-derived
+// from coordinates here and must not be: the union of a corridor's per-step squares is lossy, so once the
+// tiles are flattened, comparing positions cannot separate a spine tile from a splashed one.
+[[nodiscard]] inline constexpr bool beat_mode_draws_tile(int mode, bool direct)
+{
+	return mode == beat_mode_per_tile || (mode == beat_mode_direct_only && direct);
 }
 
 // --- MULTI-STRIKE (world.db spell_outcomes.strike_count / scatter_radius; spells.md 4.48) ---
@@ -365,8 +410,9 @@ struct spell_outcome_def
 	int creature_id = 0;
 	int quantity = 1;
 	bool grants_experience = false; // 1999 paid experience for the AIMED roll only, never for splash
-	// HOW THIS OUTCOME IS DRAWN: one of beat_mode_none / beat_mode_per_tile / beat_mode_single_at_aim,
-	// read from the `emits_beats` column (see the block above the struct for what each mode is for).
+	// HOW THIS OUTCOME IS DRAWN: one of beat_mode_none / beat_mode_per_tile / beat_mode_single_at_aim /
+	// beat_mode_direct_only, read from the `emits_beats` column (see the block above the struct for what
+	// each mode is for).
 	//
 	// NAMED FOR THE MODE, NOT FOR THE COLUMN, deliberately: while this was a bool, `if
 	// (outcome.emits_beats)` was the natural way to ask "does it draw?", and that spelling stays
@@ -631,6 +677,60 @@ struct status_effect_definition
 	// breaker runs its stated duration and expires visibly, while a hold that vanished for no reason
 	// would be indistinguishable from the status system dropping it.
 	bool breaks_on_damage = false;
+	// --- THE FOUR SYSTEM-SPELL COLUMNS (world.db 0101; spells.md 4.50 items 20, 22, 23, 27) ---
+	//
+	// EACH ONE IS A GATE ON A SYSTEM THAT ALREADY EXISTS, which is the whole reason they are columns rather
+	// than four resolvers: the cast-success roll, the chat delivery loop, the entity streamer and the move
+	// validator were all built before any of these spells were specified, and each of these says "and this
+	// status changes what you do". A status that combines them is DATA, exactly as blocks_move +
+	// blocks_cast is Paralyze.
+	//
+	// FALSE / 0 IS THE SAFE DEFAULT ON ALL FOUR, and it is what an unmigrated world.db reads: no spell is
+	// harder to cast, no line is jumbled, nobody is hidden and nobody's controls are reversed. Every one of
+	// them fails toward "the world behaves as it did before this migration", which is the direction a
+	// missing column must always fail in (the 0018 rule).
+	//
+	// HOW HARD THIS STATUS MAKES CASTING (Confusion #62, Mass Confusion #71). Added to the cast-success
+	// percentage at the release gate, so a NEGATIVE value is the affliction and a positive one would be a
+	// boon nobody has authored. It is a MODIFIER on a roll that already exists (world_runtime's
+	// spell_mastery_default + the INT term), never a second roll - which is why Confusion needed no
+	// resolver at all, only this number and a seed.
+	//
+	// IT SUMS ACROSS LIVE STATUSES (fold_action_gates), because it is a QUANTITY in percentage points and
+	// two afflictions really should be worse than one. That is the third composition rule on this struct
+	// and it matches defense_bonus, not the speed product: percentage POINTS add, factors multiply. The
+	// clamp that keeps it honest is the one already on the roll (spell_success_min_pct), so no amount of
+	// stacking can make a cast certain to fail.
+	int cast_success_modifier_pct = 0;
+	// DOES THIS STATUS SCRAMBLE CHAT (Confuse Language #42). Read PER RECIPIENT at delivery, and it fires
+	// when EITHER end carries it: the speaker's line reaches everyone jumbled, and a confused listener
+	// reads everyone jumbled. The user's spec is both directions and total - "it makes it impossible to
+	// see what other players are saying anywhere" - and delivery is the only place both halves can be
+	// answered at once. NOT the 1999 placement, which corrupted the buffer at the SENDER and so could only
+	// ever express the outgoing half (HGServer/Game.cpp:9730).
+	bool jumbles_chat = false;
+	// DOES THIS STATUS HIDE ITS CARRIER FROM ENEMIES (Invisibility #32). Read by the entity streamer, which
+	// treats a concealed subject as out of range for any observer it is an ENEMY of - so an enemy is never
+	// told the entity exists rather than being told and asked not to draw it. That placement is the whole
+	// security of the spell: a modified client cannot render what it was never sent.
+	//
+	// ALLIES AND NEUTRALS STILL SEE THEM, and see the client's shimmer treatment. The relationship is the
+	// shared compute_relationship, so the server's concealment and the client's nameplate colour can never
+	// disagree about who counts as an enemy.
+	bool hides_from_enemies = false;
+	// DOES THIS STATUS REVERSE ITS CARRIER'S MOVEMENT CONTROLS (Illusion Movement #77, Mass #95).
+	//
+	// READ IT AND WEEP: THE SERVER CANNOT ENFORCE THIS ONE, and saying so here is the point of the comment.
+	// A move_request carries the tile the client has already chosen; the server never sees the INPUT that
+	// chose it, so there is no way to tell an inverted client from an honest one. The inversion is
+	// therefore a client input transform, and this column is how the client is told to apply it (the
+	// status already rides entity_status_effects, so no wire field is needed - only the flag reaching the
+	// status cache resource, which is a client contract and is NOT landed here).
+	//
+	// IT IS LOADED, EXPOSED AND UNREAD ON PURPOSE - a declared forward slot, exactly like
+	// damage_modifier_factor was before Berserk. Seeding it today applies the status, shows its body
+	// visual and does nothing else, which is honest; wiring the client is a separate, agreed change.
+	bool inverts_movement = false;
 	// A FACTOR ON THE ENTITY'S SPEED (world.db 0078): 1.0 normal, 0.5 half speed, 1.5 half again as fast.
 	// It replaced `speed_scale_pct`, an ACTION-TIME percentage where 150 meant "an action takes 150% as
 	// long" - so BOTH the units and the direction inverted, and 150 became 0.667 rather than 1.5 or 0.5.

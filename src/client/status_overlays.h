@@ -191,6 +191,21 @@ struct status_overlay
 	// WHERE THIS STATUS'S AURA HANGS - see status_aura_anchor. Ground by default, so every status that
 	// was authored before this field existed keeps the ring-at-the-feet placement it already had.
 	status_aura_anchor aura_anchor = status_aura_anchor::ground;
+	// A PER-CHANNEL COLOUR-MOD ON THE AURA SHEET, for the case where two statuses correctly SHARE one
+	// sheet and must still be told apart (user, 2026-09-08: Absolute Magic Protection "should be using
+	// the same aura effect as Magic Protection except a bit tinted blue-ish"). Absent = the sheet's own
+	// colour, which is every status but that one.
+	//
+	// IT IS A COLOUR-MOD, NOT A SECOND SHEET, and that is the point of doing it here: the two wards ARE
+	// the same ward at two strengths, so they should read as the same ring - and re-baking a tinted copy
+	// would double the art for a hue. `effect_player::draw_frame` already takes a tint_override for
+	// exactly this (a spell layer tinting a shared effect), so nothing new is drawn or loaded.
+	//
+	// NOT THE SAME FIELD AS `overlay`. `overlay` treats the ENTITY'S OWN PIXELS; this tints the RING at
+	// its feet. A status may want one, the other, or both, and collapsing them would make an aura hue
+	// impossible to author without also painting the body.
+	bool has_aura_tint = false;
+	color aura_tint{255, 255, 255, 255};
 	// DOES THE ENTITY STILL CAST ITS PROJECTED SHADOW while this status holds? 1999 skips the shadow
 	// outright for an invisible body (`m_cDetailLevel != 0 && !bInv`, Game.cpp:8615), and it matters more
 	// than it sounds: a half-dissolved body with a crisp black shadow under it reads as a rendering fault,

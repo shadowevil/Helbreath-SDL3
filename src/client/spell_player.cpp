@@ -187,6 +187,11 @@ constexpr double max_cast_ms = 10000.0;
 // Ceiling on how long an impact may spend falling to the ground. A fall is a lead-in to the effect
 // actually playing, so an over-long one reads as a hang rather than a drop.
 constexpr double max_fall_ms = 5000.0;
+// The ceiling on an authored `hold_last_ms`. A tail is a BEAT at the end of an animation - a few hundred
+// milliseconds - so anything approaching this is a typo rather than an intent, and a layer held far
+// longer would be indistinguishable from one that never retires. A genuinely persistent effect is a
+// STAGED one (effects.json `stages` with a repeating middle), which is a different mechanism.
+constexpr double max_hold_last_ms = 3000.0;
 
 // The shortest a path RUN may be, so a cast at the caster's own feet still lays a line of instances
 // out the way they face rather than stacking every one on a single spot.
@@ -600,6 +605,11 @@ bool spell_player::load(asset_archives& archives)
 		layer.spawn_height = std::max(0.0, block.value("spawn_height", 0.0));
 		// authored to FALL from that height, on its own clock, instead of tapering across the flight
 		layer.fall_seconds = std::clamp(block.value("fall_ms", 0.0), 0.0, max_fall_ms) / ms_per_second;
+		// ...and how long its FINAL pose is then held before the instance retires. Capped for the reason
+		// fall_ms is: an authored value orders of magnitude off is a typo, and a layer that held for a
+		// minute would be indistinguishable from one that never retired at all.
+		layer.hold_last_seconds =
+			std::clamp(block.value("hold_last_ms", 0.0), 0.0, max_hold_last_ms) / ms_per_second;
 		// where a projectile STARTS - the caster, or directly over the point it is going to land on
 		if (const auto sp = block.find("spawn_point"); sp != block.end() && sp->is_string())
 		{
@@ -887,6 +897,11 @@ double spell_player::layer_total_seconds(const effect_layer& layer, double hold_
 			total += stage.repeat && hold_override >= 0.0 ? hold_override : stage.seconds;
 		}
 	}
+	// THE AUTHORED TAIL, added to whichever of the two branches produced the total: the hold happens
+	// AFTER the window (or the plan) has played out, so it extends the life rather than competing with
+	// it. Added before the fall floor and not after, so a layer that both falls and holds gets its hold
+	// on top of the drop rather than having the drop swallow it.
+	total += layer.hold_last_seconds;
 	// A falling impact lives at least as long as its drop: an instance whose window ends in mid-air
 	// would otherwise be retired before it ever reached the ground.
 	return std::max(total, layer.fall_seconds);
@@ -938,8 +953,13 @@ std::optional<int> spell_player::layer_frame_at(const effect_layer& layer, doubl
 		const int step = static_cast<int>(life * 1000.0 / frame_ms);
 		if (step >= layer.frames)
 		{
-			// a shard whose tumble runs out before it lands holds its last pose for the rest of the drop
-			if (life < layer.fall_seconds)
+			// PAST THE WINDOW, and there are two reasons the last pose may still be owed. A shard whose
+			// tumble runs out before it lands holds it for the rest of the drop; an AUTHORED tail holds
+			// it for its own hold_last_seconds, measured from the end of the window rather than from
+			// the spawn - which is why the window's own length is added back here. Clamped to the final
+			// frame rather than cycled, so a hold can never read as a stutter.
+			const double window_seconds = layer.frames * frame_ms / ms_per_second;
+			if (life < layer.fall_seconds || life < window_seconds + layer.hold_last_seconds)
 			{
 				return layer.frame_start + layer.frames - 1;
 			}
@@ -966,9 +986,12 @@ std::optional<int> spell_player::layer_frame_at(const effect_layer& layer, doubl
 		                                : std::min(step, stage.frame_count - 1);
 		return stage.frame_start + offset;
 	}
-	if (life < layer.fall_seconds)
+	// Past the plan, and the same two reasons to still owe the final pose apply: a drop still in the air,
+	// or an authored tail. `into` has had every stage's length subtracted from it by the walk above, so
+	// it is already "how far past the end we are" and compares against the hold directly.
+	if (life < layer.fall_seconds || into < layer.hold_last_seconds)
 	{
-		const playback_stage& last = layer.plan.back(); // still falling: hold the plan's final pose
+		const playback_stage& last = layer.plan.back();
 		return last.frame_start + last.frame_count - 1;
 	}
 	return std::nullopt; // past the end of the plan
@@ -1528,13 +1551,34 @@ void spell_player::spawn_layer_instances(const effect_layer& layer, int layer_or
 	}
 }
 
+void spell_player::warn_unknown_display_id(std::string_view spell_id) const
+{
+	// The EMPTY id is not a fault and must stay silent: world.db seeds `display_id ''` deliberately for
+	// statuses and spells whose cast has no art at all (0097's three status rows say so in as many
+	// words), and warning about those would be a boot-time scroll of expected lines.
+	if (spell_id.empty())
+	{
+		return;
+	}
+	if (!m_warned_unknown_ids.insert(std::string(spell_id)).second)
+	{
+		return; // already reported - one line per id, not one per cast
+	}
+	hb::log::warning(
+		"spell display id '{}' is not in data/spells.json - this cast draws nothing. The server's "
+		"spells.display_id and the client display catalog have drifted; the spell still resolves and "
+		"still deals its damage, it is only invisible.",
+		spell_id);
+}
+
 void spell_player::cast(std::string_view spell_id, hb::shared::game::direction dir, double from_x,
                         double from_y, double to_x, double to_y, double launch_height)
 {
 	const auto it = m_defs.find(std::string(spell_id));
 	if (it == m_defs.end())
 	{
-		return; // unknown spell - harmless no-op
+		warn_unknown_display_id(spell_id);
+		return; // unknown spell - nothing to draw, but no longer silent about it
 	}
 	// A LOCAL cast starts NOW and composes its own layer picks: no server arrival to hit, and no beat
 	// naming a look. Those are exactly the two things the wire entry point below supplies. It also states
@@ -1553,7 +1597,8 @@ void spell_player::cast_volley_beat(std::string_view spell_id, hb::shared::game:
 	const auto it = m_defs.find(std::string(spell_id));
 	if (it == m_defs.end())
 	{
-		return; // unknown display id - harmless no-op
+		warn_unknown_display_id(spell_id);
+		return; // unknown display id - nothing to draw, but no longer silent about it
 	}
 	play_volley(it->second, it->first, spell_id, dir, from_x, from_y, to_x, to_y, launch_height,
 	            std::max(0.0, delay_seconds), variant, true, play_launch_sound, block_width_tiles,
@@ -1808,7 +1853,8 @@ void spell_player::cast_beat(std::string_view spell_id, hb::shared::game::direct
 	const auto it = m_defs.find(std::string(spell_id));
 	if (it == m_defs.end())
 	{
-		return; // unknown display id - harmless no-op
+		warn_unknown_display_id(spell_id);
+		return; // unknown display id - nothing to draw, but no longer silent about it
 	}
 	const spell_def& def = it->second;
 	if (play_launch_sound)
@@ -1932,9 +1978,17 @@ void spell_player::cast_end_burst(std::string_view spell_id, hb::shared::game::d
                                   double delay_seconds, double block_width_tiles, double block_height_tiles)
 {
 	const auto it = m_defs.find(std::string(spell_id));
-	if (it == m_defs.end() || !it->second.end_burst.enabled)
+	if (it == m_defs.end())
 	{
-		return; // unknown display id, or a spell whose cast simply stops - both harmless no-ops
+		warn_unknown_display_id(spell_id);
+		return; // unknown display id - nothing to draw, but no longer silent about it
+	}
+	if (!it->second.end_burst.enabled)
+	{
+		// A RESOLVED spell that simply has no climax. Split out from the unknown-id case above and left
+		// SILENT on purpose: authoring no end_burst is the common, correct state (only blizzard carries
+		// one), so warning here would bury the fault the branch above exists to report.
+		return;
 	}
 	const spell_def& def = it->second;
 	// THE SIZE IS THE SERVER'S when the server states one. Every other extent of a resolved cast is

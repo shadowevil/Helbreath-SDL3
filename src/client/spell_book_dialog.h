@@ -37,6 +37,10 @@ struct spell_book_entry
 	int circle = 0;    // 0-9; which page of the book the row sits on
 	int mana = 0;      // the cast cost, drawn at the right of the row (0 = costs nothing, drawn blank)
 	int required_int = 0; // the INT that bought it; 0 = no requirement
+	// The SPI the spell demands; 0 = no requirement, which is every spell but the resurrection line today.
+	// It rides beside required_int because the server gates on BOTH and, until the cache row carried this,
+	// the book showed a spirit-gated spell as castable and the cast gate refused it.
+	int required_spirit = 0;
 	hb::shared::game::damage_element element = hb::shared::game::damage_element::none;
 	// Why this row cannot be cast right now. A locked row is drawn GREY WITH ITS REASON and never
 	// hidden: losing the INT disables a spell, it never unlearns it (4.17), so a row that disappeared

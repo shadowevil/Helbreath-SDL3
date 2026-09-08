@@ -34,6 +34,9 @@
 - world.db 0097 seeds Hold Person, Paralyze, Berserk and Inhibition Casting, with four status rows and Cancellation extended to nine removals.
 - world.db 0095/0098 seed Earth Shock Wave (the strongest spell in the game at 208.6 per target), Earthworm Strike, Absolute Magic Protection (total magic immunity) and Celebrating Light - the catalogue's first spell that does nothing mechanical.
 - world.db 0096 adds `spells.required_spirit`, `status_effects.breaks_on_damage` and `spell_outcomes.required_skill_level` as dormant forward slots.
+- Migrations 0100-0103 complete the catalogue at **64 spells**: Confusion, Mass Confusion, Confuse Language, Invisibility, Detect Invisibility, Possession, Armor Break, Stamina Drain, Recall, Summon Creature, Resurrection, Scan, and the four Illusions.
+- `status_effects` gains `cast_success_modifier_pct`, `jumbles_chat`, `hides_from_enemies`, `inverts_movement` and `disguises_factions`.
+- Summon Creature carries 1999's ten-creature ladder as one weighted `roll_group` (slime 30% down to cyclops 0.5%), with `required_skill_level` authored into the dormant forward slot.
 
 **Changed**
 - Ice Strike, Mass Ice Strike and Mass Magic Missile became real multi-strike volleys (0073): every projectile the player sees is now a hit that happened, where before a shower of art applied a single roll.
@@ -74,6 +77,10 @@
 - Both poison descriptions moved with the magnitudes, which is the rule 0089 exists to enforce.
 - `earthworm_strike.beat_step_ms` 28 -> 0: the art authors neither a projectile nor a spawn point, so nothing crosses the ground (0098).
 - Berserk's damage factor 1.5 -> 2.0 (0099), matching 1999's `iAP_SM *= 2`. The 1.5 was authored only because the real read was believed absent - it lifts the status flag into a local bool 350 lines before spending it, so a search for the status array missed it. Both descriptions moved with the number.
+- Confusion's modifier is seeded at -100 rather than a value the roll's own clamp would silently discard: the INT term gives up to 75 points of headroom, so anything weaker than -76 is a no-op against a maxed caster.
+- Earth Shock Wave draws one line instead of three: its corridor moved to the new `direct_only` beat mode, taking a measured cast from 24 drawn tiles to 6.
+- Both Illusion Movement spells take an authored 20 s duration; `Magic.cfg` gives them 0, which the boot validator drops outright rather than applying - they would have been silent no-ops, not short spells.
+- `status_effect.chilled`, `.poison` and `.burn` no longer print raw `{slow_pct}` and `{tick_interval}` tokens at players.
 
 ### Server (login/world)
 
@@ -122,6 +129,9 @@
 - `resurrect_offer` / `resurrect_answer` / `spell_scan_result` packets, each sent to exactly one player and never broadcast.
 - `notice_code::status_forbids` (21), covering the cast, attack and pickup gates, which had all been refusing silently.
 - A `combat.spells` config block: the summon cap, the summon lifetime fallback, the revive fraction and the offer window all moved out of C++ constants.
+- `outcome_kind::steal_ground_item` and `damage_durability`; `emits_beats` mode 3 `direct_only`, drawing an outcome's impact tiles and not the tiles splashed around them.
+- Invisibility is enforced in the entity streamer - a concealed subject is never streamed to an enemy, so a modified client cannot render it.
+- `cache_service::self_test_status_effect_projection`: ten assertions walking a synthetic record through projection, serialization and parse, pinning that a seeded column reaches the bytes a client reads.
 
 **Changed**
 - A corridor outcome honours `radius` as a per-step splash, unioned with the 1999 plus rather than added to it, since a corridor's duplicate tiles are applied rather than de-duplicated.
@@ -195,6 +205,10 @@
 - A standing resurrection offer survived the Revive button, so a player who died again inside the window could be raised off an offer cast on an earlier death - possibly on a different map. Its re-validation could not catch it, because every term it checks is true again by then.
 - `spells.castable_in_no_damage_zone` was migrated in 0081 with eleven rows seeded and NEVER LOADED - the whole source tree held one mention of it, a comment. Cancellation had been refused in no-damage zones exactly as if the migration had never applied.
 - The berserk self-test asserted a 1.5 factor after 0099 shipped 2.0 and could not fail, because it read no row; it now reads the shipped row.
+- Safe attack mode's self-skip tested the spell's category rather than whether an outcome could HARM its subject, so every self-cast Cancellation was dropped silently for every player.
+- A zero-durability item still contributed defence and weapon damage while sitting in an equipped slot; broken gear is now unequipped at world entry and contributes nothing anywhere.
+- `cache_service::load_status_effects` never projected `disguises_factions` or `inverts_movement`, so both shipped as 0 and all four Illusion spells landed inert - the fourth instance of a migrated, seeded column that nothing read.
+- Eleven comments and log messages named "world.db 0100" as the source of four columns that arrive in 0101.
 
 ### Client
 
@@ -250,6 +264,9 @@
 - `composite`: the entity's own art re-drawn additively over itself per layer - body, hair and every worn piece - which is what produces the sheen a flat colour cannot.
 - `translucent` plus a `casts_shadow` flag, so an invisible body casts no shadow as in the original.
 - `renderer::draw_tinted_subtractive`, a run-time-composed SDL blend that warns once and draws nothing if a backend refuses it.
+- Illusion and Mass Illusion: while the local player carries the status, every entity's nameplate reads as their own faction - colour, faction line and criminal name line from one identity rather than three independent reads.
+- Illusion Movement and Mass Illusion Movement: the walk goal is reflected through the player, applied at the two player-intent sites only, so a re-path after a server correction is never inverted.
+- `spell_player`'s four cast entry points log a one-shot warning per unknown display id instead of returning silently.
 
 **Fixed**
 - Spell aim now runs the entity pick for every spell, not just entity-targeted ones, and sends that entity's own tile: the cursor's tile sat 1-2 tiles north of a humanoid's silhouette on 63% of its pickable rows, which made a radius-0 ward a total miss.
@@ -310,6 +327,9 @@
 - The spell book page shows 8 rows instead of 7 (+38 px of panel). Eight is the deepest any circle reaches across the full 64-spell catalogue, so in practice no circle scrolls. Nothing was condensed because nothing was recoverable: the two text lines already sit flush and a row's only slack is 8 px of padding.
 - The spell book wheel is region-aware - over an overflowing list it scrolls that list, over the circle strip or a list that fits it changes circle, neither wrapping.
 - `apply_cast_notice` treats `safe_mode_forbids` as an aim refusal, holding the spell armed so recovery costs a toggle and a click rather than a second wind-up.
+- Berserk's composite multiplier is sampled from `circle_berserk`, the spell's own cast art, putting the added light's hue at 29.4 deg against the art's 29.3 - matched by construction rather than by judgement.
+- Earthworm Strike holds its closed-mouth final frame for an authored 400 ms; Inhibition Casting's two sheets pivot down 15px (a deliberate change - the pivots matched 1999 exactly beforehand).
+- Escape no longer teleports; Recall is the spell that does.
 
 **Removed**
 - `"name"` from all 66 `data/spells.json` entries and from `spell_player::spell_entry` / `spell_def`.

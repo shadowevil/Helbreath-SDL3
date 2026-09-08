@@ -60,6 +60,8 @@ std::string lock_reason(spell_lock lock)
 	{
 	case spell_lock::insufficient_int:
 		return localized("spell.locked.insufficient_int");
+	case spell_lock::insufficient_spirit:
+		return localized("spell.locked.insufficient_spirit");
 	case spell_lock::none:
 	default:
 		return {};
@@ -97,6 +99,17 @@ std::string required_int_line(int required_int)
 	}
 	std::string text = localized("spell.tooltip.required_int");
 	inject(text, "{n}", std::to_string(required_int));
+	return text;
+}
+
+std::string required_spirit_line(int required_spirit)
+{
+	if (required_spirit <= 0)
+	{
+		return {};
+	}
+	std::string text = localized("spell.tooltip.required_spirit");
+	inject(text, "{n}", std::to_string(required_spirit));
 	return text;
 }
 

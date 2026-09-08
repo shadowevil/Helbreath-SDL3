@@ -219,6 +219,39 @@ enum class outcome_kind : std::uint16_t
 	// server-side; our localization splits by ORIGIN, so the server sends numbers plus the entity id and
 	// the client composes them from a lang.json template.
 	scan_vitals = 13,
+	// PULL THE TOP GROUND ITEM OFF A TILE INTO THE CASTER'S BAG (Possession, #26 - spells.md 4.50 item 29).
+	// The user: *"takes any top ground item and pulls it into their inventory as if they were standing on
+	// the tile and using pickup. This includes when another player is standing on said item. It's like a
+	// thief spell."*
+	//
+	// NOT MIND CONTROL, and the name is the 1999 spell's, not a description of what it does. It is a REMOTE
+	// PICKUP, and it takes the ordinary pickup path rather than a second one - the same code that answers
+	// bag caps, stack merging, currency exemption, durability restoration and the ground-item broadcast. A
+	// spell that minted its own copy of that would drift from it within a month.
+	//
+	// IT IS ITS OWN KIND RATHER THAN A create_item BECAUSE IT MOVES AN INSTANCE THAT ALREADY EXISTS.
+	// create_item mints something out of nothing and is audited as such; this takes a specific ground
+	// instance, with its own wear and quantity, and destroys it exactly where it stood.
+	//
+	// IT ACTS ON A TILE, NOT ON A VICTIM. The tile is the whole target - "including when another player is
+	// standing on said item" is the user saying occupancy is irrelevant - so it resolves above the occupant
+	// loop, in the same place a tile-targeted create_item does, and works on empty ground.
+	steal_ground_item = 14,
+	// SHATTER DURABILITY ON A VICTIM'S WORN GEAR (Armor Break, #66 - spells.md 4.50 item 31). The user:
+	// *"This deals a small amount of damage but deals 25% total per item durability on 3 random items. So 4
+	// strikes of this can potentially strip an item off of the player."*
+	//
+	// TWO NUMBERS, AND BOTH ARE EXISTING COLUMNS: magnitude is the PERCENT OF MAXIMUM durability taken off
+	// each piece (so "25% total per item"), and quantity is HOW MANY worn pieces are picked at random. The
+	// damage half is a separate `damage` row on the same spell, which is why this kind carries no damage of
+	// its own - "a small amount of damage" is a damage outcome and does not need a second spelling.
+	//
+	// THE BREAK IS NOT ITS BUSINESS. An item worn to zero unequips itself, and that is a SYSTEM rule at the
+	// point durability reaches zero (the user, 2026-09-08: "The auto-unequip should be at system level
+	// because we don't want players walking around with broken armor and still using them"). This outcome
+	// simply spends durability through the same wear path ordinary combat does and inherits the rule; it
+	// must never re-implement it.
+	damage_durability = 15,
 };
 
 // WHY A GROUND-FIELD CELL WENT AWAY (ground_field_vanished.reason, design/plans/ground_fields.md 8).

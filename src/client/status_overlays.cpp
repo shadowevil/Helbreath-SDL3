@@ -8,6 +8,8 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <format>
+#include <string>
 #include <vector>
 
 namespace hb::client
@@ -71,6 +73,9 @@ constexpr int max_body_alpha = 255;
 // An "overlay" is authored as [r, g, b, a]; alpha is required rather than defaulted, because it is the
 // strength knob and a silent 255 would flatten the entity to a solid cutout.
 constexpr std::size_t overlay_channel_count = 4;
+// An "aura_tint" is [r, g, b] and has NO alpha: it is a colour-mod on the aura sheet, so the sheet's own
+// alpha still decides how solid the ring is and a fourth channel would have nothing to mean.
+constexpr std::size_t aura_tint_channel_count = 3;
 constexpr std::size_t channel_r = 0;
 constexpr std::size_t channel_g = 1;
 constexpr std::size_t channel_b = 2;
@@ -222,7 +227,30 @@ bool status_overlays::load(asset_archives& archives)
 			log::warning("statuses: '{}' names an unknown aura_anchor '{}' - kept at '{}'", name, anchor,
 			             anchor_ground);
 		}
-		if (!entry.treats_body() && entry.aura_anchor == status_aura_anchor::ground)
+		// THE AURA'S OWN COLOUR-MOD, three channels and no alpha: it is a colour-mod on a sheet, not a
+		// layer laid over one, so there is no strength knob to author - the sheet's own alpha is still
+		// the sheet's. Optional, and absent on every status but the one that shares its ring with
+		// another (see status_overlay::aura_tint). A malformed value is called out and skipped rather
+		// than half-applied, exactly as `overlay` is.
+		const auto tint_found = record.find("aura_tint");
+		if (tint_found != record.end())
+		{
+			if (!tint_found->is_array() || tint_found->size() < aura_tint_channel_count)
+			{
+				log::warning("statuses: '{}' authors a malformed aura_tint (want [r,g,b]) - ignored", name);
+			}
+			else
+			{
+				entry.has_aura_tint = true;
+				entry.aura_tint = color{channel_of(*tint_found, channel_r), channel_of(*tint_found, channel_g),
+				                        channel_of(*tint_found, channel_b), 255};
+			}
+		}
+		// AN AURA TINT COUNTS AS AUTHORING SOMETHING. Without it in this test a record that tints only the
+		// ring - which is exactly what a status sharing another's sheet wants - would be reported as empty
+		// and dropped, and the shared aura would then be indistinguishable from the one it borrows.
+		if (!entry.treats_body() && !entry.has_aura_tint &&
+		    entry.aura_anchor == status_aura_anchor::ground)
 		{
 			// A record that authors NOTHING is the one shape that is always a mistake: it changes no
 			// pixel, and the file exists for nothing else. Say which status rather than dropping it
@@ -238,13 +266,21 @@ bool status_overlays::load(asset_archives& archives)
 		entry.fade_out_seconds =
 			std::max(min_fade_ms, record.value("fade_out_ms", default_fade_out_ms)) / milliseconds_per_second;
 		m_overlays.insert_or_assign(name, entry);
+		// THE WHOLE RECORD ON ONE LINE, aura tint included. It is the only way to confirm from a running
+		// client that an authored value actually arrived, and a record whose ONLY content is an aura tint
+		// (absolute_magic_protection) read as an empty entry until the tint was printed here.
+		const std::string tint_text =
+			entry.has_aura_tint ? std::format(" tint({},{},{})", entry.aura_tint.r, entry.aura_tint.g,
+			                                  entry.aura_tint.b)
+			                    : std::string{};
 		log::debug("status '{}': {} rgba({},{},{},{}) offset({},{},{}) body_alpha {} shadow {} "
-		           "priority {} fade {:.0f}/{:.0f} ms, aura {}",
+		           "priority {} fade {:.0f}/{:.0f} ms, aura {}{}",
 		           name, spelling_of(entry.model), entry.overlay.r, entry.overlay.g, entry.overlay.b,
 		           entry.overlay.a, entry.offset_r, entry.offset_g, entry.offset_b, entry.body_alpha,
 		           entry.casts_shadow, entry.priority, entry.fade_in_seconds * milliseconds_per_second,
 		           entry.fade_out_seconds * milliseconds_per_second,
-		           entry.aura_anchor == status_aura_anchor::overhead ? anchor_overhead : anchor_ground);
+		           entry.aura_anchor == status_aura_anchor::overhead ? anchor_overhead : anchor_ground,
+		           tint_text);
 	}
 	log::info("statuses: loaded {} status presentation record(s)", m_overlays.size());
 	return true;

@@ -27,6 +27,11 @@ enum class spell_lock : std::uint8_t
 {
 	none = 0,          // castable
 	insufficient_int,  // the INT requirement is no longer met
+	// THE SPI REQUIREMENT IS NOT MET. A separate value and not a shared "a stat is too low", because the
+	// row's whole job is to say WHICH point to put back: a reason that named no stat would leave the
+	// player re-reading the tooltip to find out what disabled the spell they own. Ranked BELOW
+	// insufficient_int where both are violated - see the derivation in in_game_screen's book build.
+	insufficient_spirit,
 };
 
 // The element's display name ("Fire"), or "" for damage_element::none - which the row and the tooltip
@@ -42,6 +47,10 @@ enum class spell_lock : std::uint8_t
 [[nodiscard]] std::string mana_line(int mana);
 [[nodiscard]] std::string element_line(hb::shared::game::damage_element which);
 [[nodiscard]] std::string required_int_line(int required_int);
+// The SPI requirement row, the twin of required_int_line. "" when the spell has no SPI gate, which is
+// every spell but the resurrection line today - so the row simply does not appear on the others rather
+// than printing a zero.
+[[nodiscard]] std::string required_spirit_line(int required_spirit);
 
 // A duration in MILLISECONDS (which is what the spell cache and every spell message carry) rendered as
 // the text a tooltip shows: "2 seconds". Whole seconds where they divide, one decimal otherwise, and the

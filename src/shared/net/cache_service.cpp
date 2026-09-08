@@ -9,11 +9,14 @@
 
 #include <algorithm>
 #include <array>
+#include <initializer_list>
 #include <map>
 #include <set>
+#include <string>
 #include <string_view>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace hb::shared::net
 {
@@ -336,6 +339,11 @@ using hb::shared::db::cell_text;
 		row.category = static_cast<std::uint16_t>(cell_int(record, "category"));
 		row.required_int = static_cast<std::uint16_t>(cell_int(record, "required_int"));
 		row.required_level = static_cast<std::uint16_t>(cell_int(record, "required_level"));
+		// THE THIRD GATE. spell_service.cpp reads this same column at the cast gate; until it was projected
+		// the book had two of the three requirements and drew a spirit-gated spell as castable, which the
+		// gate then refused. Projected for the same reason required_int is - so the row can grey itself and
+		// say why - and enforced in exactly one place, which is still the server.
+		row.required_spirit = static_cast<std::uint16_t>(cell_int(record, "required_spirit"));
 		row.mana_cost = static_cast<std::int32_t>(cell_int(record, "mana_cost"));
 		row.learn_cost = static_cast<std::int32_t>(cell_int(record, "learn_cost"));
 		row.circle = static_cast<std::uint16_t>(cell_int(record, "circle"));
@@ -370,6 +378,49 @@ using hb::shared::db::cell_text;
 	std::sort(rows.begin(), rows.end(),
 	          [](const spell_cache_row& a, const spell_cache_row& b) { return a.id < b.id; });
 	return rows;
+}
+
+// ONE world.db `status_effects` RECORD PROJECTED ONTO ITS CACHE ROW, factored out of the loader below so
+// it can be driven with SYNTHETIC records and no database at all. That seam exists for a reason:
+// cache_service::self_test_status_effect_projection pins it, and this projection is precisely the step
+// the two illusion flags were missing from while every other hop on their path - the struct field, the
+// codec, the column, the seeded row and the client's read - was present and correct.
+//
+// `magic_protection_pct` arrives ALREADY LOOKED UP because world.db 0078 moved it off this table onto
+// status_effect_damage_modifiers; everything else is read straight off the record.
+[[nodiscard]] status_effect_cache_row project_status_effect_row(const hb::shared::db::row& record,
+                                                                int magic_protection_pct)
+{
+	status_effect_cache_row row;
+	row.id = static_cast<std::uint16_t>(cell_int(record, "id"));
+	row.internal_name = cell_text(record, "internal_name");
+	row.display_id = cell_text(record, "display_id"); // absent column / NULL -> "" = no aura drawn
+	row.positive = static_cast<std::uint8_t>(cell_int(record, "positive") != 0 ? 1 : 0);
+	row.defense_bonus = static_cast<std::int32_t>(cell_int(record, "defense_bonus"));
+	// clamped to the same range the resolver applies, so the number a tooltip shows and the number a
+	// hit is multiplied by can never disagree. SILENT here on purpose: an out-of-range row is warned
+	// about ONCE at boot by spell_service, and this loader re-runs on every cache recheck timer - the
+	// same fault repeated every few seconds would train the reader to ignore it.
+	row.magic_protection_pct = static_cast<std::uint16_t>(
+		std::clamp(magic_protection_pct, hb::shared::game::magic_protection_pct_none,
+		           hb::shared::game::magic_protection_pct_immune));
+	// THE TWO ILLUSION FLAGS (world.db `inverts_movement` 0101, `disguises_factions` 0103; spells.md 4.50
+	// items 25-28). protocol.h says of both "Both mirror a world.db status_effects column of the same
+	// name" - this is that mirror, and until it was written the fields shipped as their struct default 0
+	// forever and all four Illusion spells landed completely inert.
+	//
+	// NO PRESENCE TEST, and that is an argument rather than an omission. The SELECT is a `*`, so a column
+	// a not-yet-migrated world.db lacks is simply absent from the record and cell_int answers 0 - and 0 is
+	// exactly the pre-migration meaning of both flags, "nobody is deceived". This is the same reasoning
+	// spell_service.cpp makes for its own four boolean columns, and it is NOT the reasoning the FACTOR
+	// columns there get: a factor's neutral value is 1.0, which is not its type's zero, so those are
+	// presence-tested. A boolean whose neutral value IS zero needs nothing.
+	//
+	// Normalized to 0/1 rather than passed through: world.db CHECKs both columns IN (0, 1), but the wire
+	// field is a boolean and a database older than a CHECK must not be able to put a 2 on it.
+	row.disguises_factions = static_cast<std::uint8_t>(cell_int(record, "disguises_factions") != 0 ? 1 : 0);
+	row.inverts_movement = static_cast<std::uint8_t>(cell_int(record, "inverts_movement") != 0 ? 1 : 0);
+	return row;
 }
 
 // the STATUS catalog the client cache carries (design/plans/spells.md 4.39). This resource is what turns
@@ -412,25 +463,13 @@ using hb::shared::db::cell_text;
 	std::vector<status_effect_cache_row> rows;
 	for (const hb::shared::db::row& record : world.select("status_effects", {}, {}))
 	{
-		status_effect_cache_row row;
-		row.id = static_cast<std::uint16_t>(cell_int(record, "id"));
-		row.internal_name = cell_text(record, "internal_name");
-		row.display_id = cell_text(record, "display_id"); // absent column / NULL -> "" = no aura drawn
-		row.positive = static_cast<std::uint8_t>(cell_int(record, "positive") != 0 ? 1 : 0);
-		row.defense_bonus = static_cast<std::int32_t>(cell_int(record, "defense_bonus"));
-		// clamped to the same range the resolver applies, so the number a tooltip shows and the number a
-		// hit is multiplied by can never disagree. SILENT here on purpose: an out-of-range row is warned
-		// about ONCE at boot by spell_service, and this loader re-runs on every cache recheck timer - the
-		// same fault repeated every few seconds would train the reader to ignore it.
-		//
 		// SPARSE: a status with no `magic` row protects against nothing, which is the default and the safe
 		// direction - never immunity.
 		const auto protection = magic_protection_by_status.find(static_cast<int>(cell_int(record, "id")));
-		row.magic_protection_pct = static_cast<std::uint16_t>(std::clamp(
-			protection != magic_protection_by_status.end() ? protection->second
-			                                              : hb::shared::game::magic_protection_pct_none,
-			hb::shared::game::magic_protection_pct_none, hb::shared::game::magic_protection_pct_immune));
-		rows.push_back(std::move(row));
+		rows.push_back(project_status_effect_row(record,
+		                                         protection != magic_protection_by_status.end()
+		                                             ? protection->second
+		                                             : hb::shared::game::magic_protection_pct_none));
 	}
 	std::sort(rows.begin(), rows.end(),
 	          [](const status_effect_cache_row& a, const status_effect_cache_row& b) { return a.id < b.id; });
@@ -562,5 +601,116 @@ std::vector<cache_update> cache_service::recheck(hb::shared::db::database& world
 	}
 	return updates;
 }
+
+#ifdef DEF_CLAUDE_TESTING
+bool cache_service::self_test_status_effect_projection()
+{
+	bool ok = true;
+	const auto check = [&ok](bool condition, const char* what)
+	{
+		if (condition)
+		{
+			hb::log::info("self-test ok: {}", what);
+		}
+		else
+		{
+			hb::log::error("self-test FAIL: {}", what);
+			ok = false;
+		}
+	};
+
+	// one synthetic status_effects record; `set` adds a column, and a column simply left out of the map is
+	// EXACTLY what world.db's SELECT * yields on a database the migration has not reached yet.
+	const auto seeded = [](std::initializer_list<std::pair<const char*, std::int64_t>> columns)
+	{
+		hb::shared::db::row record;
+		record["id"] = static_cast<std::int64_t>(17);
+		record["internal_name"] = std::string("illusion_movement");
+		record["display_id"] = std::string("aura_illusion");
+		record["positive"] = static_cast<std::int64_t>(0);
+		record["defense_bonus"] = static_cast<std::int64_t>(3);
+		for (const auto& [name, flag] : columns)
+		{
+			record[name] = flag;
+		}
+		return record;
+	};
+	constexpr int protection_none = hb::shared::game::magic_protection_pct_none;
+
+	// --- THE PRE-MIGRATION RECORD, WHICH IS THE WHOLE NO-PRESENCE-TEST ARGUMENT ---
+	//
+	// Neither column exists on a world.db older than 0101 / 0103. The projection must answer 0 for both,
+	// because 0 is not merely "the default" - it is the pre-migration BEHAVIOUR, "nobody is deceived".
+	// This is the assertion that says the two reads are safe without a record.find() guard, and it is the
+	// line that would fail first if a later edit made either flag's neutral value something other than 0.
+	const status_effect_cache_row unmigrated = project_status_effect_row(seeded({}), protection_none);
+	check(unmigrated.disguises_factions == 0 && unmigrated.inverts_movement == 0,
+	      "status projection: a record missing both illusion columns reads 0 (the pre-migration meaning)");
+
+	// --- AND A SEEDED 1 REACHES THE ROW, WHICH IS THE BUG THIS TEST WAS WRITTEN FOR ---
+	//
+	// Pinned SEPARATELY per flag, in both directions, because the failure the loader actually had was not
+	// a wrong value - it was no read at all, and a single both-flags-set case would also pass if one of
+	// the two reads were later deleted or if both were wired to the same column.
+	const status_effect_cache_row disguise =
+		project_status_effect_row(seeded({{"disguises_factions", 1}, {"inverts_movement", 0}}),
+		                          protection_none);
+	check(disguise.disguises_factions == 1 && disguise.inverts_movement == 0,
+	      "status projection: a seeded disguises_factions reaches the cache row, and only it");
+	const status_effect_cache_row mirrored =
+		project_status_effect_row(seeded({{"disguises_factions", 0}, {"inverts_movement", 1}}),
+		                          protection_none);
+	check(mirrored.inverts_movement == 1 && mirrored.disguises_factions == 0,
+	      "status projection: a seeded inverts_movement reaches the cache row, and only it");
+	const status_effect_cache_row honest =
+		project_status_effect_row(seeded({{"disguises_factions", 0}, {"inverts_movement", 0}}),
+		                          protection_none);
+	check(honest.disguises_factions == 0 && honest.inverts_movement == 0,
+	      "status projection: an explicitly 0 illusion column stays 0");
+
+	// A value world.db's CHECK forbids but an older database can still hold. The wire field is a boolean;
+	// anything non-zero must arrive as exactly 1 rather than travelling as itself.
+	const status_effect_cache_row odd =
+		project_status_effect_row(seeded({{"disguises_factions", 2}, {"inverts_movement", -1}}),
+		                          protection_none);
+	check(odd.disguises_factions == 1 && odd.inverts_movement == 1,
+	      "status projection: a non-zero illusion column normalizes to exactly 1");
+
+	// --- THE SIX FIELDS THAT WERE ALREADY THERE, so appending two did not disturb a neighbour ---
+	check(disguise.id == 17 && disguise.internal_name == "illusion_movement" &&
+	          disguise.display_id == "aura_illusion" && disguise.positive == 0 &&
+	          disguise.defense_bonus == 3,
+	      "status projection: the six pre-existing fields still project unchanged");
+	const status_effect_cache_row protected_row = project_status_effect_row(seeded({}), 250);
+	check(protected_row.magic_protection_pct == hb::shared::game::magic_protection_pct_immune,
+	      "status projection: magic protection is still clamped to the resolver's range");
+
+	// --- THE LAST HOP: THE BYTES A CLIENT ACTUALLY PARSES ---
+	//
+	// The projection being right is only half the path. This runs the row through the same codec the cache
+	// blob uses and reads it back, so the two flags are pinned at their real offsets - appended after
+	// magic_protection_pct, two trailing u8. A codec edit that inserted a field ahead of them, or dropped
+	// one of the two reads, would leave the loader correct and the client still deceived by nothing.
+	status_effect_cache_row both = disguise;
+	both.inverts_movement = 1;
+	both.magic_protection_pct = 40;
+	const std::vector<status_effect_cache_row> parsed =
+		parse_status_effects_blob(serialize_status_effects_blob({both}));
+	check(parsed.size() == 1, "status blob: one row in, one row out");
+	if (parsed.size() == 1)
+	{
+		check(parsed.front().disguises_factions == 1 && parsed.front().inverts_movement == 1,
+		      "status blob: both illusion flags survive the round trip to the client's parser");
+		check(parsed.front().id == both.id && parsed.front().internal_name == both.internal_name &&
+		          parsed.front().display_id == both.display_id &&
+		          parsed.front().positive == both.positive &&
+		          parsed.front().defense_bonus == both.defense_bonus &&
+		          parsed.front().magic_protection_pct == both.magic_protection_pct,
+		      "status blob: every field ahead of the two flags keeps its offset");
+	}
+
+	return ok;
+}
+#endif
 
 } // namespace hb::shared::net
