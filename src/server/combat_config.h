@@ -122,6 +122,35 @@ struct spell_tuning
 	// exists to prevent. Generous on purpose - long enough to fight beside, short enough that a logged-out
 	// player leaves nothing behind for more than a minute. Must be positive.
 	int summon_default_lifetime_ms = 60000;
+	// --- THE THREE PET DIALS (user, 2026-09-08: *"should follow the summoner at least 2 tiles in toe"*) ---
+	//
+	// HOW CLOSE A SUMMON HEELS, in tiles (Chebyshev). It closes the gap only while it stands FURTHER than
+	// this from its summoner, so this is both the trailing distance and the stopping distance. The user's
+	// "at least 2 tiles" is the SEED, not the rule - 1999 closed at a gap of 3 or more
+	// (reference/original/HGServer/Game.cpp:10366), which is the same 2-tile heel read from the other end.
+	// It is a feel number before it is a balance one: too small and the pet treads on its owner's heels in
+	// every doorway, too large and it arrives after the fight. 0 is legal and means "stand on top of me"
+	// (it still cannot share the tile - see the yield rule in handle_move); negative is not.
+	int summon_follow_distance_tiles = 2;
+	// HOW FAR FROM ITS SUMMONER A SUMMON WILL CHASE before it breaks off and heels again. This is the
+	// summon's leash, and it deliberately REPLACES the creature leash for a summon: an ordinary creature
+	// is anchored to its spawn tile, and a pet anchored to the tile it was conjured on would run home
+	// while its owner walked away - which is the opposite of a pet. Seeded at the default creature
+	// chase_distance so a summon ranges no further than the monster it was rolled from. Must be positive:
+	// 0 would break the chase off on the tick it started.
+	int summon_leash_tiles = 12;
+	// THE FLOOR BETWEEN TWO INHERITED TARGETS, in milliseconds. A summoner attacking two things in turn
+	// would otherwise flip their pet's target on every swing and it would close on neither. It gates
+	// inheritance ONLY - the summon's own aggro and its retaliation are untouched. 0 is legal and means
+	// "always take the newest thing my owner touched", which is a legitimate (twitchier) setting.
+	int summon_retarget_delay_ms = 1500;
+	// DOES A SUMMON DEFEND ITS SUMMONER? The user asked for *"should attack what the summoner attacks"*
+	// and did NOT name the other half - something attacking the SUMMONER. Shipped ON, because a bodyguard
+	// that watches its owner get hit is not a bodyguard, but shipped as a SWITCH rather than as a rule
+	// precisely because it is the half nobody asked for: if it turns out to make summons feel like they
+	// have a mind of their own, it goes off in worldserver.json rather than in a rebuild. Off leaves
+	// inheritance purely offensive (the summon takes what its owner attacks and nothing else).
+	bool summon_defends_summoner = true;
 	// THE HP A RESURRECTED PLAYER STANDS UP WITH, as a fraction of their maximum. HALF is 1999's number on
 	// both of its resurrection paths (Game.cpp:19981 for the spell, 46886 for the wand) and is the whole of
 	// what makes the spell weaker than walking home: the Revive button gives FULL hp at the town spawn,

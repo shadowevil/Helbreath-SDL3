@@ -132,6 +132,9 @@
 - `outcome_kind::steal_ground_item` and `damage_durability`; `emits_beats` mode 3 `direct_only`, drawing an outcome's impact tiles and not the tiles splashed around them.
 - Invisibility is enforced in the entity streamer - a concealed subject is never streamed to an enemy, so a modified client cannot render it.
 - `cache_service::self_test_status_effect_projection`: ten assertions walking a synthetic record through projection, serialization and parse, pinning that a seeded column reaches the bytes a client reads.
+- Summoned creatures are pets: owned by the summoner's CHARACTER id (durable across a relog), heeling in a new `ai_state::follow`, and inheriting their summoner's target off both `apply_health_delta` overloads - the funnel every one of the five ways to engage passes through, where a hook in the attack handler would have caught the swing and silently missed every spell.
+- A summon YIELDS its tile when its summoner's step is blocked by it, rather than the one-body-per-tile invariant being bent - so a follower cannot trap its owner in a doorway.
+- `combat.spells.summon_follow_distance_tiles` (2), `summon_leash_tiles` (12), `summon_retarget_delay_ms` (1500) and `summon_defends_summoner` (true), each range-checked and keeping its seed with a warning on bad data.
 
 **Changed**
 - A corridor outcome honours `radius` as a per-step splash, unioned with the 1999 plus rather than added to it, since a corridor's duplicate tiles are applied rather than de-duplicated.
@@ -179,6 +182,7 @@
 
 **Removed**
 - `spell_arm_aim_window_ms` (2000 ms) and `cast_expire_seconds`: an armed cast lasts until it is cast or cancelled rather than decaying, with a comment at the constant's old site recording that a channeled spell would bound itself by its own channel duration and that nothing is channeled today.
+- `npc::summoner_id`, the object-id copy of the ownership link, which no rule read and which went stale the moment its owner relogged.
 
 **Fixed**
 - `spell_outcomes.radius` was silently ignored on corridor outcomes - `collect_line_tiles` never received the outcome, so an authored splash was unreachable.
@@ -209,6 +213,10 @@
 - A zero-durability item still contributed defence and weapon damage while sitting in an equipped slot; broken gear is now unequipped at world entry and contributes nothing anywhere.
 - `cache_service::load_status_effects` never projected `disguises_factions` or `inverts_movement`, so both shipped as 0 and all four Illusion spells landed inert - the fourth instance of a migrated, seeded column that nothing read.
 - Eleven comments and log messages named "world.db 0100" as the source of four columns that arrive in 0101.
+- A resisted NON-DAMAGE outcome failed in complete silence across **twelve** call sites on the cast and field-tick paths - Scan, heal, apply/remove status, restore, drain, teleport, durability and create item, three of which did not even log. All now send `spell_hit` with `spell_hit_result::resisted`, which the client already renders.
+- `remove_status` never read `spell_outcomes.chance_pct` on either path, so an authored 50% Cancellation would have dispelled every time. Inert on current data (all 16 rows carry 100) - the FIFTH instance of a seeded column that nothing read.
+- A summon would have hunted its own summoner if that summoner was a criminal: `compute_relationship` reads a criminal player as an enemy to a same-faction creature, so matching factions never covered it.
+- A summon caught in its owner's own splash would have turned the whole pack on them - the damage funnel reports a player standing in their own field as both source and victim.
 
 ### Client
 

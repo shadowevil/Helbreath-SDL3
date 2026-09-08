@@ -1310,6 +1310,18 @@ void world_runtime::handle_move(client_session& session, const hb::shared::net::
 	//    (Swap/follow stalls build on this.)
 	if (tile_occupied(session.map_name, request.to_x, request.to_y, session.entity.id()))
 	{
+		// --- THE CLASSIC PET BUG, AND WHY THE INVARIANT IS NOT THE THING THAT GIVES (user, 2026-09-08) ---
+		//
+		// A follower that parks in a doorway walls its owner in. The tempting fix is to let a summon share
+		// a tile with its summoner, and that is the wrong half to bend: one body per tile is what the move
+		// validator, the creature settle test, tile_occupied and the spell step-occupancy rule all rest
+		// on, and two entities on one tile would surface as four unrelated bugs somewhere else.
+		//
+		// So the STEP IS STILL REFUSED - and blocked_entity is precisely the reject the client is licensed
+		// to re-path on, which is what makes this work. What changes is that the summon is told to get out
+		// of the way NOW, so the retry a moment later finds the tile free. A pet yields to its owner; it
+		// does not phase through them.
+		nudge_summon_aside(session, request.to_x, request.to_y, now);
 		reject(hb::shared::net::move_reject_reason::blocked_entity);
 		return;
 	}
@@ -3538,6 +3550,31 @@ bool world_runtime::apply_health_delta(client_session& victim, int delta, const 
 		victim.flinch_until =
 			now + victim.entity.action_duration(static_cast<std::uint8_t>(game::entity_action::hit));
 	}
+	// --- TARGET INHERITANCE, BOTH HALVES, FOR A PLAYER VICTIM (user, 2026-09-08) ---
+	//
+	// THE OFFENSIVE HALF is the same rule the creature overload states: the attacker's summons take
+	// whatever their owner just harmed, and here the thing harmed is another player.
+	//
+	// THE DEFENSIVE HALF is the case the user did NOT name, and it is answered YES - a bodyguard that
+	// watches its owner get hit is not a bodyguard. It is behind combat.spells.summon_defends_summoner so
+	// it can be switched off without a rebuild, precisely because it is the half nobody asked for.
+	//
+	// SELF-INFLICTED DAMAGE FIRES NEITHER, and that is what `self_inflicted` is already doing for the PvP
+	// record two blocks up: a player standing in their own fire field is reported here as both the source
+	// and the victim, so without it the defensive half would set a caster's whole pack on the caster.
+	// summon_inherit_verdict refuses it a second time (owner_is_target) - two locks, because this one is a
+	// pet mauling its owner and it must not depend on either lock alone.
+	if (harmful && !killed && !self_inflicted)
+	{
+		if (source.player != nullptr)
+		{
+			summons_engage(*source.player, victim.entity.id(), false, now);
+		}
+		if (source.id != 0)
+		{
+			summons_engage(victim, source.id, true, now);
+		}
+	}
 
 	// ANNOUNCE, then push the bar, then die - the order every inline site used, and the order the wire
 	// depends on: the killed flag rides the motion, so a death broadcast that overtook the blow would play
@@ -3605,8 +3642,17 @@ bool world_runtime::apply_health_delta(npc& victim, int delta, const health_sour
 		// neutral guard, which may stand its post yet still fight when struck). The PURELY passive fixtures
 		// (the practice dummy: wander 0 AND not aggressive) stay a still target. Chase/leash resets it when
 		// the attacker is lost. Damage from NOBODY (source id 0) gives it nothing to turn on, so it does not.
-		if (source.id != 0 && victim.target_id == 0 && victim.state != npc::ai_state::chase &&
-		    (victim.wander_radius > 0 || victim.is_aggressive))
+		//
+		// A SUMMON NEVER RETALIATES AGAINST ITS OWN SUMMONER, and this is a reachable case rather than a
+		// theoretical one: an owner's field, splash or corridor lands on whatever is standing beside them,
+		// and a pet fighting at their side is the thing most likely to be standing there. Without this
+		// line a caster's own fire wall would turn their summon on them - the pet equivalent of the bug
+		// ground_field found when a caster walked out of their own flames.
+		const bool struck_by_own_summoner =
+			victim.is_summon() && source.player != nullptr &&
+			source.player->character_id == victim.summoner_character_id;
+		if (source.id != 0 && !struck_by_own_summoner && victim.target_id == 0 &&
+		    victim.state != npc::ai_state::chase && (victim.wander_radius > 0 || victim.is_aggressive))
 		{
 			victim.target_id = source.id;
 			victim.state = npc::ai_state::chase;
@@ -3614,6 +3660,24 @@ bool world_runtime::apply_health_delta(npc& victim, int delta, const health_sour
 			victim.path_index = 0;
 			victim.next_decision_time = now; // re-plan toward the attacker immediately
 		}
+	}
+	// --- TARGET INHERITANCE, THE OFFENSIVE HALF (*"should attack what the summoner attacks"*) ---
+	//
+	// HERE, in the damage funnel, rather than in handle_attack - because "engaged" has five entrances and
+	// this is the one they all pass through: a melee swing, a spell outcome, a field cell tick, a status
+	// tick and the debug kill. A hook in the attack handler would have covered the swing and quietly
+	// missed every spell, which is the half of the game a summoner actually plays.
+	//
+	// It also gets the DEFINITION of engagement right for free: `harmful` is a negative delta, so a
+	// peace-stance swing (zero damage) and a swing inside a no-damage zone set nobody's pet on anybody -
+	// which is correct, because neither of those is an attack that landed.
+	//
+	// NOT ON THE KILLING BLOW. The victim is still `dead == false` at this point (kill_creature runs
+	// below), so without the guard a lethal hit would set every summon on a body that is about to become
+	// a corpse - they would spend a decision tick pathing at it and drop it as invalid on the next one.
+	if (harmful && !killed && source.player != nullptr)
+	{
+		summons_engage(*source.player, victim.entity.id(), false, now);
 	}
 
 	if (swing != nullptr)
@@ -4507,15 +4571,299 @@ void world_runtime::recall_player(client_session& session)
 
 // --- SUMMON CREATURE (#31; design/plans/spells.md 4.50 item 7) ---
 
-int world_runtime::live_summon_count(std::uint32_t caster_id) const
+int world_runtime::live_summon_count(std::int64_t caster_character_id) const
 {
 	// A DEAD SUMMON DOES NOT COUNT, the same reading respawn_creatures uses for a spawn's cap: a corpse
 	// awaiting the reaper is not a creature standing in the world, and counting one would charge the caster
 	// for a summon that is already gone for as long as the corpse lingers.
-	return static_cast<int>(std::count_if(m_npcs.begin(), m_npcs.end(),
-	                                      [caster_id](const npc& subject) {
-		                                      return subject.summoner_id == caster_id && !subject.dead;
-	                                      }));
+	//
+	// A CHARACTER WITH NO ID OWNS NOTHING. 0 is npc::summoner_character_id's "not a summon" sentinel, so
+	// counting it would answer "every ordinary creature in the world" for a caller that lost its id.
+	if (caster_character_id == 0)
+	{
+		return 0;
+	}
+	return static_cast<int>(
+		std::count_if(m_npcs.begin(), m_npcs.end(), [caster_character_id](const npc& subject) {
+			return subject.summoner_character_id == caster_character_id && !subject.dead;
+		}));
+}
+
+world_runtime::client_session* world_runtime::find_session_by_character(std::int64_t character_id)
+{
+	if (character_id == 0)
+	{
+		return nullptr; // 0 is the "no character" sentinel, and it matches nobody (ground_field's reading)
+	}
+	for (client_session& client : m_clients)
+	{
+		if (client.entered && client.character_id == character_id)
+		{
+			return &client;
+		}
+	}
+	return nullptr;
+}
+
+// --- THE THREE PET RULES, PURE (user, 2026-09-08) ---
+
+world_runtime::follow_intent world_runtime::summon_follow_intent(bool owner_present, int gap_to_owner,
+                                                                 int follow_distance)
+{
+	if (!owner_present)
+	{
+		// NO OWNER IN THIS WORLD ON THIS MAP. Answered FIRST, ahead of any distance, because a gap
+		// measured against somebody who is not there is not a small gap - it is not a gap at all. The
+		// caller turns this into "stop being a pet" (decide_npc), which is reversible: a summoner who logs
+		// back in inside the summon's lifetime is recognised again, because the link is a character id.
+		return follow_intent::orphaned;
+	}
+	// AT the heel distance is already close enough. Written as `<=` rather than `<` so the user's *"at
+	// least 2 tiles in toe"* means a summon standing exactly 2 tiles behind is where it wants to be,
+	// rather than one that closes to 1 and then reads as underfoot. 1999 agrees from the other side: it
+	// closed only at a gap of 3 or more (Game.cpp:10366).
+	return gap_to_owner <= follow_distance ? follow_intent::hold : follow_intent::close;
+}
+
+std::size_t world_runtime::follow_path_keep(std::size_t path_length, int follow_distance)
+{
+	// DROP THE TAIL. The path was planned to the owner's OWN tile - which is occupied, because the
+	// pathfinder reads terrain and not bodies - so walking all of it would end with the summon trying to
+	// step onto its owner, being refused by the one-body-per-tile rule, and standing there looking like it
+	// had lost interest. Dropping the last `follow_distance` steps stops it that many steps short.
+	//
+	// A NEGATIVE DISTANCE CANNOT EXTEND THE PATH: the config parser already refuses one, and this clamp is
+	// the second lock, because "keep MORE steps than were planned" would walk the summon past its owner.
+	const std::size_t drop = static_cast<std::size_t>(std::max(0, follow_distance));
+	return path_length > drop ? path_length - drop : 0;
+}
+
+bool world_runtime::summon_chase_leashed(bool owner_present, int gap_to_owner, int leash_tiles)
+{
+	// AN ABSENT OWNER NEVER LEASHES. The orphan rule has already turned this creature back into an
+	// ordinary one by the time the question is asked, and answering "leashed" here as well would have two
+	// rules acting on the same tick with different anchors - the summon would break off a fight it is
+	// entitled to finish, for a reason that no longer exists.
+	return owner_present && gap_to_owner > leash_tiles;
+}
+
+world_runtime::inherit_verdict world_runtime::summon_inherit_verdict(std::int64_t summon_owner_character,
+                                                                     std::int64_t engager_character,
+                                                                     std::uint32_t target_id,
+                                                                     std::uint32_t engager_object_id,
+                                                                     std::int64_t target_owner_character,
+                                                                     bool defensive, bool defends_enabled,
+                                                                     double now, double next_inherit_time)
+{
+	// WHOSE SUMMON IS THIS? First, and keyed on the character, so a caster who relogged mid-fight still
+	// commands the pets they conjured before the relog. 0 on either side is "no character", which matches
+	// nobody - an ordinary creature must never inherit anything.
+	if (summon_owner_character == 0 || engager_character == 0 ||
+	    summon_owner_character != engager_character)
+	{
+		return inherit_verdict::not_my_summoner;
+	}
+	// NEVER TURN ON YOUR OWN SUMMONER. This is reachable in play and not as an edge case: a player
+	// standing in their own fire field is reported by the damage funnel as both the source and the victim,
+	// so without this line the defensive half of the rule would set every one of their summons on them.
+	if (target_id == engager_object_id)
+	{
+		return inherit_verdict::owner_is_target;
+	}
+	// NEVER TURN ON A LITTERMATE. The offensive half fires whenever the owner harms something, and an
+	// owner's splash or field catches their own other summons - which would end with a caster's three
+	// summons fighting each other while the thing that hit them walked away.
+	if (target_owner_character != 0 && target_owner_character == summon_owner_character)
+	{
+		return inherit_verdict::sibling_is_target;
+	}
+	// THE HALF NOBODY ASKED FOR, and it is checked before the floor so that turning the dial off is a
+	// clean "this never happens" rather than a rule that still consumes the retarget window.
+	if (defensive && !defends_enabled)
+	{
+		return inherit_verdict::defense_disabled;
+	}
+	// THE RETARGET FLOOR. A summoner alternating swings between two creatures would otherwise flip their
+	// pet's target on every blow and it would close on neither.
+	if (now < next_inherit_time)
+	{
+		return inherit_verdict::too_soon;
+	}
+	return inherit_verdict::accept;
+}
+
+void world_runtime::summons_engage(const client_session& owner, std::uint32_t target_id, bool defensive,
+                                   double now)
+{
+	namespace game = hb::shared::game;
+
+	if (owner.character_id == 0 || target_id == 0)
+	{
+		return; // nothing to own the summons, or nothing for them to be set on
+	}
+	// THE FREE TEST FIRST. This runs off the damage funnel, which is the hottest shared path in the server
+	// - every swing, every spell application, every field cell tick and every status tick passes through
+	// it. A cap of 0 means summoning is OFF, and the configuration is read once at boot, so on a server
+	// configured that way there cannot BE a summon and this returns without touching a thing.
+	if (m_combat.spells.summon_max_per_caster <= 0)
+	{
+		return;
+	}
+	// EVERYTHING ABOUT THE TARGET, RESOLVED ONCE. All four facts below are properties of the target rather
+	// than of each candidate summon, and resolving them inside the loop would walk both entity lists again
+	// for every pet the caster owns.
+	//
+	// `target_owner_character` is what makes the sibling refusal decidable at all: it is non-zero only
+	// when the target is ITSELF a summon, and then it names whose.
+	std::int64_t target_owner_character = 0;
+	std::string target_map;
+	bool target_alive = false;
+	game::combatant_identity foe{};
+	if (const client_session* victim_player = find_session(target_id); victim_player != nullptr)
+	{
+		target_alive = !victim_player->dead;
+		target_map = victim_player->map_name;
+		foe = game::identity_of_player(victim_player->entity);
+	}
+	else if (const npc* victim_npc = find_npc(target_id); victim_npc != nullptr)
+	{
+		target_alive = !victim_npc->dead;
+		target_map = victim_npc->map_name;
+		target_owner_character = victim_npc->summoner_character_id;
+		foe = game::identity_of_creature(victim_npc->entity);
+	}
+	if (!target_alive)
+	{
+		return; // a corpse is not something to be set on (and an id that resolved to nothing is not either)
+	}
+	const double floor_seconds =
+		static_cast<double>(m_combat.spells.summon_retarget_delay_ms) / milliseconds_per_second;
+	for (npc& summon : m_npcs)
+	{
+		if (summon.dead || !summon.is_summon())
+		{
+			continue;
+		}
+		const inherit_verdict verdict = summon_inherit_verdict(
+			summon.summoner_character_id, owner.character_id, target_id, owner.entity.id(),
+			target_owner_character, defensive, m_combat.spells.summon_defends_summoner, now,
+			summon.next_inherit_time);
+		if (verdict != inherit_verdict::accept)
+		{
+			continue;
+		}
+		// SAME MAP, and this is the summon's map against the TARGET'S map rather than against the owner's:
+		// a summon that has been left behind on the map its owner just warped off is about to be orphaned
+		// anyway, and setting it on something it can never path to would have it walk into a wall until
+		// its lifetime ran out.
+		if (summon.map_name != target_map)
+		{
+			continue;
+		}
+		// ALREADY ON IT: nothing to do, and deliberately no refresh of the retarget floor. The floor
+		// bounds how often the target CHANGES; charging it for a confirmation would let a summoner who
+		// keeps swinging at one creature freeze their pet's ability to switch when a second one arrives.
+		if (summon.target_id == target_id)
+		{
+			continue;
+		}
+		// MAY IT ACTUALLY FIGHT THIS? The summon carries its owner's faction, so the shared permission gate
+		// answers for it exactly as it does for any creature - and it is the summon's OWN permission, not
+		// its owner's, that decides. An invulnerable keeper is the case that matters: a pet must never
+		// swing at one, whatever its owner did.
+		//
+		// ONLY `forbidden` REFUSES, and `needs_force` is deliberately let through. needs_force means "this
+		// is not hostile, so somebody has to say yes before it is struck" - and somebody did: the summoner
+		// attacked it, which is the entire premise of inheritance. Requiring `allowed` would have read as
+		// a pet that helps against enemy players and monsters but stands and watches while its owner
+		// fights a deer, which is not what *"should attack what the summoner attacks"* says.
+		//
+		// It cannot be used to reach a PvP-immune player, and not because of this line: the two immunities
+		// are symmetric, so neither the owner's blow nor the traveler's can land - and with no blow there
+		// is no damage, so this function is never called for that pair at all.
+		const game::combatant_identity self = game::identity_of_creature(summon.entity);
+		if (game::attack_permission_of(self, foe, m_combat.pvp) == game::attack_permission::forbidden)
+		{
+			continue;
+		}
+		summon.target_id = target_id;
+		summon.state = npc::ai_state::chase;
+		summon.path.clear();
+		summon.path_index = 0;
+		summon.next_decision_time = now; // plan toward it on this tick, not on the next half-second
+		summon.next_inherit_time = now + floor_seconds;
+		log::debug("summon {} inherited target {} from character {} ({})", summon.entity.id(), target_id,
+		           owner.character_id, defensive ? "defending" : "attacking");
+	}
+}
+
+void world_runtime::nudge_summon_aside(const client_session& owner, int x, int y, double now)
+{
+	namespace game = hb::shared::game;
+
+	if (owner.character_id == 0)
+	{
+		return;
+	}
+	const game::map_data* map = m_maps.map_of(owner.map_name);
+	if (map == nullptr)
+	{
+		return;
+	}
+	for (npc& summon : m_npcs)
+	{
+		if (summon.dead || !summon.is_summon() || summon.summoner_character_id != owner.character_id ||
+		    summon.map_name != owner.map_name || summon.entity.tile_x() != x || summon.entity.tile_y() != y)
+		{
+			continue;
+		}
+		// PICK THE TILE THAT PUTS THE MOST GROUND BETWEEN US. Every free neighbour is a valid answer, so
+		// the choice is made on the one thing that matters: stepping the summon FURTHER from its owner
+		// rather than around them, so a corridor is cleared in the direction the owner is not walking.
+		int best_x = 0, best_y = 0;
+		int best_gain = 0;
+		const int here_gap = game::chebyshev_distance(x, y, owner.entity.tile_x(), owner.entity.tile_y());
+		for (int dy = -1; dy <= 1; ++dy)
+		{
+			for (int dx = -1; dx <= 1; ++dx)
+			{
+				if (dx == 0 && dy == 0)
+				{
+					continue;
+				}
+				const int step_x = x + dx;
+				const int step_y = y + dy;
+				if (!map->is_passable(step_x, step_y) ||
+				    tile_occupied(owner.map_name, step_x, step_y, summon.entity.id()))
+				{
+					continue;
+				}
+				const int gain = game::chebyshev_distance(step_x, step_y, owner.entity.tile_x(),
+				                                          owner.entity.tile_y()) -
+				                 here_gap;
+				if (best_gain == 0 || gain > best_gain)
+				{
+					best_gain = gain == 0 ? 1 : gain; // any free tile beats standing in the doorway
+					best_x = step_x;
+					best_y = step_y;
+				}
+			}
+		}
+		if (best_gain == 0)
+		{
+			continue; // boxed in: nothing this can do, and the owner's reject stands as it always did
+		}
+		// A ONE-TILE PATH, TAKEN NOW. tick_npcs walks `path` whatever state the creature is in, so this
+		// needs no new state and cannot strand it: the very next decision tick re-derives the follow (or
+		// chase) plan from scratch. The decision clock is pushed out one interval so decide_npc does not
+		// clear this plan before it has been walked - a follower inside its heel distance clears its path.
+		summon.path.assign(1, game::tile_coord{best_x, best_y});
+		summon.path_index = 0;
+		summon.next_step_time = now;
+		summon.next_decision_time = std::max(summon.next_decision_time, now + npc_decision_interval_seconds);
+		log::debug("summon {} yielded tile ({},{}) to its summoner (character {}) -> ({},{})",
+		           summon.entity.id(), x, y, owner.character_id, best_x, best_y);
+	}
 }
 
 npc* world_runtime::summon_creature(const client_session& caster, const spell_outcome_def& outcome,
@@ -4545,7 +4893,7 @@ npc* world_runtime::summon_creature(const client_session& caster, const spell_ou
 		return nullptr;
 	}
 	const int summon_cap = m_combat.spells.summon_max_per_caster;
-	const int alive = live_summon_count(caster.entity.id());
+	const int alive = live_summon_count(caster.character_id);
 	if (alive >= summon_cap)
 	{
 		// THE CAP IS BOTH A BOUND ON THE WORLD AND A BALANCE DIAL, which is why it is authored in
@@ -4588,11 +4936,27 @@ npc* world_runtime::summon_creature(const client_session& caster, const spell_ou
 	// hostile to everyone, so the first thing an Orc summoned by an Aresden mage would do is attack the
 	// mage who summoned it. There is no reading of "summon" in which that is right.
 	//
-	// IT IS NOT OWNERSHIP. There is no follow mode, no pet AI and no kill credit - 1999 had
-	// bSetNpcFollowMode and we have no pet system at all. What this places is a creature on your side that
-	// behaves like any other creature of that side.
+	// THE FACTION IS NOT OWNERSHIP - it only says who it will not attack. OWNERSHIP is the character id
+	// below, and the two are separate on purpose: faction is a property of the creature that every
+	// relationship test already reads, while ownership is a link to one particular player that only the
+	// pet rules read.
 	instance.entity.set_faction(caster.entity.get_faction());
-	instance.summoner_id = caster.entity.id();
+	// --- OWNERSHIP (user, 2026-09-08) ---
+	//
+	// THE CHARACTER ID IS THE LINK, and the object id beside it is a log line and nothing more. An object
+	// id is minted fresh by every world enter, so keying ownership on one would mean a summoner who
+	// relogged inside their summon's 300-second window came back a stranger to their own pet: it would
+	// stop following, stop inheriting, and stop counting against their cap - so relogging would be the way
+	// to hold six summons at once. That is the same failure ground_field found on the caster of a fire
+	// wall (relogging exempted you from your own wall), and it is fixed here the same way, before it can
+	// be found again in play.
+	instance.summoner_character_id = caster.character_id;
+	// IT HEELS FROM THE MOMENT IT ARRIVES. roll_creature left it in `wander`, which for a conjured
+	// creature means drifting around the tile it was cast on while its owner walks off - the behaviour the
+	// user reported ("spawns as a basic entity and not an entity set to follow the summoner"). decide_npc
+	// re-derives this every tick from whether the owner is still reachable, so this is only the starting
+	// pose; an orphaned summon falls back to `wander` on its own.
+	instance.state = npc::ai_state::follow;
 	// ITS LIFETIME, from the outcome's own duration_ms - the same column apply_status uses for how long its
 	// state lasts, read here for how long the creature lasts. 0 on the row means "the author did not say"
 	// and takes the default; it does NOT mean forever, because forever is the accumulation the cap above
@@ -4861,8 +5225,8 @@ void world_runtime::reap_dead_creatures(double now)
 		}
 		if (summon_expired)
 		{
-			log::debug("summon: creature {} ('{}') conjured by player {} expired and vanished",
-			           it->entity.id(), it->internal_name, it->summoner_id);
+			log::debug("summon: creature {} ('{}') conjured by character {} expired and vanished",
+			           it->entity.id(), it->internal_name, it->summoner_character_id);
 		}
 		// retire it: tell every observer that knows it that it vanished, drop it from the persisted
 		// population (so a reboot does not resurrect it), and erase it. Respawn on the spawn's timer is a
@@ -4880,9 +5244,9 @@ void world_runtime::reap_dead_creatures(double now)
 			}
 		}
 		// A SUMMON WAS NEVER PERSISTED, so there is no row to remove and asking for one is a database call
-		// per expiry that can only ever match nothing. summoner_id is the whole test: it is set on exactly
-		// the instances summon_creature skipped persist_new_creature for.
-		if (it->summoner_id == 0)
+		// per expiry that can only ever match nothing. is_summon() is the whole test: summoner_character_id
+		// is set on exactly the instances summon_creature skipped persist_new_creature for.
+		if (!it->is_summon())
 		{
 			m_gamedata.remove("spawned_creatures", {{"guid", static_cast<std::int64_t>(id)}});
 		}
@@ -7922,6 +8286,36 @@ void world_runtime::broadcast_spell_hit(const hb::shared::net::spell_hit& event)
 	}
 }
 
+void world_runtime::announce_resisted(std::uint32_t cast_id, std::uint32_t caster_id,
+                                      std::uint32_t target_id, int spell_id, int element, bool direct)
+{
+	// --- *"But it should say resisted"* (the user, 2026-09-08) ---
+	//
+	// The per-target chance roll is shared by every outcome kind, but until now only `damage` reached a
+	// spell_hit - so a resisted Scan wrote one line in the server log and put NOTHING on any screen. The
+	// user cast Scan twice, resisted twice, and could not tell a working spell from a broken one. That is
+	// the fourth silent failure found in a day, and the shape of the fix is the same every time: the
+	// mechanic was working and had no way to say so.
+	//
+	// NO NEW VOCABULARY. spell_hit_result::resisted already exists, already rides the wire and is already
+	// drawn by the client as a word over the target's head. A scan-specific message or a new notice code
+	// would have been a second channel saying what this one already says.
+	hb::shared::net::spell_hit hit;
+	hit.cast_id = cast_id;
+	hit.caster_id = caster_id;
+	hit.target_id = target_id;
+	hit.spell_id = static_cast<std::uint16_t>(spell_id);
+	hit.element = static_cast<std::uint8_t>(element);
+	hit.result = static_cast<std::uint8_t>(hb::shared::game::spell_hit_result::resisted);
+	// NOTHING WAS APPLIED AND NOTHING DIED, and both are stated rather than left at a default that happens
+	// to be right: a resist is the ABSENCE of the payload, not a payload of zero, and the client draws the
+	// word instead of the figure precisely because there is no figure.
+	hit.amount = 0;
+	hit.killed = 0;
+	hit.splash = direct ? 0 : 1;
+	broadcast_spell_hit(hit);
+}
+
 void world_runtime::resolve_spell_cast(client_session& session, const spell_definition& spell, double now)
 {
 	namespace game = hb::shared::game;
@@ -9554,6 +9948,196 @@ bool world_runtime::self_test_resurrect_eligibility()
 
 	return ok;
 }
+
+bool world_runtime::self_test_summon_follow_rule()
+{
+	bool ok = true;
+	const auto check = [&ok](bool condition, const char* what)
+	{
+		if (condition)
+		{
+			log::info("self-test ok: {}", what);
+		}
+		else
+		{
+			log::error("self-test FAIL: {}", what);
+			ok = false;
+		}
+	};
+
+	// The seeded heel and leash (combat.spells). Named rather than inlined so the assertions read as
+	// statements about the RULE rather than about these two particular numbers - both are dials.
+	constexpr int heel = 2;
+	constexpr int leash = 12;
+
+	// --- THE HEEL DISTANCE, AT ITS BOUNDARY ---
+	//
+	// THE BOUNDARY IS THE WHOLE TEST. *"at least 2 tiles in toe"* means a summon standing exactly 2 tiles
+	// behind is where it wants to be, so `<=` and not `<`; an off-by-one here reads in play as "the pet
+	// follows a bit close" rather than as a bug, which is precisely why a play session will not catch it.
+	check(summon_follow_intent(true, 0, heel) == follow_intent::hold &&
+	          summon_follow_intent(true, 1, heel) == follow_intent::hold &&
+	          summon_follow_intent(true, heel, heel) == follow_intent::hold,
+	      "summon follow: at or inside the heel distance it holds");
+	check(summon_follow_intent(true, heel + 1, heel) == follow_intent::close &&
+	          summon_follow_intent(true, 40, heel) == follow_intent::close,
+	      "summon follow: one tile past the heel distance it closes");
+	// A HEEL OF 0 IS A LEGAL SETTING and means "as close as the world allows". It must still HOLD at 0,
+	// because the one-body-per-tile rule makes standing on the owner impossible and a pet that never
+	// stopped closing would push against its owner's tile forever.
+	check(summon_follow_intent(true, 0, 0) == follow_intent::hold &&
+	          summon_follow_intent(true, 1, 0) == follow_intent::close,
+	      "summon follow: a heel of 0 still holds on the owner's own tile");
+
+	// --- THE ORPHAN ANSWER, WHICH NOTHING IN A PLAY SESSION CAN REACH ON PURPOSE ---
+	//
+	// It needs the summoner to log out (or warp off the map) INSIDE the summon's own lifetime window, and
+	// the consequence - the summon stops being a pet and lives out the rest of its 300 seconds as an
+	// ordinary creature of its owner's faction - is invisible unless somebody is watching that exact
+	// creature at that exact moment. Answered FIRST, ahead of any distance: a gap measured against
+	// somebody who is not there is not a small gap.
+	check(summon_follow_intent(false, 0, heel) == follow_intent::orphaned &&
+	          summon_follow_intent(false, 99, heel) == follow_intent::orphaned,
+	      "summon follow: no owner present is 'orphaned' at every distance, near or far");
+
+	// --- THE PATH TRIM ---
+	//
+	// The follow path is planned to the owner's OWN TILE, which is occupied. Walking all of it ends with
+	// the summon refused by the one-body-per-tile rule and standing still - which looks exactly like a pet
+	// that lost interest, and is the failure this arithmetic exists to prevent.
+	check(follow_path_keep(10, heel) == 8, "summon follow: a 10-step path is trimmed to 8 at a heel of 2");
+	check(follow_path_keep(3, heel) == 1, "summon follow: a 3-step path keeps its first step only");
+	// SHORTER THAN THE HEEL: keep nothing. Not a negative, and not the whole path - both of those are the
+	// underflow this clamp exists for, and an unsigned underflow here would ask the mover to walk four
+	// billion steps.
+	check(follow_path_keep(2, heel) == 0 && follow_path_keep(1, heel) == 0 && follow_path_keep(0, heel) == 0,
+	      "summon follow: a path no longer than the heel distance keeps nothing (no underflow)");
+	// A HEEL OF 0 KEEPS THE WHOLE PATH - it walks right up to the owner and is stopped by the tile rule,
+	// which is what "as close as the world allows" means.
+	check(follow_path_keep(5, 0) == 5, "summon follow: a heel of 0 keeps every planned step");
+	// AND A NEGATIVE DISTANCE CANNOT EXTEND IT. The config parser refuses one; this is the second lock,
+	// because "keep MORE steps than were planned" would walk the summon straight past its owner.
+	check(follow_path_keep(5, -3) == 5, "summon follow: a negative heel distance never lengthens the path");
+
+	// --- THE LEASH, AND WHERE IT IS ANCHORED ---
+	//
+	// THE ANCHOR IS THE ENTIRE DIFFERENCE BETWEEN A PET AND A MONSTER. A creature is leashed to its spawn
+	// tile and goes home when a fight drags it away; a summon is leashed to its SUMMONER, because a pet
+	// anchored to the tile it was conjured on would break off a fight standing right beside its owner
+	// purely because the two of them had walked away from where the spell was cast.
+	check(!summon_chase_leashed(true, 0, leash) && !summon_chase_leashed(true, leash, leash),
+	      "summon leash: within the leash of its summoner the chase continues");
+	check(summon_chase_leashed(true, leash + 1, leash),
+	      "summon leash: one tile past the leash the chase breaks off");
+	// AN ABSENT OWNER NEVER LEASHES, and this is not a nicety: the orphan rule has already turned the
+	// creature back into an ordinary one by the time this is asked, so answering "leashed" as well would
+	// have two rules acting on one tick with two different anchors - and the summon would abandon a fight
+	// it is entitled to finish, for a reason that no longer exists.
+	check(!summon_chase_leashed(false, 999, leash),
+	      "summon leash: an absent owner never leashes (the orphan rule owns that case)");
+
+	return ok;
+}
+
+bool world_runtime::self_test_summon_target_inheritance()
+{
+	bool ok = true;
+	const auto check = [&ok](bool condition, const char* what)
+	{
+		if (condition)
+		{
+			log::info("self-test ok: {}", what);
+		}
+		else
+		{
+			log::error("self-test FAIL: {}", what);
+			ok = false;
+		}
+	};
+
+	constexpr std::int64_t owner_character = 501;
+	constexpr std::int64_t stranger_character = 502;
+	constexpr std::uint32_t owner_object = 9001;
+	constexpr std::uint32_t foe = 9002;
+	constexpr std::uint32_t sibling = 9003;
+	constexpr double now = 100.0;
+	constexpr double open = 0.0;        // the retarget floor has elapsed
+	constexpr double closed = now + 1.0; // it has not
+	constexpr bool offensive = false;
+	constexpr bool defensive = true;
+	constexpr bool defends_on = true;
+	constexpr bool defends_off = false;
+
+	// THE ROW THAT MUST BE TRUE, first and for the reason the resurrection test states it: a rule made
+	// entirely of refusals passes a one-sided test while producing a pet that never helps with anything,
+	// which is indistinguishable from the feature not being built.
+	check(summon_inherit_verdict(owner_character, owner_character, foe, owner_object, 0, offensive,
+	                             defends_on, now, open) == inherit_verdict::accept,
+	      "summon inherit: a summon takes the target its own summoner just attacked");
+	check(summon_inherit_verdict(owner_character, owner_character, foe, owner_object, 0, defensive,
+	                             defends_on, now, open) == inherit_verdict::accept,
+	      "summon inherit: a summon also takes whatever just attacked its summoner");
+
+	// SOMEBODY ELSE'S PET DOES NOT ANSWER TO YOU. Keyed on the CHARACTER id, which is what makes it
+	// survive a relog - an object-id link would have handed a stranger's summons to whoever happened to
+	// be minted that id next.
+	check(summon_inherit_verdict(stranger_character, owner_character, foe, owner_object, 0, offensive,
+	                             defends_on, now, open) == inherit_verdict::not_my_summoner,
+	      "summon inherit: another player's summon ignores this engagement");
+	// AND AN ORDINARY CREATURE INHERITS NOTHING. 0 is npc::summoner_character_id's "not a summon"
+	// sentinel, so a rule that treated two zeros as a match would put every wild animal in the world on
+	// the target of whichever player it happened to be compared against.
+	check(summon_inherit_verdict(0, 0, foe, owner_object, 0, offensive, defends_on, now, open) ==
+	          inherit_verdict::not_my_summoner,
+	      "summon inherit: a creature with no summoner never inherits (0 matches nobody)");
+
+	// NEVER TURN ON YOUR OWN SUMMONER. Reachable, and not as an edge case: a player standing in their own
+	// fire field is reported by the damage funnel as BOTH the source and the victim, so the defensive half
+	// would otherwise set a caster's whole pack on the caster.
+	check(summon_inherit_verdict(owner_character, owner_character, owner_object, owner_object, 0, defensive,
+	                             defends_on, now, open) == inherit_verdict::owner_is_target,
+	      "summon inherit: a summon never turns on its own summoner");
+
+	// NEVER TURN ON A LITTERMATE. The offensive half fires whenever the owner harms anything, and an
+	// owner's splash or field catches their own other summons - which ends with a caster's three pets
+	// fighting each other while the thing that hit them walks away.
+	check(summon_inherit_verdict(owner_character, owner_character, sibling, owner_object, owner_character,
+	                             offensive, defends_on, now, open) == inherit_verdict::sibling_is_target,
+	      "summon inherit: a summon never turns on another summon of the same owner");
+	// A STRANGER'S SUMMON IS A PERFECTLY GOOD TARGET, which is the assertion that stops the rule above
+	// from being written as "never attack a summon".
+	check(summon_inherit_verdict(owner_character, owner_character, sibling, owner_object,
+	                             stranger_character, offensive, defends_on, now, open) ==
+	          inherit_verdict::accept,
+	      "summon inherit: another player's summon IS a valid inherited target");
+
+	// THE RETARGET FLOOR. A summoner alternating swings between two creatures would otherwise flip their
+	// pet's target on every blow and it would close on neither - a pet that looks indecisive rather than
+	// broken, which is exactly what a play session rationalises as "the AI is a bit dumb".
+	check(summon_inherit_verdict(owner_character, owner_character, foe, owner_object, 0, offensive,
+	                             defends_on, now, closed) == inherit_verdict::too_soon,
+	      "summon inherit: a second target inside the retarget floor is refused");
+	check(summon_inherit_verdict(owner_character, owner_character, foe, owner_object, 0, offensive,
+	                             defends_on, now, now) == inherit_verdict::accept,
+	      "summon inherit: the retarget floor opens exactly when it elapses");
+
+	// THE DIAL. combat.spells.summon_defends_summoner is the half the user never asked for and therefore
+	// the one most likely to be turned off - so the rule must answer DIFFERENTLY with it off, and
+	// identically for the offensive half either way.
+	check(summon_inherit_verdict(owner_character, owner_character, foe, owner_object, 0, defensive,
+	                             defends_off, now, open) == inherit_verdict::defense_disabled,
+	      "summon inherit: with defence off, an attack on the summoner is not inherited");
+	check(summon_inherit_verdict(owner_character, owner_character, foe, owner_object, 0, offensive,
+	                             defends_off, now, open) == inherit_verdict::accept,
+	      "summon inherit: turning defence off leaves the OFFENSIVE half untouched");
+	// AND THE DIAL DOES NOT OUTRANK THE SAFETY REFUSALS: with defence off, an attack on the owner by the
+	// owner still reports the owner refusal rather than the dial, so the two locks stay independent.
+	check(summon_inherit_verdict(owner_character, owner_character, owner_object, owner_object, 0, defensive,
+	                             defends_off, now, open) == inherit_verdict::owner_is_target,
+	      "summon inherit: the self-target refusal is checked ahead of the defence dial");
+
+	return ok;
+}
 #endif
 
 void world_runtime::collect_tile_occupants(const std::string& map_name, int x, int y, double now,
@@ -9845,7 +10429,7 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 			          "- guid {}, {}/{} summons alive",
 			          caster_id, placed->internal_name, placed->creature_id, pending.map_name,
 			          application.tile_x, application.tile_y, spell.spell_name, pending.cast_id,
-			          placed->entity.id(), live_summon_count(caster_id),
+			          placed->entity.id(), live_summon_count(caster.character_id),
 			          m_combat.spells.summon_max_per_caster);
 		}
 		return;
@@ -10273,6 +10857,8 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 		{
 			if (resisted)
 			{
+				announce_resisted(pending.cast_id, caster_id, victim_id, spell.id, spell.element,
+				                  application.direct);
 				note_victim(std::format("{} heal resisted", label));
 				break;
 			}
@@ -10320,6 +10906,8 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 		{
 			if (resisted)
 			{
+				announce_resisted(pending.cast_id, caster_id, victim_id, spell.id, spell.element,
+				                  application.direct);
 				note_victim(std::format("{} status {} resisted", label, outcome.status_effect_id));
 				break;
 			}
@@ -10372,6 +10960,23 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 		}
 		case game::outcome_kind::remove_status:
 		{
+			// IT READS THE ROLL NOW, AND IT DID NOT BEFORE (2026-09-08). `chance_pct` is on every outcome
+			// row, and this was the one kind whose resolver never consulted it - so a designer authoring a
+			// 50% Cancellation would have got a dispel that landed every single time, with nothing
+			// anywhere saying the column had been ignored. That is the exact shape of bug this project has
+			// now found four times (roll_group, speed_scale_pct, castable_in_no_damage_zone and the two
+			// illusion flags): a seeded column read by nobody, indistinguishable from one read correctly.
+			//
+			// INERT TODAY, deliberately. All sixteen seeded remove_status rows carry 100, so this changes
+			// no live spell; it means the column starts working the day somebody authors it, instead of
+			// starting to be debugged that day.
+			if (resisted)
+			{
+				announce_resisted(pending.cast_id, caster_id, victim_id, spell.id, spell.element,
+				                  application.direct);
+				note_victim(std::format("{} status {} removal resisted", label, outcome.status_effect_id));
+				break;
+			}
 			std::vector<active_status>& list =
 				victim_player != nullptr ? victim_player->statuses : victim_npc->statuses;
 			const std::size_t before = list.size();
@@ -10390,6 +10995,8 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 		{
 			if (resisted)
 			{
+				announce_resisted(pending.cast_id, caster_id, victim_id, spell.id, spell.element,
+				                  application.direct);
 				note_victim(std::format("{} restore resisted", label));
 				break;
 			}
@@ -10482,6 +11089,8 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 			// Chill rider, and a drain quietly eating a spell's damage budget would be that bug again.
 			if (resisted)
 			{
+				announce_resisted(pending.cast_id, caster_id, victim_id, spell.id, spell.element,
+				                  application.direct);
 				note_victim(std::format("{} drain resisted", label));
 				break;
 			}
@@ -10534,6 +11143,8 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 			// straddling target would be warped by both halves of their own step.
 			if (resisted)
 			{
+				announce_resisted(pending.cast_id, caster_id, victim_id, spell.id, spell.element,
+				                  application.direct);
 				note_victim(std::format("{} teleport resisted", label));
 				break;
 			}
@@ -10585,6 +11196,8 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 			// the spell itself.
 			if (resisted)
 			{
+				announce_resisted(pending.cast_id, caster_id, victim_id, spell.id, spell.element,
+				                  application.direct);
 				note_victim(std::format("{} scan RESISTED", label));
 				break;
 			}
@@ -10624,6 +11237,8 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 			// consequence rather than a feature anybody had to write twice.
 			if (resisted)
 			{
+				announce_resisted(pending.cast_id, caster_id, victim_id, spell.id, spell.element,
+				                  application.direct);
 				note_victim(std::format("{} armor break RESISTED", label));
 				break;
 			}
@@ -10713,6 +11328,8 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 			// EMPTY tile, where this loop does not run at all.
 			if (resisted)
 			{
+				announce_resisted(pending.cast_id, caster_id, victim_id, spell.id, spell.element,
+				                  application.direct);
 				note_victim(std::format("{} create_item resisted", label));
 				break;
 			}
@@ -11624,6 +12241,9 @@ void world_runtime::apply_field_cell_tick(const ground_field& field, const groun
 					{
 						if (resisted)
 						{
+							announce_resisted(field.field_id, field.caster_id, victim_id, field.spell_id,
+							                  field.element, direct);
+							note_victim(std::format("{} o{} resisted", label, outcome.ordinal));
 							break;
 						}
 						const int amount = roll_outcome_magnitude(outcome, field.caster_stats);
@@ -11657,6 +12277,8 @@ void world_runtime::apply_field_cell_tick(const ground_field& field, const groun
 					{
 						if (resisted)
 						{
+							announce_resisted(field.field_id, field.caster_id, victim_id, field.spell_id,
+							                  field.element, direct);
 							note_victim(std::format("{} o{} status {} resisted", label, outcome.ordinal,
 							                        outcome.status_effect_id));
 							break;
@@ -11700,6 +12322,19 @@ void world_runtime::apply_field_cell_tick(const ground_field& field, const groun
 					}
 					case game::outcome_kind::remove_status:
 					{
+						// THE SAME HOLE THE CAST PATH HAD, closed the same way and on the same day: this
+						// kind was the one resolver that never read `chance_pct`. Both paths, because a
+						// rule that holds for a cast and not for a field is worse than one that holds for
+						// neither - the difference would only ever show up as "dispel is unreliable inside
+						// clouds".
+						if (resisted)
+						{
+							announce_resisted(field.field_id, field.caster_id, victim_id, field.spell_id,
+							                  field.element, direct);
+							note_victim(std::format("{} o{} status {} removal resisted", label,
+							                        outcome.ordinal, outcome.status_effect_id));
+							break;
+						}
 						std::vector<active_status>& list =
 							victim_player != nullptr ? victim_player->statuses : victim_npc->statuses;
 						const std::size_t before = list.size();
@@ -11717,6 +12352,9 @@ void world_runtime::apply_field_cell_tick(const ground_field& field, const groun
 					{
 						if (resisted)
 						{
+							announce_resisted(field.field_id, field.caster_id, victim_id, field.spell_id,
+							                  field.element, direct);
+							note_victim(std::format("{} o{} resisted", label, outcome.ordinal));
 							break;
 						}
 						const auto pool = static_cast<game::stat_pool>(outcome.pool);
@@ -11759,6 +12397,9 @@ void world_runtime::apply_field_cell_tick(const ground_field& field, const groun
 						// field tick asks who is standing here NOW rather than resolving a moving footprint.
 						if (resisted)
 						{
+							announce_resisted(field.field_id, field.caster_id, victim_id, field.spell_id,
+							                  field.element, direct);
+							note_victim(std::format("{} o{} resisted", label, outcome.ordinal));
 							break;
 						}
 						const auto pool = static_cast<game::stat_pool>(outcome.pool);
@@ -13905,6 +14546,72 @@ void world_runtime::decide_npc(npc& subject, const hb::shared::game::map_data& m
 	const game::tile_coord here{subject.entity.tile_x(), subject.entity.tile_y()};
 	const game::tile_coord spawn{subject.spawn_x, subject.spawn_y};
 
+	// --- WHO OWNS THIS CREATURE, RE-RESOLVED EVERY DECISION TICK (user, 2026-09-08) ---
+	//
+	// Re-resolved rather than cached, because all three of the things that break a pet's link are
+	// invisible from the creature's side: the owner logs out, the owner relogs (a NEW object id - which is
+	// exactly why the link is a character id and this lookup can still find them), and the owner warps to
+	// another map. A summon cannot follow across a map boundary - there is no cross-map pathing and
+	// teleporting a creature after its owner would be a whole mechanism - so an owner on another map
+	// counts as ABSENT here, the same as one who logged out.
+	//
+	// It costs one walk of m_clients per SUMMON per half second, and nothing at all for every ordinary
+	// creature in the world (is_summon() is a comparison against 0).
+	client_session* owner = subject.is_summon() ? find_session_by_character(subject.summoner_character_id)
+	                                            : nullptr;
+	if (owner != nullptr && owner->map_name != subject.map_name)
+	{
+		owner = nullptr;
+	}
+	const bool owner_present = owner != nullptr;
+	const int gap_to_owner =
+		owner_present ? game::chebyshev_distance(here.x, here.y, owner->entity.tile_x(),
+		                                         owner->entity.tile_y())
+		              : 0;
+	if (subject.is_summon() && !owner_present)
+	{
+		// --- ORPHANED: WHAT IS LEFT OF A PET WHOSE OWNER IS GONE ---
+		//
+		// It becomes an ORDINARY CREATURE of the caster's faction, anchored where it now stands, and lives
+		// out whatever remains of its own expires_at_seconds. That is 1999's answer too - ReleaseFollowMode
+		// puts a follower back to DEF_MOVETYPE_RANDOMWAYPOINT (Game.cpp:21112) rather than deleting it.
+		//
+		// THE ANCHOR IS RE-SEATED HERE, on the tile it is standing on, and that is the whole of the change.
+		// Leaving spawn_x/spawn_y on the tile it was conjured on would send it walking back across the map
+		// to a spot that means nothing to anybody; re-seating it makes the leash and the wander radius
+		// describe where it actually is.
+		//
+		// IT DOES NOT TURN ON ANYONE. The faction is untouched, so it stays friendly to its owner's side -
+		// an orphaned summon is a stray, never a monster. And it is REVERSIBLE: the link is a character id,
+		// so a summoner who logs back in (or walks back onto the map) inside the summon's remaining
+		// lifetime is recognised again and the branch below puts it straight back to heel.
+		//
+		// ONLY A HEELING SUMMON IS RE-ANCHORED. One that is orphaned MID-CHASE is left to finish its
+		// fight: the chase-drop block below already falls back to the ordinary spawn-anchored leash the
+		// moment the owner is gone, so it breaks off on its own, walks back to the tile it was conjured on
+		// and wanders there. Re-seating the anchor under a live chase would move the very thing that chase
+		// is being measured against, and the leash would never fire at all.
+		if (subject.state == npc::ai_state::follow)
+		{
+			subject.spawn_x = here.x;
+			subject.spawn_y = here.y;
+			subject.state = npc::ai_state::wander;
+			subject.path.clear();
+			subject.path_index = 0;
+			log::debug("summon {} lost its summoner (character {}) - wandering out its remaining lifetime",
+			           subject.entity.id(), subject.summoner_character_id);
+		}
+	}
+	else if (subject.is_summon() && subject.state == npc::ai_state::wander)
+	{
+		// RE-ADOPTED. The owner is back (a relog, or a walk back onto this map) and the summon has not
+		// expired: it heels again. Costs nothing to allow and is the only behaviour that makes a
+		// character-id link worth having over an object-id one.
+		subject.state = npc::ai_state::follow;
+		subject.path.clear();
+		subject.path_index = 0;
+	}
+
 	// resolve the current target (a PLAYER object id OR another CREATURE guid) to its authoritative position +
 	// map. The chase/leash/plan logic below cares only about WHERE the target is, not which kind it is.
 	int target_x = 0, target_y = 0;
@@ -13936,15 +14643,27 @@ void world_runtime::decide_npc(npc& subject, const hb::shared::game::map_data& m
 	if (subject.state == npc::ai_state::chase)
 	{
 		const bool target_ok = target_valid && target_map == subject.map_name;
+		// A SUMMON IS LEASHED TO ITS SUMMONER, NOT TO ITS SPAWN TILE, and that swap is the whole
+		// difference between a pet and a monster. A creature is anchored to where it lives, so it goes
+		// home when a fight drags it away; a pet's home is a person who is walking around, so anchoring it
+		// to the tile it was conjured on would have it break off a fight beside its owner because the two
+		// of them had wandered too far from where the spell was cast.
+		const bool leashed_to_owner = subject.is_summon() && owner_present;
+		const int leash = leashed_to_owner ? m_combat.spells.summon_leash_tiles : subject.leash_radius;
+		const int anchor_x = leashed_to_owner ? owner->entity.tile_x() : subject.spawn_x;
+		const int anchor_y = leashed_to_owner ? owner->entity.tile_y() : subject.spawn_y;
 		const bool target_leashed =
-			target_ok && game::chebyshev_distance(target_x, target_y, subject.spawn_x, subject.spawn_y) >
-			                 subject.leash_radius;
-		const bool we_strayed =
-			game::chebyshev_distance(here.x, here.y, subject.spawn_x, subject.spawn_y) > subject.leash_radius;
+			target_ok && game::chebyshev_distance(target_x, target_y, anchor_x, anchor_y) > leash;
+		const bool we_strayed = leashed_to_owner
+		                            ? summon_chase_leashed(owner_present, gap_to_owner, leash)
+		                            : game::chebyshev_distance(here.x, here.y, anchor_x, anchor_y) > leash;
 		if (!target_ok || target_leashed || we_strayed)
 		{
 			subject.target_id = 0;
-			subject.state = npc::ai_state::returning;
+			// A PET HEELS, IT DOES NOT GO HOME. `returning` paths to spawn_x/spawn_y, which for a summon
+			// is a tile with no meaning; `follow` paths to the person it belongs to. An orphaned summon
+			// has already been put back to `wander` above, so this branch only ever sees a live owner.
+			subject.state = leashed_to_owner ? npc::ai_state::follow : npc::ai_state::returning;
 			subject.path.clear();
 			subject.path_index = 0;
 			target_valid = false;
@@ -13956,7 +14675,14 @@ void world_runtime::decide_npc(npc& subject, const hb::shared::game::map_data& m
 	// aggress hostile players; town/neutral guards (and any aggressive creature) ALSO hunt hostile creatures
 	// (a guard attacking an enemy monster) while leaving travelers + their own citizens alone. Passive
 	// creatures (rabbit/cat - is_aggressive = 0) never start a chase on their own.
-	if (subject.state == npc::ai_state::wander && subject.is_aggressive)
+	//
+	// A HEELING SUMMON ACQUIRES ON THE SAME TERMS, which is a KEEP rather than an addition: before it
+	// followed anything, a summon sat in `wander` and hunted whatever its template's aggression and its
+	// owner's faction made hostile to it. Moving it into `follow` and leaving this gate reading `wander`
+	// alone would have silently taken that away, so a pet would have stood beside its owner ignoring the
+	// enemy monster walking past. Inheritance ADDS to a summon's judgement; it does not replace it.
+	if ((subject.state == npc::ai_state::wander || subject.state == npc::ai_state::follow) &&
+	    subject.is_aggressive)
 	{
 		const game::combatant_identity self = game::identity_of_creature(subject.entity);
 		// the nearest player is only a target if the creature is HOSTILE to it (so a guard ignores travelers);
@@ -13982,6 +14708,14 @@ void world_runtime::decide_npc(npc& subject, const hb::shared::game::map_data& m
 		if (prey != nullptr &&
 		    concealed_from_viewer(self, subject.entity.id(), prey->entity.id(),
 		                          game::identity_of_player(prey->entity)))
+		{
+			prey = nullptr;
+		}
+		// A SUMMON NEVER ACQUIRES ITS OWN SUMMONER, and this is not belt-and-braces - the faction alone
+		// does not cover it. Rule 3 of compute_relationship reads a CRIMINAL player as an enemy to a
+		// same-faction creature ("criminals are open"), so a branded caster's own pet would have hunted
+		// them the moment it was conjured. Keyed on the character id, so it holds across a relog.
+		if (prey != nullptr && subject.is_summon() && prey->character_id == subject.summoner_character_id)
 		{
 			prey = nullptr;
 		}
@@ -14032,6 +14766,32 @@ void world_runtime::decide_npc(npc& subject, const hb::shared::game::map_data& m
 		else
 		{
 			subject.path = game::find_path(passable, here, {target_x, target_y});
+			subject.path_index = 0;
+		}
+	}
+	else if (subject.state == npc::ai_state::follow)
+	{
+		// --- THE HEEL (user: *"should follow the summoner at least 2 tiles in toe"*) ---
+		//
+		// It reuses the creature mover and the shared A* wholesale: this is a new INTENT, not a new
+		// movement system. The only thing that is peculiar to following is where the path stops, and that
+		// is the tail trim - plan to the owner's own tile (the pathfinder reads terrain, so an occupied
+		// destination is not a problem for it) and then drop the last follow_distance steps.
+		const follow_intent intent = summon_follow_intent(owner_present, gap_to_owner,
+		                                                  m_combat.spells.summon_follow_distance_tiles);
+		if (intent == follow_intent::close)
+		{
+			subject.path = game::find_path(passable, here, {owner->entity.tile_x(), owner->entity.tile_y()});
+			subject.path.resize(follow_path_keep(subject.path.size(),
+			                                     m_combat.spells.summon_follow_distance_tiles));
+			subject.path_index = 0;
+		}
+		else
+		{
+			// AT HEEL (or orphaned, which the block at the top of this function has already converted into
+			// `wander` - so in practice only `hold` reaches here). Stand: the owner is coming to us, or is
+			// already here. No wander roll, which is the point of the state - a pet does not drift off.
+			subject.path.clear();
 			subject.path_index = 0;
 		}
 	}

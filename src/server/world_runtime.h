@@ -1352,14 +1352,89 @@ private:
 	// Game.cpp:19271) - without that a summon spawns as its template's own faction and turns on the person
 	// who conjured it, which is the one behaviour no reading of "summon" allows.
 	//
-	// NOT A PET. There is no follow mode, no ownership and no kill credit: 1999 had bSetNpcFollowMode and
-	// we have no pet system at all, so what this places is a creature on your side that behaves like any
-	// other creature. Said out loud because "summon" invites the assumption.
+	// IT IS A PET SINCE 2026-09-08 (user: *"the summoned creature should attack what the summoner attacks
+	// and should follow the summoner at least 2 tiles in toe"*). Three things make it one and no more than
+	// three: an OWNERSHIP link (npc::summoner_character_id), a FOLLOW state (ai_state::follow) and TARGET
+	// INHERITANCE (summons_engage). What it still is NOT is a source of experience - a summon's kill
+	// credits nobody, exactly as before, because struck_by(const npc&) carries no session (see the note
+	// there). That is a deliberate hold, not an oversight.
 	npc* summon_creature(const client_session& caster, const spell_outcome_def& outcome,
 	                     const std::string& map_name, int x, int y, double now, std::string& note);
-	// How many creatures this caster currently has alive. Walks m_npcs, which is the only place a summon
-	// exists - they are never persisted, so there is no second count to reconcile against.
-	[[nodiscard]] int live_summon_count(std::uint32_t caster_id) const;
+	// How many creatures this CHARACTER currently has alive. Walks m_npcs, which is the only place a
+	// summon exists - they are never persisted, so there is no second count to reconcile against.
+	//
+	// KEYED ON THE CHARACTER, not the object id: an object id is minted fresh by every world enter, so a
+	// cap keyed on one would let a caster relog and hold another full set of summons while the first set
+	// was still standing. Same reasoning as npc::summoner_character_id and ground_field.
+	[[nodiscard]] int live_summon_count(std::int64_t caster_character_id) const;
+	// The live session of a character id, or nullptr while they are not in the world. The durable
+	// counterpart to find_session: a summon holds a character id and has to re-resolve its owner every
+	// decision tick, because the owner may have logged out, relogged (new object id) or warped away.
+	[[nodiscard]] client_session* find_session_by_character(std::int64_t character_id);
+
+	// --- THE PET RULES, ALL THREE PURE SO THEY CAN BE PINNED WITHOUT A WORLD ---
+	//
+	// WHAT A FOLLOWING SUMMON SHOULD DO THIS DECISION TICK. Named rather than returned as a bool because
+	// "stay where you are" and "your owner is gone" are two different answers that both mean "do not
+	// close", and the second one changes the creature's whole behaviour for the rest of its life.
+	enum class follow_intent
+	{
+		orphaned, // no summoner in this world on this map: stop being a pet (see decide_npc)
+		hold,     // within the heel distance - stand and let them come to you
+		close,    // the gap opened past the heel distance - path toward them
+	};
+	[[nodiscard]] static follow_intent summon_follow_intent(bool owner_present, int gap_to_owner,
+	                                                        int follow_distance);
+	// HOW MANY STEPS OF A PLANNED PATH A FOLLOWER KEEPS. A follow path is planned to the OWNER'S OWN TILE
+	// (which is occupied - the pathfinder reads terrain, not bodies) and then has its tail dropped, so the
+	// summon stops `follow_distance` steps short instead of walking into its owner's back. Dropping steps
+	// rather than aiming at a computed tile is what makes it work around a corner: the trimmed path stops
+	// at the corner rather than at a tile the summon cannot reach.
+	[[nodiscard]] static std::size_t follow_path_keep(std::size_t path_length, int follow_distance);
+	// MUST THIS SUMMON BREAK OFF ITS CHASE? A summon's leash is anchored to its SUMMONER rather than to
+	// its spawn tile, which is the whole difference between a pet and a monster: a monster that strays
+	// goes home, a pet that strays goes back to its owner. An absent owner never leashes - the orphan rule
+	// in decide_npc has already turned it back into an ordinary creature by then.
+	[[nodiscard]] static bool summon_chase_leashed(bool owner_present, int gap_to_owner, int leash_tiles);
+
+	// --- TARGET INHERITANCE (*"should attack what the summoner attacks"*) ---
+	//
+	// WHY a summon did or did not adopt the thing its owner just touched. Named for the same reason
+	// aim_tolerance_result is: "it did not inherit" has five separate causes and a bool tells a reader
+	// none of them, while three of the five are refusals that exist to stop a specific bug.
+	enum class inherit_verdict
+	{
+		accept,           // take it
+		not_my_summoner,  // this summon belongs to somebody else
+		owner_is_target,  // the owner hurt themselves (their own field, a self-cast): never turn on them
+		sibling_is_target,// the target is another summon of the SAME owner: never turn on a littermate
+		too_soon,         // combat.spells.summon_retarget_delay_ms has not elapsed since the last inherit
+		defense_disabled, // a defensive inherit while combat.spells.summon_defends_summoner is off
+	};
+	// PURE, and it takes ids rather than pointers precisely so the whole truth table can be driven with
+	// nothing but numbers. `target_owner_character` is the character that owns the TARGET when the target
+	// is itself a summon, and 0 when it is not - which is what makes the sibling refusal decidable here
+	// instead of at the call site.
+	[[nodiscard]] static inherit_verdict summon_inherit_verdict(std::int64_t summon_owner_character,
+	                                                            std::int64_t engager_character,
+	                                                            std::uint32_t target_id,
+	                                                            std::uint32_t engager_object_id,
+	                                                            std::int64_t target_owner_character,
+	                                                            bool defensive, bool defends_enabled,
+	                                                            double now, double next_inherit_time);
+	// Hand every one of `owner`'s live summons the target their owner just engaged. `defensive` says which
+	// half of the rule fired: false = the owner ATTACKED that entity, true = that entity attacked the
+	// OWNER. Both funnel through the two apply_health_delta overloads, which is the single place in the
+	// server every blow already passes through - so a spell, a swing, a field tick and a status tick all
+	// inherit by the same rule, with no per-site hook to fall out of step.
+	void summons_engage(const client_session& owner, std::uint32_t target_id, bool defensive, double now);
+	// A summon standing where its own summoner is trying to step gets out of the way. The step that found
+	// it is STILL REJECTED (blocked_entity, which the client is licensed to re-path on) - the one-body-
+	// per-tile invariant is not negotiable, and the move validator, the creature settle test and the spell
+	// step-occupancy rule all rest on it. What this does is make the retry succeed: the summon is given a
+	// one-tile path off the contested tile and told to take it now. Without it a follower parks in a
+	// doorway and walls its owner in, which is the classic pet bug.
+	void nudge_summon_aside(const client_session& owner, int x, int y, double now);
 
 	// --- RESURRECTION (#94; spells.md 4.50 item 8) ---
 	//
@@ -1560,6 +1635,29 @@ public:
 	// it asserts the DIRECTION a future outcome fails in, and "not harm" is the direction that fails
 	// visibly.
 	[[nodiscard]] static bool self_test_self_harm_rule();
+	// THE SUMMON'S HEEL (user, 2026-09-08). Every failure mode here is a pet that looks *approximately*
+	// right in play, which is the worst kind: a heel distance off by one reads as "it follows a bit close"
+	// rather than as a bug, and a path trimmed by the wrong number of steps puts the follower on its
+	// owner's tile - where the one-body-per-tile rule refuses the step, so the summon simply stops moving
+	// and looks like it lost interest. The ORPHAN answer is the one nothing in a play session can reach
+	// deliberately at all: it needs the summoner to log out inside the summon's own lifetime window.
+	//
+	// It also pins the LEASH ANCHOR, which is the whole difference between a pet and a monster. A summon
+	// leashed to its spawn tile (the tile it was conjured on) walks home while its owner walks away; the
+	// assertion that an ABSENT owner never leashes is what stops the orphan rule and the leash rule from
+	// both firing on the same tick and arguing.
+	[[nodiscard]] static bool self_test_summon_follow_rule();
+	// TARGET INHERITANCE'S TRUTH TABLE (*"should attack what the summoner attacks"*). Three of its six
+	// verdicts are refusals guarding a specific bug, and none of the three can be reached reliably from a
+	// play session: turning on your OWN summoner (the owner stands in their own fire field, so the damage
+	// funnel reports them as both the source and the victim), turning on a LITTERMATE (two summons of one
+	// caster, one of them caught by the owner's splash), and the RETARGET FLOOR (a summoner alternating
+	// swings between two creatures faster than the floor allows). Each of the three produces a pet that
+	// attacks the wrong thing occasionally, which is exactly what a session rationalises as "the AI is a
+	// bit dumb". The DEFENSIVE row is pinned because it is the half the user never asked for and the one
+	// most likely to be switched off: the rule must answer differently when the dial is off and identically
+	// when it is on.
+	[[nodiscard]] static bool self_test_summon_target_inheritance();
 #endif
 
 private:
@@ -1693,6 +1791,23 @@ private:
 	// those two themselves). A union of two streamed sets, exactly like broadcast_attack, and for the same
 	// reason: a geometric test can address an observer that was never told about one of the two entities.
 	void broadcast_spell_hit(const hb::shared::net::spell_hit& event);
+	// --- A RESISTED NON-DAMAGE OUTCOME SAYS SO (user, 2026-09-08: *"But it should say resisted"*) ---
+	//
+	// The per-target chance roll (spell_outcomes.chance_pct) is shared by EVERY outcome kind, but until
+	// now only `damage` reached a spell_hit - so a resisted Scan, heal, status, restore, drain, teleport,
+	// durability hit or item grant produced a line in the server log and NOTHING AT ALL on any screen. The
+	// user cast Scan twice, resisted twice, and could not tell a working spell from a broken one.
+	//
+	// It reuses `spell_hit_result::resisted`, which already exists, already rides the wire and is already
+	// rendered by the client as the word "Resisted" over the target's head - so this is one call at each
+	// silent branch and NO wire change. The client's own readout rule (in_game_screen: show_number =
+	// local_is_involved) is what keeps a bystander from learning that somebody scanned somebody, so the
+	// broadcast can be the same broadcast every other resist uses rather than a caster-only special case.
+	//
+	// amount 0 and killed 0 are the honest values: nothing was applied and nothing died. `splash` is taken
+	// from the application because a splash tile can resist exactly as a direct one can.
+	void announce_resisted(std::uint32_t cast_id, std::uint32_t caster_id, std::uint32_t target_id,
+	                       int spell_id, int element, bool direct);
 	// THE spell_hit A PERIODIC STATUS TICK SENDS. Split out of tick_status_effects and made STATIC because
 	// three of its fields - cast_id, spell_id, element - are questions a tick genuinely has no answer to,
 	// and a deliberate 0 is indistinguishable from a forgotten one unless something pins it:

@@ -25,6 +25,8 @@
 - **Berserk doubles your physical damage** for a minute and shows it: your body and armour take an orange glow.
 - **All sixty-four spells are in.** The last of them: Confusion and Mass Confusion make spells harder to cast, Confuse Language scrambles what you read and write, Invisibility hides you from enemies while your footsteps still give you away, Detect Invisibility reveals them, Possession steals an item off the ground from across the room, Armor Break strips durability off what your target is wearing, Summon Creature calls something to fight for you, and the four Illusions lie to a victim about who is friendly and which way their feet are taking them.
 - **Broken equipment comes off, and stops helping you before it does.** A worn item at zero durability no longer quietly gives its defence or its damage.
+- **A summoned creature is yours.** It follows you two tiles behind, attacks what you attack, defends you when something attacks you, and steps aside instead of trapping you in a doorway. Lose it by logging out and it goes feral rather than hostile - and it remembers you if you come back before it fades.
+- **A resisted spell says so.** Scan, healing, dispels, drains and teleports all used to fail in total silence, which was indistinguishable from a broken spell.
 
 **Fixed**
 - **A spell arrives when it looks like it should.** A bolt used to sit invisible for up to a second and only then set off, so distance was paid twice and the damage landed before the projectile did. It now leaves on your click, crosses the ground at the speed it was drawn for, and strikes exactly when it arrives.

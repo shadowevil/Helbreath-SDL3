@@ -92,9 +92,16 @@ nlohmann::json default_config()
 		  // how many summons one caster may hold and how long an un-authored one lasts, and what fraction
 		  // of max HP a resurrected player stands up with plus how long the consent prompt stands. Each was
 		  // a C++ constant until 2026-09-08 and each answers "could this be a balance dial?" with yes.
+		  // The three summon PET dials joined them on 2026-09-08: how closely a summon heels, how far from
+		  // its summoner it will chase before breaking off, and the floor between two inherited targets -
+		  // plus the one switch, whether it also defends the summoner (the half the user did not name).
 		  {"spells",
 		   {{"summon_max_per_caster", 3},
 		    {"summon_default_lifetime_ms", 60000},
+		    {"summon_follow_distance_tiles", 2},
+		    {"summon_leash_tiles", 12},
+		    {"summon_retarget_delay_ms", 1500},
+		    {"summon_defends_summoner", true},
 		    {"resurrect_hp_fraction", 0.5},
 		    {"resurrect_offer_ms", 30000}}}}},
 		// leveling: a smooth power curve bracket(L) = base * L^exponent * curve_factor (per-level requirement)
@@ -366,6 +373,23 @@ bool run_self_test(const map_service& maps, const spell_service& spells)
 	// its "living target" term is what stops the spell being a way to pop a dialog on any player near you.
 	// The last assertion pins an ABSENCE: there is no faction term and there must not become one.
 	check(world_runtime::self_test_resurrect_eligibility(), "resurrection eligibility rule");
+
+	// THE SUMMON'S HEEL AND ITS LEASH ANCHOR (user, 2026-09-08). A pet that follows *approximately* right
+	// is the worst failure mode there is: a heel off by one reads as "it follows a bit close", and a path
+	// trimmed by the wrong number of steps leaves the follower trying to walk onto its owner's tile, where
+	// the one-body-per-tile rule refuses the step and the summon simply stops - which looks exactly like a
+	// pet that lost interest. The ORPHAN answer cannot be reached deliberately in play at all: it needs
+	// the summoner to log out INSIDE the summon's own lifetime window.
+	check(world_runtime::self_test_summon_follow_rule(), "summon follow distance, path trim and leash");
+
+	// TARGET INHERITANCE'S TRUTH TABLE. Three of its verdicts are refusals guarding a specific bug and
+	// none of the three is reachable on purpose from a play session: a summon turning on its OWN summoner
+	// (the owner stands in their own field, so the damage funnel names them as both source and victim),
+	// a summon turning on a LITTERMATE (an owner's splash catching their own other pet), and the retarget
+	// floor. Each produces a pet that attacks the wrong thing occasionally - the sort of thing a session
+	// rationalises as "the AI is a bit dumb" rather than reporting.
+	check(world_runtime::self_test_summon_target_inheritance(),
+	      "summon target inheritance rules and the defence dial");
 
 	// THE OUTCOME BOOT VALIDATOR'S TABLE. It turns an authoring mistake into a boot warning instead of a
 	// silent nothing at cast time, and nothing in a running game can tell "the row was dropped and logged"

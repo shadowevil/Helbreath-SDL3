@@ -312,6 +312,49 @@ combat_config parse_combat_config(const nlohmann::json& combat)
 		{
 			config.spells.summon_default_lifetime_ms = summon_lifetime;
 		}
+		const int follow_distance = spells.value("summon_follow_distance_tiles",
+		                                         config.spells.summon_follow_distance_tiles);
+		if (follow_distance < 0)
+		{
+			// 0 is legal - "heel as close as the one-body-per-tile rule allows" - but a negative distance
+			// is a gap no pet can ever be inside, so the summon would close forever and never stop.
+			hb::log::warning("combat config: negative combat.spells.summon_follow_distance_tiles ({}) - "
+			                 "keeping {}",
+			                 follow_distance, config.spells.summon_follow_distance_tiles);
+		}
+		else
+		{
+			config.spells.summon_follow_distance_tiles = follow_distance;
+		}
+		const int summon_leash = spells.value("summon_leash_tiles", config.spells.summon_leash_tiles);
+		if (summon_leash <= 0)
+		{
+			// A leash of 0 or less breaks the chase off on the tick it starts, so the summon would twitch
+			// at a target and never reach it - which reads as a pet that refuses to fight.
+			hb::log::warning("combat config: combat.spells.summon_leash_tiles must be positive (got {}) - "
+			                 "keeping {}",
+			                 summon_leash, config.spells.summon_leash_tiles);
+		}
+		else
+		{
+			config.spells.summon_leash_tiles = summon_leash;
+		}
+		const int retarget_ms = spells.value("summon_retarget_delay_ms",
+		                                     config.spells.summon_retarget_delay_ms);
+		if (retarget_ms < 0)
+		{
+			// 0 is legal and means "always take the newest thing my owner touched"; below zero is not a
+			// twitchier setting, it is nonsense.
+			hb::log::warning("combat config: negative combat.spells.summon_retarget_delay_ms ({}) - "
+			                 "keeping {}",
+			                 retarget_ms, config.spells.summon_retarget_delay_ms);
+		}
+		else
+		{
+			config.spells.summon_retarget_delay_ms = retarget_ms;
+		}
+		config.spells.summon_defends_summoner = spells.value("summon_defends_summoner",
+		                                                     config.spells.summon_defends_summoner);
 		const double revive_fraction = spells.value("resurrect_hp_fraction",
 		                                            config.spells.resurrect_hp_fraction);
 		if (revive_fraction <= 0.0 || revive_fraction > 1.0)
