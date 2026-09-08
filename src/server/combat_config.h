@@ -37,18 +37,41 @@ struct pool_formula
 	[[nodiscard]] int evaluate(const stat_block& stats) const;
 };
 
-// Per-pool passive regen. A tick fires on a randomized interval (base +/- jitter) and restores a rolled amount
-// in [amount_min, amount_max]. The pool's PRIMARY stat (VIT for HP, MAG for MP, Spirit for SP) scales the amount
-// up (up to +amount_bonus_max at the per-stat cap) and shortens the interval; Spirit additionally shortens the
-// HP/MP intervals. All values are defined at the 10-pt stat baseline and are data-driven from worldserver.json.
+// WHO DRIVES ONE AXIS OF A POOL'S REGEN, as a {stat: share} map. Deliberately the same shape as
+// pool_formula above - and read by the same parser - so a reader who understands combat.max_mp already
+// understands this. The difference is what a number MEANS: a pool_formula multiplies the RAW stat and sums
+// to a pool size, while these shares multiply the stat's 0..1 RAMP (base floor -> per-stat cap; level ramps
+// 1 -> max_level instead) and sum to 1.0. Each share is therefore a PERCENTAGE OF THE AXIS'S CAP:
+// {"mag": 0.65, "spi": 0.25} says MAG is 65% of what the amount cap can give and Spirit 25%. Shares that
+// sum to 1.0 are what keeps amount_bonus_max / interval_cut_max honest as ceilings, so parse warns when
+// they do not and evaluation clamps the total to 1.0 regardless.
+struct regen_weights
+{
+	std::unordered_map<std::string, double> terms;
+};
+
+// Per-pool passive regen. A tick fires on a randomized interval (base +/- jitter) and restores a rolled
+// amount in [amount_min, amount_max]. Two weight maps say who drives each axis - `amount` for HOW MUCH a
+// tick restores and `interval` for HOW OFTEN one fires - and the stats named there SHARE the axis's cap
+// rather than any one of them claiming the whole of it. All values are defined at the 10-pt stat baseline
+// and are data-driven from worldserver.json.
 struct regen_config
 {
-	int interval_min_ms = 11000;    // the wait before a tick is rolled in [min, max] each time (the random timer),
-	int interval_max_ms = 19000;    // then shortened by the regen stats (interval_cut_max)
-	int amount_min = 1;             // rolled tick amount at the baseline
+	int interval_min_ms = 11000;   // the wait before a tick is rolled in [min, max] each time (the random timer),
+	int interval_max_ms = 19000;   // then shortened by the interval weights (interval_cut_max)
+	int amount_min = 1;            // rolled tick amount at the baseline
 	int amount_max = 3;
-	double amount_bonus_max = 2.0;  // primary stat scales the amount by up to +this at the cap (2.0 = +200%)
-	double interval_cut_max = 0.20; // each regen stat shortens the interval by up to this at the cap (0.20 = -20%)
+	// The two CEILINGS the weight maps scale. Each is the most its axis can move, reached only by a character
+	// at the cap in EVERY stat its map names. (interval_cut_max was formerly applied once PER regen stat, so
+	// two capped stats reached twice it; the seeded values doubled when the maps landed, which is what keeps
+	// a character capped in every named stat regenerating exactly as before.)
+	double amount_bonus_max = 2.0;  // the amount weights scale a tick up by up to +this (2.0 = +200%)
+	double interval_cut_max = 0.40; // the interval weights shorten the wait by up to this (0.40 = -40%)
+	// WHO DRIVES EACH AXIS. Seeded per pool in parse_combat_config; MP is the lopsided one (MAG leads the
+	// amount, Spirit leads the frequency), HP and SP are seeded to reproduce their pre-map behaviour exactly.
+	// A single-stat pool is just a one-entry map - there is no secondary-stat special case to get wrong.
+	regen_weights amount;
+	regen_weights interval;
 };
 
 // The CRIMINAL BRAND rules (design/combat_design.md section 1 "criminal" + Resolved fork 1). Server-only

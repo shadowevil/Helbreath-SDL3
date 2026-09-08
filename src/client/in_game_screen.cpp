@@ -395,6 +395,31 @@ constexpr int damage_number_stack_gap_pixels = 3;
 // HUD) is a worse fault than the overlap, and 5+ simultaneous figures on one target are past reading
 // anyway. Nothing is dropped - every number still draws, and nothing is evicted early.
 constexpr int damage_number_stack_max_rows = 4;
+// THE SIDE COLUMNS. A spell's impact tile pays the full roll and the tiles around it pay
+// spell_outcomes.splash_damage_pct of the same roll, and a player who cannot tell the two apart cannot see
+// the mechanic at all (user, 2026-09-07: "when we deal splash damage, we should indicate them on the
+// left/right of the damage column above the entities head", "Smaller font"). Position carries most of it -
+// a splash figure leaves the centre column entirely - and the size is the confirmation.
+//
+// THE SIZE IS MEASURED, not picked. The two sizes this system already ships are the prominent readout
+// (font_damage, line height 20) and the low one (font_regular's 14 x damage_number_low_scale = 9.8). The
+// geometric midpoint of the pair is sqrt(20 x 9.8) = 14.0 exactly, and 20 x 0.7 lands on it: a splash
+// figure is then 30% shorter than the direct figure beside it and still 43% taller than the smallest
+// figure the game already draws. It is the same NUMBER as damage_number_low_scale and deliberately not the
+// same constant - one answers "how much quieter is a small hit", the other "how much quieter is a splash
+// hit", and they must be free to move apart.
+constexpr double damage_number_splash_scale = 0.7;
+// The horizontal clearance between the centre column and a side column, the twin of the head gap so the
+// air around the whole cluster reads the same on both axes. It is a FLOOR on the separation and not the
+// whole of it - the side offset also carries half of each figure's own width, so a long splash number
+// moves further out instead of growing back into the centre.
+constexpr int damage_number_splash_side_gap_pixels = 6;
+// The centre column's ASSUMED width, as the amount the reference figure is built from: three digits, the
+// common case at these damage numbers. The side columns are placed clear of THIS rather than of whatever
+// happens to be in the centre right now, so a splash figure sits at the same distance whether its direct
+// twin has already arrived, has expired, or was never sent at all. A four-digit figure encroaches about
+// half a digit into the clearance, which is what the clearance is there to absorb.
+constexpr int damage_number_centre_reference_amount = 100;
 constexpr int creature_hit_margin_pixels = 5;          // pixel-perfect hit margin (>= 5px, user spec)
 constexpr int depth_tile_stride = 4096;                // tile_y*stride + tile_x: a monotone draw-depth key
 
@@ -469,6 +494,17 @@ constexpr double move_correction_glide_seconds = 0.2;
 	                                / (damage_number_lifetime_seconds - damage_number_pop_seconds),
 	                            0.0, 1.0);
 	return ease_out_cubic(r) * damage_number_rise_pixels;
+}
+
+// WHAT A FLOATING FIGURE SAYS. One definition, because two passes build it: the draw shows it, and the
+// side columns MEASURE a reference figure to decide how far out to sit. A suffix that lived in only one of
+// them would drift out of the other and the side offsets would silently stop clearing the centre.
+//
+// (This is combat notation from the 1999 client, not UI prose - it is not a lang.json string, for the same
+// reason a minus sign is not.)
+[[nodiscard]] std::string damage_readout_text(int amount, bool is_heal)
+{
+	return is_heal ? "+" + std::to_string(amount) : "-" + std::to_string(amount) + "pts";
 }
 
 constexpr int view_width = 640;
@@ -3920,9 +3956,14 @@ void in_game_screen::send_spell_release(std::uint16_t spell_id, std::uint32_t ta
 	//
 	// 1 = protected (allies AND the caster are skipped), 0 = everything in the area is struck, the caster
 	// included. This is the ONLY thing standing between a player and their own Blizzard now that every
-	// spell is 1/1/1 on its targeting columns, so it goes through the same safe_attack_armed() the melee
-	// swing uses rather than being recomputed here.
-	release.safe_attack = safe_attack_armed() ? 1 : 0;
+	// spell is 1/1/1 on its targeting columns, so it is read through an accessor rather than recomputed
+	// here.
+	//
+	// THE LATCH ALONE - spell_safe_attack_armed() does not consult a held Ctrl, and that is the whole
+	// difference from the melee sampler beside it: CTRL IS PHYSICAL ALLIED COMBAT ONLY (user rule,
+	// 2026-09-07). A player turns the mode off with Ctrl+A and then casts on themselves or an ally with
+	// no modifier held; holding Ctrl while casting changes nothing about this byte.
+	release.safe_attack = spell_safe_attack_armed() ? 1 : 0;
 	m_connection.queue(release.serialize());
 }
 
@@ -4285,6 +4326,13 @@ void in_game_screen::handle_spell_hit(const hb::shared::net::spell_hit& hit)
 	impact.remaining_seconds = delay;
 	impact.element = element;
 	impact.cast_id = hit.cast_id;
+	// DIRECT OR SPLASH, straight off the wire and never inferred. It rides the impact queue rather than
+	// being re-derived at the readout, because by the time the strike lands the message is long gone -
+	// and there is nothing left to derive it FROM in any case: an emits_beats 0 outcome draws no beats at
+	// all and a corridor's direct set is its Bresenham path, so the beat list cannot answer it
+	// (protocol.h, spell_hit.splash). It is a SEPARATE axis from `result` - a splash tile can be resisted
+	// or immune just as a direct one can - so the switch below never touches it.
+	impact.splash = hit.splash != 0;
 	switch (result)
 	{
 	case hb::shared::game::spell_hit_result::resisted:
@@ -4383,6 +4431,7 @@ void in_game_screen::handle_spell_hit(const hb::shared::net::spell_hit& hit)
 			.add("element", static_cast<int>(hit.element))
 			.add("result", static_cast<int>(hit.result))
 			.add("killed", hit.killed != 0)
+			.add("splash", hit.splash != 0)
 			.add("amount", hit.amount)
 			.add("delay", delay);
 	});
@@ -4873,23 +4922,41 @@ bool in_game_screen::attackable_target(const remote_entity& remote) const
 	// `needs_force` KEEPS ITS NAME after 4.58 and its meaning is now "protectable - safe mode decides"
 	// (relationship.h). The test inverts because the flag did: it used to ask "is force on", it now asks
 	// "is protection off".
+	// MELEE'S sampler, held Ctrl and all, and that is not an oversight left behind by the cast split: this
+	// predicate has no reachable spell consumer to disagree with. With a spell armed, cursor_frame()
+	// returns cursor_frame_cast well above the branch that reads the pick, and both mouse buttons leave
+	// handle_event through cast_armed_spell() / cancel_armed_cast() before anything reads `attackable`. So
+	// the affordance this drives is only ever the sword, and a held Ctrl must keep showing an ally as
+	// meleeable or the momentary override loses its cursor.
 	if (permission == game::attack_permission::needs_force || !remote.is_creature)
 	{
-		return !safe_attack_armed();
+		return !melee_safe_attack_armed();
 	}
 	return true;
 }
 
-bool in_game_screen::safe_attack_armed() const
+bool in_game_screen::melee_safe_attack_armed() const
 {
-	// SAFE ATTACK MODE, sampled for this one action (spells.md 4.58). The latch is the mode; a held Ctrl
-	// is the momentary override that turns it off for the action in flight, which is exactly what Ctrl
-	// did before the inversion - so no gesture regresses and the persistent default stays ON.
+	// SAFE ATTACK MODE for a SWING, sampled for this one blow (spells.md 4.58). The latch is the mode; a
+	// held Ctrl is the momentary override that turns it off for the swing in flight, which is exactly what
+	// Ctrl did before the inversion - so no melee gesture regresses and the persistent default stays ON.
 	//
-	// THE one reading of "am I protected": the cursor affordance, the click gate, attack_request and
-	// spell_release_request all come through here, so they cannot disagree about it (they did once - see
-	// send_attack_request).
+	// THE one reading of "am I protected" for physical combat: the cursor affordance, the click gate, the
+	// hold-repeat and attack_request all come through here, so they cannot disagree about it (they did
+	// once - see send_attack_request).
 	return m_safe_attack && !m_context.ctrl_down;
+}
+
+bool in_game_screen::spell_safe_attack_armed() const
+{
+	// SAFE ATTACK MODE for a CAST: THE LATCH ALONE. m_context.ctrl_down is deliberately not read here.
+	//
+	// CTRL IS PHYSICAL ALLIED COMBAT ONLY (user rule, 2026-09-07). Sharing the melee sampler made a
+	// self-cast or an ally buff/heal demand a held Ctrl on top of the Ctrl+A latch, which is a modifier
+	// the player has no reason to associate with casting and which the bridge cannot deliver at all. So
+	// the cast reads the persistent mode and nothing else: Ctrl+A off, then click yourself or an ally with
+	// no key held. Holding Ctrl while casting is now a no-op rather than the precondition.
+	return m_safe_attack;
 }
 
 int in_game_screen::cursor_frame() const
@@ -5269,18 +5336,11 @@ void in_game_screen::draw_entity_overlays(renderer& target, double extra_seconds
 		const double age = number.age_seconds;
 		const double life_t = std::clamp(age / damage_number_lifetime_seconds, 0.0, 1.0);
 
-		// a WORD ("Resisted") is prominent whatever the amount - there is no amount, and shrinking the one
-		// readout a resisted cast produces would make it the quietest thing on screen
-		const bool prominent = number.amount >= damage_number_prominent_threshold || !number.label.empty();
-		font& number_font = prominent ? (m_context.graphics.damage_numbers_decorative
-		                                     ? m_context.font_damage
-		                                     : m_context.font_bold)
-		                              : m_context.font_regular;
-		const font_face number_face = prominent ? (m_context.graphics.damage_numbers_decorative
-		                                               ? font_face::damage
-		                                               : font_face::body_bold)
-		                                        : font_face::body;
-		const double value_scale = prominent ? 1.0 : damage_number_low_scale;
+		// the face and the size come from the one helper the column's own measurements used at spawn, so
+		// what is drawn is exactly what was measured (a SPLASH figure is the smaller of the two sizes)
+		const readout_style style =
+			damage_number_style(number.amount, !number.label.empty(), number.splash);
+		const double value_scale = style.scale;
 
 		// pop: scale up from small with a slight overshoot over the first instant, then hold at full size
 		double scale = value_scale;
@@ -5309,11 +5369,9 @@ void in_game_screen::draw_entity_overlays(renderer& target, double extra_seconds
 		const float head_y = static_cast<float>(m_camera.to_screen_y(number.world_y)) / zoom;
 		// a LABEL ("Resisted") replaces the figure outright - a resisted payload has no number to show. A
 		// heal (HP gain) reads green "+N"; damage reads the original "-Npts".
-		const std::string text =
-			!number.label.empty()
-				? number.label
-				: (number.is_heal ? "+" + std::to_string(number.amount)
-				                  : "-" + std::to_string(number.amount) + "pts");
+		const std::string text = !number.label.empty()
+		                             ? number.label
+		                             : damage_readout_text(number.amount, number.is_heal);
 		// the world's scale folded into the animated one: the pop and the resting size are both world
 		// measurements, so the whole readout is drawn at this
 		const float draw_scale = static_cast<float>(scale) * world_scale;
@@ -5321,7 +5379,7 @@ void in_game_screen::draw_entity_overlays(renderer& target, double extra_seconds
 		// popping one - a per-frame density would mint an atlas per frame and thrash the cache for no
 		// gain. So a number is native-sharp once it has settled and is only ever minified during the
 		// fraction of a second it is growing, exactly as it was before the world scale existed.
-		font& draw_font = m_context.fonts.at(number_face, number_font.get_pixel_height(),
+		font& draw_font = m_context.fonts.at(style.face, style.base->get_pixel_height(),
 		                                     static_cast<float>(value_scale) * world_scale);
 		// measured through the atlas it is DRAWN from, so the readout centres on exactly what lands
 		const float text_w = static_cast<float>(draw_font.measure_text(text)) * draw_scale;
@@ -5337,7 +5395,18 @@ void in_game_screen::draw_entity_overlays(renderer& target, double extra_seconds
 		    - static_cast<float>(damage_number_head_gap_pixels) * world_scale
 		    - stack_rise
 		    - static_cast<float>(rise);
-		const float draw_x = center_x - text_w / 2.0f;
+		// ITS COLUMN. A direct figure is centred on the anchor exactly as every figure was before splash
+		// existed (side_offset is 0); a SPLASH figure is pushed clear to one side of that centre line.
+		//
+		// world_scale, NOT overlay_scale, for the same reason the size and the rise take it: this is a
+		// displacement made of TEXT, not a world position. The anchor above already carries overlay_scale
+		// so it follows the wider world in the stretch aspect; a text-shaped offset that followed the same
+		// anisotropy would pull the cluster apart horizontally while the glyphs in it stayed square.
+		const float side_shift =
+			number.column == readout_column::centre
+				? 0.0f
+				: number.side_offset * world_scale * (number.column == readout_column::left ? -1.0f : 1.0f);
+		const float draw_x = center_x + side_shift - text_w / 2.0f;
 		const float draw_y = bottom_y - text_h;
 		// A SPELL'S NUMBER TAKES ITS PAYLOAD'S ELEMENT (ui_colors::element_color - the same palette the
 		// book row's element line draws from, which is why it lives in ui_colors and not in the book).
@@ -5373,20 +5442,67 @@ void in_game_screen::update_damage_numbers(double step_seconds)
 	});
 }
 
-float in_game_screen::damage_number_height(int amount, bool has_label) const
+in_game_screen::readout_style in_game_screen::damage_number_style(int amount, bool has_label,
+                                                                  bool splash) const
+{
+	// THE ONE PLACE the face and the size are chosen. Three passes need the identical answer - the draw,
+	// the column's height measurement, and the side column's width measurement - and the first two were
+	// already two copies of this branch before splash arrived to make a third.
+	//
+	// a WORD ("Resisted") is prominent whatever the amount: there is no amount, and shrinking the one
+	// readout a resisted cast produces would make it the quietest thing on screen
+	const bool prominent = amount >= damage_number_prominent_threshold || has_label;
+	readout_style style;
+	style.base = prominent ? (m_context.graphics.damage_numbers_decorative ? &m_context.font_damage
+	                                                                      : &m_context.font_bold)
+	                       : &m_context.font_regular;
+	style.face = prominent ? (m_context.graphics.damage_numbers_decorative ? font_face::damage
+	                                                                      : font_face::body_bold)
+	                       : font_face::body;
+	style.scale = prominent ? 1.0 : damage_number_low_scale;
+	if (!splash)
+	{
+		return style;
+	}
+	style.scale *= damage_number_splash_scale;
+	// THE FLOOR, and the only place the splash reduction is allowed to be overruled. A splash figure
+	// derived from an ALREADY-LOW direct figure would compound the two reductions (14 x 0.7 x 0.7 = 6.9)
+	// and land well under the size the small numbers had to be RAISED to once already, for exactly this
+	// complaint. Clamped up, a splash of a low hit draws at the low size - the same height as a direct low
+	// hit, with the side column carrying the whole distinction. That is the deliberate trade: the position
+	// is the primary signal, and a number too small to read is not a signal at all.
+	//
+	// The invariant this preserves is that a splash figure is never TALLER than the direct figure it
+	// accompanies: the floor is the smallest direct size there is, so the clamp can only reach equality.
+	const double floor_height =
+		static_cast<double>(m_context.font_regular.get_line_height()) * damage_number_low_scale;
+	const double line_height = static_cast<double>(style.base->get_line_height());
+	if (line_height > 0.0 && line_height * style.scale < floor_height)
+	{
+		style.scale = floor_height / line_height;
+	}
+	return style;
+}
+
+float in_game_screen::damage_number_height(int amount, bool has_label, bool splash) const
 {
 	// the same face-and-size choice the draw pass makes, so the height measured here is the height that
 	// lands. get_line_height() is a LOGICAL measurement, independent of the atlas density the glyphs are
 	// baked at, which is why it can be read off the base font rather than a per-density atlas.
-	const bool prominent = amount >= damage_number_prominent_threshold || has_label;
-	const font& face = prominent ? (m_context.graphics.damage_numbers_decorative ? m_context.font_damage
-	                                                                             : m_context.font_bold)
-	                             : m_context.font_regular;
-	const double value_scale = prominent ? 1.0 : damage_number_low_scale;
-	return static_cast<float>(static_cast<double>(face.get_line_height()) * value_scale);
+	const readout_style style = damage_number_style(amount, has_label, splash);
+	return static_cast<float>(static_cast<double>(style.base->get_line_height()) * style.scale);
 }
 
-float in_game_screen::next_damage_stack_offset(std::uint32_t anchor_id, float height) const
+float in_game_screen::damage_number_half_width(std::string_view text, const readout_style& style) const
+{
+	// measured on the BASE face at density 1, so the result is a pre-world-scale logical measurement in
+	// the same units as the height and the stack offset - and therefore holds at every zoom, rather than
+	// being a width that only happens to be right at the density the atlas was last resolved for.
+	return static_cast<float>(static_cast<double>(style.base->measure_text(text)) * style.scale * 0.5);
+}
+
+float in_game_screen::next_damage_stack_offset(std::uint32_t anchor_id, readout_column column,
+                                               float height) const
 {
 	// THE LOWEST ROW THAT IS FREE ON SCREEN. Start at the head gap and walk up past anything a readout of
 	// `height` would actually overlap where it stands THIS INSTANT - stack_offset is where a number
@@ -5405,7 +5521,11 @@ float in_game_screen::next_damage_stack_offset(std::uint32_t anchor_id, float he
 		pushed = false;
 		for (const damage_number& number : m_damage_numbers)
 		{
-			if (number.anchor_id != anchor_id)
+			// SAME TARGET AND SAME COLUMN. The three columns are separated horizontally, so a splash
+			// figure has no reason to climb over the direct figure beside it - and the centre column,
+			// tested only against other centre readouts, behaves exactly as it did before the side
+			// columns existed. Splash hits no longer push direct ones up the screen at all.
+			if (number.anchor_id != anchor_id || number.column != column)
 			{
 				continue;
 			}
@@ -5427,11 +5547,53 @@ float in_game_screen::next_damage_stack_offset(std::uint32_t anchor_id, float he
 	}
 	// THE DEPTH CAP, expressed as the height an all-prominent column of damage_number_stack_max_rows would
 	// reach. Past it the offset stops growing and the deepest numbers share the top of the column.
-	const font& tallest = m_context.graphics.damage_numbers_decorative ? m_context.font_damage
-	                                                                  : m_context.font_bold;
-	const float cap = static_cast<float>((damage_number_stack_max_rows - 1)
-	                                     * (tallest.get_line_height() + damage_number_stack_gap_pixels));
+	//
+	// EACH COLUMN IS CAPPED IN ITS OWN ROWS: the tallest thing a side column can hold is a splash-sized
+	// prominent figure, so a side column reaches its four rows in less vertical space than the centre one
+	// and can never overshoot it. Nothing is dropped and nothing is evicted early even past the cap - the
+	// deepest figures simply share the top row, which is a better fault than a column running off the top
+	// of the view. With four rows a side, EIGHT splash figures on one target stay separately legible; past
+	// that a single victim is being struck more times in one instant than anyone could read anyway.
+	const float tallest =
+		damage_number_height(damage_number_prominent_threshold, false, column != readout_column::centre);
+	const float cap = (damage_number_stack_max_rows - 1)
+	                  * (tallest + static_cast<float>(damage_number_stack_gap_pixels));
 	return std::min(candidate, cap);
+}
+
+void in_game_screen::place_splash_readout(std::uint32_t anchor_id, std::string_view text,
+                                          const readout_style& style, float height,
+                                          readout_column& column, float& side_offset) const
+{
+	// WHICH SIDE, decided by the columns themselves rather than by a toggle. Ask both sides where a figure
+	// this tall would have to start and take the side that answers LOWEST, ties to the left.
+	//
+	// Under simultaneous arrival that alternates exactly: the first splash finds both sides free at row 0
+	// and takes the left, the second finds the left busy and the right free and takes the right, the third
+	// finds both busy at row 0 and both free at row 1 and takes the left again - L, R, L, R. And because
+	// the answer is occupancy rather than a stored turn, a run of splash hits a second apart keeps landing
+	// on the left at the head (the previous one has risen clear) instead of ping-ponging for no reason,
+	// and a side that has been vacated is re-used before a fresh row is opened on the other.
+	//
+	// There is no per-target state to allocate, invalidate when the target dies, or clean up - which is
+	// what a "next side" toggle keyed by anchor id would have cost, for the same result.
+	// (the caller then asks the CHOSEN column for its slot, exactly as the centre path does, so one place
+	// still decides every readout's row. The repeat sweep is deterministic - nothing spawns in between -
+	// and costs a pass over a handful of live numbers.)
+	const float left_slot = next_damage_stack_offset(anchor_id, readout_column::left, height);
+	const float right_slot = next_damage_stack_offset(anchor_id, readout_column::right, height);
+	column = left_slot <= right_slot ? readout_column::left : readout_column::right;
+	// HOW FAR OUT, centre-to-centre: half an assumed direct figure, the clearance, and half of this
+	// figure's own width. Measuring the splash figure's own half-width is what stops a long one from
+	// growing back into the centre column - it moves further out instead - and the two sides stay
+	// symmetric whenever they carry figures of the same length, which for one spell's footprint they
+	// nearly always do.
+	const readout_style centre_style =
+		damage_number_style(damage_number_centre_reference_amount, false, false);
+	const float centre_half = damage_number_half_width(
+		damage_readout_text(damage_number_centre_reference_amount, false), centre_style);
+	side_offset = centre_half + static_cast<float>(damage_number_splash_side_gap_pixels)
+	              + damage_number_half_width(text, style);
 }
 
 void in_game_screen::spawn_damage_number(std::uint32_t anchor_id, int amount, double foot_world_x,
@@ -5443,8 +5605,9 @@ void in_game_screen::spawn_damage_number(std::uint32_t anchor_id, int amount, do
 	number.world_y = foot_world_y;
 	number.is_heal = is_heal;
 	number.anchor_id = anchor_id;
-	number.height = damage_number_height(amount, false);
-	number.stack_offset = next_damage_stack_offset(anchor_id, number.height);
+	// always the CENTRE column: a melee blow and a pool push have no splash footprint to be at the edge of
+	number.height = damage_number_height(amount, false, false);
+	number.stack_offset = next_damage_stack_offset(anchor_id, number.column, number.height);
 	m_damage_numbers.push_back(number);
 #ifdef DEF_CLAUDE_TESTING
 	journal_record(journal_channel::visual_damage, "damage_number", [&](journal_fields& fields)
@@ -5462,7 +5625,7 @@ void in_game_screen::spawn_damage_number(std::uint32_t anchor_id, int amount, do
 
 void in_game_screen::spawn_spell_number(std::uint32_t anchor_id, int amount, double foot_world_x,
                                         double foot_world_y, hb::shared::game::damage_element element,
-                                        std::string label, bool is_heal)
+                                        std::string label, bool is_heal, bool splash)
 {
 	damage_number number;
 	number.amount = amount;
@@ -5477,8 +5640,28 @@ void in_game_screen::spawn_spell_number(std::uint32_t anchor_id, int amount, dou
 	number.is_heal = is_heal;
 	number.label = std::move(label);
 	number.anchor_id = anchor_id;
-	number.height = damage_number_height(amount, !number.label.empty());
-	number.stack_offset = next_damage_stack_offset(anchor_id, number.height);
+	number.splash = splash;
+	const bool has_label = !number.label.empty();
+	number.height = damage_number_height(amount, has_label, splash);
+	// A SPLASH FIGURE LEAVES THE CENTRE COLUMN, whatever it says and whoever it lands on. A resist or an
+	// immunity on a splash tile is still a splash outcome and reads out beside the direct one; so is a
+	// splash HEAL, which keeps the green "+N" wording and the pool anchor every heal readout uses and
+	// simply takes a side column at that height instead of the head's. Nothing in the game emits splash
+	// healing today - this is what it will do when something does, rather than an undefined case.
+	//
+	// The ONE exception, and it is the pool path's rather than this one's: a splash heal landing on the
+	// LOCAL player is drawn by the entity_hp push (see the queue site in handle_spell_hit - it stands this
+	// producer down for a self-heal so one gain cannot draw two figures), and entity_hp carries no splash
+	// flag, so the player's own splash heal would read as an ordinary centred "+N".
+	if (splash)
+	{
+		// the text the SIDE OFFSET is measured from is the text that will be drawn, so a wide word
+		// ("Resisted") is pushed clear by its own width rather than by a figure's
+		const std::string measured = has_label ? number.label : damage_readout_text(amount, is_heal);
+		place_splash_readout(anchor_id, measured, damage_number_style(amount, has_label, true),
+		                     number.height, number.column, number.side_offset);
+	}
+	number.stack_offset = next_damage_stack_offset(anchor_id, number.column, number.height);
 	m_damage_numbers.push_back(number);
 #ifdef DEF_CLAUDE_TESTING
 	// the SAME journal event as a melee number, with the two spell-only fields added: an agent draining
@@ -5493,7 +5676,15 @@ void in_game_screen::spawn_spell_number(std::uint32_t anchor_id, int amount, dou
 			.add("label", m_damage_numbers.back().label)
 			.add("anchor", anchor_id)
 			.add("stack_offset", m_damage_numbers.back().stack_offset)
-			.add("height", m_damage_numbers.back().height);
+			.add("height", m_damage_numbers.back().height)
+			// the side columns' two measured outputs, so an agent draining visual.damage can check the
+			// geometry (which side, how far out) without a screenshot
+			.add("splash", splash)
+			.add("column", m_damage_numbers.back().column == readout_column::left
+			                   ? "left"
+			                   : (m_damage_numbers.back().column == readout_column::right ? "right"
+			                                                                              : "centre"))
+			.add("side_offset", m_damage_numbers.back().side_offset);
 	});
 #endif
 }
@@ -5875,14 +6066,18 @@ void in_game_screen::send_attack_request(std::uint32_t target_id, std::uint8_t a
 	request.stance = stance;
 	// SAFE ATTACK MODE, sampled at the swing (spells.md 4.58). 1 = protected, and a target the server
 	// calls needs_force is refused; 0 opens the swing at a target that is not hostile. THE POLARITY IS
-	// THE REVERSE of the ctrl_attack this field replaced, so it is read through safe_attack_armed() and
-	// never inverted by hand at a call site.
+	// THE REVERSE of the ctrl_attack this field replaced, so it is read through the accessor and never
+	// inverted by hand at a call site.
 	//
-	// Read from the SAME value attackable_target gates on. Reading only ctrl_down was a real split: with
-	// the latch armed and no key held, the cursor advertised the swing, the click sent it, and the server
-	// dropped it at its needs_force gate with nothing at all shown for the miss.
-	request.safe_attack = safe_attack_armed() ? 1 : 0;
+	// THE MELEE sampler, so a held Ctrl still opens one blow at an ally. Read from the SAME value
+	// attackable_target gates on. Reading only ctrl_down was a real split: with the latch armed and no key
+	// held, the cursor advertised the swing, the click sent it, and the server dropped it at its
+	// needs_force gate with nothing at all shown for the miss.
+	request.safe_attack = melee_safe_attack_armed() ? 1 : 0;
 	m_connection.queue(request.serialize());
+#ifdef DEF_CLAUDE_TESTING
+	journal_attack_request(target_id, attack_type, request.safe_attack != 0);
+#endif
 }
 
 void in_game_screen::send_inventory_move(std::uint64_t guid, int pos_x, int pos_y, int pos_z)
@@ -8833,10 +9028,15 @@ void in_game_screen::update(double step_seconds)
 				// swing carries neither and takes the plain melee readout. A heal is on BOTH sides of
 				// this branch - Heal is authored water, Great Heal element none - which is why the
 				// anchor above is chosen once, ahead of it, rather than inside either arm.
-				if (it->element != hb::shared::game::damage_element::none || !it->label.empty())
+				//
+				// SPLASH IS A THIRD WAY IN, and it has to be: the melee readout only knows the centre
+				// column, and an elementless spell (Great Heal is authored element none) that landed as
+				// splash would otherwise fall through to it and lose its side column silently.
+				if (it->splash || it->element != hb::shared::game::damage_element::none ||
+				    !it->label.empty())
 				{
 					spawn_spell_number(it->target_id, it->amount, foot.x, readout_y, it->element,
-					                   it->label, it->is_heal);
+					                   it->label, it->is_heal, it->splash);
 				}
 				else
 				{
@@ -11461,6 +11661,26 @@ void in_game_screen::journal_attack_event(const hb::shared::net::attack_event& e
 	});
 }
 
+void in_game_screen::journal_attack_request(std::uint32_t target_id, std::uint8_t attack_type,
+                                            bool safe_attack)
+{
+	// THE BYTE THIS SWING PUT ON THE WIRE, and the outgoing half attack_event could never supply: the
+	// server's echo carries the outcome, never the mode the request asked for, so "did Ctrl reach the
+	// packet" was unassertable from the journal at all. Its cast counterpart is spell_release_sent's
+	// `safe_attack`, and the pair is what makes the melee/cast divergence provable without a screenshot.
+	//
+	// The two halves are broken out beside it for the same reason the probe breaks them out: the latch is
+	// sticky and the held key is not, so "why was it unsafe" is answerable from one row.
+	journal_record(journal_channel::state_player, "attack_request_sent", [&](journal_fields& fields)
+	{
+		fields.add("target_id", static_cast<std::int64_t>(target_id))
+			.add("attack_type", static_cast<int>(attack_type))
+			.add("safe_attack", safe_attack)
+			.add("safe_attack_toggle", m_safe_attack)
+			.add("ctrl_down", m_context.ctrl_down);
+	});
+}
+
 void in_game_screen::journal_stance_changed()
 {
 	journal_record(journal_channel::state_player, "stance_changed", [this](journal_fields& fields)
@@ -11576,14 +11796,18 @@ void in_game_screen::journal_cast_aim(std::uint32_t target_id, game::tile_coord 
 	// `safe_attack` is the BYTE THIS RELEASE PUT ON THE WIRE, re-sampled from the same accessor
 	// send_spell_release read a moment earlier, because the mode is the only thing keeping a player out
 	// of their own area spell (spells.md 4.58) and a wrong polarity is invisible from the aim alone.
+	// `ctrl_down` rides beside it to make the melee/cast split provable rather than merely asserted: a
+	// cast row with ctrl_down true and safe_attack still following the latch IS the evidence that a held
+	// Ctrl no longer reaches the cast.
 	journal_record(journal_channel::visual_effect, "spell_release_sent", [&](journal_fields& fields)
 	{
 		fields.add("spell", m_cast_spell_id)
 			.add("spell_row_id", static_cast<std::int64_t>(m_cast_spell_row_id))
 			.add("target_id", static_cast<std::int64_t>(target_id))
 			.add("on_self", on_self)
-			.add("safe_attack", safe_attack_armed())
+			.add("safe_attack", spell_safe_attack_armed())
 			.add("safe_attack_toggle", m_safe_attack)
+			.add("ctrl_down", m_context.ctrl_down)
 			.add("tile_x", aim.x)
 			.add("tile_y", aim.y)
 			.add("cursor_tile_x", cursor_tile.x)
@@ -11598,19 +11822,21 @@ std::string in_game_screen::agent_probe(int logical_x, int logical_y)
 	probe["player_tile"] = {static_cast<int>(m_player.tile_x()), static_cast<int>(m_player.tile_y())};
 	probe["combat_stance"] = m_player.is_combat_stance();
 	probe["player_dead"] = m_player_dead;
-	// SAFE ATTACK MODE, reported as the gate actually reads it. `safe_attack` is safe_attack_armed() -
-	// the Ctrl+A toggle MINUS a held Ctrl right now - because that is the single value can_target_entity,
-	// the cursor affordance, send_attack_request and send_spell_release all come through, and it is the
-	// exact byte those two put on the wire. Reporting the bare toggle here made the probe answer "on"
-	// while a held Ctrl was arming real same-faction PvP swings, and contradicted `attackable` in the
-	// SAME reply, which does account for the modifier. The two halves are broken out beside it so "why
-	// is it unsafe" is answerable without a second call: the toggle is sticky, the held key is not.
+	// SAFE ATTACK MODE, reported as the gates actually read it - and there are now TWO of them, because
+	// Ctrl is physical allied combat only (user rule, 2026-09-07). `safe_attack` stays the MELEE value
+	// (the Ctrl+A toggle MINUS a held Ctrl) so it keeps agreeing with `attackable` in the SAME reply,
+	// which is a melee affordance and does account for the modifier; reporting the bare toggle there once
+	// made the probe answer "on" while a held Ctrl was arming real same-faction PvP swings.
+	// `safe_attack_spell` is the byte a cast would put on the wire - the latch alone - so a caller can see
+	// the two diverge under a held Ctrl instead of inferring it. The halves are broken out beside them so
+	// "why is it unsafe" is answerable without a second call: the toggle is sticky, the held key is not.
 	//
 	// The polarity is 4.58's: TRUE means allies and the caster are protected. This replaces the
 	// `force_attack` / `force_attack_toggle` pair, which meant the opposite.
-	probe["safe_attack"] = safe_attack_armed();
-	probe["safe_attack_toggle"] = m_safe_attack; // the sticky Ctrl+A mode on its own
-	probe["ctrl_down"] = m_context.ctrl_down;    // hardware Ctrl or the bridge's modifier latch
+	probe["safe_attack"] = melee_safe_attack_armed();
+	probe["safe_attack_spell"] = spell_safe_attack_armed(); // the cast's value: the latch, Ctrl ignored
+	probe["safe_attack_toggle"] = m_safe_attack;            // the sticky Ctrl+A mode on its own
+	probe["ctrl_down"] = m_context.ctrl_down;               // hardware Ctrl or the bridge's modifier latch
 
 	// HUD hit-test first: a click on the bottom bar is consumed before any world command (see handle_event),
 	// so report whether this point lands on the bar and specifically on the stance toggle.

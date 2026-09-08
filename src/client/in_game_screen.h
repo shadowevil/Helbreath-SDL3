@@ -6,6 +6,7 @@
 #include "entity_hitmask.h"
 #include "dialog.h"
 #include "entity_renderer.h" // equipped_visual (the worn-piece unit build_worn yields)
+#include "font_cache.h" // font_face - the floating readouts name the face they resolve their atlas from
 #include "graphics_settings.h"
 #include "inventory_dialog.h"
 #include "inventory_panel.h" // panel_item (the shared item-surface unit) + the static item tooltip
@@ -603,6 +604,34 @@ private:
 	[[nodiscard]] bool ground_names_visible() const;
 	// Draws the Alt-revealed name label above each in-view ground tile (top item, ellipsis if stacked).
 	void draw_ground_item_labels(renderer& target);
+	// WHICH OF A TARGET'S THREE COLUMNS a floating readout belongs to. A spell's footprint has two parts
+	// that must not read alike: the impact tile pays the full roll, the tiles around it pay
+	// spell_outcomes.splash_damage_pct of it. The DIRECT figure keeps the centre column over the head -
+	// unchanged in position and in size from before splash existed - and a SPLASH figure is pushed clear
+	// to one side in a smaller face (user, 2026-09-07: *"when we deal splash damage, we should indicate
+	// them on the left/right of the damage column above the entities head"*, *"Smaller font"*).
+	//
+	// The three columns stack INDEPENDENTLY: they are separated horizontally, so a splash figure has no
+	// reason to climb over a direct one, and a direct hit's column behaves exactly as it always did.
+	enum class readout_column : std::uint8_t
+	{
+		centre, // a direct hit, and every melee blow and pool change there has ever been
+		left,
+		right
+	};
+	// WHICH FACE AND WHAT SIZE one floating readout draws at. It exists because three passes must agree on
+	// the answer - the draw, the column's height measurement, and the side column's width measurement -
+	// and the first two were already two copies of the same branch before splash added a third.
+	struct readout_style
+	{
+		font* base = nullptr;              // the pinned face; its line height is the pre-scale measurement
+		font_face face = font_face::body;  // what the draw pass resolves its atlas from
+		double scale = 1.0;                // pre-world-scale multiplier applied to that face
+	};
+	// The face/size choice for one readout: `amount` and `has_label` pick the tier exactly as they always
+	// have, then `splash` shrinks it. See damage_number_splash_scale for the floor that keeps the smallest
+	// splash figure at a size the user has already had to have raised once.
+	[[nodiscard]] readout_style damage_number_style(int amount, bool has_label, bool splash) const;
 	// Ages the floating damage numbers (rise + fade) and drops expired ones.
 	void update_damage_numbers(double step_seconds);
 	// Spawns a floating damage number rising from a world position (combat outcome / debug trigger).
@@ -611,6 +640,8 @@ private:
 	// TWO ANCHORS pass through `foot_world_y`, and the CALLER picks which: the silhouette top for damage,
 	// and the entity's render centre for a POOL change (a heal). Both then rise by the same gap and curve,
 	// so the difference is purely where the column starts (user, 2026-09-06).
+	// ALWAYS DIRECT (the centre column): the two producers that reach it are a melee swing and the local
+	// player's own pool push, and neither has a splash footprint to be part of.
 	void spawn_damage_number(std::uint32_t anchor_id, int amount, double foot_world_x, double foot_world_y,
 	                         bool is_heal = false);
 	// Where a NEW readout of `height` on this target starts, in pre-world-scale logical px above the head
@@ -619,19 +650,36 @@ private:
 	// on, so consecutive blows keep landing at the head while simultaneous ones still form a column.
 	// Measuring their real heights (rather than multiplying a row count by one assumed pitch) is what keeps
 	// a MIXED column honest - a prominent figure and a low one differ in height.
-	[[nodiscard]] float next_damage_stack_offset(std::uint32_t anchor_id, float height) const;
+	// PER COLUMN: only readouts in the SAME column are tested. The three columns are separated
+	// horizontally, so a splash figure never has to climb over a direct one, and the centre column's
+	// behaviour is bit-for-bit what it was before the side columns existed.
+	[[nodiscard]] float next_damage_stack_offset(std::uint32_t anchor_id, readout_column column,
+	                                             float height) const;
 	// One readout's own line height in the same units: the face and size the draw pass will pick for this
 	// amount, MEASURED off that font rather than derived from the scale factors by hand.
-	[[nodiscard]] float damage_number_height(int amount, bool has_label) const;
+	[[nodiscard]] float damage_number_height(int amount, bool has_label, bool splash) const;
+	// Half the width of ONE readout in the same pre-world-scale logical px, measured off the base face so
+	// it is a world measurement like the height and holds at every zoom. The side columns are placed from
+	// it: a splash figure is pushed out by half an assumed direct figure plus half of its own.
+	[[nodiscard]] float damage_number_half_width(std::string_view text, const readout_style& style) const;
+	// WHICH SIDE a new splash readout takes, and how far out. It picks the side whose column is free
+	// LOWEST (ties to the left), which alternates left/right under simultaneous arrival with no toggle to
+	// keep and no per-target state to clean up, and returns to whichever side has already been vacated.
+	// The pair it fills in is the column and the centre-to-centre distance, both fixed for life at spawn.
+	void place_splash_readout(std::uint32_t anchor_id, std::string_view text, const readout_style& style,
+	                          float height, readout_column& column, float& side_offset) const;
 	// The spell twin: a figure tinted by its payload's ELEMENT, or a `label` ("Resisted") drawn where the
 	// figure would be. Separate from the plain overload so a melee blow cannot accidentally acquire an
 	// element, and so the resist readout has one place that decides what it says.
 	// `is_heal` decides the WORDING only ("+N" against "-Npts"); the colour still comes from the element,
 	// which is what tells a heal from a frost hit. A spell heal used to read "-17pts" because this
 	// producer never set the flag that the melee one did.
+	// `splash` is the wire's own spell_hit.splash and is the ONLY thing that puts a readout in a side
+	// column: melee and pool changes never reach here, and nothing about a spell's beats or element could
+	// answer the question (protocol.h states why it is on the wire rather than derived).
 	void spawn_spell_number(std::uint32_t anchor_id, int amount, double foot_world_x, double foot_world_y,
 	                        hb::shared::game::damage_element element, std::string label,
-	                        bool is_heal = false);
+	                        bool is_heal = false, bool splash = false);
 	// IDENTIFY: the topmost streamed entity - player or creature, living or DEAD - whose pixel-perfect
 	// silhouette the logical point lands on, within the hit margin, with both verdicts (attackable /
 	// interactable) resolved on it. `id` is 0 when nothing is there. This is the ONLY hit test in the
@@ -649,13 +697,27 @@ private:
 	// attack mode. A corpse is never a target. Drives the cursor, the click gate and the hold-repeat.
 	// It also carries the one CLIENT-ONLY rule on top of the shared verdict: any PLAYER target needs safe
 	// attack mode OFF (the 1999 input gate), which only ever narrows what the client asks for.
+	//
+	// MELEE ONLY, and structurally so: every one of its consumers is unreachable while a spell is armed
+	// (cursor_frame returns the cast frame before it reads the pick, and both mouse buttons return out of
+	// handle_event into cast_armed_spell / cancel_armed_cast before they read `attackable`). So it takes
+	// melee_safe_attack_armed() and a held Ctrl still opens an ally to a swing.
 	[[nodiscard]] bool attackable_target(const remote_entity& remote) const;
-	// SAFE ATTACK MODE as sampled right now (spells.md 4.58): the latched Ctrl+A mode, minus a held Ctrl
-	// as its momentary "unsafe this one action" override. TRUE means allies and the caster are PROTECTED
-	// - the cautious value - which is the reverse of the force_attack_armed() this replaced. Single
-	// source for the cursor affordance, the click gate, attack_request::safe_attack and
-	// spell_release_request::safe_attack, so none of them can disagree about the mode.
-	[[nodiscard]] bool safe_attack_armed() const;
+	// SAFE ATTACK MODE, sampled right now (spells.md 4.58). TRUE means allies and the caster are
+	// PROTECTED - the cautious value - which is the reverse of the force_attack_armed() this replaced.
+	//
+	// TWO SAMPLERS, BECAUSE CTRL IS PHYSICAL COMBAT ONLY (user rule, 2026-09-07). They are deliberately
+	// two named accessors rather than one with a bool parameter, so a call site says which rule it takes
+	// without anyone having to open the accessor to find out:
+	//
+	//   melee_safe_attack_armed() = m_safe_attack && !ctrl_down   the latch, with Ctrl as a one-swing override
+	//   spell_safe_attack_armed() = m_safe_attack                 the latch ALONE; a held Ctrl changes nothing
+	//
+	// A player therefore turns safe mode off with Ctrl+A and casts on themselves or an ally with no
+	// modifier held. Holding Ctrl to self-cast was the complaint that produced this split: Ctrl is the
+	// melee momentary override and nothing else.
+	[[nodiscard]] bool melee_safe_attack_armed() const;
+	[[nodiscard]] bool spell_safe_attack_armed() const;
 	// Whether a swing would be no-op'd by the zone: the whole map's damage flag, or a no-damage pad under
 	// either party. The server is the real authority; this keeps the cursor and the click honest.
 	[[nodiscard]] bool zone_blocks_damage(const hb::shared::game::entity& target) const;
@@ -769,6 +831,12 @@ private:
 	void journal_entity_equipment(std::uint32_t object_id, std::size_t worn_count);
 	void journal_entity_status(const hb::shared::net::entity_status_changed& status, bool is_self);
 	void journal_attack_event(const hb::shared::net::attack_event& event);
+	// Agent journal: the safe-attack byte a SWING just put on the wire, with the latch and the held Ctrl
+	// broken out beside it. attack_event is the server's echo and carries the outcome, never the mode the
+	// request asked for, so this is the only place the melee half of the mode is observable. Its cast
+	// counterpart is spell_release_sent (journal_cast_aim), which is what makes "Ctrl moves the swing's
+	// byte and not the cast's" assertable from two journal rows.
+	void journal_attack_request(std::uint32_t target_id, std::uint8_t attack_type, bool safe_attack);
 	// Agent journal (agent_journal.h): records the stance the player just switched TO. Only the paths
 	// that actually MOVE the pose locally call it (the un-networked fallback); the authoritative change
 	// is reported by journal_entity_status when entity_status_changed arrives for us.
@@ -1013,12 +1081,15 @@ private:
 	bool m_alt_click_since_press = false; // a mouse click happened during this Alt hold (so it was Alt+click,
 	                                      // e.g. a crit-attack, not a clean tap - suppresses the label toggle)
 	// SAFE ATTACK MODE, a LATCHED mode toggled by Ctrl+A - the original's safe-attack setting, not a held
-	// modifier. Two reasons it is a latch: a four-tile chase with Ctrl held is not a real input (both the
+	// modifier. It is a latch because a four-tile chase with Ctrl held is not a real input: both the
 	// queued attack and the hold-repeat used to drop their target the instant Ctrl was released
-	// mid-approach), and a held modifier is unreachable from the test bridge at all -
-	// screen_context::shift/ctrl/alt_down are overwritten every frame from SDL_GetModState (window.cpp),
-	// while a Ctrl+A key chord is deliverable. Held Ctrl remains the momentary override, now meaning
-	// "unsafe for this one action" (safe_attack_armed()).
+	// mid-approach. (The second reason once given for it - that a held modifier was unreachable from the
+	// test bridge, since screen_context::shift/ctrl/alt_down are overwritten every frame from
+	// SDL_GetModState in window.cpp - no longer holds: hb_modifiers latches a modifier ORed over the
+	// hardware state, and this split was verified through it. The chase argument is the one that stands.)
+	// Held Ctrl remains the momentary override, now meaning "unsafe for this one SWING"
+	// (melee_safe_attack_armed()) - and a swing is all it means: a cast reads this latch on its own
+	// (spell_safe_attack_armed()).
 	//
 	// TRUE IS THE DEFAULT AND THE SAFE VALUE (spells.md 4.58): a fresh player is protected from their own
 	// area spells and from their allies until they choose otherwise. Nothing persists it - the mode is
@@ -1574,6 +1645,19 @@ private:
 		std::uint32_t anchor_id = 0;
 		float stack_offset = 0.0f;
 		float height = 0.0f;
+		// WHICH OF THE TARGET'S THREE COLUMNS this figure sits in, and how far out of the head's centre
+		// line it is pushed to get there (centre-to-centre, magnitude only - the side supplies the sign).
+		// Both are fixed at spawn beside stack_offset, for the same reason: the whole cluster has to hold
+		// its shape for the readout's life rather than shuffle under it. `side_offset` is 0 for the centre
+		// column, which is what every readout that is not a splash spell hit uses.
+		//
+		// A pre-world-scale logical px like stack_offset and height, so it is a WORLD distance: the side
+		// columns close in as the camera zooms out, exactly like the figures they separate.
+		readout_column column = readout_column::centre;
+		float side_offset = 0.0f;
+		// A splash figure is drawn in a smaller face (damage_number_splash_scale). Carried rather than
+		// re-derived from the column so the style helper is asked the same question at spawn and at draw.
+		bool splash = false;
 	};
 	std::vector<damage_number> m_damage_numbers;
 
@@ -1706,6 +1790,10 @@ private:
 		// A SPELL hit tints its number by the payload's element (ui_colors::element_color) rather than
 		// using the melee ink; none = an ordinary swing, which keeps its own colour.
 		hb::shared::game::damage_element element = hb::shared::game::damage_element::none;
+		// spell_hit.splash, carried through the impact queue untouched: the readout is scheduled at the
+		// blow's wind-up and only spawns when the strike lands, so the flag has to survive that wait. A
+		// swing never sets it - a melee blow has no footprint to be at the edge of.
+		bool splash = false;
 		// Text shown INSTEAD of a number - a resist and an immunity have no number to show, and showing
 		// nothing at all is exactly the silence spell_hit_result exists to end. Empty = draw the number.
 		std::string label;

@@ -321,6 +321,18 @@ bool spell_service::load(hb::shared::db::database& world)
 				             "beat of each other, until world.db migration 0073 is applied "
 				             "(design/plans/spells.md 4.48)");
 			}
+			// THE SPLASH PERCENTAGE. Named separately again, and its absent-symptom is the loudest of the
+			// four to describe and the quietest to see: EVERY tile of every damage outcome pays the full
+			// roll, which is exactly the state the column exists to end ("rolled 8 grazed 8 paid 8" on a
+			// neighbour tile). Nothing looks broken - spells simply hit harder over their whole area than
+			// the table says they should - so it is said once at boot rather than left to be noticed.
+			if (record.find("splash_damage_pct") == record.end())
+			{
+				log::warning("spells: world.db spell_outcomes has no 'splash_damage_pct' column - every "
+				             "tile of a damage outcome pays the FULL roll, with no direct-versus-splash "
+				             "falloff at all (exactly the pre-splash behaviour), until world.db migration "
+				             "0084 is applied");
+			}
 		}
 		spell_outcome_def outcome;
 		outcome.id = static_cast<int>(cell_int(record, "id"));
@@ -461,6 +473,34 @@ bool spell_service::load(hb::shared::db::database& world)
 				             "(design/plans/spells.md 4.50)",
 				             outcome.id, authored_line_splash, outcome.radius);
 			}
+		}
+
+		// --- THE SPLASH PERCENTAGE (migration 0084; user, 2026-09-07) ---
+		//
+		// ABSENT MUST NOT READ AS THE READER'S OWN 0, which is why this one needs a presence test where
+		// scatter_radius and strike_step_ms did not: 0 is a legitimate authoring here and means "damage
+		// the impact tile alone", the exact OPPOSITE of the pre-column behaviour. Trusting cell_int on an
+		// unmigrated world.db would silently strip the splash off every area spell in the catalogue at
+		// once - the same shape of fault as emits_beats reading 0 as "never drawn". The fallback is 100,
+		// the identity, so an unmigrated database resolves byte-for-byte as it did.
+		//
+		// CLAMPED AS WELL AS DEFAULTED, because the schema's CHECK is the second gate and not the only
+		// one (the boot validator is the third, by the convention 0058 set). A percentage outside 0..100
+		// is authoring nonsense rather than a stronger splash: above 100 a "splash" tile would hit harder
+		// than the impact it splashed from, which inverts the whole rule, and below 0 it would heal.
+		const bool has_splash_damage_pct = record.find("splash_damage_pct") != record.end();
+		const int authored_splash_damage_pct =
+			has_splash_damage_pct ? static_cast<int>(cell_int(record, "splash_damage_pct"))
+			                      : splash_damage_pct_fallback;
+		outcome.splash_damage_pct =
+			std::clamp(authored_splash_damage_pct, splash_damage_pct_none, splash_damage_pct_full);
+		if (authored_splash_damage_pct != outcome.splash_damage_pct)
+		{
+			log::warning("spells: outcome {} authors splash_damage_pct {} - clamped to {}. A splash pays a "
+			             "percentage of the impact tile's own roll, so the range is {}..{} and nothing "
+			             "outside it describes a falloff",
+			             outcome.id, authored_splash_damage_pct, outcome.splash_damage_pct,
+			             splash_damage_pct_none, splash_damage_pct_full);
 		}
 
 		const std::string_view fault = outcome_fault(outcome);

@@ -165,6 +165,124 @@ inline constexpr int line_splash_none = 0;
 // stops there instead of a typo quietly stalling the world loop.
 inline constexpr int max_line_splash_radius = 7;
 
+// --- DIRECT VERSUS SPLASH DAMAGE (world.db spell_outcomes.splash_damage_pct; user, 2026-09-07) ---
+//
+// `radius` said how FAR a damage outcome reached and NOTHING about how the damage fell off across that
+// reach, so every tile of the clipped box paid the same roll - "rolled 8 grazed 8 paid 8" on a neighbour
+// tile, read straight off a live resolution record. Energy Strike therefore had a 3x3 of full hits and no
+// splash to speak of, which is the report this column answers: *"Energy Strike should have splash damage.
+// But I would also state we need to specify a splash damage percentage value which could show on the
+// spell tooltip - this would give us the ability to control it"* (user, 2026-09-07).
+//
+// THE RULE, in one sentence: within ONE damage outcome the IMPACT TILE pays its roll in full, and every
+// other tile that outcome covers pays `splash_damage_pct` percent of THAT SAME ROLL.
+//
+// WHICH TILE IS THE IMPACT is a property of the outcome's SHAPE, and there are exactly three answers:
+//
+//   multi-strike            EACH STRIKE'S OWN TILE. Eight strikes are eight impacts, so a target standing
+//                           where one landed takes a full hit while a target one tile over takes the
+//                           splash - and a tile that is one strike's impact and another strike's splash
+//                           is BOTH, as two separate applications, because the footprint deliberately
+//                           de-duplicates nothing.
+//   line_caster_to_target   THE BRESENHAM PATH ITSELF, every step of it. *"Blizzard and Earth Shock Wave,
+//                           Bloody Shock Wave - those are line damage attacks, which means they should
+//                           have a line of direct damage instead of a single tile"* (user, 2026-09-07).
+//                           So the line is direct and EVERYTHING ELSE the corridor covers is splash: the
+//                           other eight tiles of each step's square AND the 1999 plus's arms. That second
+//                           half is the easiest part of this rule to get wrong, because collect_line_tiles
+//                           unions the square with the arms and a union loses which tile came from where -
+//                           so directness is recorded AS THE TILE IS PUSHED and never re-derived after.
+//   anything else           THE ANCHOR: the aim for the two aimed targets and for an area around the aim,
+//                           the caster's own tile for the two caster-centred ones. A single-tile outcome
+//                           is its own impact and has no splash at all, whatever the column says.
+//
+// IT IS KEYED ON THE OUTCOME'S TARGET AND NEVER ON A SPELL NAME (PM, 2026-09-07). Earth Shock Wave does
+// not exist yet - it is item 1 of the 31 remaining spells - and must inherit the corridor reading on the
+// day it is authored, without anyone remembering to add it to a list. Lightning Bolt is the case that
+// proves the point from the other side: *"Lightning Bolt doesn't have damage along it's bolt, only at
+// impact"* (user), which is fixed by taking its corridor outcome off the ROW, not by special-casing the
+// spell here.
+inline constexpr int splash_damage_pct_none = 0;
+inline constexpr int splash_damage_pct_full = 100;
+// THE PRE-MIGRATION FALLBACK, and it is deliberately NOT the column's default. The column defaults to 50
+// (the user's number: *"by default splash damage should offer 50% of base damage"*); this constant is
+// 100, the arithmetic identity - splash pays exactly what the impact pays and not one number moves. So a
+// world.db that predates the column keeps behaving precisely as it did rather than silently halving every
+// area spell in the catalogue at once, and the boot warning in the loader is how the gap gets noticed.
+// Loud and old beats quiet and new: the same asymmetry, for the same reason, as spell_beat_step_fallback_ms.
+inline constexpr int splash_damage_pct_fallback = splash_damage_pct_full;
+// THE FLOOR A NON-ZERO SPLASH ROUNDS UP TO. A splash that silently deals nothing is the bug this column
+// exists to fix wearing a smaller hat - a 1-damage roll at 50% reading as 0 would look exactly like "there
+// is no splash" all over again - so it pays 1. Scoped as narrowly as it can be: it applies only where the
+// roll was already above zero AND the percentage is above zero, so `splash_damage_pct` 0 still means no
+// splash damage at all and a resisted roll of 0 still pays 0.
+inline constexpr int splash_damage_floor = 1;
+
+// WHAT ONE APPLICATION PAYS, given its roll and the outcome's percentage. Pure and constexpr, so the
+// self-test drives it directly - the rounding is the half of this that drifts without anyone noticing.
+//
+// APPLIED TO THE ROLL, NEVER TO THE BAND (PM, 2026-09-07). The magnitude is rolled once per application
+// and then scaled, so a splash hit is half of what THAT PARTICULAR strike rolled rather than a fresh draw
+// from a halved band. One roll per application is what the resolver already does, and it keeps the
+// variance honest: a separate draw would narrow the spread as well as the average, which is a different
+// change nobody asked for.
+//
+// ROUNDED HALF AWAY FROM ZERO, matching the std::lround the occupancy graze and the magic mitigation both
+// use, and done in integers so it can be constexpr - for a positive roll (rolled * pct + 50) / 100 IS
+// lround. THEN FLOORED, which is the one place this deliberately differs from the graze: the graze has NO
+// floor (a 5% occupancy of a small roll legitimately comes out at 0) because it says how much of you was
+// standing there, whereas this says what the spell does and must not round a real splash away to nothing.
+//
+// 100 RETURNS THE ROLL UNTOUCHED rather than arithmetically equal to it. That is the acceptance test for
+// the whole change stated as code: seeded at 100 not one number moves, as a property of the function and
+// not as a claim about its rounding.
+[[nodiscard]] inline constexpr int splash_scaled_magnitude(int rolled, int splash_damage_pct)
+{
+	if (splash_damage_pct >= splash_damage_pct_full)
+	{
+		return rolled; // the identity: a splash tile pays what the impact tile pays
+	}
+	if (rolled <= 0)
+	{
+		return rolled; // a resisted hit rolled 0 and stays 0 - the floor below must never lift it to 1
+	}
+	if (splash_damage_pct <= splash_damage_pct_none)
+	{
+		return 0; // the outcome damages its impact tile alone, however wide its radius is
+	}
+	// WIDENED BEFORE THE MULTIPLY. magnitude_max is an authored int and the percentage is at most 99, so
+	// a large authored band would overflow the product in an int well before the divide brings it back.
+	const long long scaled =
+		(static_cast<long long>(rolled) * splash_damage_pct + splash_damage_pct_full / 2) /
+		splash_damage_pct_full;
+	return static_cast<int>(std::max<long long>(scaled, splash_damage_floor));
+}
+
+// DID THIS APPLICATION TAKE THE OUTCOME'S WHOLE PAYLOAD? True on an impact tile always, and on a splashed
+// tile only where the outcome authors NO falloff at all.
+//
+// IT EXISTS FOR `grants_experience`, and it is the answer to a regression that arrives WITH the column
+// rather than with any code (sql agent, 2026-09-07). 1999 paid experience "for the AIMED roll only, never
+// for splash", and until now that was enforced STRUCTURALLY: a spell's direct roll and its splash were two
+// rows, the direct one carrying grants_experience 1 and the splash one 0. Migration 0084 collapses nine of
+// those pairs into one row each - so a single row carrying grants_experience 1 now covers a whole 3x3, and
+// without a gate every splashed tile starts paying experience the day the migration applies.
+//
+// WHY IT IS NOT SIMPLY `direct`, which is the obvious gate and is wrong on the live catalogue. Nine damage
+// outcomes today are AREA-ONLY or VOLLEY-ONLY with grants_experience 1 and no direct sibling at all -
+// chill_wind and mass_chill_wind among them, whose radius is the STORM'S EXTENT rather than a blast and
+// which the user has ruled stay at 100. Gating those on the impact tile would pay experience only for a
+// kill on the exact aim tile and nothing for the other 24, which is a balance change nobody asked for.
+//
+// SO THE RULE FOLLOWS THE PAYLOAD, NOT THE GEOMETRY: you are paid for a kill you took the full hit for. At
+// 100 every tile takes the full hit and every tile pays, which is precisely today's behaviour on every row
+// in the catalogue - so this is a strict no-op until a row authors a falloff, and the acceptance test
+// ("seeded at 100, not one number moves") holds for experience exactly as it does for damage.
+[[nodiscard]] inline constexpr bool takes_full_payload(int splash_damage_pct, bool direct)
+{
+	return direct || splash_damage_pct >= splash_damage_pct_full;
+}
+
 // One entry of a spell's outcome set (world.db spell_outcomes): what actually happens, to whom, for how
 // much. Named, typed fields rather than value1..valueN - the 1999 file gave m_sValue4 eight incompatible
 // meanings and nothing in the data said which applied.
@@ -189,6 +307,11 @@ struct spell_outcome_def
 	                         // carries a square of this half-extent, unioned with the 1999 plus and with
 	                         // each other along the path (see the corridor block above). It was inert
 	                         // there until 2026-09-07 and 0 still means exactly what it meant then.
+	                         //
+	                         // IT NO LONGER SAYS HOW HARD ANY OF THAT REACH HITS. `splash_damage_pct`
+	                         // below splits the reach into an IMPACT tile and everything else, so this
+	                         // column is now purely the SIZE of the footprint - see the direct-versus-
+	                         // splash block above the struct for which tile the impact is on each shape.
 	int chance_pct = 100;    // rolled PER TARGET (the original's per-target resistance roll inside the loop)
 	int roll_group = 0;      // 0 = always applies; a non-zero group is one weighted pick-one, resolved ONCE
 	                         // per cast in resolve_spell_cast - the loser is never scheduled, so it
@@ -250,6 +373,24 @@ struct spell_outcome_def
 	// offset_ms is an ARRIVAL time (4.44) and the damage deadline is the same number - the picture and the
 	// damage cannot be allowed to drift apart over a long volley any more than over a short one.
 	int strike_step_ms = strike_step_none_ms; // >= 0 (schema CHECK), clamped to max_beat_offset_ms at load
+	// --- DIRECT VERSUS SPLASH (world.db migration 0084; user, 2026-09-07) ---
+	//
+	// What a tile that is NOT this outcome's impact tile pays, as a percentage of the SAME roll the impact
+	// tile would have paid. 100 is the arithmetic identity and is what every row resolved as before the
+	// column existed; 0 means the outcome damages its impact tile alone, however wide its `radius` is. The
+	// block above the struct says which tile the impact is for each of the three shapes, and
+	// splash_scaled_magnitude() is the arithmetic.
+	//
+	// READ BY THE `damage` KIND ONLY, deliberately. It is loaded for every row because it is a column on
+	// every row, but a heal, a restore and a status magnitude are not damage and do not fall off - the
+	// request is a "splash damage percentage" worth "50% of base damage", and quietly weakening the edge
+	// of an area heal would be a mechanic nobody asked for. `drain_pool` has no resolver yet and is the
+	// one unbuilt kind that should read this on the day it gets one.
+	//
+	// IT COMPOSES WITH THE OCCUPANCY GRAZE RATHER THAN COMPETING WITH IT (spells.md 4.4b): a moving target
+	// caught in a splash tile pays roll x splash_pct x share, in that order, and the resolution record
+	// prints both terms so "why did I take 2" stays answerable from one line.
+	int splash_damage_pct = splash_damage_pct_fallback; // 0..100 (schema CHECK), clamped again at load
 };
 
 // IS THIS OUTCOME MULTI-STRIKE? The one predicate the whole change is gated on, written once so the
@@ -323,6 +464,13 @@ struct spell_definition
 	int tick_count = 1;         // 1 reproduces 1999 exactly (one instant resolution)
 	int tick_interval_ms = 0;
 	int hits_per_tick = 1;
+	// --- THE THREE HIT CAPS COUNT DAMAGE APPLICATIONS ONLY (user, 2026-09-07) ---
+	//
+	// All three are budgets of HITS, and outcome_kind::damage is the only kind that is one. A status, a
+	// removal, a heal, a restore and an item grant resolve without spending from any of them, so a spell
+	// capped at 3 can still land three damage rolls AND its rider. Charging a rider was the fault these
+	// read as fixed: the rider sorts last, the damage ate the budget first, and no column value could
+	// repair it (Mass Ice Strike would have needed 34). Enforced in one gated block in apply_spell_beat.
 	int max_hits_per_target_per_tick = 0; // 0 = uncapped
 	int max_hits_per_target_total = 0;    // 0 = uncapped
 	// --- THE PER-STRIKE HIT CAP (world.db migration 0073; user, 2026-09-07) ---

@@ -2307,6 +2307,24 @@ struct spell_hit
 	std::uint8_t element = 0;    // hb::shared::game::damage_element
 	std::uint8_t result = 0;     // hb::shared::game::spell_hit_result (resisted / landed / immune)
 	std::uint8_t killed = 0;
+	// WAS THIS HIT SPLASH? 0 = direct (the outcome's impact tile), 1 = splash (a tile around it, paid at
+	// spell_outcomes.splash_damage_pct percent of the same roll). The client draws the two differently -
+	// *"when we deal splash damage, we should indicate them on the left/right of the damage column above
+	// the entities head"*, in a *"smaller font"* (user, 2026-09-07) - and has no other way to know.
+	//
+	// A SEPARATE AXIS FROM `result`, deliberately, and it must stay one: resisted / landed / immune says
+	// whether the hit got through, this says which part of the footprint it came from, and a splash hit
+	// can be any of the three. Folding it into the enum would make both unreadable.
+	//
+	// WHY IT IS ON THE WIRE AT ALL, against the cache-first rule (design/plans/spells.md 4.52): it is
+	// PER-APPLICATION, not per-definition. Whether a given hit was splash depends on where that strike
+	// landed relative to that victim on that cast, so nothing static can carry it and the content cache
+	// is the wrong place to look for it. Do not move it there.
+	//
+	// AND IT IS NOT INFERABLE CLIENT-SIDE from the beat list, which is the shortcut it exists to close:
+	// an `emits_beats 0` outcome draws no beats at all, and a corridor's direct set is its Bresenham path
+	// rather than anything the beats describe. One byte on a message already carrying twenty-one.
+	std::uint8_t splash = 0;
 	std::int32_t amount = 0;     // damage, or healing as a NEGATIVE
 
 	[[nodiscard]] message serialize() const;

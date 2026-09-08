@@ -404,8 +404,10 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
   **RENAMED AND INVERTED 2026-09-07** (`spells.md` 4.58): the keys were `force_attack` /
   `force_attack_toggle`, and the sense has flipped. **`safe_attack` true means allies and the caster
   are PROTECTED** - the safe default - where `force_attack` true meant forcing THROUGH the protection.
-  The armed value is `m_safe_attack && !ctrl_down`, so held Ctrl is a momentary unsafe override that
-  leaves the latch alone; `attackable` therefore reads TRUE when `safe_attack` is false.
+  **SPLIT 2026-09-07, later the same day**: Ctrl is a MELEE-only override, so there are now two armed
+  values and the probe reports both. `safe_attack` is the MELEE value, `m_safe_attack && !ctrl_down`;
+  `safe_attack_spell` is the CAST value, the latch alone. Held Ctrl makes them diverge, which is the
+  point - `attackable` follows the melee one and reads TRUE when it is false.
 - **Held modifiers go through `hb_modifiers`** - and ONLY through it. `screen_context::shift_down` /
   `ctrl_down` / `alt_down` are refreshed every frame from `SDL_GetModState()`
   (`src/client/window.cpp:203-211`), so a bridge event's `shift`/`ctrl` flags decorate that one event

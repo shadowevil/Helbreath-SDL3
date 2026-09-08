@@ -1430,6 +1430,9 @@ message spell_hit::serialize() const
 	writer.write_u8(element);
 	writer.write_u8(result);
 	writer.write_u8(killed);
+	// AFTER `killed` AND BEFORE `amount`, so the four u8 flags stay one contiguous run and the i32 keeps
+	// its natural place at the end of the payload (spell_outcomes.splash_damage_pct; user, 2026-09-07).
+	writer.write_u8(splash);
 	writer.write_i32(amount);
 	return writer.take();
 }
@@ -1445,6 +1448,7 @@ std::optional<spell_hit> spell_hit::deserialize(const message& received)
 		value.element = reader.read_u8();
 		value.result = reader.read_u8();
 		value.killed = reader.read_u8();
+		value.splash = reader.read_u8();
 		value.amount = reader.read_i32();
 	});
 }

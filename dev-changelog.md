@@ -54,6 +54,12 @@
 - Energy Bolt's splash is seeded at radius 1 (3x3) rather than the 1999 file's 5x5, and both stamina spells are seeded single-target, dropping the area splash their second effect triple encoded - both at the user's explicit framing.
 - The new spells' circles are assigned by quantile banding over all 65 authored spells' required INT rather than by hand.
 - `sql_release` 0.0.2-alpha -> 0.1.1-alpha across the branch (user-approved). Migrations 0055-0057 shipped under 0.1.0-alpha and KEEP that header: an applied migration is checksummed (`schema_migrations.checksum`), so editing one after the fact would fail the runner's integrity check. 0.1.1-alpha is the release the next migration declares - releases repeat freely and one usually ships several migrations.
+- Energy Strike's flight sped up a further 75% (0083); the 50% cut in 0076 had left it still reading as slow.
+- Damage split into DIRECT and SPLASH with an authored percentage (0084): `spell_outcomes.splash_damage_pct`, default 50, so a splash tile is a stated fraction of the band rather than a second full roll. Every splash spell reduces to one direct tile plus a radius-1 splash - except the corridor spells, whose direct damage IS the line. Lightning Bolt's corridor outcome is deleted outright: it damages only at impact.
+- A collapsed direct-plus-splash outcome draws exactly one beat (0085): the merge in 0084 kept `emits_beats 1` on a nine-tile row, so nine spells drew nine projectiles each.
+- The INT ladder re-authored end to end (0086-0089) - required INT, circle and mana across the whole catalogue, as a remake rather than a transcription - with burn unified against poison and every description the re-author made untrue rewritten.
+- A hard cap of 3 hits per target per spell (0090), plus six hand-tuned band cuts; Ice Strike and Mass Ice Strike lose their splash entirely, Bloody Shock Wave drops 25% and Cancellation gains a cap (0091).
+- **Every damage band re-derived from a curve on required INT and mana cost** (0092): `damage = 1.333 x (required_int x mana_cost)^0.481`, fitted through the two anchors the user set - Magic Missile 12 and Blizzard 200. It moved 26 rows and took the catalogue from sixteen INT-and-mana ordering violations to zero, replacing eight passes of hand tuning with one statement of intent. The guarantee is narrower than it looks: the curve is monotone in `int x mana`, which agrees with circle order only because no current spell's product crosses a circle boundary.
 
 ### Server (login/world)
 
@@ -94,6 +100,8 @@
 - One DEBUG record per spell resolution: spell, caster, resolved aim, per-outcome kind/target/tile counts, total and off-map tiles, beats emitted against `max_spell_beats`, and a per-victim line naming either the damage applied or the single gate that dropped them. The tile sweep is summarised to counts, so a 60-tile corridor is a number rather than 60 lines.
 - Every previously silent skip in the outcome loop states its reason - self-target, attack permission (with the permission value and `can_target_friendly`), the two hit caps, a status on a corpse, an outcome kind with no resolver - and damage records rolled magnitude, hp before and after, and the delta actually applied, so a clamp at zero is no longer indistinguishable from an overkill.
 - Beat-list truncation by `max_spell_beats` is reported; it was previously undetectable. Every aim-gate refusal and the cast-success fizzle now log a reason, where before they answered the player with a notice and left the log with nothing but an unanswered arm.
+- `world_runtime::self_test_regen_stat_weighting` (23 checks) pins the seeded shares, the level ramp's own endpoints, HP/SP equivalence to the pre-map formula, and clamping of mis-authored weight maps.
+- Boot warning when a pool authors an `interval_cut_max` below what the build seeds - catching a config written before the weight maps, whose value now buys half what it used to - and when a weight map's shares do not sum to 1.0.
 
 **Changed**
 - A corridor outcome honours `radius` as a per-step splash, unioned with the 1999 plus rather than added to it, since a corridor's duplicate tiles are applied rather than de-duplicated.
@@ -126,6 +134,10 @@
 - The boot validator drops and logs a `restore_pool` row with no pool or magnitude, a `create_item` row with no quantity, and warns on a `roll_group` whose members all carry weight 0.
 - A restore or an item grant is not scaled by tile occupancy - it applies in full on the recipient's logical tile only. The graze exists so a damage corridor cannot be dodged by timing a step; nobody dodges a restore.
 - `cancel_cast` is the single cancel helper for all routes and takes an optional notice: player-initiated cancels (move, cancel request, re-arm) send none, death and warp keep `cast_interrupted`, which now means strictly a world-caused break-off.
+- Passive regen is driven by per-pool `{stat: share}` weight maps (`combat.regen.<pool>.amount` / `.interval`) instead of a hardcoded primary/secondary stat pair, in the same vocabulary the `max_mp` pool formula already used. Shares multiply each stat's 0..1 ramp and sum to 1.0, so each share is literally a percentage of that axis's cap.
+- MP regen amount is MAG 0.65 / Spirit 0.25 / INT 0.06 / level 0.04, down from MAG alone taking the whole cap; MP regen FREQUENCY is that map with MAG and Spirit swapped, so Spirit leads the interval in exactly the proportion MAG leads the amount. A 200 MAG / 10 Spirit mage regenerates 30.9% less MP per minute; a 10 MAG / 200 Spirit one gains 80.2%.
+- `interval_cut_max` is the TOTAL cut across a pool's stats rather than a per-stat one; the HP and MP seeds doubled to 0.40 so both pools behave exactly as before, and SP keeps 0.20 as a single-stat pool.
+- `regen_pool` takes the whole `stat_block` rather than two hand-picked stats, since a pool may be driven by one stat or four.
 
 **Removed**
 - `spell_arm_aim_window_ms` (2000 ms) and `cast_expire_seconds`: an armed cast lasts until it is cast or cancelled rather than decaying, with a comment at the constant's old site recording that a channeled spell would bound itself by its own channel duration and that nothing is channeled today.
@@ -145,6 +157,8 @@
 - Beat offsets ramp by distance from the caster instead of restarting per outcome, which had turned the 7x7 area into a 3.8-second raster scan.
 - The status sweep no longer walks a vector that a lethal periodic tick clears underneath it - unreachable today, and it would have crashed the server the day poison shipped.
 - The debug kill (`DEF_CLAUDE_TESTING`) now ends an open NPC conversation like every other death.
+- The 3-hit-per-target cap counted status applications as hits, so Mass Ice Strike's Chill and Mass Fire Strike's Burn silently stopped firing once a target had taken three strikes. No authored column value could have fixed it; the cap is now gated on `outcome_kind::damage`.
+- Spirit contributed nothing to any regen amount and shortened the interval by exactly as much as the primary stat did, making it strictly the weaker half of every regen pair.
 
 ### Client
 

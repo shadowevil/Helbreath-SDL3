@@ -57,6 +57,12 @@ constexpr double min_move_interval_seconds = 0.18;
 // (percent_of_max * max_hunger / 100). Shared by the eat-food gain and the regen hunger cost.
 constexpr double hunger_percent_divisor = 100.0;
 
+// The hard ceiling on a passive-regen interval cut, whatever combat.regen.<pool>.interval_cut_max is
+// authored as: a regen tick never fires more than ten times faster than its rolled base wait. The weight
+// map's own total is already clamped to 1.0, so with a sane config this never binds - it is the guard on
+// the authored CAP itself, which is the one number in the chain that nothing else bounds.
+constexpr double regen_interval_cut_limit = 0.90;
+
 // Interest radius in tiles: an entity is streamed to a client while within this Chebyshev distance of
 // the client's own character. At the locked 1.25x zoom the visible view is 25x19 tiles (~13-tile
 // half-extent from the centered player), so 20 keeps entities known a comfortable margin before they
@@ -5196,7 +5202,8 @@ void world_runtime::resolve_pending_casts(double now)
 
 void world_runtime::collect_line_tiles(int from_x, int from_y, int to_x, int to_y,
                                        const spell_definition& spell, int splash_radius,
-                                       std::vector<hb::shared::game::tile_coord>& tiles)
+                                       std::vector<hb::shared::game::tile_coord>& tiles,
+                                       std::vector<tile_source>& sources)
 {
 	namespace game = hb::shared::game;
 
@@ -5289,19 +5296,42 @@ void world_runtime::collect_line_tiles(int from_x, int from_y, int to_x, int to_
 		// walked_y}, the arm loop runs 1..half_width, and the tiles come out in exactly the order they
 		// always did - which is what makes "every line spell is unchanged until a radius is seeded" a
 		// property of the code rather than a claim about it.
+		//
+		// --- AND THE LINE IS THE DIRECT DAMAGE (user, 2026-09-07) ---
+		//
+		// *"those are line damage attacks, which means they should have a line of direct damage instead of
+		// a single tile"*. So the impact is not one point but the whole walked path: exactly the tile this
+		// step landed on is direct, and every other tile the step paints is splash. THE ARMS ARE SPLASH
+		// TOO - that is the half worth stating out loud, because `line_width_tiles` looks like part of the
+		// corridor rather than part of the spread, and a width-1 plus would otherwise quietly deal four
+		// extra full hits per step.
+		//
+		// RECORDED HERE BECAUSE THE UNION IS LOSSY. Consecutive steps overlap heavily - step 3's own tile
+		// sits inside step 4's square - so once the tiles are flattened, comparing coordinates cannot
+		// separate a spine tile from a splashed one. Each push says what it is at the moment it is made.
 		for (int splash_y = walked_y - splash; splash_y <= walked_y + splash; ++splash_y)
 		{
 			for (int splash_x = walked_x - splash; splash_x <= walked_x + splash; ++splash_x)
 			{
 				tiles.push_back({splash_x, splash_y});
+				sources.push_back({0, splash_x == walked_x && splash_y == walked_y});
 			}
 		}
 		for (int arm = splash + 1; arm <= half_width; ++arm)
 		{
-			tiles.push_back({walked_x - arm, walked_y});
-			tiles.push_back({walked_x + arm, walked_y});
-			tiles.push_back({walked_x, walked_y - arm});
-			tiles.push_back({walked_x, walked_y + arm});
+			// THE 1999 PLUS's four arms, in the order they have always been pushed (W, E, N, S) - the
+			// order is asserted by the self-test because it is the order the applications are built in.
+			// NEVER DIRECT: an arm is by definition off the walked line, and the loop starts past the
+			// square, so none of these can be the step tile however wide either column is.
+			const hb::shared::game::tile_coord arm_tiles[] = {{walked_x - arm, walked_y},
+			                                                  {walked_x + arm, walked_y},
+			                                                  {walked_x, walked_y - arm},
+			                                                  {walked_x, walked_y + arm}};
+			for (const hb::shared::game::tile_coord& arm_tile : arm_tiles)
+			{
+				tiles.push_back(arm_tile);
+				sources.push_back({0, false});
+			}
 		}
 		// stop once the walk has arrived within one tile of the aim point - the original's
 		// `if ((abs(tX - dX) <= 1) && (abs(tY - dY) <= 1)) break;`
@@ -5314,32 +5344,46 @@ void world_runtime::collect_line_tiles(int from_x, int from_y, int to_x, int to_
 
 void world_runtime::collect_outcome_tiles(const client_session& caster, const spell_definition& spell,
                                           const spell_outcome_def& outcome, int aim_x, int aim_y,
-                                          std::vector<hb::shared::game::tile_coord>& tiles) const
+                                          std::vector<hb::shared::game::tile_coord>& tiles,
+                                          std::vector<tile_source>& sources) const
 {
 	namespace game = hb::shared::game;
 
 	// THE authority for an outcome's footprint is spell_outcomes.radius. spells.area_x_tiles /
 	// area_y_tiles are NEVER read here - they are the CLIENT's ground preview and a different authority
 	// (spells.md 4.32). Both carry a 3 for Blizzard and they are not the same number.
-	const auto rectangle = [&tiles](int centre_x, int centre_y, int radius)
+	//
+	// AND THE CENTRE IS THE IMPACT TILE (spell_service.h's direct-versus-splash block). An area outcome is
+	// one blast with a spread, so the tile it is centred on pays the roll in full and the rest of the
+	// square pays splash_damage_pct percent of it. At radius 0 the square IS the centre and there is no
+	// splash to speak of, which is why every single-tile row is unchanged by this whatever it authors.
+	const auto rectangle = [&tiles, &sources](int centre_x, int centre_y, int radius)
 	{
 		for (int y = centre_y - radius; y <= centre_y + radius; ++y)
 		{
 			for (int x = centre_x - radius; x <= centre_x + radius; ++x)
 			{
 				tiles.push_back({x, y});
+				sources.push_back({0, x == centre_x && y == centre_y});
 			}
 		}
+	};
+	// The three targets whose footprint is ONE tile. That tile is the impact by construction - a spell
+	// aimed at a point has nothing else to splash onto - so this says `direct` rather than deriving it.
+	const auto single_tile = [&tiles, &sources](int x, int y)
+	{
+		tiles.push_back({x, y});
+		sources.push_back({0, true});
 	};
 
 	switch (static_cast<game::outcome_target>(outcome.target))
 	{
 	case game::outcome_target::caster:
-		tiles.push_back({caster.entity.tile_x(), caster.entity.tile_y()});
+		single_tile(caster.entity.tile_x(), caster.entity.tile_y());
 		break;
 	case game::outcome_target::target_entity:
 	case game::outcome_target::target_tile:
-		tiles.push_back({aim_x, aim_y});
+		single_tile(aim_x, aim_y);
 		break;
 	case game::outcome_target::area_around_target:
 		rectangle(aim_x, aim_y, outcome.radius);
@@ -5353,8 +5397,12 @@ void world_runtime::collect_outcome_tiles(const client_session& caster, const sp
 		// never appeared however the row was seeded (user; decision 4.50 item 1). Here it is the PER-STEP
 		// square, unioned with the spell's own line_width_tiles plus - the same one number this switch
 		// hands every other target, spent on the shape a corridor has.
+		//
+		// A CORRIDOR'S IMPACT IS ITS WHOLE LINE, not one point of it, so collect_line_tiles marks each
+		// walked STEP tile direct and everything the step spreads around itself splash (user, 2026-09-07).
+		// This is the one target where the impact is not a single tile.
 		collect_line_tiles(caster.entity.tile_x(), caster.entity.tile_y(), aim_x, aim_y, spell,
-		                   outcome.radius, tiles);
+		                   outcome.radius, tiles, sources);
 		break;
 	}
 }
@@ -5472,7 +5520,7 @@ void world_runtime::roll_strike_points(const client_session& caster, const spell
 void world_runtime::collect_strike_footprint(const std::vector<strike_point>& strikes, int splash_radius,
                                              hb::shared::game::tile_coord anchor, int scatter_radius,
                                              std::vector<hb::shared::game::tile_coord>& tiles,
-                                             std::vector<int>& tile_rolls)
+                                             std::vector<tile_source>& sources)
 {
 	// THE OUTCOME'S WHOLE DAMAGED AREA IS max(scatter, splash) and every splash is clipped into it (PM,
 	// 2026-09-07, amending the same day's scatter-only box). Computed once, outside the loop, because it is
@@ -5511,8 +5559,15 @@ void world_runtime::collect_strike_footprint(const std::vector<strike_point>& st
 				// now genuinely different applications rather than merely duplicated ones: they carry
 				// different roll indices, so they fall due at different offsets and count against
 				// different per-strike budgets.
+				//
+				// AND WHETHER IT IS THAT STRIKE'S OWN TILE. *"Each 'strike' i.e. each beat, should have a
+				// single tile of base damage ... with splash damage if specified"* (user, 2026-09-07), so
+				// N strikes are N impacts and the squares around them are the spread. A tile covered by
+				// two strikes is pushed twice and each entry answers for ITS OWN strike, which is the
+				// correct reading and not a rounding of it: a target standing where strike 2 landed and
+				// inside strike 5's square takes one full hit and one splash, not two of either.
 				tiles.push_back({x, y});
-				tile_rolls.push_back(strike.roll_index);
+				sources.push_back({strike.roll_index, x == strike.tile.x && y == strike.tile.y});
 			}
 		}
 	}
@@ -5690,6 +5745,167 @@ bool world_runtime::self_test_aim_tolerance()
 	return ok;
 }
 
+bool world_runtime::self_test_regen_stat_weighting()
+{
+	bool ok = true;
+	const auto check = [&ok](bool condition, const char* what)
+	{
+		if (condition)
+		{
+			log::info("self-test ok: {}", what);
+		}
+		else
+		{
+			log::error("self-test FAIL: {}", what);
+			ok = false;
+		}
+	};
+
+	// THE SEEDED CAPS, taken from a default-constructed config rather than retyped, so this test describes
+	// whatever parse_combat_config actually seeds instead of a copy of it that can drift.
+	const combat_config seeded = parse_combat_config(nlohmann::json::object());
+	constexpr int stat_floor = hb::shared::net::character_stat_base;
+	const int stat_cap = seeded.stat_cap_per;
+	const leveling_config levels;
+	const int max_level = levels.max_level;
+	// a comparison that survives the arithmetic being reassociated - these are shares of a cap, not money
+	constexpr double tolerance = 1e-9;
+	const auto near_equal = [](double a, double b) { return std::abs(a - b) <= tolerance; };
+	const auto build = [&](int mag, int spi, int vit, int level)
+	{
+		stat_block s;
+		s.strength = stat_floor;
+		s.vitality = vit;
+		s.dexterity = stat_floor;
+		s.intelligence = stat_floor;
+		s.magic = mag;
+		s.spirit = spi;
+		s.agility = stat_floor;
+		s.level = level;
+		return s;
+	};
+	const auto amount_frac = [&](const regen_config& cfg, const stat_block& s)
+	{ return regen_weight_fraction(cfg.amount, s, stat_cap, max_level); };
+	const auto interval_frac = [&](const regen_config& cfg, const stat_block& s)
+	{ return regen_weight_fraction(cfg.interval, s, stat_cap, max_level); };
+
+	// THE RAMP'S THREE POINTS, pinned first: every share below is a percentage OF A RAMP, so a ramp that
+	// stopped hitting 0 at the floor and 1 at the cap would leave every later case testing a different claim
+	// than the one it reads as making.
+	check(near_equal(ramp_fraction(stat_floor, stat_floor, stat_cap), 0.0), "regen ramp: the floor is 0");
+	check(near_equal(ramp_fraction(stat_cap, stat_floor, stat_cap), 1.0), "regen ramp: the cap is 1");
+	check(near_equal(ramp_fraction(stat_floor - 5, stat_floor, stat_cap), 0.0) &&
+	          near_equal(ramp_fraction(stat_cap + 5, stat_floor, stat_cap), 1.0),
+	      "regen ramp: clamped at both ends");
+	// LEVEL RAMPS BETWEEN ITS OWN ENDS. Run through the stat ramp instead, a level 1 character would sit at
+	// exactly 0 too - which is why this needs the level 10 case to tell the two apart: on the LEVEL ramp that
+	// is 9/159, on the stat ramp it would be 0, and level's authored share would silently do nothing for the
+	// first ten levels of every character's life.
+	check(near_equal(ramp_fraction(1, 1, max_level), 0.0), "regen ramp: level 1 is the bottom of the level ramp");
+	check(near_equal(ramp_fraction(max_level, 1, max_level), 1.0), "regen ramp: max level is the top");
+	check(ramp_fraction(stat_floor, 1, max_level) > 0.0,
+	      "regen ramp: level uses its own floor, not the stat floor");
+
+	// THE MP SHARES ARE THE USER'S RULING - MAG 65%, Spirit 25%, the rest INT and level - so they are pinned
+	// as numbers. A change to any of them is a design decision and should have to edit this line to land.
+	check(near_equal(seeded.regen_mp.amount.terms.at("mag"), 0.65) &&
+	          near_equal(seeded.regen_mp.amount.terms.at("spi"), 0.25),
+	      "regen mp: the amount is MAG 0.65 / Spirit 0.25");
+	check(near_equal(seeded.regen_mp.interval.terms.at("spi"), 0.65) &&
+	          near_equal(seeded.regen_mp.interval.terms.at("mag"), 0.25),
+	      "regen mp: the interval mirrors it - Spirit 0.65 / MAG 0.25");
+	const auto sums_to_one = [&](const regen_weights& w)
+	{
+		double sum = 0.0;
+		for (const auto& [term, share] : w.terms)
+		{
+			sum += share;
+		}
+		return near_equal(sum, 1.0);
+	};
+	check(sums_to_one(seeded.regen_mp.amount) && sums_to_one(seeded.regen_mp.interval) &&
+	          sums_to_one(seeded.regen_hp.amount) && sums_to_one(seeded.regen_hp.interval) &&
+	          sums_to_one(seeded.regen_sp.amount) && sums_to_one(seeded.regen_sp.interval),
+	      "regen weights: every seeded map sums to 1.0 (the shares are percentages of a cap)");
+
+	// A MAXED CHARACTER GETS THE WHOLE CAP AND A FLOOR CHARACTER NONE OF IT. This is the property the
+	// sum-to-1.0 rule exists to produce, and it is what makes amount_bonus_max readable as "the most a tick
+	// can be scaled" rather than "the most one stat can contribute, times however many stats there are".
+	const stat_block maxed = build(stat_cap, stat_cap, stat_cap, max_level);
+	stat_block maxed_all = maxed;
+	maxed_all.intelligence = stat_cap;
+	check(near_equal(amount_frac(seeded.regen_mp, maxed_all), 1.0) &&
+	          near_equal(interval_frac(seeded.regen_mp, maxed_all), 1.0),
+	      "regen mp: a character capped in every named stat reaches the whole cap");
+	const stat_block floored = build(stat_floor, stat_floor, stat_floor, 1);
+	check(near_equal(amount_frac(seeded.regen_mp, floored), 0.0) &&
+	          near_equal(interval_frac(seeded.regen_mp, floored), 0.0),
+	      "regen mp: a character at the floor everywhere gets none of it");
+
+	// THE ACCEPTANCE TEST FOR THE WHOLE CHANGE: a MAG-dumping mage must get LESS amount than the old rule
+	// gave, because the old rule handed the entire amount cap to MAG alone. 0.65 rather than 1.00 is exactly
+	// the "reduce MAG's MP regen" half of the user's sentence, and it is the one number that would still look
+	// perfectly healthy in play if it had quietly stayed at 1.00.
+	const stat_block mag_dumper = build(stat_cap, stat_floor, stat_floor, 1);
+	check(near_equal(amount_frac(seeded.regen_mp, mag_dumper), 0.65),
+	      "regen mp: a capped-MAG / floor-Spirit mage gets 0.65 of the amount cap, not all of it");
+	check(near_equal(interval_frac(seeded.regen_mp, mag_dumper), 0.25),
+	      "regen mp: that same mage gets only 0.25 of the interval cut - Spirit is the frequency stat");
+	// AND THE OTHER HALF: Spirit alone now buys more frequency than MAG alone does, which is the whole of
+	// "spirit should control both, but more on the frequency". Comparing the two DIRECTLY rather than
+	// checking each against a constant is what pins the ORDERING even if both numbers are retuned later.
+	const stat_block spirit_caster = build(stat_floor, stat_cap, stat_floor, 1);
+	check(interval_frac(seeded.regen_mp, spirit_caster) > interval_frac(seeded.regen_mp, mag_dumper),
+	      "regen mp: Spirit buys more frequency than MAG does");
+	check(amount_frac(seeded.regen_mp, mag_dumper) > amount_frac(seeded.regen_mp, spirit_caster),
+	      "regen mp: MAG still buys more amount than Spirit does");
+	check(amount_frac(seeded.regen_mp, spirit_caster) > 0.0,
+	      "regen mp: Spirit contributes to the amount too, rather than only to the frequency");
+
+	// HP AND SP WERE NOT ASKED TO CHANGE, so they are checked against the OLD arithmetic explicitly: the
+	// pre-map rule was amount = amount_bonus_max * primary_ramp and cut = interval_cut_max_old * (primary_ramp
+	// + secondary_ramp), with the old cut cap being half of what the maps are seeded with. Reproducing that
+	// for a lopsided stat spread - not just at the floor and the cap, where almost any weighting agrees - is
+	// what says the new vocabulary re-expressed these two pools rather than quietly retuning them.
+	constexpr double old_hp_interval_cut_max = 0.20; // what regen_hp.interval_cut_max was before the maps
+	const stat_block tank = build(stat_floor, 60, stat_cap, 40); // capped VIT, middling Spirit
+	const double vit_ramp = ramp_fraction(tank.vitality, stat_floor, stat_cap);
+	const double spi_ramp = ramp_fraction(tank.spirit, stat_floor, stat_cap);
+	check(near_equal(seeded.regen_hp.amount_bonus_max * amount_frac(seeded.regen_hp, tank),
+	                 seeded.regen_hp.amount_bonus_max * vit_ramp),
+	      "regen hp: the amount is VIT alone, exactly as before the weight maps");
+	check(near_equal(seeded.regen_hp.interval_cut_max * interval_frac(seeded.regen_hp, tank),
+	                 old_hp_interval_cut_max * (vit_ramp + spi_ramp)),
+	      "regen hp: the interval cut is the old VIT + Spirit sum, exactly as before");
+	// SP IS THE SINGLE-STAT POOL, and the one most likely to be broken by a change like this: Spirit is its
+	// PRIMARY with no partner at all, so a scheme that reserved a share for a second stat, or that split a
+	// cap in half by default, would silently halve stamina recovery for every character in the game while
+	// looking like a tidy generalisation. It is a one-entry map against an UNdoubled cap for that reason.
+	const stat_block runner = build(stat_floor, 60, stat_floor, 40);
+	check(near_equal(amount_frac(seeded.regen_sp, runner), spi_ramp) &&
+	          near_equal(interval_frac(seeded.regen_sp, runner), spi_ramp),
+	      "regen sp: Spirit alone carries both axes, undiluted by an absent partner");
+	check(near_equal(seeded.regen_sp.interval_cut_max, old_hp_interval_cut_max),
+	      "regen sp: its interval cap is NOT doubled - it has no second stat to share with");
+
+	// MIS-AUTHORED SHARES CANNOT BREAK A CAP. Parse warns about a bad sum; evaluation still has to hold the
+	// line, because a cap that an authoring slip can exceed is not a cap - and this is the failure that would
+	// reach a live server as "regen is fine, but that one build regenerates absurdly fast".
+	regen_weights overweight;
+	overweight.terms = {{"mag", 3.0}};
+	check(near_equal(regen_weight_fraction(overweight, maxed, stat_cap, max_level), 1.0),
+	      "regen weights: shares summing past 1.0 are clamped to the cap");
+	regen_weights empty;
+	check(near_equal(regen_weight_fraction(empty, maxed, stat_cap, max_level), 0.0),
+	      "regen weights: an empty map contributes nothing rather than defaulting to everything");
+	regen_weights unknown;
+	unknown.terms = {{"luck", 1.0}};
+	check(near_equal(regen_weight_fraction(unknown, maxed, stat_cap, max_level), 0.0),
+	      "regen weights: an unrecognized term contributes nothing");
+
+	return ok;
+}
+
 bool world_runtime::self_test_multi_strike_footprint()
 {
 	namespace game = hb::shared::game;
@@ -5736,12 +5952,12 @@ bool world_runtime::self_test_multi_strike_footprint()
 	const game::tile_coord anchor{anchor_x, anchor_y};
 	std::vector<strike_point> strikes{{{anchor_x - scatter, anchor_y - scatter}, 0}};
 	std::vector<game::tile_coord> tiles;
-	std::vector<int> tile_rolls;
-	collect_strike_footprint(strikes, splash, anchor, scatter, tiles, tile_rolls);
+	std::vector<tile_source> tile_sources;
+	collect_strike_footprint(strikes, splash, anchor, scatter, tiles, tile_sources);
 	check(tiles.size() == 4, "multi-strike: a corner strike's 3x3 splash clips to 4 tiles inside a 3x3 box");
 	// THE PARALLEL VECTOR IS A CONTRACT, not a convenience: the sweep indexes both with one subscript, so
 	// a length that drifts is an out-of-range read on the very next tile rather than a wrong number.
-	check(tile_rolls.size() == tiles.size(),
+	check(tile_sources.size() == tiles.size(),
 	      "multi-strike: every footprint tile carries exactly one roll index");
 	// THE BOX IS PASSED IN rather than closed over, because the whole amendment is that it is no longer
 	// always the scatter: a helper that assumed the scatter would agree with every case below by
@@ -5765,20 +5981,39 @@ bool world_runtime::self_test_multi_strike_footprint()
 	// strike staying inside is not the claim. Three corners plus the centre still damage nine tiles and
 	// not one more, which is the size the player was promised.
 	tiles.clear();
-	tile_rolls.clear();
+	tile_sources.clear();
 	strikes = {{{anchor_x - scatter, anchor_y - scatter}, 0},
 	           {{anchor_x + scatter, anchor_y + scatter}, 1},
 	           {{anchor_x + scatter, anchor_y - scatter}, 2},
 	           {{anchor_x, anchor_y}, 3}};
-	collect_strike_footprint(strikes, splash, anchor, scatter, tiles, tile_rolls);
+	collect_strike_footprint(strikes, splash, anchor, scatter, tiles, tile_sources);
 	check(inside_box(tiles, strike_box_radius(scatter, splash)),
 	      "multi-strike: a whole volley's splash stays inside the damage box");
 	// EVERY STRIKE IS REPRESENTED IN THE ROLL INDICES, which is what makes the per-strike stagger and the
 	// per-strike hit cap addressable at all: a footprint that lost track of whose tile is whose would hand
 	// the whole volley one offset and one budget again.
-	check(std::count(tile_rolls.begin(), tile_rolls.end(), 0) > 0 &&
-	          std::count(tile_rolls.begin(), tile_rolls.end(), 3) > 0,
+	const auto threw_strike = [&tile_sources](int roll_index)
+	{
+		return std::any_of(tile_sources.begin(), tile_sources.end(),
+		                   [roll_index](const tile_source& source)
+		                   { return source.strike_index == roll_index; });
+	};
+	check(threw_strike(0) && threw_strike(3),
 	      "multi-strike: the footprint names the first and last strike that produced it");
+	// --- EACH STRIKE'S OWN TILE IS ITS IMPACT, AND EXACTLY ONE TILE PER STRIKE IS (user, 2026-09-07) ---
+	//
+	// *"Each 'strike' i.e. each beat, should have a single tile of base damage ... with splash damage if
+	// specified"*. Four strikes therefore mark four direct entries out of the volley's whole footprint -
+	// no more (which would spread full damage) and no fewer (which would leave a strike with no impact at
+	// all). Asserted as a COUNT because both failure modes read as an ordinary spell hitting slightly
+	// wrong, which is the sort of thing a play session rationalises.
+	const auto direct_count = [&tile_sources]
+	{
+		return std::count_if(tile_sources.begin(), tile_sources.end(),
+		                     [](const tile_source& source) { return source.direct; });
+	};
+	check(direct_count() == static_cast<std::ptrdiff_t>(strikes.size()),
+	      "multi-strike: every strike marks exactly one impact tile and the rest of its square is splash");
 
 	// --- OVERLAPS ARE NOT DEDUPLICATED, which is the point of "splash per strike" ---
 	//
@@ -5786,14 +6021,20 @@ bool world_runtime::self_test_multi_strike_footprint()
 	// volley twice (subject to the caps on the pending cast). A set here would look tidier and would
 	// quietly make a tight volley worth less than a loose one.
 	tiles.clear();
-	tile_rolls.clear();
+	tile_sources.clear();
 	strikes = {{{anchor_x, anchor_y}, 0}, {{anchor_x, anchor_y}, 1}};
-	collect_strike_footprint(strikes, 0, anchor, scatter, tiles, tile_rolls);
+	collect_strike_footprint(strikes, 0, anchor, scatter, tiles, tile_sources);
 	check(tiles.size() == 2, "multi-strike: two strikes on one tile stay two applications, not one");
 	// AND THEY ARE TOLD APART, which since 2026-09-07 is the difference between two sprites and one: the
 	// beat path draws per strike precisely because these two entries are no longer interchangeable.
-	check(tile_rolls.size() == 2 && tile_rolls[0] != tile_rolls[1],
+	check(tile_sources.size() == 2 && tile_sources[0].strike_index != tile_sources[1].strike_index,
 	      "multi-strike: two strikes on one tile keep their separate roll indices");
+	// AND BOTH ARE DIRECT. One tile, two strikes, two impacts - a target standing there takes the volley
+	// twice at FULL strength, because the splash rule is about distance from a strike and this tile is
+	// distance 0 from both. De-duplicating, or marking the second as splash "because the tile was already
+	// taken", would quietly make a tight volley worth less than a loose one all over again.
+	check(tile_sources.size() == 2 && tile_sources[0].direct && tile_sources[1].direct,
+	      "multi-strike: two strikes on one tile are two IMPACTS, not one impact and one splash");
 
 	// --- THE AMENDMENT ITSELF: A CONCENTRATED VOLLEY THAT STILL SPREADS (PM, 2026-09-07) ---
 	//
@@ -5807,9 +6048,9 @@ bool world_runtime::self_test_multi_strike_footprint()
 	constexpr int stacked_count = 3;
 	constexpr int tiles_in_3x3 = 9;
 	tiles.clear();
-	tile_rolls.clear();
+	tile_sources.clear();
 	strikes = {{{anchor_x, anchor_y}, 0}, {{anchor_x, anchor_y}, 1}, {{anchor_x, anchor_y}, 2}};
-	collect_strike_footprint(strikes, splash, anchor, scatter_none, tiles, tile_rolls);
+	collect_strike_footprint(strikes, splash, anchor, scatter_none, tiles, tile_sources);
 	check(tiles.size() == stacked_count * tiles_in_3x3,
 	      "multi-strike: scatter 0 with splash 1 spreads every strike over the full 3x3");
 	check(inside_box(tiles, strike_box_radius(scatter_none, splash)),
@@ -5823,8 +6064,8 @@ bool world_runtime::self_test_multi_strike_footprint()
 	// N strikes damage exactly that tile N times and nothing else. This is what the scatter-0 case used to
 	// assert for a splash of ANY size, and it stays true for the one splash that should produce it.
 	tiles.clear();
-	tile_rolls.clear();
-	collect_strike_footprint(strikes, splash_none, anchor, scatter_none, tiles, tile_rolls);
+	tile_sources.clear();
+	collect_strike_footprint(strikes, splash_none, anchor, scatter_none, tiles, tile_sources);
 	check(tiles.size() == stacked_count,
 	      "multi-strike: scatter 0 with no splash damages the anchor tile alone");
 
@@ -5835,9 +6076,9 @@ bool world_runtime::self_test_multi_strike_footprint()
 	// x and y each run [anchor - scatter, anchor + wide_splash] - the far side is what the box clips.
 	constexpr int clipped_span = 4;
 	tiles.clear();
-	tile_rolls.clear();
+	tile_sources.clear();
 	strikes = {{{anchor_x + scatter, anchor_y + scatter}, 0}};
-	collect_strike_footprint(strikes, wide_splash, anchor, scatter, tiles, tile_rolls);
+	collect_strike_footprint(strikes, wide_splash, anchor, scatter, tiles, tile_sources);
 	check(inside_box(tiles, strike_box_radius(scatter, wide_splash)),
 	      "multi-strike: a splash wider than the scatter is still clipped, to the wider box");
 	check(tiles.size() == clipped_span * clipped_span,
@@ -5846,9 +6087,9 @@ bool world_runtime::self_test_multi_strike_footprint()
 	// No strikes (every one of them rolled off the map) damages nothing at all rather than falling back to
 	// the anchor - the volley missed, and a footprint invented here would be damage nobody aimed.
 	tiles.clear();
-	tile_rolls.clear();
+	tile_sources.clear();
 	strikes.clear();
-	collect_strike_footprint(strikes, splash, anchor, scatter, tiles, tile_rolls);
+	collect_strike_footprint(strikes, splash, anchor, scatter, tiles, tile_sources);
 	check(tiles.empty(), "multi-strike: a volley with no surviving strike damages nothing");
 
 	// --- THE AUTHORED STAGGER (spell_outcomes.strike_step_ms; reversed 2026-09-07) ---
@@ -5911,11 +6152,20 @@ bool world_runtime::self_test_line_splash_footprint()
 	line_spell.line_width_tiles = 1;
 
 	std::vector<game::tile_coord> tiles;
+	std::vector<tile_source> sources;
 	const auto walk = [&](int width, int splash)
 	{
 		line_spell.line_width_tiles = width;
 		tiles.clear();
-		collect_line_tiles(from_x, from_y, far_aim_x, from_y, line_spell, splash, tiles);
+		sources.clear();
+		collect_line_tiles(from_x, from_y, far_aim_x, from_y, line_spell, splash, tiles, sources);
+	};
+	// HOW MANY OF THE COLLECTED TILES ARE IMPACTS. The corridor is the one shape whose impact is not a
+	// single tile - it is the whole walked path (user, 2026-09-07) - so the count is the assertion.
+	const auto direct_count = [&sources]
+	{
+		return std::count_if(sources.begin(), sources.end(),
+		                     [](const tile_source& source) { return source.direct; });
 	};
 
 	// --- SPLASH 0 IS THE OLD CODE, ORDER INCLUDED ---
@@ -5994,8 +6244,126 @@ bool world_runtime::self_test_line_splash_footprint()
 	// Aimed at the caster's own feet there is no line at all, and a splash must not conjure one - a square
 	// around a step that was never walked would drop damage on the caster's own tile.
 	tiles.clear();
-	collect_line_tiles(from_x, from_y, from_x, from_y, line_spell, 2, tiles);
+	sources.clear();
+	collect_line_tiles(from_x, from_y, from_x, from_y, line_spell, 2, tiles, sources);
 	check(tiles.empty(), "corridor: a zero-length aim paints nothing, splash or no splash");
+
+	// --- THE LINE IS THE DIRECT DAMAGE, THE SPREAD AROUND IT IS SPLASH (user, 2026-09-07) ---
+	//
+	// *"those are line damage attacks, which means they should have a line of direct damage instead of a
+	// single tile"*. So one impact per STEP, however wide the step is painted - and every assertion here
+	// is a count, because a corridor that marked too many tiles direct would simply deal full damage over
+	// its whole width and look, from inside the game, like a corridor working correctly.
+	//
+	// EVERY LENGTHS-AND-WIDTHS CASE, not one: the split has to survive both columns moving, since it is
+	// the union of the square and the plus that loses which tile came from where.
+	// BLOODY SHOCK WAVE'S SHAPE, and it is the one that is easy to call inert and is NOT: radius 0 means
+	// the square degenerates to the step tile, but line_width_tiles still paints four ARMS per step and
+	// those are splash. A radius-0 corridor WITH a width is not a corridor without splash tiles, so the
+	// percentage bites on it - which is exactly the case a seeding pass is most likely to write off.
+	walk(1, line_splash_none);
+	check(sources.size() == tiles.size(),
+	      "corridor: every collected tile carries exactly one source entry");
+	check(direct_count() == steps_walked &&
+	          static_cast<std::size_t>(direct_count()) * plus_tiles == tiles.size(),
+	      "corridor: splash 0 marks the step tile direct and the 1999 plus's four arms splash");
+	// BLIZZARD'S OWN SHAPE, and the case the rule was written for: radius 1 over width 1, where the arm
+	// loop starts past the square and contributes nothing at all. Nine tiles per step, ONE of them direct.
+	walk(1, 1);
+	check(direct_count() == steps_walked,
+	      "corridor: splash 1 marks one impact per step and the square's other eight tiles splash");
+	// A BARE LINE HAS NO SPLASH AT ALL: width 0 and splash 0 paint one tile per step and every one of
+	// them is that step's impact, so the percentage is genuinely inert on such a row.
+	walk(0, line_splash_none);
+	check(direct_count() == steps_walked && tiles.size() == static_cast<std::size_t>(steps_walked),
+	      "corridor: a bare line is all impact and has nothing to splash onto");
+	// AND THE WIDTH BEYOND THE SPLASH stays splash too - the arms the square does not cover are still
+	// off the walked line, so widening the corridor never adds a second impact to a step.
+	walk(2, 1);
+	check(direct_count() == steps_walked,
+	      "corridor: arms reaching past the splash square are splash, never a second impact");
+
+	return ok;
+}
+
+bool world_runtime::self_test_splash_damage_share()
+{
+	bool ok = true;
+	const auto check = [&ok](bool condition, const char* what)
+	{
+		if (condition)
+		{
+			log::info("self-test ok: {}", what);
+		}
+		else
+		{
+			log::error("self-test FAIL: {}", what);
+			ok = false;
+		}
+	};
+
+	// --- 100 IS THE IDENTITY, which is the acceptance test for the whole feature ---
+	//
+	// "Seeded at 100, not one number moves" has to be a property of this function rather than a claim
+	// about its rounding, because every row in the catalogue resolves through it the moment the column
+	// exists. Driven over a range rather than at one value: a rounding change that broke the identity
+	// would break it in the middle of the band, not at 0.
+	bool identity = true;
+	constexpr int identity_span = 200;
+	for (int rolled = 0; rolled <= identity_span; ++rolled)
+	{
+		identity = identity && splash_scaled_magnitude(rolled, splash_damage_pct_full) == rolled;
+	}
+	check(identity, "splash: 100% returns every roll untouched");
+
+	// --- THE OTHER END: 0 MEANS NO SPLASH DAMAGE, and the floor must not lift it ---
+	//
+	// The floor below exists so a small splash never rounds away to nothing, and the one value it must
+	// NOT rescue is the percentage that says "damage the impact tile alone". These two assertions are the
+	// pair - either one alone would pass a wrong implementation.
+	check(splash_scaled_magnitude(100, splash_damage_pct_none) == 0,
+	      "splash: 0% pays nothing at all, whatever the roll");
+	check(splash_scaled_magnitude(1, splash_damage_pct_none) == 0,
+	      "splash: 0% is not lifted to the floor by a roll of 1");
+	// A RESISTED HIT ROLLED 0 AND STAYS 0. It reaches this function like any other application, and the
+	// floor would otherwise invent a point of damage out of a hit that was resisted outright.
+	check(splash_scaled_magnitude(0, 50) == 0, "splash: a roll of 0 stays 0 and is never floored up");
+
+	// --- THE FLOOR ITSELF, which is the rule that keeps this from re-creating the bug it fixes ---
+	//
+	// A splash that silently deals nothing reads to a player exactly like "there is no splash damage",
+	// which is the report this column answers. So a non-zero percentage of a non-zero roll always pays at
+	// least one point - including the case that motivated it, a 1-damage roll halved.
+	check(splash_scaled_magnitude(1, 50) == splash_damage_floor,
+	      "splash: a 1-damage roll at 50% pays 1, never 0");
+	check(splash_scaled_magnitude(3, 1) == splash_damage_floor,
+	      "splash: the smallest non-zero percentage still pays the floor");
+
+	// --- THE ROUNDING, pinned at the boundary where it is decided ---
+	//
+	// Half away from zero, matching the std::lround the occupancy graze and the magic mitigation use, so
+	// the three reductions on one damage path do not each round a different way. 5 at 50% is 2.5 and pays
+	// 3; 7 at 50% is 3.5 and pays 4.
+	check(splash_scaled_magnitude(5, 50) == 3, "splash: an exact half rounds away from zero (2.5 -> 3)");
+	check(splash_scaled_magnitude(7, 50) == 4, "splash: an exact half rounds away from zero (3.5 -> 4)");
+	check(splash_scaled_magnitude(8, 50) == 4, "splash: 50% of 8 is 4");
+	check(splash_scaled_magnitude(10, 25) == 3, "splash: 25% of 10 rounds 2.5 up to 3");
+	// A PERCENTAGE ABOVE 100 CANNOT REACH HERE - the loader clamps it - but if one ever did it must not
+	// turn a splash into a harder hit than the impact it splashed from, which would invert the rule.
+	check(splash_scaled_magnitude(10, 150) == 10, "splash: a percentage above 100 cannot exceed the roll");
+
+	// --- WHAT PAYS EXPERIENCE (grants_experience; sql agent, 2026-09-07) ---
+	//
+	// The gate is the PAYLOAD and not the geometry, and both halves matter. An impact tile always pays.
+	// A splashed tile pays only where the outcome authors no falloff at all - which is every row in the
+	// catalogue today, so the collapse migration cannot quietly start paying experience for splash and
+	// the chill winds cannot quietly stop paying it for their storm.
+	check(takes_full_payload(50, true), "payload: an impact tile always took the full payload");
+	check(!takes_full_payload(50, false), "payload: a splashed tile of a reduced outcome did not");
+	check(takes_full_payload(splash_damage_pct_full, false),
+	      "payload: with no falloff authored, every tile took the full payload");
+	check(!takes_full_payload(splash_damage_pct_none, false),
+	      "payload: a 0% splash tile took nothing and is paid for nothing");
 
 	return ok;
 }
@@ -6217,12 +6585,12 @@ void world_runtime::resolve_spell_cast(client_session& session, const spell_defi
 	const bool locked = !spell.retarget_each_tick;
 
 	std::vector<hb::shared::game::tile_coord> tiles;
-	// WHICH STRIKE PUT EACH TILE IN `tiles`, one entry per entry, same subscript. It exists because the
-	// stagger made an offset a property of the STRIKE as well as of the tile (spell_outcomes.strike_step_ms),
-	// so a flattened footprint can no longer say when its tiles are due or whose hit budget they spend.
-	// Filled by collect_strike_footprint on the volley path and assigned all-zeroes on the other, so the
-	// sweep never has to ask which branch produced it.
-	std::vector<int> tile_rolls;
+	// WHAT EACH TILE IN `tiles` CARRIES BESIDES ITS POSITION, one entry per entry, same subscript. It
+	// exists because a flattened footprint can no longer answer two questions on its own: WHEN a tile is
+	// due and whose hit budget it spends (the stagger made an offset a property of the STRIKE as well as
+	// of the tile), and whether it is the outcome's IMPACT tile or one of the tiles splashed around one.
+	// Filled by whichever collector produced the tiles, so the sweep never has to ask which branch ran.
+	std::vector<tile_source> tile_sources;
 	// A MULTI-STRIKE outcome's rolled strike points (spells.md 4.48), hoisted beside `tiles` so both are
 	// reused across the outcome loop rather than reallocated per outcome. Empty for every single-strike
 	// outcome, which is every row the four spells of 4.49 do not touch.
@@ -6461,24 +6829,30 @@ void world_runtime::resolve_spell_cast(client_session& session, const spell_defi
 		strikes.clear();
 		int strikes_off_map = 0;
 		tiles.clear();
-		tile_rolls.clear();
+		tile_sources.clear();
 		if (multi_strike)
 		{
 			roll_strike_points(session, outcome, aim_x, aim_y, cast_map, strikes, strikes_off_map);
 			collect_strike_footprint(strikes, outcome.radius,
 			                         multi_strike_anchor(session, outcome, aim_x, aim_y),
-			                         outcome.scatter_radius, tiles, tile_rolls);
+			                         outcome.scatter_radius, tiles, tile_sources);
 		}
 		else
 		{
-			collect_outcome_tiles(session, spell, outcome, aim_x, aim_y, tiles);
-			// A NON-MULTI-STRIKE OUTCOME IS ONE STRIKE, roll 0, filled here rather than left short so the
-			// sweep below can index the two vectors together without asking which branch produced them.
-			// It is also the honest reading for the hit cap: an outcome that throws nothing separable threw
-			// one thing (spells.max_hits_per_target_per_strike).
-			tile_rolls.assign(tiles.size(), 0);
+			// A NON-MULTI-STRIKE OUTCOME IS ONE STRIKE, roll 0 - which collect_outcome_tiles now fills
+			// itself rather than being back-filled here, because the OTHER half of a tile_source is the
+			// direct/splash answer and only the collector still knows it. That is also the honest reading
+			// for the hit cap: an outcome that throws nothing separable threw one thing
+			// (spells.max_hits_per_target_per_strike).
+			collect_outcome_tiles(session, spell, outcome, aim_x, aim_y, tiles, tile_sources);
 		}
 		tiles_collected += static_cast<int>(tiles.size());
+		// HOW MANY OF THEM ARE IMPACT TILES, counted for the record alone (below). It is the one number
+		// that says the direct/splash split actually happened on this cast: "9 tiles, 9 direct" on a
+		// radius-1 outcome is the split silently not applying, and it looks identical to a correct cast
+		// from anywhere else in the log.
+		const auto direct_tiles = std::count_if(tile_sources.begin(), tile_sources.end(),
+		                                        [](const tile_source& source) { return source.direct; });
 
 		// --- THE BEATS THIS OUTCOME DRAWS, AHEAD OF THE TILE SWEEP ---
 		//
@@ -6634,6 +7008,19 @@ void world_runtime::resolve_spell_cast(client_session& session, const spell_defi
 			                            distinct_tiles.size());
 		}
 
+		// THE DIRECT/SPLASH SPLIT, on a DAMAGE outcome only - the one kind that reads the percentage, so
+		// printing it on a heal or a status would advertise a control that does nothing there. Both halves
+		// are stated: the authored percentage (the number a player will eventually see on the tooltip) and
+		// how many of the collected tiles turned out to be impacts. Deliberately NOT called "splash" on
+		// its own - `corridor_note` and the volley note already spend that word on spell_outcomes.radius,
+		// which is a SIZE, and two different meanings under one label in one line is how a record stops
+		// being readable.
+		const std::string splash_note =
+			static_cast<game::outcome_kind>(outcome.kind) == game::outcome_kind::damage
+				? std::format(" | splash_pct {} ({} of {} tiles direct)", outcome.splash_damage_pct,
+				              direct_tiles, tiles.size())
+				: std::string();
+
 		if (!outcome_notes.empty())
 		{
 			outcome_notes += ", ";
@@ -6642,21 +7029,22 @@ void world_runtime::resolve_spell_cast(client_session& session, const spell_defi
 		// whose tiles hurt but never appear is exactly the thing a player reports as "it did nothing", and
 		// a 25-tile outcome that drew once is the thing they report as "it looks right now" - the record
 		// has to answer both from one line (spells.md 4.42).
-		outcome_notes += std::format("o{} {}/{} tiles {}{}{}{}", outcome.ordinal,
+		outcome_notes += std::format("o{} {}/{} tiles {}{}{}{}{}", outcome.ordinal,
 		                             outcome_kind_name(outcome.kind), outcome_target_name(outcome.target),
-		                             tiles.size(), corridor_note, aim_beat_note,
+		                             tiles.size(), corridor_note, splash_note, aim_beat_note,
 		                             outcome.roll_group != 0
 		                                 ? std::format(" PICKED (group {})", outcome.roll_group)
 		                                 : std::string());
 
-		// INDEXED, because a tile can no longer say when it is due on its own: `tile_rolls` carries which
-		// strike threw it, and that decides both its offset and which per-strike hit budget it spends. The
-		// two vectors are filled in lockstep by collect_strike_footprint (and by the assign above on the
-		// single-strike branch), so one subscript reads both.
+		// INDEXED, because a tile can no longer say two things about itself: `tile_sources` carries which
+		// strike threw it - deciding both its offset and which per-strike hit budget it spends - and
+		// whether it is that strike's own IMPACT tile or one of the tiles splashed around it. The two
+		// vectors are filled in lockstep by whichever collector ran, so one subscript reads both.
 		for (std::size_t tile_index = 0; tile_index < tiles.size(); ++tile_index)
 		{
 			const hb::shared::game::tile_coord& tile = tiles[tile_index];
-			const int tile_roll = tile_rolls[tile_index];
+			const tile_source& source = tile_sources[tile_index];
+			const int tile_roll = source.strike_index;
 			if (cast_map == nullptr || !cast_map->in_bounds(tile.x, tile.y))
 			{
 				++tiles_off_map;
@@ -6737,6 +7125,10 @@ void world_runtime::resolve_spell_cast(client_session& session, const spell_defi
 			// per-strike hit cap is about which projectile hit you, not about when it arrived, so
 			// collapsing the schedule must not also collapse the budgets into one.
 			application.strike_index = tile_roll;
+			// AND WHETHER IT IS AN IMPACT OR A SPLASH, carried unchanged from the collector. It is settled
+			// HERE and not at the beat, because the footprint that could answer it is gone by then - the
+			// list has been flattened, sorted by offset and mixed with every other outcome's tiles.
+			application.direct = source.direct;
 			pending.applications.push_back(application);
 		}
 	}
@@ -7212,9 +7604,13 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 		const std::uint32_t victim_id =
 			victim_player != nullptr ? victim_player->entity.id() : victim_npc->entity.id();
 		// the common prefix of every victim note: WHO, WHERE, which outcome ordinal found them, which beat
-		// of the schedule it was, and how much of them was standing there
+		// of the schedule it was, and how much of them was standing there.
+		//
+		// NOT const, and the one thing that appends to it is the hit-cap block below: it stamps either the
+		// hit number this application spent or NOT-A-HIT onto the prefix, so EVERY line that follows for
+		// this application carries the budget answer rather than only the line the cap happened to refuse.
 		pending.found.insert(victim_id);
-		const std::string label =
+		std::string label =
 			std::format("{} {} ({},{}) o{} +{}ms x{:.2f}{}", victim_player != nullptr ? "player" : "npc",
 			            victim_id, application.tile_x, application.tile_y, outcome.ordinal,
 			            application.offset_ms, who.share,
@@ -7306,48 +7702,105 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 			}
 		}
 
-		// The hit caps. 0 means uncapped, which is what Blizzard seeds: a target standing on the aim
-		// tile really is rolled three times in 1999 (the corridor, the area and the aimed tile).
+		// --- THE HIT CAPS, AND THEY ARE A DAMAGE MECHANIC (user, 2026-09-07) ---
 		//
-		// THE COUNTER LIVES ON THE PENDING CAST, so it spans every beat of this tick rather than one beat
-		// or one tile. That is the difference between "five hits on you" and "five hits on you per tile the
-		// storm covers". A STRADDLING target struck on both of its tiles takes two partial hits totalling
-		// one full hit and spends TWO of its budget: counting each partial as one hit is the flagged
-		// recommendation (4.4b) - charging the cap fractionally would be fairer and fiddlier, and nothing
-		// seeded today caps at all.
-		int& taken = pending.hits_this_tick[victim_id];
-		if (spell.max_hits_per_target_per_tick > 0 && taken >= spell.max_hits_per_target_per_tick)
+		// READ THE ORDERING FIRST, because the ordering IS the bug this block exists to have fixed. The
+		// caps sit ABOVE the outcome-kind switch and are GATED ON THE KIND, and both halves of that
+		// sentence are load-bearing:
+		//
+		//   ABOVE THE SWITCH, because a refused hit must abandon the whole application - `continue` - and
+		//                     a `case` inside the switch can only `break` out of the switch, which would
+		//                     fall through to the code after it and resolve the application anyway;
+		//   GATED ON THE KIND, because the budget counts HITS, and outcome_kind::damage is the only kind
+		//                     that is one.
+		//
+		// Do not "simplify" this by dropping the gate and moving the block into the damage case. The gate
+		// is the fix; the position is what makes the gate expressible.
+		//
+		// WHAT WAS WRONG. The three checks and the two increments used to run for EVERY kind, so an
+		// apply_status, a remove_status, a heal and a damage all drew from ONE per-victim budget. With
+		// world.db 0090 capping every spell at 3 that is fatal and unfixable by any column value: Mass Ice
+		// Strike sorts its Chill rider last, the damage strikes eat all three hits first, and the rider
+		// never fires - the spell's localized description would go on promising an effect the server had
+		// quietly deleted (it would need a cap of 34 to survive). Cancellation is four remove_status
+		// outcomes on one target, so a literal 3 left one ward standing after a spell that says it strips
+		// them. Blizzard landed six applications on an aim-tile target and lost two of its damage rolls as
+		// well. NO cap value repairs any of that; only counting the right thing does.
+		//
+		// HEAL, restore_pool AND create_item DO NOT SPEND EITHER, which is a decision rather than an
+		// oversight. The columns are named for hits and a restore is not one; heal and restore_pool(hp)
+		// are two DELIBERATELY REDUNDANT routes to the same pool (4.38), so charging one and not the other
+		// would let an author dodge the cap by picking the other spelling, and charging both would clip a
+		// multi-outcome restorative spell in exactly the way 0090 clips Mass Ice Strike. Every restorative
+		// and granting path already carries its own once-per-beat throttle in on_logical_tile. If repeated
+		// healing ever needs a ceiling it wants a column that SAYS so, not a borrowed damage budget.
+		//
+		// 0 still means uncapped, which is what Blizzard seeds: a target standing on the aim tile really is
+		// rolled three times in 1999 (the corridor, the area and the aimed tile).
+		const bool spends_hit_budget =
+			static_cast<game::outcome_kind>(outcome.kind) == game::outcome_kind::damage;
+		if (spends_hit_budget)
 		{
-			note_victim(std::format("{} skip hit cap per_tick {} (taken {})", label,
-			                        spell.max_hits_per_target_per_tick, taken));
-			continue;
+			// THE COUNTER LIVES ON THE PENDING CAST, so it spans every beat of this tick rather than one
+			// beat or one tile. That is the difference between "five hits on you" and "five hits on you per
+			// tile the storm covers". A STRADDLING target struck on both of its tiles takes two partial
+			// hits totalling one full hit and spends TWO of its budget: counting each partial as one hit is
+			// the flagged recommendation (4.4b) - charging the cap fractionally would be fairer and
+			// fiddlier.
+			int& taken = pending.hits_this_tick[victim_id];
+			if (spell.max_hits_per_target_per_tick > 0 && taken >= spell.max_hits_per_target_per_tick)
+			{
+				note_victim(std::format("{} skip hit cap per_tick {} (taken {})", label,
+				                        spell.max_hits_per_target_per_tick, taken));
+				continue;
+			}
+			if (spell.max_hits_per_target_total > 0 && taken >= spell.max_hits_per_target_total)
+			{
+				note_victim(std::format("{} skip hit cap total {} (taken {})", label,
+				                        spell.max_hits_per_target_total, taken));
+				continue;
+			}
+			// --- AND THE PER-STRIKE CAP (spells.max_hits_per_target_per_strike; user, 2026-09-07) ---
+			//
+			// "The hits are per spawned projectile per target. So if a target is hit by multiple
+			// projectiles, hits can be more than 2." A strike IS a spawned projectile, so this counter is
+			// keyed by (outcome, strike, victim) and a target caught by five drops has five separate
+			// budgets. The two caps above are cast-wide and still apply on top; the tightest of the three
+			// wins. All three are gated by the same kind test, because all three read these same two
+			// counters - fixing one and leaving the others would just move the bug.
+			//
+			// THE OUTCOME IS IN THE KEY, not just the strike index: two outcomes roll their strikes
+			// independently, so "strike 3" names a different projectile in each and sharing a budget
+			// between them would cap a spell by how many outcomes it happens to be written as.
+			int& taken_this_strike = pending.hits_this_strike[pack_strike_key(
+				application.outcome_index, application.strike_index, victim_id)];
+			if (spell.max_hits_per_target_per_strike > 0 &&
+			    taken_this_strike >= spell.max_hits_per_target_per_strike)
+			{
+				note_victim(std::format("{} skip hit cap per_strike {} (strike {} taken {})", label,
+				                        spell.max_hits_per_target_per_strike, application.strike_index,
+				                        taken_this_strike));
+				continue;
+			}
+			// CHARGED HERE, ABOVE THE RESIST ROLL, and that is exact rather than approximate: a RESISTED
+			// hit is still a hit that reached you, so it costs from every cap or a target could be pelted
+			// indefinitely by a spell it keeps resisting. Nothing between this line and the roll below can
+			// `continue`, so charging before the roll means precisely what charging after it used to mean -
+			// and it keeps the checks and the spend inside the one block the kind gates, which is the only
+			// arrangement in which the two cannot drift apart.
+			++taken;
+			++taken_this_strike;
+			// THE SPEND, STAMPED ON EVERY LINE THIS APPLICATION GOES ON TO WRITE. A reader looking at a cap
+			// of 3 and four things landing on one victim otherwise has no way to see which of them paid.
+			label += std::format(" hit #{}", taken);
 		}
-		if (spell.max_hits_per_target_total > 0 && taken >= spell.max_hits_per_target_total)
+		else
 		{
-			note_victim(std::format("{} skip hit cap total {} (taken {})", label,
-			                        spell.max_hits_per_target_total, taken));
-			continue;
-		}
-		// --- AND THE PER-STRIKE CAP (spells.max_hits_per_target_per_strike; user, 2026-09-07) ---
-		//
-		// "The hits are per spawned projectile per target. So if a target is hit by multiple projectiles,
-		// hits can be more than 2." A strike IS a spawned projectile, so this counter is keyed by
-		// (outcome, strike, victim) and a target caught by five drops has five separate budgets. The two
-		// caps above are cast-wide and still apply on top; the tightest of the three wins.
-		//
-		// THE OUTCOME IS IN THE KEY, not just the strike index: two outcomes roll their strikes
-		// independently, so "strike 3" names a different projectile in each and sharing a budget between
-		// them would cap a spell by how many outcomes it happens to be written as.
-		int& taken_this_strike =
-			pending.hits_this_strike[pack_strike_key(application.outcome_index, application.strike_index,
-			                                         victim_id)];
-		if (spell.max_hits_per_target_per_strike > 0 &&
-		    taken_this_strike >= spell.max_hits_per_target_per_strike)
-		{
-			note_victim(std::format("{} skip hit cap per_strike {} (strike {} taken {})", label,
-			                        spell.max_hits_per_target_per_strike, application.strike_index,
-			                        taken_this_strike));
-			continue;
+			// THE OTHER HALF OF THE SAME READING, and the reason it is stamped rather than merely implied:
+			// a status, a removal, a restore or a grant states on its own line that it took nothing from
+			// the budget, so "cap 3, four outcomes landed on one target" reads as the answer instead of
+			// looking like the cap silently failing.
+			label += " NOT-A-HIT";
 		}
 
 		// the per-target chance roll. This is where the original's per-target resistance check lives:
@@ -7356,18 +7809,31 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 		// failed roll is a RESISTED hit - zero damage, not reduced damage - and it is still announced,
 		// so the client can say "resisted" rather than showing a silent nothing.
 		const bool resisted = outcome.chance_pct < 100 && m_roll.range(1, 100) > outcome.chance_pct;
-		++taken;
-		// SPENT ALONGSIDE THE CAST-WIDE BUDGET, on the same line and for the same reason: a RESISTED hit
-		// is still a hit that reached you, so it costs a hit from every cap or a target could be pelted
-		// indefinitely by a spell it keeps resisting.
-		++taken_this_strike;
 
 		switch (static_cast<game::outcome_kind>(outcome.kind))
 		{
 		case game::outcome_kind::damage:
 		{
 			const int rolled = resisted ? 0 : roll_outcome_magnitude(outcome, pending.caster_stats);
-			const int grazed = paid(rolled);
+			// --- DIRECT OR SPLASH (spell_outcomes.splash_damage_pct; user, 2026-09-07) ---
+			//
+			// The FIRST reduction, ahead of the graze and the mitigation, and the order is the rule: this
+			// says what the SPELL does to a tile that is not its impact point, the graze then says how
+			// much of the victim was standing on that tile, and the mitigation says what the victim's own
+			// statuses stopped. So a moving target in a splash tile pays roll x splash_pct x share x
+			// protection - three independent statements, applied outermost-first, none of them competing
+			// for the same job.
+			//
+			// SCALED FROM THIS APPLICATION'S OWN ROLL, never re-rolled: a splash hit is a fraction of what
+			// that particular strike rolled, which keeps the variance honest (spell_service.h's
+			// splash_scaled_magnitude, where the rounding and the non-zero floor are pinned).
+			//
+			// AN IMPACT TILE SKIPS THE ARITHMETIC ENTIRELY rather than passing 100 through it. `direct`
+			// defaults to true everywhere it is set, so an application built without an opinion pays in
+			// full and the pre-splash behaviour is what a mistake falls back to.
+			const int splashed =
+				application.direct ? rolled : splash_scaled_magnitude(rolled, outcome.splash_damage_pct);
+			const int grazed = paid(splashed);
 			// MAGIC MITIGATION - and this step DID NOT EXIST before the aura wave (spells.md 4.39). A
 			// damage spell went roll -> graze -> apply_health_delta with no reduction of any kind, not
 			// even for armour, so a status protecting against magic had nothing to attach to. It is
@@ -7403,8 +7869,19 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 			// the caster's ID but NO session pointer - retaliation and aggro still work (they read the
 			// id), and the kill simply pays nothing. That is why this is two source values and not a
 			// new parameter on the shared damage path.
+			//
+			// AND THE PAYLOAD IS NOW A PROPERTY OF THE APPLICATION, not only of the row (sql agent,
+			// 2026-09-07). That rule used to be enforced by the SEEDING - a spell's direct roll and its
+			// splash were two rows, one paying and one not - and migration 0084 collapses nine of those
+			// pairs into a single row, which would hand every splashed tile the paying row's flag. So the
+			// question is asked per application: takes_full_payload() is true on an impact tile, and on a
+			// splashed tile only where the outcome authors no falloff (spell_service.h - it is why the
+			// gate is not simply `direct`, which would strip the chill winds of nearly all their
+			// experience). No row authors a falloff yet, so this is a no-op until 0084 lands.
 			const health_source source =
-				outcome.grants_experience ? struck_by(caster) : health_source{nullptr, caster_id};
+				outcome.grants_experience && takes_full_payload(outcome.splash_damage_pct, application.direct)
+					? struck_by(caster)
+					: health_source{nullptr, caster_id};
 			// the pool BEFORE the blow, so the record can state the delta that was actually applied
 			// rather than the one that was rolled: a clamp at 0 and an overkill look identical from
 			// the rolled magnitude alone. Both kill paths only MARK the victim dead (kill_creature /
@@ -7426,9 +7903,21 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 			}
 			const int hp_after =
 				victim_player != nullptr ? victim_player->current_hp : victim_npc->current_hp;
-			note_victim(std::format("{} damage rolled {} grazed {} magic x{:.2f} paid {}{}{} hp {}->{} "
+			// WHICH SIDE OF THE SPLIT THIS APPLICATION WAS ON, and by how much it was cut. The old line
+			// read "rolled 8 grazed 8 paid 8" whether the tile was the impact or two tiles off it, which
+			// is precisely why nobody could see that there was no splash at all - this whole change exists
+			// because one line could not tell them apart. A direct hit says so and prints no reduction; a
+			// splash names its percentage and shows the roll BEFORE and AFTER it, so the graze that
+			// follows is visibly composed on top rather than confused with it, and "why did I take 2" is
+			// answerable by reading left to right off one line.
+			const std::string splash_label =
+				application.direct ? std::string(" direct")
+				                   : std::format(" splash {}%", outcome.splash_damage_pct);
+			const std::string splash_cut =
+				application.direct ? std::string() : std::format(" -> {}", splashed);
+			note_victim(std::format("{} damage{} rolled {}{} grazed {} magic x{:.2f} paid {}{}{} hp {}->{} "
 			                        "(applied {}){}",
-			                        label, rolled, grazed, magic_scale, amount,
+			                        label, splash_label, rolled, splash_cut, grazed, magic_scale, amount,
 			                        resisted ? " resisted" : "", immune ? " IMMUNE" : "", hp_before,
 			                        hp_after, hp_before - hp_after, killed ? " KILLED" : ""));
 			hb::shared::net::spell_hit hit;
@@ -7444,6 +7933,12 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 			                                       : immune ? game::spell_hit_result::immune
 			                                                : game::spell_hit_result::landed);
 			hit.killed = killed ? 1 : 0;
+			// WHICH SIDE OF THE SPLIT, so the client can draw a splash number beside the centre column and
+			// in a smaller font (user, 2026-09-07). It is the SAME bool the arithmetic above used, taken
+			// off the application rather than re-derived from the amount - two half-strength hits and one
+			// direct hit on a soft target can produce identical numbers, so the amount says nothing about
+			// which this was.
+			hit.splash = application.direct ? 0 : 1;
 			hit.amount = amount;
 			broadcast_spell_hit(hit);
 			break;
@@ -7487,6 +7982,10 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 			hit.element = static_cast<std::uint8_t>(spell.element);
 			hit.result = static_cast<std::uint8_t>(game::spell_hit_result::landed);
 			hit.killed = 0;
+			// `splash` STAYS 0 HERE, and that is a decision rather than an omission: the falloff is scoped
+			// to the `damage` kind (spell_service.h's splash_damage_pct), so a restorative hit is never a
+			// splash hit however wide the outcome that produced it. Quietly weakening the edge of an area
+			// heal - and drawing it in a smaller font to say so - is a mechanic nobody asked for.
 			hit.amount = -restored; // healing rides as a NEGATIVE amount (4.32)
 			broadcast_spell_hit(hit);
 			break;
@@ -7855,6 +8354,11 @@ bool world_runtime::exclusive_ward_blocked(client_session& caster, const spell_d
 	// here are the ones the cast will actually reach.
 	why.clear();
 	std::vector<game::tile_coord> tiles;
+	// COLLECTED AND DISCARDED. This gate asks only how BIG the footprint is - it refuses a cast whose
+	// footprint is one determinate tile someone already warded - so which of the tiles is the impact and
+	// which is splash says nothing about the question. It is taken because the collector fills it, not
+	// because anything here reads it: an outcome that applies a status carries no damage to split.
+	std::vector<tile_source> sources;
 	std::vector<tile_occupancy> occupants;
 	for (const spell_outcome_def& outcome : spell.outcomes)
 	{
@@ -7887,7 +8391,8 @@ bool world_runtime::exclusive_ward_blocked(client_session& caster, const spell_d
 			continue;
 		}
 		tiles.clear();
-		collect_outcome_tiles(caster, spell, outcome, aim_x, aim_y, tiles);
+		sources.clear();
+		collect_outcome_tiles(caster, spell, outcome, aim_x, aim_y, tiles, sources);
 		if (tiles.size() != determinate_footprint_tiles)
 		{
 			// A MULTI-TILE FOOTPRINT IS NOT GATED, deliberately. An area or corridor ward reaches a set
@@ -9985,30 +10490,76 @@ void world_runtime::tick_npcs(double now)
 	}
 }
 
+double world_runtime::ramp_fraction(int value, int floor_value, int cap_value)
+{
+	// normalize a value onto 0..1 between a named floor and a named cap. At/below the floor -> 0, at/above the
+	// cap -> 1. The span is floored at 1 so a degenerate config (cap at or below the floor) is a step, not a
+	// division by zero.
+	const double span = static_cast<double>(std::max(1, cap_value - floor_value));
+	return std::clamp((value - floor_value) / span, 0.0, 1.0);
+}
+
 double world_runtime::stat_ramp(int stat) const
 {
 	// normalize a stat onto 0..1 from the base floor (character_stat_base) to the per-stat cap: the shared ramp
-	// behind STR melee scaling and pool regen. At/below the floor -> 0, at/above the cap -> 1.
-	constexpr int base = hb::shared::net::character_stat_base;
-	const double span = static_cast<double>(std::max(1, m_combat.stat_cap_per - base));
-	return std::clamp((stat - base) / span, 0.0, 1.0);
+	// behind STR melee scaling and pool regen.
+	return ramp_fraction(stat, hb::shared::net::character_stat_base, m_combat.stat_cap_per);
+}
+
+double world_runtime::regen_weight_fraction(const regen_weights& weights, const stat_block& stats,
+                                            int stat_cap_per, int max_level)
+{
+	constexpr int stat_floor = hb::shared::net::character_stat_base;
+	// LEVEL RAMPS BETWEEN ITS OWN ENDS - 1 to max_level - not between the stat floor and the stat cap. Running
+	// it through the stat ramp would put every character below level 10 at the bottom of it and a maxed one
+	// only four fifths of the way up, which would make level's authored share mean something quite different
+	// from every other term's.
+	constexpr int level_floor = 1;
+	double fraction = 0.0;
+	for (const auto& [term, share] : weights.terms)
+	{
+		int value = 0;
+		int floor_value = stat_floor;
+		int cap_value = stat_cap_per;
+		if (term == "str") value = stats.strength;
+		else if (term == "vit") value = stats.vitality;
+		else if (term == "dex") value = stats.dexterity;
+		else if (term == "int") value = stats.intelligence;
+		else if (term == "mag") value = stats.magic;
+		else if (term == "spi") value = stats.spirit;
+		else if (term == "agi") value = stats.agility;
+		else if (term == "level")
+		{
+			value = stats.level;
+			floor_value = level_floor;
+			cap_value = max_level;
+		}
+		else continue; // unrecognized (parse already warned); contributes nothing
+		fraction += share * ramp_fraction(value, floor_value, cap_value);
+	}
+	// the shares are meant to sum to 1.0 (parse warns when they do not), so this is already 0..1 for any sane
+	// config. Clamped anyway: a cap that an authoring slip can exceed is not a cap.
+	return std::clamp(fraction, 0.0, 1.0);
 }
 
 bool world_runtime::regen_pool(double now, int& current, int max, const regen_config& cfg, double& last,
-                               double& next, int primary_stat, int secondary_stat)
+                               double& next, const stat_block& stats)
 {
 	if (cfg.interval_max_ms <= 0)
 	{
 		return false;
 	}
-	// each regen stat's ramp from the base floor to the per-stat cap (the same ramp STR damage scaling uses)
-	const double primary_frac = stat_ramp(primary_stat);
-	const double secondary_frac = secondary_stat >= 0 ? stat_ramp(secondary_stat) : 0.0;
+	// how much of each axis's cap this character has earned: a weighted sum of the 0..1 ramps of whichever
+	// stats the pool's config names. Which stats those are - and what each is worth - is entirely data.
+	const double amount_frac =
+		regen_weight_fraction(cfg.amount, stats, m_combat.stat_cap_per, m_leveling.max_level);
+	const double interval_frac =
+		regen_weight_fraction(cfg.interval, stats, m_combat.stat_cap_per, m_leveling.max_level);
 	// the randomized wait until the next tick: roll a base wait in [interval_min, interval_max], then shorten it
-	// by the regen stats (additive cut). So the interval is a genuine RANGE, tightened as the stats climb.
+	// by the interval weights. So the interval is a genuine RANGE, tightened as the frequency stats climb.
 	const auto roll_interval = [&]() -> double
 	{
-		const double cut = std::min(0.90, cfg.interval_cut_max * (primary_frac + secondary_frac));
+		const double cut = std::min(regen_interval_cut_limit, cfg.interval_cut_max * interval_frac);
 		const double base_ms = static_cast<double>(m_roll.range(cfg.interval_min_ms, cfg.interval_max_ms));
 		return std::max(0.5, base_ms * (1.0 - cut) / 1000.0);
 	};
@@ -10032,7 +10583,7 @@ bool world_runtime::regen_pool(double now, int& current, int max, const regen_co
 	}
 	const int base_amount = m_roll.range(cfg.amount_min, cfg.amount_max);
 	const int amount =
-		std::max(1, static_cast<int>(std::lround(base_amount * (1.0 + cfg.amount_bonus_max * primary_frac))));
+		std::max(1, static_cast<int>(std::lround(base_amount * (1.0 + cfg.amount_bonus_max * amount_frac))));
 	current = std::min(max, current + amount);
 	return true;
 }
@@ -10048,27 +10599,31 @@ void world_runtime::regen_players(double now)
 			continue;
 		}
 		const stat_block& s = session.stats;
-		// HP: VIT-driven amount + interval, Spirit also shortens the interval. Streams via entity_hp (which the
-		// client turns into the green heal float). A dead player is skipped here (revive restores full HP); HP is
-		// the only pool that guards on death, so the guard lives at this call site now that regen_pool refills
-		// empty pools. restored_any tracks whether ANY pool actually gained a point this tick (for the hunger cost).
+		// WHICH STATS DRIVE WHICH POOL IS CONFIG NOW (combat.regen.<pool>.amount / .interval weight maps), so
+		// every pool takes the same whole stat block and the answer lives in worldserver.json rather than here.
+		// As seeded: HP is VIT for the amount, VIT + Spirit for the interval; MP is MAG-led on the amount and
+		// Spirit-led on the interval (with a little INT and level); SP is Spirit alone on both.
+		//
+		// HP streams via entity_hp (which the client turns into the green heal float). A dead player is skipped
+		// here (revive restores full HP); HP is the only pool that guards on death, so the guard lives at this
+		// call site now that regen_pool refills empty pools. restored_any tracks whether ANY pool actually
+		// gained a point this tick (for the hunger cost).
 		bool restored_any = false;
 		if (!session.dead &&
 		    regen_pool(now, session.current_hp, session.max_hp, m_combat.regen_hp, session.last_hp_regen_seconds,
-		               session.next_hp_regen_seconds, s.vitality, s.spirit))
+		               session.next_hp_regen_seconds, s))
 		{
 			broadcast_entity_hp(session);
 			restored_any = true;
 		}
-		// MP (MAG + Spirit) and SP (Spirit) stream via vitals_update. SP only regenerates while not running; both
-		// now refill from 0 (an emptied pool must recover - the earlier "0 never regenerates" bug).
+		// MP and SP stream via vitals_update. SP only regenerates while not running; both now refill from 0
+		// (an emptied pool must recover - the earlier "0 never regenerates" bug).
 		bool vitals_changed = regen_pool(now, session.current_mp, session.max_mp, m_combat.regen_mp,
-		                                 session.last_mp_regen_seconds, session.next_mp_regen_seconds, s.magic,
-		                                 s.spirit);
+		                                 session.last_mp_regen_seconds, session.next_mp_regen_seconds, s);
 		if (now - session.last_run_seconds >= run_regen_pause_seconds)
 		{
 			vitals_changed |= regen_pool(now, session.current_sp, session.max_sp, m_combat.regen_sp,
-			                             session.last_sp_regen_seconds, session.next_sp_regen_seconds, s.spirit, -1);
+			                             session.last_sp_regen_seconds, session.next_sp_regen_seconds, s);
 		}
 		restored_any |= vitals_changed;
 		// hunger cost of recovery: any regen tick that actually restored at least one stat spends 1% of max hunger,

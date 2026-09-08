@@ -73,6 +73,31 @@ struct strike_point
 	int roll_index = 0; // 0-based, in roll order; NOT the index into the surviving list
 };
 
+// EVERYTHING A COLLECTED FOOTPRINT TILE CARRIES BESIDES ITS POSITION. Filled in lockstep with the tile
+// list by every collector, so one subscript reads a tile and what is true about it.
+//
+// IT IS ONE STRUCT AND NOT TWO PARALLEL VECTORS, deliberately. `strike_index` already had to ride
+// alongside the tiles once the stagger made an offset a property of the strike; `direct` is the second
+// such fact, and a third parallel array is a third length that can drift out of step with the other two
+// on any future edit. One vector of one struct has one length.
+//
+// BOTH FIELDS ARE DECIDED WHERE THE TILE IS PUSHED AND NEVER RE-DERIVED AFTERWARDS, which is the whole
+// reason this exists. A corridor unions its per-step square with the 1999 plus, and a multi-strike volley
+// unions N splash squares - so by the time the flattened list reaches the sweep, "which tile came from
+// where" is gone and no amount of comparing coordinates can recover it (two strikes' squares overlap; a
+// step tile of one step sits inside the splash square of the next).
+struct tile_source
+{
+	// WHICH STRIKE THREW IT, as the 0-based ROLL index. 0 on every single-strike outcome, which is the
+	// honest reading rather than a placeholder: an outcome that throws nothing separable threw one thing.
+	int strike_index = 0;
+	// IS THIS THE IMPACT TILE? true = pays the roll in full, false = pays splash_damage_pct percent of it
+	// (spell_service.h's direct-versus-splash block). Defaults to the DIRECT side so a collector that
+	// forgets to say produces the pre-splash behaviour rather than silently halving a spell - the same
+	// direction every other fallback in this feature falls.
+	bool direct = true;
+};
+
 // The running world server: a fixed-rate tick loop that accepts the internal login <->
 // world channel, validates and reserves enter-game preloads against the loaded maps, and
 // expires unclaimed reservations. The client-facing game port and live player simulation
@@ -327,6 +352,14 @@ private:
 		// A NON-MULTI-STRIKE OUTCOME IS ONE STRIKE, index 0, which is the only reading that keeps the cap
 		// meaning the same thing on every row: an outcome that throws nothing separable threw one thing.
 		int strike_index = 0;
+		// IS THIS TILE THE OUTCOME'S IMPACT, or one of the tiles around it (spell_service.h's
+		// direct-versus-splash block)? Decided by the collector that pushed the tile and carried here
+		// unchanged, because the footprint that could answer it is gone by the time the beat lands.
+		//
+		// TRUE IS THE PRE-SPLASH BEHAVIOUR, so an application built without an opinion pays in full. It
+		// is read by the `damage` kind alone; every other kind ignores it, exactly as it ignores the
+		// percentage itself.
+		bool direct = true;
 	};
 
 	// A CAST THAT HAS RESOLVED BUT NOT YET FINISHED LANDING. Deliberately self-contained: it holds NO
@@ -356,11 +389,25 @@ private:
 		// PER TARGET, AND IT OUTLIVES THE BEATS - which is the whole reason it lives here rather than as a
 		// local in the resolver. max_hits_per_target_* is a cap on what ONE ENTITY takes from one tick, and
 		// spreading a tick over a second must not turn it into a cap per beat or per tile.
+		//
+		// IT COUNTS DAMAGE APPLICATIONS AND NOTHING ELSE (user, 2026-09-07). Only outcome_kind::damage
+		// charges these two counters; a status, a removal, a heal, a restore and an item grant all resolve
+		// without spending. Every write to either map is inside the one gated block in apply_spell_beat -
+		// there is no second site, and a new one would silently reintroduce the fault where a Chill rider
+		// could not land because the damage strikes ahead of it had eaten the budget.
+		//
+		// FLAGGED, NOT FIXED: this map is never cleared, so it spans the WHOLE CAST rather than one tick,
+		// which makes max_hits_per_target_per_tick and _total read the same number and be functionally
+		// interchangeable. Nothing exposes the difference today because tick_count is 1 on all 34 spells
+		// and this runtime never reads that column at all - there is no second tick to clear against. The
+		// clear belongs to whichever change first makes tick_count > 1 do something; adding it now would be
+		// a no-op that looks like the columns are already distinguished.
 		std::unordered_map<std::uint32_t, int> hits_this_tick;
 		// PER (OUTCOME, STRIKE, TARGET) - the scope of spells.max_hits_per_target_per_strike, and the one
 		// thing hits_this_tick cannot express. It lives here for the same reason that one does: a strike's
 		// applications are spread across the schedule by strike_step_ms, so a counter local to a beat
-		// would reset in the middle of the very thing it is counting. Keyed by pack_strike_key.
+		// would reset in the middle of the very thing it is counting. Keyed by pack_strike_key. Damage
+		// only, exactly as hits_this_tick is.
 		std::unordered_map<std::uint64_t, int> hits_this_strike;
 		// the resolution record, accumulated across the beats and emitted as ONE line when the last lands
 		std::string schedule_note;
@@ -650,14 +697,30 @@ private:
 	// potion-leaning original cadence). A dead player (mid-respawn) is skipped; a healed player gets an
 	// entity_hp push so their bar climbs. MP/SP regen waits until something consumes them.
 	void regen_players(double now);
-	// Tick one passive-regen pool for a session: on a randomized interval (shortened by the primary + secondary
-	// regen stats), restore a rolled amount (scaled up by the primary stat). Advances last/next timers; returns
-	// true when the pool actually gained this call (so the caller streams the change). secondary_stat < 0 = none.
+	// Tick one passive-regen pool for a session: on a randomized interval (shortened by the pool's INTERVAL
+	// weight map), restore a rolled amount (scaled up by its AMOUNT weight map). Advances last/next timers;
+	// returns true when the pool actually gained this call (so the caller streams the change). Which stats
+	// drive which axis is entirely config (regen_config), so this takes the whole stat block rather than a
+	// hand-picked pair - a pool may be driven by one stat or by four.
 	[[nodiscard]] bool regen_pool(double now, int& current, int max, const regen_config& cfg, double& last,
-	                              double& next, int primary_stat, int secondary_stat);
+	                              double& next, const stat_block& stats);
 	// Normalizes a stat onto 0..1 from the base floor (character_stat_base) to the per-stat cap - the shared
 	// ramp behind STR melee damage scaling and pool regen. At/below the floor -> 0, at/above the cap -> 1.
 	[[nodiscard]] double stat_ramp(int stat) const;
+	// The ramp itself, with its two ends named rather than assumed - so LEVEL can use it too (1 -> max_level)
+	// instead of being run through the stat floor and cap, which would put a level 1 character below the
+	// bottom of the ramp and a level 160 one only four fifths of the way up it. Pure, so the regen weighting
+	// built on it is drivable from a self-test.
+	[[nodiscard]] static double ramp_fraction(int value, int floor_value, int cap_value);
+	// THE 0..1 FRACTION OF A CAP one regen weight map yields for one character: the sum over its {stat: share}
+	// terms of share * that stat's ramp. Because the shares sum to 1.0 and every ramp is 0..1, the result is
+	// 0..1 - a character at the floor in every named stat gets none of the cap, one at the cap in all of them
+	// gets all of it, and everyone else lands in between IN PROPORTION TO THE SHARES, which is what makes
+	// "MAG is 65% of MP regen" literally true rather than approximately so. Clamped to 0..1 regardless, so
+	// mis-authored shares that do not sum to 1.0 (parse warns) can still never break the cap. Pure and static
+	// - the caps and the caller's randomness stay outside - so self_test_regen_stat_weighting can drive it.
+	[[nodiscard]] static double regen_weight_fraction(const regen_weights& weights, const stat_block& stats,
+	                                                  int stat_cap_per, int max_level);
 	void tick_npcs(double now);
 	// Re-evaluate one npc's behaviour state and (re)plan its path. now is the loop time in seconds.
 	void decide_npc(npc& subject, const hb::shared::game::map_data& map, double now);
@@ -935,6 +998,14 @@ public:
 	// corridor's duplicates are applied rather than de-duplicated, that is a quiet doubling of the damage
 	// on exactly the tiles a target is most likely to be standing on.
 	[[nodiscard]] static bool self_test_line_splash_footprint();
+	// THE SPLASH PERCENTAGE'S ARITHMETIC (spell_outcomes.splash_damage_pct). Pure, and pinned here for the
+	// two boundaries that are invisible from inside a game. 100 must return the roll UNTOUCHED - that
+	// identity is the acceptance test for the whole feature, and a rounding change that made it merely
+	// "almost equal" would move every seeded spell at once. And a non-zero percentage must never round a
+	// real splash down to 0, which would look exactly like the "there is no splash damage" report this
+	// column exists to answer, while 0 itself must still mean no splash at all. A play session cannot tell
+	// a 1 that should have been a 1 from a 0 that should have been a 1.
+	[[nodiscard]] static bool self_test_splash_damage_share();
 	// THE SPEED COMPOSITION, which is the one rule here that cannot be checked in play at all. Chill is the
 	// only status authoring speed_modifier_factor today and the same status never applies twice, so a
 	// running game can reach exactly one case - the single 0.667 - and every other one (an increase, an
@@ -949,6 +1020,15 @@ public:
 	// both read as "spells feel a bit sticky / a bit slippery" - so the four decisions and the range
 	// re-check are pinned here instead. Pure: four tiles and a range, no world and no session.
 	[[nodiscard]] static bool self_test_aim_tolerance();
+	// THE REGEN WEIGHT MAPS, whose whole content is a claim about percentages - "MAG is 65% of MP regen" -
+	// and percentages are exactly the sort of claim a play session cannot check. Every failure mode here is
+	// a number that is merely CLOSE: shares that no longer sum to the cap, a stat contributing its raw value
+	// instead of its ramp, level ramped against the stat cap so a level 1 character sits below the floor, or
+	// a single-stat pool (SP) quietly halved because the code expected a partner to share with. None of those
+	// crash, none of them look wrong on a bar that is filling, and one of them - HP and SP being byte-for-byte
+	// what they were before the maps - is the acceptance test for the change not having touched two pools it
+	// was not asked to touch. Pure: weight maps, a stat block and two caps, no world and no session.
+	[[nodiscard]] static bool self_test_regen_stat_weighting();
 #endif
 
 private:
@@ -980,9 +1060,15 @@ private:
 	// The tiles one outcome lands on, given the aim point. Reads spell_outcomes.radius and the spells
 	// LINE columns - NEVER spells.area_x_tiles / area_y_tiles, which are the client's ground preview and a
 	// different authority (spells.md 4.32). Appends; does not clear.
+	//
+	// `sources` is filled IN LOCKSTEP with `tiles` and says which of them is the outcome's IMPACT tile
+	// (spell_service.h's direct-versus-splash block): the anchor for the four point/area targets, and
+	// every Bresenham STEP tile for a corridor. Decided here rather than by the caller because this is the
+	// last place that still knows which tile came from where - the flattened list cannot be asked.
 	void collect_outcome_tiles(const client_session& caster, const spell_definition& spell,
 	                           const spell_outcome_def& outcome, int aim_x, int aim_y,
-	                           std::vector<hb::shared::game::tile_coord>& tiles) const;
+	                           std::vector<hb::shared::game::tile_coord>& tiles,
+	                           std::vector<tile_source>& sources) const;
 	// --- MULTI-STRIKE (spells.md 4.48). The path collect_outcome_tiles is NOT on. ---
 	//
 	// Where a multi-strike outcome's scatter square sits: the CASTER's tile for a caster-centred target,
@@ -1014,14 +1100,19 @@ private:
 	// really do hit whoever stands there twice, which is what "splash damage per strike" means. The hit
 	// caps on the pending cast are what bound it, not a set here. Appends; does not clear.
 	//
-	// `tile_rolls` is filled IN LOCKSTEP with `tiles` - one roll index per tile pushed - because once a
-	// strike carries its own delay, a flattened tile list can no longer say when its tile is due. The two
-	// vectors are one value split in half for cache reasons, so they are appended and cleared together and
-	// the caller indexes them with the same subscript.
+	// `sources` is filled IN LOCKSTEP with `tiles` - one entry per tile pushed - because a flattened tile
+	// list can no longer say when its tile is due (the strike carries its own delay) nor whether it is an
+	// IMPACT tile or one of the splashed tiles around one. The two vectors are one value split in half for
+	// cache reasons, so they are appended and cleared together and the caller indexes them with the same
+	// subscript.
+	//
+	// THE IMPACT TILE OF A VOLLEY IS EACH STRIKE'S OWN TILE, one per strike, and a tile that is one
+	// strike's impact and another's splash is pushed twice with two different answers - which is correct,
+	// because they are two applications and a target standing there takes one full hit and one splash.
 	static void collect_strike_footprint(const std::vector<strike_point>& strikes, int splash_radius,
 	                                     hb::shared::game::tile_coord anchor, int scatter_radius,
 	                                     std::vector<hb::shared::game::tile_coord>& tiles,
-	                                     std::vector<int>& tile_rolls);
+	                                     std::vector<tile_source>& sources);
 	// WHEN ONE BEAT OR APPLICATION IS DUE, as the single expression BOTH consumers read - the wire beat's
 	// offset_ms and the scheduled_application's deadline are this same number, which is the whole of 4.4a.
 	//
@@ -1050,9 +1141,15 @@ private:
 	//
 	// PURE, and static since the splash arrived: it reads nothing but its arguments, and the self-test
 	// drives it directly rather than standing up a world to ask what shape a corridor is.
+	//
+	// AND THE LINE IS THE DIRECT DAMAGE (user, 2026-09-07): `sources` marks the STEP TILE of each step as
+	// the impact and everything else the step paints - the other eight tiles of its square, and the plus's
+	// arms - as splash. It is recorded here because the union is lossy: one step's tile sits inside the
+	// next step's square, so no later pass can tell a spine tile from a splashed one.
 	static void collect_line_tiles(int from_x, int from_y, int to_x, int to_y,
 	                               const spell_definition& spell, int splash_radius,
-	                               std::vector<hb::shared::game::tile_coord>& tiles);
+	                               std::vector<hb::shared::game::tile_coord>& tiles,
+	                               std::vector<tile_source>& sources);
 	// Roll one outcome's payload for this caster: the flat range, scaled by the caster's scale_stat above
 	// scale_floor, plus the bonus AFTER the scaling (the bonus is a guaranteed floor the stat must not
 	// multiply - which is exactly why it is its own column).

@@ -47,5 +47,9 @@
 - The spell name over a caster's head sits clear of their head and the rune circle.
 - Small damage numbers are larger and easier to read.
 - Spell names come from the server, so they can be translated like every other name in the game.
+- **Every spell's damage now comes from one curve.** What a spell hits for is derived from the intelligence it demands and the mana it costs, instead of thirty-four numbers tuned one at a time - so a spell that asks more of you reliably does more, and Blizzard sits at the top of the ladder.
+- **Splash damage does half of a direct hit**, and it is drawn as a smaller number beside the main one, so you can tell which part of a strike landed on you and which merely spilled over.
+- No spell hits the same target more than three times, however many projectiles it throws. A shower of ice is still a shower, but it can no longer stack into an instant kill.
+- **Mana no longer regenerates on Magic alone.** Magic still drives most of how much you recover, but Spirit now decides how often - so a caster who invests in Spirit refills steadily, and one who invests only in Magic refills in bigger, rarer chunks.
 
 Summary: magic is playable end to end. Thirty-four spells cast, cost mana, obey their ranges, damage and heal and ward, and are visible to everyone nearby while they happen. Casting is two deliberate steps you can abandon at any point; a spell arrives when it looks like it arrives; a storm harms whoever is actually standing in it as it sweeps past; and a burst covers the ground it harms rather than a patch in the middle of it. Around that: protective wards that glow at your feet, speech in real bubbles, world-scaled text, and a long tail of fixes to clicking, layering and readouts. (2026-09-07)

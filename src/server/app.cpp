@@ -61,12 +61,22 @@ nlohmann::json default_config()
 		  {"hunger_max", 100},
 		  // running spends stamina (1 SP per 2 tiles) and each spent SP nibbles hunger (1% per 10 SP); tune here.
 		  {"stamina", {{"run_cost_per_tile", 0.5}, {"hunger_percent_per_stamina", 0.1}}},
-		  // per-pool passive regen: randomized interval + rolled amount, scaled up by the pool's primary stat
-		  // (amount + interval) and Spirit (HP/MP interval). SP regenerates only while not running.
+		  // per-pool passive regen: a randomized interval + a rolled amount, each scaled by a {stat: share}
+		  // weight map - "amount" says who drives HOW MUCH a tick restores, "interval" who drives HOW OFTEN
+		  // one fires. Same vocabulary as max_hp/max_mp above, but the shares multiply each stat's 0..1 ramp
+		  // (base floor -> stat cap; level ramps 1 -> max_level) and SUM TO 1.0, so each is a percentage of
+		  // that axis's cap: MP's amount is MAG 65% / Spirit 25% / the rest INT and level, and its interval is
+		  // that map with MAG and Spirit swapped - Spirit is the frequency stat. HP and SP carry the shares
+		  // that reproduce their pre-map behaviour exactly (HP's cut cap is doubled because the cut used to be
+		  // applied once per stat; SP has one stat, so its cap is not). SP regenerates only while not running.
 		  {"regen",
-		   {{"hp", {{"interval_min_ms", 11000}, {"interval_max_ms", 19000}, {"amount_min", 2}, {"amount_max", 5}, {"amount_bonus_max", 2.0}, {"interval_cut_max", 0.20}}},
-		    {"mp", {{"interval_min_ms", 15000}, {"interval_max_ms", 25000}, {"amount_min", 1}, {"amount_max", 3}, {"amount_bonus_max", 2.0}, {"interval_cut_max", 0.20}}},
-		    {"sp", {{"interval_min_ms", 6000}, {"interval_max_ms", 10000}, {"amount_min", 5}, {"amount_max", 9}, {"amount_bonus_max", 2.0}, {"interval_cut_max", 0.20}}}}},
+		   {{"hp", {{"interval_min_ms", 11000}, {"interval_max_ms", 19000}, {"amount_min", 2}, {"amount_max", 5}, {"amount_bonus_max", 2.0}, {"interval_cut_max", 0.40},
+		            {"amount", {{"vit", 1.0}}}, {"interval", {{"vit", 0.5}, {"spi", 0.5}}}}},
+		    {"mp", {{"interval_min_ms", 15000}, {"interval_max_ms", 25000}, {"amount_min", 1}, {"amount_max", 3}, {"amount_bonus_max", 2.0}, {"interval_cut_max", 0.40},
+		            {"amount", {{"mag", 0.65}, {"spi", 0.25}, {"int", 0.06}, {"level", 0.04}}},
+		            {"interval", {{"spi", 0.65}, {"mag", 0.25}, {"int", 0.06}, {"level", 0.04}}}}},
+		    {"sp", {{"interval_min_ms", 6000}, {"interval_max_ms", 10000}, {"amount_min", 5}, {"amount_max", 9}, {"amount_bonus_max", 2.0}, {"interval_cut_max", 0.20},
+		            {"amount", {{"spi", 1.0}}}, {"interval", {{"spi", 1.0}}}}}}},
 		  {"stat_caps", {{"per_stat", 200}, {"total", 560}}},
 		  // STR melee-damage scaling (+100% of the roll at max STR) + percentage defense mitigation with an
 		  // 80% hard cap: mitigation = min(cap, def/(def+k)); tweak the cap/k here without a rebuild.
@@ -237,6 +247,13 @@ bool run_self_test(const map_service& maps)
 	// as a spell that hits slightly harder than expected, not as a bug.
 	check(world_runtime::self_test_line_splash_footprint(), "spell corridor per-step splash footprint");
 
+	// The direct-versus-splash arithmetic (spell_outcomes.splash_damage_pct). Pure, and it is the one rule
+	// in this batch whose failures are invisible in BOTH directions: a 100 that stopped being the exact
+	// identity would move every seeded spell at once and read as "the numbers feel different", while a
+	// non-zero percentage rounding a small roll down to 0 would read as "there is no splash damage" -
+	// which is the report this column was added to answer, arriving back wearing a smaller hat.
+	check(world_runtime::self_test_splash_damage_share(), "spell direct-versus-splash damage share");
+
 	// How several statuses compose into one pace (status_effects.speed_modifier_factor). Pure arithmetic,
 	// and the only rule here that a play session cannot reach AT ALL: one status authors the column today
 	// and the same status never applies twice, so every composed case needs a second authored status that
@@ -251,6 +268,15 @@ bool run_self_test(const map_service& maps)
 	// anyone walking. Both read as feel rather than as failure, which is why the four decisions and the
 	// range re-check are pinned rather than played.
 	check(world_runtime::self_test_aim_tolerance(), "spell aim one-tile target tolerance");
+
+	// The passive-regen weight maps (combat.regen.<pool>.amount / .interval). Pure - weight maps, a stat block
+	// and two caps - and it is the batch's clearest case of a rule whose failures are all just NUMBERS THAT
+	// ARE MERELY CLOSE. "MAG is 65% of MP regen" is a percentage claim, and a bar that fills at 63% or 71% of
+	// the intended rate looks exactly like one filling at the right rate; so does level's share doing nothing
+	// at all for a character's first ten levels because it was ramped against the stat floor. It also pins the
+	// half of the change that is a promise NOT to have done something: HP and SP must come out byte-for-byte
+	// what they were before the maps, since neither was asked to move.
+	check(world_runtime::self_test_regen_stat_weighting(), "passive regen stat weight maps");
 
 	log::info("world self-test {}", ok ? "PASSED" : "FAILED");
 	return ok;

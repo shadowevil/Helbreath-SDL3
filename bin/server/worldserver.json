@@ -44,7 +44,7 @@
                                             "amount_min":  2,
                                             "amount_max":  5,
                                             "amount_bonus_max":  2.0,
-                                            "interval_cut_max":  0.20
+                                            "interval_cut_max":  0.40
                                         },
                                  "mp":  {
                                             "interval_min_ms":  15000,
@@ -52,7 +52,7 @@
                                             "amount_min":  1,
                                             "amount_max":  3,
                                             "amount_bonus_max":  2.0,
-                                            "interval_cut_max":  0.20
+                                            "interval_cut_max":  0.40
                                         },
                                  "sp":  {
                                             "interval_min_ms":  6000,
