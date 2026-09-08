@@ -1994,11 +1994,18 @@ private:
 	// any subset - a ward that survives your own blade but not a blow, a concealment that survives a cast
 	// - and each of those is a seeded row rather than a code change. That was the whole point of shaping
 	// Invisibility's two new conditions as columns rather than as an `if (status_id == invisible)`.
+	// ALL THREE FIRE AT THE MOMENT THE WORLD CAN SEE THE ACT, which is the principle that keeps the family
+	// coherent and is worth stating because two of them fire before their act has finished. `attack` fires
+	// when the swing is COMMITTED, not when a blow lands - a peace-stance swing breaks it and deals
+	// nothing. `cast` fires when the INCANTATION STARTS, not when the cast is spent - arming already draws
+	// a rune circle and the spell's name for every observer (decision 4.35), so an armed-then-cancelled
+	// cast breaks it and nothing was ever cast. Only `damage` names a completed event, because being hit
+	// has no earlier visible moment to name.
 	enum class status_break_cause : std::uint8_t
 	{
-		damage, // the carrier took a harmful blow  (breaks_on_damage)
-		cast,   // the carrier spent a cast         (breaks_on_cast)
-		attack, // the carrier committed an attack  (breaks_on_attack)
+		damage, // the carrier took a harmful blow   (breaks_on_damage)
+		cast,   // the carrier began an incantation  (breaks_on_cast)
+		attack, // the carrier committed an attack   (breaks_on_attack)
 	};
 	// WHICH COLUMN A CAUSE READS. PURE and static so self_test_action_break_rules can drive the whole
 	// 3x3 grid without a world, and that grid is the point: three causes and three columns is exactly the
@@ -2036,9 +2043,15 @@ private:
 	// a hold that popped on a harmless swing looks exactly like a hold that expired early.
 	[[nodiscard]] static bool damage_breaks_status(int delta, bool breaks_on_damage);
 	// Break every status the CAST cause reads, and answer whether anything went. Called from exactly one
-	// place: the point in handle_spell_release where the cast stops being refusable and starts being
-	// SPENT - below every gate that merely refuses the click and holds the arm, above the success roll,
-	// so a fizzle breaks it too (the dice were thrown; a spell that failed was still cast).
+	// place: the point in handle_spell_arm where the WIND-UP starts - below all five aimless gates, so a
+	// refused arm breaks nothing, and above the spell_cast_begin broadcast, so the caster is re-streamed
+	// to their enemies before those enemies are handed a rune circle.
+	//
+	// IT IS THE ARM AND NOT THE SPEND (user, 2026-09-08), which is the one thing about this call that must
+	// not be "corrected" back toward its name. The column reads as though it wanted the release path; the
+	// incantation is what observers actually SEE, so an armed-then-cancelled cast breaks the status and
+	// nothing was cast at all. Everything downstream of the arm - a cancel, a release refused at an aim
+	// gate, a fizzle, a resist - happens to a caster who has already been seen starting.
 	bool break_statuses_on_cast(std::vector<active_status>& statuses) const;
 	// Break every status the ATTACK cause reads. Called from exactly one place: the point in handle_attack
 	// where the swing is committed (last_attack_seconds is stamped), below every validation gate, so a

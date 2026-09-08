@@ -345,6 +345,12 @@ bool run_self_test(const map_service& maps, const spell_service& spells)
 	// copy-paste wires to the wrong one; the result compiles and produces a concealment that ends on the
 	// wrong action, which a session experiences as "invisibility is flaky" and rationalises rather than
 	// reports. The 3x3 grid is the only thing that can tell the six wrong wirings apart.
+	//
+	// IT PINS THE WIRING AND NOT THE MOMENT, which is worth knowing before trusting a green line here.
+	// When breaks_on_cast moved from the cast SPEND to the WIND-UP (user, 2026-09-08) this test passed
+	// unchanged, correctly - status_breaks_on is a pure column-to-cause map and has no opinion about when
+	// a cause is raised. The moment is a call-site fact (handle_spell_arm for cast, handle_attack for
+	// attack, apply_health_delta for damage) and nothing automated guards it.
 	check(world_runtime::self_test_action_break_rules(), "status breaks-on-cast / breaks-on-attack rules");
 
 	// AN UNBOUNDED STATUS, which did not work at all before this change and failed SILENTLY in the worst

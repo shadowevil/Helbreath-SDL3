@@ -693,10 +693,18 @@ struct status_effect_definition
 	// FALSE IS THE SAFE DEFAULT and is what an unmigrated world.db reads: no status ends because its
 	// carrier did anything, which is exactly how the world behaved before the migration (the 0018 rule).
 	//
-	// ENDS WHEN THE CARRIER SPENDS A CAST. Read at the point handle_spell_release commits the cast - past
-	// every gate that merely refuses the CLICK and holds the arm, and ABOVE the success roll, so a fizzle
-	// breaks it too: the dice were thrown, the cast was spent, and a spell that failed was still cast.
-	// An arm that is never released, or one the player cancels, spends nothing and breaks nothing.
+	// ENDS WHEN THE CARRIER BEGINS AN INCANTATION. Read at the point handle_spell_arm starts the wind-up -
+	// past all five aimless gates, so an arm refused for silence, an unknown or unlearned spell, a
+	// cooldown, a stat requirement or missing mana breaks nothing, and immediately BEFORE the
+	// spell_cast_begin broadcast, so the caster is re-streamed before any observer is handed a rune circle.
+	//
+	// THE NAME SAYS "cast" AND THE MOMENT IS THE WIND-UP (user, 2026-09-08). That is not sloppiness: the
+	// three break columns all fire when the world can SEE the act, not when the act completes, and for a
+	// spell the visible moment is the incantation - arming draws a rune circle at the caster's feet and
+	// the spell's name over their head for every observer (decision 4.35). So an armed-then-CANCELLED cast
+	// breaks this, and so does one refused at an aim gate a wind-up later, and so does a fizzle. You gave
+	// yourself away by starting; stopping does not put the light back. Whatever the cast then goes on to
+	// do - land, resist, find nobody - happens to a caster who has already been seen.
 	bool breaks_on_cast = false;
 	// ENDS WHEN THE CARRIER COMMITS AN ATTACK. Read where handle_attack stamps last_attack_seconds - past
 	// every validation gate, so a refused swing (out of reach, a forbidden target, still on the swing

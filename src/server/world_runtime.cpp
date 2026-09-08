@@ -5904,7 +5904,9 @@ void world_runtime::handle_spell_arm(client_session& session,
 	// every refusal below is free, and so is an arm the player later cancels or walks away from.
 	//
 	// EVERY early return below leaves the session with NOTHING ARMED, and no spell_cast_begin broadcast for
-	// the spell being refused - so no observer gains a rune circle that has to be retracted.
+	// the spell being refused - so no observer gains a rune circle that has to be retracted, and no
+	// concealment is broken (see the break block at the foot of this function: a refused arm gives nothing
+	// away because no incantation was ever started).
 
 	// A RE-ARM REPLACES THE ARM (spells.md 4.35d). This used to be a gate: a second arm while one was
 	// already armed was dropped silently, which the client agent measured as the player clicking a spell
@@ -6022,6 +6024,49 @@ void world_runtime::handle_spell_arm(client_session& session,
 	session.entity.set_direction(request.direction);
 	// casting breaks off any open conversation, exactly as swinging does
 	end_npc_interaction(session, true);
+
+	// --- THE INCANTATION HAS STARTED, AND THAT IS WHAT BREAKS A CONCEALMENT (world.db 0104
+	//     breaks_on_cast) ---
+	//
+	// AT THE WIND-UP, NOT AT THE SPEND (user, 2026-09-08). This used to sit in handle_spell_release,
+	// between the last aim gate and the success roll, on the argument that the CAST is the giveaway and a
+	// cast is not spent until the dice are thrown. That argument was answered by what the client actually
+	// draws: decision 4.35 puts a rune circle at the caster's feet and the spell's name over their head
+	// for EVERY observer the moment spell_cast_begin goes out, one line below this. A concealed caster
+	// standing in a glowing circle is a lie the client is telling on the server's behalf, and it would be
+	// read in play as a rendering bug rather than as a mechanic.
+	//
+	// SO AN ARMED-THEN-CANCELLED CAST NOW BREAKS IT, deliberately. You gave yourself away by beginning the
+	// incantation; right-clicking it away does not put the light back. The same goes for a cast that is
+	// armed and then walked away from, one refused at an AIM gate a wind-up later, and one that fizzles -
+	// every one of those has already been seen being started.
+	//
+	// BELOW THE FIVE AIMLESS GATES AND NOT ABOVE THEM, which is the other half of the rule: an arm that is
+	// refused - silenced by blocks_cast, an unknown or unlearned spell id, an unimplemented behaviour, a
+	// cooldown, INT/level/spirit short, mana short - returns above this line with nothing armed and
+	// nothing broadcast, so it starts no incantation and gives nothing away.
+	//
+	// BEFORE THE spell_cast_begin BROADCAST RATHER THAN AFTER IT, AND THAT ORDER IS LOAD-BEARING - the
+	// same argument handle_attack makes about broadcast_attack. broadcast_to_observers_of reaches only
+	// observers who KNOW this entity, and an enemy is never told a concealed entity exists at all, so a
+	// break that ran after the broadcast would put a rune circle on the floor for nobody and then have the
+	// caster appear out of nowhere with the wind-up already half gone. Breaking here re-streams the caster
+	// first, so an enemy is told who they are and THEN watches them begin.
+	//
+	// AFTER THE ARM STATE IS SET, including set_direction, so the entity an enemy is freshly told about
+	// already carries the facing it will hold for the whole wind-up rather than the one it had a moment
+	// earlier - the same reason the attack path breaks after its dash step.
+	//
+	// THROUGH broadcast_status_effects, NOT build_status_effects. That function reconciles concealment
+	// before it sends, so the caster is re-streamed to their enemies in the same beat the status leaves. A
+	// player who broke invisibility and stayed unstreamed would be worse off than one who was never
+	// invisible: unseen, with nothing on their own icon bar to say they still were.
+	if (break_statuses_on_cast(session.statuses))
+	{
+		log::debug("statuses: player {} broke a status by winding up '{}'", session.entity.id(),
+		           spell->spell_name);
+		broadcast_status_effects(session.entity.id(), session.statuses, now);
+	}
 
 	hb::shared::net::spell_cast_begin begin;
 	begin.caster_id = session.entity.id();
@@ -6326,13 +6371,18 @@ void world_runtime::handle_spell_release(client_session& session,
 	//     WALKED ONCE, HELD, AND READ AGAIN AT THE SUCCESS ROLL. `gates` also carries the Confusion shift
 	//     (world.db 0101), and the roll is a hundred lines below.
 	//
-	//     SOMETHING BETWEEN THEM NOW *DOES* CHANGE THE STATUS SET, and the held value is still the right
-	//     one - which is why this is stated rather than re-walked. breaks_on_cast (world.db 0104) drops
-	//     statuses just above the roll, so a status carrying BOTH a cast-success shift and that column
-	//     would be gone by the time the roll runs. This cast was nonetheless made while it was on: the
-	//     break is caused BY this cast, so the affliction applies to it and is lifted for the next one.
-	//     Re-walking the vector at the roll would give the opposite answer - the first cast out of a
-	//     Confusion that broke on casting would be the only one that escaped its penalty.
+	//     NOTHING BETWEEN THIS WALK AND THE ROLL CHANGES THE STATUS SET ANY MORE, and that is a change
+	//     from how this read when 0104 landed. breaks_on_cast used to drop statuses just above the roll,
+	//     which made the snapshot load-bearing: it was what kept a Confusion carrying that column applied
+	//     to the very cast that broke it. The break moved to the WIND-UP (user, 2026-09-08), a whole
+	//     cast_ms earlier than this line, so such a status is already gone before this walk runs and the
+	//     cast that gave the caster away is rolled WITHOUT its penalty. Nothing seeds that pair - 0104
+	//     puts breaks_on_cast on status 13 alone, and Confusion (world.db 0101) carries no break column -
+	//     so this is a stated consequence rather than a live behaviour, and it is stated because the
+	//     answer flipped and a reader of the old note would conclude the opposite.
+	//
+	//     The snapshot is still worth holding: it is one walk instead of two, and it keeps the silence
+	//     gate and the roll judging the same set even if a future path drops a status between them.
 	const status_gates gates = gates_of(session.statuses);
 	if (gates.blocks_cast)
 	{
@@ -6708,30 +6758,18 @@ void world_runtime::handle_spell_release(client_session& session,
 		return;
 	}
 
-	// --- THE CAST IS NOW SPENT, AND THAT IS WHAT BREAKS A CONCEALMENT (world.db 0104 breaks_on_cast) ---
+	// --- THERE IS NO CONCEALMENT BREAK ON THIS PATH, AND ITS ABSENCE IS DELIBERATE ---
 	//
-	// EVERY LINE ABOVE THIS ONE REFUSES THE CLICK AND HOLDS THE ARM. Nothing above has cost the player
-	// anything: the aim gates all leave the wind-up running so a mis-click can be re-aimed for free, and a
-	// player who never releases, or who right-clicks the arm away, has not cast. Below this line the cast
-	// is gone whichever way the dice fall. That boundary IS the rule - "the CAST is the giveaway" - and it
-	// is why this sits between gate 8c and the roll rather than at either end of the function.
+	// breaks_on_cast (world.db 0104) used to fire HERE, between gate 8c and the roll below, on the reading
+	// that the cast is the giveaway and a cast is not given away until it is spent. The user moved it to
+	// the WIND-UP on 2026-09-08, and it now lives at the foot of handle_spell_arm - see that block for the
+	// whole argument. The short version: arming already draws a rune circle and the spell's name for every
+	// observer, so the concealment is gone a wind-up before this line is ever reached.
 	//
-	// SO A FIZZLE BREAKS IT TOO, deliberately. The roll below SPENDS the cast (see its own note): the
-	// player made the gesture and the magic failed, which is precisely the "a spell that fails" case, and
-	// a concealment that survived every failed cast would let a player roll for a free spell from hiding
-	// as often as they liked. Anything that happens LATER - a resist, a target that walked away, an
-	// outcome refused at resolution - happens to a cast that was already spent and cannot un-break it.
-	//
-	// THROUGH broadcast_status_effects, NOT build_status_effects. That function reconciles concealment
-	// before it sends, so the caster is re-streamed to their enemies in the same beat the status leaves.
-	// A player who broke invisibility and stayed unstreamed would be worse off than one who was never
-	// invisible: they would be unseen with nothing on their own icon bar to say they still were.
-	if (break_statuses_on_cast(session.statuses))
-	{
-		log::debug("statuses: player {} broke a status by casting '{}'", session.entity.id(),
-		           spell->spell_name);
-		broadcast_status_effects(session.entity.id(), session.statuses, now);
-	}
+	// NOTHING GOES HERE TO COVER THE GAP. By the time a release arrives, a carrier of breaks_on_cast has
+	// already lost the status at the arm, so a second break on this path could only ever be a no-op that
+	// looked like a rule. The release path's own contract is unchanged: every gate above refuses the CLICK
+	// and holds the arm, and only the roll below spends the cast.
 
 	// 9. the CAST-SUCCESS ROLL. A fizzle costs no mana - the 1999 behaviour, and the kinder one. The roll
 	//    depends on a magic-skill mastery we do not have yet, so mastery defaults to 100 and INT
@@ -9993,6 +10031,16 @@ bool world_runtime::self_test_action_break_rules()
 	// notice they are visible - which is exactly the class of fault a session rationalises instead of
 	// reporting.
 	//
+	// WHAT THIS GRID DOES NOT PIN, STATED BECAUSE IT LOOKS LIKE IT DOES. status_breaks_on is a pure
+	// column-to-cause map: it answers WHICH column a cause reads and says nothing whatever about WHEN the
+	// cause is raised. So when the cast break moved from handle_spell_release to handle_spell_arm (user,
+	// 2026-09-08) every assertion below passed untouched - correctly, because not one of them was ever
+	// about the moment. The moment lives at the call site and in its comment, and there is no automated
+	// pin on it, because a self-test here is pure and cannot drive a session through an arm. A reader who
+	// takes a green grid as proof that the break fires at the right instant is reading more into it than
+	// it says; the assertion strings below now name the moment so at least the CLAIM is on the page and
+	// goes stale loudly if it moves again.
+	//
 	// A ROW PER COLUMN, each carrying ONLY its own flag, so a cause reading a neighbour's column fails
 	// here rather than passing by coincidence.
 	status_effect_definition on_damage;
@@ -10005,15 +10053,16 @@ bool world_runtime::self_test_action_break_rules()
 	check(status_breaks_on(on_damage, status_break_cause::damage) &&
 	          !status_breaks_on(on_damage, status_break_cause::cast) &&
 	          !status_breaks_on(on_damage, status_break_cause::attack),
-	      "action breaks: breaks_on_damage answers the damage cause and ONLY the damage cause");
+	      "action breaks: breaks_on_damage answers the damage cause (a harmful blow landed) and ONLY it");
 	check(!status_breaks_on(on_cast, status_break_cause::damage) &&
 	          status_breaks_on(on_cast, status_break_cause::cast) &&
 	          !status_breaks_on(on_cast, status_break_cause::attack),
-	      "action breaks: breaks_on_cast answers the cast cause and ONLY the cast cause");
+	      "action breaks: breaks_on_cast answers the cast cause (the wind-up STARTED, not the cast spent) "
+	      "and ONLY it");
 	check(!status_breaks_on(on_attack, status_break_cause::damage) &&
 	          !status_breaks_on(on_attack, status_break_cause::cast) &&
 	          status_breaks_on(on_attack, status_break_cause::attack),
-	      "action breaks: breaks_on_attack answers the attack cause and ONLY the attack cause");
+	      "action breaks: breaks_on_attack answers the attack cause (the swing committed) and ONLY it");
 
 	// THE DEFAULT ROW BREAKS ON NOTHING, which is what an unmigrated world.db reads on all three columns
 	// and what every status seeded before 0104 keeps doing. A default that broke on anything would end
@@ -10028,6 +10077,11 @@ bool world_runtime::self_test_action_break_rules()
 	// attacking, taking damage or detect invisibility"). The fourth condition is Detect Invisibility,
 	// which is a remove_status outcome and needs no column - it is named here so the absence of a fourth
 	// cause is recorded as a decision rather than looking like something left out.
+	//
+	// AND THE CAST HALF MEANS THE WIND-UP (user, same day: "invis should be removed on windup not cast").
+	// Invisibility is the only row this ships on, so the moment that column names is, today, entirely a
+	// statement about this spell: an invisible player who arms ANY spell is visible from that instant,
+	// including one they cancel a moment later without ever casting it.
 	status_effect_definition invisible;
 	invisible.breaks_on_damage = true;
 	invisible.breaks_on_cast = true;
@@ -10039,7 +10093,10 @@ bool world_runtime::self_test_action_break_rules()
 
 	// AND THE COLUMNS ARE INDEPENDENT. A status that survives its carrier's own spells but not their
 	// blade is a spell nobody has authored yet, and it must be authorable without touching code - that is
-	// the whole reason these are two columns and not one `breaks_on_action`.
+	// the whole reason these are two columns and not one `breaks_on_action`. The independence matters
+	// MORE now that the two fire at different points in an action's life: `attack` at the swing commit,
+	// `cast` a whole wind-up before anything is spent. A row wanting one of those moments and not the
+	// other has no way to say so if they are ever collapsed.
 	status_effect_definition blade_only;
 	blade_only.breaks_on_attack = true;
 	check(!status_breaks_on(blade_only, status_break_cause::cast) &&

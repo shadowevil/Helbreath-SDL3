@@ -2469,14 +2469,34 @@ compared inline again - `status_expired` and `expiry_outlasts` are pure and pinn
 the subtle one: `0.0` sorts BELOW every real deadline while MEANING later than all of them, so a bare `>`
 would have let a 60-second reapply quietly put a clock back on an indefinite Invisibility.
 
-**WHERE THE BREAKS SIT, and why the boundary was found rather than invented.** `handle_spell_release`
-already had a line: every gate above the success roll refuses the click and holds the arm, costing nothing;
-below it the cast is spent whatever the dice say. The break sits exactly there - **a fizzle breaks it** (the
-dice were thrown), a resist or a walked-away target cannot un-break it, and an armed-then-cancelled cast
-breaks nothing. Attacking breaks at the swing commit, so **a peace-stance punch still costs concealment** -
+**WHERE THE BREAKS SIT.** The cast break was first placed at the SPEND, on a boundary that already existed
+in `handle_spell_release`. **The user moved it to the WIND-UP the same day** - *"invis should be removed on
+windup not cast"* - and their reasoning beats the original: 4.35 puts a rune circle at the caster's feet and
+the spell's name over their head **for every observer** the moment a cast is armed. A concealed caster
+standing in a glowing circle is a lie the client is telling, and it would read as a bug rather than a
+mechanic.
+
+So **arming a spell breaks it, and an armed-then-cancelled cast breaks it too** - you gave yourself away by
+starting the incantation and stopping does not put the light back. A cast refused by an aim gate breaks it
+as well; only a refused ARM (silenced, unknown spell, INT too low, no mana) breaks nothing, because no
+incantation started.
+
+**The column keeps the name `breaks_on_cast`, and that was argued rather than defaulted:** all three break
+columns fire when the world can SEE the act, not when it completes - `breaks_on_attack` fires at the swing
+commit, so a peace-stance punch that lands nothing still breaks concealment. Only `breaks_on_damage` names a
+completed event, because being hit has no earlier visible moment. Under that reading the wind-up is the
+family's rule, and renaming would make it the odd one out. Attacking breaks at the swing commit, so **a peace-stance punch still costs concealment** -
 deliberately the opposite of `breaks_on_damage`, which reads a zero delta as nothing happening. The two
 columns are MEANT to disagree about the same swing: one asks what was taken, the other what was done.
 
-**Ordering is load-bearing on the attack path.** `broadcast_attack` only reaches observers who KNOW the
-attacker, so breaking concealment after the swing would have left the victim taking damage from nobody with
-the animation dropped entirely.
+**Ordering is load-bearing on BOTH action paths, and it was wrong before the move.** `broadcast_attack`
+only reaches observers who KNOW the attacker, so breaking after the swing would leave a victim taking damage
+from nobody. The arm broadcast has the identical shape: placing the break after `spell_cast_begin` would put
+a rune circle on the floor for observers who had never been told the caster exists. The break now runs
+first, so the caster is re-streamed to their enemies and only then handed the circle.
+
+**A self-test that looked like it pinned this did not.** The three-cause grid is a pure column-to-cause map
+with no opinion about WHEN a cause is raised - it passed untouched when the moment moved a whole `cast_ms`
+earlier. It still earns its place for the wiring, and it now says in as many words what it does not pin.
+There is no honest way to assert the placement in a pure static test; that gap is recorded rather than
+papered over.
