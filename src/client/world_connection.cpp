@@ -62,6 +62,8 @@ constexpr std::pair<message_id, std::string_view> message_type_names[] = {
 	{message_id::vitals_update, "vitals_update"},
 	{message_id::ground_item_appeared, "ground_item_appeared"},
 	{message_id::ground_item_vanished, "ground_item_vanished"},
+	{message_id::ground_field_appeared, "ground_field_appeared"},
+	{message_id::ground_field_vanished, "ground_field_vanished"},
 	{message_id::pickup_request, "pickup_request"},
 	{message_id::inventory_update, "inventory_update"},
 	{message_id::inventory_move_request, "inventory_move_request"},

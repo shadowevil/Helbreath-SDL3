@@ -866,7 +866,7 @@ double spell_player::resolved_frame_ms(const effect_layer& layer) const
 	return layer.frame_ms_resolved;
 }
 
-double spell_player::layer_total_seconds(const effect_layer& layer) const
+double spell_player::layer_total_seconds(const effect_layer& layer, double hold_override) const
 {
 	if (layer.beam.enabled)
 	{
@@ -881,7 +881,10 @@ double spell_player::layer_total_seconds(const effect_layer& layer) const
 	{
 		for (const playback_stage& stage : layer.plan)
 		{
-			total += stage.seconds;
+			// A GROUND FIELD'S HOLD IS THE WIRE'S, and it replaces the authored one here and in
+			// layer_frame_at's walk - the two must substitute it identically or the instance is retired
+			// on one clock while it is drawn on another.
+			total += stage.repeat && hold_override >= 0.0 ? hold_override : stage.seconds;
 		}
 	}
 	// A falling impact lives at least as long as its drop: an instance whose window ends in mid-air
@@ -922,7 +925,8 @@ double spell_player::instance_elevation(const live_fx& fx, double life) const
 	return fx.elevation * (1.0 - t * t);
 }
 
-std::optional<int> spell_player::layer_frame_at(const effect_layer& layer, double life) const
+std::optional<int> spell_player::layer_frame_at(const effect_layer& layer, double life,
+                                                double hold_override) const
 {
 	if (life < 0.0)
 	{
@@ -947,9 +951,12 @@ std::optional<int> spell_player::layer_frame_at(const effect_layer& layer, doubl
 	double into = life;
 	for (const playback_stage& stage : layer.plan)
 	{
-		if (into >= stage.seconds)
+		// the repeating stage runs for the WIRE's hold when a ground field supplied one, exactly as
+		// layer_total_seconds sums it - see there for why the two must substitute alike
+		const double seconds = stage.repeat && hold_override >= 0.0 ? hold_override : stage.seconds;
+		if (into >= seconds)
 		{
-			into -= stage.seconds;
+			into -= seconds;
 			continue;
 		}
 		const int step = static_cast<int>(into * 1000.0 / frame_ms);
@@ -996,8 +1003,17 @@ double spell_player::burn_cycle_offset(const effect_layer& layer, double life) c
 	return std::fmod(life - stage_start, cycle);
 }
 
-bool spell_player::refresh_tile_instance(const effect_layer& layer, int layer_order, double world_x,
-                                         double world_y)
+double spell_player::round_up_to_cycles(double seconds, double cycle)
+{
+	if (cycle <= 0.0)
+	{
+		return std::max(0.0, seconds);
+	}
+	return std::ceil(std::max(0.0, seconds) / cycle) * cycle;
+}
+
+spell_player::live_fx* spell_player::find_tile_instance(const effect_layer& layer, double world_x,
+                                                        double world_y)
 {
 	const auto tile_of = [](double v) { return static_cast<int>(std::floor(v / tile_pixels)); };
 	const int tile_x = tile_of(world_x);
@@ -1014,25 +1030,54 @@ bool spell_player::refresh_tile_instance(const effect_layer& layer, int layer_or
 		{
 			continue;
 		}
-		// Where the burning flame currently sits inside its loop, measured against the layer that lit it.
-		const double life = fx.elapsed - fx.start_delay;
-		const double was_into = life < 0.0 ? 0.0 : burn_cycle_offset(*fx.layer, life);
-		// The tile's fire now belongs to whoever placed it LAST: re-point the instance at the new
-		// layer so it takes that spell's duration and tint, exactly as if it had lit it. A fire is one
-		// object per tile, so a second cast re-ignites the one there rather than adding to it.
-		fx.layer = &layer;
-		fx.layer_order = layer_order; // it now draws in the NEW spell's authored order too
-		fx.start_delay = 0.0; // it is already alight; its life restarts from now
-		// Resume at the SAME point in the loop rather than from zero. Rewinding to zero would replay the
-		// ignition, so a topped-up fire would visibly shrink and re-grow - the opposite of what
-		// refreshing should look like.
-		double stage_start = 0.0;
-		double cycle = 0.0;
-		fx.elapsed = repeating_cycle(layer, stage_start, cycle) ? stage_start + std::fmod(was_into, cycle)
-		                                                        : 0.0; // no repeat: play it again from the top
-		return true;
+		return &fx;
 	}
-	return false;
+	return nullptr;
+}
+
+double spell_player::adopt_instance(live_fx& fx, const effect_layer& layer, int layer_order) const
+{
+	// Where the burning flame currently sits inside its loop, measured against the layer that lit it.
+	const double life = fx.elapsed - fx.start_delay;
+	const double was_into = life < 0.0 ? 0.0 : burn_cycle_offset(*fx.layer, life);
+	// The tile's fire now belongs to whoever placed it LAST: re-point the instance at the new
+	// layer so it takes that spell's duration and tint, exactly as if it had lit it. A fire is one
+	// object per tile, so a second cast re-ignites the one there rather than adding to it.
+	fx.layer = &layer;
+	fx.layer_order = layer_order; // it now draws in the NEW spell's authored order too
+	fx.start_delay = 0.0; // it is already alight; its life restarts from now
+	// Resume at the SAME point in the loop rather than from zero. Rewinding to zero would replay the
+	// ignition, so a topped-up fire would visibly shrink and re-grow - the opposite of what
+	// refreshing should look like.
+	double stage_start = 0.0;
+	double cycle = 0.0;
+	if (!repeating_cycle(layer, stage_start, cycle))
+	{
+		fx.elapsed = 0.0; // no repeat: play it again from the top
+		return 0.0;
+	}
+	const double phase = std::fmod(was_into, cycle);
+	fx.elapsed = stage_start + phase;
+	return phase;
+}
+
+bool spell_player::refresh_tile_instance(const effect_layer& layer, int layer_order, double world_x,
+                                         double world_y)
+{
+	live_fx* burning = find_tile_instance(layer, world_x, world_y);
+	if (burning == nullptr)
+	{
+		return false;
+	}
+	(void)adopt_instance(*burning, layer, layer_order);
+	// A LOCAL CAST HANDS BACK THE AUTHORED PLAN. If the instance it just adopted was a server field cell,
+	// its wire hold and its cell key belong to a hazard that no longer owns this tile - keeping either
+	// would leave a fire the server can still name but the caster now owns, and a later vanish would cut
+	// short a flame the vanish has nothing to do with.
+	burning->hold_override = -1.0;
+	burning->field_cell_id = 0;
+	burning->field_id = 0;
+	return true;
 }
 
 void spell_player::ensure_beam_texture(renderer& target) const
@@ -1914,6 +1959,275 @@ void spell_player::cast_end_burst(std::string_view spell_id, hb::shared::game::d
 	}
 }
 
+bool spell_player::has_field_cell(std::uint32_t cell_id) const
+{
+	if (cell_id == 0)
+	{
+		return false; // 0 is the "not a field cell" marker on every other instance, not a key
+	}
+	return std::any_of(m_live.begin(), m_live.end(),
+	                   [cell_id](const live_fx& fx) { return fx.field_cell_id == cell_id; });
+}
+
+void spell_player::place_field_cell(std::uint32_t cell_id, std::uint32_t field_id,
+                                    std::string_view spell_id, double world_x, double world_y,
+                                    std::uint32_t age_ms, std::uint32_t remaining_ms)
+{
+	if (cell_id == 0)
+	{
+		return; // 0 keys nothing; it is what every non-field instance carries
+	}
+	const auto it = m_defs.find(std::string(spell_id));
+	if (it == m_defs.end())
+	{
+		return; // unknown display id - harmless no-op, exactly as an unknown cast is
+	}
+	if (has_field_cell(cell_id))
+	{
+		// A RE-SEND MUST NOT RESTART THE FIRE. The server's periodic reconcile can legitimately name a
+		// cell this client already holds; spawning a second instance would double the light on the tile
+		// and re-playing the first would replay its ignition, which is the exact fault age_ms exists to
+		// prevent.
+		log::debug("ground field cell {} already live - re-send ignored", cell_id);
+		return;
+	}
+	const spell_def& def = it->second;
+	// THE HOLD AND THE AGE ARE THE WIRE'S, AND BOTH ARE CLAMPED. They are data the client did not author,
+	// so they are bounded by the same ceiling an authored hold is (design/effects/staged.md, and
+	// max_stage_duration_ms's own comment already anticipated the value arriving from the server). A
+	// nonsense number then costs a fire that ends early, never one that burns for an hour.
+	const double age = std::clamp(static_cast<double>(age_ms), 0.0, max_stage_duration_ms) / ms_per_second;
+	const double remaining =
+		std::clamp(static_cast<double>(remaining_ms), 0.0, max_stage_duration_ms) / ms_per_second;
+	const bool placed_now = age_ms == 0;
+	// HOW MANY CELLS OF THIS FIELD ARE ALREADY DOWN. It is the emitter jitter's item index, and it is what
+	// gives a freshly-placed wall its ignition ripple back: the cells arrive in the server's placement
+	// order, which is the authored tile order (staged.md 10c binds the server to the same list), so
+	// counting them reproduces exactly the stagger a local cast lays. A streamed-in cell takes none of it.
+	int placed_before = 0;
+	if (field_id != 0)
+	{
+		placed_before = static_cast<int>(std::count_if(m_live.begin(), m_live.end(),
+		                                               [field_id](const live_fx& fx)
+		                                               { return fx.field_id == field_id; }));
+	}
+	// EVERY AUTHORED IMPACT LAYER COMPOSES THE CELL, whatever selection mode the group carries. A layer
+	// group's modes (`order`, `random`, `random_cast`) all mean "which look does THIS SHOT take", and a
+	// field cell is not a shot - it is a persistent object the server placed, and it must look the same
+	// to everyone who streams it in. Picking per cell would make one wall's five tiles five different
+	// fires, and two observers see different walls.
+	int order = 0;
+	int laid = 0;
+	// The effect the placement's VOICE comes from - the first layer that actually laid something. Empty
+	// when nothing did, which is also when nothing sounds.
+	std::string_view voice_effect;
+	for (const effect_layer& layer : def.impact.layers)
+	{
+		const int layer_order = order++;
+		if (!layer_spawns(layer) || layer.beam.enabled)
+		{
+			// a beam is a strike, not a hazard that sits on a tile: it runs its own four phases and has
+			// no stage to hold, so a field made of one would flash once and be gone
+			continue;
+		}
+		// the layer's pixel anchor still applies - it nudges the art ON its tile and states no footprint.
+		// `tiles` / `count` / `scatter` / `along_path` do NOT: those are the local cast's footprint, and
+		// the server owns this one (see the header).
+		const std::pair<double, double> anchor =
+			layer.position.offsets.empty() ? std::pair<double, double>{0.0, 0.0} : layer.position.offsets[0];
+		double stage_start = 0.0;
+		double cycle = 0.0;
+		const bool holds = repeating_cycle(layer, stage_start, cycle);
+		// WHERE IN THE LOOP THIS CELL JOINS. A cell placed now starts at the top and plays its opening
+		// stage; one that has already been burning joins its repeating stage mid-cycle, which is the whole
+		// point of age_ms - it is 1999's bIsEvent boolean done honestly with a number.
+		const double phase = holds && !placed_now ? std::fmod(age, cycle) : 0.0;
+		// ...and how long it holds from here: the phase it joined at plus what the server says is left,
+		// rounded up to whole cycles so the closing stage takes over from the TOP of a loop exactly as an
+		// authored hold does. A layer with nothing to hold keeps its authored plan (-1) and simply plays
+		// out - a mis-authored field then looks wrong rather than burning forever.
+		const double hold = holds ? round_up_to_cycles(phase + remaining, cycle) : -1.0;
+		live_fx* burning = layer.one_per_tile
+			? find_tile_instance(layer, world_x + anchor.first, world_y + anchor.second)
+			: nullptr;
+		if (burning != nullptr)
+		{
+			// The tile already burns this effect: adopt it rather than laying a second flame (staged.md
+			// 10a). It keeps its own loop phase - re-igniting must stay invisible - so the hold is sized
+			// from THAT phase, not from the wire's.
+			const double resumed = adopt_instance(*burning, layer, layer_order);
+			burning->field_cell_id = cell_id;
+			burning->field_id = field_id;
+			burning->hold_override = holds ? round_up_to_cycles(resumed + remaining, cycle) : -1.0;
+			burning->silent = true;
+			if (voice_effect.empty())
+			{
+				voice_effect = burning->layer->effect;
+			}
+			++laid;
+			continue;
+		}
+		live_fx fx;
+		fx.layer = &layer;
+		fx.is_projectile = false;
+		// A CELL HAS NO FACING. The server named one tile, and the authored facing-space pattern that
+		// would have needed a direction is the footprint this path does not replay - so the cast
+		// direction states nothing here, and `dir` stays the enum's own first value rather than a
+		// borrowed one that would read as meaningful.
+		fx.dir = 0;
+		fx.from_x = world_x;
+		fx.from_y = world_y;
+		fx.to_x = world_x;
+		fx.to_y = world_y;
+		fx.off_x = anchor.first;
+		fx.off_y = anchor.second;
+		fx.elevation = layer.spawn_height;
+		fx.flight_seconds = 0.0; // nothing travels: the server placed it where it is
+		fx.layer_order = layer_order;
+		fx.seed = m_rng();
+		fx.field_cell_id = cell_id;
+		fx.field_id = field_id;
+		fx.hold_override = hold;
+		// A FIELD CELL NEVER SOUNDS ON THE BEGIN EDGE, and the placement below sounds instead. The edge is
+		// per INSTANCE, which is wrong twice over here: a field is ONE event however many tiles it covers,
+		// and a cell streamed in was already alight - replaying its ignition sound is the audible half of
+		// replaying its ignition frames. The edge also cannot fire for an instance whose delay is 0, which
+		// the first cell of a wall always has, so the placement could not rely on it either way.
+		fx.silent = true;
+		// A PLACED cell waits out its share of the authored ripple; a streamed-in one is already burning
+		// and enters at the loop phase age_ms implies. Note the two set DIFFERENT fields: the ripple is a
+		// start_delay counted down from elapsed 0, the phase is elapsed itself.
+		fx.start_delay = placed_now ? layer.position.jitter.delay_of(placed_before, m_rng) : 0.0;
+		fx.elapsed = holds && !placed_now ? stage_start + phase : 0.0;
+		if (voice_effect.empty())
+		{
+			voice_effect = layer.effect;
+		}
+		m_live.push_back(fx);
+		++laid;
+	}
+	if (laid == 0)
+	{
+		log::warning("ground field cell {} of spell '{}' composed nothing - the spell authors no impact "
+		             "layer a field can hold", cell_id, spell_id);
+		return;
+	}
+	// ONE SOUND FOR THE WHOLE PLACEMENT, raised HERE rather than left to the per-instance begin edge (see
+	// live_fx::silent). It is the only audio a field gets: the cast that places one resolves with an EMPTY
+	// beat schedule (the cells are the picture, not the beats), so play_volley never runs and its launch
+	// sound never fires.
+	if (placed_now && placed_before == 0)
+	{
+		emit_sound(sound_bindings::spell_impact(spell_id), world_x, world_y);
+		emit_sound(sound_bindings::effect_voice(voice_effect), world_x, world_y);
+	}
+}
+
+void spell_player::retire_field_cell(std::uint32_t cell_id, bool play_outro)
+{
+	if (cell_id == 0)
+	{
+		return;
+	}
+	if (!play_outro)
+	{
+		// IT LEFT OUR INTEREST AREA, IT DID NOT DIE. Dropping it on the spot is the whole point of the
+		// vanish carrying a reason: playing the closing stage here would show a wall dying while it is
+		// still burning three tiles behind us, and the next step back would re-stream it alive again.
+		std::erase_if(m_live, [cell_id](const live_fx& fx) { return fx.field_cell_id == cell_id; });
+		return;
+	}
+	for (live_fx& fx : m_live)
+	{
+		if (fx.field_cell_id != cell_id || fx.layer == nullptr)
+		{
+			continue;
+		}
+		// THE CELL IS GONE AS FAR AS THE SERVER IS CONCERNED. What is left is a dying sprite on its own
+		// clock, so it stops answering to the key: a second vanish must not cut it again, and
+		// has_field_cell must not claim the hazard is still there.
+		fx.field_cell_id = 0;
+		double stage_start = 0.0;
+		double cycle = 0.0;
+		if (!repeating_cycle(*fx.layer, stage_start, cycle))
+		{
+			continue; // nothing holds, so it is already playing straight out to its end
+		}
+		const double life = fx.elapsed - fx.start_delay;
+		if (life <= stage_start)
+		{
+			fx.hold_override = 0.0; // still igniting: it goes straight from the opening stage to the last
+			continue;
+		}
+		// Cut the hold at the top of the loop it is CURRENTLY in, never mid-cycle - the same rule the
+		// authored hold obeys, so a fire always dies down from a complete burn rather than mid-flicker.
+		// At most one cycle of extra burn (0.56 s on the flame, 1.2 s on the cloud), and nothing is
+		// damaging by then: the server has already stopped ticking this cell.
+		const double into = life - stage_start;
+		const double cut = round_up_to_cycles(into, cycle);
+		if (fx.hold_override < 0.0 || cut < fx.hold_override)
+		{
+			fx.hold_override = cut;
+		}
+		// (a cell already PAST its repeating stage is left exactly as it is - it is dying already, and
+		// re-timing it would restart the death it is half way through)
+	}
+}
+
+#ifdef DEF_CLAUDE_TESTING
+int spell_player::layer_stage_at(const effect_layer& layer, double life, double hold_override,
+                                 bool& repeating) const
+{
+	repeating = false;
+	if (layer.plan.empty() || life < 0.0)
+	{
+		return -1;
+	}
+	double into = life;
+	int index = 0;
+	for (const playback_stage& stage : layer.plan)
+	{
+		const double seconds = stage.repeat && hold_override >= 0.0 ? hold_override : stage.seconds;
+		if (into >= seconds)
+		{
+			into -= seconds;
+			++index;
+			continue;
+		}
+		repeating = stage.repeat;
+		return index;
+	}
+	return -1; // past the end of the plan
+}
+
+std::vector<spell_player::field_cell_report> spell_player::field_cells() const
+{
+	std::vector<field_cell_report> out;
+	for (const live_fx& fx : m_live)
+	{
+		if (fx.field_cell_id == 0 || fx.layer == nullptr)
+		{
+			continue;
+		}
+		const double life = fx.elapsed - fx.start_delay;
+		field_cell_report row;
+		row.cell_id = fx.field_cell_id;
+		row.field_id = fx.field_id;
+		row.effect = fx.layer->effect;
+		row.tile_x = static_cast<int>(std::floor((fx.to_x + fx.off_x) / tile_pixels));
+		row.tile_y = static_cast<int>(std::floor((fx.to_y + fx.off_y) / tile_pixels));
+		// the SAME frame the draw picks, from the same walk - a readout that re-derived it could agree
+		// with the code and disagree with the screen
+		row.frame = layer_frame_at(*fx.layer, life, fx.hold_override).value_or(-1);
+		row.stage_index = layer_stage_at(*fx.layer, life, fx.hold_override, row.repeating);
+		row.life_seconds = life;
+		row.hold_seconds = fx.hold_override;
+		out.push_back(std::move(row));
+	}
+	return out;
+}
+#endif
+
 void spell_player::spawn_shot(const spell_def& def, int shot_index, hb::shared::game::direction dir,
                               double from_x, double from_y, double shot_to_x, double shot_to_y, bool reaim,
                               double delay, double launch_height, int proj_pick, int impact_pick,
@@ -2086,7 +2400,7 @@ void spell_player::update(double step_seconds)
 		// A layer BEGINS here, not at cast: an impact is held back by start_delay until whatever causes
 		// it has arrived, and a volley staggers its shots. Sounding it on this edge is what makes an
 		// impact land with the burst rather than with the cast that will eventually produce it.
-		if (was_waiting && fx.elapsed >= fx.start_delay)
+		if (was_waiting && fx.elapsed >= fx.start_delay && !fx.silent)
 		{
 			double ground_x = 0.0;
 			double ground_y = 0.0;
@@ -2108,7 +2422,8 @@ void spell_player::update(double step_seconds)
 			return true;
 		}
 		const double life = fx.elapsed - fx.start_delay;
-		const double lifetime = fx.is_projectile ? fx.flight_seconds : layer_total_seconds(*fx.layer);
+		const double lifetime =
+			fx.is_projectile ? fx.flight_seconds : layer_total_seconds(*fx.layer, fx.hold_override);
 		return life >= lifetime;
 	});
 }
@@ -2276,7 +2591,7 @@ bool spell_player::world_sprite_light(std::size_t index, light_emitter& out) con
 	}
 	else
 	{
-		const std::optional<int> at = layer_frame_at(*fx.layer, life);
+		const std::optional<int> at = layer_frame_at(*fx.layer, life, fx.hold_override);
 		if (!at)
 		{
 			return false; // its window is over; the sprite is gone and so is its light
@@ -2354,7 +2669,7 @@ void spell_player::draw_world_light(std::size_t index, renderer& target, const c
 	}
 	else
 	{
-		const std::optional<int> at = layer_frame_at(*fx.layer, life);
+		const std::optional<int> at = layer_frame_at(*fx.layer, life, fx.hold_override);
 		if (!at)
 		{
 			return;
@@ -2405,7 +2720,7 @@ void spell_player::draw_world_sprite(std::size_t index, renderer& target, const 
 	}
 	else
 	{
-		const std::optional<int> frame = layer_frame_at(layer, life);
+		const std::optional<int> frame = layer_frame_at(layer, life, fx.hold_override);
 		if (!frame)
 		{
 			return; // burst finished (retired this frame by update)
@@ -2471,7 +2786,7 @@ void spell_player::draw_world_shadow(std::size_t index, renderer& target, const 
 	}
 	else
 	{
-		const std::optional<int> frame = layer_frame_at(layer, life);
+		const std::optional<int> frame = layer_frame_at(layer, life, fx.hold_override);
 		if (!frame)
 		{
 			return;

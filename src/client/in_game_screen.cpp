@@ -1302,6 +1302,13 @@ private:
 	case msg::object_vanished:
 	case msg::ground_item_appeared:
 	case msg::ground_item_vanished:
+	// A FIELD CELL IS AOI-STREAMED TOO, and buffering it is not optional: the warp's midpoint swap calls
+	// m_spells.clear(), so a cell for the DESTINATION map that arrived during the fade-out would be wiped
+	// by the very clear that is emptying the old map - and nothing re-sends it, because the server has
+	// already recorded it as known. Buffered here it is replayed after the clear, which is what the other
+	// four streamed collections already rely on.
+	case msg::ground_field_appeared:
+	case msg::ground_field_vanished:
 	case msg::teleport_tile_appeared:
 	case msg::teleport_tile_vanished:
 #ifdef DEF_CLAUDE_TESTING
@@ -4434,6 +4441,59 @@ void in_game_screen::handle_spell_hit(const hb::shared::net::spell_hit& hit)
 			.add("splash", hit.splash != 0)
 			.add("amount", hit.amount)
 			.add("delay", delay);
+	});
+#endif
+}
+
+void in_game_screen::handle_ground_field_appeared(const hb::shared::net::ground_field_appeared& appeared)
+{
+	const hb::shared::net::spell_cache_row* row = m_context.content.spell_of(appeared.spell_id);
+	if (row == nullptr || row->display_id.empty())
+	{
+		// The cache does not hold this spell, so there is no look to draw. Say so once and draw NOTHING
+		// rather than guess - the same rule handle_spell_cast_resolved follows, and for the same reason:
+		// the hazard is still real and still ticking, and the hits it deals will read out on their own.
+		hb::log::warning("ground field cell {} names unknown spell id {} (cache miss) - no visual",
+		                 appeared.field_cell_id, appeared.spell_id);
+		return;
+	}
+	// THE TILE CENTRE, exactly as a beat's is. A cell is one tile and nothing about it is sub-tile.
+	const double world_x = appeared.x * tile_pixels + tile_pixels / 2.0;
+	const double world_y = appeared.y * tile_pixels + tile_pixels / 2.0;
+	m_spells.place_field_cell(appeared.field_cell_id, appeared.field_id, row->display_id, world_x, world_y,
+	                          appeared.age_ms, appeared.remaining_ms);
+#ifdef DEF_CLAUDE_TESTING
+	journal_record(journal_channel::visual_effect, "ground_field_appeared", [&](journal_fields& fields)
+	{
+		fields.add("cell", appeared.field_cell_id)
+			.add("field", appeared.field_id)
+			.add("spell", appeared.spell_id)
+			.add("display", row->display_id)
+			.add("tile_x", static_cast<int>(appeared.x))
+			.add("tile_y", static_cast<int>(appeared.y))
+			.add("age_ms", appeared.age_ms)
+			.add("remaining_ms", appeared.remaining_ms)
+			.add("caster", appeared.caster_id);
+	});
+#endif
+}
+
+void in_game_screen::handle_ground_field_vanished(const hb::shared::net::ground_field_vanished& vanished)
+{
+	const auto reason = static_cast<hb::shared::game::field_vanish_reason>(vanished.reason);
+	// THE ONE THING THE REASON DECIDES. Expiry and an early removal are the hazard ENDING, so the art
+	// dies down; leaving the interest area is the OBSERVER moving, and an outro there would show a wall
+	// dying while it is still burning behind us - and the next step back would stream it in alive again.
+	// An unknown code from a newer server errs toward the outro: a dying fire is a smaller lie than one
+	// that keeps burning on a tile the server no longer holds.
+	const bool play_outro = reason != hb::shared::game::field_vanish_reason::left_area;
+	m_spells.retire_field_cell(vanished.field_cell_id, play_outro);
+#ifdef DEF_CLAUDE_TESTING
+	journal_record(journal_channel::visual_effect, "ground_field_vanished", [&](journal_fields& fields)
+	{
+		fields.add("cell", vanished.field_cell_id)
+			.add("reason", static_cast<int>(vanished.reason))
+			.add("outro", play_outro);
 	});
 #endif
 }
@@ -9958,6 +10018,21 @@ void in_game_screen::poll_network()
 					m_ground_items.erase(vanished->ground_instance_id);
 				}
 			}
+			else if (id == hb::shared::net::message_id::ground_field_appeared)
+			{
+				// one burning cell of a persistent hazard - placed just now, or streamed in already alight
+				if (const auto appeared = hb::shared::net::ground_field_appeared::deserialize(incoming))
+				{
+					handle_ground_field_appeared(*appeared);
+				}
+			}
+			else if (id == hb::shared::net::message_id::ground_field_vanished)
+			{
+				if (const auto vanished = hb::shared::net::ground_field_vanished::deserialize(incoming))
+				{
+					handle_ground_field_vanished(*vanished);
+				}
+			}
 			else if (id == hb::shared::net::message_id::action_notice)
 			{
 				// a brief reason an action was rejected (drop onto a full tile, full bag, not-your-loot, ...)
@@ -11888,6 +11963,28 @@ std::string in_game_screen::agent_probe(int logical_x, int logical_y)
 			}
 		}
 	}
+	// EVERY LIVE GROUND-FIELD CELL, not just the one under the point. A field's correctness is invisible
+	// to a screenshot - "it joined mid-loop instead of replaying the ignition" and "it is still in its
+	// repeating stage" are statements about which frame of which stage is showing, and a picture of a
+	// fire answers neither. The whole set rather than the probed tile because the tests that matter are
+	// about the SET: walk out of view and back (the same cells, no replayed intro), overlap two fields
+	// (one flame, or two), watch a wall die raggedly.
+	nlohmann::json fields = nlohmann::json::array();
+	for (const spell_player::field_cell_report& cell : m_spells.field_cells())
+	{
+		nlohmann::json row;
+		row["cell"] = cell.cell_id;
+		row["field"] = cell.field_id;
+		row["effect"] = cell.effect;
+		row["tile"] = {cell.tile_x, cell.tile_y};
+		row["frame"] = cell.frame;
+		row["stage"] = cell.stage_index;
+		row["repeating"] = cell.repeating;
+		row["life"] = cell.life_seconds;
+		row["hold"] = cell.hold_seconds;
+		fields.push_back(std::move(row));
+	}
+	probe["ground_fields"] = std::move(fields);
 	return probe.dump();
 }
 

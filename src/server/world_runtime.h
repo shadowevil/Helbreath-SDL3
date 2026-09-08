@@ -39,6 +39,22 @@ namespace hb::server
 // from 1 - or creature guids at creature_guid_base). The ground_instance_id doubles as the wire id.
 inline constexpr std::uint32_t ground_item_id_base = 0x30000000;
 
+// --- PERSISTENT GROUND FIELDS (design/plans/ground_fields.md 3) ---
+//
+// Two MORE id ranges, for the same reason ground items have one: both numbers ride the wire and both are
+// looked up against ids that come from elsewhere, so an overlap would make one object answer to another's
+// name. They are SEPARATE from each other as well as from everything above, because a field and a cell
+// are two different lookups (`field_id` groups, `field_cell_id` addresses) and a single range would make
+// "is 0x40000012 a field or a cell" a question the code has to remember rather than see.
+//
+// NEITHER IS PERSISTED. Fields do not survive a restart and have no gamedata table - they last 30
+// seconds, and a restart is longer than the whole content of the state - so unlike m_next_ground_item_id
+// these allocators are never seeded from a database and simply start at their base each boot. The rule
+// behind that: state whose lifetime is shorter than a restart is not worth a table. A future field that
+// lasts ten minutes re-opens it.
+inline constexpr std::uint32_t ground_field_id_base = 0x40000000;
+inline constexpr std::uint32_t ground_field_cell_id_base = 0x50000000;
+
 // Chat rate limit (design/plans/completed/chat_system.md): a per-player token bucket - one message every
 // chat_rate_period_seconds, with up to chat_rate_burst tokens held in hand. The client holds its own
 // 2 s cooldown on the send key, so a legitimate player never reaches this; a breach means a modified
@@ -225,6 +241,16 @@ private:
 		// ground-item instance ids this connection has been told about (a parallel interest set, like
 		// known_object_ids). Driven by the observer's movement AND by drops/pickups/despawns nearby.
 		std::vector<std::uint32_t> known_ground_item_ids;
+		// ground-field CELL ids this connection has been told about - the same kind of parallel interest
+		// set, driven by the observer's movement and by placements/expiries nearby (ground_fields.md 8).
+		//
+		// CLEARED IN perform_warp, and note that known_ground_item_ids IS NOT. That omission self-heals
+		// into redundant messages rather than a bug - stream_ground_items reconciles against what is in
+		// range, so a stale id from the old map is simply "no longer in range" and produces one extra
+		// vanish - but it is not a pattern to copy. A field cell is worse to leave stale than an item:
+		// its vanish carries a REASON, so a stale id from the old map would eventually be reported to the
+		// client as `expired` and play a death animation for a fire on a map the player has left.
+		std::vector<std::uint32_t> known_field_cell_ids;
 		// per-effect use cooldown: effect_id -> the earliest UTC epoch ms it may fire again. The cooldown is a
 		// property of the EFFECT (item_effects.cooldown_ms), so all items running the same effect share one gate.
 		std::unordered_map<int, std::int64_t> effect_cooldown_until;
@@ -324,6 +350,76 @@ private:
 		std::int64_t dropped_at = 0;          // UTC epoch ms
 		std::int64_t despawn_at = 0;          // UTC epoch ms (dropped_at + lifetime)
 		std::int64_t owner_protect_until = 0; // UTC epoch ms; before it, only owner_id may pick up
+	};
+
+	// --- A PLACED GROUND FIELD (design/plans/ground_fields.md 3) ---
+	//
+	// ONE PER CAST THAT PLACED ONE. It lives on the world runtime beside m_ground_items, and the three
+	// places it deliberately does NOT live are the whole design:
+	//
+	//   NOT ON THE CASTER   - they log out, and the field must not.
+	//   NOT ON map_data     - that is shared, read-only, and compiles into the client (the mistake
+	//                         active_status.h refuses for statuses).
+	//   NOT ON pending_cast - that retires when its last beat lands; a field's life begins there.
+	//
+	// SELF-CONTAINED, exactly as pending_cast is and for the same three reasons, only more so because a
+	// field lives thirty seconds rather than one: the caster can log out, the catalog can be force-pushed
+	// out from under it by a content edit, and A BRAND EARNED AT SECOND 3 MUST NOT CHANGE WHO A TICK AT
+	// SECOND 25 MAY STRIKE. So the identity, the stats and the safe-attack mode are snapshots and the
+	// payload is a copy, never a pointer into the catalog.
+	//
+	// THE CASTER LOGGING OUT DOES NOT STOP IT, and this is the ONE place a field must not follow
+	// pending_cast - which abandons a schedule whose caster is gone, because "a null session cannot be
+	// judged for a murder". That cannot apply to a 30-second hazard: it would make disconnecting the way
+	// to cancel your own field, and would make a field vanish from under the feet of the people standing
+	// in it. The right precedent is tick_status_effects, which damages with health_source{nullptr,
+	// source_id} because "the applier may well have logged out". A FIELD IS A POISON THAT LIVES ON THE
+	// GROUND. Do not "fix" this into consistency with pending_cast.
+	struct ground_field
+	{
+		std::uint32_t field_id = 0;
+		// PRESENTATION ONLY. It rides ground_field_appeared so the client can attribute the art, and it is
+		// the credit id on the damage - but the field does not need the caster to exist and never holds
+		// them. 0 is not special here: it is a real object id that may no longer resolve to a session.
+		std::uint32_t caster_id = 0;
+		std::uint32_t cast_id = 0; // the cast that placed it, for the log line only
+		std::string map_name;      // NEVER re-read from the caster's session, which may warp
+		int spell_id = 0;
+		std::string spell_name;    // internal name, for the log line
+		int element = 0;           // hb::shared::game::damage_element, stamped onto every spell_hit
+		int field_group = 0;       // the (map, tile, field_group) "one per tile" key
+		double tick_interval = 0.0; // seconds, from the placement row's tick_ms
+		stat_block caster_stats;                              // snapshot: the field's power was set at placement
+		hb::shared::game::combatant_identity caster_identity; // snapshot: see the block above
+		bool safe_attack = true;    // snapshot of the mode the RELEASE was made under (spells.md 4.58)
+		bool offensive = false;     // snapshot of spell.category == offensive
+		bool can_target_self = false;
+		bool can_target_friendly = false;
+		// THE OUTCOME SET APPLIED AT EACH CELL EACH TICK, copied at placement. A copy for the same reason
+		// pending_cast copies its spell_definition: a cache force-push after a content edit can rebuild the
+		// catalog under a field that has 25 seconds left to burn, and the honest semantics is that the field
+		// goes on being what it was placed as.
+		std::vector<spell_outcome_def> payload;
+	};
+
+	// ONE TILE OF A FIELD. Its own id because the WIRE is per cell, not per field (ground_fields.md 8): a
+	// field straddling the interest-area edge has cells in and out, so a per-field message would be
+	// all-or-nothing and would re-send the whole list every time one cell expired.
+	//
+	// EVERY CLOCK HERE IS MONOTONIC LOOP TIME (the `now` the sim runs on), never epoch ms - a field never
+	// touches a database, so there is nothing for a wall-clock to be comparable with, and the tick sweep
+	// compares against the same `now` every other sweep uses.
+	struct ground_field_cell
+	{
+		std::uint32_t cell_id = 0;
+		std::uint32_t field_id = 0;
+		int x = 0, y = 0;
+		double placed_at = 0.0;   // drives age_ms on the wire: 0 age = play the intro
+		// PER-CELL LIFETIME JITTER, and it is why this is on the CELL rather than derived from the field:
+		// expires_at = placed_at + duration_ms + iDice(1,4) * 1000 (the 1999 roll at Game.cpp:25543), so a
+		// wall dies raggedly over four seconds instead of the whole line blinking out on one frame.
+		double expires_at = 0.0;
+		double next_tick_at = 0.0; // each cell fires on its OWN clock, seeded one interval after placement
 	};
 
 	// --- the spell beat schedule (design/plans/spells.md 4.4a / 4.4b) ---
@@ -654,6 +750,76 @@ private:
 	                                int quantity, int durability, std::uint32_t owner_object_id);
 	// Tell every observer that already knows this item that it vanished, and forget it from their sets.
 	void broadcast_ground_item_vanished(std::uint32_t instance_id);
+
+	// --- persistent ground fields (design/plans/ground_fields.md) ---
+	// THE ONE WAY A FIELD REACHES THE GROUND. Called from resolve_spell_cast for an outcome_kind::
+	// place_field row, BEFORE any tile is collected - the placement row contributes no applications and no
+	// beats, because the cells themselves are the picture (emits_beats 0).
+	//
+	// Builds the cell list from the row's shape, runs the per-cell gates (out of bounds / not walkable /
+	// no-damage zone / same field_group already there / the max_field_cells clamp), enrols the survivors,
+	// and streams them to every observer on the map. Returns the number of cells actually placed - 0 means
+	// every candidate was refused, which is NOT an error: the mana is already spent and the cast simply
+	// does nothing, exactly as in 1999. The caller logs it and sends NO notice (ground_fields.md 9).
+	//
+	// `note` receives the record fragment for the resolution line (shape, cells laid, why the rest were
+	// refused).
+	std::size_t place_ground_field(client_session& caster, const spell_definition& spell,
+	                               const spell_outcome_def& outcome, int aim_x, int aim_y,
+	                               std::uint32_t cast_id, double now, std::string& note);
+	// THE SECOND PERIODIC SWEEP, joining the 20 Hz block immediately AFTER tick_status_effects (see the
+	// ordering argument at the call site in run(), which is load-bearing for the first time).
+	//
+	// Fires every CELL whose own next_tick_at has elapsed, then retires every cell whose lifetime has run
+	// out. Deliberately NOT folded into tick_status_effects: the two sweeps run in opposite directions -
+	// the status sweep walks ENTITIES THAT CARRY A STATUS, which is what makes it free while nothing is
+	// afflicted, and a field walks HAZARD CELLS and asks who is on them. Folding would destroy that.
+	void tick_ground_fields(double now);
+	// ONE CELL'S TICK: apply the field's whole payload set at this cell, as if the cell were the aim.
+	// Occupancy is BINARY here - present is present, and pays FULL magnitude - which is a deliberate
+	// divergence from the beat resolver's graze (see the comment on the function for why 4.4b does not
+	// apply to a hazard that samples you thirty times).
+	void apply_field_cell_tick(const ground_field& field, const ground_field_cell& cell, double now);
+	// Reconcile one observer's field-cell interest set against the cells now in its AOI: appeared for
+	// cells newly in range, vanished(left_area) for cells that left. The exact shape of
+	// stream_ground_items, called at the same three kinds of moment - after an accepted step, on
+	// announce_enter, and to reconcile every observer on a map when a field is placed.
+	void stream_ground_fields(client_session& observer);
+	// Build the appeared-message for one live cell (the one place the wire shape is filled, shared by the
+	// AOI stream and a fresh placement). `now` is what turns the cell's clocks into age_ms / remaining_ms.
+	//
+	// NOT const, where make_ground_item_appeared IS: this one asks whether the caster's session is still
+	// live, so that `caster_id` goes out as 0 once they are gone rather than naming an object the client
+	// can no longer resolve. find_session is a non-const lookup, and a const overload of it purely to
+	// serve one message builder would be new surface for no gain.
+	[[nodiscard]] hb::shared::net::ground_field_appeared make_ground_field_appeared(
+		const ground_field& field, const ground_field_cell& cell, double now);
+	// Tell every observer that already knows this cell that it is gone, and forget it from their sets.
+	// `reason` is hb::shared::game::field_vanish_reason - it decides whether the client plays the outro.
+	void broadcast_ground_field_vanished(std::uint32_t cell_id, hb::shared::game::field_vanish_reason reason);
+	// The field a cell belongs to, or nullptr. Looked up fresh at every tick rather than held, for the
+	// reason advance_pending_casts looks its caster up fresh: the vectors are reallocated by placements.
+	[[nodiscard]] const ground_field* find_ground_field(std::uint32_t field_id) const;
+
+public:
+	// THE FIELD'S SHAPE, AS TILE OFFSETS FROM THE AIM. Pure - a shape, two counts and a facing - and
+	// STATIC precisely so self_test_ground_field_rules can drive it without a world, because the wall's
+	// perpendicularity and the max_field_cells truncation are both invisible from inside the game.
+	//
+	// `facing` is read by the WALL shape only, and it is the direction from the CASTER TO THE AIM
+	// (hb::shared::game::direction_to), never the caster's stored facing and never cGetNextMoveDir. That
+	// was settled by design/effects/staged.md:117-120 and it binds this side too: the client draws its
+	// staged wall in facing space from the same direction, so THE DRAWN PATTERN AND THE DAMAGED PATTERN
+	// ARE THE SAME LIST. Two ways of deciding a wall's axis is one way for them to disagree.
+	//
+	// Emits at most max_field_cells offsets; `truncated` says whether it stopped early, so the caller can
+	// put that in the record instead of laying a quietly smaller field.
+	static void collect_field_cell_offsets(int shape, int width, int height,
+	                                       hb::shared::game::direction facing,
+	                                       std::vector<hb::shared::game::tile_coord>& offsets,
+	                                       bool& truncated);
+
+private:
 	// Count the bag-located item ROWS a session owns (drives the pickup panel-slot fan-out; equipped/storage
 	// excluded). NOT the cap metric - a stack is one row here regardless of quantity.
 	[[nodiscard]] int bag_item_count(const client_session& session) const;
@@ -1029,6 +1195,24 @@ public:
 	// what they were before the maps - is the acceptance test for the change not having touched two pools it
 	// was not asked to touch. Pure: weight maps, a stat block and two caps, no world and no session.
 	[[nodiscard]] static bool self_test_regen_stat_weighting();
+	// PERSISTENT GROUND FIELDS (design/plans/ground_fields.md), and the three rules in it that a play
+	// session is worst at judging:
+	//
+	//   THE PLACEMENT GATES + THE 64-CELL CLAMP. A field refused a tile looks exactly like a field that
+	//   was never that big - there is nothing on screen that says "two of these five cells were refused
+	//   because the tile is not walkable" - so a gate that silently stopped firing would read as art.
+	//   THE WALL'S GEOMETRY is the sharpest of these: it must be PERPENDICULAR to the cast, and a wall
+	//   laid ALONG the cast instead is still five tiles of fire that still burns people.
+	//   THE STACKING RULES (6a/6b/6c). "One per tile per GROUP, newest wins" and "two DIFFERENT fields
+	//   both tick" are opposite answers to nearly the same question, and getting them the wrong way round
+	//   produces a spell that hits twice while drawing once - the exact lie 4.33 exists to prevent, and
+	//   invisible from inside the game because the picture is the half that looks right.
+	//   THE EMPTY BEAT SCHEDULE. A place_field cast is the FIRST spell_cast_resolved to ship with zero
+	//   beats, and the failure mode of a writer that mishandles 0 is a malformed message rather than a
+	//   wrong number - which a play session finds only by the client falling over.
+	//
+	// Pure: geometry, a shape, a group key and a beat count. No world, no map, no session.
+	[[nodiscard]] static bool self_test_ground_field_rules();
 #endif
 
 private:
@@ -1393,6 +1577,20 @@ private:
 	std::vector<client_session> m_clients;
 	std::vector<npc> m_npcs;
 	std::vector<ground_item> m_ground_items; // live items lying on the world's tiles (gamedata.ground_items)
+	// --- PERSISTENT GROUND FIELDS (ground_fields.md 3). Purely in memory - no gamedata table. ---
+	std::vector<ground_field> m_ground_fields;
+	std::vector<ground_field_cell> m_ground_field_cells;
+	std::uint32_t m_next_field_id = ground_field_id_base;
+	std::uint32_t m_next_field_cell_id = ground_field_cell_id_base;
+	// ONE FIELD HITS ONE ENTITY AT MOST ONCE PER SWEEP (ground_fields.md 6c). Held as a member rather than
+	// a local so the 20 Hz sweep does not allocate a hash set on every iteration; cleared at the TOP of
+	// tick_ground_fields, which is what scopes it to one sweep. Keys are pack_field_hit_key(field, entity).
+	//
+	// IT IS THE ONLY CAP A FIELD HAS, and it is the STRADDLE cap: an entity mid-step is on two tiles at
+	// once, so two cells of one wall would otherwise both find them. The three spells.max_hits_per_target_*
+	// caps are CAST-scoped, live on pending_cast, and deliberately do NOT apply here - a field is the
+	// object the cast left behind and it ticks thirty times.
+	std::unordered_set<std::uint64_t> m_field_hits_this_sweep;
 };
 
 } // namespace hb::server

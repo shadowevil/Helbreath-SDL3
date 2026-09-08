@@ -1329,7 +1329,24 @@ private:
 	void handle_spell_cast_cancelled(const hb::shared::net::spell_cast_cancelled& cancelled);
 	// A spell struck a target: the flinch and the floating readout, scheduled onto the beat that anchored
 	// it so the number lands with the ice rather than at the resolve.
+	//
+	// A FIELD TICK ARRIVES HERE TOO, carrying cast_id = the field's id. Nothing about that needed handling:
+	// an unknown cast_id already means "no schedule names this target", which reads the number out at once
+	// - which is exactly right for a hazard that struck someone standing in it this second.
 	void handle_spell_hit(const hb::shared::net::spell_hit& hit);
+	// ONE BURNING CELL of a persistent ground field entered our interest area, or was just placed there
+	// (design/plans/ground_fields.md 8). The same message covers both, and `age_ms` is what tells them
+	// apart: 0 plays the ignition, anything else joins the loop mid-cycle so walking back into view of a
+	// burning wall does not re-light it.
+	//
+	// A FIELD IS A STREAMED WORLD OBJECT, not a beat. A beat is a one-shot render event with no lifetime
+	// and no re-send, so a player arriving ten seconds after the cast would receive nothing at all - which
+	// is invisible to exactly the observer a lingering hazard exists for. This follows the ground-item
+	// pattern instead, per cell.
+	void handle_ground_field_appeared(const hb::shared::net::ground_field_appeared& appeared);
+	// A known field cell is gone. The REASON decides whether it dies on screen: expiry and an early
+	// removal play the closing stage, leaving the interest area drops the instance silently.
+	void handle_ground_field_vanished(const hb::shared::net::ground_field_vanished& vanished);
 	// Replace an entity's status set from the wire. The message is the COMPLETE current list, so this
 	// assigns and never merges; an empty list means nothing is on them.
 	void handle_status_effects(const hb::shared::net::entity_status_effects& statuses);

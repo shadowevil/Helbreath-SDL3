@@ -1503,6 +1503,61 @@ std::optional<entity_status_effects> entity_status_effects::deserialize(const me
 	});
 }
 
+// --- PERSISTENT GROUND FIELDS (design/plans/ground_fields.md 8) ---
+//
+// THE BYTE ORDER IS THE FROZEN CONTRACT and was agreed with the client agent before either side was
+// written. Reader order matches writer order top to bottom; payload_writer is a flat byte stream with
+// no alignment and no padding, so the order carries no arithmetic meaning and is not to be "tidied".
+// 24 bytes appeared, 5 bytes vanished.
+//
+// x / y are declared std::int16_t and move as u16, exactly as ground_item_appeared's do - a tile
+// coordinate is never negative in practice and the round-trip through the cast is lossless either way.
+message ground_field_appeared::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(field_cell_id);
+	writer.write_u32(field_id);
+	writer.write_u16(static_cast<std::uint16_t>(x));
+	writer.write_u16(static_cast<std::uint16_t>(y));
+	writer.write_u16(spell_id);
+	writer.write_u32(age_ms);
+	writer.write_u32(remaining_ms);
+	writer.write_u32(caster_id);
+	return writer.take();
+}
+
+std::optional<ground_field_appeared> ground_field_appeared::deserialize(const message& received)
+{
+	return read_message<ground_field_appeared>(received, [](payload_reader& reader, auto& value)
+	{
+		value.field_cell_id = reader.read_u32();
+		value.field_id = reader.read_u32();
+		value.x = static_cast<std::int16_t>(reader.read_u16());
+		value.y = static_cast<std::int16_t>(reader.read_u16());
+		value.spell_id = reader.read_u16();
+		value.age_ms = reader.read_u32();
+		value.remaining_ms = reader.read_u32();
+		value.caster_id = reader.read_u32();
+	});
+}
+
+message ground_field_vanished::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(field_cell_id);
+	writer.write_u8(reason);
+	return writer.take();
+}
+
+std::optional<ground_field_vanished> ground_field_vanished::deserialize(const message& received)
+{
+	return read_message<ground_field_vanished>(received, [](payload_reader& reader, auto& value)
+	{
+		value.field_cell_id = reader.read_u32();
+		value.reason = reader.read_u8();
+	});
+}
+
 message chat_message::serialize() const
 {
 	payload_writer writer(id);

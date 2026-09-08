@@ -3,7 +3,8 @@
 #include "camera.h"        // world_point (a bolt's path is a list of them)
 #include "effect_player.h" // blend_mode + the baked effect blocks the spells compose
 
-#include "shared/game/direction.h" // the 8-way facing (same one the player turns by)
+#include "shared/game/direction.h"     // the 8-way facing (same one the player turns by)
+#include "shared/util/claude_testing.h" // DEF_CLAUDE_TESTING (the field-cell readout below)
 
 #include <cstdint>
 #include <functional>
@@ -167,6 +168,67 @@ public:
 
 	void update(double step_seconds);
 	void clear() { m_live.clear(); }
+
+	// --- PERSISTENT GROUND FIELDS (design/plans/ground_fields.md 8) ---------------------------------
+	//
+	// A field cell is the first thing here that is NOT fire-and-forget. Everything else this class plays
+	// is caused by a cast, lives for its own authored window and is never spoken of again; a field cell
+	// is a world object the SERVER owns - it is streamed in long after the cast that made it, it outlives
+	// that cast, and it is retired by a message rather than by running out. So it needs three things
+	// nothing else here needed: a KEY the server can name it by, an entry point into the middle of a
+	// repeating stage, and a way to retire ONE instance with or without its closing stage.
+	//
+	// ONE MESSAGE IS ONE TILE. The server owns the footprint, so a cell spawns exactly one instance per
+	// authored impact LAYER, on the tile it names. The layer's emitter PATTERN - `tiles`, `count`,
+	// `scatter`, `along_path` - is the LOCAL cast's footprint and is deliberately not replayed here: a
+	// five-cell Fire Wall would otherwise draw twenty-five flames, and the authored pattern and the
+	// server's cell list would be free to disagree about which tiles burn (spells.md 4.33). The pixel
+	// `offsets` anchor still applies - it nudges the art on its tile and states no footprint at all.
+	//
+	// `age_ms` PICKS THE STAGE: 0 means placed NOW and plays the opening stage; anything else joins the
+	// repeating stage MID-LOOP, which is what makes walking back into view of a burning wall correct
+	// instead of replaying its ignition. `remaining_ms` is a DISPLAY HINT and is clamped, never trusted -
+	// it is data the client did not author (design/effects/staged.md 10).
+	//
+	// A cell landing where the same effect already burns ADOPTS that instance rather than laying a second
+	// one, exactly as a local cast does (staged.md 10a): the tile's fire belongs to whoever placed it
+	// last, and it resumes at the same point in its loop so re-igniting stays invisible. A duplicate of a
+	// cell already live is ignored outright - re-sending it must never restart the fire.
+	void place_field_cell(std::uint32_t cell_id, std::uint32_t field_id, std::string_view spell_id,
+	                      double world_x, double world_y, std::uint32_t age_ms,
+	                      std::uint32_t remaining_ms);
+	// Retire ONE cell. `play_outro` runs the layer's closing stage from the top of the loop it is in;
+	// false drops the instance on the spot.
+	//
+	// THE CALLER'S CHOICE IS THE VANISH REASON AND NOTHING ELSE. An expiry (or an early removal) is the
+	// hazard ENDING and plays the outro; leaving the interest area is the OBSERVER moving, and playing an
+	// outro for that would show a wall dying while it is still burning. That distinction is why the
+	// vanish carries a reason at all where a ground item's does not - an icon has no outro to suppress.
+	void retire_field_cell(std::uint32_t cell_id, bool play_outro);
+	// Is this cell currently alive here? False once it has been retired, including while its outro is
+	// still drawing - the outro is a dying sprite, not a cell the server can still name.
+	[[nodiscard]] bool has_field_cell(std::uint32_t cell_id) const;
+
+#ifdef DEF_CLAUDE_TESTING
+	// What a live field cell IS right now, for the agent bridge. A field's whole correctness is invisible
+	// to a screenshot: "joined mid-loop rather than replaying the intro" and "still in its repeating
+	// stage" are statements about WHICH FRAME of WHICH STAGE is showing, and a capture of a fire cannot
+	// answer either. This reports the same numbers the draw reads, so a test asserts on them directly.
+	struct field_cell_report
+	{
+		std::uint32_t cell_id = 0;
+		std::uint32_t field_id = 0;
+		std::string effect;      // the baked effect this cell draws
+		int tile_x = 0;
+		int tile_y = 0;
+		int frame = -1;          // the absolute sheet frame showing now (-1 = not begun / finished)
+		int stage_index = -1;    // which plan stage it sits in (0 = the opening one); -1 = unstaged
+		bool repeating = false;  // true while it is inside the stage that holds
+		double life_seconds = 0.0;
+		double hold_seconds = 0.0; // the repeating stage's effective length (from the wire, clamped)
+	};
+	[[nodiscard]] std::vector<field_cell_report> field_cells() const;
+#endif
 
 	// World-layering seam (mirrors effect_player): each live effect instance is a world drawable the in-game
 	// screen interleaves into its depth-sorted world pass, so a bolt/burst is occluded by nearer objects and
@@ -571,6 +633,26 @@ private:
 		std::string impact_sound;
 		std::uint32_t seed = 0;      // per-instance shape seed (a beam re-rolls from seed ^ flicker step)
 		int layer_order = 0;         // this layer's index in its authored group; the world pass's tie-break
+		// --- a persistent GROUND FIELD cell, and 0 on everything else ---------------------------------
+		// The server's key for this tile of the hazard, and the field it belongs to. It is what makes a
+		// field instance addressable at all: every other instance here is spawned and forgotten, and the
+		// only way to reach one again is to name it. Carried ON THE INSTANCE rather than in a side map so
+		// there is no second container for update()'s erase to invalidate - the same reason
+		// refresh_tile_instance scans rather than indexes.
+		std::uint32_t field_cell_id = 0;
+		std::uint32_t field_id = 0;
+		// HOW LONG THE REPEATING STAGE HOLDS, when the wire said so instead of the author. Negative means
+		// "the layer's own authored plan stands", which is every instance that is not a field cell.
+		//
+		// It has to be per INSTANCE and not per layer: the layer is shared configuration (one
+		// `effect_layer` serves every cell of every cast of that spell), and two cells of the same wall
+		// legitimately hold for different lengths - the server jitters each cell's expiry so a wall dies
+		// raggedly. Writing it onto the layer would make the last cell placed re-time all the others.
+		double hold_override = -1.0;
+		// Suppress this instance's begin-edge sounds. A field is ONE event however many tiles it covers,
+		// and a cell streamed in was already burning before we could see it - replaying its ignition
+		// sound on arrival is the audible half of replaying its ignition frames.
+		bool silent = false;
 		// THE BOLT'S GEOMETRY, BUILT ONCE PER FRAME AND READ TWICE - by the light that runs along the
 		// channel, and by the draw. It used to be rebuilt inside the draw from a seeded RNG and kept
 		// nowhere, which meant the light declaration (which runs first) could not see it at all; that is
@@ -589,7 +671,14 @@ private:
 	// source of truth - do not re-derive playback anywhere else.
 	//
 	// The layer's total on-screen play time.
-	[[nodiscard]] double layer_total_seconds(const effect_layer& layer) const;
+	//
+	// `hold_override` replaces the AUTHORED length of the repeating stage with one the wire supplied (a
+	// ground field's; see live_fx::hold_override). Negative keeps the authored plan, which is every
+	// caller that is not a field cell. It is an explicit argument at every call site rather than a
+	// default, because the four playback consumers must never be able to answer this differently: a
+	// consumer that silently took the authored 30 s while its neighbours took the wire's 6 s would draw
+	// past the end or retire mid-draw, which is the exact failure this trio exists to prevent.
+	[[nodiscard]] double layer_total_seconds(const effect_layer& layer, double hold_override) const;
 	// How far through its flight an instance is, 0 at launch and 1 on arrival (1 for anything that
 	// does not travel). The one place that decides it, so the ground position and the height can
 	// never disagree about where in its travel the instance currently is.
@@ -601,7 +690,16 @@ private:
 	// high the effect currently is - the pair to instance_ground.
 	[[nodiscard]] double instance_elevation(const live_fx& fx, double life) const;
 	// The absolute sheet frame this layer shows at `life` seconds, or nullopt once it has finished.
-	[[nodiscard]] std::optional<int> layer_frame_at(const effect_layer& layer, double life) const;
+	// `hold_override` means what it means on layer_total_seconds.
+	[[nodiscard]] std::optional<int> layer_frame_at(const effect_layer& layer, double life,
+	                                                double hold_override) const;
+#ifdef DEF_CLAUDE_TESTING
+	// Which stage of the plan `life` sits in, and whether that stage is the repeating one. -1 when the
+	// layer is unstaged or the plan has already run out. A READOUT, not a fifth playback consumer: the
+	// draw asks layer_frame_at, which walks the same plan by the same rule.
+	[[nodiscard]] int layer_stage_at(const effect_layer& layer, double life, double hold_override,
+	                                 bool& repeating) const;
+#endif
 	// The layer's repeating stage, if it has one: where that stage begins in the plan and how long one
 	// loop of it lasts. False when nothing repeats (or the cycle is degenerate). Shared by the two
 	// places that need it - reading an instance's loop phase, and restoring that phase on a refresh -
@@ -609,12 +707,27 @@ private:
 	[[nodiscard]] bool repeating_cycle(const effect_layer& layer, double& stage_start, double& cycle) const;
 	// How far into its repeating stage's current cycle an instance at `life` sits.
 	[[nodiscard]] double burn_cycle_offset(const effect_layer& layer, double life) const;
+	// Round `seconds` UP to a whole number of `cycle`s. The authored hold is rounded the same way at load
+	// (see resolve_plan), so the closing stage always takes over from the TOP of a loop rather than
+	// part-way through a frame - and the time-based total can never disagree with the frame-based walk.
+	// A wire-supplied hold has to obey the same rule or a streamed-in fire would die mid-flicker.
+	[[nodiscard]] static double round_up_to_cycles(double seconds, double cycle);
+	// The live instance of `layer`'s EFFECT already playing on that tile, or nullptr. Matched on the
+	// effect and not the layer, so a Fire Wall landing across a Fire Pillar finds it - what shares a tile
+	// is the fire itself, whichever spell laid it. Shared by the local one_per_tile refresh and by a
+	// field cell's placement, so the two can never disagree about what "already burning here" means.
+	[[nodiscard]] live_fx* find_tile_instance(const effect_layer& layer, double world_x, double world_y);
 	// For a one_per_tile layer: if this effect is already burning on that tile, hand it to THIS layer
 	// with a full life again and report true, so the caller spawns nothing. The tile's fire belongs to
 	// whoever placed it last - it adopts that spell's duration and look - but resumes at the same point
 	// in its loop, so it does not visibly restart.
 	[[nodiscard]] bool refresh_tile_instance(const effect_layer& layer, int layer_order, double world_x,
 	                                        double world_y);
+	// Re-point a live instance at `layer` and resume it at the same point in its loop, returning the
+	// loop phase it resumed at. The whole of "the tile's fire belongs to whoever placed it last" -
+	// refresh_tile_instance is this plus the tile search, and a field cell needs the phase back so it can
+	// size its own hold from it.
+	double adopt_instance(live_fx& fx, const effect_layer& layer, int layer_order) const;
 	// Resolve one [a, b] whole-tile step to a ground-pixel offset. World space (facing_space false) takes
 	// the step as-is; facing space reads it as `a` steps FORWARD plus `b` steps RIGHT of `dir`. Shared by
 	// the emitter pattern (which places an impact around one aim point) and the volley spread (which

@@ -124,6 +124,38 @@ inline constexpr int max_strike_count = 256;
 // A strike near the edge of the box therefore splashes INWARD only. Nothing wraps and nothing extends.
 // The map bound still applies on top of this, the way it always has for a footprint tile.
 
+// --- PERSISTENT GROUND FIELDS (world.db migration 0093; design/plans/ground_fields.md 7) ---
+//
+// The SHAPE an outcome_kind::place_field row lays on the ground. `field_shape` 0 is "not a field" and is
+// what EVERY row written before 0093 carries, which is what makes the five new columns inert on the whole
+// existing catalogue by construction rather than by inspection.
+//
+// THESE NUMBERS ARE **NOT** Magic.cfg's Value11 AND MUST NOT BE NAMED OFF IT (sql agent, 2026-09-07).
+// Value11 is 1 = wall, 2 = field; this column is 1 = RECT, 2 = WALL - inverted. ground_fields.md 7 claims
+// the column "mirrors Value11 one for one" and that sentence is simply wrong; the plan's own decoding
+// table in section 2 contradicts it, and world.db 0093's header carries the correction. Anyone
+// transcribing the 1999 config into these constants will get both shapes backwards.
+inline constexpr int field_shape_none = 0;  // not a field - every row that predates migration 0093
+inline constexpr int field_shape_rect = 1;  // field_width x field_height, centred on the aim
+inline constexpr int field_shape_wall = 2;  // field_width cells laid ACROSS the cast direction
+
+[[nodiscard]] inline constexpr bool is_known_field_shape(int shape)
+{
+	return shape == field_shape_none || shape == field_shape_rect || shape == field_shape_wall;
+}
+
+// THE MOST CELLS ONE PLACEMENT MAY PUT ON THE GROUND (ground_fields.md 9). Not a game rule - a bound on
+// the WIRE. Every cell is its own ground_field_appeared, so a mis-authored 40x40 would be 1600 messages
+// to every observer in range, at 24 bytes each, in one frame. 64 is a Cloud Kill's 25 with room to spare
+// and is far past anything the six seeded spells author.
+//
+// IT IS ENFORCED AT PLACEMENT, not by clamping the authored width and height at load. Clamping the
+// dimensions would have to pick which of the two to shrink, and there is no honest answer for a 40x40 -
+// "the first 64 tiles it reached" is at least a shape a reader can recognise as truncated. The LOADER
+// still warns when width x height exceeds this, so the fault is named at boot rather than discovered as a
+// field that is mysteriously the wrong size.
+inline constexpr int max_field_cells = 64;
+
 // THE DAMAGED AREA'S HALF-EXTENT, as ONE named expression rather than a `std::max` open-coded wherever a
 // footprint is needed. Both numbers are authored, neither is derived from the other, and the box is
 // simply the wider reach of the two: the scatter when the strikes spread further than they splash, the
@@ -391,6 +423,41 @@ struct spell_outcome_def
 	// caught in a splash tile pays roll x splash_pct x share, in that order, and the resolution record
 	// prints both terms so "why did I take 2" stays answerable from one line.
 	int splash_damage_pct = splash_damage_pct_fallback; // 0..100 (schema CHECK), clamped again at load
+	// --- PERSISTENT GROUND FIELDS (world.db migration 0093; ground_fields.md 7) ---
+	//
+	// READ BY outcome_kind::place_field AND BY NOTHING ELSE. All five default to the "not a field" state,
+	// which is what every pre-0093 row carries, so the whole existing catalogue is untouched by their
+	// existence rather than merely unchanged in practice.
+	int field_shape = field_shape_none; // field_shape_rect / field_shape_wall; 0 = not a field
+	// FULL TILE COUNTS, NOT HALF-EXTENTS, and this is the ONLY place in this schema where that is true.
+	// `radius`, `scatter_radius`, `area_x_tiles` and every other area number here is a half-extent; these
+	// two are counts, because "a five-tile wall" is how a wall is described and 5 is not expressible as a
+	// half-extent at all. Scoped to field_shape != 0 precisely so no other row's meaning moves - the same
+	// scoping that made this acceptable here and got it refused for the strike spells (spells.md 4.49).
+	//
+	// On a WALL, `field_width` is the number of cells across the cast direction and `field_height` is
+	// UNREAD. An even count cannot be centred exactly: the placer puts the extra cell on the positive
+	// side (width 4 -> offsets -1..+2), which is stated here because it is the only arbitrary choice in
+	// the geometry and it must not be re-decided differently by a future reader.
+	int field_width = 0;
+	int field_height = 0;
+	// WHICH "ONE PER TILE" BUCKET THIS FIELD OCCUPIES (ground_fields.md 6a). The client matches its live
+	// instances BY EFFECT and the server does not know effects, so a key of (tile, spell_id) would let a
+	// Fire Wall cast over a Fire Field draw ONE flame (they share fire_column_2) and tick TWICE - a
+	// player seeing one fire and taking two fires' damage. Fields that share an effect are authored to
+	// share a group, and the server's key is (map, tile, field_group).
+	//
+	// 0 IS A REAL GROUP, not "ungrouped". Two fields both left at the default therefore replace each
+	// other on a tile, which is the safe direction: the failure of a forgotten group is one field too
+	// few, never a stack of invisible ones.
+	int field_group = 0;
+	// THE OUTCOME SET APPLIED AT EACH CELL ON EACH TICK, as if that cell were the aim. 0 = none (the
+	// column is nullable and NULL reads as 0), which the boot validator refuses on a place_field row.
+	//
+	// A REFERENCE RATHER THAN NEW VOCABULARY: Fire Wall is one `damage` row, Poison Cloud is `damage`
+	// plus `apply_status` -> poison, Ice Storm is one `damage` at area_around_target radius 2. Nothing
+	// about a field needed a new outcome kind to describe what it does to you.
+	int field_outcome_set_id = 0;
 };
 
 // IS THIS OUTCOME MULTI-STRIKE? The one predicate the whole change is gated on, written once so the
@@ -437,7 +504,16 @@ struct spell_definition
 
 	int cast_ms = 0;            // wind-up; the caster is rooted for it
 	int cooldown_ms = 0;
-	int duration_ms = 0;        // how long a FIELD this spell places persists (0 for a plain cast)
+	// `spells.duration_ms` IS RETIRED AND IS DELIBERATELY NOT LOADED (world.db 0093's header; ground_fields.md
+	// 7). Migration 0055 wrote it as "how long a FIELD this spell places persists", which is exactly the
+	// number persistent ground fields needed - and it was the wrong column for it. A LIFETIME BELONGS ON THE
+	// PLACEMENT OUTCOME, spell_outcomes.duration_ms, where a rider's duration already lives, where the table
+	// CHECK already guards it, and where one cast placing two fields with different lifetimes is expressible
+	// at all. The column reads 0 on all 34 live rows, so nothing was ever using it.
+	//
+	// The COLUMN still exists - SQLite cannot drop or re-comment one without a table rebuild - so this
+	// absence is the only thing stopping it being picked up again by someone who sees it in the table and
+	// assumes it means what 0055 said. Do not re-add the read.
 	// THE BEAT RAMP, per spell (world.db migration 0066; design/plans/spells.md 4.45). Milliseconds of
 	// schedule per tile of distance from the caster, so a tile `reach` away is due at reach * this.
 	//
@@ -591,6 +667,18 @@ public:
 	// with a BINARY compare against a lowercase-only column, so a capitalization drift cannot occur).
 	[[nodiscard]] const spell_definition* definition_of_name(std::string_view spell_name) const;
 	[[nodiscard]] const status_effect_definition* status_of(int status_effect_id) const;
+	// ONE OUTCOME SET BY ID, in (ordinal, id) order - the same list a spell naming that set holds.
+	// nullptr when the set has no surviving rows.
+	//
+	// IT EXISTS FOR PERSISTENT GROUND FIELDS AND NOTHING ELSE (ground_fields.md 7). A place_field row
+	// names `field_outcome_set_id`, a set that no spell need own, and the field applies that whole set at
+	// each cell on each tick. Every other consumer reaches its outcomes through spell_definition::outcomes
+	// and has no reason to look a set up by number.
+	//
+	// THE CALLER COPIES WHAT IT NEEDS. A live field holds a SNAPSHOT of this vector taken at placement,
+	// for the reason pending_cast copies its spell: the catalog can be force-pushed out from under a
+	// 30-second hazard by a content edit, and a field must go on applying what it was placed with.
+	[[nodiscard]] const std::vector<spell_outcome_def>* outcome_set(int set_id) const;
 
 	[[nodiscard]] std::size_t definition_count() const { return m_spells.size(); }
 	[[nodiscard]] std::size_t status_count() const { return m_statuses.size(); }
@@ -599,6 +687,10 @@ private:
 	std::unordered_map<int, spell_definition> m_spells;             // by spells.id
 	std::unordered_map<std::string, int> m_by_name;                 // spell_name -> spells.id
 	std::unordered_map<int, status_effect_definition> m_statuses;   // by status_effects.id
+	// EVERY outcome set, kept past load rather than discarded with the loader's local. A spell copies the
+	// set it names into its own `outcomes`; this is the only way to reach a set that no spell owns, which
+	// is exactly what a field's payload set is.
+	std::unordered_map<int, std::vector<spell_outcome_def>> m_outcome_sets; // by spell_outcome_sets.id
 };
 
 } // namespace hb::server

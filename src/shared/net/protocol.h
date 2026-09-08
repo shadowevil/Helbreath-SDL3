@@ -124,10 +124,30 @@ enum class message_id : std::uint16_t
 	// left the server holding a rooted, armed caster whose next arm request was silently dropped. An arm
 	// now ends only when the player ends it, by moving, by cancelling, or by casting.
 	//
-	// Ids verified free against this enum before being written into 4.35: the assigned run stops at
-	// 0x00C4 and resumes at 0x00D0, so 0x00C5-0x00CF are unused. (0x00BA stays permanently dead.)
+	// Ids verified free against this enum before being written into 4.35: the assigned run stopped at
+	// 0x00C4 and resumed at 0x00D0, so 0x00C5-0x00CF were unused AT THAT MOMENT.
+	//
+	// THAT SENTENCE WENT STALE THE INSTANT IT WAS WRITTEN, and it is corrected here rather than left to
+	// mislead the next reader: the two lines DIRECTLY BELOW IT take 0x00C5 and 0x00C6, so the claim was
+	// already false about the very ids the paragraph was introducing. Re-grepped 2026-09-07 for the
+	// ground fields below: the run now stops at 0x00C8 and resumes at 0x00D0, so 0x00C9-0x00CF are the
+	// free ones. (0x00BA stays permanently dead - see the block above.)
+	//
+	// The rule this is an example of: a "these ids are free" comment is a MEASUREMENT with a date, not a
+	// property of the enum. State when it was taken and re-take it before trusting it.
 	spell_cancel_request = 0x00C5,  // client: drop whatever I have armed (right-click / any local abandon)
 	spell_cast_cancelled = 0x00C6,  // server: <caster>'s armed cast ended without firing - retract the circle
+	// PERSISTENT GROUND FIELDS (design/plans/ground_fields.md 8 - a client <-> server contract, frozen
+	// before either side was written). A field is a STREAMED WORLD OBJECT, not a beat: a beat is a
+	// one-shot render event with no lifetime and no re-send, so a player who walks into view ten seconds
+	// after the cast would receive nothing - invisible to exactly the observer the mechanic exists for.
+	// The pattern is ground_item_appeared / _vanished plus stream_ground_items, one level up.
+	//
+	// PER CELL, NOT PER FIELD. A field straddling the interest-area edge has cells in and out, so a
+	// per-field message would be all-or-nothing AND would have to re-send the whole list every time one
+	// cell expired. Cost: 25 messages of 24 bytes for a Cloud Kill, comparable to a loot drop.
+	ground_field_appeared = 0x00C7, // server: a field cell is burning here - on placement AND on stream-in
+	ground_field_vanished = 0x00C8, // server: a known field cell is gone (expired / removed / left the AOI)
 	// client cache (design/plans/partial/cache-system.md): the client hash-validates its locally cached copies of
 	// server-authored static content and pulls only what changed. Handshaken once per loading phase (login
 	// for char-select resources, world-enter for in-world resources); the server can also push a fresh copy
@@ -2378,6 +2398,60 @@ struct entity_status_effects
 
 	[[nodiscard]] message serialize() const;
 	[[nodiscard]] static std::optional<entity_status_effects> deserialize(const message& received);
+};
+
+// --- PERSISTENT GROUND FIELDS (design/plans/ground_fields.md 8; frozen with the client 2026-09-07) ---
+//
+// Server -> client: ONE BURNING CELL of a placed field. Sent on PLACEMENT and on STREAM-IN, as the same
+// message - which is the whole reason `age_ms` exists. Nothing here is a request; a field is entirely
+// server-owned and the client renders what it is told.
+//
+// THE DEFINITION DOES NOT RIDE THE WIRE. `spell_id` names the spell and the client resolves its
+// `display_id` from its own spells cache row - the identical rule ground_item_appeared follows for an
+// item's icon. Never pre-resolve a display key or a localized name server-side.
+struct ground_field_appeared
+{
+	static constexpr message_id id = message_id::ground_field_appeared;
+
+	std::uint32_t field_cell_id = 0; // keys the client's live-instance registry; unique per CELL
+	std::uint32_t field_id = 0;      // the placement all these cells belong to (shared by its cells)
+	std::int16_t x = 0;              // tile position of this one cell
+	std::int16_t y = 0;
+	std::uint16_t spell_id = 0;      // world.db spells(id) - the client resolves display_id from its cache
+	// HOW LONG THIS CELL HAS ALREADY BURNED. 0 = placed NOW, so the intro stage plays; non-zero = the
+	// observer is arriving late and the instance must be entered mid-loop at this offset. This is 1999's
+	// `bIsEvent` boolean done honestly with a number, and it is the reason placement and stream-in can be
+	// one message instead of two.
+	std::uint32_t age_ms = 0;
+	// A DISPLAY HINT, NEVER A TIMER. The server decides when a cell dies and says so with
+	// ground_field_vanished; this only lets the client size a hold stage so the art does not visibly loop
+	// past the end. Clamp it, do not trust it.
+	//
+	// BOTH OF THESE ARE u32 AND THAT IS DELIBERATE. 30 s fits in a u16, and that is EXACTLY the reasoning
+	// that shipped entity_status_effects' remaining_ms as a u16 and made every status past ~65 s report a
+	// wrong countdown (design/plans/spells.md 4.41). The two extra bytes cost nothing next to being wrong.
+	std::uint32_t remaining_ms = 0;
+	// PRESENTATION ONLY, and 0 when the caster is gone. A field outlives its caster - it keeps burning
+	// and keeps ticking after they log out - so this can never be a lookup the client depends on.
+	std::uint32_t caster_id = 0;
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<ground_field_appeared> deserialize(const message& received);
+};
+
+// Server -> client: a known field cell is gone. `reason` is hb::shared::game::field_vanish_reason and
+// it is the field that ground_item_vanished did not need: an icon has no outro, a fire does, and
+// playing the outro for a cell that merely left the interest area shows a wall dying while it is still
+// burning behind you.
+struct ground_field_vanished
+{
+	static constexpr message_id id = message_id::ground_field_vanished;
+
+	std::uint32_t field_cell_id = 0;
+	std::uint8_t reason = 0; // hb::shared::game::field_vanish_reason: 0 expired, 1 removed, 2 left the AOI
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<ground_field_vanished> deserialize(const message& received);
 };
 
 //============================================================================

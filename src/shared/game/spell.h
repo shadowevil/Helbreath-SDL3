@@ -188,6 +188,35 @@ enum class outcome_kind : std::uint16_t
 	summon = 9,
 	teleport = 10,
 	resurrect = 11,
+	// PLACE A PERSISTENT GROUND FIELD (design/plans/ground_fields.md; world.db migration 0093). The six
+	// 1999 type-14 spells - Fire Wall, Fire Field, Poison Cloud, Spike Field, Ice Storm, Cloud Kill -
+	// leave a hazard on the map that outlives the cast and acts on whoever is standing in it.
+	//
+	// IT IS THE ONLY OUTCOME THAT PLACES SOMETHING WITH A LIFETIME, and that is why it is a kind rather
+	// than a flag on `damage`: the row carries a SHAPE (spell_outcomes.field_shape / field_width /
+	// field_height), a LIFETIME and a CADENCE (its own duration_ms / tick_ms), and a REFERENCE to the
+	// outcome set applied at each cell on each tick (field_outcome_set_id). None of those mean anything
+	// on any other kind, and every one of them is inert while field_shape is 0 - which is what every row
+	// written before migration 0093 carries.
+	//
+	// THE RESOLVER'S ONLY ENTRY IS `kind == place_field`, so a world.db that has the five columns but no
+	// row carrying 12 places nothing. Schema may therefore land ahead of this binary safely.
+	place_field = 12,
+};
+
+// WHY A GROUND-FIELD CELL WENT AWAY (ground_field_vanished.reason, design/plans/ground_fields.md 8).
+// A shared enum code for the same reason spell_hit_result is one: it rides the wire and the client
+// turns it into behaviour rather than text.
+//
+// THE CLIENT BEHAVIOUR IS THE WHOLE POINT OF THE FIELD EXISTING. A ground item needed no such code
+// because an icon has no outro; a field's art has one, and playing it at the wrong moment is a lie:
+// `expired` plays the outro, `left_area` must drop the instance with NO outro at all, or walking away
+// from a burning wall plays it dying while it is still burning behind you.
+enum class field_vanish_reason : std::uint8_t
+{
+	expired = 0,     // the cell's lifetime ran out - play the outro
+	removed = 1,     // taken off the tile early (a newer field of the same group replaced it)
+	left_area = 2,   // it is still burning; it simply left this observer's interest area - no outro
 };
 
 // WHICH VITAL POOL an outcome moves (world.db spell_outcomes.pool, migration 0058). Without it

@@ -14,6 +14,9 @@
 - A training dummy that cannot be killed, so you can practise on something that stays put.
 - Speech appears in a proper bubble now - a panel with a tail pointing at whoever spoke.
 - The ornate damage-number lettering is a Graphics setting you can turn on and off, instead of an undocumented key that changed it by accident.
+- **Six lingering field spells.** Fire Wall, Fire Field, Poison Cloud, Spike Field, Ice Storm and Cloud Kill leave a hazard on the ground that burns for thirty seconds and harms whoever is standing in it, tile by tile, once a second. Walk in and it hurts you; walk out and it stops. They stack by kind, so a fire field laid over a poison cloud leaves both ticking, while a second fire replaces the first.
+- A field placed out of sight keeps burning while you are away, and joins its animation mid-flame when you come back into view rather than restarting from the ignition.
+- A field outlives its caster. Lay one down, walk off, and it keeps burning without you.
 
 **Fixed**
 - **A spell arrives when it looks like it should.** A bolt used to sit invisible for up to a second and only then set off, so distance was paid twice and the damage landed before the projectile did. It now leaves on your click, crosses the ground at the speed it was drawn for, and strikes exactly when it arrives.

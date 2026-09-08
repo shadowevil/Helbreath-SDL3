@@ -278,6 +278,23 @@ bool run_self_test(const map_service& maps)
 	// what they were before the maps, since neither was asked to move.
 	check(world_runtime::self_test_regen_stat_weighting(), "passive regen stat weight maps");
 
+	// Persistent ground fields (design/plans/ground_fields.md): the placement geometry, the stacking key,
+	// the per-sweep straddle cap and the two new wire messages. Every rule here fails INVISIBLY in play,
+	// which is the whole reason they are pinned rather than played:
+	//
+	//   a wall laid ALONG the cast instead of across it is still five tiles of fire that still burns
+	//   people, and the client draws its half from the same direction - so the picture and the damage
+	//   would describe two different lines with nothing on screen to say so;
+	//   field_width read as a HALF-EXTENT makes a 3x3 cloud lay a 7x7, which still looks like a cloud;
+	//   the "one per tile" key keyed by spell id instead of group draws ONE flame and ticks TWICE;
+	//   the straddle cap keyed by cell instead of field prevents nothing at all;
+	//   and age_ms / remaining_ms narrowed back to u16 would report a wrong countdown past ~65 s, which is
+	//   the exact fault spells.md 4.41 already shipped once.
+	//
+	// It also pins the EMPTY beat schedule, which this feature makes a normal case for the first time -
+	// and whose failure mode is a malformed message rather than a wrong number.
+	check(world_runtime::self_test_ground_field_rules(), "persistent ground field rules");
+
 	log::info("world self-test {}", ok ? "PASSED" : "FAILED");
 	return ok;
 }

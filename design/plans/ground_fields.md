@@ -187,8 +187,18 @@ six ship.
     ALTER TABLE spell_outcomes ADD COLUMN field_outcome_set_id INTEGER REFERENCES spell_outcome_sets(id);
 
 - `field_shape` 0 = not a field, **1 = rect** (`field_width` x `field_height` centred on the aim),
-  **2 = wall** (`field_width` cells ACROSS the cast direction). Mirrors Value11 one for one so the
-  transcription is checkable.
+  **2 = wall** (`field_width` cells ACROSS the cast direction).
+
+  **THE NUMBERING IS INVERTED AGAINST `Value11`, NOT a mirror of it.** An earlier draft of this line
+  claimed it "mirrors Value11 one for one so the transcription is checkable" - that was WRONG, and it
+  contradicted this plan's own decoding table in section 2. `Game.cpp:19554` is unambiguous: 1999 is
+  **1 = wall, 2 = field**; ours is **1 = rect, 2 = wall**. The conversion is `1 <-> 2`, every time.
+
+  This is the most dangerous kind of error the content migration can inherit, because BOTH values are
+  legal in both schemes: transcribing `Value11` straight across turns Fire Wall (`1 1 2`) into a rect
+  and Fire Field (`1 2 1`) into a wall, and each still resolves and draws without looking broken. The
+  shape ASSIGNMENTS in the seed table below are correct as written (Fire Wall is the only wall); it was
+  only the claim about the numbering that was false. Do not name a constant after `Value11`.
 - `field_width` / `field_height` are **FULL tile counts, not half-extents** - the user's addition,
   scoped to `field_shape != 0`, so every other row's half-extent meaning is untouched. That scoping is
   exactly why it is acceptable here and was refused for the strike spells (4.49 BLOCKER 1).
@@ -229,13 +239,27 @@ applies `field_outcome_set_id`'s whole set as if the cell were the aim. No new o
 |---|---|---|---|---|---|
 | Fire Wall | wall | 5 x 1 | 1 | `1-6` | - |
 | Fire Field | rect | 3 x 3 | 1 | `1-6` | - |
-| Poison Cloud | rect | 3 x 3 | 2 | `1-6` | poison 15 |
-| Cloud Kill | rect | 5 x 5 | 2 | `1-8` | poison 40 |
+| Poison Cloud | rect | 3 x 3 | 2 | `1-6` | poison **12** |
+| Cloud Kill | rect | 5 x 5 | 2 | `1-8` | poison **18** |
 | Spike Field | rect | 5 x 5 | 3 | `2-8` | - |
 | Ice Storm | rect | 1 x 1 | 4 | `8-14` (3d3+5), area radius 2 | freeze |
 
 All six: `duration_ms 30000`, `tick_ms 1000`, `beat_step_ms 0` (4.51 - nothing flies), `emits_beats 0`
 on the placement row (the cells are the picture), ground-aimed, INT and mana straight from `Magic.cfg`.
+
+**THE POISON RIDERS ABOVE ARE CONVERTED, NOT TRANSCRIBED.** `Magic.cfg`'s `Value5` says 15 and 40 for
+these two, and an earlier draft of this table repeated those numbers unchanged. They are 1999 poison
+LEVELS ON A TWELVE-SECOND TICK (`DEF_POISONTIME = 12000`, `Game.h:67`). Migration 0088 re-based our
+poison onto a ONE-SECOND tick and converted the same pair for the Poison and Mass Poison spells - 15 ->
+12 and 40 -> 18 - so these two land on exactly those magnitudes and now match the live `poison` /
+`mass_poison` rows byte for byte.
+
+Transcribing 15 and 40 would have given Cloud Kill ~1517 total against a 1067 HP warrior. It is the
+same fault class as the `damage_type` renumber that silently made Magic Protection mitigate nothing
+(0078, fixed by 0080, hard rule 9's motivating case): **a number that stayed still while the thing
+underneath it moved.** No validator can catch it, because the value is wrong but correctly named.
+Line 75 of this plan states 15 and 40 as 1999's raw `Value5` and remains true - do not "restore" them
+here from it.
 
 **Spike Field's 1999 shape is a step-on trigger, not a tick.** Seeding it as a 1 Hz tick is a
 deliberate improvement - standing on spikes hurts, and creatures trigger it where 1999's never did.
@@ -299,8 +323,21 @@ wire.
 If EVERY cell is refused the mana is already spent and the cast does nothing, as in 1999. **Log it;
 send no notice** - the gates already passed and an `action_notice` after the fact reads as a bug.
 
-**Criminal branding: keep OUR rule.** 1999 branded at placement, per tile, before anything was in the
-field. We brand on the hit. A real PvP divergence, recorded rather than discovered.
+**Criminal branding: keep OUR rule, which is BRAND ON THE KILL** (user, 2026-09-07, correcting an
+earlier draft of this section that said "we brand on the hit" - that was wrong about our own system).
+1999 branded at PLACEMENT, per tile, before anything was standing in the field. We do not brand on
+contact at all: a blow only records an aggression mark (`note_pvp_aggression`), which exists solely to
+decide the self-defense exemption later, and the brand is applied in `judge_player_kill` when someone
+actually dies.
+
+**A field therefore needs no branding code of its own.** Its tick routes damage through
+`apply_health_delta` like every other damage source, so the aggression mark and the kill judgement both
+happen already. The requirement is the negative one: do NOT add a per-tick or per-placement brand, and
+do NOT bypass the shared damage path to apply field damage. A field that kills brands its caster; a
+field somebody merely walks through does not.
+
+The divergence from 1999 worth recording is that theirs branded before any harm occurred and ours
+brands only on a death - so standing a wall in a doorway is not itself a crime here.
 
 **The wall's direction is `direction_to`, not `cGetNextMoveDir`** - `staged.md:117-120` already settled
 this and it binds the server: the drawn pattern and the damaged pattern are the same list.

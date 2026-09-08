@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <map>
+#include <unordered_set>
 #include <utility>
 
 namespace hb::server
@@ -113,11 +114,99 @@ namespace game = hb::shared::game;
 		return {};
 	case game::outcome_kind::satiate_hunger:
 		return "satiate_hunger is an ITEM outcome - no spell feeds you";
+	case game::outcome_kind::place_field:
+		// --- THE FIELD GATE, HALF OF IT (ground_fields.md 7 / 9; hard rule 9: invalid authored data is
+		// logged and DISABLED, never silently accepted) ---
+		//
+		// This half is everything answerable from the row alone. The other half - that the referenced
+		// payload set exists and that its rows use a target a field can honour - needs every set to have
+		// been read first, so it runs as a second pass once outcomes_by_set is built.
+		//
+		// ALL FOUR ARE MANDATORY BECAUSE EACH ONE ALONE MAKES THE FIELD A SILENT NOTHING: no shape places
+		// no cells, no duration places cells that die on the tick they were born, no cadence places cells
+		// that never fire, and no payload set places a hazard that does nothing to anyone standing in it.
+		// Every one of those looks like an authored, working spell from the table.
+		if (!is_known_field_shape(outcome.field_shape))
+		{
+			return "place_field names an unknown field_shape (1 = rect, 2 = wall)";
+		}
+		if (outcome.field_shape == field_shape_none)
+		{
+			return "place_field with field_shape 0 - it would place no cells at all";
+		}
+		if (outcome.field_width <= 0)
+		{
+			return "place_field with no field_width (it is a FULL tile count, not a half-extent)";
+		}
+		if (outcome.field_shape == field_shape_rect && outcome.field_height <= 0)
+		{
+			return "place_field rect with no field_height (a wall leaves it unread; a rect may not)";
+		}
+		if (outcome.duration_ms <= 0)
+		{
+			return "place_field without a duration_ms - the field's LIFETIME lives on this row, never on "
+			       "spells.duration_ms (retired by world.db 0093)";
+		}
+		if (outcome.tick_ms <= 0)
+		{
+			return "place_field without a tick_ms - a field that never ticks harms nobody";
+		}
+		if (outcome.field_outcome_set_id == 0)
+		{
+			return "place_field without a field_outcome_set_id - nothing to apply at its cells";
+		}
+		return {};
 	case game::outcome_kind::teleport:
 	case game::outcome_kind::resurrect:
 		return {}; // shape-valid; the resolver refuses the kinds it has not implemented yet
 	default:
 		return "unknown outcome kind";
+	}
+}
+
+// --- THE SECOND HALF OF THE FIELD GATE: is one row legal INSIDE a field's payload set? ---
+//
+// A field applies its payload set at each CELL, as if that cell were the aim, once per tick for the
+// field's whole life. That is a fundamentally different context from a cast, and three things stop
+// meaning what they mean on a cast row:
+//
+//   THE CASTER-CENTRED AND ENTITY TARGETS have no anchor. A field has no caster standing anywhere near
+//   it (they may have logged out) and no named target; `caster`, `target_entity`, `area_around_caster`
+//   and `line_caster_to_target` all resolve against something that does not exist here, so a row using
+//   one would either resolve nothing or resolve somewhere arbitrary. Only `target_tile` (the cell) and
+//   `area_around_target` (a square around the cell) are expressible.
+//
+//   create_item IS AN ITEM DUPLICATION VECTOR, and this refusal is the one gate not in the plan's list
+//   (added here, reported to the PM). A 5x5 Cloud Kill is 25 cells ticking 30 times: a create_item
+//   payload would drop 750 items on the ground from one cast. Every other create_item path in this
+//   server fires ONCE per cast; nothing about "grant an item" survives being made periodic, and the
+//   failure is an economy fault rather than a wrong number.
+//
+//   place_field INSIDE A FIELD is a field that re-places itself every tick, forever. Refused for the
+//   obvious reason.
+//
+// Returns the reason the row cannot serve as a field payload, or an empty view when it can.
+[[nodiscard]] std::string_view field_payload_fault(const spell_outcome_def& outcome)
+{
+	switch (static_cast<game::outcome_target>(outcome.target))
+	{
+	case game::outcome_target::target_tile:
+	case game::outcome_target::area_around_target:
+		break;
+	default:
+		return "a field payload row may only target target_tile or area_around_target - a field has no "
+		       "caster and no named target to anchor anything else against";
+	}
+	switch (static_cast<game::outcome_kind>(outcome.kind))
+	{
+	case game::outcome_kind::create_item:
+		return "a field payload row may not create_item - a 5x5 field ticking 30 times would drop 750 "
+		       "items from one cast";
+	case game::outcome_kind::place_field:
+		return "a field payload row may not place_field - a field that re-places itself every tick never "
+		       "ends";
+	default:
+		return {};
 	}
 }
 
@@ -128,6 +217,7 @@ bool spell_service::load(hb::shared::db::database& world)
 	m_spells.clear();
 	m_by_name.clear();
 	m_statuses.clear();
+	m_outcome_sets.clear();
 
 	// the status catalog first - an outcome referencing a status that is not here is a dangling row, and
 	// SQLite's foreign key already forbids it, so this is only ever a completeness check for the resolver.
@@ -333,6 +423,20 @@ bool spell_service::load(hb::shared::db::database& world)
 				             "falloff at all (exactly the pre-splash behaviour), until world.db migration "
 				             "0084 is applied");
 			}
+			// THE GROUND-FIELD COLUMNS (migration 0093). Named as a group because they are only meaningful
+			// together and no one of them is recoverable from the others. Absent reads as the reader's own
+			// 0, which IS "not a field" - so unlike emits_beats or splash_damage_pct this fallback moves
+			// nothing at all, and the ONLY symptom is that a place_field row is dropped by the validator
+			// below for having no shape. That drop is already loud; this names the cause rather than
+			// leaving someone to read "place_field with field_shape 0" and go looking for a bad seed.
+			if (record.find("field_shape") == record.end())
+			{
+				log::warning("spells: world.db spell_outcomes has no 'field_shape' / 'field_width' / "
+				             "'field_height' / 'field_group' / 'field_outcome_set_id' columns - NO SPELL "
+				             "CAN PLACE A PERSISTENT GROUND FIELD, and every place_field row is dropped as "
+				             "shapeless, until world.db migration 0093 is applied "
+				             "(design/plans/ground_fields.md)");
+			}
 		}
 		spell_outcome_def outcome;
 		outcome.id = static_cast<int>(cell_int(record, "id"));
@@ -503,6 +607,44 @@ bool spell_service::load(hb::shared::db::database& world)
 			             splash_damage_pct_none, splash_damage_pct_full);
 		}
 
+		// --- PERSISTENT GROUND FIELDS (migration 0093; ground_fields.md 7) ---
+		//
+		// Read UNCLAMPED and floored at 0 only. There is no per-column ceiling to apply: the bound that
+		// matters is on the PRODUCT (how many cells reach the wire) and it is enforced at placement, where
+		// the shape is known and a truncation can be described. What is worth saying at BOOT is that a row
+		// authors more cells than a placement will ever lay - the placer's own note says it happened, but
+		// only when someone actually casts the spell, and a footprint that is quietly two thirds of what
+		// the table says is precisely the fault that never gets reported.
+		//
+		// field_shape is NOT range-checked here beyond the read: an unknown value is caught by the
+		// validator below, which DROPS the row. Repairing it to `rect` (the direction emits_beats and
+		// splash_damage_pct fall) would be wrong here - those two are presentation and arithmetic with a
+		// safe neutral value, whereas guessing a field's SHAPE lays real hazard cells in tiles nobody
+		// authored. A shapeless field is dropped, not guessed at.
+		outcome.field_shape = static_cast<int>(cell_int(record, "field_shape"));
+		outcome.field_width = std::max(0, static_cast<int>(cell_int(record, "field_width")));
+		outcome.field_height = std::max(0, static_cast<int>(cell_int(record, "field_height")));
+		outcome.field_group = std::max(0, static_cast<int>(cell_int(record, "field_group")));
+		// NULL reads as 0, which is the "no payload set" the validator refuses on a place_field row.
+		outcome.field_outcome_set_id = static_cast<int>(cell_int(record, "field_outcome_set_id"));
+		if (outcome.field_shape != field_shape_none)
+		{
+			// A WALL IS A LINE, so its cell count is its width alone; a rect is the product. Computed the
+			// way the placer computes it, so the warning cannot promise a size the placer does not lay.
+			const int authored_cells = outcome.field_shape == field_shape_wall
+			                               ? outcome.field_width
+			                               : outcome.field_width * outcome.field_height;
+			if (authored_cells > max_field_cells)
+			{
+				log::warning("spells: outcome {} authors a {} field of {} cell(s) - placement stops at {}, "
+				             "so the field will be TRUNCATED to the first {} tiles it reaches and will not "
+				             "be the shape this row describes. Every cell is its own wire message "
+				             "(design/plans/ground_fields.md 9)",
+				             outcome.id, outcome.field_shape == field_shape_wall ? "wall" : "rect",
+				             authored_cells, max_field_cells, max_field_cells);
+			}
+		}
+
 		const std::string_view fault = outcome_fault(outcome);
 		if (!fault.empty())
 		{
@@ -520,6 +662,66 @@ bool spell_service::load(hb::shared::db::database& world)
 		}
 		outcomes_by_set[static_cast<int>(cell_int(record, "set_id"))].push_back(std::move(outcome));
 	}
+	// --- THE FIELD GATE'S SECOND HALF: does each place_field row's PAYLOAD SET hold up? ---
+	//
+	// A SEPARATE PASS BECAUSE IT IS A CROSS-SET QUESTION. outcome_fault() sees one row at a time and
+	// cannot answer "does set 41 exist and is every row in it legal for a field", because set 41 may not
+	// have been read yet when the place_field row naming it goes past. Only here is every set known.
+	//
+	// THE PLACEMENT ROW IS DROPPED, NOT THE PAYLOAD. The payload rows are legal outcomes in their own
+	// right - they might also be some other spell's ordinary outcome set - so the invalid thing is the
+	// REFERENCE, and dropping the reference is what disables the field. Hard rule 9: logged and disabled,
+	// never silently accepted, and never resolved wrong.
+	// READ-ONLY FIRST, THEN ERASE, and the split is not tidiness: a place_field row may name its OWN set
+	// as its payload (an authoring mistake, and one field_payload_fault would catch - it holds a
+	// place_field row). Deciding and erasing in one std::erase_if would have the predicate reading the
+	// very vector remove_if is shuffling. Collecting the ids first makes the self-reference case a plain
+	// refusal instead of undefined behaviour.
+	{
+		std::unordered_set<int> drop_ids;
+		for (const auto& [set_id, list] : outcomes_by_set)
+		{
+			for (const spell_outcome_def& outcome : list)
+			{
+				if (static_cast<game::outcome_kind>(outcome.kind) != game::outcome_kind::place_field)
+				{
+					continue;
+				}
+				const auto payload = outcomes_by_set.find(outcome.field_outcome_set_id);
+				if (payload == outcomes_by_set.end() || payload->second.empty())
+				{
+					log::warning("spells: outcome {} (set {}) dropped - place_field names field outcome set "
+					             "{} which has no surviving rows, so the field would burn for its whole "
+					             "life and do nothing to anyone standing in it",
+					             outcome.id, set_id, outcome.field_outcome_set_id);
+					drop_ids.insert(outcome.id);
+					continue;
+				}
+				for (const spell_outcome_def& row : payload->second)
+				{
+					const std::string_view payload_fault = field_payload_fault(row);
+					if (!payload_fault.empty())
+					{
+						log::warning("spells: outcome {} (set {}) dropped - its field payload set {} holds "
+						             "outcome {} (kind {}, target {}) which is not usable as a field "
+						             "payload: {}",
+						             outcome.id, set_id, outcome.field_outcome_set_id, row.id, row.kind,
+						             row.target, payload_fault);
+						drop_ids.insert(outcome.id);
+						break;
+					}
+				}
+			}
+		}
+		for (auto& [set_id, list] : outcomes_by_set)
+		{
+			const std::size_t before = list.size();
+			std::erase_if(list, [&drop_ids](const spell_outcome_def& outcome)
+			              { return drop_ids.contains(outcome.id); });
+			dropped_outcomes += before - list.size();
+		}
+	}
+
 	for (auto& [set_id, list] : outcomes_by_set)
 	{
 		std::sort(list.begin(), list.end(), [](const spell_outcome_def& a, const spell_outcome_def& b)
@@ -599,7 +801,10 @@ bool spell_service::load(hb::shared::db::database& world)
 		spell.learn_cost = static_cast<int>(cell_int(record, "learn_cost"));
 		spell.cast_ms = static_cast<int>(cell_int(record, "cast_ms"));
 		spell.cooldown_ms = static_cast<int>(cell_int(record, "cooldown_ms"));
-		spell.duration_ms = static_cast<int>(cell_int(record, "duration_ms"));
+		// `spells.duration_ms` IS NOT READ. It is retired by world.db 0093 - the lifetime of a field lives
+		// on the place_field OUTCOME row, not on the spell (spell_definition's comment says why). The
+		// column is still in the table and reads 0 on all 34 rows; leaving the read in would be the one
+		// way it silently comes back.
 		// THE BEAT RAMP (migration 0066). An ABSENT column falls back to the 1999 cadence rather than to the
 		// reader's 0, because 0 means "no ramp" here and would be indistinguishable from an unmigrated
 		// database; the boot warning above names the column once. A PRESENT value is clamped, because the
@@ -674,6 +879,14 @@ bool spell_service::load(hb::shared::db::database& world)
 		m_spells.emplace(spell.id, std::move(spell));
 	}
 
+	// KEEP EVERY SET, not just the ones a spell claimed. A field's payload set is deliberately owned by no
+	// spell - it is named by a place_field ROW - so it would otherwise be dropped on the floor here along
+	// with the loader's local. Moved rather than copied: `outcomes_by_set` is not read again below.
+	for (auto& [set_id, list] : outcomes_by_set)
+	{
+		m_outcome_sets.emplace(set_id, std::move(list));
+	}
+
 	// attach the localized text from the UNIFIED localization table, routing only the 'spell' namespace
 	// (the item/effect/creature/... rows belong to their own loaders). Keys are '<identifier>.<entity>.
 	// <field>' and internal names carry no dots, so the key splits at its first + last dot.
@@ -737,6 +950,12 @@ const status_effect_definition* spell_service::status_of(int status_effect_id) c
 {
 	const auto found = m_statuses.find(status_effect_id);
 	return found != m_statuses.end() ? &found->second : nullptr;
+}
+
+const std::vector<spell_outcome_def>* spell_service::outcome_set(int set_id) const
+{
+	const auto found = m_outcome_sets.find(set_id);
+	return found != m_outcome_sets.end() ? &found->second : nullptr;
 }
 
 } // namespace hb::server

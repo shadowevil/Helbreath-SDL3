@@ -28,6 +28,9 @@
 - `world.db` 0056: the Training Dummy creature (id 101, display 24) - 999999 HP with a 2s full-heal cycle, no damage, no experience, no gold, pinned in place, and deliberately NOT flagged `invulnerable` so it can still be struck - plus its `creature.training_dummy.name` localization row.
 - `world.db` 0057: Dummy and Attack Dummy no longer carry a gold drop; all three dummies are named in the statement, Training Dummy included, so the file asserts the rule for the whole set rather than leaving one to inference. Written as a re-runnable UPDATE that converges rather than merely tolerating a repeat.
 - `CHECK` constraints reject incoherent rows at authoring time: a non-lowercase internal name, a circle outside 0-9, `learnable 0` with `buyable 1`, an inverted magnitude range, a periodic outcome with no duration.
+- `spell_outcomes` gains `field_shape`, `field_width`, `field_height`, `field_group` and `field_outcome_set_id` (world.db 0093) - the mechanism for persistent ground fields, seeded with no content so the dormant loop can be switched on and reverted on its own.
+- `field_width` / `field_height` are full tile counts rather than half-extents, scoped to `field_shape != 0` so no existing row's meaning changes - a half-extent can only ever make an odd square, and a wall wants a literal width.
+- world.db 0094 seeds the six field spells - Fire Wall, Fire Field, Poison Cloud, Spike Field, Ice Storm and Cloud Kill - as 6 spells, 12 outcome sets, 15 outcomes and 12 localization rows, each with its own placement set and its own payload set applied at every cell on every tick.
 
 **Changed**
 - Ice Strike, Mass Ice Strike and Mass Magic Missile became real multi-strike volleys (0073): every projectile the player sees is now a hit that happened, where before a shower of art applied a single roll.
@@ -60,6 +63,12 @@
 - The INT ladder re-authored end to end (0086-0089) - required INT, circle and mana across the whole catalogue, as a remake rather than a transcription - with burn unified against poison and every description the re-author made untrue rewritten.
 - A hard cap of 3 hits per target per spell (0090), plus six hand-tuned band cuts; Ice Strike and Mass Ice Strike lose their splash entirely, Bloody Shock Wave drops 25% and Cancellation gains a cap (0091).
 - **Every damage band re-derived from a curve on required INT and mana cost** (0092): `damage = 1.333 x (required_int x mana_cost)^0.481`, fitted through the two anchors the user set - Magic Missile 12 and Blizzard 200. It moved 26 rows and took the catalogue from sixteen INT-and-mana ordering violations to zero, replacing eight passes of hand tuning with one statement of intent. The guarantee is narrower than it looks: the curve is monotone in `int x mana`, which agrees with circle order only because no current spell's product crosses a circle boundary.
+
+**Fixed**
+
+- `field_shape` is written in OUR numbering (1 = rect, 2 = wall) rather than transcribed from `Magic.cfg`'s inverted `Value11` (1 = wall, 2 = field). Both values are legal in both schemes, so a straight transcription would have made Fire Wall a rect and Fire Field a wall, and both would still have resolved and drawn.
+- Poison Cloud's and Cloud Kill's poison riders converted from 1999's twelve-second-tick levels (15, 40) to the one-second-tick magnitudes 0088 already established (12, 18). Untouched, Cloud Kill would have dealt ~1517 to a 1067 HP warrior; it now deals ~814. Same fault class as the `damage_type` renumber that silently made Magic Protection mitigate nothing - a number that stayed still while the thing underneath it moved.
+- Both poison descriptions moved with the magnitudes, which is the rule 0089 exists to enforce.
 
 ### Server (login/world)
 
@@ -138,6 +147,11 @@
 - MP regen amount is MAG 0.65 / Spirit 0.25 / INT 0.06 / level 0.04, down from MAG alone taking the whole cap; MP regen FREQUENCY is that map with MAG and Spirit swapped, so Spirit leads the interval in exactly the proportion MAG leads the amount. A 200 MAG / 10 Spirit mage regenerates 30.9% less MP per minute; a 10 MAG / 200 Spirit one gains 80.2%.
 - `interval_cut_max` is the TOTAL cut across a pool's stats rather than a per-stat one; the HP and MP seeds doubled to 0.40 so both pools behave exactly as before, and SP keeps 0.20 as a single-stat pool.
 - `regen_pool` takes the whole `stat_block` rather than two hand-picked stats, since a pool may be driven by one stat or four.
+- `outcome_kind::place_field` (12) and a persistent ground-field store: one field per placement, one cell per tile, outliving its caster.
+- `tick_ground_fields`, a second 20 Hz sweep running immediately after `tick_status_effects` so expiry beats damage and the status sweep never walks a vector a field kill is about to clear.
+- Per-cell placement gates - out of bounds, not walkable, no-damage zone, same-`field_group` replacement, and a 64-cell wire clamp. An all-refused placement logs and sends no notice, because the gates already passed and a late notice reads as a bug.
+- `ground_field_appeared` (0x00C7) and `ground_field_vanished` (0x00C8), streamed per cell with `age_ms`/`remaining_ms` as u32 and a vanish reason of expired / removed / left-area.
+- Boot validation for `place_field` rows, including a refusal of `create_item` and nested `place_field` payloads - a 5x5 Cloud Kill is 25 cells over 30 ticks, so a `create_item` payload would drop 750 items from one cast and a nested field would never terminate.
 
 **Removed**
 - `spell_arm_aim_window_ms` (2000 ms) and `cast_expire_seconds`: an armed cast lasts until it is cast or cancelled rather than decaying, with a comment at the constant's old site recording that a channeled spell would bound itself by its own channel duration and that nothing is channeled today.
@@ -159,6 +173,8 @@
 - The debug kill (`DEF_CLAUDE_TESTING`) now ends an open NPC conversation like every other death.
 - The 3-hit-per-target cap counted status applications as hits, so Mass Ice Strike's Chill and Mass Fire Strike's Burn silently stopped firing once a target had taken three strikes. No authored column value could have fixed it; the cap is now gated on `outcome_kind::damage`.
 - Spirit contributed nothing to any regen amount and shortened the interval by exactly as much as the primary stat did, making it strictly the weaker half of every regen pair.
+- Field ticks use binary occupancy at full magnitude rather than the beat resolver's proportional graze; splash falloff and magic mitigation still apply.
+- A field's damage, aggression mark and kill judgement all route through `apply_health_delta`, so criminal branding stays on the KILL with no field-specific code at all.
 
 ### Client
 
@@ -260,6 +276,9 @@
 - Spell book rows are built from the spells cache filtered to what is learned, showing the server's mana, INT and tooltip figures; the debug fixtures remain only as a fallback for an empty book.
 - `spell_charge_seconds` is no longer the source of truth for a wind-up - the cache's `cast_ms` seeds the prediction and the wire's `cast_ms` is authoritative.
 - `spell_player::cast` and `cast_beat` share one `spawn_shot`, so a wire-driven cast cannot drift from a locally composed one on timing or layering.
+- `layer_total_seconds` and `layer_frame_at` take an explicit hold override with NO default value, so all four playback consumers must substitute a wire-supplied hold identically; one silently taking the authored duration while its neighbours took the wire's is the retire-mid-draw failure that trio exists to prevent.
+- Ground-field messages join `is_streamed_aoi`, so cells for a warp destination are buffered past the midpoint `spell_player::clear()` instead of being wiped by it.
+- `spike_field` and `cloud_kill` authored footprints widened from 3x3 to 5x5 to match their real half-extent, ordered centre-first then outward by ring. No re-bake was needed: the footprint is a `position.tiles` list, which is authoring data rather than art geometry.
 
 **Removed**
 - `"name"` from all 66 `data/spells.json` entries and from `spell_player::spell_entry` / `spell_def`.
@@ -276,6 +295,8 @@
 - Mailbox messages are addressed to that guid (`send --to client --for <guid>`, matched on any unambiguous prefix), so a role's inbox can no longer be eaten by the wrong agent - which had already happened, sending the server's cancel-contract message to the world-text agent. Untagged stays a role broadcast, `check` lists another agent's mail as `~` without blocking on it, `read` will not take it, and a tagged send that names nobody warns instead of rotting silently. Polling doubles as the claim's heartbeat.
 - `src/tools/scripts/dev_grant_spell.ps1`: grants a spell to a dev character and raises the INT and mana needed to actually cast it, because castability is derived and a grant alone is not enough.
 - `design/plans/spells.md` sect. 4.12-4.32: twenty further decisions and the frozen wire contract, making that file canonical for the effort.
+- `spell_player` gained persistent field cells: a keyed live-instance registry, entry into a repeating stage at a wire-supplied offset, and retirement of one instance with or without its closing stage.
+- `age_ms` selects the stage - 0 plays the opening, non-zero joins the repeating stage mid-cycle - so streaming into view of a burning field does not replay its ignition.
 
 **Changed**
 - Hard rule 9 added to the decisions ledger: invalid authored data is logged by name and disabled, never silently accepted - written after a seeded enum value silently disabled a ward.

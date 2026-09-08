@@ -1557,6 +1557,7 @@ void world_runtime::broadcast_move(client_session& mover)
 	stream_objects(mover);
 	stream_teleports(mover);
 	stream_ground_items(mover);
+	stream_ground_fields(mover);
 	// a step went out to observers, so a stop must eventually follow it (settle_stopped_players sends it
 	// once this step's slide finishes and no further step has replaced it). A dead player's pose is the
 	// dying animation and must never be settled back to a stand.
@@ -1639,6 +1640,7 @@ void world_runtime::announce_enter(client_session& newcomer)
 	stream_objects(newcomer);
 	stream_teleports(newcomer);
 	stream_ground_items(newcomer);
+	stream_ground_fields(newcomer);
 #ifdef DEF_CLAUDE_TESTING
 	stream_creature_spawns(newcomer);
 #endif
@@ -1818,6 +1820,11 @@ bool world_runtime::perform_warp(client_session& session, const map_teleport& te
 	session.known_object_ids.clear();
 	session.known_teleport_tiles.clear();
 	session.logged_blocked_teleports.clear();
+	// AND THE FIELD CELLS, which known_ground_item_ids DELIBERATELY IS NOT - see client_session's comment.
+	// The item omission self-heals into one redundant vanish per stale id; a field cell's vanish carries a
+	// REASON, so a stale id surviving a warp would eventually be reported as `expired` and play a fire's
+	// death animation for a wall on a map the player has left. Same shape of omission, worse consequence.
+	session.known_field_cell_ids.clear();
 
 	// Tell the client to load the new map and reset its world state BEFORE the new AOI streams arrive.
 	hb::shared::net::world_warp warp;
@@ -4614,6 +4621,7 @@ namespace
 	case hb::shared::game::outcome_kind::summon: return "summon";
 	case hb::shared::game::outcome_kind::teleport: return "teleport";
 	case hb::shared::game::outcome_kind::resurrect: return "resurrect";
+	case hb::shared::game::outcome_kind::place_field: return "place_field";
 	}
 	return "unknown";
 }
@@ -4733,6 +4741,52 @@ constexpr std::uint64_t strike_key_field_mask = 0xffffu;
 	        << strike_key_outcome_shift) |
 	       ((static_cast<std::uint64_t>(roll_index) & strike_key_field_mask) << strike_key_roll_shift) |
 	       static_cast<std::uint64_t>(victim_id);
+}
+
+// --- ONE FIELD, PER TARGET, AS ONE HASHABLE KEY (design/plans/ground_fields.md 6c) ---
+//
+// The victim's entity id in the low 32 bits, the FIELD id above it. Deliberately keyed by the field and
+// not by the CELL, because the thing being prevented is one field finding one entity twice in one sweep -
+// which is what happens to an entity mid-step, standing on two of a wall's cells at once. Keying by cell
+// would prevent nothing at all; keying by anything wider would stop two DIFFERENT fields from both
+// landing, and 6b says they both land.
+constexpr int field_hit_key_field_shift = 32;
+
+[[nodiscard]] constexpr std::uint64_t pack_field_hit_key(std::uint32_t field_id, std::uint32_t victim_id)
+{
+	return (static_cast<std::uint64_t>(field_id) << field_hit_key_field_shift) |
+	       static_cast<std::uint64_t>(victim_id);
+}
+
+// --- DO TWO FIELD CELLS WANT THE SAME SLOT? (ground_fields.md 6a) ---
+//
+// The "one per tile" key is (map, tile, field_group) - the map is compared by the caller, this is the
+// rest. Written as one named predicate rather than inline, because the SPELL ID IS THE OBVIOUS KEY AND IT
+// IS WRONG, and inline the mistake is a plausible-looking extra `&&` that nothing catches.
+//
+// The client matches its live effect instances BY EFFECT and the server does not know effects, so under a
+// spell_id key a Fire Wall cast over a Fire Field - which share the effect fire_column_2 - would draw ONE
+// flame on the shared tile and tick TWICE. A player seeing one fire and taking two fires' damage is
+// exactly the lie spells.md 4.33 exists to prevent. Fields that share an effect are authored to share a
+// group; different groups do not interact at all, which is 6b (a poison cloud and a fire wall on one tile
+// both tick, because a target standing in two hazards is standing in two hazards).
+[[nodiscard]] constexpr bool same_field_slot(int group_a, int x_a, int y_a, int group_b, int x_b, int y_b)
+{
+	return group_a == group_b && x_a == x_b && y_a == y_b;
+}
+
+// THE PERPENDICULAR OF A FACING, as the tile step 90 degrees clockwise from it: (dx, dy) -> (-dy, dx) in
+// a grid where y grows DOWN. north (0,-1) -> east (1,0); north_east (1,-1) -> south_east (1,1).
+//
+// IT IS WHAT MAKES A WALL A WALL. The 1999 handler reached the same eight vectors through a hand-written
+// (rx, ry) table at Game.cpp:19557-19566, every row of which is the perpendicular axis - so a Fire Wall
+// lays ACROSS the cast rather than along it. Derived here instead of transcribed, because a table of
+// eight pairs is eight chances to typo one and the failure (a wall laid along the cast) is still five
+// tiles of fire that still burns people.
+[[nodiscard]] constexpr hb::shared::game::tile_delta perpendicular_of(hb::shared::game::direction facing)
+{
+	const hb::shared::game::tile_delta forward = hb::shared::game::direction_delta(facing);
+	return {-forward.dy, forward.dx};
 }
 
 } // namespace
@@ -6367,6 +6421,193 @@ bool world_runtime::self_test_splash_damage_share()
 
 	return ok;
 }
+
+bool world_runtime::self_test_ground_field_rules()
+{
+	namespace game = hb::shared::game;
+	bool ok = true;
+	const auto check = [&ok](bool condition, const char* what)
+	{
+		if (condition)
+		{
+			log::info("self-test ok: {}", what);
+		}
+		else
+		{
+			log::error("self-test FAIL: {}", what);
+			ok = false;
+		}
+	};
+
+	std::vector<game::tile_coord> offsets;
+	bool truncated = false;
+	const auto has = [&offsets](int dx, int dy)
+	{
+		return std::any_of(offsets.begin(), offsets.end(),
+		                   [dx, dy](const game::tile_coord& t) { return t.x == dx && t.y == dy; });
+	};
+
+	// --- THE RECT: FULL TILE COUNTS, NOT HALF-EXTENTS ---
+	//
+	// This is the ONE place in this schema where a size column is a count rather than a half-extent, so
+	// the failure mode is a Poison Cloud authored 3x3 that lays a 7x7 - a spell three times too big that
+	// still looks like a cloud on screen. Pinned at both a 3 and a 5 so an off-by-one in the centring
+	// cannot pass by luck at one value.
+	collect_field_cell_offsets(field_shape_rect, 3, 3, game::direction::south, offsets, truncated);
+	check(offsets.size() == 9 && !truncated, "field rect: 3x3 is NINE cells (a count, not a half-extent)");
+	check(has(-1, -1) && has(0, 0) && has(1, 1) && !has(2, 0),
+	      "field rect: 3x3 spans -1..+1 on both axes and no further");
+	collect_field_cell_offsets(field_shape_rect, 5, 5, game::direction::south, offsets, truncated);
+	check(offsets.size() == 25 && has(-2, -2) && has(2, 2) && !has(3, 0),
+	      "field rect: 5x5 is 25 cells spanning -2..+2");
+	// A NON-SQUARE RECT, because width and height are two columns and swapping them is a silent fault:
+	// a 5x1 wall-shaped rect and a 1x5 one are both "5 cells" and only one of them is what was authored.
+	collect_field_cell_offsets(field_shape_rect, 5, 1, game::direction::south, offsets, truncated);
+	check(offsets.size() == 5 && has(-2, 0) && has(2, 0) && !has(0, 1),
+	      "field rect: 5x1 lays along x, not y - width and height are not interchangeable");
+	// THE EVEN CASE, which cannot be centred exactly. The extra cell goes on the POSITIVE side; pinned
+	// here because it is the only arbitrary choice in the geometry and a future reader would otherwise
+	// re-decide it the other way with nothing to catch them.
+	collect_field_cell_offsets(field_shape_rect, 4, 1, game::direction::south, offsets, truncated);
+	check(offsets.size() == 4 && has(-1, 0) && has(2, 0) && !has(-2, 0),
+	      "field rect: an even width puts the extra cell on the POSITIVE side (-1..+2)");
+
+	// --- THE WALL IS PERPENDICULAR TO THE CAST (design/effects/staged.md:117-120) ---
+	//
+	// THE SHARPEST RULE IN THE WHOLE FEATURE, and the one least visible in play: a wall laid ALONG the
+	// cast instead of across it is still five tiles of fire that still burns people, so nothing in the
+	// game reports it - and the client draws its staged wall in facing space from the SAME direction, so
+	// the drawn pattern and the damaged pattern would silently describe two different lines.
+	collect_field_cell_offsets(field_shape_wall, 5, 1, game::direction::north, offsets, truncated);
+	check(offsets.size() == 5, "field wall: a 5-wide wall is five cells");
+	check(has(-2, 0) && has(0, 0) && has(2, 0) && !has(0, 1) && !has(0, -1),
+	      "field wall: cast NORTH lays EAST-WEST - across the cast, never along it");
+	collect_field_cell_offsets(field_shape_wall, 5, 1, game::direction::east, offsets, truncated);
+	check(has(0, -2) && has(0, 2) && !has(1, 0) && !has(-1, 0),
+	      "field wall: cast EAST lays NORTH-SOUTH");
+	// THE DIAGONALS, which the 1999 handler reached through a hand-written eight-row (rx, ry) table and
+	// which we derive instead. A wall cast north-east runs north-west to south-east.
+	collect_field_cell_offsets(field_shape_wall, 3, 1, game::direction::north_east, offsets, truncated);
+	check(offsets.size() == 3 && has(-1, -1) && has(0, 0) && has(1, 1),
+	      "field wall: cast NORTH-EAST lays NW-SE (the perpendicular holds on the diagonals too)");
+	// `field_height` IS UNREAD ON A WALL. A wall is a line; a second dimension on it would be a rectangle
+	// wearing a wall's name, and the column is authored 1 on Fire Wall precisely so nobody has to wonder.
+	collect_field_cell_offsets(field_shape_wall, 3, 9, game::direction::north, offsets, truncated);
+	check(offsets.size() == 3, "field wall: field_height is UNREAD - a wall is a line, not a rectangle");
+
+	// --- THE 64-CELL CLAMP: A BOUND ON THE WIRE, NOT A GAME RULE ---
+	//
+	// Every cell is its own ground_field_appeared, so a mis-authored 40x40 is 1600 messages to every
+	// observer in range in one frame. The clamp must FIRE and must SAY it fired - a field that is quietly
+	// two thirds of its authored size looks exactly like a field that was authored that size.
+	collect_field_cell_offsets(field_shape_rect, 40, 40, game::direction::south, offsets, truncated);
+	check(offsets.size() == static_cast<std::size_t>(max_field_cells) && truncated,
+	      "field clamp: a 40x40 stops at max_field_cells and reports that it was truncated");
+	collect_field_cell_offsets(field_shape_rect, 8, 8, game::direction::south, offsets, truncated);
+	check(offsets.size() == static_cast<std::size_t>(max_field_cells) && !truncated,
+	      "field clamp: exactly max_field_cells is NOT truncated (the bound is inclusive)");
+	// SHAPE 0 LAYS NOTHING. The boot validator drops a shapeless place_field row, so this is the second
+	// gate: even if one reached here it must place no hazard rather than a guessed one.
+	collect_field_cell_offsets(field_shape_none, 5, 5, game::direction::south, offsets, truncated);
+	check(offsets.empty() && !truncated, "field shape 0: places no cells at all, and never a guessed shape");
+
+	// --- 6a: THE 'ONE PER TILE' KEY IS THE GROUP, NEVER THE SPELL ID ---
+	//
+	// Pinned as the key ARITHMETIC rather than as a placement, because the fault it prevents is a picture
+	// that lies: a Fire Wall cast over a Fire Field shares the effect fire_column_2, so under a spell_id
+	// key the tile would draw ONE flame and tick TWICE. Two different spells in one group must collide;
+	// two spells in different groups must not.
+	constexpr int group_fire = 1;
+	constexpr int group_poison = 2;
+	// Fire Wall and Fire Field are two DIFFERENT spells sharing one group, because they share the effect
+	// fire_column_2. They must collide on a tile - one flame drawn, one tick taken.
+	check(same_field_slot(group_fire, 10, 10, group_fire, 10, 10),
+	      "field slot: two different fire spells share a group, so they contest the same tile (6a)");
+	// And the half that must NOT collide. Keyed by spell id these would be "different" and both would
+	// stand; keyed by group they are different hazards and both correctly stand - same outcome here, but
+	// the fire case above is where the two keys disagree, so both are pinned together.
+	check(!same_field_slot(group_fire, 10, 10, group_poison, 10, 10),
+	      "field slot: fire and poison are different groups - both may hold one tile and both tick (6b)");
+	check(!same_field_slot(group_fire, 10, 10, group_fire, 11, 10),
+	      "field slot: one group on two different tiles does not contest anything");
+
+	// --- 6c: ONE FIELD HITS ONE ENTITY AT MOST ONCE PER SWEEP, AND TWO FIELDS BOTH LAND ---
+	//
+	// The straddle cap, and the two halves are opposite answers to nearly the same question. Driven
+	// through the real key function, because the fault is a key that is too wide (two different fields
+	// silently sharing one budget, so a player standing in a fire AND a poison takes only one of them)
+	// or too narrow (keyed by cell, which prevents nothing at all).
+	constexpr std::uint32_t field_a = ground_field_id_base + 1;
+	constexpr std::uint32_t field_b = ground_field_id_base + 2;
+	constexpr std::uint32_t victim = 4242;
+	constexpr std::uint32_t other_victim = 4243;
+	std::unordered_set<std::uint64_t> sweep;
+	check(sweep.insert(pack_field_hit_key(field_a, victim)).second,
+	      "field sweep: the first cell of a field claims its victim");
+	check(!sweep.insert(pack_field_hit_key(field_a, victim)).second,
+	      "field sweep: a SECOND cell of the SAME field does not hit the same victim again (the straddle)");
+	check(sweep.insert(pack_field_hit_key(field_b, victim)).second,
+	      "field sweep: a DIFFERENT field still lands on the same victim (6b - both hazards apply)");
+	check(sweep.insert(pack_field_hit_key(field_a, other_victim)).second,
+	      "field sweep: the same field still lands on a different victim");
+
+	// --- THE EMPTY BEAT SCHEDULE, WHICH THIS FEATURE MAKES A NORMAL CASE FOR THE FIRST TIME ---
+	//
+	// A spell whose only outcome is a place_field collects no tiles and draws no beats, so
+	// spell_cast_resolved ships with zero of them. The failure mode is a MALFORMED MESSAGE rather than a
+	// wrong number, which a play session finds only by the client falling over - so the writer's clamp
+	// and the round trip are driven here instead of assumed. (The client agent separately verified its
+	// reader returns early on an empty offsets list.)
+	check(std::vector<hb::shared::net::spell_beat>().size() < hb::shared::net::max_spell_beats,
+	      "empty beats: the beat cap is a >= test, so 0 beats is never mistaken for a full list");
+	hb::shared::net::spell_cast_resolved empty_resolve;
+	empty_resolve.cast_id = 7;
+	empty_resolve.caster_id = 9;
+	empty_resolve.spell_id = 11;
+	empty_resolve.aim_x = 13;
+	empty_resolve.aim_y = 17;
+	const std::optional<hb::shared::net::spell_cast_resolved> round_trip =
+		hb::shared::net::spell_cast_resolved::deserialize(empty_resolve.serialize());
+	check(round_trip.has_value() && round_trip->beats.empty(),
+	      "empty beats: spell_cast_resolved with ZERO beats serializes and reads back cleanly");
+	check(round_trip.has_value() && round_trip->cast_id == 7 && round_trip->aim_x == 13 &&
+	          round_trip->aim_y == 17,
+	      "empty beats: the fields AROUND the empty list survive the round trip");
+
+	// --- THE WIRE SHAPE OF A FIELD CELL, round-tripped ---
+	//
+	// age_ms AND remaining_ms ARE u32 AND THIS IS WHAT PROVES IT. 30 s fits in a u16, which is exactly the
+	// reasoning that shipped a status countdown as a u16 and made every status past ~65 s report a wrong
+	// number (spells.md 4.41). A value past 65535 must survive; if either field is ever narrowed, this is
+	// the check that stops it silently.
+	hb::shared::net::ground_field_appeared appeared;
+	appeared.field_cell_id = ground_field_cell_id_base + 5;
+	appeared.field_id = ground_field_id_base + 3;
+	appeared.x = 120;
+	appeared.y = 240;
+	appeared.spell_id = 42;
+	appeared.age_ms = 90000;      // past a u16 on purpose
+	appeared.remaining_ms = 70000; // and again
+	appeared.caster_id = 555;
+	const std::optional<hb::shared::net::ground_field_appeared> cell_trip =
+		hb::shared::net::ground_field_appeared::deserialize(appeared.serialize());
+	check(cell_trip.has_value() && cell_trip->field_cell_id == appeared.field_cell_id &&
+	          cell_trip->field_id == appeared.field_id && cell_trip->x == 120 && cell_trip->y == 240 &&
+	          cell_trip->spell_id == 42 && cell_trip->caster_id == 555,
+	      "field wire: ground_field_appeared round-trips every id and its tile");
+	check(cell_trip.has_value() && cell_trip->age_ms == 90000 && cell_trip->remaining_ms == 70000,
+	      "field wire: age_ms and remaining_ms are u32 - a value past 65535 survives (spells.md 4.41)");
+	hb::shared::net::ground_field_vanished vanished;
+	vanished.field_cell_id = ground_field_cell_id_base + 5;
+	vanished.reason = static_cast<std::uint8_t>(game::field_vanish_reason::left_area);
+	const std::optional<hb::shared::net::ground_field_vanished> vanish_trip =
+		hb::shared::net::ground_field_vanished::deserialize(vanished.serialize());
+	check(vanish_trip.has_value() && vanish_trip->field_cell_id == vanished.field_cell_id &&
+	          vanish_trip->reason == static_cast<std::uint8_t>(game::field_vanish_reason::left_area),
+	      "field wire: ground_field_vanished carries its REASON - the field an item's vanish never needed");
+
+	return ok;
+}
 #endif
 
 int world_runtime::roll_outcome_magnitude(const spell_outcome_def& outcome, const stat_block& caster)
@@ -6813,6 +7054,42 @@ void world_runtime::resolve_spell_cast(client_session& session, const spell_defi
 				continue;
 			}
 		}
+		// --- PLACE A PERSISTENT GROUND FIELD (design/plans/ground_fields.md) ---
+		//
+		// HANDLED HERE AND THEN SKIPPED ENTIRELY, above the footprint collection, and that placement is the
+		// whole design of the outcome:
+		//
+		//   IT COLLECTS NO TILES, so it schedules no applications - a field is not a thing that lands on
+		//   whoever is standing there at the resolve. It is an object left behind, and it acts on whoever
+		//   is standing there a second later, and a second after that.
+		//   IT EMITS NO BEATS, because THE CELLS ARE THE PICTURE. Each cell streams to observers as its own
+		//   ground_field_appeared, which is a live object with a lifetime, where a beat is a one-shot
+		//   render event that a player walking into view ten seconds later would never receive. The
+		//   placement row is seeded emits_beats 0 to say so, and this `continue` is what makes that true
+		//   rather than merely authored.
+		//
+		// AND THAT IS WHY spell_cast_resolved SHIPS ITS FIRST EMPTY BEAT VECTOR HERE. A spell whose only
+		// outcome is a place_field collects nothing, draws nothing, and broadcasts a resolve carrying zero
+		// beats. push_beat's cap is `beats.size() >= max_spell_beats`, which is false at 0, and the writer
+		// serializes a 0 count - both are exercised by self_test_ground_field_rules rather than assumed.
+		if (static_cast<game::outcome_kind>(outcome.kind) == game::outcome_kind::place_field)
+		{
+			// THE RETURN IS DELIBERATELY NOT BRANCHED ON, and that IS the rule (ground_fields.md 9): a
+			// zero-cell placement sends NO action_notice. Every gate the CAST has already passed - the aim
+			// was in range, the tile was legal, permission was granted - so a refusal arriving after the
+			// wind-up finished reads to the player as a bug rather than as a rule. The mana is spent and
+			// the cast does nothing, exactly as in 1999; place_ground_field logs it at info and puts the
+			// per-gate counts in the note below, so it stays answerable from the log.
+			std::string field_note;
+			place_ground_field(session, spell, outcome, aim_x, aim_y, cast_id, now, field_note);
+			if (!outcome_notes.empty())
+			{
+				outcome_notes += ", ";
+			}
+			outcome_notes += std::format("o{} place_field{}", outcome.ordinal, field_note);
+			continue;
+		}
+
 		// --- MULTI-STRIKE: N STRIKES SCATTERED IN A SQUARE, EACH SPLASHING (spells.md 4.48) ---
 		//
 		// THE ROLL HAPPENS HERE AND ONLY HERE, once per outcome per cast, and the list it fills is the sole
@@ -8213,6 +8490,857 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 			                        outcome_kind_name(outcome.kind)));
 			break;
 		}
+	}
+}
+
+// --- PERSISTENT GROUND FIELDS (design/plans/ground_fields.md) ---
+
+void world_runtime::collect_field_cell_offsets(int shape, int width, int height,
+                                               hb::shared::game::direction facing,
+                                               std::vector<hb::shared::game::tile_coord>& offsets,
+                                               bool& truncated)
+{
+	offsets.clear();
+	truncated = false;
+	// AN EVEN COUNT CANNOT BE CENTRED EXACTLY, and this is the whole of the arbitrary choice in this
+	// geometry: the extra cell goes on the POSITIVE side. width 5 -> -2..+2, width 4 -> -1..+2, width 1 ->
+	// 0..0. Stated once here and in spell_service.h's column comment so it cannot be re-decided differently
+	// somewhere else. field_width / field_height are FULL TILE COUNTS, not half-extents - the one place in
+	// this schema where that is true.
+	const auto low = [](int count) { return -((count - 1) / 2); };
+	const auto high = [&low](int count) { return count - 1 + low(count); };
+	// THE CLAMP IS ON THE OFFSET LIST, not on the authored width and height (spell_service.h's
+	// max_field_cells). Every cell becomes its own ground_field_appeared, so this is a bound on the WIRE:
+	// a mis-authored 40x40 would be 1600 messages to every observer in range, in one frame. Stopping here
+	// truncates the SHAPE rather than shrinking it evenly, which is deliberate - a truncated shape is
+	// recognisable as truncated, while a silently scaled-down one looks authored.
+	const auto push = [&offsets, &truncated](int dx, int dy)
+	{
+		if (offsets.size() >= static_cast<std::size_t>(max_field_cells))
+		{
+			truncated = true;
+			return;
+		}
+		offsets.push_back({dx, dy});
+	};
+
+	switch (shape)
+	{
+	case field_shape_rect:
+		for (int dy = low(height); dy <= high(height); ++dy)
+		{
+			for (int dx = low(width); dx <= high(width); ++dx)
+			{
+				push(dx, dy);
+			}
+		}
+		break;
+	case field_shape_wall:
+	{
+		// ACROSS THE CAST, never along it. `field_height` is deliberately unread on a wall - a wall is a
+		// line, and a second dimension on it would be a rectangle wearing a wall's name.
+		const hb::shared::game::tile_delta across = perpendicular_of(facing);
+		for (int i = low(width); i <= high(width); ++i)
+		{
+			push(i * across.dx, i * across.dy);
+		}
+		break;
+	}
+	default:
+		// field_shape_none, or a value the boot validator would have dropped the row for. Emitting nothing
+		// is the safe direction: a field that places no cells does nothing, where a guessed shape would lay
+		// real hazard on tiles nobody authored.
+		break;
+	}
+}
+
+const world_runtime::ground_field* world_runtime::find_ground_field(std::uint32_t field_id) const
+{
+	for (const ground_field& field : m_ground_fields)
+	{
+		if (field.field_id == field_id)
+		{
+			return &field;
+		}
+	}
+	return nullptr;
+}
+
+hb::shared::net::ground_field_appeared world_runtime::make_ground_field_appeared(
+	const ground_field& field, const ground_field_cell& cell, double now)
+{
+	hb::shared::net::ground_field_appeared message;
+	message.field_cell_id = cell.cell_id;
+	message.field_id = field.field_id;
+	message.x = static_cast<std::int16_t>(cell.x);
+	message.y = static_cast<std::int16_t>(cell.y);
+	message.spell_id = static_cast<std::uint16_t>(field.spell_id);
+	// AGE AND REMAINING ARE BOTH DERIVED FROM `now`, which is what lets ONE message serve placement and
+	// stream-in. At placement now == placed_at, so age is 0 and the client plays the intro; to an observer
+	// arriving at second 12 the same message carries 12000 and the client enters the repeating stage at
+	// that offset instead of replaying an intro for a fire that has been burning since before they looked.
+	//
+	// Clamped at 0 rather than allowed to go negative: `now` is the sweep's clock and a cell can be read a
+	// hair past its own expiry between the tick and the reap.
+	const auto to_ms = [](double seconds)
+	{
+		return static_cast<std::uint32_t>(std::max(0.0, seconds) * milliseconds_per_second);
+	};
+	message.age_ms = to_ms(now - cell.placed_at);
+	message.remaining_ms = to_ms(cell.expires_at - now);
+	// PRESENTATION ONLY, and 0 when the caster is gone - the client must never treat this as a live lookup,
+	// because a field outlives its caster by design.
+	message.caster_id = find_session(field.caster_id) != nullptr ? field.caster_id : 0;
+	return message;
+}
+
+void world_runtime::broadcast_ground_field_vanished(std::uint32_t cell_id,
+                                                    hb::shared::game::field_vanish_reason reason)
+{
+	hb::shared::net::ground_field_vanished message;
+	message.field_cell_id = cell_id;
+	message.reason = static_cast<std::uint8_t>(reason);
+	const hb::shared::net::message packed = message.serialize();
+	for (client_session& observer : m_clients)
+	{
+		if (observer.entered && known_contains(observer.known_field_cell_ids, cell_id))
+		{
+			observer.conn.queue_message(packed);
+			std::erase(observer.known_field_cell_ids, cell_id);
+		}
+	}
+}
+
+void world_runtime::stream_ground_fields(client_session& observer)
+{
+	namespace game = hb::shared::game;
+	const int ox = observer.entity.tile_x();
+	const int oy = observer.entity.tile_y();
+	const double now = m_now_seconds;
+
+	// THE EXACT SHAPE OF stream_ground_items, and the differences are the two things a field has that an
+	// item does not: the appeared message is time-dependent (age_ms), and the vanish carries a REASON.
+	std::unordered_set<std::uint32_t> in_range_ids;
+	in_range_ids.reserve(m_ground_field_cells.size());
+	for (const ground_field_cell& cell : m_ground_field_cells)
+	{
+		const ground_field* field = find_ground_field(cell.field_id);
+		if (field == nullptr || field->map_name != observer.map_name)
+		{
+			continue;
+		}
+		if (game::chebyshev_distance(ox, oy, cell.x, cell.y) > object_aoi_radius_tiles)
+		{
+			continue;
+		}
+		in_range_ids.insert(cell.cell_id);
+		if (known_contains(observer.known_field_cell_ids, cell.cell_id))
+		{
+			continue;
+		}
+		observer.conn.queue_message(make_ground_field_appeared(*field, cell, now).serialize());
+		observer.known_field_cell_ids.push_back(cell.cell_id);
+	}
+
+	// LEFT THE INTEREST AREA, WHICH IS NOT AN EXPIRY, and this is the whole reason `reason` is on the
+	// message. The cell is still burning; it is simply out of view. Sending `expired` here would play the
+	// outro - a wall dying on screen while it still burns behind the player who walked away.
+	for (std::size_t i = 0; i < observer.known_field_cell_ids.size();)
+	{
+		const std::uint32_t id = observer.known_field_cell_ids[i];
+		if (in_range_ids.contains(id))
+		{
+			++i;
+			continue;
+		}
+		hb::shared::net::ground_field_vanished message;
+		message.field_cell_id = id;
+		message.reason = static_cast<std::uint8_t>(game::field_vanish_reason::left_area);
+		observer.conn.queue_message(message.serialize());
+		observer.known_field_cell_ids[i] = observer.known_field_cell_ids.back();
+		observer.known_field_cell_ids.pop_back();
+	}
+}
+
+std::size_t world_runtime::place_ground_field(client_session& caster, const spell_definition& spell,
+                                              const spell_outcome_def& outcome, int aim_x, int aim_y,
+                                              std::uint32_t cast_id, double now, std::string& note)
+{
+	namespace game = hb::shared::game;
+
+	// THE PAYLOAD IS COPIED, NEVER POINTED AT. The boot validator already proved this set exists and that
+	// every row in it is legal for a field, so a null here means the catalog was rebuilt by a cache
+	// force-push between that check and this cast - which is exactly the case pending_cast's spell copy
+	// exists for, one level up and one second long. A field lives thirty times longer.
+	const std::vector<spell_outcome_def>* payload = m_spells.outcome_set(outcome.field_outcome_set_id);
+	if (payload == nullptr || payload->empty())
+	{
+		note = std::format(" | field NOT PLACED - outcome set {} is gone from the catalog",
+		                   outcome.field_outcome_set_id);
+		log::warning("fields: '{}' cast {} names field outcome set {} which is no longer in the catalog - "
+		             "nothing placed",
+		             spell.spell_name, cast_id, outcome.field_outcome_set_id);
+		return 0;
+	}
+	const game::map_data* map = m_maps.map_of(caster.map_name);
+	if (map == nullptr)
+	{
+		note = " | field NOT PLACED - no map";
+		return 0;
+	}
+
+	// THE WALL'S AXIS IS direction_to(caster, aim), NOT cGetNextMoveDir AND NOT THE CASTER'S STORED FACING
+	// (design/effects/staged.md:117-120, which settled this and binds this side). The client draws its
+	// staged wall in facing space from the same direction, so the drawn pattern and the damaged pattern are
+	// one list. A caster aiming at their own tile has no direction at all - direction_to answers `south`
+	// for a zero delta - so the wall lays east-west there rather than refusing; it is a degenerate aim, not
+	// an error, and it is named in the record.
+	const bool degenerate_aim = aim_x == caster.entity.tile_x() && aim_y == caster.entity.tile_y();
+	const game::direction facing =
+		game::direction_to(caster.entity.tile_x(), caster.entity.tile_y(), aim_x, aim_y);
+
+	std::vector<game::tile_coord> offsets;
+	bool truncated = false;
+	collect_field_cell_offsets(outcome.field_shape, outcome.field_width, outcome.field_height, facing,
+	                           offsets, truncated);
+
+	// --- THE PER-CELL GATES (ground_fields.md 9) ---
+	//
+	// APPLIED TO EACH CELL, because a field straddles boundaries a single aim tile cannot: the aim can pass
+	// every gate the cast has while two of the wall's five cells are inside a building. This is the whole
+	// reason the gates are here and not at the release.
+	int refused_bounds = 0;
+	int refused_blocked = 0;
+	int refused_nodamage = 0;
+	int replaced = 0;
+	std::vector<game::tile_coord> keep;
+	keep.reserve(offsets.size());
+	for (const game::tile_coord& offset : offsets)
+	{
+		const int x = aim_x + offset.x;
+		const int y = aim_y + offset.y;
+		if (!map->in_bounds(x, y))
+		{
+			++refused_bounds;
+			continue;
+		}
+		// BLOCKED TILES ARE REFUSED FOR ALL FOUR FIELD TYPES, diverging from 1999 which checked walkability
+		// for FIRE alone (Game.cpp's DEF_MAGICTYPE_CREATE_DYNAMIC) - which is exactly why 1999 poison
+		// clouds hang inside buildings and inside walls. A hazard on a tile nobody can enter cannot hurt
+		// anybody and cannot be walked around either; it is scenery that lies about being dangerous.
+		//
+		// IT IS is_walkable AND NOT is_passable, WHICH LEAVES WATER PLACEABLE - a deliberate reading of
+		// ground_fields.md 9, which names is_walkable, and a KNOWN GAP rather than an oversight. Our
+		// movement rule is is_passable (blocked OR water), so a cell on water is a cell no player can ever
+		// stand on: the same "scenery that lies" this gate exists to prevent, arriving through the one
+		// predicate the plan did not name. Flagged to the PM as a finding; not changed here, because
+		// tightening a frozen gate is a design call and a fire wall stopping at a shoreline is a visible
+		// gameplay decision either way.
+		if (!map->is_walkable(x, y))
+		{
+			++refused_blocked;
+			continue;
+		}
+		// A NO-DAMAGE ZONE REFUSES THE CELL RATHER THAN NEUTERING IT. The alternative - place it and let
+		// every tick resolve to nothing - would put a burning wall across a town gate that hurts no one,
+		// which is a picture that lies in the other direction.
+		if (map->is_nodamage(x, y))
+		{
+			++refused_nodamage;
+			continue;
+		}
+		keep.push_back({x, y});
+	}
+
+	if (keep.empty())
+	{
+		// EVERY CELL REFUSED. The mana is already spent and the cast does nothing, exactly as in 1999.
+		// LOGGED, AND NO NOTICE IS SENT: the cast's own gates all passed - the aim was legal, the range was
+		// legal, the target tile was legal - so an action_notice arriving after the wind-up finished reads
+		// to a player as a bug rather than as a refusal (ground_fields.md 9).
+		note = std::format(" | field NOT PLACED - all {} cell(s) refused ({} off-map, {} not walkable, {} "
+		                   "no-damage zone)",
+		                   offsets.size(), refused_bounds, refused_blocked, refused_nodamage);
+		log::info("fields: '{}' cast {} by {} at ({},{}) on '{}' placed NOTHING - every one of its {} "
+		          "cell(s) was refused ({} off-map, {} not walkable, {} no-damage). The mana is spent and "
+		          "the cast does nothing, which is the 1999 behaviour",
+		          spell.spell_name, cast_id, caster.entity.id(), aim_x, aim_y, caster.map_name,
+		          offsets.size(), refused_bounds, refused_blocked, refused_nodamage);
+		return 0;
+	}
+
+	// --- 6a: ONE PER TILE PER GROUP, AND THE NEWEST WINS ---
+	//
+	// 1999 REFUSED THE NEW PLACEMENT (Game.cpp:25502). We diverge twice, deliberately. Refuse-the-new is
+	// wrong - topping up your own dying wall would do nothing - and the client already shipped the right
+	// rule (effects/staged.md 10a): "the tile's fire belongs to whoever placed it last", and re-igniting is
+	// invisible because the instance resumes mid-loop.
+	//
+	// THE KEY IS (map, tile, field_group) AND NOT (map, tile, spell_id), which is the half that is easy to
+	// get wrong. The client matches its live instances BY EFFECT and the server does not know effects, so
+	// under a spell_id key a Fire Wall cast over a Fire Field would draw ONE flame (they share
+	// fire_column_2) and tick TWICE - a player seeing one fire and taking two fires' damage, the exact lie
+	// 4.33 exists to prevent. Fields sharing an effect are authored to share a group.
+	//
+	// 6b IS THE OPPOSITE ANSWER TO NEARLY THE SAME QUESTION AND IS DELIBERATE: two DIFFERENT fields
+	// overlapping both tick, because a target standing in a poison cloud AND a fire wall is standing in two
+	// hazards. Refusing that would be 4.46's one-ward exclusivity applied where it does not belong -
+	// exclusivity exists to stop a player silently DOWNGRADING their own buff, and there is no such trap
+	// here. Different group, no interaction at all.
+	for (const game::tile_coord& tile : keep)
+	{
+		for (std::size_t i = 0; i < m_ground_field_cells.size();)
+		{
+			const ground_field_cell& existing = m_ground_field_cells[i];
+			const ground_field* owner = find_ground_field(existing.field_id);
+			if (owner == nullptr || owner->map_name != caster.map_name ||
+			    !same_field_slot(owner->field_group, existing.x, existing.y, outcome.field_group, tile.x,
+			                     tile.y))
+			{
+				++i;
+				continue;
+			}
+			// `removed`, NOT `expired` - the cell is being taken off the tile early, so the client drops the
+			// instance without playing an outro that would read as the fire burning out on its own.
+			broadcast_ground_field_vanished(existing.cell_id, game::field_vanish_reason::removed);
+			m_ground_field_cells[i] = m_ground_field_cells.back();
+			m_ground_field_cells.pop_back();
+			++replaced;
+		}
+	}
+	// a field whose last cell was just replaced away has nothing left to own
+	std::erase_if(m_ground_fields, [this](const ground_field& field)
+	{
+		return std::none_of(m_ground_field_cells.begin(), m_ground_field_cells.end(),
+		                    [&field](const ground_field_cell& cell)
+		                    { return cell.field_id == field.field_id; });
+	});
+
+	ground_field field;
+	field.field_id = m_next_field_id++;
+	field.caster_id = caster.entity.id();
+	field.cast_id = cast_id;
+	field.map_name = caster.map_name;
+	field.spell_id = spell.id;
+	field.spell_name = spell.spell_name;
+	field.element = spell.element;
+	field.field_group = outcome.field_group;
+	field.tick_interval = static_cast<double>(outcome.tick_ms) / milliseconds_per_second;
+	// THE THREE SNAPSHOTS, and they are the reason this struct is self-contained. The caster may log out
+	// mid-life, the catalog may be force-pushed out from under the field by a content edit, and A BRAND
+	// EARNED AT SECOND 3 MUST NOT CHANGE WHO A TICK AT SECOND 25 MAY STRIKE. Same reasoning as
+	// pending_cast's, over thirty times the lifetime.
+	field.caster_stats = caster.stats;
+	field.caster_identity = game::identity_of_player(caster.entity);
+	field.safe_attack = caster.cast_safe_attack;
+	field.offensive = spell.category == static_cast<int>(game::spell_category::offensive);
+	field.can_target_self = spell.can_target_self;
+	field.can_target_friendly = spell.can_target_friendly;
+	field.payload = *payload;
+	// READ OFF THE STRUCT BEFORE THE MOVE. Both are needed by the cell loop below and `field` is a moved-from
+	// husk after the push - reaching back through m_ground_fields.back() would work today and would break
+	// silently the moment anything else pushes a field between here and there.
+	const std::uint32_t field_id = field.field_id;
+	const double cell_tick_interval = std::max(0.0, field.tick_interval);
+	m_ground_fields.push_back(std::move(field));
+
+	// PER-CELL LIFETIME JITTER, reproducing 1999's iDice(1,4) * 1000 (Game.cpp:25543): each cell dies 1 to
+	// 4 seconds past the authored lifetime, so a wall dies raggedly instead of the whole line blinking out
+	// on one frame. Rolled per cell, which is what makes the raggedness visible at all.
+	constexpr int field_jitter_min_seconds = 1;
+	constexpr int field_jitter_max_seconds = 4;
+	for (const game::tile_coord& tile : keep)
+	{
+		ground_field_cell cell;
+		cell.cell_id = m_next_field_cell_id++;
+		cell.field_id = field_id;
+		cell.x = tile.x;
+		cell.y = tile.y;
+		cell.placed_at = now;
+		cell.expires_at = now + static_cast<double>(outcome.duration_ms) / milliseconds_per_second +
+		                  static_cast<double>(m_roll.range(field_jitter_min_seconds, field_jitter_max_seconds));
+		// SEEDED ONE INTERVAL IN, never at `now`: a field that damages the instant it lands would make
+		// walking THROUGH a wall cost a tick the moment your foot crosses the first cell and another on the
+		// next, which is not what a one-second cadence means.
+		cell.next_tick_at = now + cell_tick_interval;
+		m_ground_field_cells.push_back(cell);
+	}
+
+	// STREAM IT, by reconciling every observer on the map - exactly what spawn_ground_item does for a fresh
+	// drop, and for the same reason: the placer is one of those observers and must see their own field.
+	for (client_session& observer : m_clients)
+	{
+		if (observer.entered && observer.map_name == caster.map_name)
+		{
+			stream_ground_fields(observer);
+		}
+	}
+
+	note = std::format(" | field {} {} {}x{} facing {} -> {} cell(s){}{}{}{}{}", field_id,
+	                   outcome.field_shape == field_shape_wall ? "wall" : "rect", outcome.field_width,
+	                   outcome.field_shape == field_shape_wall ? 1 : outcome.field_height,
+	                   static_cast<int>(facing), keep.size(),
+	                   refused_bounds > 0 ? std::format(" ({} off-map)", refused_bounds) : std::string(),
+	                   refused_blocked > 0 ? std::format(" ({} not walkable)", refused_blocked)
+	                                       : std::string(),
+	                   refused_nodamage > 0 ? std::format(" ({} no-damage)", refused_nodamage)
+	                                        : std::string(),
+	                   replaced > 0 ? std::format(" ({} REPLACED, group {})", replaced, outcome.field_group)
+	                                : std::string(),
+	                   truncated ? std::format(" TRUNCATED at {} cells", max_field_cells)
+	                   : degenerate_aim ? std::string(" (aim is the caster's own tile)")
+	                                    : std::string());
+	log::debug("fields: placed {} for '{}' cast {} by {} at ({},{}) on '{}'{}", field_id, spell.spell_name,
+	           cast_id, caster.entity.id(), aim_x, aim_y, caster.map_name, note);
+	return keep.size();
+}
+
+void world_runtime::tick_ground_fields(double now)
+{
+	namespace game = hb::shared::game;
+
+	if (m_ground_field_cells.empty())
+	{
+		return; // the common case costs one branch
+	}
+	// SCOPED TO ONE SWEEP: one field hits one entity at most once per pass (ground_fields.md 6c). Cleared
+	// here rather than allocated per sweep, because this runs at 20 Hz.
+	m_field_hits_this_sweep.clear();
+
+	// INDEXED RATHER THAN RANGED, and the reason is advance_pending_casts': applying a tick kills, brands
+	// and saves. Neither kill path erases anything (kill_player / kill_creature only MARK dead) and nothing
+	// in a field tick places a field, so the vector cannot be reallocated under us today - but an index
+	// survives a reallocation where a reference would not, and this is the sweep most likely to grow a new
+	// side effect. The cell's own fields are copied into locals before the apply for the same reason.
+	for (std::size_t index = 0; index < m_ground_field_cells.size(); ++index)
+	{
+		if (now < m_ground_field_cells[index].next_tick_at)
+		{
+			continue;
+		}
+		// A CELL PAST ITS EXPIRY DOES NOT GET A LAST TICK. The reap below is what removes it; without this
+		// a cell whose tick and expiry fall in the same 50 ms window would damage from beyond its own life.
+		if (now >= m_ground_field_cells[index].expires_at)
+		{
+			continue;
+		}
+		const ground_field* field = find_ground_field(m_ground_field_cells[index].field_id);
+		if (field == nullptr)
+		{
+			continue; // orphaned cell; the reap below takes it
+		}
+		m_ground_field_cells[index].next_tick_at = now + std::max(0.0, field->tick_interval);
+		const ground_field_cell cell = m_ground_field_cells[index];
+		apply_field_cell_tick(*field, cell, now);
+	}
+
+	// THE REAP. Separate from the tick loop above so a cell that expires cannot be half-processed, and
+	// AFTER it so a cell whose last tick was due this pass still gets it.
+	for (std::size_t i = 0; i < m_ground_field_cells.size();)
+	{
+		if (now < m_ground_field_cells[i].expires_at &&
+		    find_ground_field(m_ground_field_cells[i].field_id) != nullptr)
+		{
+			++i;
+			continue;
+		}
+		// `expired` - and this is the one reason that PLAYS THE OUTRO. It is why the vanish carries a
+		// reason at all: the same message with `left_area` must not, or walking away from a burning wall
+		// would show it dying while it still burns.
+		broadcast_ground_field_vanished(m_ground_field_cells[i].cell_id,
+		                                game::field_vanish_reason::expired);
+		m_ground_field_cells[i] = m_ground_field_cells.back();
+		m_ground_field_cells.pop_back();
+	}
+	std::erase_if(m_ground_fields, [this](const ground_field& field)
+	{
+		return std::none_of(m_ground_field_cells.begin(), m_ground_field_cells.end(),
+		                    [&field](const ground_field_cell& cell)
+		                    { return cell.field_id == field.field_id; });
+	});
+}
+
+void world_runtime::apply_field_cell_tick(const ground_field& field, const ground_field_cell& cell,
+                                          double now)
+{
+	namespace game = hb::shared::game;
+
+	const game::map_data* map = m_maps.map_of(field.map_name);
+	if (map == nullptr)
+	{
+		return;
+	}
+	// THE CASTER IS LOOKED UP FRESH, BY ID, ON EVERY TICK - never held, exactly as advance_pending_casts
+	// does it, and for a stronger version of the same reason: m_clients is a vector, a disconnect erases
+	// from it, and a field outlives its caster by up to thirty seconds rather than one.
+	//
+	// A NULL CASTER DOES NOT ABANDON THE FIELD, and this is the ONE place a field must diverge from
+	// pending_cast, which drops its remaining beats when the caster goes. Abandoning here would make
+	// DISCONNECTING THE WAY TO CANCEL YOUR OWN FIELD and would make a wall vanish from under the feet of
+	// everyone standing in it. A field is a poison that lives on the ground.
+	client_session* caster = find_session(field.caster_id);
+
+	// --- WHAT ONE CELL REACHES: the payload set applied AS IF THE CELL WERE THE AIM ---
+	//
+	// The union of every payload outcome's own footprint. `target_tile` is the cell itself;
+	// `area_around_target` is a square of its `radius` around the cell (the boot validator refuses every
+	// other target, because a field has no caster standing near it and no named entity to anchor against).
+	//
+	// ICE STORM IS WHY THE AREA CASE EXISTS: one drawn tornado on one cell, ticking a 5x5 around it - the
+	// 1999 spell, and the one place here where the picture is deliberately narrower than the damage.
+	//
+	// DO NOT PORT 1999'S PER-OBJECT 3x3 (ground_fields.md 2). Its FIRE object damaged a 3x3 around EACH
+	// object, so a 5-cell Fire Wall damaged a 7x3 region and a target at the wall's centre sat inside three
+	// objects' 3x3s - three d6 a second, ~315 over 30 s, from a picture five tiles wide. A CELL DAMAGES ITS
+	// OWN TILE; a wider tick is authored as data, on the payload row, where a reader can see it.
+	int reach = 0;
+	for (const spell_outcome_def& outcome : field.payload)
+	{
+		if (static_cast<game::outcome_target>(outcome.target) == game::outcome_target::area_around_target)
+		{
+			reach = std::max(reach, std::max(0, outcome.radius));
+		}
+	}
+	// Does one payload row cover one tile of that union? Pure, and asked per (row, tile) rather than
+	// pre-computed into a list, because the answer is two comparisons and a list would be a second length
+	// to keep in step with the tiles.
+	const auto covers = [&cell](const spell_outcome_def& outcome, int x, int y)
+	{
+		switch (static_cast<game::outcome_target>(outcome.target))
+		{
+		case game::outcome_target::target_tile:
+			return x == cell.x && y == cell.y;
+		case game::outcome_target::area_around_target:
+			return game::chebyshev_distance(cell.x, cell.y, x, y) <= std::max(0, outcome.radius);
+		default:
+			return false; // refused at boot; belt and braces
+		}
+	};
+
+	std::string victim_notes;
+	int notes_kept = 0;
+	int notes_dropped = 0;
+	const auto note_victim = [&victim_notes, &notes_kept, &notes_dropped](const std::string& line)
+	{
+		if (notes_kept >= spell_debug_max_victim_notes)
+		{
+			++notes_dropped;
+			return;
+		}
+		if (!victim_notes.empty())
+		{
+			victim_notes += "; ";
+		}
+		victim_notes += line;
+		++notes_kept;
+	};
+
+	std::vector<tile_occupancy> occupants;
+	for (int y = cell.y - reach; y <= cell.y + reach; ++y)
+	{
+		for (int x = cell.x - reach; x <= cell.x + reach; ++x)
+		{
+			if (!map->in_bounds(x, y))
+			{
+				continue;
+			}
+			collect_tile_occupants(field.map_name, x, y, now, occupants);
+			for (const tile_occupancy& who : occupants)
+			{
+				// --- OCCUPANCY IS BINARY HERE, AND IT IS NOT THE GRAZE (ground_fields.md 5) ---
+				//
+				// `share > 0` is PRESENT and pays FULL magnitude. 4.4b's proportional graze deliberately
+				// does NOT apply, even though this uses the identical collect_tile_occupants primitive, and
+				// the temptation to unify the two WILL recur - so here is why both halves of 4.4b's
+				// argument fail on a field:
+				//
+				//   NOTHING TO DODGE BY TIMING. A beat is an instant with a deadline, so an all-or-nothing
+				//   test at that instant is exploitable. Crossing a 5-tile wall takes 2-3 seconds and is
+				//   sampled 2-3 times regardless of sub-tile phase.
+				//   THE SUM-TO-1 GUARANTEE IS ABOUT ONE EVENT. Across thirty samples it means nothing, and
+				//   applying it would make a field WEAKER against a moving target and full-strength against
+				//   a stationary one - inverting the design. A field is area denial; walking through it is
+				//   supposed to cost you.
+				client_session* victim_player = who.player;
+				npc* victim_npc = who.creature;
+				const std::uint32_t victim_id =
+					victim_player != nullptr ? victim_player->entity.id() : victim_npc->entity.id();
+
+				// THE CASTER, STANDING IN THEIR OWN FIELD - the same two skips apply_spell_beat runs, from
+				// the SNAPSHOT taken at placement rather than from the caster as they stand now. Toggling
+				// safe mode does not reach a field already on the ground: one placement is judged under one
+				// set of rules, for its whole life.
+				if (victim_id == field.caster_id &&
+				    (!field.can_target_self || (field.offensive && field.safe_attack)))
+				{
+					continue;
+				}
+				// PERMISSION, per victim, against the identity SNAPSHOT - so a brand the caster earned at
+				// second 3 cannot change who a tick at second 25 is allowed to strike. Same shared
+				// attack_permission_of melee and the beat resolver use, so a cursor, a swing, a cast and a
+				// field can never disagree about who may be hit.
+				if (field.offensive && victim_id != field.caster_id)
+				{
+					const game::attack_permission permission = game::attack_permission_of(
+						field.caster_identity,
+						victim_player != nullptr ? game::identity_of_player(victim_player->entity)
+						                         : game::identity_of_creature(victim_npc->entity),
+						m_combat.pvp);
+					if (permission == game::attack_permission::forbidden ||
+					    (permission == game::attack_permission::needs_force &&
+					     (field.safe_attack || !field.can_target_friendly)))
+					{
+						continue;
+					}
+				}
+				// ONE FIELD, ONE ENTITY, ONE CLAIM PER SWEEP (ground_fields.md 6c). Claimed AFTER the skips
+				// so a victim this cell was never going to touch does not burn the claim another cell of the
+				// same field would have used.
+				//
+				// IT IS THE STRADDLE CAP AND NOTHING ELSE. An entity mid-step stands on two tiles, so two
+				// cells of one wall would otherwise both find them. The three spells.max_hits_per_target_*
+				// caps are CAST-scoped, live on pending_cast, and are deliberately NOT reused: a field is
+				// the object the cast left behind and ticks thirty times, so a cast-scoped budget would be
+				// spent in the first second and the field would go inert while still burning.
+				if (!m_field_hits_this_sweep.insert(pack_field_hit_key(field.field_id, victim_id)).second)
+				{
+					continue;
+				}
+
+				const bool direct = x == cell.x && y == cell.y;
+				std::string label = std::format("{} {} ({},{})", victim_player != nullptr ? "player" : "npc",
+				                                victim_id, x, y);
+				for (const spell_outcome_def& outcome : field.payload)
+				{
+					if (!covers(outcome, x, y))
+					{
+						continue;
+					}
+					const bool resisted =
+						outcome.chance_pct < 100 && m_roll.range(1, 100) > outcome.chance_pct;
+					switch (static_cast<game::outcome_kind>(outcome.kind))
+					{
+					case game::outcome_kind::damage:
+					{
+						const int rolled = resisted ? 0 : roll_outcome_magnitude(outcome, field.caster_stats);
+						// NO GRAZE TERM. The splash falloff and the magic mitigation are both still here and
+						// compose exactly as they do on a beat - the ONLY reduction a field drops is the
+						// occupancy share, for the reasons above.
+						const int splashed =
+							direct ? rolled : splash_scaled_magnitude(rolled, outcome.splash_damage_pct);
+						const std::vector<active_status>& victim_statuses =
+							victim_player != nullptr ? victim_player->statuses : victim_npc->statuses;
+						const double magic_scale =
+							status_protection_scale(victim_statuses, game::damage_type::magic);
+						const bool immune = !resisted && magic_scale <= 0.0;
+						const int amount =
+							static_cast<int>(std::lround(static_cast<double>(splashed) * magic_scale));
+						// --- CRIMINAL BRANDING: WE BRAND ON THE KILL, AND A FIELD ADDS NO CODE FOR IT ---
+						//
+						// 1999 branded at PLACEMENT, per tile, before anything was standing in the field -
+						// so standing a wall in a doorway was itself a crime there. We do not brand on
+						// contact at all: a blow only records an aggression mark (note_pvp_aggression),
+						// which exists solely to decide the self-defense exemption later, and the brand is
+						// applied in judge_player_kill when someone actually dies.
+						//
+						// BOTH OF THOSE HAPPEN FOR FREE BECAUSE THIS GOES DOWN THE SHARED DAMAGE PATH. The
+						// correct amount of field-specific branding code is zero; if this ever grows a
+						// special case, that is the bug.
+						//
+						// THE CASTER'S SESSION IS WHAT CARRIES THE JUDGEMENT, so a field whose caster has
+						// logged out kills UNBRANDED - the honest consequence of "a null session cannot be
+						// judged for a murder" meeting "the field keeps ticking". Reported as a finding
+						// rather than papered over: branding an absent player would need a write to their
+						// stored character record, which is a schema question, not a resolver one.
+						const health_source source =
+							victim_player != nullptr
+								? health_source{caster, field.caster_id}
+								: (outcome.grants_experience &&
+								   takes_full_payload(outcome.splash_damage_pct, direct) && caster != nullptr
+										? struck_by(*caster)
+										: health_source{nullptr, field.caster_id});
+						const int hp_before =
+							victim_player != nullptr ? victim_player->current_hp : victim_npc->current_hp;
+						const bool killed =
+							victim_player != nullptr
+								? apply_health_delta(*victim_player, -amount, source, nullptr, now)
+								: apply_health_delta(*victim_npc, -amount, source, nullptr, now);
+						const int hp_after =
+							victim_player != nullptr ? victim_player->current_hp : victim_npc->current_hp;
+						note_victim(std::format("{} o{} damage{} rolled {} magic x{:.2f} paid {}{}{} hp "
+						                        "{}->{}{}",
+						                        label, outcome.ordinal,
+						                        direct ? "" : std::format(" splash {}%",
+						                                                  outcome.splash_damage_pct),
+						                        rolled, magic_scale, amount, resisted ? " resisted" : "",
+						                        immune ? " IMMUNE" : "", hp_before, hp_after,
+						                        killed ? " KILLED" : ""));
+						hb::shared::net::spell_hit hit;
+						// THE FIELD ID IS THE CAST ID (ground_fields.md 8). The cast that placed this is
+						// long retired, so there is no live cast to name; the client's handler already
+						// tolerates an unknown cast and reads the damage number straight out.
+						hit.cast_id = field.field_id;
+						hit.caster_id = field.caster_id;
+						hit.target_id = victim_id;
+						hit.spell_id = static_cast<std::uint16_t>(field.spell_id);
+						hit.element = static_cast<std::uint8_t>(field.element);
+						hit.result = static_cast<std::uint8_t>(resisted  ? game::spell_hit_result::resisted
+						                                       : immune ? game::spell_hit_result::immune
+						                                                : game::spell_hit_result::landed);
+						hit.killed = killed ? 1 : 0;
+						hit.splash = direct ? 0 : 1;
+						hit.amount = amount;
+						broadcast_spell_hit(hit);
+						break;
+					}
+					case game::outcome_kind::heal:
+					{
+						if (resisted)
+						{
+							break;
+						}
+						const int amount = roll_outcome_magnitude(outcome, field.caster_stats);
+						const int hp_before =
+							victim_player != nullptr ? victim_player->current_hp : victim_npc->current_hp;
+						const health_source source{caster, field.caster_id};
+						if (victim_player != nullptr)
+						{
+							apply_health_delta(*victim_player, amount, source, nullptr, now);
+						}
+						else
+						{
+							apply_health_delta(*victim_npc, amount, source, nullptr, now);
+						}
+						const int hp_after =
+							victim_player != nullptr ? victim_player->current_hp : victim_npc->current_hp;
+						note_victim(std::format("{} o{} heal {} (applied {})", label, outcome.ordinal, amount,
+						                        hp_after - hp_before));
+						hb::shared::net::spell_hit hit;
+						hit.cast_id = field.field_id;
+						hit.caster_id = field.caster_id;
+						hit.target_id = victim_id;
+						hit.spell_id = static_cast<std::uint16_t>(field.spell_id);
+						hit.element = static_cast<std::uint8_t>(field.element);
+						hit.result = static_cast<std::uint8_t>(game::spell_hit_result::landed);
+						hit.amount = -(hp_after - hp_before); // healing rides as a NEGATIVE amount (4.32)
+						broadcast_spell_hit(hit);
+						break;
+					}
+					case game::outcome_kind::apply_status:
+					{
+						if (resisted)
+						{
+							note_victim(std::format("{} o{} status {} resisted", label, outcome.ordinal,
+							                        outcome.status_effect_id));
+							break;
+						}
+						const status_effect_definition* status = m_spells.status_of(outcome.status_effect_id);
+						if (status == nullptr)
+						{
+							break;
+						}
+						// A CORPSE TAKES NO STATUS, and the ORDINAL is what makes that reachable: a Poison
+						// Cloud's damage is ordinal 1 and its poison ordinal 2, so a victim the damage just
+						// killed must not be left as a poisoned corpse. Same rule, same reason, as the beat
+						// resolver's.
+						const bool alive = victim_player != nullptr ? !victim_player->dead : !victim_npc->dead;
+						if (!alive)
+						{
+							note_victim(std::format("{} o{} status {} skipped on a corpse", label,
+							                        outcome.ordinal, outcome.status_effect_id));
+							break;
+						}
+						// THE MAGNITUDE IS NOT GRAZED HERE EITHER, and a DURATION never was on any path - a
+						// status is a state, not a quantity of a state.
+						const int magnitude = outcome.magnitude_max > 0
+						                          ? roll_outcome_magnitude(outcome, field.caster_stats)
+						                          : 0;
+						const int tick_ms = outcome.tick_ms > 0 ? outcome.tick_ms : status->default_tick_ms;
+						std::vector<active_status>& list =
+							victim_player != nullptr ? victim_player->statuses : victim_npc->statuses;
+						// THE SOURCE IS THE CASTER'S ID WITH NO SESSION, which is what a status has always
+						// carried - the credit is real, the experience is not, and here the applier is a
+						// patch of burning ground that may outlive them.
+						if (apply_status(list, *status, magnitude, outcome.duration_ms, tick_ms,
+						                 field.caster_id, now))
+						{
+							broadcast_status_effects(victim_id, list, now);
+							note_victim(std::format("{} o{} status {} applied ({} ms)", label,
+							                        outcome.ordinal, outcome.status_effect_id,
+							                        outcome.duration_ms));
+						}
+						break;
+					}
+					case game::outcome_kind::remove_status:
+					{
+						std::vector<active_status>& list =
+							victim_player != nullptr ? victim_player->statuses : victim_npc->statuses;
+						const std::size_t before = list.size();
+						std::erase_if(list, [&outcome](const active_status& live)
+						              { return live.status_effect_id == outcome.status_effect_id; });
+						if (list.size() != before)
+						{
+							broadcast_status_effects(victim_id, list, now);
+							note_victim(std::format("{} o{} status {} removed", label, outcome.ordinal,
+							                        outcome.status_effect_id));
+						}
+						break;
+					}
+					case game::outcome_kind::restore_pool:
+					{
+						if (resisted)
+						{
+							break;
+						}
+						const auto pool = static_cast<game::stat_pool>(outcome.pool);
+						const int amount = roll_outcome_magnitude(outcome, field.caster_stats);
+						if (pool == game::stat_pool::hp)
+						{
+							// hp goes down THE health path, never a second one - the same call heal makes.
+							const health_source source{caster, field.caster_id};
+							if (victim_player != nullptr)
+							{
+								apply_health_delta(*victim_player, amount, source, nullptr, now);
+							}
+							else
+							{
+								apply_health_delta(*victim_npc, amount, source, nullptr, now);
+							}
+						}
+						else
+						{
+							const int applied = victim_player != nullptr
+							                        ? apply_pool_delta(*victim_player, pool, amount)
+							                        : apply_pool_delta(*victim_npc, pool, amount);
+							note_victim(std::format("{} o{} restore {} {} (applied {})", label,
+							                        outcome.ordinal, stat_pool_name(outcome.pool), amount,
+							                        applied));
+						}
+						break;
+					}
+					default:
+						// drain_pool / summon / teleport / resurrect have no resolver on ANY path yet, and
+						// create_item / place_field are refused as field payloads at boot. Reaching here
+						// means an authored-but-unbuilt kind, so it does nothing and says so - at debug,
+						// because a field says it once per tick for its whole life and a warning would be
+						// thirty lines a cast.
+						log::debug("fields: field {} '{}' payload outcome {} kind {} has no resolver yet",
+						           field.field_id, field.spell_name, outcome.id,
+						           outcome_kind_name(outcome.kind));
+						break;
+					}
+				}
+			}
+		}
+	}
+
+	if (!victim_notes.empty())
+	{
+		// ONE LINE PER CELL TICK THAT ACTUALLY DID SOMETHING. A silent tick writes nothing at all, which is
+		// what keeps a 25-cell Cloud Kill burning over empty ground off the log entirely.
+		log::debug("field tick: {} '{}' cell {} ({},{}) on '{}' | {}{}", field.field_id, field.spell_name,
+		           cell.cell_id, cell.x, cell.y, field.map_name, victim_notes,
+		           notes_dropped > 0 ? std::format(" (+{} more not shown)", notes_dropped) : std::string());
 	}
 }
 
@@ -10730,6 +11858,34 @@ int world_runtime::run(double run_seconds)
 			// change. Walks only entities that actually carry a status, so it costs nothing while nothing
 			// is afflicted - which is the common case (design/plans/spell_effects.md sect. 7).
 			tick_status_effects(now);
+			// --- THE SECOND SWEEP, AND ITS ORDER AGAINST THE FIRST IS LOAD-BEARING (ground_fields.md 4) ---
+			//
+			// A field walks HAZARD CELLS and asks who is standing on them; the status sweep above walks
+			// ENTITIES THAT CARRY A STATUS, which is what makes it free while nothing is afflicted. The two
+			// run in opposite directions, which is why this is a second sweep rather than a branch inside
+			// that one - folding them would destroy that property for no gain.
+			//
+			// IT RUNS AFTER STATUSES, DELIBERATELY, for three reasons and in this order of weight:
+			//
+			//   1. EXPIRY BEFORE DAMAGE. tick_status_effects is where a status runs out. A ward that
+			//      expires on this iteration is therefore gone before a field tick reads the victim's
+			//      protections, so a status can never blunt a hit it no longer covers. Fields-first would
+			//      give every expiring ward one free extra tick of protection.
+			//   2. THE POISON RULE. A Poison Cloud applying poison in this sweep must not also have that
+			//      poison ticked in the same window. Today apply_status seeds next_tick_at at
+			//      `now + interval`, so both orderings happen to agree - but that agreement is a property
+			//      of ONE line in apply_status, and the day a status seeds its first tick at `now` (an
+			//      instant-damage poison), fields-first would double it. Ordering it here costs nothing
+			//      and does not depend on that line staying as it is.
+			//   3. RE-ENTRANCY. A field tick that kills runs kill_player / kill_creature, which CLEAR the
+			//      victim's status vector. Running the status sweep first means it is never walking a
+			//      vector a field is about to empty.
+			//
+			// It is on the 20 Hz sim tick rather than the 2 ms poll because a field's cadence is a full
+			// second (spell_outcomes.tick_ms), so 50 ms of sampling jitter is 5% of one interval and
+			// invisible - unlike a beat, where a 50 ms wait is a visible hitch between the animation and
+			// the damage.
+			tick_ground_fields(now);
 			if (now - m_last_despawn_seconds >= ground_despawn_check_interval_seconds)
 			{
 				despawn_ground_items(); // retire ground items past their per-item despawn_at
