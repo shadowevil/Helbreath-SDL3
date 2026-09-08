@@ -94,9 +94,19 @@ public:
 	// centre is (to_x, to_y) `delay_seconds` from now, launched from (from_x, from_y). This is cast()'s
 	// twin for the wire path - where cast() invents a footprint from def.count / def.spread, a resolved
 	// cast already carries the tiles the damage actually landed on, so the FOOTPRINT is never invented
-	// here. Everything else about the shot is still the authored composition: an authored spread scatters
-	// the landing point WITHIN the named tile (so a barrage rains rather than stamping a grid of tile
-	// centres), and the layer groups pick per shot exactly as a local volley does.
+	// here - at the spell level OR at the layer level, which is the half that was missing until
+	// 2026-09-08. Everything else about the shot is still the authored composition: an authored spread
+	// scatters the landing point WITHIN the named tile (so a barrage rains rather than stamping a grid of
+	// tile centres), and the layer groups pick per shot exactly as a local volley does.
+	//
+	// A LAYER'S TILE-SPACE EMITTER IS SUPPRESSED - `along_path`, `tiles`, and the `count` that is their
+	// length - because a beat IS a tile and a pattern that names tiles would apply the footprint twice.
+	// Earth Shock Wave named it: ten beats each replaying a ten-step run along the whole cast line drew
+	// 200 sprites in place of 20 and read as one solid smear. Everything that positions art WITHIN the
+	// named tile survives - the pixel `offsets` anchor, `scatter`, the emitter `jitter`, and a `count`
+	// that is a cluster size on a layer stating no tile pattern. This is the same rule place_field_cell
+	// applies to a streamed field cell, and it is not a rule cast_volley_beat wants: a one-beat resolve
+	// means "the art is the whole picture", so it keeps every pattern it authored.
 	//
 	// `delay_seconds` is the beat's ARRIVAL - when the effect LANDS, not when the client starts drawing.
 	// A shot that travels from the caster launches at once and flies for exactly that long; one that
@@ -762,14 +772,35 @@ private:
 	// the cast that threw it (spells.md 4.44). Asked of the whole GROUP, not of one shot's pick, so
 	// beat_delays - which has no shot to ask about - and spawn_shot cannot disagree.
 	[[nodiscard]] static bool travels_from_caster(const spell_def& def);
+	// Does this layer's emitter place instances on OTHER TILES? True for `along_path` and for a `tiles`
+	// pattern, and false for everything else an emitter can say. That is the whole test behind
+	// `server_owns_footprint` (see spawn_layer_instances), and it is a test on the PLACEMENT RULE rather
+	// than on the number of instances: `offsets` are pixels and `scatter` is a fraction of the effect's
+	// own sprite radius, so both nudge the art around the point it was given and neither claims a tile the
+	// server did not name. `tiles` and `along_path` are the two that measure in TILES, and they are
+	// therefore the two a resolved cast has already had decided for it.
+	[[nodiscard]] static bool layer_states_footprint(const effect_layer& layer)
+	{
+		return layer.position.along_path || !layer.position.tiles.empty();
+	}
 	// How many instances a layer's emitter produces: one per authored anchor, or one per TILE when a
 	// pattern is given, unless `count` overrides - capped at max_emitter_instances.
+	//
+	// `server_owns_footprint` collapses a FOOTPRINT layer to its anchors alone, and the `count` goes with
+	// the pattern rather than surviving it: on a layer that states `along_path` or `tiles`, `count` IS the
+	// pattern's length ("ten instances stepped along the cast line"), so honouring it with the placement
+	// rule suppressed would stack ten identical sprites on one point instead of spreading them over ten.
+	// A layer that states no footprint keeps its `count` untouched, because there the number is a cluster
+	// size - blizzard's two sparkles, ice_strike's three ground marks - and a cluster is a look, not a
+	// footprint.
 	//
 	// Shared deliberately. The spawn path and the derived cast lock both need this number, and when they
 	// each carried their own copy the two drifted: the lock's copy missed the cap and treated a beam-only
 	// layer as spawning nothing, so a mistyped count over-rooted the caster and a bolt's jitter never
-	// reached the lock at all.
-	[[nodiscard]] static int layer_instance_count(const effect_layer& layer);
+	// reached the lock at all. The LOCK asks for the authored number (the default) - it is the movement
+	// lock the player pays for casting, decided from spells.json before any resolve exists to narrow it.
+	[[nodiscard]] static int layer_instance_count(const effect_layer& layer,
+	                                              bool server_owns_footprint = false);
 	// The longest the whole cast streams for: the volley's jitter span plus the widest emitter jitter span
 	// any of its layers adds on top. This is what cast_length falls back to when cast_seconds is absent.
 	[[nodiscard]] static double jitter_total_span(const spell_def& def);
@@ -859,10 +890,14 @@ private:
 	// the server's damage land on the same instant instead of a whole flight apart (spells.md 4.44).
 	// Inverting that unconditionally would silently re-time every local cast, which is why it is a flag
 	// and not a rule.
+	//
+	// `server_owns_footprint` is the OTHER half of the wire path and it is a separate flag on purpose:
+	// `delay_is_arrival` is also set by cast_volley_beat, which composes a whole authored volley and must
+	// keep every emitter pattern it authored. Only cast_beat passes this one (see spawn_layer_instances).
 	void spawn_shot(const spell_def& def, int shot_index, hb::shared::game::direction dir, double from_x,
 	                double from_y, double shot_to_x, double shot_to_y, bool reaim, double delay,
 	                double launch_height, int proj_pick, int impact_pick, std::string_view impact_sound,
-	                bool delay_is_arrival = false);
+	                bool delay_is_arrival = false, bool server_owns_footprint = false);
 
 	// Where shot `index` of a CLUSTER spread lands, as a ground-pixel offset from the aim point: an
 	// authored tile pattern, else a width x height rectangle, else a `radius` disk - the same priority
@@ -897,11 +932,27 @@ private:
 	// its wait - and `flight` is a PROJECTILE's travel time, which an impact passes as 0 (see cast()).
 	// sound_on_first is stamped onto the FIRST instance this call lays and no other: an emitter can lay a
 	// dozen instances of one event, and they should sound once between them.
+	//
+	// `server_owns_footprint` SUPPRESSES THE TILE-SPACE PLACEMENT - `along_path` and `tiles`, and the
+	// `count` that was their length - and is the same rule place_field_cell already applies for the same
+	// reason: a wire beat names ONE TILE the server has already decided on, so replaying a pattern that
+	// names tiles of its own applies the footprint twice, once by the server's beats and once by the art.
+	// Earth Shock Wave is what named it (user, 2026-09-08): its two impact layers each step TEN instances
+	// along the whole caster-to-target line, so a ten-beat corridor drew ten overlapping corridors - 200
+	// sprites fused into a solid white smear, against the 20 the schedule asked for. A local cast of the
+	// same spell has no beats and looks right, which is precisely the comparison that isolates it.
+	//
+	// WHAT SURVIVES IS THE LOOK, and that is deliberate rather than a half-measure: the pixel `offsets`
+	// anchor, the `scatter` (a fraction of the effect's OWN sprite radius, so it stays on the tile it was
+	// given), the emitter `jitter`, and a `count` that is a cluster size rather than a pattern length. So
+	// blizzard still lays its two sparkles and three ground marks on every beat, and ice_strike its three
+	// footprints per shard - those describe what one impact LOOKS like where it lands, which is the half
+	// of the authored entry a resolved cast has always kept (spells.md 4.33).
 	void spawn_layer_instances(const effect_layer& layer, int layer_order, bool is_projectile,
 	                           hb::shared::game::direction dir,
 	                           double from_x, double from_y, double to_x, double to_y, double flight,
 	                           double start_delay, double cast_launch_height,
-	                           std::string_view sound_on_first = {});
+	                           std::string_view sound_on_first = {}, bool server_owns_footprint = false);
 
 	// Hand `sound_id` to the sink at a world point, if there is a sink and an id. The one place that
 	// checks both, so no caller has to.

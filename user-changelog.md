@@ -51,6 +51,7 @@
 - **Poison damage after you leave the cloud was invisible.** It was always happening - it simply never drew a number, because no lingering effect in the game ever had. Poison, burn and anything else that harms you over time now show what they are doing.
 - A field laid on water no longer sits where nothing can stand.
 - Dying in your own spell can no longer mark you as a murderer.
+- **Earth Shock Wave is a wave again.** It was drawing its whole corridor once for every step it took, two hundred sprites deep, which fused into a solid smear of light. Mass Fire Strike had the same fault and nobody had noticed.
 
 **Changed**
 - **Safe attack mode returns.** Rather than each spell deciding whether it can hurt a friend, you decide: safe mode is on by default and protects your allies and yourself, Ctrl+A turns it off, and holding Ctrl makes a single action unsafe. With it off, standing in your own blizzard hurts.

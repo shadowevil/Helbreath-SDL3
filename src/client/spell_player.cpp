@@ -1404,11 +1404,19 @@ bool spell_player::travels_from_caster(const spell_def& def)
 	return false;
 }
 
-int spell_player::layer_instance_count(const effect_layer& layer)
+int spell_player::layer_instance_count(const effect_layer& layer, bool server_owns_footprint)
 {
 	// one per authored anchor - or per TILE when a tile pattern is given, so a pattern covers itself
 	// exactly without also having to state its own length in `count`
 	const std::size_t anchors = std::max<std::size_t>(1, layer.position.offsets.size());
+	if (server_owns_footprint && layer_states_footprint(layer))
+	{
+		// THE COUNT BELONGS TO THE PATTERN. On a footprint layer the number states how many steps the
+		// pattern takes, so keeping it once the pattern is gone would stack the whole run on one point -
+		// ten earth rocks on a single tile, staggered 25 ms apart, which is a strobe rather than a wave.
+		// The anchors are pixels and survive, so a layer that authored several nudged copies keeps them.
+		return std::min(static_cast<int>(anchors), max_emitter_instances);
+	}
 	const int pattern = static_cast<int>(std::max(anchors, layer.position.tiles.size()));
 	return std::min(layer.position.count > 0 ? layer.position.count : pattern, max_emitter_instances);
 }
@@ -1438,7 +1446,8 @@ void spell_player::tile_step_offset(const std::pair<int, int>& step, hb::shared:
 void spell_player::spawn_layer_instances(const effect_layer& layer, int layer_order, bool is_projectile,
                                          hb::shared::game::direction dir, double from_x, double from_y,
                                          double to_x, double to_y, double flight, double start_delay,
-                                         double cast_launch_height, std::string_view sound_on_first)
+                                         double cast_launch_height, std::string_view sound_on_first,
+                                         bool server_owns_footprint)
 {
 	if (!layer_spawns(layer))
 	{
@@ -1446,15 +1455,22 @@ void spell_player::spawn_layer_instances(const effect_layer& layer, int layer_or
 	}
 	const double radius = layer.position.scatter.enabled ? m_effects.sprite_radius(layer.effect) : 0.0;
 	const std::size_t anchors = std::max<std::size_t>(1, layer.position.offsets.size());
-	const std::vector<std::pair<int, int>>& tiles = layer.position.tiles;
-	const int instances = layer_instance_count(layer);
+	// THE TILE-SPACE PLACEMENT, OFF ON A WIRE BEAT. Resolved once into two locals rather than checked at
+	// each of the two branches below, so the emitter can never end up half-suppressed - a run whose
+	// `along_path` was ignored while its `tiles` still fired would be a shape nobody authored. The header
+	// carries why a resolved beat suppresses these two and keeps everything else.
+	const bool replay_pattern = !server_owns_footprint;
+	static const std::vector<std::pair<int, int>> no_tiles;
+	const std::vector<std::pair<int, int>>& tiles = replay_pattern ? layer.position.tiles : no_tiles;
+	const bool run_along_path = layer.position.along_path && replay_pattern;
+	const int instances = layer_instance_count(layer, server_owns_footprint);
 	// A path run's geometry is the same for every instance it lays, so resolve it once rather than per
 	// instance: where the run begins, how far it reaches, and which way it points.
 	double run_unit_x = 0.0;
 	double run_unit_y = 0.0;
 	double run_start = 0.0;
 	double run_span = 0.0;
-	if (layer.position.along_path)
+	if (run_along_path)
 	{
 		double path_x = to_x - from_x;
 		double path_y = to_y - from_y;
@@ -1481,7 +1497,7 @@ void spell_player::spawn_layer_instances(const effect_layer& layer, int layer_or
 		const std::pair<double, double>& anchor = layer.position.offsets[static_cast<std::size_t>(k) % anchors];
 		double off_x = anchor.first;
 		double off_y = anchor.second;
-		if (layer.position.along_path)
+		if (run_along_path)
 		{
 			// step k of the run. Offsets here are measured from the TARGET, so each instance carries
 			// however much of the gap is still between it and the aim point.
@@ -1867,6 +1883,16 @@ void spell_player::cast_beat(std::string_view spell_id, hb::shared::game::direct
 	// invent a footprint locally; a resolved cast already carries the tiles the damage landed on, so this
 	// lays exactly one shot per beat and invents no second footprint on top.
 	//
+	// AND THAT RULE REACHES INTO THE LAYERS, which for a long time it did not. Suppressing the SPELL-level
+	// footprint while the per-layer emitter still replayed its own `along_path` / `tiles` left the second
+	// half of the same fault standing: Earth Shock Wave's two impact layers each step ten instances along
+	// the whole caster-to-target line, so a ten-beat corridor drew ten overlapping corridors - 200 sprites
+	// where the schedule asked for 20, fused into one solid white smear (user, 2026-09-08, against a
+	// local-only cast of the same spell that looks right because it has no beats to multiply). The flag
+	// below is the ground-field rule (place_field_cell) applied to the cast path it was always the twin
+	// of, and it suppresses ONLY the tile-space placement - see spawn_layer_instances for what survives
+	// and why a cluster `count`, a `scatter` and a pixel `offsets` anchor are not footprints.
+	//
 	// What the authored entry DOES still own is what a shot looks like where it lands, and a barrage
 	// authored with a spread was never a stamp on a tile centre - it rained. Placing every shot on the
 	// exact centre of its tile turns a storm into a grid, so a spell that authors a spread scatters its
@@ -1881,12 +1907,35 @@ void spell_player::cast_beat(std::string_view spell_id, hb::shared::game::direct
 		shot_to_y += centred(m_rng) * tile_pixels;
 	}
 #ifdef DEF_CLAUDE_TESTING
-	// ONE EVENT PER BEAT, AND A BEAT IS EXACTLY ONE SHOT here - so counting these counts the missiles a
-	// resolved cast actually drew. cast() has spell_start (the whole volley) and spell_shot (each of the
+	const std::size_t live_before = m_live.size();
+#endif
+	// `variant` is the beat's authored look, mapped onto the layer groups' cast pick - which is precisely
+	// what a multi-layer `order` / `random_cast` group means (see layer_mode). A `random` group re-rolls
+	// per shot regardless, which is how blizzard's three ice sheets stay mixed across a resolve.
+	// THE LAST TWO ARGUMENTS ARE THE WHOLE DIFFERENCE between this and cast(): the delay handed in here is
+	// the beat's ARRIVAL, so the shot is fitted to it rather than started by it, and the footprint is the
+	// server's, so no emitter under this shot lays a tile pattern of its own.
+	spawn_shot(def, 0, dir, from_x, from_y, shot_to_x, shot_to_y, true, std::max(0.0, delay_seconds),
+	           launch_height, variant, variant, sound_bindings::spell_impact(spell_id), true, true);
+#ifdef DEF_CLAUDE_TESTING
+	// ONE EVENT PER BEAT, AND A BEAT IS EXACTLY ONE SHOT here - so counting these counts the shots a
+	// resolved cast actually made. cast() has spell_start (the whole volley) and spell_shot (each of the
 	// shots it invented); this path invents nothing and emitted neither, so "how many did the client
 	// draw" had to be inferred from the art instead of read off a trail. It has already cost one wrong
 	// diagnosis: a spell drawing one missile where three were authored looked like a spells.json fault
 	// and was in fact the server's beat count, which nothing on the client was reporting.
+	//
+	// `instances` IS THE SPRITE COUNT, and it is a different number from the shot: one shot lays one
+	// instance per active LAYER, plus whatever that layer's emitter multiplies it by. Reporting only the
+	// beat is what let the second half of the footprint fault hide for as long as it did - the log said
+	// ten beats, the screen showed two hundred sprites, and no row on either side reported the two
+	// hundred. Read it as "beats x layers" on a resolved cast; anything above that is an emitter
+	// replaying a pattern the server already owns.
+	//
+	// RECORDED AFTER THE SPAWN, so `instances` can be counted rather than predicted - which puts this row
+	// after the shot_timing rows of the same beat in a drain, not before them. It counts NEW instances, so
+	// a `one_per_tile` layer topping up a tile it already burns on shows as 0 rather than 1: that is the
+	// honest number here, because nothing new was drawn.
 	//
 	// dx/dy match spell_shot's convention (tiles from the beat's own tile) so the two are comparable;
 	// `arrival_ms` is the deadline the shot is fitted to, which is the number this path exists to hit.
@@ -1898,16 +1947,10 @@ void spell_player::cast_beat(std::string_view spell_id, hb::shared::game::direct
 			.add("dx_tiles", (shot_to_x - to_x) / tile_pixels)
 			.add("dy_tiles", (shot_to_y - to_y) / tile_pixels)
 			.add("arrival_ms", delay_seconds * ms_per_second)
-			.add("variant", variant);
+			.add("variant", variant)
+			.add("instances", static_cast<int>(m_live.size() - live_before));
 	});
 #endif
-	// `variant` is the beat's authored look, mapped onto the layer groups' cast pick - which is precisely
-	// what a multi-layer `order` / `random_cast` group means (see layer_mode). A `random` group re-rolls
-	// per shot regardless, which is how blizzard's three ice sheets stay mixed across a resolve.
-	// THE LAST ARGUMENT IS THE WHOLE DIFFERENCE between this and cast(): the delay handed in here is the
-	// beat's ARRIVAL, so the shot is fitted to it rather than started by it.
-	spawn_shot(def, 0, dir, from_x, from_y, shot_to_x, shot_to_y, true, std::max(0.0, delay_seconds),
-	           launch_height, variant, variant, sound_bindings::spell_impact(spell_id), true);
 }
 
 bool spell_player::has_end_burst(std::string_view spell_id) const
@@ -2285,7 +2328,8 @@ std::vector<spell_player::field_cell_report> spell_player::field_cells() const
 void spell_player::spawn_shot(const spell_def& def, int shot_index, hb::shared::game::direction dir,
                               double from_x, double from_y, double shot_to_x, double shot_to_y, bool reaim,
                               double delay, double launch_height, int proj_pick, int impact_pick,
-                              std::string_view impact_sound, bool delay_is_arrival)
+                              std::string_view impact_sound, bool delay_is_arrival,
+                              bool server_owns_footprint)
 {
 	// re-time the flight for this shot's scattered distance so the missile speed stays constant, and face
 	// each missile along its own path (a wide spread would otherwise fly some missiles sideways)
@@ -2415,7 +2459,7 @@ void spell_player::spawn_shot(const spell_def& def, int shot_index, hb::shared::
 		const bool overhead = layer->spawn_from == cast_anchor::target;
 		spawn_layer_instances(*layer, order, true, shot_dir, overhead ? shot_to_x : from_x,
 		                      overhead ? shot_to_y : from_y, shot_to_x, shot_to_y, arrival, launch_delay,
-		                      launch_height);
+		                      launch_height, {}, server_owns_footprint);
 	}
 	// the impact is held back until its cause has arrived, in its start delay (a same-tile cast still
 	// shows the brief travel, because the travel timer has a floor)
@@ -2441,7 +2485,8 @@ void spell_player::spawn_shot(const spell_def& def, int shot_index, hb::shared::
 		const std::string_view shot_sound = shot_impact_sounded ? std::string_view{} : impact_sound;
 		shot_impact_sounded = true;
 		spawn_layer_instances(*layer, order, false, shot_dir, from_x, from_y, shot_to_x, shot_to_y, 0.0,
-		                      launch_delay + layer_wait, launch_height, shot_sound);
+		                      launch_delay + layer_wait, launch_height, shot_sound,
+		                      server_owns_footprint);
 	}
 }
 

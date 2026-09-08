@@ -267,6 +267,7 @@
 - Illusion and Mass Illusion: while the local player carries the status, every entity's nameplate reads as their own faction - colour, faction line and criminal name line from one identity rather than three independent reads.
 - Illusion Movement and Mass Illusion Movement: the walk goal is reflected through the player, applied at the two player-intent sites only, so a re-path after a server correction is never inverted.
 - `spell_player`'s four cast entry points log a one-shot warning per unknown display id instead of returning silently.
+- `cast_beat` journal events carry `instances`, the sprites a beat actually laid. That number is what hid the multiplication: the server log said ten beats, the screen showed two hundred sprites, and no row on either side reported the two hundred.
 
 **Fixed**
 - Spell aim now runs the entity pick for every spell, not just entity-targeted ones, and sends that entity's own tile: the cursor's tile sat 1-2 tiles north of a humanoid's silhouette on 63% of its pickable rows, which made a radius-0 ward a total miss.
@@ -298,6 +299,9 @@
 - Berserk's added light was near-white rather than orange: 1999's literal ratios could never work here, because the original tinted a body of SKIN (red-dominant, so red clips first and it goes amber) where ours is plate armour (blue-dominant, so blue clips first and it goes cool white).
 - `SDL_BLENDOPERATION_SUBTRACT` is `src - dst`, not `dst - src`; the wrong one inverted every body and blackened the blit quad, since a transparent source pixel gives `0 - dst`.
 - The composite pass no longer ghosts a behind-the-body weapon or cape through the body, or pants through armour.
+- A server-resolved cast no longer replays each impact layer's TILE-SPACE emitter pattern per beat. `cast_beat` already suppressed the spell-level footprint; the per-layer emitter went straight through, so `along_path` (which runs caster -> this beat's tile) repainted the whole corridor once per beat. Earth Shock Wave drew **200 sprites for a 10-beat schedule** and read as a solid smear; it now draws 2 per beat.
+- Mass Fire Strike painted its authored five-tile plus pattern at every strike - the same bug, never reported. Each strike now draws one impact.
+- `design/effects/schema.md` stated that every per-layer emitter key transfers to the wire path, which was the opposite of what it should say, and its `cast` / `cast_beat` line citations were stale.
 
 **Changed**
 - A stated footprint REPLACES the authored shape with a world-axis rectangle rather than scaling it: the disk case is elliptical (y squashed 2:1), and no such ellipse covers a square box without spilling about twice outside it - containing a 5x5 would need radius 5.59 and draw 11 tiles wide.
