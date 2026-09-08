@@ -282,6 +282,7 @@
 - `cast_beat` journal events carry `instances`, the sprites a beat actually laid. That number is what hid the multiplication: the server log said ten beats, the screen showed two hundred sprites, and no row on either side reported the two hundred.
 - `audit_status_key_bindings()` warns by name on any authored body treatment or icon binding matching no cached status, once per content-cache rebuild. Proven non-vacuous by pushing a bogus key, capturing the warning, and restoring the archive byte-for-byte.
 - A shimmer on Invisibility: an alpha modulation on the translucent model, two waves at 1500 ms and a 1.37 beat, **centred** on `body_alpha` so the mean visibility is exactly the value that survived tuning - a ceiling-clamped shimmer would only ever dim below a number that was already the floor.
+- The `invisible` status is bound to its own icon symbol, so it no longer draws the backing plate alone.
 
 **Fixed**
 - Spell aim now runs the entity pick for every spell, not just entity-targeted ones, and sends that entity's own tile: the cursor's tile sat 1-2 tiles north of a humanoid's silhouette on 63% of its pickable rows, which made a radius-0 ward a total miss.
@@ -318,6 +319,7 @@
 - `design/effects/schema.md` stated that every per-layer emitter key transfers to the wire path, which was the opposite of what it should say, and its `cast` / `cast_beat` line citations were stale.
 - Invisibility applied no transparency at all: the body record was keyed `invisibility` while the status is named `invisible`, so the `translucent` model was correct and nothing ever looked it up.
 - Two dead `freeze` keys removed from the body-treatment table and the icon bindings - a pre-0077 alias for `chilled`, each carrying its own written removal condition, both binding a status that no longer exists.
+- Corrected the icon-sheet comment claiming `burning` has no `status_effects` row; the row exists as `burn` and its binding is withheld deliberately, the names having been authored independently.
 
 **Changed**
 - A stated footprint REPLACES the authored shape with a world-axis rectangle rather than scaling it: the disk case is elliptical (y squashed 2:1), and no such ellipse covers a square box without spilling about twice outside it - containing a 5x5 would need radius 5.59 and draw 11 tiles wide.
@@ -350,6 +352,9 @@
 - Berserk's composite multiplier is sampled from `circle_berserk`, the spell's own cast art, putting the added light's hue at 29.4 deg against the art's 29.3 - matched by construction rather than by judgement.
 - Earthworm Strike holds its closed-mouth final frame for an authored 400 ms; Inhibition Casting's two sheets pivot down 15px (a deliberate change - the pivots matched 1999 exactly beforehand).
 - Escape no longer teleports; Recall is the spell that does.
+- Status icons re-baked from their 1012x1332 sources at 91x120 per cell (was 253x333), sized to the MEASURED maximum drawn rect rather than to a density. Each output pixel now covers 4 texels instead of 31, so bilinear sampling is complete rather than 13% of coverage; `general.hba` 36.82 -> 35.92 MB and the sheet itself 1.08 -> 0.18 MB.
+- `max_action_bar_scale` 2.0 -> 1.5; a stored value above the cap clamps on load and renders clamped, confirmed at runtime rather than read off the clamp.
+- `asset_ids.h` records the BOUNDED bake rule - never upscale AND never downsample past ~2:1 - replacing "denser is safer", and adds the presentation-scale factor the old note omitted: the UI view is 480 logical px tall whatever the window is, so at 1080p one logical pixel is 2.25 output pixels.
 
 **Removed**
 - `"name"` from all 66 `data/spells.json` entries and from `spell_player::spell_entry` / `spell_def`.

@@ -42,7 +42,7 @@ struct icon_binding
 	std::size_t symbol_frame;
 };
 
-constexpr std::array<icon_binding, 10> icon_bindings = {{
+constexpr std::array<icon_binding, 11> icon_bindings = {{
 	{"defense_shield", status_icons::defense_shield},
 	{"greater_defense_shield", status_icons::greater_defense_shield},
 	{"arrow_protection", status_icons::protection_from_arrow},
@@ -85,17 +85,29 @@ constexpr std::array<icon_binding, 10> icon_bindings = {{
 	// where these are two permanent statuses that genuinely look alike.
 	{"immobile", status_icons::immobile},
 	{"paralyzed", status_icons::immobile},
+	// INVISIBLE, and the KEY IS `invisible` - not `invisibility`, which is what the art file is called
+	// and what the frame is therefore named. The two spellings meet HERE and nowhere else, which is the
+	// whole point of an authored table: no string rule turns one into the other, and the last time this
+	// pair drifted the body treatment in data/statuses.json was keyed on the file name and did nothing
+	// at all. The boot-time audit (bound_status_names, called from in_game_screen) now checks this key
+	// against the status cache, so a rename on the server side reports rather than silently unbinding.
 	//
-	// TWO STATUSES ARE STILL DELIBERATELY ABSENT, and both are absent for the same reason: the icon sheet's
-	// eleven authored symbols are listed in asset_ids.h and neither is among them, so any binding would
-	// name a frame belonging to a different status - which is worse than a gap, because a wrong symbol is
-	// read as fact. They draw the backing plate alone, which is exactly the visible "a status with no
-	// icon" hole this table is designed to leave.
+	// The symbol was authored on 2026-09-08 and the sheet re-baked to carry it (asset_ids.h frame 9):
+	// a translucent figure dissolving into water and air, which is the one thing on the sheet that reads
+	// as unseen. Until then this status drew its backing plate alone - deliberately, because a wrong
+	// symbol is read as fact where a gap is read as a gap.
+	{"invisible", status_icons::invisibility},
 	//
-	//   invisible    (4.50 item 20) - nothing in the sheet reads as unseen. The status's internal_name is
-	//                                 `invisible`, not `invisibility`; that distinction cost a shipped bug
-	//                                 in data/statuses.json and is written out here so the spelling is on
-	//                                 record beside the table that would have to carry it.
+	// STATUSES STILL DELIBERATELY ABSENT. world.db carries seventeen status_effects rows and this table
+	// binds eleven of them; the rest have no symbol on the sheet and draw the backing plate alone, which
+	// is the visible "a status with no icon" hole this table is designed to leave. `babbling`,
+	// `confused`, `illusion` and `illusion_movement` are simply unauthored art. The two worth naming:
+	//
+	//   burn         - the ONE case where a symbol exists and the binding is still withheld: the sheet's
+	//                  `burning` frame is a fire glyph and world.db seeds a `burn` row (id 7), but the
+	//                  two names were authored independently and nothing states they mean the same
+	//                  effect. Binding on the strength of the resemblance is the guess this table exists
+	//                  to refuse. Raised with the PM 2026-09-08; one line to add once it is confirmed.
 	//   inhibited    (4.50 item 19) - nothing in the sheet reads as silence. The sheet was looked at
 	//                                 frame by frame rather than judged by file name, and the two
 	//                                 plausible candidates are both WARDS drawn on the same barred-disc
@@ -107,10 +119,9 @@ constexpr std::array<icon_binding, 10> icon_bindings = {{
 	//                                 Nothing on the sheet is struck through, broken or muted, which is
 	//                                 the shape a "cannot cast" symbol would have to take.
 	//
-	// Both need a new symbol authored on the sheet; neither is a code change. And neither is silent in
-	// PvP any more, which is the half 4.53 actually cares about: both author a BODY visual in
-	// data/statuses.json - invisibility's translucent shimmer, inhibited's muted violet wash. What is
-	// missing is only the owner's own icon symbol.
+	// `inhibited` needs a new symbol authored on the sheet; it is not a code change. It is not silent in
+	// PvP either, which is the half 4.53 actually cares about: it authors a BODY visual in
+	// data/statuses.json - a muted violet wash. What is missing is only the owner's own icon symbol.
 }};
 
 [[nodiscard]] bool bound_symbol(std::string_view internal_name, std::size_t& symbol_frame)

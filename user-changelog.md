@@ -74,5 +74,7 @@
 - The spell book page holds eight spells instead of seven.
 - Earth Shock Wave travels as a single wave along the ground instead of three lines at once, and moves half again as fast.
 - **Invisibility no longer runs out.** It holds until you cast, attack, take damage, are revealed by Detect Invisibility, or are dispelled - and it now actually turns you translucent, with a slow shimmer over it.
+- **The status icons are sharper.** They were stored far larger than they are ever drawn, which sounds safe and is not: the renderer samples only a few pixels of a shrunken image, so most of the detail was thrown away every frame. They are now stored close to the size they appear at.
+- The action bar's maximum scale is 150% rather than 200%.
 
 Summary: magic is playable end to end. Thirty-four spells cast, cost mana, obey their ranges, damage and heal and ward, and are visible to everyone nearby while they happen. Casting is two deliberate steps you can abandon at any point; a spell arrives when it looks like it arrives; a storm harms whoever is actually standing in it as it sweeps past; and a burst covers the ground it harms rather than a patch in the middle of it. Around that: protective wards that glow at your feet, speech in real bubbles, world-scaled text, and a long tail of fixes to clicking, layering and readouts. (2026-09-07)

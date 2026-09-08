@@ -95,10 +95,20 @@ constexpr float min_world_text_scale =
 // Action-bar scale: a user-driven RUNTIME multiplier on the in-game action bar, scaled about its
 // bottom-centre so it always stays centred. This is the sanctioned exception to "resize art on the
 // asset" - it must be render-time because the user drives it live.
-// 100% applies NO scaling (the art at its native baked size); 50% is half, 200% is double.
+// 100% applies NO scaling (the art at its native baked size); 50% is half, 150% is half again.
+//
+// THE CEILING IS 150%, not 200% (user's call, 2026-09-08). The bar is authored 640 logical px wide and
+// scales about the window's bottom-centre, so above ~133% it is WIDER THAN THE UI VIEW at 16:9
+// (853 / 640 = 1.333) and everything anchored to its outer edges walks off the screen - measured at
+// 200%, the status-icon row's first slot laid out at logical x=-180 and was drawn entirely outside the
+// window. 150% keeps the overflow to something the edges can absorb. It is also what sizes the status
+// icon sheet's bake (asset_ids.h): the largest the icons can ever be drawn is this ceiling times the
+// window's presentation scale, so moving this number invalidates that bake.
+// A stored 1.75 / 2.0 from an older client.json is clamped on load (graphics_settings.cpp) and lands
+// exactly on the 150% step, so a stale file never falls off the slider.
 constexpr float min_action_bar_scale = 0.5f;
-constexpr float max_action_bar_scale = 2.0f;
-constexpr float action_bar_scale_step = 0.05f; // 5% increments on the slider (50/55/.../200)
+constexpr float max_action_bar_scale = 1.5f;
+constexpr float action_bar_scale_step = 0.05f; // 5% increments on the slider (50/55/.../150)
 constexpr float default_action_bar_scale = 1.0f;
 // The bar art is baked a touch larger than the size that plays best, so the slider's "100%" maps to 95% of
 // the native size on screen (the user keeps a 100% default that reads correctly) - applied at render only,

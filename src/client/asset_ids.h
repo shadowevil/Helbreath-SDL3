@@ -274,11 +274,12 @@ enum button_frame : std::size_t
 
 // The status-effect icon sheet (general.hba `sprites/status_icons/00`), drawn as the icon row above the
 // action bar. It is ONE shared backing plate plus one CENTRED symbol per status, composited as two
-// layers at draw time rather than baked into twelve flattened images: a new status then costs one symbol
-// frame and the plate stays authored once. Five of the symbols below already have no status_effects row
-// (the forward art), and more are staged, so cheap-to-extend is the property that matters here.
+// layers at draw time rather than baked into thirteen flattened images: a new status then costs one
+// symbol frame and the plate stays authored once. Two of the symbols below already have no
+// status_effects row (the forward art), and more are staged, so cheap-to-extend is the property that
+// matters here.
 //
-// EVERY frame is the same 253x333 cell and every symbol is centred on that cell to within half a pixel
+// EVERY frame is the same 91x120 cell and every symbol is centred on that cell to within half a pixel
 // (measured off the authored art, not assumed), so the plate and the symbol take the SAME destination
 // rect and the centring costs no per-symbol offset.
 namespace hb::client::status_icons
@@ -286,11 +287,12 @@ namespace hb::client::status_icons
 enum frame : std::size_t
 {
 	backing = 0, // the metal plate every occupied slot draws first; the symbol goes over it
-	// The symbols, alphabetical by their authored file name. TWO of these still have no world.db
-	// status_effects row - burning and electrocuted - and are deliberately absent from status_icon_bar's
-	// binding table rather than bound to a guessed internal name. They are forward art for spells that
-	// are specified but not built. (absolute_protection_from_magic, berserk and immobile were in that
-	// list until their statuses were seeded; all three are bound now.)
+	// The symbols, alphabetical by their authored file name (working/status_effect_icons/<name>.png).
+	// TWO are deliberately absent from status_icon_bar's binding table rather than bound to a guessed
+	// internal name: `electrocuted`, which has no world.db status_effects row at all, and `burning`,
+	// whose resemblance to the seeded `burn` row is not the same thing as a stated binding (see that
+	// table). (absolute_protection_from_magic, berserk, immobile and invisibility were in that list
+	// until their statuses were seeded; all four are bound now.)
 	absolute_protection_from_magic = 1,
 	berserk = 2,
 	burning = 3,
@@ -299,42 +301,81 @@ enum frame : std::size_t
 	electrocuted = 6,
 	greater_defense_shield = 7,
 	immobile = 8,
-	poisoned = 9,
-	protection_from_arrow = 10,
-	protection_from_magic = 11,
+	// THE FILE IS `invisibility`, THE STATUS IS `invisible`. This member is named for the ART, like every
+	// other member here, and the binding table is the one place the two spellings meet. Getting that
+	// wrong has already cost a shipped bug (data/statuses.json keyed the body treatment on
+	// `invisibility` and it was inert), so the mismatch is stated at BOTH ends rather than left to be
+	// rediscovered.
+	invisibility = 9,
+	poisoned = 10,
+	protection_from_arrow = 11,
+	protection_from_magic = 12,
 };
 
-inline constexpr std::size_t frame_count = 12;
+inline constexpr std::size_t frame_count = 13;
 
 // The icon's on-screen (logical) HEIGHT, and the bake density that recovers it from the 253x333 cell.
 // Feeding this to load_group makes each frame report logical 21x28, so the row's geometry is DERIVED
 // from the frames rather than restated as layout constants.
 //
-// This density is ~11.9x, against ui_widgets' 2x, and that is deliberate rather than an oversight. The
-// action-bar slider scales this row from 0.475x to 1.90x and the window resolution moves it again, so
-// there is no single native size to bake for; a dense source downsampled to whatever the bar currently
-// is stays crisp at every step, where a slot-sized bake would be UPSCALED whenever the bar grows. The
-// standing rule is "resize art on the asset, never at draw time" - the user asked for this one
-// explicitly (2026-09-07) and gave that reason, so it is the rule's intent rather than an exception.
-// A sheet baked this dense samples LINEAR automatically (sprite_collection::load_group).
+// THE BAKE IS BOUNDED AT BOTH ENDS: never upscale, and never downsample past about 2:1. Denser is NOT
+// safer, which is what this comment used to imply, and the correction is worth stating in full because
+// the first half of the rule is real and a naive "bake it at slot size" would break it.
 //
-// THE +15% (the user, 2026-09-07: the icons "are a bit harder to see") IS A DENSITY CHANGE, NOT A
-// RE-BAKE. The sheet is untouched at 253x333; only the height this cell is asked to report moves, and
-// the width follows from the authored aspect because load_group divides BOTH axes by the one density.
-// That is the whole reason the pair is not hand-written: 21 and 28 typed side by side drift apart the
-// first time either is edited, where one height and one cell keep the 253:333 shape by construction.
+// Never upscale. The user asked for the dense bake explicitly (2026-09-07) and the reason was sound:
+// the action-bar slider scales this row live, so a slot-sized bake would be BLOWN UP whenever the bar
+// grows, and "resize art on the asset, never at draw time" cannot mean "bake it too small".
+//
+// Never downsample past ~2:1. That is the half the old note missed. SDL_Renderer offers no mipmap
+// chain, so LINEAR reads a 2x2 texel neighbourhood per output pixel no matter how far the art is being
+// shrunk. At 2:1 those 4 texels ARE the 4 the output pixel covers and the result is exact; at 12:1 they
+// are 4 of ~142, roughly 97% of the bake is never sampled, and WHICH texels get picked shifts as the
+// bar scales - so a too-dense bake does not degrade gracefully, it shimmers. The user reported exactly
+// that (2026-09-08, the icons look "quality lossy in-game"). WoW's answer is icons stored NEAR their
+// display size (64px shown at 32-48) plus BLP's pre-generated mipmaps; only the first lever exists here.
+//
+// SIZED OFF A MEASUREMENT, NOT ARITHMETIC (2026-09-08, agent bridge, hud.status0's reported rect - the
+// literal draw_scaled destination). Two factors multiply, and missing the second is what produced the
+// old 12:1 bake:
+//   1. the action-bar scale, capped at max_action_bar_scale x action_bar_scale_reference = 1.425;
+//   2. the WINDOW PRESENTATION - the UI view is 480 logical px tall however big the window is, so at
+//      1920x1080 every logical pixel is 2.25 OUTPUT pixels, and 3.0 at 1440p. Textures are sampled in
+//      that output space, so it is the real drawn size and logical px are not.
+// Measured: 21x28 logical at the 105% slider, 40x53 at the (then) 200% cap - 1.905x, so the mapping is
+// round(logical x scale) and nothing else. At the 150% cap that is 30x40 logical, which is 68x90 output
+// px at 1080p and 90x120 at 1440p, the largest display this machine drives.
+//
+// So the cell is baked at 91x120 - the measured maximum, and no more. It never upscales at or below
+// 1440p, and it puts the DEFAULT 100% slider at 1080p (a 45x60 draw) at 120/60 = exactly 2:1, both
+// halves of the rule satisfied at once. A 2160-tall display at the 150% cap would upscale it ~1.5x;
+// that is the stated boundary of this bake, and the number to revisit if the client ever ships there.
+// Stored pixels went 253x333 -> 91x120, a 7.7x cut, and the sheet's compressed size 1.08 MB -> 0.18 MB.
+// A sheet baked above 1x samples LINEAR automatically (sprite_collection::load_group).
+//
+// Feeding icon_cell_height to load_group is what keeps the LOGICAL size fixed across all of this:
+// load_group divides both axes by the one density, so 120/28 recovers 21x28 from a 91x120 cell exactly
+// as 333/28 did from 253x333. The row's geometry is derived from the frames, so the re-bake moved no
+// layout. That is also why the pair is not hand-written: 21 and 28 typed side by side drift apart the
+// first time either is edited, where one height and one cell keep the authored shape by construction.
+//
+// THE +15% (the user, 2026-09-07: the icons "are a bit harder to see") IS THE LOGICAL SIZE, and it is
+// independent of the bake - it moves what the cell REPORTS, not how many pixels are stored.
 inline constexpr int icon_base_logical_height = 24; // the height the row shipped at
 inline constexpr int icon_growth_percent = 115;     // the user's +15%
 inline constexpr int percent_whole = 100; // the divisor icon_growth_percent is a percentage OF
 inline constexpr int icon_logical_height =
 	(icon_base_logical_height * icon_growth_percent + percent_whole / 2) / percent_whole; // 27.6 -> 28
-inline constexpr int icon_cell_height = 333; // the authored cell, 25% of the 1012x1332 source art
+inline constexpr int icon_cell_height = 120; // the baked cell, 9% of the 1012x1332 source art
+inline constexpr int icon_cell_width = 91;   // the same cell's width, holding the authored 253:333 shape
 inline constexpr float bake_density =
 	static_cast<float>(icon_cell_height) / static_cast<float>(icon_logical_height);
 // The plate's CORNER ARC, as a fraction of the cell's width, measured off the baked art rather than
-// guessed: scanning frame 0's alpha, the left edge sits at source x=56 on row 2, x=27 on row 16 and
-// x=12 on row 32, which fits a ~70px radius to within two pixels on every sample. The countdown pie
-// clips to this so its wedge cannot paint the transparent corners the plate leaves - at the old 18px
-// width that spill was a ~5px triangle in each corner, not a stray pixel.
-inline constexpr float plate_corner_radius_fraction = 70.0f / 253.0f;
+// guessed: scanning frame 0's alpha on the 91x120 bake, the left edge sits at x=6 on row 8 and x=3 on
+// row 12, which both fit a ~25.4px radius. (It agrees with the old 70/253 = 0.277 measured on the
+// 253x333 bake, as it must - a fraction of the cell survives a resize.) The countdown pie clips to this
+// so its wedge cannot paint the transparent corners the plate leaves - at the old 18px width that spill
+// was a ~5px triangle in each corner, not a stray pixel.
+inline constexpr float plate_corner_radius_px = 25.4f;
+inline constexpr float plate_corner_radius_fraction =
+	plate_corner_radius_px / static_cast<float>(icon_cell_width);
 }
