@@ -22,6 +22,27 @@ struct color
 	std::uint8_t a = 255;
 };
 
+// HOW A TINTED BLIT COMBINES with what is already on the target, carried as a value so a caller several
+// layers up can make the choice without every intermediate having to grow another entry point.
+//
+// It exists for the status body treatments (status_overlays.h, status_tint_model), and the three values
+// are the vocabulary every draw model in that catalogue is built out of: a flat wash is one `alpha`
+// pass; Berserk's self-composite is one `additive` pass over the entity's own art; and a `replace`
+// model's signed per-channel offset is one `additive` pass for the channels it pushes UP plus one
+// `subtractive` pass for the ones it pulls DOWN.
+enum class tint_blend
+{
+	alpha,    // the ordinary alpha-over blend every tinted draw has always used
+	additive, // source added to the framebuffer: the result can only get brighter, never darker
+	// Source SUBTRACTED from the framebuffer - the only blend here that can make a pixel darker WITHOUT
+	// also colouring it, which is exactly what 1999's frozen body needs (its red is pulled down some 50
+	// steps and nothing is added anywhere). It needs a custom blend mode composed at run time and a
+	// backend may refuse to compose one; a renderer that cannot draws NOTHING for that pass and says so
+	// once, rather than falling back to alpha-over - a dark colour laid ON the sprite is a different look
+	// from light taken OUT of it, not a degraded version of it.
+	subtractive
+};
+
 struct rect
 {
 	int x = 0;
@@ -184,6 +205,13 @@ public:
 	// effects like the dash afterimage trail, where overlapping copies brighten. tint.a scales intensity.
 	virtual void draw_tinted_additive(const texture& source_texture, const rect& source, int dest_x,
 	                                  int dest_y, const color& tint) = 0;
+
+	// Same as draw_tinted but SUBTRACTED from the framebuffer (dst - src * src_alpha), so a pixel can only
+	// get darker. The `replace` status model pulls a channel down with it - 1999's frozen body takes some
+	// 50 steps out of red and adds nothing anywhere, which neither alpha-over nor additive can express.
+	// A backend that cannot compose the blend mode draws NOTHING and warns once (see tint_blend).
+	virtual void draw_tinted_subtractive(const texture& source_texture, const rect& source, int dest_x,
+	                                     int dest_y, const color& tint) = 0;
 
 	// Blits a source rectangle into a float destination rectangle (its own size), tinted. The
 	// font uses this to draw a native-resolution glyph atlas into a logical-sized rect so text

@@ -70,11 +70,15 @@ void dialog_local_point(const rect& panel, float scale, int screen_x, int screen
 	local_y = static_cast<int>(std::lround(py + (static_cast<float>(screen_y) - py) / scale));
 }
 
-#ifdef DEF_CLAUDE_TESTING
 // The FORWARD of dialog_local_point: a rect in the window's unscaled local space -> the logical screen
 // rect it is drawn at. Same pivot helper, so the two can never drift apart - which matters because the
 // agent bridge's widget report is only ever checked against a screenshot, and a silently wrong mapping
 // at a non-default UI scale would read as "the button moved" rather than "the report is wrong".
+//
+// NOT INSIDE DEF_CLAUDE_TESTING, and it must not go back in. It was, and that broke the RELEASE build
+// outright (C3861 at the call in clamp_to_drag_floor): the widget report is only one of its two callers
+// and the other is ordinary gameplay - keeping a window's drag grip above the action bar, which every
+// player relies on and no test does. The guard is the CALLER'S property, not this helper's.
 [[nodiscard]] rect dialog_screen_rect(const rect& panel, float scale, const rect& local)
 {
 	int pivot_x = 0;
@@ -93,7 +97,6 @@ void dialog_local_point(const rect& panel, float scale, int screen_x, int screen
 	return rect{left, top, std::max(1, static_cast<int>(std::lround(x1)) - left),
 	            std::max(1, static_cast<int>(std::lround(y1)) - top)};
 }
-#endif
 
 // Renders one dialog window inside the renderer's scale-about-pivot scope so the whole window (chrome,
 // content, dropdown popups, scroll clip) scales about its panel centre. The scope is applied at EVERY

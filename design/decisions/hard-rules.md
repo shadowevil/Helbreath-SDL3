@@ -75,3 +75,50 @@ _Split out of `design/decisions.md` to keep the ledger lean; this is still part 
 
    **A decision that renumbers an enum invalidates every row already seeded against it** - including
    rows in migrations written but not yet applied. Whoever makes that ruling owns re-checking the seeds.
+
+---
+
+## 10. A TUNABLE NUMBER LIVES IN DATA, NEVER IN A C++ CONSTANT
+
+**User, 2026-09-08, twice in two minutes:**
+
+> "Berserk should be modifiable via data not hard-coded. Hope that was accounted for"
+>
+> "We do not like hard coded data if we might want to modify it"
+
+**THE TEST, in the user's own sharpening of it the same day:**
+
+> "Hard coding is fine for specific things, but real thought needs to be put into it. **Is it something
+> that might be a balance tuning in the future?**"
+
+So the rule is NOT "no constants" and it is NOT a mechanical sweep. **Hard-coding is legitimate**, and the
+obligation the rule creates is a moment of thought at the point of writing the number, answering one
+question: *could this ever be a balance dial?* If yes it belongs in `world.db` (content) or
+`worldserver.json` via `combat_config` (behaviour), both of which already carry precedent - spell
+magnitudes, `criminal.brand_per_kill`, the regen weight maps. If no, a `constexpr` is the right answer and
+nobody should be moved by the rule to change it.
+
+**What stays a constant, and stays without apology:** a protocol id, an enum value, a buffer size, a bit
+width, an array bound, anything the wire depends on. Nobody balances those, and making them configurable
+makes them breakable. A number that exists so something CANNOT go wrong is an invariant, not a dial.
+
+**The failure this rule guards against is the ABSENT decision, not the constant.** A tunable number that
+became a literal because nobody paused to ask is the fault; a literal chosen deliberately, with the reason
+stated, is correct even if someone later disagrees with it. That is why every application of this rule must
+report BOTH lists - what moved to data, and what deliberately did not, each with its one-line reason.
+
+**Why it earns a hard rule rather than a preference.** A hard-coded balance number is invisible twice
+over: it does not appear in any migration, so the acceptance diffs that guard our content cannot see it,
+and it cannot be changed by the person who owns the balance without a build. Every tuning pass this
+project has run - eight of them on the damage catalogue alone - was possible only because the numbers were
+rows. The moment one is a literal, it stops being tunable and starts being an engineering task.
+
+**The trap that produced this rule.** A number can be data and still LOOK hard-coded, which is how it was
+raised: Berserk's factor is authored on `status_effect_damage_modifiers` and read at
+`world_runtime.cpp:4824`, but a SELF-TEST fixture nearby held `constexpr double berserk = 1.5` as a
+literal. It read no row, so it could never fail, and it survived the row moving to 2.0 while asserting the
+old value in a comment. **A test that restates a data value instead of reading it is a second source of
+truth**, and it drifts silently by construction. Tests read the row.
+
+**Applied retroactively the same night** to the summon cap, the summon lifetime fallback, the resurrection
+revive fraction and the offer expiry - all authored hours earlier as constants, all genuinely tunable.

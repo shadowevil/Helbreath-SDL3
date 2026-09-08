@@ -84,6 +84,8 @@ public:
 	                 const color& tint) override;
 	void draw_tinted_additive(const texture& source_texture, const rect& source, int dest_x, int dest_y,
 	                          const color& tint) override;
+	void draw_tinted_subtractive(const texture& source_texture, const rect& source, int dest_x, int dest_y,
+	                             const color& tint) override;
 	void draw_tinted_scaled(const texture& source_texture, const rect& source, float dest_x,
 	                        float dest_y, float dest_width, float dest_height,
 	                        const color& tint, bool snap = false) override;
@@ -307,6 +309,8 @@ private:
 	std::uint32_t m_alpha_mult_blend = 0;    // custom blend: dstA *= srcA, dstRGB kept (0 until composed)
 	std::uint32_t m_max_blend = 0;           // custom blend: per-channel max(dst, src) (0 until composed)
 	bool m_max_blend_unsupported = false;    // backend rejected the max blend; pools degrade to additive
+	std::uint32_t m_sub_blend = 0;           // custom blend: dst - src * src_alpha (0 until composed)
+	bool m_sub_blend_unsupported = false;    // backend rejected it; a `replace` model's down-shift is lost
 	std::uint32_t m_screen_blend = 0;        // custom blend: screen, dst + src*(1 - dst) (0 until composed)
 	bool m_screen_blend_unsupported = false; // backend rejected the screen blend; pools degrade to additive
 	bool m_light_layer_active = false;       // begin_light_layer fully succeeded (end composites only then)

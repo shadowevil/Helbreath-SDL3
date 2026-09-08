@@ -106,8 +106,13 @@ public:
 	// Baked WHITE so the caller decides what it means - white to punch a hole in the shadow field, and
 	// anything else if a later pass wants the same footprint for a different purpose (the depth stamp
 	// wants exactly this geometry, carrying a depth value instead of a mask).
+	//
+	// `blend` is how that colour meets the pixels already there. The masks and the depth stamp want
+	// alpha-over (the default). An ADDITIVE status overlay - Berserk, Invisibility - wants the same
+	// geometry to only ever brighten, so the armour under it keeps its own shading instead of being
+	// flattened toward a flat cutout the way a strong alpha tint does.
 	void draw_silhouette(renderer& target, std::size_t sheet, std::size_t frame, int sx, int sy,
-	                     const color& tint);
+	                     const color& tint, tint_blend blend = tint_blend::alpha);
 
 	[[nodiscard]] bool is_loaded() const
 	{

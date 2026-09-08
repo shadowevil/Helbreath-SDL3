@@ -2242,12 +2242,22 @@ void in_game_screen::build_draw_items(double extra_seconds)
 		// its own at tie 0): it draws over the sprite, so it belongs to the sprite's draw. Read, never
 		// resolved, here - update() advanced the fade once for the whole frame.
 		items.back().status_tint = status_tint_of(remote.second.status_fade);
+		items.back().status_tint_mode = remote.second.status_fade.model;
+		status_offsets_of(remote.second.status_fade, items.back().status_offset_r,
+		                  items.back().status_offset_g, items.back().status_offset_b);
+		items.back().status_casts_shadow = remote.second.status_fade.casts_shadow;
+		items.back().status_body_alpha = status_body_alpha_of(remote.second.status_fade);
 	}
 	// the local body follows the same rule - m_player_dead is its own dead marker (mark_local_player_dead
 	// sets it; the revive warp clears it)
 	items.push_back({m_player_dead ? corpse_draw_band : live_draw_band, m_player.tile_y(),
 	                 m_player.tile_x(), 1, nullptr, &m_player});
 	items.back().status_tint = status_tint_of(m_player_status_fade);
+	items.back().status_tint_mode = m_player_status_fade.model;
+	status_offsets_of(m_player_status_fade, items.back().status_offset_r, items.back().status_offset_g,
+	                  items.back().status_offset_b);
+	items.back().status_casts_shadow = m_player_status_fade.casts_shadow;
+	items.back().status_body_alpha = status_body_alpha_of(m_player_status_fade);
 	// STATUS AURAS, one renderable per drawn status per entity. They are gathered here rather than drawn
 	// with the body because each needs a tie of its OWN: a ground aura takes tie 0 - the ground/decal
 	// layer an entity (tie 1) stands in FRONT of - which is what puts the ring under the player's feet
@@ -2616,11 +2626,24 @@ void in_game_screen::draw_status_aura(renderer& target, const draw_item& item, d
 }
 
 //=============================================================================
-// STATUS BODY OVERLAYS (design/plans/spells.md 4.47, phase 0 - the chilled tint)
+// STATUS BODY OVERLAYS (design/plans/spells.md 4.47 for the tint, 4.50 items 18 and 20 for the
+// additive treatments, 4.53 for the rule that every status must author one)
 //
 // The aura above draws a ring UNDER the entity; this tints the entity itself. The two are different
 // mechanisms and coexist deliberately: a warded, chilled player carries a ring at their feet and a blue
 // cast over their armour.
+//
+// THREE KNOBS, ONE PATH. A record in statuses.json authors a COLOUR, a BLEND and a BODY ALPHA, and the
+// four treatments built so far are just points in that space rather than four mechanisms:
+//
+//   chilled / poisoned  alpha blend, opaque body      an affliction washed over the sprite
+//   berserk             ADDITIVE blend, opaque body   a power-up glowing out of the armour
+//   invisibility        ADDITIVE blend, FAINT body    a body half-dissolved with a shimmer left behind
+//
+// The additive blend is why Berserk reaches "armor included" convincingly: an ALPHA wash strong enough
+// to read as orange on dark plate also flattens the plate, because it replaces the sprite's own pixels
+// in proportion to its alpha. An additive one adds to them, so every highlight the armour art carries
+// survives and the whole piece simply moves toward the hue. Same silhouette bake, same call, one flag.
 //
 // It is one extra draw_silhouette per afflicted entity - the primitive already stamps the body AND every
 // worn piece in one flat colour, from a white coverage-alpha bake, which is a colour OVERLAY and not a
@@ -2652,9 +2675,11 @@ void in_game_screen::advance_status_overlay(
 			continue;
 		}
 		const status_overlay* authored = m_status_overlays.find(row->internal_name);
-		if (authored == nullptr || authored->overlay.a == 0)
+		if (authored == nullptr || !authored->treats_body())
 		{
-			continue; // the common case: a status that tints nothing
+			// the common case: a status that leaves the entity's own pixels alone. TREATS_BODY rather
+			// than a bare alpha test, so a status that only makes the body translucent still competes.
+			continue;
 		}
 		// HIGHEST PRIORITY WINS OUTRIGHT - see status_overlays.h. Strictly greater, so a tie keeps the
 		// one the server listed first rather than the last one scanned.
@@ -2674,6 +2699,17 @@ void in_game_screen::advance_status_overlay(
 		// ADOPT THE WINNER'S COLOUR AND ITS RAMPS. On a swap the level is deliberately NOT reset: two
 		// statuses handing over should change hue, not blink through transparent.
 		fade.overlay = winner->overlay;
+		// AND ITS BLEND AND ITS TRANSLUCENCY. The whole body treatment travels together, because they are
+		// one look: an additive glow at an alpha record's translucency, or the reverse, is neither status.
+		// This is also where 4.53's accepted loss lands - ONE record wins the body, so an invisible
+		// berserker reads as invisible and not as a blend of the two. That is deliberate (the user:
+		// "more of a trade off instead of a real issue"), and the priorities are what pick the winner.
+		fade.model = winner->model;
+		fade.offset_r = winner->offset_r;
+		fade.offset_g = winner->offset_g;
+		fade.offset_b = winner->offset_b;
+		fade.casts_shadow = winner->casts_shadow;
+		fade.body_alpha = winner->body_alpha;
 		fade.priority = winner->priority;
 		fade.fade_in_seconds = winner->fade_in_seconds;
 		fade.fade_out_seconds = winner->fade_out_seconds;
@@ -2734,6 +2770,118 @@ color in_game_screen::status_tint_of(const status_overlay_fade& fade)
 	tint.a = static_cast<std::uint8_t>(std::lround(static_cast<float>(fade.overlay.a) * fade.level));
 	return tint;
 }
+
+void in_game_screen::status_offsets_of(const status_overlay_fade& fade, int& out_r, int& out_g,
+                                       int& out_b)
+{
+	if (fade.level <= 0.0f)
+	{
+		out_r = 0;
+		out_g = 0;
+		out_b = 0;
+		return;
+	}
+	// the same arithmetic status_overlay::scaled_offsets does, against the FADE's copy of the triple -
+	// the record is gone by the time an ebb finishes, which is exactly why the fade holds its own copy
+	const float scale = fade.level * static_cast<float>(fade.overlay.a) / 255.0f;
+	out_r = static_cast<int>(std::lround(static_cast<float>(fade.offset_r) * scale));
+	out_g = static_cast<int>(std::lround(static_cast<float>(fade.offset_g) * scale));
+	out_b = static_cast<int>(std::lround(static_cast<float>(fade.offset_b) * scale));
+}
+
+std::uint8_t in_game_screen::status_body_alpha_of(const status_overlay_fade& fade)
+{
+	if (fade.body_alpha >= opaque_body_alpha || fade.level <= 0.0f)
+	{
+		return opaque_body_alpha;
+	}
+	// OPAQUE EASED TOWARD THE AUTHORED VALUE by the fade level - level 0 is a solid body, level 1 the
+	// authored translucency. It rides the SAME ramp the colour does rather than a second one, so a status
+	// arriving dissolves the body in step with its glow blooming on; two clocks would let one finish
+	// first and the body would flicker solid under a half-faded shimmer.
+	const float faded = static_cast<float>(opaque_body_alpha) -
+	                    static_cast<float>(opaque_body_alpha - fade.body_alpha) * fade.level;
+	return static_cast<std::uint8_t>(std::lround(faded));
+}
+
+#ifdef DEF_CLAUDE_TESTING
+void in_game_screen::advance_status_preview(status_overlay_fade& fade, double step_seconds) const
+{
+	if (m_agent_preview_overlay == nullptr)
+	{
+		return;
+	}
+	// THE SAME SEEDING advance_status_overlay does for a winner, minus the countdown: a preview has no
+	// remaining_ms because it has no status behind it, so it holds at full rather than anticipating an
+	// expiry. Everything downstream - the tint, the blend, the body alpha, the draw - is untouched.
+	fade.overlay = m_agent_preview_overlay->overlay;
+	fade.model = m_agent_preview_overlay->model;
+	fade.offset_r = m_agent_preview_overlay->offset_r;
+	fade.offset_g = m_agent_preview_overlay->offset_g;
+	fade.offset_b = m_agent_preview_overlay->offset_b;
+	fade.casts_shadow = m_agent_preview_overlay->casts_shadow;
+	fade.body_alpha = m_agent_preview_overlay->body_alpha;
+	fade.priority = m_agent_preview_overlay->priority;
+	fade.fade_in_seconds = m_agent_preview_overlay->fade_in_seconds;
+	fade.fade_out_seconds = m_agent_preview_overlay->fade_out_seconds;
+	fade.timed = false;
+	// eased at the record's own fade_in, so a preview blooms on exactly as the real status would
+	const double rate_seconds = std::max(min_status_fade_seconds, fade.fade_in_seconds);
+	const double level = static_cast<double>(fade.level);
+	fade.level = static_cast<float>(std::min(1.0, level + step_seconds / rate_seconds));
+}
+
+bool in_game_screen::agent_preview_status(std::string_view internal_name)
+{
+	if (internal_name.empty())
+	{
+		// RELEASE. The pointer is dropped and nothing else is touched, so the next frame's ordinary
+		// advance_status_overlay finds no winner and walks the held colour off at its own fade_out.
+		hb::log::info("status preview released (was '{}')",
+		              m_agent_preview_status_name.empty() ? "none" : m_agent_preview_status_name);
+		m_agent_preview_overlay = nullptr;
+		m_agent_preview_status_name.clear();
+		return true;
+	}
+	if (m_phase != phase::entered)
+	{
+		return false; // no local body on screen to paint
+	}
+	const status_overlay* authored = m_status_overlays.find(internal_name);
+	if (authored == nullptr || !authored->treats_body())
+	{
+		// An unknown name and a name that authors only an aura are the same answer: there is no body
+		// treatment to preview. Reported as a failure rather than a silent no-op, because "I asked for
+		// the tint and saw nothing" is exactly the ambiguity this command exists to remove.
+		return false;
+	}
+	m_agent_preview_overlay = authored;
+	m_agent_preview_status_name.assign(internal_name);
+	const char* model_name = "alpha";
+	switch (authored->model)
+	{
+	case status_tint_model::additive:
+		model_name = "additive";
+		break;
+	case status_tint_model::replace:
+		model_name = "replace";
+		break;
+	case status_tint_model::composite:
+		model_name = "composite";
+		break;
+	case status_tint_model::translucent:
+		model_name = "translucent";
+		break;
+	case status_tint_model::alpha:
+		break;
+	}
+	hb::log::info("status preview '{}': {} rgba({},{},{},{}) offset({},{},{}) body_alpha {} shadow {}",
+	              m_agent_preview_status_name, model_name, authored->overlay.r, authored->overlay.g,
+	              authored->overlay.b, authored->overlay.a, authored->offset_r, authored->offset_g,
+	              authored->offset_b, authored->body_alpha, authored->casts_shadow);
+	return true;
+}
+#endif
 
 // THE SHADOW FIELD. It draws into the LIGHT BUFFER, not into the world, and that relocation is the whole
 // point: a shadow is the ABSENCE of light, not dark paint on the ground. Painted onto the world it was
@@ -2839,8 +2987,14 @@ void in_game_screen::draw_caster_shadow(renderer& target, const draw_item& item,
 			m_context.object_shadows.draw(target, shadow, cell.sprite, cell.frame, anchor_x, anchor_y,
 			                              item.shadow_cast);
 		}
-		else if (item.entity != nullptr)
+		else if (item.entity != nullptr && item.status_casts_shadow)
 		{
+			// AN INVISIBLE BODY CASTS NOTHING - 1999 guards the shadow draw with `!bInv`
+			// (Game.cpp:8615), and the reason survives the port: a body half dissolved into the ground
+			// with a crisp black shadow still under it reads as a rendering fault, because the shadow is
+			// the one part of the character that did not fade. Authored per record (`casts_shadow`) rather
+			// than implied by the model, so a future treatment can drop its shadow without also being
+			// translucent.
 			const world_point center = entity_render_center(*item.entity, extra_seconds, tile_pixels);
 			entity_renderer& compositor = item.is_creature ? m_context.creatures : m_context.entities;
 			compositor.draw_shadow(*item.entity, m_camera.to_screen_x(center.x),
@@ -2876,8 +3030,10 @@ void in_game_screen::stamp_caster_silhouette(renderer& target, const draw_item& 
 	{
 		const world_point center = entity_render_center(*item.entity, extra_seconds, tile_pixels);
 		entity_renderer& compositor = item.is_creature ? m_context.creatures : m_context.entities;
+		// ALPHA-OVER, always: this stamp is a MASK (the shadow hole, the depth value), not a look. An
+		// additive one would add its value to whatever the buffer held instead of replacing it.
 		compositor.draw_silhouette(*item.entity, worn, m_camera.to_screen_x(center.x),
-		                           m_camera.to_screen_y(center.y), tint);
+		                           m_camera.to_screen_y(center.y), tint, tint_blend::alpha);
 	}
 }
 
@@ -3243,21 +3399,65 @@ void in_game_screen::draw_world_sprites(renderer& target, double extra_seconds)
 			// retired them - and did it at full opacity, because player_renderer had no draw_with_alpha
 			// and the base discarded the alpha. Both halves now run the same three passes, and the alpha
 			// is the only difference between them.
-			const std::uint8_t alpha =
+			const std::uint8_t corpse_alpha =
 				item.fade_elapsed >= 0.0
 					? static_cast<std::uint8_t>(std::lround(
 						  (1.0 - std::clamp(item.fade_elapsed / corpse_fade_seconds, 0.0, 1.0)) * 255.0))
 					: entity_opaque_alpha;
+			// THE STATUS TRANSLUCENCY FOLDS INTO THE BODY'S ALPHA, and MULTIPLIES with the corpse fade
+			// rather than replacing it (spells.md 4.50 item 20). Two independent reasons for a body to be
+			// less than solid - a status half-dissolving it and a corpse dissolving away - compose, so an
+			// invisible player who is killed still fades all the way to nothing instead of stalling at the
+			// status's own alpha. Every entity that carries neither is status_body_alpha 255 times 255,
+			// which is exactly the value this used to be.
+			const std::uint8_t alpha = static_cast<std::uint8_t>(
+				(static_cast<int>(corpse_alpha) * static_cast<int>(item.status_body_alpha)) /
+				entity_opaque_alpha);
 			// the worn list was resolved once in build_draw_items - three passes read it now, and the
 			// depth stamp runs before this one, so it could not be built here any more
 			const std::span<const equipped_visual> worn = worn_of(item);
+			// THE STATUS TREATMENT, resolved BEFORE the body draws rather than after it. The two flat
+			// models still paint last, over the finished entity, but `composite` has to INTERLEAVE: it
+			// re-draws the entity's own art per layer, and additive blending does not occlude, so a pass
+			// run at the end would push a behind-the-body blade straight through the chest and the pants
+			// through the armour (entity_renderer, the self-composite draws). Every model needs its
+			// numbers in hand here, which is why this moved up from the bottom of the block.
+			//
+			// The strength is scaled by the CORPSE fade, so a fading corpse fades its treatment with it -
+			// otherwise a frozen body dissolved out from under a tint that stayed at full strength, and the
+			// last thing on the tile was a flat blue ghost of a sprite that had gone.
+			//
+			// IT IS NOT SCALED BY THE STATUS'S OWN TRANSLUCENCY, and that is the whole shape of
+			// Invisibility's treatment (spells.md 4.50 item 20): the body goes faint, the glow does not.
+			// Folding the two together would have made the shimmer fade in exact step with the thing it is
+			// meant to replace, and the character would simply have got dimmer.
+			color tint = item.status_tint;
+			tint.a = (tint.a > 0 && corpse_alpha > 0)
+				         ? static_cast<std::uint8_t>((static_cast<int>(tint.a) *
+				                                      static_cast<int>(corpse_alpha)) / entity_opaque_alpha)
+				         : static_cast<std::uint8_t>(0);
+			// the `replace` offset rides the same corpse fade, for the same reason and by the same factor
+			const auto fade_offset = [&](int channel)
+			{
+				return (channel * static_cast<int>(corpse_alpha)) / entity_opaque_alpha;
+			};
+			const int offset_r = fade_offset(item.status_offset_r);
+			const int offset_g = fade_offset(item.status_offset_g);
+			const int offset_b = fade_offset(item.status_offset_b);
+			const bool self_composite =
+				tint.a > 0 && item.status_tint_mode == status_tint_model::composite;
 			// under-body layer (a back-facing cape) draws between the shadow and the body so the body
 			// then occludes it; the rest of the gear draws over the body just below.
 			if (!worn.empty())
 			{
-				draw_player_equipment_under(*item.entity, worn, screen_x, screen_y, alpha);
+				draw_player_equipment_under(*item.entity, worn, screen_x, screen_y, alpha,
+				                            self_composite ? &tint : nullptr);
 			}
-			if (alpha == entity_opaque_alpha)
+			if (self_composite)
+			{
+				compositor.draw_self_composite(*item.entity, screen_x, screen_y, alpha, tint);
+			}
+			else if (alpha == entity_opaque_alpha)
 			{
 				compositor.draw(*item.entity, screen_x, screen_y);
 			}
@@ -3267,24 +3467,60 @@ void in_game_screen::draw_world_sprites(renderer& target, double extra_seconds)
 			}
 			if (!worn.empty())
 			{
-				draw_player_equipment(*item.entity, worn, screen_x, screen_y, alpha);
+				draw_player_equipment(*item.entity, worn, screen_x, screen_y, alpha,
+				                      self_composite ? &tint : nullptr);
 			}
-			// THE STATUS TINT, last, over the finished entity (spells.md 4.47). It is OUTSIDE the worn
-			// test on purpose: a creature wears nothing separable and must still turn blue, and the
-			// silhouette call takes the worn span as its "does gear count" flag rather than requiring it.
+			// THE FOOTPRINT MODELS, last, over the finished entity. All three stamp the same white
+			// coverage bake - body plus every worn piece - and differ only in how the stamp meets the
+			// pixels under it. Outside the worn test on purpose: a creature wears nothing separable and
+			// must still be treated, and the silhouette call takes the worn span as its "does gear count"
+			// flag rather than requiring it.
 			//
-			// The overlay alpha is scaled by the body's own, so a fading corpse fades its tint with it -
-			// otherwise a frozen body dissolved out from under a tint that stayed at full strength, and
-			// the last thing on the tile was a flat blue ghost of a sprite that had gone.
-			if (item.status_tint.a > 0 && alpha > 0)
+			// `replace` IS TWO STAMPS, NOT ONE, and that is the whole of 1999's PutSpriteRGB: a signed
+			// per-channel offset is an ADD of the channels it pushes up and a SUBTRACT of the ones it pulls
+			// down, and neither pass touches a channel the other one owns. Frozen's (-50, -15, +10) is
+			// therefore a subtract of (50, 15, 0) and an add of (0, 0, 10) - red and green taken OUT of the
+			// body, a little blue put in. The clamping at both ends is the model's artefact and is left to
+			// happen: crushing every dark red texel to nothing is exactly what flattens a held or frozen
+			// body into stone, and it is why this model and not `composite` belongs on an affliction.
+			//
+			// Unlike the composite pass these need no interleaving. A constant per channel does not care
+			// what art is underneath it, so one stamp over the finished entity gives the same pixels as
+			// stamping each layer as it is drawn - and the footprint bake already covers the gear.
+			if (item.status_tint_mode == status_tint_model::replace)
 			{
-				color tint = item.status_tint;
-				tint.a = static_cast<std::uint8_t>(
-					(static_cast<int>(tint.a) * static_cast<int>(alpha)) / entity_opaque_alpha);
-				if (tint.a > 0)
+				if (offset_r > 0 || offset_g > 0 || offset_b > 0)
 				{
-					compositor.draw_silhouette(*item.entity, worn, screen_x, screen_y, tint);
+					compositor.draw_silhouette(
+						*item.entity, worn, screen_x, screen_y,
+						color{static_cast<std::uint8_t>(std::max(0, offset_r)),
+					          static_cast<std::uint8_t>(std::max(0, offset_g)),
+					          static_cast<std::uint8_t>(std::max(0, offset_b)), entity_opaque_alpha},
+						tint_blend::additive);
 				}
+				if (offset_r < 0 || offset_g < 0 || offset_b < 0)
+				{
+					compositor.draw_silhouette(
+						*item.entity, worn, screen_x, screen_y,
+						color{static_cast<std::uint8_t>(std::max(0, -offset_r)),
+					          static_cast<std::uint8_t>(std::max(0, -offset_g)),
+					          static_cast<std::uint8_t>(std::max(0, -offset_b)), entity_opaque_alpha},
+						tint_blend::subtractive);
+				}
+			}
+			// THE TWO FLAT MODELS. Nothing in the catalogue ships on either any more - every record is on
+			// one of the three 1999 models - and they are kept working anyway, because a record may want a
+			// flat colour and one authored before the others existed must keep the pixels it had.
+			//
+			// `translucent` falls through both tests and draws nothing here, which is the point of it: it
+			// authors no colour, and the whole of its treatment is the body alpha above and the shadow it
+			// does not cast.
+			else if (tint.a > 0 && !self_composite)
+			{
+				compositor.draw_silhouette(*item.entity, worn, screen_x, screen_y, tint,
+				                           item.status_tint_mode == status_tint_model::additive
+				                               ? tint_blend::additive
+				                               : tint_blend::alpha);
 			}
 		}
 	}
@@ -3315,27 +3551,43 @@ std::vector<equipped_visual> in_game_screen::build_worn(std::span<const panel_it
 }
 
 void in_game_screen::draw_player_equipment(const game::entity& subject, std::span<const equipped_visual> worn,
-                                           int x, int y, std::uint8_t alpha)
+                                           int x, int y, std::uint8_t alpha, const color* self_composite)
 {
 	if (worn.empty())
 	{
 		return;
 	}
-	m_context.entities.draw_equipment(subject.look(), worn, static_cast<std::uint8_t>(subject.action()),
-	                                  subject.animation_frame(), x, y, subject.facing(), alpha);
+	const auto action = static_cast<std::uint8_t>(subject.action());
+	if (self_composite != nullptr)
+	{
+		m_context.entities.draw_equipment_self_composite(subject.look(), worn, action,
+		                                                 subject.animation_frame(), x, y, subject.facing(),
+		                                                 alpha, *self_composite);
+		return;
+	}
+	m_context.entities.draw_equipment(subject.look(), worn, action, subject.animation_frame(), x, y,
+	                                  subject.facing(), alpha);
 }
 
 void in_game_screen::draw_player_equipment_under(const game::entity& subject,
                                                  std::span<const equipped_visual> worn, int x, int y,
-                                                 std::uint8_t alpha)
+                                                 std::uint8_t alpha, const color* self_composite)
 {
 	if (worn.empty())
 	{
 		return;
 	}
-	m_context.entities.draw_equipment_under_body(subject.look(), worn,
-	                                             static_cast<std::uint8_t>(subject.action()),
-	                                             subject.animation_frame(), x, y, subject.facing(), alpha);
+	const auto action = static_cast<std::uint8_t>(subject.action());
+	if (self_composite != nullptr)
+	{
+		m_context.entities.draw_equipment_under_body_self_composite(subject.look(), worn, action,
+		                                                            subject.animation_frame(), x, y,
+		                                                            subject.facing(), alpha,
+		                                                            *self_composite);
+		return;
+	}
+	m_context.entities.draw_equipment_under_body(subject.look(), worn, action, subject.animation_frame(), x,
+	                                             y, subject.facing(), alpha);
 }
 
 void in_game_screen::register_dialogs()
@@ -6068,6 +6320,10 @@ void in_game_screen::advance_along_path()
 		// (reference/original/Client/Game.cpp:5787, "Traces de pas ou Tremor"). The puff alternates a few
 		// px to either side so consecutive steps read as left/right footfalls instead of one dead-centre
 		// trail; the offset matches the run sheet's own planted foot, which alternates about +/-4 px.
+		//
+		// NO STATUS SUPPRESSES THIS PUFF, deliberately - see the note above update_footstep_sounds. The
+		// user's Invisibility spec is explicit that footstep PARTICLES and sounds keep playing, because
+		// they are the spell's counterplay. Leave this unconditioned.
 		m_run_dust_left_foot = !m_run_dust_left_foot;
 		const double foot = m_run_dust_left_foot ? -run_dust_foot_offset : run_dust_foot_offset;
 		const std::string_view kicked = m_weather.weather01() > run_wet_ground_threshold
@@ -6181,8 +6437,12 @@ void in_game_screen::send_equip(std::uint64_t guid)
 		{
 			hb::log::info("equip blocked: item '{}' is sex-restricted ({}) - wearer sex {}", item.name,
 			              item.sex_restriction, static_cast<int>(m_player.look().sex));
-			m_notice_text = std::string(lang::get("world.notice.wrong_sex"));
-			m_notice_seconds = ground_notice_seconds;
+			// world.LOCAL_notice.*, and through show_local_notice rather than by setting the two notice
+			// fields by hand. It used to be `world.notice.wrong_sex`, which read exactly like one of the
+			// server's notice_code strings and sat between two that are - but there has never been a
+			// `wrong_sex` in the enum, because this refusal is decided here and never travels. The
+			// namespace now says which kind it is without anyone having to check the enum to find out.
+			show_local_notice("world.local_notice.wrong_sex");
 			return;
 		}
 	}
@@ -7788,6 +8048,16 @@ void in_game_screen::play_attack_sounds(const hb::shared::net::attack_event& eve
 	}
 }
 
+// FOOTFALLS ARE NEVER MUTED BY A STATUS, AND THAT IS DELIBERATE - DO NOT "FIX" IT.
+//
+// User, specifying Invisibility (design/plans/spells.md 4.50 item 20): "Footstep particles and sounds are
+// not muted or hidden." It is the counterplay to the spell, not an oversight: an invisible player is
+// heard, so a defender has something to react to and invisibility is an advantage rather than an erasure.
+//
+// So this function deliberately consults no status set at all - it looks exactly as it did before
+// Invisibility existed, and that IS the implementation. A future change that reaches in here to silence
+// a footfall for an invisible entity is reverting a design decision, not tightening a leak. The same
+// applies to the run-dust puff spawned in advance_movement, which is likewise unconditioned.
 void in_game_screen::update_footstep_sounds()
 {
 	// 1999 fired a footfall on specific frames of the move animation. Nothing in our client observes a
@@ -8079,8 +8349,11 @@ void in_game_screen::handle_event(const event& incoming)
 	if (incoming.type == event_type::key_down && incoming.key == key_code::a && incoming.ctrl)
 	{
 		m_safe_attack = !m_safe_attack;
-		show_local_notice(m_safe_attack ? "world.notice.safe_attack_on"
-		                                : "world.notice.safe_attack_off");
+		// world.LOCAL_notice.*: the toggle is the client's own, so its two announcements are not wire
+		// notices and are not named as if they were (lang.json, the CLIENT-LOCAL NOTICES block). The
+		// REFUSAL this mode produces IS the server's, and stays world.notice.safe_mode_forbids.
+		show_local_notice(m_safe_attack ? "world.local_notice.safe_attack_on"
+		                                : "world.local_notice.safe_attack_off");
 		hb::log::info("safe attack mode {}", m_safe_attack ? "on" : "off");
 #ifdef DEF_CLAUDE_TESTING
 		journal_record(journal_channel::state_player, "safe_attack_changed",
@@ -9148,8 +9421,22 @@ void in_game_screen::update(double step_seconds)
 		advance_status_overlay(remote.second.statuses, remote.second.statuses_revision,
 		                       remote.second.statuses_received_at, remote.second.status_fade, step_seconds);
 	}
-	advance_status_overlay(m_player_statuses, m_player_statuses_revision, m_player_statuses_received_at,
-	                       m_player_status_fade, step_seconds);
+	// THE AGENT PREVIEW REPLACES the local body's own resolution while one is held, and only the local
+	// body's - every remote entity above still reads the server's list. It is not merged with the real
+	// statuses because a preview exists precisely for a status that has no server row to merge with.
+	// Releasing it (an empty name) drops straight back to the ordinary call, and the fade's held colour
+	// carries the ebb off, so a preview leaves exactly the way a real status does.
+#ifdef DEF_CLAUDE_TESTING
+	if (m_agent_preview_overlay != nullptr)
+	{
+		advance_status_preview(m_player_status_fade, step_seconds);
+	}
+	else
+#endif
+	{
+		advance_status_overlay(m_player_statuses, m_player_statuses_revision,
+		                       m_player_statuses_received_at, m_player_status_fade, step_seconds);
+	}
 	// count down the brief "Shadows: <mode>" label shown after the 'o' toggle
 	if (m_shadow_label_seconds > 0.0)
 	{

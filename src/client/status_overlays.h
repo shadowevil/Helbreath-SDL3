@@ -2,6 +2,8 @@
 
 #include "renderer.h" // color
 
+#include <cmath>
+#include <cstdint>
 #include <map>
 #include <string>
 #include <string_view>
@@ -17,12 +19,11 @@ class asset_archives;
 //
 // It carries the two facts about how a status LOOKS that the server has no column for:
 //
-//   THE BODY OVERLAY - a status that afflicts an entity should be visible ON that entity, not only as a
-//     ring at its feet: chilled turns it blue, poisoned green, and burning / electrocuted are to follow.
-//     The mechanism is a flat colour laid over the entity's own footprint - `entity_renderer::
-//     draw_silhouette` already stamps the body AND every worn piece in one call from a white
-//     coverage-alpha bake, which is exactly a colour OVERLAY - so it is a second call into a cache the
-//     depth stamp keeps warm.
+//   THE BODY TREATMENT - a status that afflicts an entity should be visible ON that entity, not only as
+//     a ring at its feet: chilled turns it cold, poisoned green, berserk warm, and burning /
+//     electrocuted are to follow. There is NOT ONE MECHANISM for this and that is the whole shape of the
+//     file - see `status_tint_model` below. Three of the five models are 1999's own, and a first pass
+//     that put every status on a single one drew none of them correctly.
 //   THE AURA'S ANCHOR - whether the aura sheet the server names in `status_effects.display_id` hangs at
 //     the entity's FEET or over its HEAD. The sheet is the server's; which end of the entity it belongs
 //     at is presentation, and lives here. See `status_aura_anchor` below for why it cannot be derived.
@@ -57,15 +58,117 @@ enum class status_aura_anchor
 	overhead // pinned to the top of the entity's silhouette, drawn over it
 };
 
+// HOW A STATUS IS DRAWN ON TO THE ENTITY - the "blend" field of a statuses.json record.
+//
+// It is NOT `tint_blend`, and the distinction is the point: `tint_blend` names a BLIT MODE the renderer
+// implements (alpha-over, additive, subtractive), where this names a DRAW MODEL the entity path builds
+// out of those blits. Some of these are several passes; one of them is no pass at all.
+//
+// 1999 HAS FOUR OF THESE, NOT ONE, and flattening them on to a single model is why a first pass at this
+// matched none of them. The four call sites, all in `reference/original/Client/Game.cpp`:
+//
+//   :8622-8634  ONE body draw with three branches - `PutTransSprite` when invisible, `PutSpriteRGB`
+//               with per-channel offsets when frozen, plain `PutSpriteFast` otherwise. They are
+//               BRANCHES, so they cannot compose: a body is drawn exactly once.
+//   :9669       Berserk's `PutTransSpriteRGB(..., 0, -5, -5)`, layered ON TOP of whichever branch ran.
+//   :8615       the shadow is skipped entirely while invisible (`m_cDetailLevel != 0 && !bInv`).
+//   :42148      status bit 0x80 is an effect SPRITE over the head, not a body treatment at all - that
+//               is our `aura_anchor`, and it is a different mechanism from everything here.
+//
+// THE MAGNITUDES ARE OURS, THE DIRECTIONS ARE 1999'S (user, 2026-09-08: "all status tints were very
+// light instead of being more prominent - we need them to stick out more. Same goes with berserk").
+// The original's numbers are genuinely faint - Berserk moves green 8% and blue 16%, Frozen's palette
+// offsets are gentler still - and at 1999's sprite size and lighting that read as a flush where on our
+// renderer it nearly vanishes. So every record copies the MODEL and the CHANNEL DIRECTIONS and authors
+// its own strength, and every one of those strengths is data in `data/statuses.json` rather than a
+// constant here, because it is exactly the kind of dial that gets turned after seeing it in motion.
+enum class status_tint_model
+{
+	// A FLAT COLOUR laid over the entity's footprint in proportion to its alpha. Colours and darkens
+	// together, so a strong value flattens the art toward a cutout. Legacy, and the default: a record
+	// authored before the other four existed must keep the pixels it had.
+	alpha,
+	// A FLAT COLOUR added to the footprint. Only ever brightens, and leaves the art's own contrast
+	// exactly where it was, shifted - which is what makes it read as paint rather than as light. Legacy.
+	additive,
+	// 1999's FROZEN, and the model for every affliction: a SIGNED PER-CHANNEL OFFSET applied to the
+	// entity's own pixels (`status_overlay::offset_r/g/b`), no colour at all. `PutSpriteRGB` replaced the
+	// normal draw with an offset one, so nothing is laid over anything - the body simply IS a few steps
+	// colder. Its artefact is that the offsets CLAMP: a red pulled down 60 crushes every dark red texel
+	// to nothing, so the shadows flatten while the midtones just shift. That flattening is the right
+	// artefact for something being taken away, and it is the one the holds were argued for.
+	replace,
+	// 1999's BERSERK: the entity's own art drawn a SECOND time over itself, additively, scaled per
+	// channel. Bright texels bloom, dark texels stay dark, and the art's internal contrast is AMPLIFIED
+	// rather than painted over - the only model of the five that can see what it is treating, and the
+	// one the user called "holographic". Its guard is that contrast figure: pushed too far it saturates
+	// and collapses back into a silhouette, which is the ceiling on how hard it can be driven.
+	composite,
+	// 1999's INVISIBILITY: NO COLOUR AT ALL. `PutTransSprite` takes no RGB arguments - the body is drawn
+	// translucent and nothing else happens to it, and the pale yellow-green a player remembers is the
+	// GRASS showing through, not an authored hue. That is why it must not be a tint: over stone the
+	// original read grey, and a colour of our own would make it look the same everywhere. The shadow
+	// goes with it (`casts_shadow`).
+	translucent
+};
+// A body drawn exactly as it always was: the default `body_alpha`, and the value that means "this record
+// does not make the entity translucent".
+inline constexpr std::uint8_t opaque_body_alpha = 255;
+
 // One status's authored presentation.
 struct status_overlay
 {
-	// The colour laid over the entity, alpha included. The alpha is the whole of the "how strong" knob:
-	// it is a straight blend over the sprite, so a low alpha keeps the art's internal detail and a high
-	// one flattens it toward a cutout. ALPHA 0 IS "this status tints nothing" and is what an entry that
-	// authors only an aura anchor keeps - the draw path already treats a zero alpha as no overlay, so a
-	// tintless record needs no second flag to say so.
+	// WHICH OF THE FIVE DRAW MODELS this record uses - see status_tint_model. `alpha` is the default so a
+	// record authored before the others existed keeps the pixels it had.
+	status_tint_model model = status_tint_model::alpha;
+	// THE COLOUR CHANNELS, and what they mean depends on `model`.
+	//
+	//   alpha / additive : rgb is a flat colour laid over the entity's footprint, and the alpha is the
+	//                      whole of the "how strong" knob.
+	//   composite        : rgb is a per-channel MULTIPLIER on the entity's own texels as they are added
+	//                      back over themselves (255 = x1.0), and the alpha is the intensity of that added
+	//                      pass. The multiplier is where Berserk's warm shift lives: suppressing green and
+	//                      blue in the ADDED light is 1999's direction, and how far to suppress them is
+	//                      ours. Author the triple with its largest channel at 255 so the alpha alone means
+	//                      strength - nothing enforces it, but the moment one record peaks at 200 and
+	//                      another at 255 their alphas stop comparing.
+	//   replace          : UNUSED except for the alpha, which is the strength the offsets below are scaled
+	//                      by. Read `offset_r/g/b` instead.
+	//   translucent      : UNUSED. This model applies no colour at all, by design.
+	//
+	// ALPHA 0 means "this record lays no colour on", which is what an entry authoring only an aura anchor
+	// keeps - the draw path already reads a zero alpha as no overlay, so a colourless record needs no
+	// second flag to say so.
 	color overlay{0, 0, 0, 0};
+	// THE SIGNED PER-CHANNEL OFFSET the `replace` model applies to the entity's own pixels, in 0-255 steps,
+	// scaled by `overlay.a` and by the fade level. This is 1999's `PutSpriteRGB` argument triple.
+	//
+	// FROZEN'S OWN NUMBERS, worked out so the direction is on the record rather than in a memory: the
+	// original passes `m_wR[10] - m_wR[0]/2` per channel, where entry 10 is `RGB(0, 35, 60)` and entry 0 is
+	// `RGB(100, 100, 100)` (Game.cpp:711-724 - note entry 10 is assigned a gold first and immediately
+	// overwritten, the comment there calls it "buggy"). That is (-50, -15, +10) out of 255: red pulled down
+	// HARD, green pulled down a little, blue nudged up. So 1999's cold body is cold by SUPPRESSING RED, not
+	// by adding blue - which is why it reads as drained flesh where a blue wash reads as paint.
+	//
+	// IT IS APPLIED THROUGH THE FOOTPRINT, not by re-drawing the layers: a constant per channel does not
+	// care what is under it, so one additive pass for the positive channels and one subtractive pass for
+	// the negative ones over the silhouette bake reproduces `src + offset` exactly, with the same clamping
+	// at both ends. That clamping is the model's whole artefact - see status_tint_model::replace.
+	int offset_r = 0;
+	int offset_g = 0;
+	int offset_b = 0;
+	// HOW SOLID THE ENTITY ITSELF IS DRAWN while this status holds - 255 is untouched, and is what every
+	// status authored before this existed keeps. Below 255 the body AND its worn gear are drawn at that
+	// alpha, which is the "slightly transparent" half of Invisibility's treatment. It is a property of
+	// the LOOK and not of the status, exactly like the colour, so it is authored beside it.
+	//
+	// IT IS NOT THE OVERLAY'S ALPHA and the two must not be confused: `overlay.a` is how strongly the
+	// colour is laid ON, this is how much of the entity is there to lay it on. Invisibility wants a
+	// faint body under a full-strength glow, which no single number can express.
+	//
+	// THE FADE RAMPS IT TOO, from 255 down to the authored value, so a body dissolves rather than
+	// blinking out - the same `level` the colour rides, for the same reason.
+	std::uint8_t body_alpha = opaque_body_alpha;
 	// WHICH ONE WINS when an entity carries several overlaying statuses at once. They are NOT blended:
 	// N flat colours over one another average out to mud and read as neither status, so exactly one
 	// draws and it is the highest priority present. Ties resolve to whichever the server listed first,
@@ -88,6 +191,37 @@ struct status_overlay
 	// WHERE THIS STATUS'S AURA HANGS - see status_aura_anchor. Ground by default, so every status that
 	// was authored before this field existed keeps the ring-at-the-feet placement it already had.
 	status_aura_anchor aura_anchor = status_aura_anchor::ground;
+	// DOES THE ENTITY STILL CAST ITS PROJECTED SHADOW while this status holds? 1999 skips the shadow
+	// outright for an invisible body (`m_cDetailLevel != 0 && !bInv`, Game.cpp:8615), and it matters more
+	// than it sounds: a half-dissolved body with a crisp black shadow under it reads as a rendering fault,
+	// and the shadow is the one part of an invisible character that would not have faded at all.
+	//
+	// Authored rather than implied by the model, so a future record can drop its shadow without becoming
+	// `translucent`, and so `translucent` can keep one if a treatment ever wants that.
+	bool casts_shadow = true;
+
+	// DOES THIS RECORD TOUCH THE ENTITY'S OWN PIXELS AT ALL? Any one of the four counts on its own: a
+	// colour to lay over it, an offset to shift it by, a translucency to draw it at, or a shadow to take
+	// away. It is one predicate rather than four tests spelled out at each of the sites that need it,
+	// because they are all the same claim - "this status changes how the body reads" - and a site that
+	// checked only the colour would drop every `replace` and every `translucent` record in the file.
+	[[nodiscard]] bool treats_body() const
+	{
+		return overlay.a != 0 || body_alpha < opaque_body_alpha || offset_r != 0 || offset_g != 0 ||
+		       offset_b != 0 || !casts_shadow;
+	}
+
+	// THE `replace` OFFSETS AT A GIVEN STRENGTH - the authored triple scaled by `overlay.a` (the record's
+	// own strength knob) and by `level` (the fade). Kept here rather than at the draw so the three
+	// channels cannot drift apart, and so the one place that decides what "half strength" means is next
+	// to the numbers it means it about.
+	void scaled_offsets(float level, int& out_r, int& out_g, int& out_b) const
+	{
+		const float scale = level * static_cast<float>(overlay.a) / 255.0f;
+		out_r = static_cast<int>(std::lround(static_cast<float>(offset_r) * scale));
+		out_g = static_cast<int>(std::lround(static_cast<float>(offset_g) * scale));
+		out_b = static_cast<int>(std::lround(static_cast<float>(offset_b) * scale));
+	}
 };
 
 // The parsed `data/statuses.json` (inside `effects.hba`): internal_name -> the authored presentation.

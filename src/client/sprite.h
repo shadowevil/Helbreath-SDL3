@@ -74,8 +74,13 @@ public:
 
 	// Draws a frame-local sub-rectangle 1:1 with its top-left at (x, y), tinted. The pivot is ignored.
 	// The projected-shadow renderer draws its below-contact remainder (on-the-ground content) with this.
+	//
+	// `blend` picks alpha-over (the default, and what every caller before the additive status overlays
+	// wanted) or ADDITIVE. It is a parameter rather than a second method because the one caller that
+	// needs the choice - the status body overlay - is four layers up and would otherwise have to fork
+	// every frame of that chain.
 	void draw_region_tinted(renderer& target, std::size_t frame_index, const rect& region, int x, int y,
-	                        const color& tint);
+	                        const color& tint, tint_blend blend = tint_blend::alpha);
 
 	[[nodiscard]] bool is_empty() const
 	{

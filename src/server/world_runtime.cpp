@@ -949,6 +949,18 @@ void world_runtime::service_clients(double now)
 						revive_player(*client, now);
 					}
 				}
+				else if (id == hb::shared::net::message_id::resurrect_answer)
+				{
+					// the dead player answered a standing resurrection offer. NOT gated on `dead` here -
+					// handle_resurrect_answer and accept_resurrection re-check that and everything else,
+					// because a player who revived by their own hand while the prompt was up has given an
+					// answer that stopped applying rather than a forged one, and the two need different
+					// treatment.
+					if (const auto req = hb::shared::net::resurrect_answer::deserialize(incoming))
+					{
+						handle_resurrect_answer(*client, *req, now);
+					}
+				}
 				else if (id == hb::shared::net::message_id::recall_request)
 				{
 					// debug convenience (Escape): warp a LIVE player to a random town spawn. Not gated on death,
@@ -2827,15 +2839,16 @@ void world_runtime::handle_pickup(client_session& session, const hb::shared::net
 	{
 		return; // a dead player cannot pick up items - only revive
 	}
-	// a status that blocks picking up (status_effects.blocks_pickup). Dropped SILENTLY, and that is a
-	// deliberate compromise rather than a preference: the frozen notice_code set has no "a status is
-	// stopping you" value, and answering with a misleading one (item_gone would say the item vanished) is
-	// worse than saying nothing while the client is already showing the status icon that explains it. A
-	// dedicated code is the natural follow-up; nothing seeded today sets blocks_pickup, so nothing can
-	// reach this yet.
+	// a status that blocks picking up (status_effects.blocks_pickup). IT ANSWERS NOW: the compromise this
+	// used to make - stay silent rather than say something untrue, because the frozen notice_code set had
+	// no "a status is stopping you" value and item_gone would have claimed the item vanished - was ended by
+	// notice_code::status_forbids, which is the value that was missing. Nothing seeded today sets
+	// blocks_pickup, so this is a rule that answers correctly the first time it can fire rather than one
+	// that had to be caught failing in play.
 	if (gates_of(session.statuses).blocks_pickup)
 	{
 		log::debug("pickup refused: player {} is gated by a status", session.entity.id());
+		send_action_notice(session, hb::shared::net::notice_code::status_forbids);
 		return;
 	}
 	static_cast<void>(request.ground_instance_id); // the server re-resolves the authoritative top, ignoring it
@@ -3281,6 +3294,22 @@ bool world_runtime::apply_health_delta(client_session& victim, int delta, const 
 		// path: resolve_pending_casts clears cast_armed before it resolves, so there is nothing left here
 		// for the resulting outcome to take.
 		cancel_cast(victim, hb::shared::net::notice_code::cast_interrupted);
+
+		// AND IT RELEASES ANY HOLD THAT BREAKS ON DAMAGE (world.db 0096; spells.md 4.50 item 15). Hold
+		// Person is the whole reason this exists - "released by damage", against Paralyze which is not -
+		// and it belongs HERE for exactly the reason the cast cancel one line above does: this is the
+		// single funnel every blow already passes through, so a hook per damage site would be five copies
+		// of one rule. It is the same three-way reading of the delta, too: a heal and a zero blow leave the
+		// hold standing.
+		//
+		// BROADCAST IMMEDIATELY rather than at the end, so the victim's icon bar and everyone else's view
+		// of their body lose the hold in the same message order the hp bar arrives in. If the blow turns
+		// out to be lethal, kill_player clears the set and broadcasts the empty list a moment later - both
+		// messages carry the COMPLETE set, so the second simply supersedes the first and neither is wrong.
+		if (break_statuses_on_damage(victim.statuses, delta))
+		{
+			broadcast_status_effects(victim.entity.id(), victim.statuses, now);
+		}
 	}
 
 	victim.current_hp = std::clamp(victim.current_hp + delta, 0, victim.max_hp);
@@ -3360,6 +3389,16 @@ bool world_runtime::apply_health_delta(npc& victim, int delta, const health_sour
 
 	const bool harmful = delta < 0;
 	const bool restorative = delta > 0;
+
+	// A CREATURE'S HOLD BREAKS ON THE SAME SIGNAL A PLAYER'S DOES. Hold Person's spec is "the player or
+	// entity" (spells.md 4.50 item 15), and a creature's statuses go through their own gates in the AI
+	// loop - so leaving this out would give a held creature an unbreakable hold while a held player's
+	// broke, from one column, with nothing on screen to say why. Broadcast before the health call so the
+	// order matches the player overload; a lethal blow's kill_creature clears and re-announces the set.
+	if (harmful && break_statuses_on_damage(victim.statuses, delta))
+	{
+		broadcast_status_effects(victim.entity.id(), victim.statuses, now);
+	}
 
 	victim.current_hp = std::clamp(victim.current_hp + delta, 0, victim.max_hp);
 	const bool killed = !restorative && victim.current_hp <= 0;
@@ -3495,11 +3534,20 @@ void world_runtime::handle_attack(client_session& session, const hb::shared::net
 	{
 		return;
 	}
-	// a status that blocks attacking (status_effects.blocks_attack). Silent, like every other refusal on
-	// this path - the client already knows it is afflicted from entity_status_effects.
+	// a status that blocks attacking (status_effects.blocks_attack). IT ANSWERS NOW, where it used to be
+	// silent on the ground that the client "already knows it is afflicted" - which was never true of the
+	// player's own attempt to swing, and is not true of the affliction either (the client agent reports
+	// that `inhibited` has no icon symbol at all). notice_code::status_forbids is the value that was
+	// missing; it names the rule rather than the action, so this gate, the two cast gates and the pickup
+	// gate all use the one code.
+	//
+	// It stays SILENT for the two refusals above it, which are different in kind: `dead` and `cast_armed`
+	// are states the client already renders and drives its own input lock from.
 	const status_gates attack_gates = gates_of(session.statuses);
 	if (attack_gates.blocks_attack)
 	{
+		log::debug("attack refused: player {} is gated by a status", session.entity.id());
+		send_action_notice(session, hb::shared::net::notice_code::status_forbids);
 		return;
 	}
 
@@ -3709,6 +3757,17 @@ void world_runtime::handle_attack(client_session& session, const hb::shared::net
 		int total = static_cast<int>(std::lround(m_roll.range(dmg_min, dmg_max) * (1.0 + str_frac)));
 		if (request.attack_type == attack_type_dash) total += m_combat.dash_flat_bonus;
 		else if (request.attack_type == attack_type_critical) total += m_combat.critical_flat_bonus;
+		// BERSERK, AND THE FIRST TIME A MELEE SITE HAS EVER NAMED AN ASPECT (spells.md 4.50 item 18;
+		// shared/game/damage.h said `physical` was "declared and unreachable" until now). The status
+		// scales what the ATTACKER deals, so it goes on the raw total and NOT on the mitigated result -
+		// the defender's armour still takes its fraction of a berserker's blow, which is what keeps
+		// Berserk a damage boon rather than an armour-piercer nobody asked for.
+		//
+		// ABOVE mitigated_damage AND BELOW THE FLAT BONUSES, so a dash or a critical is scaled too: the
+		// bonus is part of what this swing deals, and a berserker's dash landing exactly as hard as a
+		// calm one's would read as the status not working on the attack players use it with.
+		total = scale_damage_output(
+			total, status_damage_output_scale(session.statuses, game::damage_type::physical));
 		damage = mitigated_damage(total, target_defense);
 
 		// WEAR, both sides, before the blow is handed over. Deliberately OUTSIDE apply_health_delta: armour
@@ -3773,8 +3832,15 @@ void world_runtime::creature_attack(npc& subject, client_session& target, double
 
 	// roll the creature's per-strike damage (its template range), then percentage mitigation by the player's
 	// total worn-armor defense (0 if unarmoured) - the same formula creatures use.
-	const int damage =
-		mitigated_damage(m_roll.range(subject.damage_min, subject.damage_max), player_defense(target));
+	// A CREATURE'S SWING IS `physical` TOO, and it reads the same output scale a player's does: Hold
+	// Person's spec is "the player or entity", and a status that raises damage output has no reason to be
+	// player-only either. Nothing seeds a creature with Berserk today, so this multiplies by exactly 1.0 -
+	// but the three melee sites now answer the aspect question identically, which is the only way they
+	// cannot drift apart later.
+	const int damage = mitigated_damage(
+		scale_damage_output(m_roll.range(subject.damage_min, subject.damage_max),
+		                    status_damage_output_scale(subject.statuses, game::damage_type::physical)),
+		player_defense(target));
 	// a hit taken wears one random worn piece (design/plans/shop-dialog.md, phase 2a); a piece worn to 0
 	// breaks and auto-unequips, dropping its defense until it is repaired. Outside the health path for the
 	// same reason it is in handle_attack: armour wears against a weapon, not against damage.
@@ -3810,8 +3876,10 @@ void world_runtime::creature_attack_creature(npc& subject, npc& victim, double n
 	// roll damage, then percentage mitigation by the VICTIM creature's defense (its template roll plus any
 	// status lending it defence), so a guard actually wears a monster down instead of chipping 1s off a
 	// high-defense target
-	const int damage = mitigated_damage(m_roll.range(subject.damage_min, subject.damage_max),
-	                                    std::max(0, victim.defense + status_defense_bonus(victim.statuses)));
+	const int damage = mitigated_damage(
+		scale_damage_output(m_roll.range(subject.damage_min, subject.damage_max),
+		                    status_damage_output_scale(subject.statuses, game::damage_type::physical)),
+		std::max(0, victim.defense + status_defense_bonus(victim.statuses)));
 
 	hb::shared::net::attack_event event;
 	event.attacker_id = subject.entity.id();
@@ -4191,6 +4259,17 @@ void world_runtime::revive_player(client_session& session, double now)
 	}
 	session.last_move_seconds = now;
 	session.settled_at_seconds = now;
+	// A STANDING RESURRECTION OFFER DIES WITH THE CORPSE IT WAS MADE TO. Without this the offer outlives the
+	// body: a player raised by the Revive button keeps the caster's offer for the rest of its window, and if
+	// they die AGAIN inside it a stale "yes" would raise them off an offer made for a death that is over -
+	// on a different map, from a caster who may be nowhere near. accept_resurrection's own re-validation
+	// cannot see that, because every term it checks (an offer stands, it has not lapsed, the target is dead)
+	// is true again by then. Clearing at the point they stop being dead is what makes the offer mean the
+	// death it was cast on. Silent: the client closes its own prompt when its countdown ends or the player
+	// stands up, and expire_resurrect_offers is silent for the same reason.
+	session.resurrect_offer_caster_id = 0;
+	session.resurrect_offer_expires_seconds = 0.0;
+	session.resurrect_offer_caster_name.clear();
 
 	// refresh the player's hp bar (perform_warp repositions but does not touch hp) - and every observer's
 	broadcast_entity_hp(session);
@@ -4227,22 +4306,364 @@ void world_runtime::recall_player(client_session& session)
 	          dest.dest_map, dest.dest_x, dest.dest_y);
 }
 
+// --- SUMMON CREATURE (#31; design/plans/spells.md 4.50 item 7) ---
+
+int world_runtime::live_summon_count(std::uint32_t caster_id) const
+{
+	// A DEAD SUMMON DOES NOT COUNT, the same reading respawn_creatures uses for a spawn's cap: a corpse
+	// awaiting the reaper is not a creature standing in the world, and counting one would charge the caster
+	// for a summon that is already gone for as long as the corpse lingers.
+	return static_cast<int>(std::count_if(m_npcs.begin(), m_npcs.end(),
+	                                      [caster_id](const npc& subject) {
+		                                      return subject.summoner_id == caster_id && !subject.dead;
+	                                      }));
+}
+
+npc* world_runtime::summon_creature(const client_session& caster, const spell_outcome_def& outcome,
+                                    const std::string& map_name, int x, int y, double now,
+                                    std::string& note)
+{
+	namespace game = hb::shared::game;
+
+	// THE CANDIDATE LIST IS THE ROLL GROUP, and it needed no new mechanism at all (spells.md 4.50 item 7).
+	// `roll_group` / `roll_weight` have been a weighted pick-one since world.db 0055 and Create Food has
+	// used them since: N summon rows sharing one group, one winner per cast, each row naming its own
+	// creature_id and its own weight. So by the time this function runs the choice is already made and
+	// `outcome` IS the winner - there is nothing here to pick.
+	//
+	// THE SKILL FILTER IS NOT BUILT, deliberately and on the PM's instruction. The user's spec ends with
+	// *"eventually a column specifying the skill level requirement"*, and `spell_outcomes.
+	// required_skill_level` is already there as a dormant forward slot - but there is no skill table, no
+	// skill id and no character skill row anywhere in this project, so there is nothing to compare it
+	// against. What it will cost when skills exist is a REAL change to pick_roll_group_winner rather than a
+	// line here: excluding candidates BEFORE the weighted walk redistributes the probability across the
+	// survivors (dropping a weight-3 of 4 makes the remaining weight-1 certain), and the empty-eligible-set
+	// case - a caster who qualifies for nothing in the group - is a decision nobody has taken.
+	const creature_template* tmpl = m_creatures.template_of(outcome.creature_id);
+	if (tmpl == nullptr)
+	{
+		note = std::format("skip - creature {} is not in the catalog", outcome.creature_id);
+		return nullptr;
+	}
+	const int summon_cap = m_combat.spells.summon_max_per_caster;
+	const int alive = live_summon_count(caster.entity.id());
+	if (alive >= summon_cap)
+	{
+		// THE CAP IS BOTH A BOUND ON THE WORLD AND A BALANCE DIAL, which is why it is authored in
+		// worldserver.json combat.spells rather than compiled in. Without any cap a spammable INT 38 spell
+		// adds a creature to the map on every cast, for the life of the server; WHICH cap is a power
+		// question, and 1999 answered it with Magery/20 - a skill lookup this value stands in for.
+		note = std::format("skip - caster already holds {} summon(s), cap {}", alive, summon_cap);
+		return nullptr;
+	}
+	const game::map_data* map = m_maps.map_of(map_name);
+	if (map == nullptr || !map->is_walkable(x, y))
+	{
+		// THE SAME GUARD create_item TAKES, and for a stronger reason: an item on an unwalkable tile is
+		// merely unreachable, but a creature on one cannot move, cannot be reached and cannot be fought.
+		// This is NOT the aim rule - a spell may land on water or a wall (2026-09-06) - it is a rule about
+		// what is being placed.
+		note = "skip - the tile is not walkable";
+		return nullptr;
+	}
+	if (tile_occupied(map_name, x, y, caster.entity.id()))
+	{
+		// One body per tile is an invariant the move validator already enforces; a summon that ignored it
+		// would put two entities on one tile and leave the mover to discover it.
+		note = "skip - the tile is occupied";
+		return nullptr;
+	}
+
+	// A SYNTHETIC SPAWN DEF, so the instance is built by exactly the path every other creature is built by
+	// (roll_creature -> init_npc_from_template): the same stat rolls, the same pacing derivation, the same
+	// facing roll. id 0 is what makes it belong to NO spawn - nothing counts it against a spawn cap and
+	// respawn_creatures will never try to replace it - and facing -1 is the monster default (random).
+	creature_spawn_def conjured;
+	conjured.id = 0;
+	conjured.creature_id = tmpl->id;
+	conjured.map_name = map_name;
+	conjured.facing = -1;
+	npc instance = roll_creature(conjured, *tmpl, x, y);
+	// THE CASTER'S SIDE, which is 1999's own rule (Game.cpp:19271 passes m_cSide into bCreateNewNpc). It is
+	// the difference between a summon and a monster: a creature spawned with its TEMPLATE'S faction is
+	// hostile to everyone, so the first thing an Orc summoned by an Aresden mage would do is attack the
+	// mage who summoned it. There is no reading of "summon" in which that is right.
+	//
+	// IT IS NOT OWNERSHIP. There is no follow mode, no pet AI and no kill credit - 1999 had
+	// bSetNpcFollowMode and we have no pet system at all. What this places is a creature on your side that
+	// behaves like any other creature of that side.
+	instance.entity.set_faction(caster.entity.get_faction());
+	instance.summoner_id = caster.entity.id();
+	// ITS LIFETIME, from the outcome's own duration_ms - the same column apply_status uses for how long its
+	// state lasts, read here for how long the creature lasts. 0 on the row means "the author did not say"
+	// and takes the default; it does NOT mean forever, because forever is the accumulation the cap above
+	// and this line both exist to prevent.
+	const int lifetime_ms = outcome.duration_ms > 0 ? outcome.duration_ms
+	                                                : m_combat.spells.summon_default_lifetime_ms;
+	const double lifetime = static_cast<double>(lifetime_ms) / milliseconds_per_second;
+	instance.expires_at_seconds = now + lifetime;
+	// NOT PERSISTED - persist_new_creature is deliberately NOT called. A summon written to
+	// gamedata.spawned_creatures would be restored by every reboot for the rest of the world's life, and
+	// with no spawn to cap it nothing would ever remove it.
+	m_npcs.push_back(std::move(instance));
+	npc* placed = &m_npcs.back();
+	note = std::format("'{}' guid {} for {:.0f}s ({} of {} alive)", placed->internal_name,
+	                   placed->entity.id(), lifetime, alive + 1, summon_cap);
+	return placed;
+}
+
+// --- RESURRECTION (#94; design/plans/spells.md 4.50 item 8) ---
+
+bool world_runtime::may_resurrect(std::uint32_t caster_id, const std::string& caster_map,
+                                  std::uint32_t target_id, const std::string& target_map, bool target_dead,
+                                  bool target_entered)
+{
+	// FOUR TERMS, AND EACH ONE ANSWERS A DIFFERENT WAY OF GETTING THIS WRONG. Pure and static so the whole
+	// table can be pinned without a world, because none of these answers is visible in play: the spell puts
+	// a question to somebody ELSE'S client, so a refusal and an unanswered prompt look identical from the
+	// caster's side.
+	//
+	//   entered  - a session that has not entered the world has no position and no client to ask.
+	//   dead     - *"which can revive players when they are dead"*. A living target is not a target; this
+	//              is the one term the 1999 handler also checks explicitly (Game.cpp:19977).
+	//   not self - a corpse cannot cast, so a self-resurrection is unreachable through the cast path. It is
+	//              refused anyway because unreachable-today is not the same as impossible, and the failure
+	//              would be a player raising themselves for free from any future path that reaches here.
+	//   same map - the beat resolves on the cast's own map (pending.map_name) and a body found on it is by
+	//              construction on it, so this is a restatement rather than a filter. It is stated because
+	//              the alternative - trusting the tile alone - is exactly how a cross-map resurrection
+	//              would arrive the day anything else calls this.
+	//
+	// THERE IS DELIBERATELY NO FACTION TERM. Nothing in the user's spec limits who may be raised, the
+	// answer belongs to the person being asked (that is what makes it a request rather than an
+	// application), and a faction gate here would silently make the spell useless in the one place it
+	// matters most - a mixed party, or a traveler.
+	return target_entered && target_dead && target_id != caster_id && target_id != 0 && caster_id != 0 &&
+	       caster_map == target_map;
+}
+
+void world_runtime::offer_resurrection(client_session& target, const client_session& caster, double now)
+{
+	// A SECOND OFFER REPLACES THE FIRST (client_session::resurrect_offer_caster_id). Refusing instead would
+	// turn one cast on a body into a LOCK on it - cast Resurrection on a corpse you have no intention of
+	// raising and nobody else can raise it until the timer runs out - which is a griefing route, not a
+	// rule. The newest offer is also the one whose caster is most likely still standing there.
+	const bool replaced = target.resurrect_offer_caster_id != 0 &&
+	                      now < target.resurrect_offer_expires_seconds;
+	const int offer_ms = m_combat.spells.resurrect_offer_ms;
+	const double offer_seconds = static_cast<double>(offer_ms) / milliseconds_per_second;
+	target.resurrect_offer_caster_id = caster.entity.id();
+	target.resurrect_offer_caster_name = caster.name;
+	target.resurrect_offer_expires_seconds = now + offer_seconds;
+
+	// THE PROMPT ITSELF, and it goes to ONE SESSION. *"It is a request revive not a forced revive"* (the
+	// user) is a dialog on the dead player's screen - 1999's own flow, DEF_NOTIFY_RESURRECTPLAYER answered
+	// by DEF_REQUEST_RESURRECTPLAYER_YES/NO (Game.cpp:11533 and 46853).
+	//
+	// NOTHING GOES TO THE CASTER, deliberately. From their side a refusal, a lapse and a target who alt-
+	// tabbed are the same event - the body did not stand up - and inventing a notice to tell them apart
+	// would hand out information about somebody else's choice that the spell does not owe them.
+	//
+	// THE NAME RIDES RAW. It is a character name: server-authored content, resolved (or shown raw) by the
+	// client, never pre-localized here.
+	hb::shared::net::resurrect_offer prompt;
+	prompt.caster_id = caster.entity.id();
+	prompt.caster_name = caster.name;
+	prompt.expires_ms = static_cast<std::uint32_t>(offer_ms);
+	target.conn.queue_message(prompt.serialize());
+
+	log::info("resurrect: player {} ('{}') offers to raise player {} ('{}') at '{}' ({},{}) - {:.0f}s to "
+	          "answer{}",
+	          caster.entity.id(), caster.name, target.entity.id(), target.name, target.map_name,
+	          target.entity.tile_x(), target.entity.tile_y(), offer_seconds,
+	          replaced ? " (replaces a standing offer)" : "");
+}
+
+void world_runtime::handle_resurrect_answer(client_session& target,
+                                            const hb::shared::net::resurrect_answer& answer, double now)
+{
+	// THE OFFER IS CHECKED BEFORE THE ANSWER IS READ, and that ordering is the anti-cheat rule rather than
+	// tidiness: BOTH answers are dropped when no offer stands, so a modified client cannot use a "no" to
+	// probe whether one does. 1999 disconnected for the same shape (Game.cpp:46868); our rule everywhere
+	// else - handle_attack, the unlearned-spell gate - is the silent drop plus a log, so a forged message
+	// teaches the sender nothing.
+	if (target.resurrect_offer_caster_id == 0)
+	{
+		log::debug("resurrect answer dropped: player {} answered with no standing offer", target.entity.id());
+		return;
+	}
+	if (answer.accept != 0)
+	{
+		// accept_resurrection re-validates EVERYTHING from scratch - the offer, its expiry and the target
+		// still being dead - because the seconds between the prompt and the click are seconds in which any
+		// of the three can have stopped being true.
+		accept_resurrection(target, now);
+		return;
+	}
+	// A REFUSAL IS AN ANSWER, so it clears the offer rather than leaving it to lapse. The difference is
+	// visible: a body that said no can be offered again by the next caster immediately, instead of being
+	// locked for the rest of a window nobody is waiting on any more.
+	log::info("resurrect: player {} ('{}') declined player {}'s resurrection", target.entity.id(),
+	          target.name, target.resurrect_offer_caster_id);
+	target.resurrect_offer_caster_id = 0;
+	target.resurrect_offer_expires_seconds = 0.0;
+	target.resurrect_offer_caster_name.clear();
+}
+
+bool world_runtime::accept_resurrection(client_session& target, double now)
+{
+	// THE OFFER IS RE-VALIDATED, NEVER TRUSTED. This is the function the consent reply will call, and a
+	// reply is a client message: the 1999 server treated a YES with no standing offer as a hack and
+	// disconnected for it (Game.cpp:46868). Our rule for the same shape is the silent drop plus a log -
+	// what handle_attack and the unlearned-spell gate already do - so a modified client learns nothing.
+	if (target.resurrect_offer_caster_id == 0)
+	{
+		log::debug("resurrect accept dropped: player {} has no standing offer", target.entity.id());
+		return false;
+	}
+	if (now >= target.resurrect_offer_expires_seconds)
+	{
+		log::debug("resurrect accept dropped: player {} answered a lapsed offer", target.entity.id());
+		target.resurrect_offer_caster_id = 0;
+		return false;
+	}
+	if (!target.dead)
+	{
+		// They revived by their own hand while the prompt was up. Not a fault and not a hack - just an
+		// answer to a question that stopped applying - so the offer is cleared and nothing happens.
+		log::debug("resurrect accept ignored: player {} is already alive", target.entity.id());
+		target.resurrect_offer_caster_id = 0;
+		return false;
+	}
+	const std::uint32_t by = target.resurrect_offer_caster_id;
+	const std::string by_name = target.resurrect_offer_caster_name;
+	target.resurrect_offer_caster_id = 0;
+	target.resurrect_offer_expires_seconds = 0.0;
+	target.resurrect_offer_caster_name.clear();
+	revive_player_in_place(target, now);
+	log::info("resurrect: player {} ('{}') accepted player {} ('{}')'s resurrection and stood up at '{}' "
+	          "({},{}) with {}/{} hp",
+	          target.entity.id(), target.name, by, by_name, target.map_name, target.entity.tile_x(),
+	          target.entity.tile_y(), target.current_hp, target.max_hp);
+	return true;
+}
+
+void world_runtime::revive_player_in_place(client_session& session, double now)
+{
+	// *"They revive at their death location not their recall point"* (the user). So there is NO WARP here
+	// at all, and that is the whole difference from revive_player: a dead player never moved - kill_player
+	// leaves them exactly where they fell and the corpse holds its pose - so their current tile IS the
+	// death location and standing them up needs no destination to resolve.
+	//
+	// WHICH ALSO MEANS THIS NEEDS NO SCHEMA. The death location only has to be PERSISTED for a player who
+	// died, disconnected and came back, and that case cannot reach here: save_player writes a dead player
+	// as the state they will revive INTO (full hp at the faction-home spawn), so they are already alive
+	// somewhere else by the time anyone could cast on them. The persistence question is real, but it is a
+	// question about that shipped auto-revive rule, not about this function. It is in the report.
+	//
+	// HALF HP by default, which is 1999's number on both of its resurrection paths (Game.cpp:19981, 46886)
+	// and is what keeps this weaker than walking home: the Revive button gives FULL hp at the town spawn,
+	// this gives half where you fell, and what you buy with the difference is not losing your position.
+	// A CONFIG FRACTION rather than a compiled divisor (worldserver.json combat.spells) - it is the balance
+	// dial of the whole spell, and the parser refuses anything outside (0, 1]. MP, SP and hunger are
+	// deliberately untouched - our own revive_player does not touch them either, and 1999's wand topping all
+	// three up is a divergence for the user to settle rather than one to smuggle in here.
+	//
+	// FLOORED, not rounded, so the fraction reads the same way integer division did: a 0.5 of an odd max
+	// gives the lower half, never the higher.
+	session.current_hp = std::max(
+		1, static_cast<int>(std::floor(static_cast<double>(session.max_hp) *
+		                               m_combat.spells.resurrect_hp_fraction)));
+	session.dead = false;
+	session.last_move_seconds = now;
+	session.settled_at_seconds = now;
+	session.entity.start_rest();
+	// EXACTLY THE TWO BROADCASTS revive_player SENDS, and for exactly its reasons: the hp bar on every
+	// screen watching, and the dead flag itself - without the second, a revived player stayed a corpse on
+	// every screen that had been watching the body, because entity_appeared's dead flag is only re-read on
+	// a fresh stream and there is no warp here to trigger one.
+	broadcast_entity_hp(session);
+	broadcast_status(session);
+}
+
+void world_runtime::expire_resurrect_offers(double now)
+{
+	for (client_session& session : m_clients)
+	{
+		if (session.resurrect_offer_caster_id == 0 || now < session.resurrect_offer_expires_seconds)
+		{
+			continue;
+		}
+		// SILENT. Nothing was spent by the person who did not answer, and a notice telling a corpse that an
+		// offer they ignored has lapsed is noise. The CASTER is not told either: they watched the body not
+		// stand up, which is the whole of the information.
+		log::debug("resurrect: player {}'s offer from player {} lapsed unanswered", session.entity.id(),
+		           session.resurrect_offer_caster_id);
+		session.resurrect_offer_caster_id = 0;
+		session.resurrect_offer_expires_seconds = 0.0;
+		session.resurrect_offer_caster_name.clear();
+	}
+}
+
+// --- SCAN (#67; design/plans/spells.md 4.60) ---
+
+void world_runtime::send_scan_result(client_session& caster, std::uint32_t target_id,
+                                     const std::string& target_name, int hp, int max_hp, int mp,
+                                     int max_mp)
+{
+	// ONE SMALL MESSAGE, TO ONE SESSION. 4.60 concluded the spell "needs no new packet" because 1999
+	// answered down its ordinary client-message channel, and the REASONING behind that holds - the answer
+	// goes to the CASTER ALONE, as a snapshot, and nothing is broadcast. What does not hold is the CHANNEL,
+	// because neither of ours can carry it:
+	//
+	//   action_notice HAS NO PAYLOAD. It is a bare u16 code; four numbers and an entity id do not fit, and
+	//                 widening it is a size change on a message every rejection path in the server uses.
+	//   chat_message CARRIES FREE TEXT, which is precisely the thing our localization rule forbids the
+	//                 server to compose. The original built " Player: %s HP:%d MP:%d." server-side; doing
+	//                 that here would be a pre-resolved localized string on the wire. 1999 had no such rule.
+	//
+	// So the VALUES ride and the client composes them into a lang.json template. The name rides RAW for the
+	// same reason: it is server-authored content - a character's name or a creature's internal_name - and
+	// the client resolves it through its content cache or shows it raw.
+	hb::shared::net::spell_scan_result result;
+	result.target_id = target_id;
+	result.target_name = target_name;
+	result.hp = hp;
+	result.max_hp = max_hp;
+	result.mp = mp;
+	result.max_mp = max_mp;
+	caster.conn.queue_message(result.serialize());
+
+	log::info("scan: player {} ('{}') scanned entity {} ('{}') - hp {}/{}, mp {}/{}", caster.entity.id(),
+	          caster.name, target_id, target_name, hp, max_hp, mp, max_mp);
+}
+
 void world_runtime::reap_dead_creatures(double now)
 {
 	for (auto it = m_npcs.begin(); it != m_npcs.end();)
 	{
-		if (!it->dead)
+		// --- TWO WAYS A CREATURE LEAVES THE WORLD, AND THEY MEET HERE ---
+		//
+		// A FINISHED CORPSE: it died, its dying animation played, and the linger is over.
+		// AN EXPIRED SUMMON: it never died at all - its conjured lifetime simply ran out (npc::
+		// expires_at_seconds; spells.md 4.50 item 7).
+		//
+		// The second is NOT routed through kill_creature, deliberately. A summon running out of time is not
+		// a kill: it must pay no experience, drop no loot and credit nobody, and every one of those is
+		// something the death path does. What it shares with a reaped corpse is only the RETIREMENT - one
+		// entity_vanished to everyone watching, then erase - so that is the only part it shares.
+		const bool corpse_finished = it->dead && now - it->dead_since >= m_combat.corpse_linger_seconds;
+		const bool summon_expired =
+			!it->dead && it->expires_at_seconds > 0.0 && now >= it->expires_at_seconds;
+		if (!corpse_finished && !summon_expired)
 		{
 			++it;
 			continue;
 		}
-		// the corpse stays for the configured linger (worldserver.json combat.corpse_linger_seconds): the
-		// dying animation plays within this window and the body then holds its final frame, so the death
-		// reads fully before the server retires it (the client then fades it out, no instant pop)
-		if (now - it->dead_since < m_combat.corpse_linger_seconds)
+		if (summon_expired)
 		{
-			++it;
-			continue;
+			log::debug("summon: creature {} ('{}') conjured by player {} expired and vanished",
+			           it->entity.id(), it->internal_name, it->summoner_id);
 		}
 		// retire it: tell every observer that knows it that it vanished, drop it from the persisted
 		// population (so a reboot does not resurrect it), and erase it. Respawn on the spawn's timer is a
@@ -4259,7 +4680,13 @@ void world_runtime::reap_dead_creatures(double now)
 				std::erase(observer.known_ids, id);
 			}
 		}
-		m_gamedata.remove("spawned_creatures", {{"guid", static_cast<std::int64_t>(id)}});
+		// A SUMMON WAS NEVER PERSISTED, so there is no row to remove and asking for one is a database call
+		// per expiry that can only ever match nothing. summoner_id is the whole test: it is set on exactly
+		// the instances summon_creature skipped persist_new_creature for.
+		if (it->summoner_id == 0)
+		{
+			m_gamedata.remove("spawned_creatures", {{"guid", static_cast<std::int64_t>(id)}});
+		}
 		it = m_npcs.erase(it);
 	}
 }
@@ -4284,15 +4711,31 @@ world_runtime::status_gates world_runtime::gates_of(const std::vector<active_sta
 		{
 			continue; // a status whose catalog row went away gates nothing; the sweep will expire it
 		}
-		gates.blocks_move = gates.blocks_move || def->blocks_move;
-		gates.blocks_attack = gates.blocks_attack || def->blocks_attack;
-		gates.blocks_cast = gates.blocks_cast || def->blocks_cast;
-		gates.blocks_pickup = gates.blocks_pickup || def->blocks_pickup;
+		gates = fold_action_gates(gates, *def);
 		composed = fold_speed_factor(composed, def->speed_modifier_factor);
 	}
 	// ONE inversion for the whole entity, after every status has folded in.
 	gates.speed_scale = speed_scale_of(composed);
 	return gates;
+}
+
+world_runtime::status_gates world_runtime::fold_action_gates(status_gates running,
+                                                             const status_effect_definition& status)
+{
+	// OR, FOUR TIMES, AND NOTHING ELSE. A gate is a PERMISSION, so one status carrying it is enough and no
+	// second status can hand it back - which is what makes Hold Person, Paralyze and Inhibition Casting
+	// pure data (spells.md 4.50 items 15, 16, 19): blocks_move IS the hold, blocks_cast IS the silence, and
+	// a row that sets both is a stronger hold without a line of code knowing either spell exists.
+	//
+	// THE GATES AND THE SPEED FACTOR ARE NOT THE SAME KIND OF THING and are deliberately folded apart. A
+	// permission composes by disjunction; a quantity composes by a product (fold_speed_factor) or by a sum
+	// (status_defense_bonus). Three compositions, three functions, and the difference between them is the
+	// design rather than an inconsistency to be tidied away.
+	running.blocks_move = running.blocks_move || status.blocks_move;
+	running.blocks_attack = running.blocks_attack || status.blocks_attack;
+	running.blocks_cast = running.blocks_cast || status.blocks_cast;
+	running.blocks_pickup = running.blocks_pickup || status.blocks_pickup;
+	return running;
 }
 
 double world_runtime::fold_speed_factor(double running, double authored)
@@ -4414,6 +4857,116 @@ double world_runtime::status_protection_scale(const std::vector<active_status>& 
 	return std::clamp(scale, 0.0, 1.0);
 }
 
+double world_runtime::status_damage_output_scale(const std::vector<active_status>& statuses,
+                                                 hb::shared::game::damage_type aspect) const
+{
+	namespace game = hb::shared::game;
+
+	// THE MIRROR OF status_protection_scale ABOVE, walking the same sparse list on the same key and
+	// reading the OTHER column. Protection asks what a pass arriving at this entity is reduced to; this
+	// asks what a pass this entity DEALS is multiplied by, which is Berserk (spells.md 4.50 item 18).
+	//
+	// THIS IS THE FIRST READ OF damage_modifier_factor EVER. It has been loaded and range-checked since
+	// world.db 0078 and read by nothing at all - spell_service.h called it "a declared forward slot" in as
+	// many words - so until Berserk's row is seeded this loop finds no entry, returns exactly 1.0, and not
+	// one live damage number moves. That identity is the acceptance test for the whole change and is
+	// pinned by self_test_damage_output_composition.
+	//
+	// SPARSE, SO NO ENTRY MEANS NO CHANGE. A status with no modifier row for this aspect contributes
+	// nothing, which is why the inner loop skips rather than defaulting - the same contract the protection
+	// walk relies on, and the reason a Berserk row on `physical` cannot touch a spell.
+	//
+	// NOT CLAMPED, and the asymmetry with the protection walk above is deliberate. A protection is a
+	// remainder and must stay inside 0..1 or a hit changes sign; an output factor has no upper bound
+	// anybody asked for and a genuine meaning at zero. The per-row floor is applied at LOAD
+	// (spell_service.cpp clamps to damage_modifier_factor_floor and says so), so nothing negative can
+	// reach here to flip a blow into a heal.
+	double scale = game::damage_modifier_factor_normal;
+	for (const active_status& live : statuses)
+	{
+		const status_effect_definition* def = m_spells.status_of(live.status_effect_id);
+		if (def == nullptr)
+		{
+			continue; // a status whose catalog row went away scales nothing; the sweep will expire it
+		}
+		for (const status_effect_definition::damage_modifier& modifier : def->damage_modifiers)
+		{
+			if (modifier.aspect != aspect)
+			{
+				continue;
+			}
+			scale = fold_damage_output_factor(scale, modifier.damage_modifier_factor);
+		}
+	}
+	return scale;
+}
+
+double world_runtime::fold_damage_output_factor(double running, double authored)
+{
+	// A PRODUCT, the same shape as fold_speed_factor and for the same stated reason: two boons COMPOUND
+	// rather than one winning. Two +50% rows give 2.25x, not 1.5x. Nothing composes today - Berserk is one
+	// status, max_stacks 1, so re-applying it resolves through reapply_policy into the same entry and can
+	// never produce two live terms - and that is a reason to keep the rule to one line rather than a
+	// reason to doubt it.
+	//
+	// NO FLOOR AND NO CEILING. Speed needs a composed minimum because enough slows approach a standstill
+	// and there is a division waiting; damage has neither hazard, and 0.0 is a value a row may legitimately
+	// author to mean "deals nothing".
+	return running * authored;
+}
+
+int world_runtime::scale_damage_output(int raw, double factor)
+{
+	// ROUNDED TO NEAREST, AND NOT FLOORED AT 1. The floor belongs to mitigated_damage, which is the
+	// DEFENDER's rule ("a swing always lands for at least 1") and still runs afterwards on every melee
+	// path. A second floor here would mean a status authoring 0.0 still dealt damage, and "deals nothing"
+	// is the one thing that value exists to say - the same argument the spell path's magic mitigation
+	// already makes for protection_pct 100.
+	//
+	// A factor of exactly 1.0 returns `raw` UNCHANGED rather than approximately unchanged, which is what
+	// makes it safe to put this on every damage site before any row authors the column.
+	if (raw <= 0)
+	{
+		return 0;
+	}
+	return static_cast<int>(std::lround(static_cast<double>(raw) * factor));
+}
+
+bool world_runtime::damage_breaks_status(int delta, bool breaks_on_damage)
+{
+	// ONE NEGATIVE-ONLY READING, and it is deliberately the SAME one the cast cancel makes three lines
+	// above its call site: harmful is delta < 0, and neither a heal nor a zero blow is harmful. A
+	// peace-stance swing and a swing inside a no-damage zone both arrive here with a delta of 0 - they
+	// announce a motion and land nothing - so neither releases a hold, which is what "released by damage"
+	// means (spells.md 4.50 item 15).
+	return breaks_on_damage && delta < 0;
+}
+
+bool world_runtime::break_statuses_on_damage(std::vector<active_status>& statuses, int delta) const
+{
+	// THE SAME FUNNEL THE CAST CANCEL USES, and that is the whole placement argument (spells.md 4.35a2):
+	// every blow in the world - a claw, a blade, a spell outcome, a periodic status tick, the debug kill -
+	// already routes its health change through apply_health_delta, so this is one check in one place
+	// rather than five copies of one rule waiting to fall out of step. A hold that only broke on melee
+	// would be exactly that bug, and it would look like a balance quirk rather than a missing hook.
+	//
+	// A STATUS WHOSE CATALOG ROW WENT AWAY IS LEFT ALONE, matching every other walk here: it gates nothing
+	// and scales nothing, and the expiry sweep will drop it. Guessing that an unknown row was breakable
+	// would delete a status on a content edit.
+	//
+	// THE DELTA IS PASSED IN RATHER THAN ASSUMED HARMFUL so that damage_breaks_status - the pure rule the
+	// self-test drives - is the rule production actually runs, and not a second copy of it that can drift
+	// from the caller's own `harmful` test.
+	const std::size_t before = statuses.size();
+	std::erase_if(statuses,
+	              [this, delta](const active_status& live)
+	              {
+		              const status_effect_definition* def = m_spells.status_of(live.status_effect_id);
+		              return def != nullptr && damage_breaks_status(delta, def->breaks_on_damage);
+	              });
+	return statuses.size() != before;
+}
+
 void world_runtime::load_character_spells(client_session& session)
 {
 	session.known_spells.clear();
@@ -4521,7 +5074,14 @@ void world_runtime::handle_spell_arm(client_session& session,
 	}
 	if (gates_of(session.statuses).blocks_cast)
 	{
-		send_action_notice(session, hb::shared::net::notice_code::cast_interrupted);
+		// THE ARM IS REFUSED AND NOTHING IS ARMED, so the client must drop the row it just lit. That used
+		// to be said with cast_interrupted, which produced the right client behaviour off a false
+		// statement - nothing was interrupted, because nothing had started. notice_code::status_forbids
+		// says what is true, and the client reads its OWN arm state to decide what to do with it: `armed`
+		// here (it armed optimistically and the server refused), so it disarms.
+		log::debug("arm refused: player {} is silenced by a status - '{}' not armed", session.entity.id(),
+		           request.spell_id);
+		send_action_notice(session, hb::shared::net::notice_code::status_forbids);
 		return;
 	}
 
@@ -4560,9 +5120,21 @@ void world_runtime::handle_spell_arm(client_session& session,
 		return;
 	}
 
-	// 4. required_int / required_level. Defence in depth - the LEARN gate is the real one - but it is the
-	//    only defence against a character who learned at 200 INT and then respecced down.
-	if (session.stats.intelligence < spell->required_int || session.stats.level < spell->required_level)
+	// 4. required_int / required_level / required_spirit. Defence in depth - the LEARN gate is the real one
+	//    - but it is the only defence against a character who learned at 200 INT and then respecced down.
+	//
+	//    SPIRIT JOINED THE TERMS WITH world.db 0096 (spells.md 4.50 item 8): Resurrection is the first
+	//    spell gated on a stat that is neither INT nor level, at the user's instruction and over
+	//    Magic.cfg's INT 0. Every row shipped so far reads 0 here, and so does an unmigrated world.db, so
+	//    adding the term moves nothing that exists today.
+	//
+	//    THE NOTICE STILL SAYS `int_too_low` FOR ALL THREE, and that is a KNOWN imprecision rather than an
+	//    accident: the code is frozen wire vocabulary named for INT, and a spirit-specific value is a
+	//    second wire change to agree with the client rather than something to take one-sidedly here. It is
+	//    unreachable today (nothing authors a spirit requirement) and it is in the report; the day
+	//    Resurrection is seeded, a character short on SPIRIT alone is told their intelligence is too low.
+	if (session.stats.intelligence < spell->required_int || session.stats.level < spell->required_level ||
+	    session.stats.spirit < spell->required_spirit)
 	{
 		send_action_notice(session, hb::shared::net::notice_code::int_too_low);
 		return;
@@ -4640,6 +5212,7 @@ namespace
 	case hb::shared::game::outcome_kind::teleport: return "teleport";
 	case hb::shared::game::outcome_kind::resurrect: return "resurrect";
 	case hb::shared::game::outcome_kind::place_field: return "place_field";
+	case hb::shared::game::outcome_kind::scan_vitals: return "scan_vitals";
 	}
 	return "unknown";
 }
@@ -4849,6 +5422,50 @@ void world_runtime::handle_spell_release(client_session& session,
 		return;
 	}
 
+	// 5b. INHIBITION CASTING, AND THE REASON THIS GATE EXISTS AT ALL (spells.md 4.50 item 19). blocks_cast
+	//     has been checked at the ARM gate since the status wave shipped, and that alone does NOT deliver
+	//     "disables the targetted player or entity from using any spells for 15s" - because an arm has no
+	//     expiry (4.35a). A player who armed before the silence landed could simply hold the wind-up and
+	//     release it whenever they liked, and the whole spell would do nothing to anyone who pre-armed.
+	//     So the silence has to be asked again HERE, where a cast is actually spent.
+	//
+	//     NUMBERED WITH THE ARM'S GATES AND NOT WITH THE AIM'S, and it sits ABOVE all four of them, because
+	//     it is a STATE question rather than an aim question - it re-asks the arm gate's own gate 1. A
+	//     silenced player must be told they cannot cast before they are told their aim was out of range;
+	//     answering out_of_range to someone who could not have cast at any range is the wrong answer given
+	//     first, and the aim gates below deliberately order themselves by the same principle.
+	//
+	//     IT REFUSES THE CLICK AND HOLDS THE ARM, like the aim gates below it. Mana is spent at
+	//     resolution, so nothing has been paid; the arm survives the 15 seconds and the next click casts
+	//     it for free. That is deliberately NOT a cancel: 4.35a2 is the user's own exhaustive list of what
+	//     ends an armed cast - cast, cancel, move, hit, die, log out - and "a status arrived" is not on it.
+	//     A 15-second lockout that ATE the arm would be exactly the timer that list forbids, and the
+	//     player still has three exits under their own hand (move, right-click, re-arm).
+	//
+	//     IT NOW ANSWERS, and the code it answers with is the point of that code existing. This gate was
+	//     SILENT until notice_code::status_forbids was added, because every value in the frozen set said
+	//     something untrue: cast_interrupted is the closest and the client DISARMS on it, which would
+	//     leave this server holding an arm the client had dropped - the precise desync 4.35 exists to
+	//     close. status_forbids carries no such instruction. The client decides from its OWN arm state,
+	//     which is `released` here, so it walks back to `armed` and the two sides agree again - the same
+	//     shape as every other aim refusal.
+	//
+	//     AND THE ICON BAR IS NOT A SUBSTITUTE, which is what the old note assumed. The client agent
+	//     reports (2026-09-08) that `inhibited` has NO icon symbol and no aura in the catalogue, so a
+	//     silenced player today has no visual indication of the silence at ALL - this notice is the only
+	//     feedback that exists, not a redundant second one.
+	//
+	//     A CAST ALREADY RELEASED AND WINDING UP STILL LANDS. That window is at most one cast_ms and
+	//     closing it would need the cancel this gate deliberately does not do - a spell already thrown
+	//     lands, exactly as a Blizzard in the air lands after its caster is silenced.
+	if (gates_of(session.statuses).blocks_cast)
+	{
+		log::debug("release refused: player {} is silenced by a status - '{}' held armed, nothing spent",
+		           session.entity.id(), spell->spell_name);
+		send_action_notice(session, hb::shared::net::notice_code::status_forbids);
+		return;
+	}
+
 	// THE PLAYER'S SAFE ATTACK MODE, READ ONCE HERE AND THEN CARRIED (spells.md 4.58). It is sampled at
 	// the RELEASE for the same reason melee samples it at the swing (4.36): the release click is the cast's
 	// swing, the moment the player commits to a target, and freezing the decision at the arm would freeze
@@ -4990,21 +5607,35 @@ void world_runtime::handle_spell_release(client_session& session,
 	//    Creatures are NEVER zone-gated in either direction, deliberately: a keeper must be able to fight a
 	//    hostile creature that wanders into town. That is why this gate lives here (a PLAYER's action) and
 	//    nowhere near creature_attack / creature_attack_creature.
-	if (spell->category == static_cast<int>(game::spell_category::offensive))
+	//
+	//    THE EXEMPTION COLUMN IS NOW READ (world.db 0081; spells.md 4.57). `spells.castable_in_no_damage_
+	//    zone` was migrated, seeded 1 on eleven rows, and read by NOTHING - the whole source tree held one
+	//    mention of it, a comment two lines below this one saying it was the intended exemption. So
+	//    Cancellation, the spell the column was added for, was refused in a safe zone exactly as if the
+	//    migration had never run. That is the bug 0018 pattern and hard rule 9's territory, and the fix is
+	//    to READ it rather than to delete it: it is the user's settled ruling (an authored flag over a
+	//    derived one), the seed already exists, and dropping a column costs an append-only migration to
+	//    undo a decision nobody has reversed.
+	//
+	//    THE CONSEQUENCE IS THE USER'S AND IS RECORDED IN 4.57: every offensive-but-harmless spell becomes
+	//    castable in a safe area. Today that is Cancellation; from 4.50 it is Hold Person, Paralyze,
+	//    Inhibition Casting, Confusion and Mass Confusion - so a player can be held or silenced in town
+	//    without a blow being struck. The zone exists to stop damage, not to stop offence.
 	{
 		const bool zone_forbids =
 			!m_maps.damage_allowed(session.map_name) ||
 			map->is_nodamage(session.entity.tile_x(), session.entity.tile_y()) ||
 			map->is_nodamage(aim_x, aim_y);
-		if (zone_forbids)
+		if (zone_refuses_spell(spell->category, zone_forbids, spell->castable_in_no_damage_zone))
 		{
 			log::debug("release refused: player {} - no-damage zone (map '{}' allows {}, caster tile {}, "
-			           "aim tile {})",
+			           "aim tile {}, castable_in_no_damage_zone {})",
 			           session.entity.id(), session.map_name,
 			           m_maps.damage_allowed(session.map_name) ? 1 : 0,
 			           map->is_nodamage(session.entity.tile_x(), session.entity.tile_y()) ? "nodamage"
 			                                                                             : "ok",
-			           map->is_nodamage(aim_x, aim_y) ? "nodamage" : "ok");
+			           map->is_nodamage(aim_x, aim_y) ? "nodamage" : "ok",
+			           spell->castable_in_no_damage_zone ? 1 : 0);
 			send_action_notice(session, hb::shared::net::notice_code::magic_forbidden);
 			return;
 		}
@@ -7834,6 +8465,434 @@ bool world_runtime::self_test_speed_composition()
 
 	return ok;
 }
+
+bool world_runtime::self_test_status_gate_composition()
+{
+	bool ok = true;
+	const auto check = [&ok](bool condition, const char* what)
+	{
+		if (condition)
+		{
+			log::info("self-test ok: {}", what);
+		}
+		else
+		{
+			log::error("self-test FAIL: {}", what);
+			ok = false;
+		}
+	};
+
+	// THE THREE ROWS 4.50 ITEMS 15, 16 AND 19 ARE, written as data because that is exactly what they are.
+	// None of these needs a line of spell-specific code: Hold Person and Paralyze both set blocks_move and
+	// nothing else, Inhibition Casting sets blocks_cast, and the engine has honoured all four gates since
+	// the status wave. What is worth pinning is that the COMPOSITION never loses one - and that the hold
+	// pair really is gate-identical, since what separates them is a duration and one boolean that is not a
+	// gate at all.
+	//
+	// THE NAMES ARE THE SHIPPED ONES (world.db 0097: immobile 9, paralyzed 10, berserk 11, inhibited 12),
+	// so a reader can put a failing line next to a real row. Nothing here READS them - the fixtures are
+	// hand-built and no database is opened - so a rename cannot break this test, only date it.
+	status_effect_definition hold_person;
+	hold_person.internal_name = "immobile";
+	hold_person.blocks_move = true;
+	hold_person.breaks_on_damage = true;
+
+	status_effect_definition paralyze;
+	paralyze.internal_name = "paralyzed";
+	paralyze.blocks_move = true;
+	// blocks_attack IS DELIBERATELY 0, and this fixture said otherwise until the SQL agent challenged it
+	// while seeding the rows (2026-09-08). The reading it had - "Paralyze is the absolute one, so it takes
+	// the swing too" - is not what "absolute" means here: 4.50 item 16 glosses it as "the one that does not
+	// release on damage", the user's spec separates the pair ONLY on the break rule and the duration, and
+	// world.db 0096's applied header states outright that the two "share blocks_move and differ in exactly
+	// one behaviour". So the pair is GATE-IDENTICAL and this fixture now mirrors the shipped row.
+	//
+	// (spell_service.h's older aside that "blocks_move + blocks_cast IS Paralyze" is an ILLUSTRATION of how
+	// a status is built out of columns, written long before the user specified the spell. It is not a third
+	// reading of the design, and it should not be mistaken for one.)
+
+	status_effect_definition inhibition;
+	inhibition.internal_name = "inhibited";
+	inhibition.blocks_cast = true;
+
+	status_effect_definition berserk; // a boon: it gates nothing at all
+	berserk.internal_name = "berserk";
+	berserk.positive = true;
+
+	const auto fold = [](std::initializer_list<const status_effect_definition*> statuses)
+	{
+		status_gates gates;
+		for (const status_effect_definition* status : statuses)
+		{
+			gates = fold_action_gates(gates, *status);
+		}
+		return gates;
+	};
+
+	// NOTHING ON THE ENTITY gates nothing. The case every un-statused entity in the world takes.
+	const status_gates none = fold({});
+	check(!none.blocks_move && !none.blocks_attack && !none.blocks_cast && !none.blocks_pickup,
+	      "gates: no statuses gates no action");
+
+	// A BOON GATES NOTHING. Berserk is the first non-elemental positive status the catalogue will carry,
+	// and a fold that let a status with every column at its default impose a gate would be catastrophic
+	// and invisible - it would read as "sometimes you just cannot move".
+	const status_gates boon = fold({&berserk});
+	check(!boon.blocks_move && !boon.blocks_attack && !boon.blocks_cast && !boon.blocks_pickup,
+	      "gates: a status authoring no gate imposes none");
+
+	// HOLD PERSON IS A MOVEMENT GATE AND ONLY A MOVEMENT GATE. The spec says "it immobilizes", not "it
+	// disables" - a held player may still swing at whatever is next to them and may still cast. Pinned
+	// because widening it is the easy mistake and would silently turn the breakable hold into the
+	// absolute one, erasing the whole point of the pair.
+	const status_gates held = fold({&hold_person});
+	check(held.blocks_move && !held.blocks_attack && !held.blocks_cast && !held.blocks_pickup,
+	      "gates: hold person stops movement and nothing else");
+
+	// THE PAIR IS GATE-IDENTICAL, and that is the assertion worth making rather than a lazy one. Hold
+	// Person and Paralyze impose exactly the same gate; everything that separates them - 30 s against 15 s,
+	// breakable against absolute - lives in the duration and in breaks_on_damage, which
+	// self_test_damage_break_rule pins. Written as an equality so that giving either row a gate the other
+	// does not have fails HERE, at boot, instead of showing up in play as "paralyze feels different in a
+	// way I cannot name".
+	const status_gates paralyzed = fold({&paralyze});
+	check(paralyzed.blocks_move && !paralyzed.blocks_attack && !paralyzed.blocks_cast &&
+	          !paralyzed.blocks_pickup,
+	      "gates: paralyze stops movement and nothing else");
+	check(paralyzed.blocks_move == held.blocks_move && paralyzed.blocks_attack == held.blocks_attack &&
+	          paralyzed.blocks_cast == held.blocks_cast && paralyzed.blocks_pickup == held.blocks_pickup,
+	      "gates: hold person and paralyze impose the SAME gates - they differ on breaks_on_damage");
+
+	// INHIBITION CASTING TOUCHES ONLY THE CAST. A silence that also rooted its victim would be a hold
+	// nobody authored, and the two spells are priced 26 INT apart precisely because they are not the same.
+	const status_gates silenced = fold({&inhibition});
+	check(!silenced.blocks_move && !silenced.blocks_attack && silenced.blocks_cast && !silenced.blocks_pickup,
+	      "gates: inhibition casting stops casting and nothing else");
+
+	// OR, NOT LAST-WINS. Two statuses each gating one thing must gate BOTH - a fold that assigned rather
+	// than ORed would let the second status hand back what the first took, and the failure would only
+	// appear when two statuses happened to overlap, which nothing seeded can currently produce.
+	const status_gates both = fold({&hold_person, &inhibition});
+	check(both.blocks_move && both.blocks_cast, "gates: two statuses compose by OR, not by last-wins");
+	// AND A BOON CANNOT UNSET AN AFFLICTION'S GATE, in either order. A held, berserk player is still held.
+	check(fold({&hold_person, &berserk}).blocks_move && fold({&berserk, &hold_person}).blocks_move,
+	      "gates: a boon folded over a hold cannot release it, in either order");
+
+	return ok;
+}
+
+bool world_runtime::self_test_damage_break_rule()
+{
+	bool ok = true;
+	const auto check = [&ok](bool condition, const char* what)
+	{
+		if (condition)
+		{
+			log::info("self-test ok: {}", what);
+		}
+		else
+		{
+			log::error("self-test FAIL: {}", what);
+			ok = false;
+		}
+	};
+
+	// THE PAIR, AND THE PAIR IS THE DESIGN (spells.md 4.50 items 15-16). Hold Person is LONGER (30 s) and
+	// breakable; Paralyze is SHORTER (15 s) and absolute. One column separates them, so one wrong read
+	// collapses two spells into one - and the collapse is invisible in play, because a hold that ended
+	// early and a hold that was always short look identical from inside the game.
+	constexpr bool hold_person = true;   // status_effects.breaks_on_damage = 1
+	constexpr bool paralyze = false;     // status_effects.breaks_on_damage = 0
+
+	// A HARMFUL BLOW RELEASES THE BREAKABLE HOLD. The user's words: "Hold person released by damage".
+	check(damage_breaks_status(-1, hold_person), "breaks_on_damage: a 1 hp blow releases hold person");
+	check(damage_breaks_status(-999, hold_person), "breaks_on_damage: a lethal blow releases hold person");
+
+	// AND NEVER THE ABSOLUTE ONE. "This is the one that does not release on damage" - the same blow, the
+	// other row, the opposite answer.
+	check(!damage_breaks_status(-1, paralyze), "breaks_on_damage: a blow does not release paralyze");
+	check(!damage_breaks_status(-999, paralyze), "breaks_on_damage: a lethal blow does not release paralyze");
+
+	// A HEAL IS NOT DAMAGE. Reachable in ordinary play the moment a healer stands next to a held ally, and
+	// a positive delta that broke a hold would make Heal an accidental Cancellation.
+	check(!damage_breaks_status(1, hold_person), "breaks_on_damage: a heal leaves hold person standing");
+	check(!damage_breaks_status(999, hold_person), "breaks_on_damage: a large heal leaves hold person standing");
+
+	// A ZERO DELTA IS NOT DAMAGE EITHER, and this is the case nothing else would catch. A peace-stance
+	// swing and a swing inside a no-damage zone both call apply_health_delta with 0 - they announce a
+	// motion and land nothing - so a `!= 0` reading here would let a player break a hold by miming a
+	// punch, which is precisely the counterplay Paralyze is priced against.
+	check(!damage_breaks_status(0, hold_person),
+	      "breaks_on_damage: a zero blow (peace stance / no-damage zone) does not release a hold");
+	check(!damage_breaks_status(0, paralyze), "breaks_on_damage: a zero blow does not release paralyze");
+
+	// THE SAME THREE-WAY READING THE CAST CANCEL MAKES. Both rules live in apply_health_delta's harmful
+	// branch and both must agree on what "harmful" is; if they ever disagree, a blow would break a hold
+	// without breaking a cast or the reverse, and the two would have to be diagnosed separately.
+	for (const int delta : {-5, 0, 5})
+	{
+		check(damage_breaks_status(delta, true) == (delta < 0),
+		      "breaks_on_damage: the break agrees with the cast-cancel reading of the delta");
+	}
+
+	return ok;
+}
+
+bool world_runtime::self_test_damage_output_composition(const spell_service& spells)
+{
+	namespace game = hb::shared::game;
+
+	bool ok = true;
+	const auto check = [&ok](bool condition, const char* what)
+	{
+		if (condition)
+		{
+			log::info("self-test ok: {}", what);
+		}
+		else
+		{
+			log::error("self-test FAIL: {}", what);
+			ok = false;
+		}
+	};
+	constexpr double tolerance = 1e-9;
+	const auto near = [](double value, double expected) { return std::abs(value - expected) < tolerance; };
+
+	const auto factor_of = [](std::initializer_list<double> factors)
+	{
+		double composed = game::damage_modifier_factor_normal;
+		for (const double factor : factors)
+		{
+			composed = fold_damage_output_factor(composed, factor);
+		}
+		return composed;
+	};
+
+	// A SYNTHETIC FIXTURE THAT NAMES NOTHING, and the naming is the fix. It used to be `berserk = 1.5`,
+	// commented as "what a Berserk row on `physical` would author" - and world.db 0099 then moved that row
+	// to 2.0 (1999's `iAP_SM *= 2`, Game.cpp:53947) while this line went on saying 1.5 and went on PASSING,
+	// because it is arithmetic over a literal and reads no row. A fixture that claims to name authored data
+	// is a second copy of it with nothing keeping the two in step. This one is just "some boon above 1.0",
+	// which is all the composition rules below actually need; the SHIPPED row is asserted separately, and
+	// is read from the catalog.
+	constexpr double boost = 1.5;
+
+	// THE IDENTITY, AND IT IS THE ACCEPTANCE TEST FOR THE WHOLE CHANGE. Every status seeded today leaves
+	// damage_modifier_factor at its 1.0 default, so status_damage_output_scale returns exactly normal on
+	// every swing and every spell in the running game. If this ever stops being exact, EVERY damage number
+	// in the game moved on the day the read was added - which is the one outcome a play session would
+	// misread as tuning.
+	check(near(factor_of({}), game::damage_modifier_factor_normal),
+	      "damage output: no statuses composes to exactly normal");
+	check(near(factor_of({game::damage_modifier_factor_normal, game::damage_modifier_factor_normal}),
+	           game::damage_modifier_factor_normal),
+	      "damage output: statuses at the 1.0 default leave the number alone");
+	for (const int raw : {0, 1, 7, 40, 999})
+	{
+		check(scale_damage_output(raw, game::damage_modifier_factor_normal) == raw,
+		      "damage output: a factor of exactly 1.0 returns the roll untouched");
+	}
+
+	// A PRODUCT, NOT A SELECTION - the same shape as the speed factor and the OPPOSITE of defense_bonus's
+	// sum. Two boons compound; nothing wins outright. Nothing can reach this today (Berserk cannot stack
+	// with itself), which is exactly why it is pinned here rather than left to be rediscovered.
+	check(near(factor_of({boost, boost}), boost * boost),
+	      "damage output: two boons compound rather than one winning");
+	check(near(factor_of({boost, 0.5}), boost * 0.5),
+	      "damage output: a boon and a penalty compose by multiplication");
+	check(near(factor_of({boost, 0.5}), factor_of({0.5, boost})),
+	      "damage output: composition does not depend on the order statuses were applied");
+
+	// NO FLOOR AT 1, AND THAT IS THE POINT. A row authoring 0.0 means "deals nothing"; a well-meant
+	// max(1, ...) here would make that value unreachable and would look like a rounding choice rather than
+	// like the deletion of a design option. The DEFENDER's floor still exists and still lives in
+	// mitigated_damage, which every melee site calls after this one.
+	check(scale_damage_output(40, game::damage_modifier_factor_floor) == 0,
+	      "damage output: a factor of 0.0 deals nothing, and is not floored at 1");
+	// A non-positive roll stays nothing whatever the factor says - a resisted outcome rolls 0 and must not
+	// be turned into damage by a boon.
+	check(scale_damage_output(0, boost) == 0, "damage output: a zero roll stays zero under a boon");
+
+	// NO CEILING EITHER: nobody asked for one, and unlike speed there is no division downstream that a
+	// large factor could make meaningless.
+	check(near(factor_of({boost, boost, boost, boost}), boost * boost * boost * boost),
+	      "damage output: the increase direction is deliberately unbounded");
+
+	// --- THE SHIPPED BERSERK ROW, READ FROM THE CATALOG RATHER THAN RESTATED ---
+	//
+	// This is the half that could not drift: it names the STATUS and asks world.db what that status
+	// authors, so a migration retuning the factor retunes the test with it and a migration DELETING the
+	// effect is caught. The number is logged so a run says what shipped, which the old literal only
+	// pretended to do.
+	//
+	// A MISSING ROW IS NOT A FAILURE, and the distinction is deliberate. The status_effect_damage_modifiers
+	// seed is the SQL side's deliverable and arrives with its migration; a database that has not had it
+	// applied is behind, not broken, and failing here would make a code self-test report a deployment step.
+	// A row that EXISTS and authors 1.0 IS a failure, because that is the trap the sql agent named on
+	// 2026-09-08: Magic.cfg's Value4 for Berserk is 1 and is an ON FLAG rather than a magnitude, so seeding
+	// 1.0 from it authors a Berserk that does nothing, with no visible symptom in play at all.
+	constexpr std::string_view berserk_status_name = "berserk";
+	const status_effect_definition* berserk = spells.status_of_name(berserk_status_name);
+	const status_effect_definition::damage_modifier* physical = nullptr;
+	if (berserk != nullptr)
+	{
+		for (const status_effect_definition::damage_modifier& modifier : berserk->damage_modifiers)
+		{
+			if (modifier.aspect == game::damage_type::physical)
+			{
+				physical = &modifier;
+				break;
+			}
+		}
+	}
+	if (physical == nullptr)
+	{
+		log::warning("self-test skipped: status '{}' authors no physical damage modifier in this world.db - "
+		             "the shipped-row assertions need that seed",
+		             berserk_status_name);
+	}
+	else
+	{
+		const double authored = physical->damage_modifier_factor;
+		log::info("self-test: status '{}' authors damage_modifier_factor {} on physical", berserk_status_name,
+		          authored);
+		check(authored > game::damage_modifier_factor_normal,
+		      "damage output: the shipped Berserk row authors a BOOST, not the 1.0 that would do nothing");
+		// The arithmetic, over the shipped number rather than over a copy of it. lround, not floor - the
+		// rounding rule is scale_damage_output's own and is what a fixture must not quietly disagree with.
+		for (const int raw : {1, 7, 40, 999})
+		{
+			check(scale_damage_output(raw, authored) ==
+			          static_cast<int>(std::lround(static_cast<double>(raw) * authored)),
+			      "damage output: the shipped Berserk factor scales a roll by rounding to nearest");
+		}
+		check(near(factor_of({authored}), authored),
+		      "damage output: one shipped Berserk composes to exactly what it authors");
+	}
+
+	return ok;
+}
+
+bool world_runtime::self_test_no_damage_zone_gate()
+{
+	namespace game = hb::shared::game;
+
+	bool ok = true;
+	const auto check = [&ok](bool condition, const char* what)
+	{
+		if (condition)
+		{
+			log::info("self-test ok: {}", what);
+		}
+		else
+		{
+			log::error("self-test FAIL: {}", what);
+			ok = false;
+		}
+	};
+
+	const int offensive = static_cast<int>(game::spell_category::offensive);
+	const int support = static_cast<int>(game::spell_category::support);
+
+	// OUTSIDE A NO-DAMAGE ZONE NOTHING IS EVER REFUSED, whatever the category or the flag says. This is
+	// the state of every tile in the game today - all 79 maps allow damage and no compiled map carries a
+	// nodamage tile - so it is also the case that must stay a no-op.
+	check(!zone_refuses_spell(offensive, false, false), "zone: an offensive spell outside a zone is allowed");
+	check(!zone_refuses_spell(offensive, false, true), "zone: the exemption changes nothing outside a zone");
+	check(!zone_refuses_spell(support, false, false), "zone: a support spell outside a zone is allowed");
+
+	// INSIDE ONE, THE ORIGINAL RULE STILL HOLDS: an offensive spell with no exemption is refused, and a
+	// support spell was never the zone's business in the first place.
+	check(zone_refuses_spell(offensive, true, false), "zone: an unexempt offensive spell is refused inside");
+	check(!zone_refuses_spell(support, true, false), "zone: a support spell is allowed inside a zone");
+	check(!zone_refuses_spell(support, true, true), "zone: an exempt support spell is allowed inside");
+
+	// THE ROW THAT DID NOT WORK. `castable_in_no_damage_zone` was migrated in world.db 0081 and seeded 1
+	// on eleven rows, and the server read the column NOWHERE - so this case answered `refused`, exactly as
+	// if the migration had never run, and Cancellation (the spell the whole column exists for) could not
+	// be cast in a town. Nothing in play can distinguish the two answers today, because no map is a
+	// no-damage zone: this self-test is the only thing that reaches the rule at all.
+	check(!zone_refuses_spell(offensive, true, true),
+	      "zone: an EXEMPT offensive spell is allowed inside a no-damage zone");
+
+	// THE EXEMPTION IS THE ONLY TERM THAT MOVES THIS ANSWER, stated as an implication so a future fourth
+	// term cannot be added without this failing: for an offensive spell in a zone, refusal is exactly the
+	// negation of the flag.
+	check(zone_refuses_spell(offensive, true, false) != zone_refuses_spell(offensive, true, true),
+	      "zone: the authored flag is what decides an offensive spell inside a zone");
+
+	return ok;
+}
+
+bool world_runtime::self_test_resurrect_eligibility()
+{
+	bool ok = true;
+	const auto check = [&ok](bool condition, const char* what)
+	{
+		if (condition)
+		{
+			log::info("self-test ok: {}", what);
+		}
+		else
+		{
+			log::error("self-test FAIL: {}", what);
+			ok = false;
+		}
+	};
+
+	constexpr std::uint32_t healer = 41;
+	constexpr std::uint32_t body = 42;
+	// A SECOND CASTER THAT IS NOT THE BODY. Deliberately not `healer + 1`, which is 42 and IS the body -
+	// the last assertion would then be comparing an eligible caster against a self-raise and failing on the
+	// not-self term while claiming to say something about factions.
+	constexpr std::uint32_t other_healer = 77;
+	const std::string here = "aresden";
+	const std::string elsewhere = "elvine";
+
+	// THE ONE ROW THAT MUST BE TRUE. Everything else here is a refusal, and a rule that refuses everything
+	// passes a one-sided test while making the spell do nothing at all - which is indistinguishable, from
+	// the caster's side, from a prompt the corpse ignored.
+	check(may_resurrect(healer, here, body, here, true, true),
+	      "resurrect: a dead player on the caster's own map may be offered a raise");
+
+	// A LIVING TARGET IS NOT A TARGET - *"which can revive players when they are dead"*, and the one term
+	// the 1999 handler also checks by name (Game.cpp:19977). Without it Resurrection becomes a spell that
+	// pops a consent dialog on any player standing near you, which is a harassment tool rather than a heal.
+	check(!may_resurrect(healer, here, body, here, false, true),
+	      "resurrect: a LIVING player is never offered a raise");
+
+	// NOT YOURSELF. Unreachable through the cast path today (a corpse cannot cast), and refused anyway:
+	// unreachable-today is not impossible, and the failure would be a player raising themselves for free
+	// from whatever path reaches here next.
+	check(!may_resurrect(healer, here, healer, here, true, true),
+	      "resurrect: a caster can never raise themselves");
+
+	// NOT ACROSS MAPS. The beat resolves on the cast's own map so a body found by it is on that map by
+	// construction - this term is what makes that a RULE rather than a coincidence of the current caller,
+	// and it is the difference between a spell and a way to raise a stranger on another continent.
+	check(!may_resurrect(healer, here, body, elsewhere, true, true),
+	      "resurrect: a body on another map is never raised");
+
+	// A SESSION THAT HAS NOT ENTERED has no position and no client to put the question to. It is a
+	// half-connected socket, not a corpse.
+	check(!may_resurrect(healer, here, body, here, true, false),
+	      "resurrect: a session that has not entered the world is never raised");
+
+	// THE TWO ZERO IDS. 0 is "no entity" everywhere on this wire, so an id that failed to resolve must not
+	// coincidentally satisfy the not-self term by matching another zero.
+	check(!may_resurrect(0, here, body, here, true, true) && !may_resurrect(healer, here, 0, here, true, true),
+	      "resurrect: an unresolved (0) caster or target is never accepted");
+
+	// AND THERE IS DELIBERATELY NO FACTION TERM, pinned as an EQUALITY so nobody adds one quietly: the
+	// answer belongs to the person being asked - that is what makes this a request rather than an
+	// application - and a faction gate would make the spell useless in a mixed party or on a traveler.
+	// Two casters, same body, same answer.
+	check(may_resurrect(healer, here, body, here, true, true) ==
+	          may_resurrect(other_healer, here, body, here, true, true),
+	      "resurrect: eligibility does not depend on WHO is asking, only on the body and the map");
+
+	return ok;
+}
 #endif
 
 void world_runtime::collect_tile_occupants(const std::string& map_name, int x, int y, double now,
@@ -7871,6 +8930,25 @@ void world_runtime::collect_tile_occupants(const std::string& map_name, int x, i
 			occupants.push_back(tile_occupancy{nullptr, &subject, share});
 		}
 	}
+}
+
+world_runtime::client_session* world_runtime::dead_player_at(const std::string& map_name, int x, int y)
+{
+	// THE EXACT COMPLEMENT OF player_at, and the pair is deliberately two functions rather than one with a
+	// flag: every caller in this server wants the living, and exactly one wants the dead. A shared function
+	// with a bool would put the burden of remembering that on 30 call sites instead of on this one.
+	//
+	// NO STRADDLE and no share. Death ends the step (kill_player clears moving_streamed and the corpse
+	// holds its dying pose), so a body is on exactly one tile and there is at most one per tile.
+	for (client_session& session : m_clients)
+	{
+		if (session.entered && session.dead && session.map_name == map_name &&
+		    session.entity.tile_x() == x && session.entity.tile_y() == y)
+		{
+			return &session;
+		}
+	}
+	return nullptr;
 }
 
 void world_runtime::advance_pending_casts(double now)
@@ -8028,6 +9106,79 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 			}
 		}
 		return; // a ground placement has no per-occupant half; nothing below applies to it
+	}
+
+	// --- THE OTHER TWO OUTCOMES THAT ARE NOT ABOUT WHO IS STANDING HERE ---
+	//
+	// Both resolve ABOVE the occupant loop for the same reason the ground create_item does, and each for a
+	// different one of its two halves:
+	//
+	//   summon    - it puts something on an EMPTY tile. The loop does not run for one, and a summon that
+	//               only worked where somebody was already standing would be the opposite of the spell.
+	//   resurrect - its subject is a CORPSE, and collect_tile_occupants skips the dead on both sides. The
+	//               one outcome whose whole point is a dead target is the one the occupant walk can never
+	//               find, so it uses dead_player_at instead.
+	//
+	// NEITHER ROLLS chance_pct, matching the ground create_item directly above: the roll is documented as
+	// the original's PER-TARGET resistance check and it is taken inside the occupant loop, where a target
+	// exists to resist. A tile does not resist a summon, and a corpse does not resist being raised (1999's
+	// resurrection path has no bCheckResistingMagicSuccess either - Game.cpp:19965). Scan is the outcome
+	// that DOES resist, and it lives in the switch below where the roll is.
+	//
+	// The label is built LAZILY inside each branch rather than once above them: this function runs for
+	// every beat of every cast, and formatting a string that only two rare outcome kinds ever read would
+	// put an allocation on the hot path for nothing.
+	const auto tile_label_of = [&application, &outcome]
+	{
+		return std::format("tile ({},{}) o{} +{}ms", application.tile_x, application.tile_y,
+		                   outcome.ordinal, application.offset_ms);
+	};
+	if (static_cast<game::outcome_kind>(outcome.kind) == game::outcome_kind::summon)
+	{
+		const std::string tile_label = tile_label_of();
+		std::string summon_note;
+		const npc* placed =
+			summon_creature(caster, outcome, pending.map_name, application.tile_x, application.tile_y, now,
+			                summon_note);
+		note_victim(std::format("{} summon {}", tile_label, summon_note));
+		if (placed != nullptr)
+		{
+			// AUDITED at info, exactly as a conjured ITEM is. A creature entering the world out of nothing
+			// leaves no other trace either, and a cap that stopped working would otherwise be invisible
+			// until the map was full.
+			log::info("spell audit: caster {} SUMMONED '{}' (creature {}) on '{}' ({},{}) via '{}' cast {} "
+			          "- guid {}, {}/{} summons alive",
+			          caster_id, placed->internal_name, placed->creature_id, pending.map_name,
+			          application.tile_x, application.tile_y, spell.spell_name, pending.cast_id,
+			          placed->entity.id(), live_summon_count(caster_id),
+			          m_combat.spells.summon_max_per_caster);
+		}
+		return;
+	}
+	if (static_cast<game::outcome_kind>(outcome.kind) == game::outcome_kind::resurrect)
+	{
+		const std::string tile_label = tile_label_of();
+		client_session* body = dead_player_at(pending.map_name, application.tile_x, application.tile_y);
+		if (body == nullptr)
+		{
+			// NOT a notice. Every gate the cast had to pass has already passed and the mana is spent, so a
+			// refusal arriving after the wind-up reads as a bug rather than as a rule - the same reasoning
+			// place_ground_field's zero-cell placement follows (ground_fields.md 9).
+			note_victim(std::format("{} resurrect - no body on the tile", tile_label));
+			return;
+		}
+		if (!may_resurrect(caster_id, pending.map_name, body->entity.id(), body->map_name, body->dead,
+		                   body->entered))
+		{
+			note_victim(std::format("{} resurrect refused on player {}", tile_label, body->entity.id()));
+			return;
+		}
+		offer_resurrection(*body, caster, now);
+		note_victim(std::format("{} resurrect OFFERED to player {} ('{}'), {:.0f}s to answer", tile_label,
+		                        body->entity.id(), body->name,
+		                        static_cast<double>(m_combat.spells.resurrect_offer_ms) /
+		                            milliseconds_per_second));
+		return;
 	}
 
 	// WHO IS ON THIS TILE NOW - the point of the whole change. A moving entity is on TWO tiles at once, in
@@ -8274,8 +9425,22 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 			// AN IMPACT TILE SKIPS THE ARITHMETIC ENTIRELY rather than passing 100 through it. `direct`
 			// defaults to true everywhere it is set, so an application built without an opinion pays in
 			// full and the pre-splash behaviour is what a mistake falls back to.
-			const int splashed =
-				application.direct ? rolled : splash_scaled_magnitude(rolled, outcome.splash_damage_pct);
+			// THE CASTER'S OWN OUTPUT SCALE, and it goes FIRST because it is a statement about the roll
+			// rather than about where the roll landed (spells.md 4.50 item 18). The order below it is
+			// unchanged and is still the rule: output scale -> splash percentage -> graze -> the victim's
+			// protection. Four independent statements, outermost first, none competing for the same job.
+			//
+			// `magic`, BECAUSE EVERY DAMAGING SPELL IS `magic` AND NOTHING ELSE TODAY - the same constant
+			// the protection walk four lines down already uses, and for the same reason: one code path
+			// resolves them all, so the aspect is a constant here and not a lookup. Berserk is a row on
+			// `physical`, so it deliberately does NOT reach this line - "a power up support spell for melee
+			// players" is delivered by the aspect key, not by melee-only code.
+			const double output_scale =
+				status_damage_output_scale(caster.statuses, hb::shared::game::damage_type::magic);
+			const int rolled_output = scale_damage_output(rolled, output_scale);
+			const int splashed = application.direct
+				                     ? rolled_output
+				                     : splash_scaled_magnitude(rolled_output, outcome.splash_damage_pct);
 			const int grazed = paid(splashed);
 			// MAGIC MITIGATION - and this step DID NOT EXIST before the aura wave (spells.md 4.39). A
 			// damage spell went roll -> graze -> apply_health_delta with no reduction of any kind, not
@@ -8358,10 +9523,18 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 				                   : std::format(" splash {}%", outcome.splash_damage_pct);
 			const std::string splash_cut =
 				application.direct ? std::string() : std::format(" -> {}", splashed);
-			note_victim(std::format("{} damage{} rolled {}{} grazed {} magic x{:.2f} paid {}{}{} hp {}->{} "
-			                        "(applied {}){}",
-			                        label, splash_label, rolled, splash_cut, grazed, magic_scale, amount,
-			                        resisted ? " resisted" : "", immune ? " IMMUNE" : "", hp_before,
+			// THE CASTER'S OUTPUT SCALE, PRINTED ONLY WHEN IT MOVED SOMETHING. Every status seeded today
+			// leaves damage_modifier_factor at 1.0, so this segment is empty and the line is byte-for-byte
+			// what it has always been; the day a Berserk row lands, "rolled 40 grazed 60" would otherwise
+			// be an unexplained jump in the one line that exists to be read left to right.
+			const std::string output_cut =
+				output_scale == hb::shared::game::damage_modifier_factor_normal
+					? std::string()
+					: std::format(" output x{:.2f} -> {}", output_scale, rolled_output);
+			note_victim(std::format("{} damage{} rolled {}{}{} grazed {} magic x{:.2f} paid {}{}{} hp "
+			                        "{}->{} (applied {}){}",
+			                        label, splash_label, rolled, output_cut, splash_cut, grazed, magic_scale,
+			                        amount, resisted ? " resisted" : "", immune ? " IMMUNE" : "", hp_before,
 			                        hp_after, hp_before - hp_after, killed ? " KILLED" : ""));
 			hb::shared::net::spell_hit hit;
 			hit.cast_id = pending.cast_id;
@@ -8571,6 +9744,153 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 			                        amount, applied));
 			break;
 		}
+		case game::outcome_kind::drain_pool:
+		{
+			// --- STAMINA DRAIN (#11): *"literally opposite of Stamina Recovery"* (spells.md 4.50 item 5) ---
+			//
+			// IT IS restore_pool WITH THE SIGN FLIPPED AND NOTHING ELSE, which is what apply_pool_delta was
+			// deliberately written SIGNED for. There is no second pool path here and there must never be
+			// one: the clamp, the "what was actually applied" read and the vitals push all live in that one
+			// function, and a drain that reimplemented any of them would be free to disagree with the
+			// restore about what a full or an empty pool means.
+			//
+			// BUT IT IS NOT A RESTORE IN ITS ARITHMETIC, and the two differences are the whole of this
+			// case. Both come from the same question - is this a QUANTITY of harm, or a state change?
+			//
+			//   IT GRAZES (paid()), where a restore pays in full on the logical tile. The graze exists so a
+			//   damage corridor cannot be dodged by timing a step onto a tile boundary (4.4b); that
+			//   incentive is exactly as real for a drain as for a hit, and a restore is exempt only because
+			//   nobody dodges a buff. Two half-shares of a straddling target sum to one full drain.
+			//   IT FALLS OFF INTO SPLASH (splash_damage_pct), which the column's own note in
+			//   spell_service.h singles this kind out as the one unbuilt kind that should read on the day
+			//   it got a resolver. A drain is harm, and harm at the edge of an area is weaker harm; a
+			//   restore is not, which is why the restore case deliberately does not read it.
+			//
+			// IT SPENDS NO HIT BUDGET, matching every non-`damage` kind (the block above the switch): the
+			// caps count HITS and a drain is not one. Stamina Drain is single-target, so nothing is
+			// reachable today either way - but the rule is the rule for the same reason it was for the
+			// Chill rider, and a drain quietly eating a spell's damage budget would be that bug again.
+			if (resisted)
+			{
+				note_victim(std::format("{} drain resisted", label));
+				break;
+			}
+			const auto pool = static_cast<game::stat_pool>(outcome.pool);
+			if (pool == game::stat_pool::hp)
+			{
+				// UNREACHABLE - the boot validator drops a drain_pool row on hp, because draining hp is
+				// DAMAGE and damage has a path this kind does not have (mitigation, the brand, the kill).
+				// Restated here so the resolver says why rather than letting apply_pool_delta's generic
+				// "an hp change reached apply_pool_delta" warning be the only explanation on the day some
+				// future loader lets one through.
+				note_victim(std::format("{} skip drain on hp - author it as outcome_kind::damage", label));
+				break;
+			}
+			const int rolled = roll_outcome_magnitude(outcome, pending.caster_stats);
+			const int splashed = application.direct
+				                     ? rolled
+				                     : splash_scaled_magnitude(rolled, outcome.splash_damage_pct);
+			const int amount = paid(splashed);
+			const int applied = victim_player != nullptr ? apply_pool_delta(*victim_player, pool, -amount)
+			                                            : apply_pool_delta(*victim_npc, pool, -amount);
+			// NO spell_hit, for exactly the reason the restore case gives for mp and sp: the frozen packet
+			// carries no pool selector, so a number on it means "health" to the client and a stamina drain
+			// reporting "-14 health" would be a lie about which bar moved. MP and SP are also OWNER-PRIVATE
+			// on this wire (vitals_update only, never broadcast), so putting the figure on a broadcast
+			// message would leak a pool nothing else exposes. The victim sees their own bar fall the
+			// instant the beat lands, which apply_pool_delta streams.
+			note_victim(std::format("{} drain {} {} (applied {}){}", label, stat_pool_name(outcome.pool),
+			                        amount, -applied, application.direct ? "" : " SPLASH"));
+			break;
+		}
+		case game::outcome_kind::teleport:
+		{
+			// --- RECALL (#12): *"similar to what escape on the client does right now, except it's an
+			//     explicit spell"* (spells.md 4.50 item 6) ---
+			//
+			// IT IS THE SAME recall_player THE ESCAPE KEY CALLS, deliberately and to the letter. Escape's
+			// teleport is a debug convenience bound to recall_request; the spell is the real feature, and
+			// making them one function is what stops "the spell" and "the key" from being two teleports
+			// that drift. It resolves the caster's faction-home town, picks a RANDOM spawn point of it, and
+			// warps through perform_warp - map switch, AOI re-stream, persist.
+			//
+			// THE SERVER SIDE DOES NOT DEPEND ON ESCAPE, and that is the other half of item 6: *"Once this
+			// is implemented Escape should now do nothing except cancel things."* Nothing here reads
+			// recall_request, and the handler for it is free to lose its only caller - a client that stops
+			// sending it simply stops warping, which is the intended behaviour.
+			//
+			// A STATE CHANGE, NOT A QUANTITY - so it follows the restore's rule rather than the damage
+			// rule: no graze (you are either moved or you are not) and once only, on the LOGICAL tile, or a
+			// straddling target would be warped by both halves of their own step.
+			if (resisted)
+			{
+				note_victim(std::format("{} teleport resisted", label));
+				break;
+			}
+			if (!on_logical_tile)
+			{
+				note_victim(std::format("{} skip teleport off the logical tile", label));
+				break;
+			}
+			if (victim_player == nullptr)
+			{
+				// A creature has no home town and no recall point to resolve. Skipping is the honest
+				// answer: warping it to the CASTER'S town would be this resolver inventing a destination
+				// the data never named.
+				note_victim(std::format("{} skip teleport on a creature (no recall point)", label));
+				break;
+			}
+			// AFTER THIS LINE THE VICTIM IS SOMEWHERE ELSE, including possibly on another map, and the
+			// beats still queued for this cast keep resolving on the map the cast was made on
+			// (pending.map_name) - so a recalled target simply stops being found by them. That is the same
+			// property a walked-out target already has and needs no special handling.
+			const std::string from_map = victim_player->map_name;
+			const int from_x = victim_player->entity.tile_x();
+			const int from_y = victim_player->entity.tile_y();
+			recall_player(*victim_player);
+			note_victim(std::format("{} teleport '{}' ({},{}) -> '{}' ({},{})", label, from_map, from_x,
+			                        from_y, victim_player->map_name, victim_player->entity.tile_x(),
+			                        victim_player->entity.tile_y()));
+			break;
+		}
+		case game::outcome_kind::scan_vitals:
+		{
+			// --- SCAN (#67): *"just something to ask the server what the entity's HP and MP values are"*
+			//     (the user; spells.md 4.60) ---
+			//
+			// THE RESIST IS THE WHOLE OF ITS COUNTERPLAY and it is kept for that reason: the 1999 handler
+			// gates the scan behind bCheckResistingMagicSuccess (Game.cpp:19379-19398), so a scan is never
+			// guaranteed, and `resisted` here is the same per-target chance roll every other outcome uses.
+			//
+			// PLAYERS AND NPCS BOTH ANSWER, which the original also does - the NPC branch reads m_iMana
+			// where the player branch reads m_iMP. A creature has no SP at all, and neither does the
+			// answer: the user asked for HP and MP.
+			//
+			// THE CASTER ALONE HEARS IT. Observers see the cast happen (spell_cast_resolved's beats) and
+			// never the numbers - 1999's own split, and the reason this needs no broadcast.
+			//
+			// NO GRAZE AND NO LOGICAL-TILE GATE, because neither means anything for a QUESTION: half of a
+			// target still has one hp value, and reading it twice on a straddle would just send the same
+			// answer twice. The de-duplication that matters is per-cast and is the single-target shape of
+			// the spell itself.
+			if (resisted)
+			{
+				note_victim(std::format("{} scan RESISTED", label));
+				break;
+			}
+			const int hp = victim_player != nullptr ? victim_player->current_hp : victim_npc->current_hp;
+			const int max_hp = victim_player != nullptr ? victim_player->max_hp : victim_npc->max_hp;
+			const int mp = victim_player != nullptr ? victim_player->current_mp : victim_npc->current_mp;
+			const int max_mp = victim_player != nullptr ? victim_player->max_mp : victim_npc->max_mp;
+			// THE NAME GOES RAW. It is SERVER-AUTHORED content - a character's own name, or a creature's
+			// internal_name - and by rule it travels as the internal name and is resolved (or shown raw)
+			// by the client, never pre-localized here.
+			const std::string& subject_name =
+				victim_player != nullptr ? victim_player->name : victim_npc->internal_name;
+			send_scan_result(caster, victim_id, subject_name, hp, max_hp, mp, max_mp);
+			note_victim(std::format("{} scan hp {}/{} mp {}/{}", label, hp, max_hp, mp, max_mp));
+			break;
+		}
 		case game::outcome_kind::create_item:
 		{
 			// ONLY THE BAG-GRANTING FORM REACHES HERE. A tile-targeted create_item places an item on the
@@ -8645,12 +9965,35 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 			          spell.spell_name, pending.cast_id);
 			break;
 		}
+		case game::outcome_kind::none:
+			// A COSMETIC OUTCOME, AND IT IS FINISHED (spells.md 4.50 item 4). `none` applies nothing BY
+			// DESIGN - it exists so a spell can draw without doing anything, which is the only shape
+			// Celebrating Light's firework can take, since beats are emitted per outcome and a set with no
+			// outcomes resolves with zero beats (no sprite and no sound on the client).
+			//
+			// ITS OWN CASE, NOT THE `default` BELOW, and that is the whole point of writing it out. The
+			// default says "has no resolver yet", which is true of drain_pool and summon and is a LIE here:
+			// nothing is missing, and a per-victim note saying otherwise on every target of a firework
+			// would send a later reader hunting for a resolver that must never exist.
+			//
+			// The BEAT it draws was already emitted at schedule time (resolve_spell_cast reads beat_mode
+			// outside this switch), so there is genuinely nothing left to do here. Silent: an outcome that
+			// applies nothing has nothing to report about a victim, and the boot validator has already
+			// refused the one `none` row that would also draw nothing.
+			break;
 		default:
-			// drain_pool / summon / teleport / resurrect have no resolver yet. The boot validator
-			// already accepted them as SHAPE-valid, so this is the honest second half: an
-			// authored-but-unbuilt outcome does nothing and says so once, rather than silently
-			// pretending to have applied.
-			log::debug("spells: '{}' outcome {} kind {} has no resolver yet", spell.spell_name, outcome.id,
+			// EVERY OUTCOME KIND NOW HAS A RESOLVER, so what reaches here is one of exactly two things and
+			// neither is "not built yet":
+			//
+			//   satiate_hunger - an ITEM outcome that no spell may carry (the validator refuses it), held
+			//                    in the shared enum only so the two vocabularies stay number-identical;
+			//   an unknown code - a world.db newer than this binary, which the validator also drops.
+			//
+			// It stays as the honest second half of the boot validator either way: an outcome that did not
+			// apply says so once, rather than silently pretending to have applied. The three kinds handled
+			// ABOVE the occupant loop (create_item on a tile, summon, resurrect) never reach this switch at
+			// all - they return before the loop runs.
+			log::debug("spells: '{}' outcome {} kind {} has no resolver", spell.spell_name, outcome.id,
 			           outcome.kind);
 			note_victim(std::format("{} skip kind {} has no resolver", label,
 			                        outcome_kind_name(outcome.kind)));
@@ -8733,6 +10076,30 @@ bool world_runtime::spell_places_a_field(const spell_definition& spell)
 		                   return static_cast<game::outcome_kind>(outcome.kind) ==
 		                          game::outcome_kind::place_field;
 	                   });
+}
+
+bool world_runtime::zone_refuses_spell(int category, bool zone_forbids, bool castable_in_no_damage_zone)
+{
+	namespace game = hb::shared::game;
+
+	// THREE TERMS, ANDed, AND THE THIRD IS THE ONE THAT DID NOT EXIST IN CODE (spells.md 4.57).
+	//
+	//   category offensive          - a no-damage zone has no opinion about a heal or a ward. This term is
+	//                                 unchanged and is why Cancellation is caught at all: it is genuinely
+	//                                 offensive (it needs the permission gate and the criminal brand) and
+	//                                 genuinely harmless, and `category` is a single value that cannot say
+	//                                 both. That contradiction is the whole reason the column was added.
+	//   zone_forbids                - the caller's world question: the map's damage_allowed, or either the
+	//                                 caster's or the aim tile's per-tile nodamage bit.
+	//   !castable_in_no_damage_zone - THE AUTHORED EXEMPTION. Default 0 = refused, so a spell nobody
+	//                                 thought about is kept out of town and a forgotten flag costs a
+	//                                 convenience rather than letting damage in.
+	//
+	// AN EXEMPT SPELL IS EXEMPT WHEREVER IT IS CAST. There is no partial answer - no "exempt from the map
+	// flag but not the tile flag" - because the flag states a decision about the SPELL and the zone terms
+	// are three spellings of one world state.
+	return category == static_cast<int>(game::spell_category::offensive) && zone_forbids &&
+	       !castable_in_no_damage_zone;
 }
 
 bool world_runtime::field_tick_may_strike(bool offensive, bool safe_attack, bool can_target_friendly,
@@ -9362,6 +10729,16 @@ void world_runtime::apply_field_cell_tick(const ground_field& field, const groun
 						// NO GRAZE TERM. The splash falloff and the magic mitigation are both still here and
 						// compose exactly as they do on a beat - the ONLY reduction a field drops is the
 						// occupancy share, for the reasons above.
+						//
+						// AND NO CASTER OUTPUT SCALE EITHER (spells.md 4.50 item 18), which is a decision
+						// and not an omission. A beat reads the caster's LIVE statuses because the caster
+						// is a live session standing behind the spell; a field outlives its cast - it holds
+						// a SNAPSHOT of the stats it was placed with (field.caster_stats) precisely because
+						// the caster may have logged out, died, or walked to another map. Reading a factor
+						// live here would mean a fire wall that burned harder whenever its author happened
+						// to re-buff thirty seconds later, from the other side of the map. If a field ever
+						// should carry its placer's boon, the honest form is another snapshot field beside
+						// caster_stats, not a live lookup - and that is a schema change, not this one.
 						const int splashed =
 							direct ? rolled : splash_scaled_magnitude(rolled, outcome.splash_damage_pct);
 						const std::vector<active_status>& victim_statuses =
@@ -9554,13 +10931,48 @@ void world_runtime::apply_field_cell_tick(const ground_field& field, const groun
 						}
 						break;
 					}
+					case game::outcome_kind::drain_pool:
+					{
+						// THE MIRROR OF THE CASE ABOVE, and it is here rather than in `default:` for the
+						// same reason drain_pool exists at all (spells.md 4.50 item 5): apply_pool_delta is
+						// signed, so a drain is a restore with the sign flipped and no second path. A
+						// stamina-sapping cloud is a coherent field and nothing about the field context
+						// changes what a drain means.
+						//
+						// NO SPLASH TERM AND NO GRAZE, unlike the cast path's drain. A field cell is not an
+						// impact point with a falloff around it - every cell of a field is the same hazard,
+						// which is why not one payload kind on this path reads splash_damage_pct - and a
+						// field tick asks who is standing here NOW rather than resolving a moving footprint.
+						if (resisted)
+						{
+							break;
+						}
+						const auto pool = static_cast<game::stat_pool>(outcome.pool);
+						if (pool == game::stat_pool::hp)
+						{
+							// Unreachable - the boot validator drops a drain_pool row on hp, because
+							// draining hp is DAMAGE and damage has a path this kind does not have. Stated
+							// here so this switch never becomes the place someone adds a second one.
+							break;
+						}
+						const int amount = roll_outcome_magnitude(outcome, field.caster_stats);
+						const int applied = victim_player != nullptr
+						                        ? apply_pool_delta(*victim_player, pool, -amount)
+						                        : apply_pool_delta(*victim_npc, pool, -amount);
+						note_victim(std::format("{} o{} drain {} {} (applied {})", label, outcome.ordinal,
+						                        stat_pool_name(outcome.pool), amount, -applied));
+						break;
+					}
 					default:
-						// drain_pool / summon / teleport / resurrect have no resolver on ANY path yet, and
-						// create_item / place_field are refused as field payloads at boot. Reaching here
-						// means an authored-but-unbuilt kind, so it does nothing and says so - at debug,
-						// because a field says it once per tick for its whole life and a warning would be
-						// thirty lines a cast.
-						log::debug("fields: field {} '{}' payload outcome {} kind {} has no resolver yet",
+						// EVERY REMAINING KIND IS REFUSED AS A FIELD PAYLOAD AT BOOT - create_item and
+						// place_field always were, and summon / resurrect / scan_vitals / teleport joined
+						// them the day their resolvers were built (spell_service.cpp's field_payload_fault
+						// says why for each). So reaching here means a world.db newer than this binary, or
+						// satiate_hunger, which no spell may carry at all.
+						//
+						// At debug, because a field would say it once per tick for its whole life and a
+						// warning would be thirty lines a cast.
+						log::debug("fields: field {} '{}' payload outcome {} kind {} has no resolver",
 						           field.field_id, field.spell_name, outcome.id,
 						           outcome_kind_name(outcome.kind));
 						break;
@@ -12149,7 +13561,13 @@ int world_runtime::run(double run_seconds)
 		if (now - m_last_sim_seconds >= std::chrono::duration<double>(tick_interval).count())
 		{
 			tick_npcs(now);
-			reap_dead_creatures(now);
+			reap_dead_creatures(now); // finished corpses, and summons whose conjured lifetime ran out
+			// A RESURRECTION OFFER IS THE ONLY SERVER STATE WITH A DEADLINE THAT NOTHING ELSE TOUCHES
+			// (spells.md 4.50 item 8). It is on the 20 Hz sim tick rather than the 2 ms poll for the same
+			// reason a field's cadence is: the window is 30 seconds, so 50 ms of sampling jitter is 0.17%
+			// of it and invisible. Cheap while nobody is dead - it walks the session list and every live
+			// player fails the first term.
+			expire_resurrect_offers(now);
 			if (now - m_last_respawn_seconds >= respawn_check_interval_seconds)
 			{
 				respawn_creatures(now); // refill spawns toward their cap after kills (the dummy + monsters return)

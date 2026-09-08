@@ -280,6 +280,67 @@ combat_config parse_combat_config(const nlohmann::json& combat)
 		}
 		config.criminal.decay_on_death = criminal.value("decay_on_death", config.criminal.decay_on_death);
 	}
+	// the spell-outcome dials (see spell_tuning). Every one is RANGE-CHECKED and a bad value KEEPS THE
+	// SEEDED ONE with a warning rather than being clamped silently, for the reason the criminal block gives:
+	// a number that quietly became something else is a tuning session spent chasing the wrong dial. The
+	// bounds are not taste - each one names an outcome that would be a bug rather than a balance choice.
+	if (combat.contains("spells") && combat["spells"].is_object())
+	{
+		const auto& spells = combat["spells"];
+		const int summon_cap = spells.value("summon_max_per_caster", config.spells.summon_max_per_caster);
+		if (summon_cap < 0)
+		{
+			// 0 is legal and means "summoning is off"; below zero is not a stricter cap, it is nonsense.
+			hb::log::warning("combat config: negative combat.spells.summon_max_per_caster ({}) - keeping {}",
+			                 summon_cap, config.spells.summon_max_per_caster);
+		}
+		else
+		{
+			config.spells.summon_max_per_caster = summon_cap;
+		}
+		const int summon_lifetime = spells.value("summon_default_lifetime_ms",
+		                                         config.spells.summon_default_lifetime_ms);
+		if (summon_lifetime <= 0)
+		{
+			// A non-positive FALLBACK is the permanent-summon accumulation the cap exists to prevent, read
+			// from the other end: an un-authored row would retire on the tick it was conjured, or never.
+			hb::log::warning("combat config: combat.spells.summon_default_lifetime_ms must be positive (got "
+			                 "{}) - keeping {}",
+			                 summon_lifetime, config.spells.summon_default_lifetime_ms);
+		}
+		else
+		{
+			config.spells.summon_default_lifetime_ms = summon_lifetime;
+		}
+		const double revive_fraction = spells.value("resurrect_hp_fraction",
+		                                            config.spells.resurrect_hp_fraction);
+		if (revive_fraction <= 0.0 || revive_fraction > 1.0)
+		{
+			// Above 1.0 stands a player up past their own maximum, which no other path in the server can
+			// do; at or below 0 the floor of 1 hp makes the spell raise people at one hit point, which
+			// reads in play as a bug rather than as a hard setting.
+			hb::log::warning("combat config: combat.spells.resurrect_hp_fraction must be in (0, 1] (got "
+			                 "{}) - keeping {}",
+			                 revive_fraction, config.spells.resurrect_hp_fraction);
+		}
+		else
+		{
+			config.spells.resurrect_hp_fraction = revive_fraction;
+		}
+		const int offer_ms = spells.value("resurrect_offer_ms", config.spells.resurrect_offer_ms);
+		if (offer_ms <= 0)
+		{
+			// A non-positive window lapses the offer on the sweep that follows the cast, so the prompt is
+			// answered by nobody and the spell silently does nothing at all.
+			hb::log::warning("combat config: combat.spells.resurrect_offer_ms must be positive (got {}) - "
+			                 "keeping {}",
+			                 offer_ms, config.spells.resurrect_offer_ms);
+		}
+		else
+		{
+			config.spells.resurrect_offer_ms = offer_ms;
+		}
+	}
 	// STR melee scaling + percentage defense mitigation (the 80% cap lives here so it retunes without a rebuild)
 	config.str_damage_bonus_max = combat.value("str_damage_bonus_max", config.str_damage_bonus_max);
 	if (combat.contains("defense") && combat["defense"].is_object())

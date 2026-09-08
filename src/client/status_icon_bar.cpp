@@ -42,7 +42,7 @@ struct icon_binding
 	std::size_t symbol_frame;
 };
 
-constexpr std::array<icon_binding, 7> icon_bindings = {{
+constexpr std::array<icon_binding, 10> icon_bindings = {{
 	{"defense_shield", status_icons::defense_shield},
 	{"greater_defense_shield", status_icons::greater_defense_shield},
 	{"arrow_protection", status_icons::protection_from_arrow},
@@ -56,6 +56,47 @@ constexpr std::array<icon_binding, 7> icon_bindings = {{
 	// nothing else has to change, because the id is untouched by the rename.
 	{"chilled", status_icons::chilled},
 	{"freeze", status_icons::chilled},
+	// BERSERK. The symbol has been in the sheet since the icon art was authored; only the binding was
+	// missing, because at the time there was no `berserk` row in status_effects to bind it to and a
+	// guessed internal name is worse than a visible gap. The body treatment is now built (spells.md 4.50
+	// item 18) against exactly this name, so the two halves of 4.53's rule - an icon for its owner, a
+	// body visual for everyone else - agree on one spelling. If the server seeds the status under a
+	// different internal_name, THIS ROW and the statuses.json record are what change, together.
+	{"berserk", status_icons::berserk},
+	// HOLD PERSON AND PARALYZE SHARE ONE SYMBOL, and that is correct rather than a compromise (world.db
+	// migration 0097 seeds them as two rows, `immobile` and `paralyzed`). They differ only in how long
+	// they last and whether damage breaks them; what they DO to you is the same thing, and the icon's job
+	// is to say what is happening, not which spell caused it. The pie timer already separates them - a
+	// 30 s ring and a 15 s ring - so nothing is lost by sharing the art.
+	//
+	// It is the same two-keys-one-symbol shape as `freeze`/`chilled` above, but for a different reason
+	// and with NO removal condition: that pair is scaffolding around a rename and one of them goes away,
+	// where these are two permanent statuses that genuinely look alike.
+	{"immobile", status_icons::immobile},
+	{"paralyzed", status_icons::immobile},
+	//
+	// TWO STATUSES ARE DELIBERATELY ABSENT, and both are absent for the same reason: the icon sheet's
+	// eleven authored symbols are listed in asset_ids.h and neither is among them, so any binding would
+	// name a frame belonging to a different status - which is worse than a gap, because a wrong symbol is
+	// read as fact. They draw the backing plate alone, which is exactly the visible "a status with no
+	// icon" hole this table is designed to leave.
+	//
+	//   invisibility (4.50 item 20) - nothing in the sheet reads as unseen.
+	//   inhibited    (4.50 item 19) - nothing in the sheet reads as silence. The sheet was looked at
+	//                                 frame by frame rather than judged by file name, and the two
+	//                                 plausible candidates are both WARDS drawn on the same barred-disc
+	//                                 glyph: protection_from_magic (a cyan orbit round the disc) and
+	//                                 absolute_protection_from_magic (the same disc with fire, ice,
+	//                                 lightning and void plumes turned away from it). Either would tell
+	//                                 the player they are PROTECTED from magic at the moment they are cut
+	//                                 off from casting it, which is the exact inverse of the truth.
+	//                                 Nothing on the sheet is struck through, broken or muted, which is
+	//                                 the shape a "cannot cast" symbol would have to take.
+	//
+	// Both need a new symbol authored on the sheet; neither is a code change. And neither is silent in
+	// PvP any more, which is the half 4.53 actually cares about: both author a BODY visual in
+	// data/statuses.json - invisibility's additive shimmer, inhibited's muted violet wash. What is
+	// missing is only the owner's own icon symbol.
 }};
 
 [[nodiscard]] bool bound_symbol(std::string_view internal_name, std::size_t& symbol_frame)

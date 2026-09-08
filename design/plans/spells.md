@@ -1614,9 +1614,18 @@ rising from the ground instead of falling.
 shape exactly, at Earthworm Strike's numbers.
 
 **3. Absolute Magic Protection** (#65, INT 112, 60 s). *"what it says. Complete magic protection
-except for cancellation, which removes any protective magic."* So `magic_damage_pct` **0** - total
-immunity, which the mitigation path already reports as `immune` and already has no floor of 1
-precisely so a total immunity cannot leak. This ANSWERS the open "needs a number" question: the
+except for cancellation, which removes any protective magic."* Total immunity, which the mitigation path
+already reports as `immune` and already has no floor of 1 precisely so a total immunity cannot leak.
+
+  **CORRECTION (2026-09-08, caught by SQL while seeding it in 0095).** This item originally said
+  "`magic_damage_pct` **0**". Both halves of that were wrong and seeding it literally would have INVERTED
+  the spell into no protection at all. `magic_damage_pct` was retired by 0078: it survives on
+  `status_effects` with every row set to 100 and nothing reads it. The live mechanism is a child table,
+  `status_effect_damage_modifiers`, whose `protection_pct` runs the OTHER WAY - the seeded value is
+  **100**, and the live wards read `magic_protection -> (damage_type 6, 50)`. `world_runtime.cpp:8289`
+  documents the no-floor rule in terms of this exact case: *"A floor of 1 here would let damage through a
+  magic_protection_pct of 100, and TOTAL IMMUNITY IS THE ONE THING THAT VALUE EXISTS TO EXPRESS."*
+  `magic_protection_pct` is the C++/wire name, not a database column - a distinction this item collapsed. This ANSWERS the open "needs a number" question: the
 number is zero, and it was never an interpolation between Magic Protection's 2 and the shield pair's
 3/4. It joins the same exclusive group as the other four wards and is stripped by Cancellation, which
 already removes the four protections.
@@ -1771,6 +1780,21 @@ stated as an EXISTING rule the spell leans on - verify it actually exists before
 of the spells we talked about before any bump of versions."* That overrides every agent's standing
 proposal - `client_release` 0.1.3-alpha and any `server_release` move are held, not declined.
 
+### THE BOOK HAS NO SLACK LEFT - a constraint on every remaining seed
+
+Measured 2026-09-08, after 0095. The spell book page holds **8 rows** (raised from 7 when circle 5 filled
+up), and the finished 64-spell catalogue projects to:
+
+    c0 3 | c1 6 | c2 8 | c3 8 | c4 7 | c5 8 | c6 8 | c7 7 | c8 6 | c9 3
+
+**Four circles land on exactly 8.** There is no headroom anywhere in c2, c3, c5 or c6, and one
+misplacement makes a spell unreachable rather than merely crowded.
+
+The one live choice: **Armor Break (INT 97) and Resurrection (INT 100) must go to c6, not c7.** Putting
+them on c7 takes it to NINE. c6 is completed by Scan, Confusion, Armor Break and Resurrection; c7 finishes
+at 7 without them. That choice is free only until they are seeded, so it is recorded here rather than
+left to the migration that happens to reach them first.
+
 ### What this list changes about work already shipped
 
 Three of these reach backwards, and each is a separate change from the spell that revealed it:
@@ -1896,9 +1920,26 @@ may carry both.
 
 **The five that will need one**, whose ICONS the user has already authored (so the icon existing is not
 evidence the body visual does): `berserk` - the user has specified it, *"an additive orange glow and
-tint on the player (armor included)"*; `immobile` (Hold Person / Paralyze, 4.50 items 15-16);
+tint on the player (armor included)"*; `immobile` (Hold Person, 4.50 item 15);
 `absolute_magic_protection` (item 3); `burning` and `electrocuted` (4.47's fire and lightning overlays,
 specified and not yet reachable because no spell applies them).
+
+  **UPDATED 2026-09-08, when 0096/0097 seeded them.** This list was written before the holds were built and
+  is wrong in two ways. `immobile` is **two** statuses, not one: 0096 split Hold Person and Paralyze on
+  `breaks_on_damage`, so `paralyzed` owes a visual of its own. And `inhibited` (Inhibition Casting, item 19)
+  is missing from the list entirely. So it is **seven** that need one, not five.
+
+  As seeded, `immobile`, `paralyzed` and `inhibited` all carry `display_id ''`. SQL deliberately did not
+  pick one: nothing in the catalogue means "cannot move" or "cannot cast", and borrowing a ward's aura
+  would read as PROTECTION - the opposite of what is happening to the victim. **So being held or silenced
+  is currently invisible to everyone but the victim**, which is the exact failure this decision exists to
+  prevent, in the exact situation it matters: a hold's whole counterplay is your opponent seeing it land.
+  Whether anything authored can serve is a client question; if nothing can, it is new art and therefore
+  the user's call, because there is no supported way to re-bake.
+
+  On the ICON side the same shortfall is smaller: `paralyzed` should bind to the existing `immobile` symbol
+  under the two-keys-one-symbol pattern the `freeze` -> `chilled` rename already set, since the pair differs
+  only in duration and breakability. `inhibited` has no symbol at all.
 
 **This wants a CHECK, not a convention.** A status shipping with no visual is silent in exactly the
 situation it matters - someone else looking at you - so it should be caught at boot the way an outcome
@@ -2177,6 +2218,31 @@ That is why it is recorded rather than rushed.
 
 ---
 
+**4.57a THE FLAG 4.57 ADDED WAS NEVER READ - THE RULING SHIPPED AS A NO-OP.** Found 2026-09-08 by the
+server agent while building the status wave, and it is worse than the Bug 0018 pattern it resembles.
+
+0081 added `spells.castable_in_no_damage_zone`, seeded eleven rows, and the migration applied cleanly. The
+column was then **never loaded into `spell_definition` at all** - the entire source tree contained exactly
+one mention of it, and that mention was a comment. Bug 0018's columns were at least read into memory and
+then ignored; this one never reached memory.
+
+**So Cancellation - the spell 4.57 exists for - was refused inside a no-damage zone exactly as if 0081 had
+never been applied.** The decision was made, recorded, migrated and seeded, and changed nothing for a
+month. Nobody could have noticed from the data: the rows are all correct.
+
+The flag is now loaded and read. Measured blast radius: it changes behaviour for exactly **one** live row,
+`cancellation` (id 34). 4.57's own hard-rule-9 boot warning came with it - a spell flagged castable in a
+no-damage zone that also carries a damaging outcome warns at boot and disables nothing - and it is silent
+on the live catalogue.
+
+**The lesson is narrower than "test your columns" and worth stating exactly:** a migration proves the DATA
+landed and says nothing about whether anything READS it. An authored column with no reader is invisible to
+every check we run - the migration passes, the acceptance diff passes, the boot validator passes, and the
+seeded value is correct. The only thing that catches it is someone asking "who reads this?", which is what
+hard rule 9 asks about invalid data and does not yet ask about ignored data.
+
+---
+
 **4.58 SAFE ATTACK MODE REPLACES PER-SPELL ALLY PROTECTION.** User, 2026-09-07, on being told Blizzard
 aimed at an ally would need a per-victim permission decision:
 
@@ -2230,3 +2296,130 @@ machinery - and the field's meaning changes without its size changing, which is 
 contract both sides land together.
 
 **Default ON**, matching the original: a new player is protected until they choose otherwise.
+
+---
+
+**4.59 A PLACED FIELD IS SERVER-TIED AND ITS KILLS ARE NOBODY'S CRIME.** User, 2026-09-07, closing the
+one hole the ground-field build left open. The server agent had found that a field whose caster logs out
+still kills, but cannot brand: `judge_player_kill` needs a live session. It was flagged as a griefing
+route - place a wall, disconnect, murder for free - and escalated as a schema question, because branding
+an absent player means writing to their stored character record.
+
+**The user's answer makes it not a hole at all:**
+
+> "If a user logs out, the spell stays because it's then server tied and dies on it's own."
+
+**This is the direct consequence of 4.58's sibling rule**, stated the same evening: *"Those spells become
+field spells and not tied to the player."* Once placed, a field is not the caster's action - it is a
+thing on the map with its own lifetime, which is exactly why safe attack mode cannot exempt the caster
+from their own fire and why the caster keeps burning in it after a relog. The same reasoning runs the
+other way: if the field is not the player's action, a death inside it is not the player's murder.
+
+**So there is nothing to build, and that is the finding.** No branding of absent casters, no death-location
+schema, no per-placement brand (which is what 1999 did and which we deliberately do not do). A field is
+scenery that happens to be dangerous, and scenery does not commit crimes. The exploit framing was wrong
+because it assumed the caster stays responsible for the field; the user's model is that they do not.
+
+**What this does NOT license:** self-damage branding was a real bug and its guard stays - dying in your
+own field must never mark you a murderer, which it would have done the moment `mutual_combat_window_seconds`
+was set to 0. That fix is unrelated to this ruling and is not reverted by it.
+
+---
+
+**4.60 SCAN IS A STATUS QUESTION, NOT A DETECTION SWEEP.** User, 2026-09-07. Scan (#67, INT 70) was the
+ONLY one of the 31 remaining spells left unspecified in 4.50 - the user wrote *"I am not 100% sure what
+this one does persay. I would assume it scans the area for enemy players and indicates players nearby -
+but a dive into what it is legacy wise is needed."* Their own guess was an area detection sweep, which
+would have made it a sibling of Detect Invisibility.
+
+They settled it themselves rather than waiting for the legacy dive:
+
+> "Scan is actually just something to ask the server what the entity's HP and MP values are. Simple
+> status question with magic."
+
+**So it is single-target, informational, and has no area component at all.** Cast it on an entity and the
+server answers with that entity's HP and MP. No damage, no status, no footprint - the second spell in the
+catalogue after Celebrating Light whose outcome set does nothing mechanical, and the FIRST whose whole
+purpose is to return data to the caster.
+
+**THE LEGACY DIVE, done 2026-09-08 (`Game.cpp:19379-19398`), confirms the user's sentence and settles
+the delivery.** The original is fifteen lines and every one of them agrees with them:
+
+- **Single target at the aim tile** - `GetOwner(&sOwnerH, &cOwnerType, dX, dY)`. No area component at
+  all, exactly as the user said and unlike their own earlier guess.
+- **It can be RESISTED** - `bCheckResistingMagicSuccess` gates it, so a scan is not guaranteed. Worth
+  keeping: it is the only counterplay the spell has.
+- **Players AND NPCs both answer**, with the NPC branch reading `m_iMana` where the player branch reads
+  `m_iMP`.
+- **The result goes to the CASTER ALONE** - `ShowClientMsg(iClientH, ...)`, the caster's own handle -
+  while `SendEventToNearClient_TypeB` separately shows nearby players the cast happened. So observers
+  see the magic and never the numbers, which is the split we want and did not have to invent.
+
+**IT DOES NEED A NEW PACKET AFTER ALL - this paragraph was wrong twice, and the second time was mine.**
+
+The first draft said Scan needed a new message. I then "corrected" that to "it needs no new packet", on the
+grounds that 1999 delivered the answer down the ordinary client-message channel and we have both an
+`action_notice` path and a chat overlay. The server agent checked both channels against the actual code
+while building it, and neither can carry it:
+
+- **`action_notice` is a bare `std::uint16_t` code with no payload.** It can say "that was refused"; it
+  cannot carry four integers and a name.
+- **`chat_message` carries free text**, which means composing `"Player X HP:120 MP:80"` on the SERVER -
+  precisely the pre-resolved, server-formatted string the localization-splits-by-origin rule forbids, and
+  the thing this decision's own next paragraph tells you not to copy from 1999.
+
+So the 1999 REASONING holds completely - caster-only, never broadcast, a snapshot - and it is the CHANNEL
+that does not exist in our client. 1999 could reuse its chat channel precisely because it had no
+localization rule to violate. We do.
+
+**What must NOT be copied is the formatting.** The original builds the literal string
+`" Player: %s HP:%d MP:%d."` server-side. Our localization rule splits by ORIGIN and forbids pre-resolved
+text on the wire, so the server sends the VALUES (and the entity id) and the client composes them into a
+`lang.json` template. A scan result is also the first case of a message whose subject is another entity's
+name - server-authored content, which by rule shows RAW rather than being pre-translated.
+
+The values are a snapshot read at cast time, not a subscription.
+
+---
+
+**4.61 THE 1999 BODY TINT IS A SELF-COMPOSITE, NOT A COLOUR WASH.** User, 2026-09-08, on being shown that
+the original's Berserk tint contradicted their own 4.50 spec:
+
+> "The Berserk on the original did not tint the armor, however I want it to. But what it did do is made
+> the tinting slightly more holographic looking on the player. Not sure how it did it. But yes I want the
+> original coloring not just a blanket orange tint"
+
+**They were right that something specific was happening, and it is findable.** `Client/Game.cpp:9669`
+draws Berserk as `PutTransSpriteRGB(x, y, frame, 0, -5, -5)` - one EXTRA pass of the body sprite over the
+already-drawn body. `Client/Sprite.cpp:2425`'s inner loop is three stages per channel:
+
+    pDst = G_iAddTransTable[ G_lTransBlend[dst][src] + offset ][ dst ]
+
+1. blend the sprite translucently against what is on screen,
+2. apply the per-channel bias,
+3. **ADD THE DESTINATION BACK IN.**
+
+**Stage 3 is the whole answer.** What gets added is the SPRITE'S OWN TEXELS, not a constant colour - so
+bright pixels bloom, dark pixels stay dark, and the art's internal contrast is AMPLIFIED rather than
+painted over. That self-modulation is what the user perceives as "holographic", and a flat additive colour
+provably cannot reproduce it, because a flat colour ignores what is underneath it.
+
+**THE OFFSETS ARE FAR LARGER THAN THEY READ.** This is 16-bit colour: in the 565 branch red is 5 bits
+(0-31), green 6 (0-63), blue 5 (0-31). So `0, -5, -5` is **green -8%, blue -16%, red unchanged** - a warm
+red-shift weighted twice as hard against blue as against green. Nothing is added TO red; red simply
+survives while the other two are pulled down, which is why 1999's berserk reads as a dark flush and not a
+glow. Reading those offsets as `-5/255` understates them by a factor of eight.
+
+**THE MEASURABLE TEST, which distinguishes this from every other overlay we ship:** a colour wash FLATTENS
+the body's own luminance spread - measured at 58-65% of the art's contrast remaining for the holds, 71% for
+chilled. A self-composite must come out at or above **100%**. That single number is the difference between
+a sheen and a paint layer, and it is what any future re-authoring of this effect must be checked against.
+
+**One deliberate divergence, the user's own:** 1999 tinted `iBodyIndex` ONLY - the bare body, no armour and
+no held weapon. We tint every worn layer, because a plate-armoured warrior whose plate does not change is
+not visibly berserk. That was already their 4.50 spec and they restated it here; it is the coloured MODEL
+we are adopting from 1999, not its coverage.
+
+**This supersedes the flat additive orange** `(255, 110, 30)` that 4.50's wording ("an additive orange glow
+and tint") produced on first reading. The user's words were a description of a remembered look, not a
+specification of a blend mode - a distinction worth remembering the next time art is specified in prose.

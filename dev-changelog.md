@@ -31,6 +31,9 @@
 - `spell_outcomes` gains `field_shape`, `field_width`, `field_height`, `field_group` and `field_outcome_set_id` (world.db 0093) - the mechanism for persistent ground fields, seeded with no content so the dormant loop can be switched on and reverted on its own.
 - `field_width` / `field_height` are full tile counts rather than half-extents, scoped to `field_shape != 0` so no existing row's meaning changes - a half-extent can only ever make an odd square, and a wall wants a literal width.
 - world.db 0094 seeds the six field spells - Fire Wall, Fire Field, Poison Cloud, Spike Field, Ice Storm and Cloud Kill - as 6 spells, 12 outcome sets, 15 outcomes and 12 localization rows, each with its own placement set and its own payload set applied at every cell on every tick.
+- world.db 0097 seeds Hold Person, Paralyze, Berserk and Inhibition Casting, with four status rows and Cancellation extended to nine removals.
+- world.db 0095/0098 seed Earth Shock Wave (the strongest spell in the game at 208.6 per target), Earthworm Strike, Absolute Magic Protection (total magic immunity) and Celebrating Light - the catalogue's first spell that does nothing mechanical.
+- world.db 0096 adds `spells.required_spirit`, `status_effects.breaks_on_damage` and `spell_outcomes.required_skill_level` as dormant forward slots.
 
 **Changed**
 - Ice Strike, Mass Ice Strike and Mass Magic Missile became real multi-strike volleys (0073): every projectile the player sees is now a hit that happened, where before a shower of art applied a single roll.
@@ -69,6 +72,8 @@
 - `field_shape` is written in OUR numbering (1 = rect, 2 = wall) rather than transcribed from `Magic.cfg`'s inverted `Value11` (1 = wall, 2 = field). Both values are legal in both schemes, so a straight transcription would have made Fire Wall a rect and Fire Field a wall, and both would still have resolved and drawn.
 - Poison Cloud's and Cloud Kill's poison riders converted from 1999's twelve-second-tick levels (15, 40) to the one-second-tick magnitudes 0088 already established (12, 18). Untouched, Cloud Kill would have dealt ~1517 to a 1067 HP warrior; it now deals ~814. Same fault class as the `damage_type` renumber that silently made Magic Protection mitigate nothing - a number that stayed still while the thing underneath it moved.
 - Both poison descriptions moved with the magnitudes, which is the rule 0089 exists to enforce.
+- `earthworm_strike.beat_step_ms` 28 -> 0: the art authors neither a projectile nor a spawn point, so nothing crosses the ground (0098).
+- Berserk's damage factor 1.5 -> 2.0 (0099), matching 1999's `iAP_SM *= 2`. The 1.5 was authored only because the real read was believed absent - it lifts the status flag into a local bool 350 lines before spending it, so a search for the status array missed it. Both descriptions moved with the number.
 
 ### Server (login/world)
 
@@ -113,6 +118,10 @@
 - Boot warning when a pool authors an `interval_cut_max` below what the build seeds - catching a config written before the weight maps, whose value now buys half what it used to - and when a weight map's shares do not sum to 1.0.
 - `notice_code::safe_mode_forbids` (20): a cast refused because the player's safe attack mode is on.
 - Self-test coverage for who a field tick may strike, for the outcome-kind safe-mode gate, and for the shape of a periodic status tick's damage readout.
+- Five spell resolvers: Stamina Drain (`drain_pool`), Recall (`teleport`), Summon Creature (`summon`, capped and expiring, never persisted), Resurrection (`resurrect`, with a consent offer) and Scan (new `scan_vitals`).
+- `resurrect_offer` / `resurrect_answer` / `spell_scan_result` packets, each sent to exactly one player and never broadcast.
+- `notice_code::status_forbids` (21), covering the cast, attack and pickup gates, which had all been refusing silently.
+- A `combat.spells` config block: the summon cap, the summon lifetime fallback, the revive fraction and the offer window all moved out of C++ constants.
 
 **Changed**
 - A corridor outcome honours `radius` as a per-step splash, unioned with the 1999 plus rather than added to it, since a corridor's duplicate tiles are applied rather than de-duplicated.
@@ -183,6 +192,9 @@
 - Periodic status damage (poison, and any future periodic effect) now broadcasts `spell_hit`, so it draws a number instead of taking HP silently. Poison was the first periodic status ever shipped, so nothing had exposed this.
 - Self-inflicted damage no longer enters the PvP aggression record and never reaches `judge_player_kill`. It had avoided branding only by accident - the self-mark made the retaliation check true - so with a zero mutual-combat window, dying in your own field would have branded you a murderer.
 - Ground-field placement gates on `is_passable` rather than `is_walkable`, so a field can no longer be laid on water where nothing can stand.
+- A standing resurrection offer survived the Revive button, so a player who died again inside the window could be raised off an offer cast on an earlier death - possibly on a different map. Its re-validation could not catch it, because every term it checks is true again by then.
+- `spells.castable_in_no_damage_zone` was migrated in 0081 with eleven rows seeded and NEVER LOADED - the whole source tree held one mention of it, a comment. Cancellation had been refused in no-damage zones exactly as if the migration had never applied.
+- The berserk self-test asserted a 1.5 factor after 0099 shipped 2.0 and could not fail, because it read no row; it now reads the shipped row.
 
 ### Client
 
@@ -234,6 +246,10 @@
 - `world_text_scale(camera_zoom)` and `min_world_text_scale` in `graphics_settings.h` - one statement of the world-text rule, next to the zoom it derives from.
 - `font::draw_text_scaled_shadowed`, `draw_icon_scaled`, `draw_emoji_scaled` and `emoji_text::draw_shadowed_scaled` - the three-offset shadow and colour-emoji glyphs at an arbitrary text scale and float position.
 - Localized `notice_code::safe_mode_forbids`, telling the player safe attack mode refused the cast and that Ctrl+A clears it.
+- Five status body draw models (`alpha`, `additive`, `replace`, `composite`, `translucent`), three of them reproducing 1999's own mechanisms, authored per record.
+- `composite`: the entity's own art re-drawn additively over itself per layer - body, hair and every worn piece - which is what produces the sheen a flat colour cannot.
+- `translucent` plus a `casts_shadow` flag, so an invisible body casts no shadow as in the original.
+- `renderer::draw_tinted_subtractive`, a run-time-composed SDL blend that warns once and draws nothing if a backend refuses it.
 
 **Fixed**
 - Spell aim now runs the entity pick for every spell, not just entity-targeted ones, and sends that entity's own tile: the cursor's tile sat 1-2 tiles north of a humanoid's silhouette on 63% of its pickable rows, which made a radius-0 ward a total miss.
@@ -262,6 +278,9 @@
 - A spell hit is placed onto the beat that anchored its target even though the server sends `spell_hit` BEFORE `spell_cast_resolved`; the number moved from +18 ms after the hit to +563 ms, landing with the ice instead of ahead of it.
 - The agent journal names an unrecognised packet by its hex id rather than a constant "unknown"; the six spell ids are named outright.
 - Spell book row order is stable across sessions (sorted by circle then id, rather than hash-set iteration order).
+- Berserk's added light was near-white rather than orange: 1999's literal ratios could never work here, because the original tinted a body of SKIN (red-dominant, so red clips first and it goes amber) where ours is plate armour (blue-dominant, so blue clips first and it goes cool white).
+- `SDL_BLENDOPERATION_SUBTRACT` is `src - dst`, not `dst - src`; the wrong one inverted every body and blackened the blit quad, since a transparent source pixel gives `0 - dst`.
+- The composite pass no longer ghosts a behind-the-body weapon or cape through the body, or pants through armour.
 
 **Changed**
 - A stated footprint REPLACES the authored shape with a world-axis rectangle rather than scaling it: the disk case is elliptical (y squashed 2:1), and no such ellipse covers a square box without spilling about twice outside it - containing a 5x5 would need radius 5.59 and draw 11 tiles wide.

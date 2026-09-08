@@ -128,14 +128,14 @@ void player_renderer::draw_shadow(const game::entity& subject, int x, int y, sha
 }
 
 void player_renderer::draw_silhouette(const game::entity& subject, std::span<const equipped_visual> worn,
-                                      int x, int y, const color& tint)
+                                      int x, int y, const color& tint, tint_blend blend)
 {
 	const game::appearance& look = subject.look();
 	ensure_loaded(look.sex);
 	sex_set& set = m_sets[look.sex % game::appearance_sex_count];
 	const auto action = static_cast<std::size_t>(subject.action());
 	const std::size_t frame = subject.animation_frame();
-	set.body_shadow.draw_silhouette(m_target, action, frame, x, y, tint);
+	set.body_shadow.draw_silhouette(m_target, action, frame, x, y, tint, blend);
 	// THE GEAR TOO, when the caller asked for it. Layer ORDER does not matter here and that is worth
 	// saying, because the draw next door goes to some trouble over it: these stamps all carry the same
 	// flat tint and land on the same buffer, so overlapping them in any sequence gives the identical
@@ -149,7 +149,7 @@ void player_renderer::draw_silhouette(const game::entity& subject, std::span<con
 	const std::size_t item_sprite = worn_item_sprite(look, subject.action());
 	for (const equipped_visual& piece : worn)
 	{
-		stamp_worn_piece(piece, item_sprite, frame, x, y, tint);
+		stamp_worn_piece(piece, item_sprite, frame, x, y, tint, blend);
 	}
 }
 
@@ -227,7 +227,7 @@ bool is_weapon(const equipped_visual& piece)
 // draws one worn piece's model sheet at the shared body pose; a no-op for a model with no pak or no art for
 // this action. `item_sprite` is the (action, sex) sheet slot common to every piece.
 void player_renderer::draw_worn_piece(const equipped_visual& piece, std::size_t item_sprite, std::size_t frame,
-                                      int x, int y, std::uint8_t alpha)
+                                      int x, int y, std::uint8_t alpha, const color* modulate)
 {
 	sprite_collection* pak = equipment_pak(piece.model);
 	if (pak == nullptr || item_sprite >= pak->slot_count())
@@ -243,10 +243,46 @@ void player_renderer::draw_worn_piece(const equipped_visual& piece, std::size_t 
 	if (alpha == opaque_alpha)
 	{
 		sheet.draw(m_target, frame, x, y);
-		return;
 	}
-	// a fading corpse: a white tint carries the fade and leaves the art's own colours alone
-	sheet.draw_tinted(m_target, frame, x, y, color{255, 255, 255, alpha});
+	else
+	{
+		// a fading corpse: a white tint carries the fade and leaves the art's own colours alone
+		sheet.draw_tinted(m_target, frame, x, y, color{255, 255, 255, alpha});
+	}
+	if (modulate != nullptr)
+	{
+		// THE SELF-COMPOSITE, immediately after this piece's own blit so the NEXT piece's opaque blit
+		// covers both. The art is added back over itself in its own colours, scaled per channel - the
+		// piece's highlights bloom, its dark folds stay dark, and it reads as lit from inside rather than
+		// as painted. Deliberately NOT scaled by `alpha`: the gear can go faint, the sheen does not.
+		sheet.draw_tinted_additive(m_target, frame, x, y, *modulate);
+	}
+}
+
+std::vector<const equipped_visual*> player_renderer::over_body_order(std::span<const equipped_visual> worn,
+                                                                     std::uint8_t facing) const
+{
+	// draw in slot layer order (a held weapon over the body); the input order is not guaranteed. A cape gets a
+	// facing-dependent rank; a behind-the-body cape (phase 0) is skipped here (draw_equipment_under_body drew it).
+	const auto piece_rank = [facing](const equipped_visual& p)
+	{ return is_cape(p) ? cape_over_body_rank(facing) : equip_layer_rank(p.equip_position); };
+	std::vector<const equipped_visual*> order;
+	order.reserve(worn.size());
+	for (const equipped_visual& piece : worn)
+	{
+		if (is_cape(piece) && cape_behind_body(facing))
+		{
+			continue; // hidden behind the body for this facing - already drawn under
+		}
+		if (is_weapon(piece) && weapon_behind_body(facing))
+		{
+			continue; // weapon behind the body at N/W/NW - already drawn under
+		}
+		order.push_back(&piece);
+	}
+	std::sort(order.begin(), order.end(), [&](const equipped_visual* a, const equipped_visual* b)
+	          { return piece_rank(*a) < piece_rank(*b); });
+	return order;
 }
 
 shadow_caster* player_renderer::equipment_silhouette(const std::string& model)
@@ -273,7 +309,8 @@ shadow_caster* player_renderer::equipment_silhouette(const std::string& model)
 }
 
 void player_renderer::stamp_worn_piece(const equipped_visual& piece, std::size_t item_sprite,
-                                       std::size_t frame, int x, int y, const color& tint)
+                                       std::size_t frame, int x, int y, const color& tint,
+                                       tint_blend blend)
 {
 	// EVERY REJECTION HERE MIRRORS draw_worn_piece, and they have to stay mirrored: this stamp says "the
 	// piece is here", so it must be absent exactly where the piece is. The pak is consulted for the
@@ -296,7 +333,7 @@ void player_renderer::stamp_worn_piece(const equipped_visual& piece, std::size_t
 	}
 	// the same (x, y) draw_worn_piece blits at - the bake keeps each frame's own pivot, so the footprint
 	// lands on the art rather than near it
-	silhouette->draw_silhouette(m_target, item_sprite, frame, x, y, tint);
+	silhouette->draw_silhouette(m_target, item_sprite, frame, x, y, tint, blend);
 }
 
 std::size_t player_renderer::worn_item_sprite(const game::appearance& look, std::uint8_t action_id) const
@@ -342,29 +379,7 @@ void player_renderer::draw_equipment(const game::appearance& look, std::span<con
 		return;
 	}
 	const std::size_t item_sprite = worn_item_sprite(look, action_id);
-
-	// draw in slot layer order (a held weapon over the body); the input order is not guaranteed. A cape gets a
-	// facing-dependent rank; a behind-the-body cape (phase 0) is skipped here (draw_equipment_under_body drew it).
-	const auto piece_rank = [facing](const equipped_visual& p)
-	{ return is_cape(p) ? cape_over_body_rank(facing) : equip_layer_rank(p.equip_position); };
-	std::vector<const equipped_visual*> order;
-	order.reserve(worn.size());
-	for (const equipped_visual& piece : worn)
-	{
-		if (is_cape(piece) && cape_behind_body(facing))
-		{
-			continue; // hidden behind the body for this facing - already drawn under
-		}
-		if (is_weapon(piece) && weapon_behind_body(facing))
-		{
-			continue; // weapon behind the body at N/W/NW - already drawn under
-		}
-		order.push_back(&piece);
-	}
-	std::sort(order.begin(), order.end(), [&](const equipped_visual* a, const equipped_visual* b)
-	          { return piece_rank(*a) < piece_rank(*b); });
-
-	for (const equipped_visual* piece : order)
+	for (const equipped_visual* piece : over_body_order(worn, facing))
 	{
 		draw_worn_piece(*piece, item_sprite, frame, x, y, alpha);
 	}
@@ -381,6 +396,90 @@ void player_renderer::draw_ghost(const game::appearance& look, std::uint8_t acti
 	draw_character_layers(set, action, look, [&](sprite& layer, const color& tint)
 	                      { layer.draw_tinted_additive(m_target, frame, x, y,
 	                                                    color{tint.r, tint.g, tint.b, alpha}); });
+}
+
+namespace
+{
+// ONE LAYER'S ADDED COLOUR: the layer's own appearance tint scaled per channel by the status's modulate,
+// carrying the modulate's alpha as the intensity of the added pass. Multiplying by the appearance tint
+// rather than using the modulate alone is what makes this a SELF-composite: what gets added is the pixel
+// that was actually drawn (texel x appearance tint), biased, not a colour of the status's own choosing.
+[[nodiscard]] color modulated(const color& layer_tint, const color& modulate)
+{
+	constexpr int full = 255;
+	return color{static_cast<std::uint8_t>((static_cast<int>(layer_tint.r) * modulate.r) / full),
+	             static_cast<std::uint8_t>((static_cast<int>(layer_tint.g) * modulate.g) / full),
+	             static_cast<std::uint8_t>((static_cast<int>(layer_tint.b) * modulate.b) / full),
+	             modulate.a};
+}
+} // namespace
+
+void player_renderer::draw_self_composite(const game::entity& subject, int x, int y, std::uint8_t alpha,
+                                          const color& modulate)
+{
+	const game::appearance& look = subject.look();
+	ensure_loaded(look.sex);
+	sex_set& set = m_sets[look.sex % game::appearance_sex_count];
+	const auto action = static_cast<std::size_t>(subject.action());
+	const std::size_t frame = subject.animation_frame();
+	// EXACTLY draw_with_alpha, PLUS the second blit, PER LAYER. The order matters and is the whole reason
+	// this is not two loops: underwear draws over the body and hair over both, so a layer's sheen has to
+	// be laid down before the layer above covers it. Two passes would have added the body's chest through
+	// the underwear and the skull through the hair.
+	draw_character_layers(set, action, look, [&](sprite& layer, const color& tint)
+	{
+		layer.draw_tinted(m_target, frame, x, y, color{tint.r, tint.g, tint.b, alpha});
+		layer.draw_tinted_additive(m_target, frame, x, y, modulated(tint, modulate));
+	});
+}
+
+void player_renderer::draw_equipment_self_composite(const game::appearance& look,
+                                                    std::span<const equipped_visual> worn,
+                                                    std::uint8_t action_id, std::size_t frame, int x, int y,
+                                                    std::uint8_t facing, std::uint8_t alpha,
+                                                    const color& modulate)
+{
+	if (worn.empty())
+	{
+		return;
+	}
+	// the SAME filter and the SAME rank order draw_equipment uses - over_body_order is shared so a piece
+	// can never be treated at a facing where it is not drawn, or drawn in one order and treated in another
+	const std::size_t item_sprite = worn_item_sprite(look, action_id);
+	for (const equipped_visual* piece : over_body_order(worn, facing))
+	{
+		draw_worn_piece(*piece, item_sprite, frame, x, y, alpha, &modulate);
+	}
+}
+
+void player_renderer::draw_equipment_under_body_self_composite(const game::appearance& look,
+                                                               std::span<const equipped_visual> worn,
+                                                               std::uint8_t action_id, std::size_t frame,
+                                                               int x, int y, std::uint8_t facing,
+                                                               std::uint8_t alpha, const color& modulate)
+{
+	if (worn.empty())
+	{
+		return;
+	}
+	const bool cape_under = cape_behind_body(facing);
+	const bool weapon_under = weapon_behind_body(facing);
+	if (!cape_under && !weapon_under)
+	{
+		return; // nothing hides behind the body at this facing
+	}
+	// The sheen laid here on the part of the piece the body then covers is WIPED by the body's own opaque
+	// blit, which is exactly what should happen: only the sliver that pokes out past the body is on
+	// screen, and only that sliver keeps it. Drawing this after the body instead would have put a ghost
+	// of the blade across the character's chest.
+	const std::size_t item_sprite = worn_item_sprite(look, action_id);
+	for (const equipped_visual& piece : worn)
+	{
+		if ((is_cape(piece) && cape_under) || (is_weapon(piece) && weapon_under))
+		{
+			draw_worn_piece(piece, item_sprite, frame, x, y, alpha, &modulate);
+		}
+	}
 }
 
 } // namespace hb::client

@@ -123,9 +123,70 @@ public:
 	// stamp is what tells a light "a sprite is in front of you here", so anything missing from it is
 	// something light passes straight through. A shield or a drawn weapon reaches well outside the body's
 	// outline, and without this a lamp lit the far side of them.
+	//
+	// `blend` says how the colour meets what is already drawn, and is EXPLICIT AT EVERY CALL SITE rather
+	// than defaulted: a default argument on a virtual is bound to the STATIC type, so an override that
+	// disagreed with the base would silently do one thing through entity_renderer& and another through
+	// player_renderer&. There are three callers; naming the blend at each costs one word.
 	virtual void draw_silhouette(const hb::shared::game::entity& subject,
-	                             std::span<const equipped_visual> worn, int x, int y,
-	                             const color& tint) = 0;
+	                             std::span<const equipped_visual> worn, int x, int y, const color& tint,
+	                             tint_blend blend) = 0;
+
+	//=========================================================================================
+	//=========================================================================================
+	// THE SELF-COMPOSITE DRAWS - the status body treatment that can SEE the art it is treating
+	// (status_overlays.h, status_tint_model::self_composite; 1999's CSprite::PutTransSpriteRGB,
+	// reference/original/Client/Sprite.cpp:2520).
+	//
+	// Each of the three below is its ordinary counterpart above - draw_with_alpha, draw_equipment,
+	// draw_equipment_under_body - REPLACED, not followed, with one addition: every layer and every worn
+	// piece is re-drawn ADDITIVELY in its own art, modulated by `modulate` (rgb as a per-channel ratio
+	// over 255, alpha as the intensity of the added pass), immediately after that layer or piece is
+	// drawn. What lands is the sprite's own pixels added back over themselves: bright texels bloom, dark
+	// texels stay dark, and the art's internal contrast is AMPLIFIED rather than painted over. That is
+	// the difference between a sheen and a paint layer, and it is why a flat colour - alpha or additive -
+	// cannot produce it: a flat colour has no way to know what is underneath.
+	//
+	// THEY REPLACE RATHER THAN FOLLOW BECAUSE ADDITIVE BLENDING DOES NOT OCCLUDE. Run as one pass over a
+	// finished entity, a behind-the-body cape or weapon would add its own texels straight THROUGH the
+	// body that hides it - a ghost of the blade across the character's chest at three facings of eight -
+	// and the pants would ghost through the armour. Interleaved, the ordinary draw order does the
+	// occluding for us: each opaque blit covers both the pixels and the sheen of everything under it,
+	// and only the topmost art at a pixel contributes. That is exactly 1999's semantics, where the add
+	// was against the finished back buffer, reached without an offscreen render target.
+	//
+	// WHAT IT COVERS, against the flat silhouette it replaces: the body's THREE layers INCLUDING HAIR,
+	// which the white coverage bake never had (there is no bake for the hair layer), plus every worn
+	// piece. What a behind-the-body piece keeps is only the sliver the body does not cover - which is
+	// the correct answer rather than a compromise, because those are the only pixels of it on screen.
+	//
+	// `alpha` is the ordinary body/gear alpha (corpse fade x the status's own translucency) and is
+	// applied to the opaque half exactly as its counterpart applies it. It does NOT scale the added
+	// pass: the body goes faint, the sheen does not (spells.md 4.50 item 20).
+	//
+	// The base draws nothing for the two gear passes (creatures wear nothing separable). The body pass is
+	// pure: a renderer that could not re-draw its own art would silently drop every status tint.
+	virtual void draw_self_composite(const hb::shared::game::entity& subject, int x, int y,
+	                                 std::uint8_t alpha, const color& modulate) = 0;
+
+	virtual void draw_equipment_self_composite(const hb::shared::game::appearance& look,
+	                                           std::span<const equipped_visual> worn, std::uint8_t action,
+	                                           std::size_t frame, int x, int y, std::uint8_t facing,
+	                                           std::uint8_t alpha, const color& modulate)
+	{
+		static_cast<void>(modulate);
+		draw_equipment(look, worn, action, frame, x, y, facing, alpha);
+	}
+
+	virtual void draw_equipment_under_body_self_composite(const hb::shared::game::appearance& look,
+	                                                      std::span<const equipped_visual> worn,
+	                                                      std::uint8_t action, std::size_t frame, int x,
+	                                                      int y, std::uint8_t facing, std::uint8_t alpha,
+	                                                      const color& modulate)
+	{
+		static_cast<void>(modulate);
+		draw_equipment_under_body(look, worn, action, frame, x, y, facing, alpha);
+	}
 
 	// Feeds the entity its art's REAL per-action frame counts so its animation clock indexes the right
 	// direction block (call once, right after constructing a streamed entity). The base no-ops: a

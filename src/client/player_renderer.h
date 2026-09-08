@@ -12,6 +12,7 @@
 #include <span>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace hb::client
 {
@@ -52,12 +53,32 @@ public:
 	// The player's upright footprint. The body always; the worn gear too when `worn` is non-empty - see
 	// entity_renderer::draw_silhouette for why the two callers pass different things.
 	void draw_silhouette(const hb::shared::game::entity& subject, std::span<const equipped_visual> worn,
-	                     int x, int y, const color& tint) override;
+	                     int x, int y, const color& tint, tint_blend blend) override;
 
 	// Additive afterimage of the player at a captured pose (the dash trail): the layered body/underwear/
 	// hair drawn additively in their appearance colors at `alpha` intensity.
 	void draw_ghost(const hb::shared::game::appearance& look, std::uint8_t action, std::size_t frame, int x,
 	                int y, std::uint8_t alpha) override;
+
+	// THE SELF-COMPOSITE TRIO (entity_renderer for the model and why they interleave). Each is its
+	// ordinary counterpart with one addition: every layer, and every worn piece, is re-drawn ADDITIVELY in
+	// its own art immediately after it is drawn - so the next layer's opaque blit covers both the pixels
+	// and the sheen of the one below, and nothing shows through what hides it. HAIR IS INCLUDED here,
+	// unlike the flat silhouette these replace, because this walks the real layer list rather than a
+	// coverage bake that hair never had.
+	void draw_self_composite(const hb::shared::game::entity& subject, int x, int y, std::uint8_t alpha,
+	                         const color& modulate) override;
+
+	void draw_equipment_self_composite(const hb::shared::game::appearance& look,
+	                                   std::span<const equipped_visual> worn, std::uint8_t action,
+	                                   std::size_t frame, int x, int y, std::uint8_t facing,
+	                                   std::uint8_t alpha, const color& modulate) override;
+
+	void draw_equipment_under_body_self_composite(const hb::shared::game::appearance& look,
+	                                              std::span<const equipped_visual> worn,
+	                                              std::uint8_t action, std::size_t frame, int x, int y,
+	                                              std::uint8_t facing, std::uint8_t alpha,
+	                                              const color& modulate) override;
 
 private:
 	struct sex_set
@@ -80,8 +101,19 @@ private:
 
 	// draws one worn piece's model sheet at the shared body pose (no-op when it has no pak / no art here).
 	// `alpha` 255 is the plain opaque blit; anything less fades the piece with the body it belongs to.
+	//
+	// `modulate` non-null adds the SELF-COMPOSITE second blit of the same art immediately after the first
+	// (entity_renderer, the self-composite draws): the piece's own texels added back over themselves, per
+	// channel by modulate's rgb at modulate's alpha. A pointer rather than a zero-alpha colour because it
+	// is a private helper with three call sites and "there is no second pass" is the common one.
 	void draw_worn_piece(const equipped_visual& piece, std::size_t item_sprite, std::size_t frame, int x,
-	                     int y, std::uint8_t alpha);
+	                     int y, std::uint8_t alpha, const color* modulate = nullptr);
+
+	// The visibility filter + rank order draw_equipment and draw_equipment_self_composite share: the
+	// pieces that draw OVER the body at this facing, sorted into layer order. Both must apply exactly the
+	// same rules or a sheen would land on a piece that is not there, so there is one copy of them.
+	[[nodiscard]] std::vector<const equipped_visual*> over_body_order(std::span<const equipped_visual> worn,
+	                                                                  std::uint8_t facing) const;
 
 	// The equipment counterpart of sex_set::body_shadow: the white footprint bakes for one model's sheets,
 	// loaded from the SAME archive group its sprite_collection came from and keyed the same way, so a piece
@@ -94,7 +126,7 @@ private:
 	// same anchor. A footprint that disagrees with the art it stands for is worse than none, because it
 	// tells a light a sprite is somewhere there is nothing.
 	void stamp_worn_piece(const equipped_visual& piece, std::size_t item_sprite, std::size_t frame, int x,
-	                      int y, const color& tint);
+	                      int y, const color& tint, tint_blend blend);
 
 	// The body->underwear->hair character composite shared by draw() and draw_ghost(). `blit(sprite&,
 	// const color&)` paints one layer's sheet at the shared pose in that layer's appearance tint - draw()

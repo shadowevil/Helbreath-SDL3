@@ -109,6 +109,24 @@ struct status_overlay_fade
 	// The colour being painted, HELD AFTER THE STATUS IS GONE so the ebb has something to draw. Alpha 0
 	// with level 0 is "this entity has never had one", which is every entity most of the time.
 	color overlay{0, 0, 0, 0};
+	// HOW that colour is laid on, copied from the winning record for the same reason the colour is: the
+	// ebb outlives the status, so the model has to as well or a fading self-composite sheen would finish
+	// as an alpha wash.
+	status_tint_model model = status_tint_model::alpha;
+	// THE `replace` MODEL'S SIGNED PER-CHANNEL OFFSET, at full strength - the draw scales it by
+	// `overlay.a` and by `level`. Copied for the same reason everything else here is: the ebb runs after
+	// the record is gone, and an offset that reverted to zero mid-fade would snap the body back.
+	int offset_r = 0;
+	int offset_g = 0;
+	int offset_b = 0;
+	// DOES THE BODY STILL CAST ITS SHADOW. Unlike everything else on this struct it does NOT ride the
+	// fade: a shadow cannot be drawn 40% of the way, and cross-fading one would be a second treatment
+	// nobody authored. It flips with the winning record and flips back when the fade has fully ebbed,
+	// which is the same instant the rest of this struct is reset.
+	bool casts_shadow = true;
+	// HOW SOLID THE BODY IS at level 1 (opaque_body_alpha = untouched). The drawn alpha is interpolated
+	// between opaque and this by `level`, so the translucency arrives and leaves on the colour's ramp.
+	std::uint8_t body_alpha = opaque_body_alpha;
 	int priority = 0;                // the winning status's priority, to decide a mid-fade swap
 	std::uint16_t status_id = 0;     // which status this colour came from (0 = none)
 	float level = 0.0f;              // 0 = invisible, 1 = the authored alpha. Multiplies overlay.a.
@@ -258,6 +276,11 @@ public:
 	// mark_local_player_dead - so the hook exercises the real death path instead of faking its result.
 	// False when the world link cannot carry the request (local test, or not entered yet).
 	[[nodiscard]] bool agent_debug_kill() override;
+	// Agent-bridge status body-visual preview: latch one statuses.json record on to the local body and
+	// hold it (empty name = release). It writes ONE pointer; the fade, the blend, the translucency and
+	// the draw are all the shipping path, which is the point - a preview that used a second draw would
+	// prove nothing about the one players see. See screen::agent_preview_status.
+	[[nodiscard]] bool agent_preview_status(std::string_view internal_name) override;
 	// Agent-bridge widget discovery: the open dialog windows FIRST (front to back, via dialog_manager)
 	// and then this screen's own HUD - the action-grid cells and the stance toggle - so the reported
 	// list is in the order handle_event resolves a click. The HUD rects are mapped out of the bar's
@@ -380,6 +403,25 @@ private:
 		// resolving it means a cache lookup per status per entity, and the entity's status set is not
 		// reachable from a draw_item at all - the draw sees the entity, not the record holding it.
 		color status_tint{0, 0, 0, 0};
+		// WHICH DRAW MODEL lays it on (status_overlays.h, status_tint_model). Carried per item because two
+		// entities on screen can be under different statuses, and therefore different models, in the same
+		// frame - so this cannot be read once for the frame.
+		status_tint_model status_tint_mode = status_tint_model::alpha;
+		// THE `replace` MODEL'S OFFSET, already scaled through the record's strength and the fade - the
+		// draw applies it and does no arithmetic of its own. Three ints rather than a colour because the
+		// values are SIGNED: a colour cannot carry the -50 that pulls 1999's frozen red down.
+		int status_offset_r = 0;
+		int status_offset_g = 0;
+		int status_offset_b = 0;
+		// Does this entity cast its projected shadow this frame (statuses.json `casts_shadow`; 1999 drops
+		// it for an invisible body, Game.cpp:8615). Read by the SHADOW pass, which runs long before the
+		// body draw, which is why it is resolved on to the item rather than looked up down there.
+		bool status_casts_shadow = true;
+		// HOW SOLID THE ENTITY IS DRAWN, already resolved through the fade (spells.md 4.50 item 20).
+		// opaque_body_alpha is "untouched", which is every renderable that is not an entity and every
+		// entity carrying no translucent status. It MULTIPLIES with the corpse fade rather than replacing
+		// it, so an invisible player who dies still fades out to nothing.
+		std::uint8_t status_body_alpha = opaque_body_alpha;
 	};
 
 	// THE STATUS AURA: a looping ring under an entity for as long as the server says the status is on it
@@ -494,6 +536,23 @@ private:
 	// The colour that fade paints RIGHT NOW - the held overlay with its alpha scaled by `level`. Alpha 0
 	// means "draw nothing", which is both "no status" and "the ebb has finished".
 	[[nodiscard]] static color status_tint_of(const status_overlay_fade& fade);
+	// THE `replace` MODEL'S OFFSET RIGHT NOW - the held triple scaled by the record's own strength
+	// (`overlay.a`) and by `level`. All zero means "shift nothing", which is every model but `replace`
+	// and every entity carrying no status. Three out-parameters rather than a returned colour because
+	// the values are SIGNED and a colour cannot hold a negative channel.
+	static void status_offsets_of(const status_overlay_fade& fade, int& out_r, int& out_g, int& out_b);
+	// HOW SOLID THE BODY IS DRAWN right now - opaque eased toward the winning record's authored
+	// body_alpha by the same `level` the colour rides, so an Invisibility dissolves in over its fade
+	// instead of the body blinking to translucent the instant the status lands (spells.md 4.50 item 20).
+	// Returns opaque_body_alpha whenever no translucent status is on the entity, which is the common case.
+	[[nodiscard]] static std::uint8_t status_body_alpha_of(const status_overlay_fade& fade);
+#ifdef DEF_CLAUDE_TESTING
+	// The held preview's own ramp, standing in for advance_status_overlay on the local body while a
+	// preview is latched. It seeds the same fields the real resolution seeds and eases `level` toward 1
+	// at the record's own fade_in - so what is on screen is the shipping fade with the shipping colour,
+	// and only the SOURCE of the winning record differs.
+	void advance_status_preview(status_overlay_fade& fade, double step_seconds) const;
+#endif
 	// The SHADOW FIELD, drawn from that list. It goes into the LIGHT buffer, not the world: a shadow is
 	// the absence of light, not dark paint on the ground, and only a shadow that removes a specific
 	// light's contribution can be filled back in by a different light standing over it.
@@ -539,14 +598,22 @@ private:
 	// Overlays a player's worn equipment on the body (over the same foot anchor). Takes the already-resolved
 	// world models (build_worn output) so the caller resolves them once and shares the list with the under pass.
 	// `alpha` fades the gear with the body, so a fading corpse keeps what it was wearing.
+	//
+	// `self_composite` non-null runs the SELF-COMPOSITE variant instead: each piece's own art added back
+	// over itself in that colour, per piece and in draw order, so the status sheen reaches the gear without
+	// a hidden piece ghosting through the one over it (entity_renderer, the self-composite draws).
 	void draw_player_equipment(const hb::shared::game::entity& subject,
 	                           std::span<const equipped_visual> worn, int x, int y,
-	                           std::uint8_t alpha = entity_opaque_alpha);
+	                           std::uint8_t alpha = entity_opaque_alpha,
+	                           const color* self_composite = nullptr);
 	// Draws the behind-the-body equipment (a cape when facing the camera) BEFORE the body, so the body then
-	// occludes it. Same worn list as draw_player_equipment; the two bracket the body draw.
+	// occludes it. Same worn list as draw_player_equipment; the two bracket the body draw. `self_composite`
+	// as above - and this is the call that must run BEFORE the body, so the body's own opaque blit wipes the
+	// sheen off the part of the piece it covers and only the visible sliver keeps it.
 	void draw_player_equipment_under(const hb::shared::game::entity& subject,
 	                                 std::span<const equipped_visual> worn, int x, int y,
-	                                 std::uint8_t alpha = entity_opaque_alpha);
+	                                 std::uint8_t alpha = entity_opaque_alpha,
+	                                 const color* self_composite = nullptr);
 	// Resolves a worn-item snapshot to the world models to overlay (skips pieces with no model pak).
 	std::vector<equipped_visual> build_worn(std::span<const panel_item> equipped) const;
 	// The worn list an item's worn_index points at, or an empty span for anything that has none.
@@ -1858,6 +1925,16 @@ private:
 	// the local body's own overlay fade + status revision - the two fields remote_entity carries, for the
 	// one entity that is not in m_remote_entities
 	status_overlay_fade m_player_status_fade;
+#ifdef DEF_CLAUDE_TESTING
+	// THE HELD AGENT PREVIEW (agent_preview_status): a borrowed pointer into m_status_overlays' map,
+	// which never erases, so it stays valid for the life of the screen. nullptr - the only state a
+	// release build can be in, because nothing sets it there - means "resolve the local body from the
+	// server's list", which is every real session.
+	const status_overlay* m_agent_preview_overlay = nullptr;
+	// Which record that is, so the reply and the log can name it back. Held separately rather than
+	// searched for, because the map is keyed by name and the value carries none.
+	std::string m_agent_preview_status_name;
+#endif
 	std::uint32_t m_player_statuses_revision = 0;
 	// When the last entity_status_effects for the local player was TAKEN DELIVERY OF. Every countdown
 	// derived from that message is an absolute deadline measured from here rather than a value stepped

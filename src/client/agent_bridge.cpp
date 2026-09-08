@@ -847,6 +847,37 @@ bool agent_bridge::run_command(const std::string& cmd, const json& request, cons
 			error = "kill_player needs an entered world with a live server connection";
 		}
 	}
+	// STATUS BODY-VISUAL PREVIEW. Paint the body treatment data/statuses.json authors for a status on to
+	// the local player and HOLD it; `{"status": ""}` releases it. It exists because a body visual and the
+	// status that applies it land in different change sets - Berserk and Invisibility are client render
+	// work (spells.md 4.50 items 18 and 20) whose server statuses are not seeded - so without this the
+	// only way to look at a finished treatment is to wait for someone else's work.
+	//
+	// IT IS A RENDER PREVIEW, NOT A FAKE STATUS. Nothing is sent, nothing is applied, no gate and no icon
+	// changes, and no other client sees a thing: it substitutes ONE record into the local body's overlay
+	// fade and then the ordinary shipping draw runs. So what it proves is exactly the pixels a real
+	// status would produce, and nothing about whether the status works.
+	else if (cmd == "preview_status")
+	{
+		std::string status;
+		if (!read_arg(args, "status", std::string{}, status, error))
+		{
+			return true;
+		}
+		if (active_game.agent_preview_status(status))
+		{
+			result["status"] = status;
+			result["held"] = !status.empty();
+		}
+		else
+		{
+			// the two failures are worth telling apart at the caller, and the message is the only place
+			// they can be: an empty name always succeeds, so a failure is one of these two
+			error = "preview_status needs an entered world and a status that authors a body treatment "
+			        "in data/statuses.json: " +
+			        status;
+		}
+	}
 	// WIDGET DISCOVERY. The active screen (dialogs first, front to back) enumerates the controls it is
 	// showing, in the LOGICAL space a click takes. ui_width / ui_height ride along because the same
 	// report means different things at different view sizes, and a caller that cached a report across a

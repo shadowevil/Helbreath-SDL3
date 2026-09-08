@@ -86,7 +86,16 @@ nlohmann::json default_config()
 		  // a traveler neither attacks nor is attacked by a player, and a civilian neither deals nor
 		  // takes damage from an enemy-faction player (a criminal is exempt - an open target is open
 		  // to everyone). Creature combat is untouched by both.
-		  {"pvp", {{"traveler_immunity", true}, {"civilian_immunity", true}}}}},
+		  {"pvp", {{"traveler_immunity", true}, {"civilian_immunity", true}}},
+		  // spell-outcome dials the spell catalog has no column for (see combat_config.h spell_tuning):
+		  // how many summons one caster may hold and how long an un-authored one lasts, and what fraction
+		  // of max HP a resurrected player stands up with plus how long the consent prompt stands. Each was
+		  // a C++ constant until 2026-09-08 and each answers "could this be a balance dial?" with yes.
+		  {"spells",
+		   {{"summon_max_per_caster", 3},
+		    {"summon_default_lifetime_ms", 60000},
+		    {"resurrect_hp_fraction", 0.5},
+		    {"resurrect_offer_ms", 30000}}}}},
 		// leveling: a smooth power curve bracket(L) = base * L^exponent * curve_factor (per-level requirement)
 		// + a separate reward multiplier. curve_factor scales the requirement, gained_factor the exp per kill -
 		// both 1.0 = neutral. Per-creature exp is now DERIVED FROM STATS and authored in world.db (effort-to-kill,
@@ -138,7 +147,7 @@ nlohmann::json default_config()
 // In-process self-test of the spawn-validation and reservation logic (no networking, no
 // seeded characters needed). The DB-backed preload path is exercised end-to-end by the
 // handoff integration test instead.
-bool run_self_test(const map_service& maps)
+bool run_self_test(const map_service& maps, const spell_service& spells)
 {
 	bool ok = true;
 	const auto check = [&ok](bool condition, const char* what)
@@ -305,6 +314,51 @@ bool run_self_test(const map_service& maps)
 	// read to a later reader as something nobody had got round to filling in.
 	check(world_runtime::self_test_status_tick_readout(), "periodic status tick damage readout");
 
+	// THE FOUR ACTION GATES' COMPOSITION. Hold Person, Paralyze and Inhibition Casting (spells.md 4.50
+	// items 15, 16, 19) are entirely DATA on gates that already existed, so the only thing code can get
+	// wrong about them is the fold - and a fold that lost a gate would read in play as "paralyze lets you
+	// swing sometimes", which a session rationalises as lag. It is also the only way to reach a two-status
+	// case at all: none of the three shares an exclusive_group and no seeded pair overlaps.
+	check(world_runtime::self_test_status_gate_composition(), "status action gate composition");
+
+	// BREAKS-ON-DAMAGE (world.db 0096), which is the ONE column separating Hold Person from Paralyze - a
+	// longer breakable hold from a shorter absolute one. Its harmful case is the one a session sees; the
+	// two that go wrong are invisible. A heal that broke a hold would make every healer an accidental
+	// Cancellation, and a ZERO delta that broke one would let a player mime a punch to free an ally, since
+	// a peace-stance swing and a swing in a no-damage zone both take this path and land nothing.
+	check(world_runtime::self_test_damage_break_rule(), "status breaks-on-damage rule");
+
+	// BERSERK'S DAMAGE OUTPUT FACTOR, whose failure modes are all numbers that are merely close. The
+	// identity at 1.0 is the acceptance test for the read having been added at all: every status seeded
+	// today leaves the column at its default, so if a factor of exactly 1.0 is not byte-for-byte the input
+	// then every swing and every spell in the game moved on the day this shipped.
+	check(world_runtime::self_test_damage_output_composition(spells),
+	      "status damage output factor composition");
+
+	// THE NO-DAMAGE-ZONE GATE'S TRUTH TABLE, and specifically the row that never worked:
+	// `spells.castable_in_no_damage_zone` was migrated in world.db 0081, seeded on eleven rows, and read
+	// by nothing at all. Unreachable in play from both ends - all 79 maps allow damage and no compiled map
+	// carries a nodamage tile - so nothing but a self-test can tell the two answers apart.
+	check(world_runtime::self_test_no_damage_zone_gate(), "spell no-damage-zone gate and its exemption");
+
+	// RESURRECTION'S ELIGIBILITY RULE (spells.md 4.50 item 8). Every answer it gives is invisible from
+	// both ends of the spell: the cast puts a question to somebody ELSE'S client, so a refusal and a
+	// prompt that nobody answered look identical to the caster, and a term quietly dropped here would show
+	// up as a player standing up somewhere they should not have with nothing anywhere saying why. It is
+	// also the gate on the only state change in this server that raises the dead OFF a town spawn - and
+	// its "living target" term is what stops the spell being a way to pop a dialog on any player near you.
+	// The last assertion pins an ABSENCE: there is no faction term and there must not become one.
+	check(world_runtime::self_test_resurrect_eligibility(), "resurrection eligibility rule");
+
+	// THE OUTCOME BOOT VALIDATOR'S TABLE. It turns an authoring mistake into a boot warning instead of a
+	// silent nothing at cast time, and nothing in a running game can tell "the row was dropped and logged"
+	// from "the row was never authored" - so a rule that quietly stopped firing restores exactly the class
+	// of bug the validator exists to catch. The `none` kind is now the one CONDITIONAL rule in it (a
+	// cosmetic outcome that draws is legal; one that draws nothing is not), it was relaxed to unblock a
+	// single spell, and an unconditional re-tightening would compile, pass every other check, and delete a
+	// firework (spells.md 4.50 item 4).
+	check(spell_service::self_test_outcome_validator(), "spell outcome boot validator table");
+
 	log::info("world self-test {}", ok ? "PASSED" : "FAILED");
 	return ok;
 }
@@ -425,7 +479,7 @@ int run(int argc, char** argv)
 #ifdef DEF_CLAUDE_TESTING
 	if (self_test)
 	{
-		return run_self_test(maps) ? 0 : 1;
+		return run_self_test(maps, spells) ? 0 : 1;
 	}
 #endif
 

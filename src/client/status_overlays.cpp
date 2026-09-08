@@ -26,6 +26,48 @@ constexpr std::string_view manifest_path = "data/statuses.json";
 constexpr std::string_view anchor_ground = "ground";
 constexpr std::string_view anchor_overhead = "overhead";
 
+// The five spellings `blend` accepts, matching status_overlays.h's status_tint_model. `alpha` is the
+// default and what a record authored before the others existed keeps; `replace`, `composite` and
+// `translucent` are the three 1999 draw models. An unknown spelling is reported rather than silently
+// taken as alpha, for the same reason a mistyped anchor is: the wrong one still draws something, and a
+// status drawn by the wrong model looks like a bug in the model rather than a typo in the file.
+constexpr std::string_view blend_alpha = "alpha";
+constexpr std::string_view blend_additive = "additive";
+constexpr std::string_view blend_replace = "replace";
+constexpr std::string_view blend_composite = "composite";
+constexpr std::string_view blend_translucent = "translucent";
+
+// A `replace` record's signed per-channel offset, authored as [dr, dg, db] in 0-255 steps.
+constexpr std::size_t offset_channel_count = 3;
+constexpr int min_channel_offset = -255;
+constexpr int max_channel_offset = 255;
+
+// The authored spelling of a parsed model, for the load log - so a record's line says which of the five
+// it actually landed on rather than which one it asked for.
+[[nodiscard]] std::string_view spelling_of(status_tint_model model)
+{
+	switch (model)
+	{
+	case status_tint_model::additive:
+		return blend_additive;
+	case status_tint_model::replace:
+		return blend_replace;
+	case status_tint_model::composite:
+		return blend_composite;
+	case status_tint_model::translucent:
+		return blend_translucent;
+	case status_tint_model::alpha:
+		break;
+	}
+	return blend_alpha;
+}
+
+// The authored `body_alpha` range. It is an 8-bit alpha like every other in the client, so the bounds are
+// the type's own; they are named because a value outside them is a typo worth reporting rather than
+// clamping in silence - a "body_alpha": 1000 meant something the author will not get.
+constexpr int min_body_alpha = 0;
+constexpr int max_body_alpha = 255;
+
 // An "overlay" is authored as [r, g, b, a]; alpha is required rather than defaulted, because it is the
 // strength knob and a silent 255 would flatten the entity to a solid cutout.
 constexpr std::size_t overlay_channel_count = 4;
@@ -98,6 +140,78 @@ bool status_overlays::load(asset_archives& archives)
 			entry.overlay = color{channel_of(*found, channel_r), channel_of(*found, channel_g),
 			                      channel_of(*found, channel_b), channel_of(*found, channel_a)};
 		}
+		// WHICH DRAW MODEL - see status_overlay::model and status_tint_model.
+		const std::string blend = record.value("blend", std::string{blend_alpha});
+		if (blend == blend_additive)
+		{
+			entry.model = status_tint_model::additive;
+		}
+		else if (blend == blend_replace)
+		{
+			entry.model = status_tint_model::replace;
+		}
+		else if (blend == blend_composite)
+		{
+			entry.model = status_tint_model::composite;
+		}
+		else if (blend == blend_translucent)
+		{
+			entry.model = status_tint_model::translucent;
+		}
+		else if (blend != blend_alpha)
+		{
+			log::warning("statuses: '{}' names an unknown blend '{}' - kept at '{}'", name, blend,
+			             blend_alpha);
+		}
+		// THE `replace` OFFSET - [dr, dg, db], SIGNED, in 0-255 steps. Optional, because only one of the
+		// five models reads it; a record that authors it under another model is not an error either, since
+		// the numbers are inert there and deleting them would lose a tuning someone wrote down.
+		const auto offsets = record.find("offset");
+		if (offsets != record.end())
+		{
+			if (!offsets->is_array() || offsets->size() < offset_channel_count)
+			{
+				log::warning("statuses: '{}' authors a malformed offset (want [dr,dg,db]) - skipped", name);
+				continue;
+			}
+			const int channels[offset_channel_count] = {(*offsets)[0].get<int>(), (*offsets)[1].get<int>(),
+			                                            (*offsets)[2].get<int>()};
+			bool in_range = true;
+			for (const int channel : channels)
+			{
+				if (channel < min_channel_offset || channel > max_channel_offset)
+				{
+					// out of range is REPORTED AND DROPPED rather than clamped, exactly as body_alpha is:
+					// a number outside the channel range was not a shift the author was reaching for, and
+					// clamping it would hide the typo behind a value that looks deliberate
+					log::warning("statuses: '{}' authors offset channel {} outside {}..{} - offset dropped",
+					             name, channel, min_channel_offset, max_channel_offset);
+					in_range = false;
+					break;
+				}
+			}
+			if (in_range)
+			{
+				entry.offset_r = channels[0];
+				entry.offset_g = channels[1];
+				entry.offset_b = channels[2];
+			}
+		}
+		// DOES THE BODY STILL CAST ITS SHADOW - 1999 drops it while invisible (Game.cpp:8615).
+		entry.casts_shadow = record.value("casts_shadow", true);
+		// HOW SOLID THE ENTITY IS DRAWN under it. Out of range is reported and DROPPED back to opaque
+		// rather than clamped: a number outside 0-255 was not a strength the author was reaching for, and
+		// clamping 1000 to 255 would hide the typo behind exactly the value that looks correct.
+		const int authored_body_alpha = record.value("body_alpha", static_cast<int>(opaque_body_alpha));
+		if (authored_body_alpha < min_body_alpha || authored_body_alpha > max_body_alpha)
+		{
+			log::warning("statuses: '{}' authors body_alpha {} outside {}-{} - kept opaque", name,
+			             authored_body_alpha, min_body_alpha, max_body_alpha);
+		}
+		else
+		{
+			entry.body_alpha = static_cast<std::uint8_t>(authored_body_alpha);
+		}
 		const std::string anchor = record.value("aura_anchor", std::string{anchor_ground});
 		if (anchor == anchor_overhead)
 		{
@@ -108,13 +222,14 @@ bool status_overlays::load(asset_archives& archives)
 			log::warning("statuses: '{}' names an unknown aura_anchor '{}' - kept at '{}'", name, anchor,
 			             anchor_ground);
 		}
-		if (entry.overlay.a == 0 && entry.aura_anchor == status_aura_anchor::ground)
+		if (!entry.treats_body() && entry.aura_anchor == status_aura_anchor::ground)
 		{
 			// A record that authors NOTHING is the one shape that is always a mistake: it changes no
 			// pixel, and the file exists for nothing else. Say which status rather than dropping it
 			// quietly, because a status with no visible treatment is otherwise indistinguishable from a
-			// status whose entry was never read.
-			log::warning("statuses: '{}' authors neither an overlay nor an aura anchor - skipped", name);
+			// status whose entry was never read. TREATS_BODY, not overlay.a: a record that only makes the
+			// entity translucent still changes every pixel of it and is not empty.
+			log::warning("statuses: '{}' authors no body treatment and no aura anchor - skipped", name);
 			continue;
 		}
 		entry.priority = record.value("priority", 0);
@@ -123,9 +238,11 @@ bool status_overlays::load(asset_archives& archives)
 		entry.fade_out_seconds =
 			std::max(min_fade_ms, record.value("fade_out_ms", default_fade_out_ms)) / milliseconds_per_second;
 		m_overlays.insert_or_assign(name, entry);
-		log::debug("status '{}': rgba({},{},{},{}) priority {} fade {:.0f}/{:.0f} ms, aura {}", name,
-		           entry.overlay.r, entry.overlay.g, entry.overlay.b, entry.overlay.a, entry.priority,
-		           entry.fade_in_seconds * milliseconds_per_second,
+		log::debug("status '{}': {} rgba({},{},{},{}) offset({},{},{}) body_alpha {} shadow {} "
+		           "priority {} fade {:.0f}/{:.0f} ms, aura {}",
+		           name, spelling_of(entry.model), entry.overlay.r, entry.overlay.g, entry.overlay.b,
+		           entry.overlay.a, entry.offset_r, entry.offset_g, entry.offset_b, entry.body_alpha,
+		           entry.casts_shadow, entry.priority, entry.fade_in_seconds * milliseconds_per_second,
 		           entry.fade_out_seconds * milliseconds_per_second,
 		           entry.aura_anchor == status_aura_anchor::overhead ? anchor_overhead : anchor_ground);
 	}

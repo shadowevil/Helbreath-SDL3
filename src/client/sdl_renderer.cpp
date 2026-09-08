@@ -1736,6 +1736,53 @@ void sdl_renderer::draw_tinted_additive(const texture& source_texture, const rec
 	SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
 }
 
+void sdl_renderer::draw_tinted_subtractive(const texture& source_texture, const rect& source, int dest_x,
+                                           int dest_y, const color& tint)
+{
+	// dst = dst - src * src_alpha, per channel, clamped at zero by the hardware.
+	//
+	// IT IS REV_SUBTRACT, NOT SUBTRACT, and the two are the opposite way round from what the names
+	// suggest: SDL defines SDL_BLENDOPERATION_SUBTRACT as `src - dst` and REV_SUBTRACT as `dst - src`.
+	// Composing the wrong one is not a subtle error - `src - dst` INVERTS the sprite (a cold offset came
+	// out orange, a green one magenta) and, because a transparent source pixel contributes zero, it wipes
+	// the whole blit rectangle to black around the art. Both were on screen before this comment existed.
+	//
+	// The SOURCE factor carries the coverage and the DESTINATION factor is ONE, so what lands is the tint
+	// colour taken out of the framebuffer in proportion to how much of the pixel the texture covers - and
+	// a fully transparent source leaves `dst - 0`, which is the untouched pixel.
+	if (m_sub_blend == 0)
+	{
+		m_sub_blend = static_cast<std::uint32_t>(SDL_ComposeCustomBlendMode(
+		    SDL_BLENDFACTOR_SRC_ALPHA, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_REV_SUBTRACT,
+		    SDL_BLENDFACTOR_ZERO, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_ADD));
+	}
+	SDL_Texture* native = to_sdl(source_texture).get_native();
+	if (!SDL_SetTextureBlendMode(native, static_cast<SDL_BlendMode>(m_sub_blend)))
+	{
+		// NOTHING is drawn, deliberately. The texture would keep BLEND and stamp the tint OPAQUELY over the
+		// sprite, which is not a weaker version of taking light out - it is a solid colour where the art
+		// used to be. A status that loses half its treatment still reads as that status; one that gains a
+		// flat silhouette reads as a rendering fault.
+		if (!m_sub_blend_unsupported)
+		{
+			m_sub_blend_unsupported = true;
+			log::warning("subtractive blend unsupported by '{}'; a status model's down-shift is skipped",
+			             get_backend_name());
+		}
+		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND);
+		return;
+	}
+	SDL_SetTextureColorMod(native, tint.r, tint.g, tint.b);
+	SDL_SetTextureAlphaMod(native, tint.a);
+	const SDL_FRect source_rect{static_cast<float>(source.x), static_cast<float>(source.y),
+	                            static_cast<float>(source.width), static_cast<float>(source.height)};
+	SDL_FRect dest_rect{static_cast<float>(dest_x), static_cast<float>(dest_y),
+	                    static_cast<float>(source.width), static_cast<float>(source.height)};
+	apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
+	SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
+	SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
+}
+
 void sdl_renderer::draw_tinted_scaled(const texture& source_texture, const rect& source, float dest_x,
                                       float dest_y, float dest_width, float dest_height, const color& tint,
                                       bool snap)

@@ -182,6 +182,17 @@ enum class message_id : std::uint16_t
 	chat_message = 0x00EF,         // server: someone said this - to everyone entitled to hear it, sender included
 	chat_rejected = 0x00F0,        // server: your line was refused, and why
 	debug_kill_request = 0x00F1,   // client: kill me (DEF_CLAUDE_TESTING on BOTH sides; see the struct)
+	// RESURRECTION CONSENT + THE SCAN ANSWER (design/plans/spells.md 4.50 item 8 and 4.60; frozen with
+	// the client 2026-09-08). Both were designed with their resolvers and deliberately left unsent until
+	// the shapes were agreed, because a one-sided packet breaks a running game with nothing on screen.
+	//
+	// Ids MEASURED free against this enum on 2026-09-08: the assigned run stopped at 0x00F1 and the next
+	// assignment is 0x0100, so 0x00F2-0x00FF were unused AT THAT MOMENT. (0x00BA stays permanently dead -
+	// see the spell block above.) That is a measurement with a date, not a property of the enum: re-take
+	// it before trusting it.
+	resurrect_offer = 0x00F2,  // server -> the DEAD player ALONE: <caster> offers to raise you; answer within
+	resurrect_answer = 0x00F3, // client: my answer to the standing offer (yes / no)
+	spell_scan_result = 0x00F4, // server -> the CASTER ALONE: this entity's hp and mp, as raw numbers
 	// internal login <-> world server channel (never sent by clients)
 	preload_request = 0x0100,
 	preload_response = 0x0101,
@@ -1910,6 +1921,30 @@ enum class notice_code : std::uint16_t
 	                        //
 	                        // AN AIM REFUSAL, so the arm is held and the wind-up is not charged twice: the
 	                        // recovery is a toggle and a second click, not a different tile.
+	status_forbids = 21,    // A STATUS EFFECT ON YOU REFUSES THIS ACTION (design/plans/spells.md 4.50
+	                        // items 15/16/19). The three action gates on `status_effects` -
+	                        // `blocks_cast` (Inhibition Casting), `blocks_attack` and `blocks_pickup` -
+	                        // all refused SILENTLY until this code existed, because the frozen set had no
+	                        // "a status is stopping you" value and every near neighbour said something
+	                        // untrue: cast_interrupted claims a cast was broken off (and DISARMS the
+	                        // client), item_gone claims the item vanished, and int_too_low blames a stat.
+	                        // A silent refusal is the same class of fault as damage with no number over
+	                        // it - the mechanic works and the player concludes it does not.
+	                        //
+	                        // ONE VALUE FOR ALL THREE GATES, named for the RULE the way safe_mode_forbids
+	                        // is. The player already knows WHICH action they just attempted (they made
+	                        // the request), and WHICH status is answered by their own icon bar and its pie
+	                        // timer (spells.md 4.53) - which no per-action code would answer either. A
+	                        // fourth gate added later inherits this code instead of needing a number.
+	                        //
+	                        // WHAT IT DOES TO AN ARMED CAST IS DECIDED BY THE CLIENT'S OWN ARM STATE, and
+	                        // that is what lets one code serve two opposite cast refusals:
+	                        //   armed    - the ARM gate refused; the server armed NOTHING, so disarm.
+	                        //   released - the RELEASE gate refused; the server still HOLDS the arm and
+	                        //              nothing was spent, so go back to armed (an aim refusal).
+	                        //   none     - an attack or a pickup refusal; there is no cast to fix.
+	                        // Both server sites are exact about which state they leave behind, so the two
+	                        // can never disagree.
 };
 
 // Server -> client: a brief reason an action was rejected (drop onto a full tile, pickup with a full bag,
@@ -2465,6 +2500,93 @@ struct ground_field_vanished
 
 	[[nodiscard]] message serialize() const;
 	[[nodiscard]] static std::optional<ground_field_vanished> deserialize(const message& received);
+};
+
+//============================================================================
+// resurrection consent (design/plans/spells.md 4.50 item 8; frozen with the client 2026-09-08)
+//============================================================================
+
+// Server -> the DEAD player ALONE, NEVER BROADCAST. Resurrection is *"a request revive not a forced
+// revive"* (the user), so the cast puts a QUESTION on the target's screen and the answer is theirs. The
+// caster is told nothing: they watch the body stand up or they do not, which is the whole of what a
+// refusal and an unanswered prompt have in common, and telling them apart is not information the spell
+// owes anybody.
+//
+// A SECOND OFFER REPLACES THE FIRST server-side, so the client replaces the dialog rather than queueing:
+// the newest offer's caster is the one most likely still standing there. Refusing a second offer instead
+// would turn one cast on a body into a LOCK on it, which is a griefing route rather than a rule.
+struct resurrect_offer
+{
+	static constexpr message_id id = message_id::resurrect_offer;
+
+	std::uint32_t caster_id = 0; // for the dialog line and for anchoring it to the caster's sprite
+	// RAW, and that is the rule rather than an oversight: a character name is SERVER-AUTHORED content and
+	// travels as the internal name, resolved (or shown raw) by the client. Never pre-localized here.
+	std::string caster_name; // <= character_name_size
+	// HOW LONG THE OFFER STANDS, from the moment it was sent. A DISPLAY HINT for the dialog's countdown -
+	// the server sweeps the offer itself and an answer to a lapsed one is dropped, so the client must not
+	// treat this as the authority on whether the offer is still live.
+	//
+	// u32 AND NOT u16, deliberately. 30000 fits a u16 today and that is EXACTLY the reasoning that shipped
+	// entity_status_effects' remaining_ms as a u16 and made every status past ~65 s report a wrong
+	// countdown (design/plans/spells.md 4.41); the ground-field times are u32 for the same reason. The two
+	// extra bytes cost nothing next to being wrong, and the value is now a config dial that can be raised.
+	std::uint32_t expires_ms = 0;
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<resurrect_offer> deserialize(const message& received);
+};
+
+// Client -> server: my answer. `accept != 0` raises the player WHERE THEY LIE (never their recall point);
+// 0 clears the offer and nothing happens.
+//
+// IT NAMES NO OFFER, and it does not have to: the session says who is answering and the server holds
+// exactly one standing offer per dead player. An answer naming no standing offer is DROPPED AND LOGGED -
+// the 1999 server treated the same shape as a hack and disconnected for it (Game.cpp:46868); our rule for
+// a forged client message is the silent drop plus a log, so a modified client learns nothing.
+struct resurrect_answer
+{
+	static constexpr message_id id = message_id::resurrect_answer;
+
+	std::uint8_t accept = 0; // 0 = no, 1 = yes (any non-zero is a yes)
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<resurrect_answer> deserialize(const message& received);
+};
+
+//============================================================================
+// the Scan answer (design/plans/spells.md 4.60; frozen with the client 2026-09-08)
+//============================================================================
+
+// Server -> the CASTER ALONE, NEVER BROADCAST. A SNAPSHOT taken at the moment the beat resolved, not a
+// subscription: nothing re-sends it when the target's hp moves afterwards, and the client must render it
+// as a reading rather than as a bar it keeps up to date.
+//
+// 4.60 originally concluded the spell needed NO new message, because 1999 answered down its ordinary
+// client-message channel (Game.cpp:19379-19398). The caster-only, snapshot half of that reasoning holds
+// and is what this message implements; the CHANNEL is what does not exist here. action_notice is a bare
+// u16 code with no payload, and chat_message carries free text - which would mean composing
+// " Player: %s HP:%d MP:%d." server-side, exactly the pre-resolved localized string our rule forbids.
+// 1999 had no such rule to violate. So the VALUES ride and the client composes them from a lang.json
+// template.
+//
+// target_name is VARIABLE-LENGTH rather than a padded character_name_size field, because it is either a
+// character's name OR a creature's internal_name - and a creature name is not bounded by the player-name
+// cap. RAW in both cases: server-authored content resolved by the client's content cache, or shown raw.
+struct spell_scan_result
+{
+	static constexpr message_id id = message_id::spell_scan_result;
+
+	std::uint32_t target_id = 0;
+	std::string target_name;
+	// SIGNED, matching entity_hp and vitals_update rather than narrowing here. A pool is never negative
+	// in practice, but every other vitals message on this wire is i32 and one that disagreed would be the
+	// odd reader out on the day something does go below zero.
+	std::int32_t hp = 0, max_hp = 0;
+	std::int32_t mp = 0, max_mp = 0;
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<spell_scan_result> deserialize(const message& received);
 };
 
 //============================================================================

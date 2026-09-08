@@ -202,6 +202,23 @@ enum class outcome_kind : std::uint16_t
 	// THE RESOLVER'S ONLY ENTRY IS `kind == place_field`, so a world.db that has the five columns but no
 	// row carrying 12 places nothing. Schema may therefore land ahead of this binary safely.
 	place_field = 12,
+	// ASK THE SERVER WHAT A TARGET'S HP AND MP ARE, and answer the CASTER ALONE (Scan, #67 - spells.md
+	// 4.60). The first outcome in the catalogue whose whole purpose is to RETURN DATA rather than to
+	// change the world: it damages nothing, applies nothing and leaves nothing behind.
+	//
+	// IT IS ITS OWN KIND BECAUSE EVERY EXISTING ONE MOVES SOMETHING. `none` is the cosmetic outcome and
+	// is defined as applying nothing at all; a restore of 0 is still a write on a pool; and there is no
+	// kind anywhere in this list that reads state. Folding it into one of them would have made "does this
+	// outcome change the world" unanswerable from the row.
+	//
+	// IT IS RESISTABLE ON PURPOSE - the 1999 handler gates it behind bCheckResistingMagicSuccess
+	// (Game.cpp:19379-19398) and that is the only counterplay the spell has, so `chance_pct` is read here
+	// exactly as it is on a damage row.
+	//
+	// THE VALUES GO OUT RAW AND UNFORMATTED. 1999 built the literal string " Player: %s HP:%d MP:%d."
+	// server-side; our localization splits by ORIGIN, so the server sends numbers plus the entity id and
+	// the client composes them from a lang.json template.
+	scan_vitals = 13,
 };
 
 // WHY A GROUND-FIELD CELL WENT AWAY (ground_field_vanished.reason, design/plans/ground_fields.md 8).

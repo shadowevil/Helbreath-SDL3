@@ -41,6 +41,22 @@ struct npc
 	int creature_id = 0; // -> world.db creatures template
 	int spawn_id = 0;    // -> world.db creature_spawns that owns this instance
 
+	// --- CONJURED BY A SPELL (Summon Creature, #31 - spells.md 4.50 item 7) ---
+	//
+	// A summon has NO spawn to belong to: spawn_id stays 0, nothing counts it against a spawn's cap, and
+	// it is NEVER written to gamedata.spawned_creatures. That last point is the load-bearing one - a
+	// persisted summon would be resurrected by every reboot for the rest of the world's life, and a
+	// spammable INT 38 spell would fill the map with them one restart at a time.
+	//
+	// Both fields are the whole of what "summoned" means to the rest of the server, and both are runtime
+	// state that dies with the process, exactly like `statuses` above.
+	std::uint32_t summoner_id = 0;   // the caster's object id (0 = not a summon). Bounds how many one
+	                                 // player may have alive at once; it is NOT ownership - there is no
+	                                 // pet system, no follow mode and no kill credit attached to it.
+	double expires_at_seconds = 0.0; // monotonic time this instance retires on its own (0 = never).
+	                                 // Read by reap_dead_creatures, which vanishes it the same way it
+	                                 // retires a finished corpse - no death, so no loot and no experience.
+
 	// rolled-once instance stats: fixed for the instance's life, persisted in gamedata.spawned_creatures
 	// so a reboot restores the exact creature (per-attack damage/crit and experience are rolled at use).
 	int max_hp = 0;

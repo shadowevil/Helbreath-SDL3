@@ -18,6 +18,11 @@
 - A field placed out of sight keeps burning while you are away, and joins its animation mid-flame when you come back into view rather than restarting from the ignition.
 - A field outlives its caster. Lay one down, walk off, and it keeps burning without you.
 - **Your own fields burn you.** A fire or a poison cloud you laid down harms you exactly as it harms anyone else, and safe attack mode will not let you place one at all - once a field is on the ground it is a thing on the map, not something you are still doing.
+- **Fourteen more spells.** Earth Shock Wave, Earthworm Strike, Absolute Magic Protection and Celebrating Light; Hold Person, Paralyze, Berserk and Inhibition Casting; and the resolvers behind Stamina Drain, Recall, Summon Creature, Resurrection and Scan.
+- **Hold Person and Paralyze are a deliberate pair** - the first lasts twice as long but breaks the moment you are hit, the second is half the length and nothing but time or Cancellation will end it.
+- **Resurrection asks.** A dead player is offered a revival and can decline it; they come back where they fell, not at their recall point.
+- **Scan** tells you a target's health and mana, and only you - nobody else on screen learns it.
+- **Berserk doubles your physical damage** for a minute and shows it: your body and armour take an orange glow.
 
 **Fixed**
 - **A spell arrives when it looks like it should.** A bolt used to sit invisible for up to a second and only then set off, so distance was paid twice and the damage landed before the projectile did. It now leaves on your click, crosses the ground at the speed it was drawn for, and strikes exactly when it arrives.
@@ -59,5 +64,8 @@
 - No spell hits the same target more than three times, however many projectiles it throws. A shower of ice is still a shower, but it can no longer stack into an instant kill.
 - **Mana no longer regenerates on Magic alone.** Magic still drives most of how much you recover, but Spirit now decides how often - so a caster who invests in Spirit refills steadily, and one who invests only in Magic refills in bigger, rarer chunks.
 - The spell book page holds eight spells instead of seven, and the wheel now scrolls a page that overflows while still changing circle everywhere else.
+- **Status effects now look the way the original's did.** Each one is drawn the way 1999 drew it rather than all of them sharing one colour wash - a held body flattens, a frozen one goes cold by having the red drained out of it, and Berserk's glow is the character's own art lit up rather than paint laid over it.
+- **Invisibility carries no colour at all**, as in the original - the pale hue is the ground showing through you - and an invisible body casts no shadow.
+- The spell book page holds eight spells instead of seven.
 
 Summary: magic is playable end to end. Thirty-four spells cast, cost mana, obey their ranges, damage and heal and ward, and are visible to everyone nearby while they happen. Casting is two deliberate steps you can abandon at any point; a spell arrives when it looks like it arrives; a storm harms whoever is actually standing in it as it sweeps past; and a burst covers the ground it harms rather than a patch in the middle of it. Around that: protective wards that glow at your feet, speech in real bubbles, world-scaled text, and a long tail of fixes to clicking, layering and readouts. (2026-09-07)

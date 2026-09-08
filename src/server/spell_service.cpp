@@ -41,17 +41,30 @@ using hb::shared::db::cell_text;
 
 namespace game = hb::shared::game;
 
-// The BOOT VALIDATOR for one outcome row: does its kind carry the reference and the numbers it needs?
-// This is the gate the schema cannot express - SQLite has no upper-bound CHECK on the enum columns (see
-// migration 0055's header for why), so a kind that is out of range, or one whose typed reference is
-// missing, is caught here. A bad row is DROPPED and logged rather than resolving something wrong.
-// Returns the reason it is invalid, or an empty view when the row is sound.
-[[nodiscard]] std::string_view outcome_fault(const spell_outcome_def& outcome)
+} // namespace
+
+// The BOOT VALIDATOR for one outcome row - declared in spell_service.h, which carries the full note on
+// what it is for and why it is a public static rather than the file-static it used to be (the conditional
+// `none` rule below is the reason: nothing could pin it while it was unreachable).
+std::string_view spell_service::outcome_fault(const spell_outcome_def& outcome)
 {
+	namespace game = hb::shared::game;
+
 	switch (static_cast<game::outcome_kind>(outcome.kind))
 	{
 	case game::outcome_kind::none:
-		return "kind 'none' does nothing";
+		// CONDITIONAL, AND THE CONDITION IS THE PICTURE (spells.md 4.50 item 4). A `none` row applies
+		// nothing by definition - that is the whole of its meaning - so the only question left is whether
+		// it still DRAWS. One that does is a purely cosmetic outcome, which is exactly what Celebrating
+		// Light is and the only shape the engine can express it in; one that does not is a row with no
+		// effect and no picture, which is the "silent nothing" this validator exists to turn into a
+		// warning. See spell_service.h's cosmetic_outcome_draws for the full reasoning, and do not
+		// re-tighten this to the unconditional "kind 'none' does nothing" it used to be.
+		if (!cosmetic_outcome_draws(outcome.beat_mode))
+		{
+			return "kind 'none' with emits_beats 0 applies nothing and draws nothing";
+		}
+		return {};
 	case game::outcome_kind::damage:
 	case game::outcome_kind::heal:
 		if (outcome.magnitude_max <= 0)
@@ -85,6 +98,26 @@ namespace game = hb::shared::game;
 		case game::stat_pool::none:
 			return "restore_pool/drain_pool without a pool (spell_outcomes.pool is still 0)";
 		case game::stat_pool::hp:
+			// --- AND HP IS A RESTORE-ONLY POOL (spells.md 4.50 item 5) ---
+			//
+			// A restore into hp is a DELIBERATE REDUNDANCY against outcome_kind::heal (4.38) and both
+			// spellings end in the same apply_health_delta call, so nothing is lost by allowing it.
+			// A DRAIN out of hp is not the mirror of that: it is DAMAGE, and damage is a whole path
+			// this kind does not have - mitigation, the graze, the resist readout, the criminal brand,
+			// experience, the kill, the corpse. Routing it through the pool helper instead would be a
+			// second way to take hp off a player that kills nobody and brands nothing, which is the one
+			// thing the shared damage funnel exists to prevent.
+			//
+			// Refused here rather than repaired, because there is no honest repair: the author meant
+			// `damage` and the row has to say so. Nothing is seeded on this kind today, so this
+			// tightening cannot break live content - it only stops the first Stamina Drain sibling that
+			// reaches for the wrong pool.
+			if (static_cast<game::outcome_kind>(outcome.kind) == game::outcome_kind::drain_pool)
+			{
+				return "drain_pool on the hp pool is DAMAGE - author it as outcome_kind::damage, which "
+				       "carries mitigation, the brand, experience and the kill path";
+			}
+			break;
 		case game::stat_pool::mp:
 		case game::stat_pool::sp:
 			break;
@@ -157,12 +190,30 @@ namespace game = hb::shared::game;
 		}
 		return {};
 	case game::outcome_kind::teleport:
+		// NOTHING TO CHECK ON THE ROW. A teleport's destination is not authored anywhere - Recall (#12)
+		// sends the subject to a random spawn point of their own faction-home town, which the server
+		// derives from the subject's faction (spells.md 4.50 item 6). The day a spell teleports somewhere
+		// AUTHORED, the destination becomes columns and this is where their absence is caught.
+		return {};
 	case game::outcome_kind::resurrect:
-		return {}; // shape-valid; the resolver refuses the kinds it has not implemented yet
+	case game::outcome_kind::scan_vitals:
+		// Both read or restore state the row does not parameterize: a resurrection's hp share is a server
+		// rule and a scan returns whatever the target happens to have. `chance_pct` is the only column
+		// either one reads and it defaults to a legal 100, so there is no shape a row can get wrong.
+		return {};
 	default:
 		return "unknown outcome kind";
 	}
 }
+
+namespace
+{
+
+using hb::shared::db::cell_int;
+using hb::shared::db::cell_real;
+using hb::shared::db::cell_text;
+
+namespace game = hb::shared::game;
 
 // --- THE SECOND HALF OF THE FIELD GATE: is one row legal INSIDE a field's payload set? ---
 //
@@ -205,6 +256,36 @@ namespace game = hb::shared::game;
 	case game::outcome_kind::place_field:
 		return "a field payload row may not place_field - a field that re-places itself every tick never "
 		       "ends";
+	// --- AND THE FOUR RESOLVERS OF 4.50, REFUSED THE DAY THEY WERE BUILT ---
+	//
+	// Each of these WOULD have been silently inert - the field tick's own switch has a `default:` that
+	// does nothing - and inert-but-accepted is precisely the authored-but-unreachable shape (bug 0018)
+	// that this whole validator exists to turn into a boot warning. Refusing them says WHY at boot,
+	// which is the difference between "we thought about it" and "nobody noticed".
+	case game::outcome_kind::summon:
+		// The create_item argument, only worse. A 5x5 Cloud Kill is 25 cells ticking 30 times: a summon
+		// payload is 750 CREATURES from one cast, each with AI, pathfinding and a wire presence. The
+		// per-caster cap would not save it either - a field has no caster once it is placed.
+		return "a field payload row may not summon - a 5x5 field ticking 30 times would conjure 750 "
+		       "creatures, and a placed field has no caster to charge them against";
+	case game::outcome_kind::resurrect:
+		// A resurrection is a QUESTION PUT BY SOMEBODY, and the answer names them. A field has no caster
+		// standing anywhere near it (they may have logged out - spells.md 4.59), so there is nobody for
+		// the offer to come from and nobody for the raised player to have accepted.
+		return "a field payload row may not resurrect - it is a request from a CASTER, and a placed field "
+		       "has none";
+	case game::outcome_kind::scan_vitals:
+		// Same missing anchor from the other direction: a scan answers the CASTER ALONE, and a field has
+		// no caster to answer. It would also re-answer every tick for the whole life of the field.
+		return "a field payload row may not scan_vitals - the answer goes to the CASTER alone and a placed "
+		       "field has none";
+	case game::outcome_kind::teleport:
+		// The recall destination is derived from the SUBJECT, so unlike the three above this one would
+		// actually work - and that is why it needs a decision rather than an accident. A hazard that
+		// recalls whoever stands in it is a "trap" nobody has designed, and it removes its own victims on
+		// the first tick, so 29 of its 30 ticks are dead weight. Refused until somebody means it.
+		return "a field payload row may not teleport - a hazard that recalls whoever enters it is a "
+		       "mechanic nobody has designed, not a side effect to fall into";
 	default:
 		return {};
 	}
@@ -235,13 +316,16 @@ bool spell_service::load(hb::shared::db::database& world)
 			status_columns_checked = true;
 			// PROTECTION IS NOT IN THIS LIST because it is no longer a column on this table - it moved to
 				// status_effect_damage_modifiers, whose absence is handled where that table is read.
-				for (const char* column : {"defense_bonus", "display_id", "speed_modifier_factor"})
+				for (const char* column :
+				     {"defense_bonus", "display_id", "speed_modifier_factor", "breaks_on_damage"})
 			{
 				if (record.find(column) == record.end())
 				{
 					log::warning("spells: world.db status_effects has no '{}' column - every status reads "
-					             "it as its default and the aura wave is inert until the migration that "
-					             "adds it is applied (design/plans/spells.md 4.39)",
+					             "it as its default and whatever it drives is inert until the migration "
+					             "that adds it is applied (defense_bonus / display_id / "
+					             "speed_modifier_factor: spells.md 4.39; breaks_on_damage: world.db 0096, "
+					             "spells.md 4.50 item 15)",
 					             column);
 				}
 			}
@@ -258,6 +342,11 @@ bool spell_service::load(hb::shared::db::database& world)
 		status.blocks_attack = cell_int(record, "blocks_attack") != 0;
 		status.blocks_cast = cell_int(record, "blocks_cast") != 0;
 		status.blocks_pickup = cell_int(record, "blocks_pickup") != 0;
+		// world.db 0096. UNLIKE THE FOUR GATES ABOVE THIS IS NOT AN ACTION GATE - it says the status ends
+		// when its carrier is hurt, and it is read on the damage path rather than at any action. An absent
+		// column reads 0 = unbreakable, which is the safe direction: every hold seeded before 0096 keeps
+		// running to its stated expiry instead of silently never landing.
+		status.breaks_on_damage = cell_int(record, "breaks_on_damage") != 0;
 		// THE FACTOR COLUMNS, AND THE ONE THING THAT MUST NOT BE SHORTENED HERE. A factor's safe value is
 		// 1.0 but an absent column reads as 0.0, which is an infinite action time for speed and "deals
 		// nothing" for damage - so PRESENCE is tested and a missing column is repaired to normal rather
@@ -794,6 +883,13 @@ bool spell_service::load(hb::shared::db::database& world)
 		spell.category = static_cast<int>(cell_int(record, "category"));
 		spell.required_int = static_cast<int>(cell_int(record, "required_int"));
 		spell.required_level = static_cast<int>(cell_int(record, "required_level"));
+		// THE FIRST REQUIREMENT THAT IS NEITHER INT NOR LEVEL (world.db 0096; spells.md 4.50 item 8).
+		// Resurrection is INT 100 AND SPIRIT 200 by the user's own instruction, overriding Magic.cfg's
+		// INT 0. ABSENT READS AS 0, which is "no spirit requirement" - the safe direction on an
+		// unmigrated world.db, and exactly what all 34 shipped rows mean. No boot warning is raised for
+		// its absence for that reason: unlike beat_step_ms, a missing column here cannot change a number,
+		// it can only fail to hold a gate that nothing yet authors.
+		spell.required_spirit = static_cast<int>(cell_int(record, "required_spirit"));
 		spell.mana_cost = static_cast<int>(cell_int(record, "mana_cost"));
 		spell.circle = static_cast<int>(cell_int(record, "circle"));
 		spell.learnable = cell_int(record, "learnable") != 0;
@@ -852,6 +948,12 @@ bool spell_service::load(hb::shared::db::database& world)
 		spell.can_target_friendly = cell_int(record, "can_target_friendly") != 0;
 		spell.can_target_enemy = cell_int(record, "can_target_enemy") != 0;
 		spell.requires_wand = cell_int(record, "requires_wand") != 0;
+		// world.db 0081, AND THIS READ IS WHY THE COLUMN IS NO LONGER THE BUG 0018 PATTERN. It was
+		// migrated, seeded on eleven rows and shipped to nothing: the whole tree contained exactly one
+		// mention of it, a comment. An absent column reads 0 - REFUSED - which is both the column's own
+		// DEFAULT and the safe direction, so a world.db older than 0081 simply keeps the pre-0081 rule
+		// that every offensive spell is refused in a no-damage zone.
+		spell.castable_in_no_damage_zone = cell_int(record, "castable_in_no_damage_zone") != 0;
 
 		if (spell.spell_name.empty())
 		{
@@ -874,6 +976,38 @@ bool spell_service::load(hb::shared::db::database& world)
 		if (spell.behaviour == static_cast<int>(game::spell_behaviour::unimplemented))
 		{
 			log::info("spells: '{}' (id {}) has no resolver yet - castable = no", spell.spell_name, spell.id);
+		}
+		// HARD RULE 9 FOR THE ZONE EXEMPTION (spells.md 4.57). The user chose an AUTHORED flag over a
+		// derived one and named the cost out loud: an authored flag can disagree with the outcomes it
+		// summarises, where a derived one could not. So the loader SAYS SO AND DISABLES NOTHING - the
+		// author may well have meant it, and a boot warning that silently flipped a seeded value would be
+		// the loader overruling the table.
+		//
+		// TWO SHAPES ARE "DAMAGING", because the user named damage over time explicitly: an
+		// outcome_kind::damage row, and an apply_status rider that ticks on a status the catalogue marks
+		// as an affliction (poison and, when it lands, burn). A status with no tick or a positive one is
+		// not a damage source however long it lasts.
+		if (spell.castable_in_no_damage_zone)
+		{
+			for (const spell_outcome_def& outcome : spell.outcomes)
+			{
+				const auto kind = static_cast<game::outcome_kind>(outcome.kind);
+				bool damaging = kind == game::outcome_kind::damage;
+				if (!damaging && kind == game::outcome_kind::apply_status && outcome.tick_ms > 0)
+				{
+					const auto rider = m_statuses.find(outcome.status_effect_id);
+					damaging = rider != m_statuses.end() && !rider->second.positive;
+				}
+				if (damaging)
+				{
+					log::warning("spells: '{}' (id {}) is flagged castable_in_no_damage_zone yet outcome {} "
+					             "({}) deals damage - it will be castable inside a safe zone. Left AS "
+					             "AUTHORED: the flag is the ruling, not the outcome set (spells.md 4.57)",
+					             spell.spell_name, spell.id, outcome.id,
+					             kind == game::outcome_kind::damage ? "damage" : "a damaging status rider");
+					break;
+				}
+			}
 		}
 		m_by_name.emplace(spell.spell_name, spell.id);
 		m_spells.emplace(spell.id, std::move(spell));
@@ -952,10 +1086,154 @@ const status_effect_definition* spell_service::status_of(int status_effect_id) c
 	return found != m_statuses.end() ? &found->second : nullptr;
 }
 
+const status_effect_definition* spell_service::status_of_name(std::string_view internal_name) const
+{
+	for (const auto& [id, status] : m_statuses)
+	{
+		if (status.internal_name == internal_name)
+		{
+			return &status;
+		}
+	}
+	return nullptr;
+}
+
 const std::vector<spell_outcome_def>* spell_service::outcome_set(int set_id) const
 {
 	const auto found = m_outcome_sets.find(set_id);
 	return found != m_outcome_sets.end() ? &found->second : nullptr;
 }
+
+#ifdef DEF_CLAUDE_TESTING
+bool spell_service::self_test_outcome_validator()
+{
+	namespace game = hb::shared::game;
+
+	bool ok = true;
+	const auto check = [&ok](bool condition, const char* what)
+	{
+		if (condition)
+		{
+			hb::log::info("self-test ok: {}", what);
+		}
+		else
+		{
+			hb::log::error("self-test FAIL: {}", what);
+			ok = false;
+		}
+	};
+	const auto sound = [](const spell_outcome_def& outcome) { return outcome_fault(outcome).empty(); };
+
+	// --- THE CONDITIONAL RULE, WHICH IS WHY THIS TEST EXISTS (spells.md 4.50 item 4) ---
+	//
+	// A COSMETIC `none` ROW MUST SURVIVE. Celebrating Light is "no damage just visual and sound", and the
+	// only way the engine can say that is an outcome that draws and applies nothing - because beats are
+	// emitted PER OUTCOME, so an empty outcome set resolves with zero beats, and the client's sprite AND
+	// its sound both live inside the beat loop. Until this rule was conditional the validator dropped the
+	// row and the spell was unshippable in a way that looked, from the table, like a correctly seeded one.
+	spell_outcome_def firework;
+	firework.kind = static_cast<int>(game::outcome_kind::none);
+	firework.beat_mode = beat_mode_single_at_aim;
+	check(sound(firework), "validator: a `none` outcome that draws one beat at the aim is legal");
+	firework.beat_mode = beat_mode_per_tile;
+	check(sound(firework), "validator: a `none` outcome that draws per tile is legal");
+
+	// AND A `none` ROW THAT DRAWS NOTHING IS STILL DROPPED. It applies nothing and shows nothing, which is
+	// the exact silent-nothing this validator exists to turn into a boot warning - the relaxation is for
+	// the picture, not for the kind.
+	spell_outcome_def inert;
+	inert.kind = static_cast<int>(game::outcome_kind::none);
+	inert.beat_mode = beat_mode_none;
+	check(!sound(inert), "validator: a `none` outcome that draws nothing either is still dropped");
+	check(!cosmetic_outcome_draws(beat_mode_none) && cosmetic_outcome_draws(beat_mode_per_tile) &&
+	          cosmetic_outcome_draws(beat_mode_single_at_aim),
+	      "validator: `none` is legal exactly when its beat mode draws");
+
+	// --- THE REST OF THE TABLE, so a future edit to the `none` case cannot quietly loosen a neighbour ---
+	//
+	// Each of these is a row that would look authored and working from the table while doing NOTHING at
+	// cast time, which is the single failure mode this validator exists for. They are pinned in both
+	// directions: the faulted shape is refused AND the sound shape is accepted, because a validator that
+	// rejected everything would pass a one-sided test while emptying the catalogue.
+	spell_outcome_def damage;
+	damage.kind = static_cast<int>(game::outcome_kind::damage);
+	check(!sound(damage), "validator: a damage outcome with no magnitude is dropped");
+	damage.magnitude_max = 10;
+	check(sound(damage), "validator: a damage outcome with a magnitude is accepted");
+
+	spell_outcome_def status;
+	status.kind = static_cast<int>(game::outcome_kind::apply_status);
+	check(!sound(status), "validator: apply_status without a status_effect_id is dropped");
+	status.status_effect_id = 1;
+	check(!sound(status), "validator: apply_status without a duration is dropped");
+	status.duration_ms = 30000;
+	check(sound(status), "validator: apply_status with a status and a duration is accepted");
+
+	spell_outcome_def restore;
+	restore.kind = static_cast<int>(game::outcome_kind::restore_pool);
+	restore.magnitude_max = 10;
+	check(!sound(restore), "validator: restore_pool with the pool still 0 is dropped");
+	restore.pool = static_cast<int>(game::stat_pool::mp);
+	check(sound(restore), "validator: restore_pool naming a pool is accepted");
+
+	// --- AND THE ASYMMETRY BETWEEN THE TWO POOL KINDS (spells.md 4.50 item 5) ---
+	//
+	// Stamina Drain is *"literally opposite of Stamina Recovery"*, which makes the two kinds mirror images
+	// in every respect BUT ONE: hp. A restore into hp is a deliberate redundancy against outcome_kind::heal
+	// and ends in the same apply_health_delta call, so it costs nothing to allow. A drain OUT of hp is
+	// damage, and damage has a path this kind does not have - mitigation, the graze, the criminal brand,
+	// experience, the kill - so a row spelling damage this way would take hp off a player while killing
+	// nobody and branding nobody.
+	//
+	// PINNED IN ALL FOUR DIRECTIONS, because the failure is silent from the table either way: the drain-hp
+	// row must be refused, the restore-hp row must NOT be (a symmetric over-tightening would delete a legal
+	// authoring), and both kinds must still accept sp.
+	spell_outcome_def drain;
+	drain.kind = static_cast<int>(game::outcome_kind::drain_pool);
+	drain.magnitude_max = 10;
+	drain.pool = static_cast<int>(game::stat_pool::sp);
+	check(sound(drain), "validator: drain_pool on sp is accepted (Stamina Drain's own shape)");
+	drain.pool = static_cast<int>(game::stat_pool::hp);
+	check(!sound(drain), "validator: drain_pool on hp is dropped - draining hp is damage");
+	restore.pool = static_cast<int>(game::stat_pool::hp);
+	check(sound(restore), "validator: restore_pool on hp is still accepted (the 4.38 redundancy)");
+	drain.pool = static_cast<int>(game::stat_pool::mp);
+	drain.magnitude_max = 0;
+	check(!sound(drain), "validator: drain_pool with no magnitude is dropped");
+
+	// AN ITEM-ONLY KIND AND AN OUT-OF-RANGE ONE. The schema deliberately carries no upper-bound CHECK on
+	// `kind`, so `default:` is the ONLY thing standing between a typo and a cast that resolves nothing.
+	spell_outcome_def feeding;
+	feeding.kind = static_cast<int>(game::outcome_kind::satiate_hunger);
+	check(!sound(feeding), "validator: satiate_hunger is an item outcome and is dropped on a spell");
+	spell_outcome_def bogus;
+	bogus.kind = 9999;
+	check(!sound(bogus), "validator: an out-of-range kind is dropped");
+
+	// THE THREE KINDS WHOSE ROW PARAMETERIZES NOTHING. Recall's destination is derived from the SUBJECT'S
+	// faction, a resurrection's hp share is a server rule, and a scan returns whatever the target has - so
+	// none of the three has a column that can be left empty and none can be shape-faulted. Pinned so a
+	// later edit cannot invent a requirement for them and silently drop three working spells; the day one
+	// of them gains an authored destination or amount, THIS is the assertion that has to change with it.
+	spell_outcome_def bare;
+	bare.kind = static_cast<int>(game::outcome_kind::teleport);
+	check(sound(bare), "validator: a teleport row needs no columns (Recall derives its destination)");
+	bare.kind = static_cast<int>(game::outcome_kind::resurrect);
+	check(sound(bare), "validator: a resurrect row needs no columns");
+	bare.kind = static_cast<int>(game::outcome_kind::scan_vitals);
+	check(sound(bare), "validator: a scan_vitals row needs no columns");
+
+	// SUMMON STILL NEEDS ITS CREATURE, and it is the counterweight to the three above: a summon row with no
+	// creature_id is the silent nothing this validator is for - the spell casts, draws and conjures
+	// nobody - and it is exactly the row a weighted candidate list makes easy to leave half-authored.
+	spell_outcome_def conjure;
+	conjure.kind = static_cast<int>(game::outcome_kind::summon);
+	check(!sound(conjure), "validator: summon without a creature_id is dropped");
+	conjure.creature_id = 7;
+	check(sound(conjure), "validator: summon naming a creature is accepted");
+
+	return ok;
+}
+#endif
 
 } // namespace hb::server

@@ -98,6 +98,43 @@ struct criminal_config
 	bool decay_on_death = true;
 };
 
+// SPELL-OUTCOME BALANCE DIALS the spell catalog has no column for (worldserver.json combat.spells).
+//
+// WHY THEY LIVE HERE AND NOT IN world.db: each one is a FALLBACK or a RULE that spans every spell, not a
+// property of one spell's row. A summon's own lifetime IS a column (spell_outcomes.duration_ms) and stays
+// there; what is authored here is what a row that says nothing gets. The same for resurrection: there is
+// one Resurrection, and half-hp-where-you-fell is the spell's rule rather than a number a second row would
+// ever want to differ on.
+//
+// EVERY VALUE HERE ANSWERED "COULD THIS BE A BALANCE DIAL?" WITH YES (the user's test, 2026-09-08). The
+// ones that answered no stayed constants and say why where they are declared - max_field_cells in
+// spell_service.h is the clearest, being a bound on the WIRE rather than on play.
+struct spell_tuning
+{
+	// HOW MANY CONJURED CREATURES ONE CASTER MAY HOLD ALIVE AT ONCE. It is a bound on the world AND a
+	// balance dial, and the second is why it is data: 1999 capped followers at Magery/20
+	// (reference/original/HGServer/Game.cpp:19214), which is a SKILL-derived number - so how many a caster
+	// gets is a POWER question, and only "not unbounded" is the safety one. This is the single value that
+	// becomes a lookup on the day skills land. 0 disables summoning outright, which is a legitimate setting.
+	int summon_max_per_caster = 3;
+	// A summon whose spell_outcomes row authors no duration_ms lasts THIS long. 0 on the row means "the
+	// author did not say", never "forever": a permanent conjured monster is the accumulation the cap above
+	// exists to prevent. Generous on purpose - long enough to fight beside, short enough that a logged-out
+	// player leaves nothing behind for more than a minute. Must be positive.
+	int summon_default_lifetime_ms = 60000;
+	// THE HP A RESURRECTED PLAYER STANDS UP WITH, as a fraction of their maximum. HALF is 1999's number on
+	// both of its resurrection paths (Game.cpp:19981 for the spell, 46886 for the wand) and is the whole of
+	// what makes the spell weaker than walking home: the Revive button gives FULL hp at the town spawn,
+	// this gives half where you fell, and what you buy with the difference is not losing your position.
+	// A FRACTION rather than the divisor it replaced, so a tuner can author 0.75; in (0, 1].
+	double resurrect_hp_fraction = 0.5;
+	// HOW LONG A RESURRECTION OFFER STANDS BEFORE IT LAPSES, and the value the server puts in
+	// resurrect_offer.expires_ms - so the WIRE does not change when this is retuned, only the source of the
+	// number. The spell is *"a request revive not a forced revive"* (the user), and a question with no
+	// expiry is a prompt still on screen ten minutes after the caster walked away. Must be positive.
+	int resurrect_offer_ms = 30000;
+};
+
 // Tunable combat numbers, loaded from the worldserver.json "combat" block (so non-technical edits need
 // no DB tool). Defaults mirror the verified original formulas, applied when a key is missing.
 struct combat_config
@@ -172,6 +209,10 @@ struct combat_config
 	// the criminal brand: the mutual-combat window, the per-kill increment, and the death decay. Authored
 	// in worldserver.json combat.criminal. Server-only (see criminal_config).
 	criminal_config criminal;
+
+	// the spell-outcome dials the catalog has no column for: the summon cap + its lifetime fallback, and
+	// resurrection's revive fraction + offer window. Authored in worldserver.json combat.spells.
+	spell_tuning spells;
 
 	double corpse_linger_seconds = 1.5; // how long a slain creature's body stays before the server retires
 	                                    // it (the client then fades it out); the dying animation plays

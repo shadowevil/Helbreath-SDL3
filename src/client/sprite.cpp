@@ -251,7 +251,7 @@ void sprite::draw_region_quad(renderer& target, std::size_t frame_index, const r
 }
 
 void sprite::draw_region_tinted(renderer& target, std::size_t frame_index, const rect& region, int x, int y,
-                                const color& tint)
+                                const color& tint, tint_blend blend)
 {
 	const hb::shared::sprite_sheet::sprite_frame* frame = resolve_frame(frame_index);
 	if (frame == nullptr || region.width <= 0 || region.height <= 0)
@@ -259,6 +259,16 @@ void sprite::draw_region_tinted(renderer& target, std::size_t frame_index, const
 		return;
 	}
 	const rect source{frame->x + region.x, frame->y + region.y, region.width, region.height};
+	if (blend == tint_blend::additive)
+	{
+		target.draw_tinted_additive(*m_sheet, source, x, y, tint);
+		return;
+	}
+	if (blend == tint_blend::subtractive)
+	{
+		target.draw_tinted_subtractive(*m_sheet, source, x, y, tint);
+		return;
+	}
 	target.draw_tinted(*m_sheet, source, x, y, tint);
 }
 

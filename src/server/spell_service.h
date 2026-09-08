@@ -3,6 +3,7 @@
 #include "shared/db/database.h"
 #include "shared/game/damage.h"
 #include "shared/game/spell.h"
+#include "shared/util/claude_testing.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -496,6 +497,14 @@ struct spell_definition
 
 	int required_int = 0;       // INT gates LEARNING; this is the cast-time backstop
 	int required_level = 0;
+	// SPIRIT, the first requirement that is neither INT nor level (world.db 0096; spells.md 4.50 item 8).
+	// 0 = no requirement, which is every row shipped so far and what an unmigrated world.db reads as.
+	//
+	// IT IS NOT ON THE SPELL CACHE ROW YET, and that is a KNOWN gap rather than an oversight: the client's
+	// book greys a row from the cached required_int and required_level, so a spell gated on spirit alone
+	// would display as castable and be refused at the gate. Adding it to spell_cache_row is a wire change
+	// that must be agreed with the client agent, and nothing is seeded above 0 until it is.
+	int required_spirit = 0;
 	int mana_cost = 0;
 	int circle = 0;
 	bool learnable = true;
@@ -574,6 +583,18 @@ struct spell_definition
 	bool can_target_friendly = false;
 	bool can_target_enemy = true;
 	bool requires_wand = true;
+	// THE NO-DAMAGE-ZONE EXEMPTION (world.db 0081; design/plans/spells.md 4.57). false = the zone gate
+	// refuses this spell, true = it does not. It is the user's chosen ANSWER to "is this spell allowed
+	// here", deliberately AUTHORED rather than derived from the outcome set, because "does it deal damage"
+	// and "may it be cast here" come apart the moment a design wants a damaging spell permitted or a
+	// harmless one refused.
+	//
+	// THE DEFAULT IS THE REFUSING ONE, on the column and here: a row the loader cannot see (a world.db
+	// older than 0081) and a spell nobody thought about both read false, so a forgotten flag costs a
+	// convenience rather than letting a damaging spell into a town. See spell_service.cpp's boot warning
+	// for the other half of hard rule 9 - an authored flag CAN disagree with the outcomes it summarises,
+	// and the loader says so without disabling anything.
+	bool castable_in_no_damage_zone = false;
 
 	std::vector<spell_outcome_def> outcomes; // sorted by ordinal, then by id
 
@@ -600,6 +621,16 @@ struct status_effect_definition
 	bool blocks_attack = false;
 	bool blocks_cast = false;
 	bool blocks_pickup = false;
+	// ENDS THE MOMENT THE CARRIER TAKES A HARMFUL BLOW (world.db 0096; spells.md 4.50 item 15). This is
+	// the ONE column that separates Hold Person from Paralyze, and the pair is deliberately asymmetric:
+	// Hold Person is LONGER (30 s) and breakable, Paralyze is SHORTER (15 s) and absolute. Neither is a
+	// gate on an action, which is why it is not part of status_gates - it is a REACTION to damage, read
+	// on the single apply_health_delta path every blow in the world already funnels through.
+	//
+	// FALSE IS THE SAFE DEFAULT and is what an unmigrated world.db reads: a hold that outlives its
+	// breaker runs its stated duration and expires visibly, while a hold that vanished for no reason
+	// would be indistinguishable from the status system dropping it.
+	bool breaks_on_damage = false;
 	// A FACTOR ON THE ENTITY'S SPEED (world.db 0078): 1.0 normal, 0.5 half speed, 1.5 half again as fast.
 	// It replaced `speed_scale_pct`, an ACTION-TIME percentage where 150 meant "an action takes 150% as
 	// long" - so BOTH the units and the direction inverted, and 150 became 0.667 rather than 1.5 or 0.5.
@@ -667,6 +698,16 @@ public:
 	// with a BINARY compare against a lowercase-only column, so a capitalization drift cannot occur).
 	[[nodiscard]] const spell_definition* definition_of_name(std::string_view spell_name) const;
 	[[nodiscard]] const status_effect_definition* status_of(int status_effect_id) const;
+	// By internal NAME. There is no name index behind it - the catalog is a few dozen rows and this is
+	// called at boot, never on a hot path - so it is a linear scan rather than a second map to keep in step
+	// with the first.
+	//
+	// IT EXISTS SO A SELF-TEST CAN READ THE SHIPPED ROW instead of restating its number as a literal. A
+	// fixture that names a value ("what a Berserk row would author") is a second copy of authored data with
+	// no mechanism keeping it honest: world.db 0099 moved Berserk from 1.5 to 2.0 and the copy in
+	// world_runtime.cpp went on asserting 1.5 without failing, because it read no row. Naming the STATUS is
+	// stable in a way that naming its number is not.
+	[[nodiscard]] const status_effect_definition* status_of_name(std::string_view internal_name) const;
 	// ONE OUTCOME SET BY ID, in (ordinal, id) order - the same list a spell naming that set holds.
 	// nullptr when the set has no surviving rows.
 	//
@@ -682,6 +723,46 @@ public:
 
 	[[nodiscard]] std::size_t definition_count() const { return m_spells.size(); }
 	[[nodiscard]] std::size_t status_count() const { return m_statuses.size(); }
+
+	// THE BOOT VALIDATOR FOR ONE OUTCOME ROW: does its kind carry the reference and the numbers it needs?
+	// Returns the reason the row is invalid, or an empty view when it is sound; load() DROPS a faulted row
+	// and logs the reason. This is the gate the schema cannot express - SQLite carries no upper-bound CHECK
+	// on the enum columns (migration 0055's header says why), so a kind that is out of range, or one whose
+	// typed reference is missing, is caught here rather than resolving something wrong at cast time.
+	//
+	// PURE AND PUBLIC so self_test_outcome_validator can drive the whole table without a database. It was
+	// a file-static in an anonymous namespace, which meant the one rule in it that is CONDITIONAL - a
+	// cosmetic `none` row (below) - could not be pinned by anything, and a re-tightening would have looked
+	// like a tidy-up.
+	[[nodiscard]] static std::string_view outcome_fault(const spell_outcome_def& outcome);
+
+	// WOULD AN outcome_kind::none ROW STILL DRAW? PURE, and it is the whole of the conditional above.
+	//
+	// `none` USED TO BE UNCONDITIONALLY ILLEGAL ("kind 'none' does nothing"), and that made Celebrating
+	// Light unshippable (spells.md 4.50 item 4 - the user's firework: "no damage just visual and sound").
+	// A spell with an empty outcome set loads clean and still broadcasts spell_cast_resolved, but with
+	// ZERO BEATS - and the client's whole visual AND its one-shot sound flag live inside the beat loop
+	// (in_game_screen.cpp, `for (const spell_beat& beat : resolved.beats)`), so no beats is no sprite and
+	// no sound: exactly the two things that spell exists for. Beats are emitted PER OUTCOME, so a purely
+	// cosmetic spell needs an outcome that draws and applies nothing, and `none` is the only kind that
+	// applies nothing.
+	//
+	// SO THE RULE IS CONDITIONAL RATHER THAN RELAXED: a `none` row that emits a beat is a legitimate
+	// cosmetic outcome, and a `none` row that emits NO beat genuinely does nothing at all and is still
+	// dropped. Do not re-tighten this to the unconditional form - the row it would delete is a firework.
+	[[nodiscard]] static bool cosmetic_outcome_draws(int beat_mode) { return beat_mode != beat_mode_none; }
+
+#ifdef DEF_CLAUDE_TESTING
+	// THE VALIDATOR'S TABLE, driven with synthetic rows and no database. Its whole job is to turn an
+	// authoring mistake into a boot warning instead of a silent nothing at cast time, so a rule that
+	// quietly stopped firing would restore precisely the class of bug it exists to catch - and nothing in
+	// a running game distinguishes "the row was dropped and logged" from "the row was never authored".
+	//
+	// The conditional `none` rule is the reason this exists now: it is the only rule here that answers
+	// differently for two rows of the same kind, it was written to unblock ONE spell, and an unconditional
+	// re-tightening would compile, pass every other check, and silently delete a firework.
+	[[nodiscard]] static bool self_test_outcome_validator();
+#endif
 
 private:
 	std::unordered_map<int, spell_definition> m_spells;             // by spells.id

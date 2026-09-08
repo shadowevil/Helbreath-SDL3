@@ -96,6 +96,26 @@ public:
 	// that can ask (anything but the entered world). Default false.
 	[[nodiscard]] virtual bool agent_debug_kill() { return false; }
 
+	// Agent-bridge STATUS BODY-VISUAL PREVIEW (agent_bridge.h `preview_status` command): paint the body
+	// treatment authored in data/statuses.json for `internal_name` on to the LOCAL player, as if a status
+	// of that name were on them, and hold it until the name is cleared (an empty name releases it).
+	//
+	// IT IS A RENDER PREVIEW AND NOTHING ELSE. It applies no status, tells the server nothing, changes no
+	// gameplay and is not seen by any other client - it reaches exactly one field, the local body's
+	// overlay fade, and the fade's own ramps still run. That is the point: a body visual can be built and
+	// looked at before the status that will apply it exists server-side, which is the position Berserk
+	// and Invisibility are in (spells.md 4.50 items 18 and 20 - the render half is client-only work, the
+	// statuses are not seeded).
+	//
+	// It is NOT a way to fake a status: the icon bar, the aura and every gate read the server's list and
+	// are untouched by this, so a preview looks exactly like what it is. Returns false when there is no
+	// entered world, or when statuses.json authors no body treatment under that name. Default false.
+	[[nodiscard]] virtual bool agent_preview_status(std::string_view internal_name)
+	{
+		static_cast<void>(internal_name);
+		return false;
+	}
+
 	// Agent-bridge WIDGET DISCOVERY (agent_bridge.h `widgets` / `widget_click`): the active screen's
 	// interactive controls, front to back in hit-test order, in LOGICAL coordinates. Default: none.
 	[[nodiscard]] virtual std::vector<agent_widget> agent_widgets() { return {}; }

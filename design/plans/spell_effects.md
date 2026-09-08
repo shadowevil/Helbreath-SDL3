@@ -223,7 +223,7 @@ the dispatch switch in `reference/original/HGServer/Game.cpp` (~17760-20050).
 | 12 | `HOLDOBJECT` | Hold Person (`v4=1`) / Paralyze (`v4=2`). Blocks the victim's MOVEMENT (`Game.cpp:1344`); for an NPC it also blocks moving AND casting (`10282`, `10512`) | `v4` = variant | `lastTime` s | delay event |
 | 13 | `INVISIBILITY` | Invisibility (`v4=1`) / Detect Invisibility (`v4=2`); drops the caster from every target list | `v4` | `lastTime` s | delay event, or broken by acting |
 | 11 | `PROTECT` | one of five protections chosen by `v4`: 1 from-arrow, 2 from-magic, 3 defense shield, 4 great defense shield, 5 absolute magic protection | `v4` | `lastTime` s | delay event |
-| 18 | `BERSERK` | sets the berserk flag + aura. **In this build I found no damage or defense modifier that reads it** - see sect. 10 | `v4=1` | `lastTime` s | delay event |
+| 18 | `BERSERK` | sets the berserk flag + aura, and **DOUBLES physical attack power** (`Game.cpp:53947`, found 2026-09-08 - see sect. 10) | `v4=1` is an ON FLAG, not a magnitude | `lastTime` s | delay event |
 | 45 | `HASTE` | sets the haste flag + aura (`Game.cpp:17779`) | `v4` | `lastTime` s | delay event |
 | 16 | `CONFUSE` | four variants by `v4`: 1 scramble the victim's chat, 2 confusion, 3 illusion, 4 illusion-movement. Chat scrambling is read at `Game.cpp:9730` (2-in-3 chance per message) | `v4` + radius | `lastTime` s | delay event |
 | 20 | `POLYMORPH` | swaps the victim's `m_sType` for `v4`; restore stores the original type | `v4` = target type | `lastTime` s | delay event restores `m_sOriginalType` |
@@ -794,9 +794,14 @@ Neither flow contains a special case for either content item.
    hostile outcome). *Recommend keeping it on the target*, applied by the outcome runner before an
    entry lands, so no outcome row has to carry a resistance knob. This overlaps
    `spell_system.md`'s scope - it needs one agreement, not two designs.
-8. **Berserk's mechanical effect is missing from this 1999 build.** It sets a flag and an aura and I
-   found no damage or defense modifier reading it (sect. 11). *Recommend deferring Berserk* rather
-   than inventing a number, and asking the user whether they want it designed fresh.
+8. ~~**Berserk's mechanical effect is missing from this 1999 build.**~~ **WRONG - CORRECTED
+   2026-09-08.** It is present and it DOUBLES physical attack power. The search missed it because the
+   status array is never read at the damage site: it is lifted into a local bool first
+   (`Game.cpp:53591` for a player, `:53670` for an NPC) and spent 350 lines later as
+   `if ((bIsAttackerBerserk) && (iAttackMode < 20)) { iAP_SM *= 2; iAP_L *= 2; }` (`:53947`). Grepping
+   for `m_cMagicEffectStatus[DEF_MAGICTYPE_BERSERK]` finds every assignment and none of the two reads
+   that matter. **The lesson is the search, not the spell:** a value laundered through a local is
+   invisible to a search for the field, so "no reader found" is only ever evidence about the query.
 9. **`create_dynamic` (Fire Wall, Poison Cloud, Ice Storm, Spike Field) is out of v1.** It needs a
    persistent tile-hazard entity with its own lifetime, per-tile enter/stay triggers, and streaming
    to observers. *Recommend a separate design when the outcome system is landed*; the schema in
@@ -827,11 +832,16 @@ Neither flow contains a special case for either content item.
 2. **`item_effect` and `effects.json` collide today, before any new work.** The word already carries
    two meanings in the shipped codebase (`src/shared/game/item.h:115` vs
    `design/effects/schema.md`). This review did not introduce the collision; it found it.
-3. **1999 Berserk has no mechanical effect in this source.** `SetBerserkFlag` sets `m_iStatus |
-   0x20` and the client tints the body red (`reference/original/Client/Game.cpp:9669`), but no
-   damage, defense or speed calculation reads either the flag or
-   `m_cMagicEffectStatus[DEF_MAGICTYPE_BERSERK]`. Either it was dropped from this build or it lives
-   in a version not in `reference/original/`. Reported rather than invented.
+3. ~~**1999 Berserk has no mechanical effect in this source.**~~ **WRONG - CORRECTED 2026-09-08**, and
+   the hedge ("either it was dropped from this build or it lives in a version not in
+   `reference/original/`") has an answer: it is here, behind a local bool. `Game.cpp:53947` doubles
+   `iAP_SM` and `iAP_L` for a berserk attacker on any attack mode below 20 - i.e. every ordinary
+   attack, but never a super attack, which is a real 1999 exclusion we do not yet have a term for.
+   Authored as `damage_modifier_factor 2.0` in world.db 0099.
+
+   The red tint at `Client/Game.cpp:9669` was reported correctly but understated: it is a SELF-COMPOSITE
+   second pass, not a wash, and its `-5` channel offsets are on 16-bit channels (green -8%, blue -16%).
+   See spells.md 4.61.
 4. **1999 Frozen does nothing to a PLAYER in this build.** `DEF_MAGICTYPE_ICE` adds 50% to an NPC's
    action time (`Game.cpp:8985`), but for a player the only reads are the client's blue recolour and
    the "warm" potion that clears it (`Game.cpp:27668`). No player movement or attack penalty. Ours

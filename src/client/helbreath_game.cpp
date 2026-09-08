@@ -542,6 +542,11 @@ bool helbreath_game::agent_debug_kill()
 	return m_screen_manager.current_screen_debug_kill();
 }
 
+bool helbreath_game::agent_preview_status(std::string_view internal_name)
+{
+	return m_screen_manager.current_screen_preview_status(internal_name);
+}
+
 std::vector<agent_widget> helbreath_game::agent_widgets()
 {
 	return m_screen_manager.current_screen_widgets();

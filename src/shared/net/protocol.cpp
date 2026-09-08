@@ -1558,6 +1558,69 @@ std::optional<ground_field_vanished> ground_field_vanished::deserialize(const me
 	});
 }
 
+//----------------------------------------------------------------------------
+// resurrection consent + the Scan answer (spells.md 4.50 item 8 and 4.60)
+//----------------------------------------------------------------------------
+
+message resurrect_offer::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(caster_id);
+	writer.write_fixed_string(caster_name, character_name_size);
+	writer.write_u32(expires_ms);
+	return writer.take();
+}
+
+std::optional<resurrect_offer> resurrect_offer::deserialize(const message& received)
+{
+	return read_message<resurrect_offer>(received, [](payload_reader& reader, auto& value)
+	{
+		value.caster_id = reader.read_u32();
+		value.caster_name = reader.read_fixed_string(character_name_size);
+		value.expires_ms = reader.read_u32();
+	});
+}
+
+message resurrect_answer::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u8(accept);
+	return writer.take();
+}
+
+std::optional<resurrect_answer> resurrect_answer::deserialize(const message& received)
+{
+	return read_message<resurrect_answer>(received, [](payload_reader& reader, auto& value)
+	{
+		value.accept = reader.read_u8();
+	});
+}
+
+message spell_scan_result::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(target_id);
+	writer.write_string(target_name);
+	writer.write_i32(hp);
+	writer.write_i32(max_hp);
+	writer.write_i32(mp);
+	writer.write_i32(max_mp);
+	return writer.take();
+}
+
+std::optional<spell_scan_result> spell_scan_result::deserialize(const message& received)
+{
+	return read_message<spell_scan_result>(received, [](payload_reader& reader, auto& value)
+	{
+		value.target_id = reader.read_u32();
+		value.target_name = reader.read_string();
+		value.hp = reader.read_i32();
+		value.max_hp = reader.read_i32();
+		value.mp = reader.read_i32();
+		value.max_mp = reader.read_i32();
+	});
+}
+
 message chat_message::serialize() const
 {
 	payload_writer writer(id);
