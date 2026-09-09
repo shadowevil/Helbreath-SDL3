@@ -5,7 +5,6 @@
 #include "shared/game/tile_registry.h" // tile_pixels: world px -> tiles for the thunder delay distance
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstddef>
 #include <random>

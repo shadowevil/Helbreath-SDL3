@@ -111,8 +111,10 @@ constexpr double speed_modifier_factor_composed_minimum = 0.25;
 // world.db CHECK is >= 0 rather than > 0. The asymmetry between the two is deliberate, not an oversight.
 constexpr double damage_modifier_factor_floor = 0.0;
 // NOTE the two damage_modifier_factor_* constants bound a column on the per-aspect modifier table rather
-// than on status_effects (see shared/game/damage.h). The value is loaded and range-checked today, but
-// nothing READS it until Berserk (spells.md 4.50 item 18) is authored - a declared forward slot.
+// than on status_effects (see shared/game/damage.h). The value is loaded, range-checked AND read - by
+// world_runtime's status_damage_output_scale, which is Berserk (spells.md 4.50 item 18). It was a declared
+// forward slot until that landed; what is still true is that NO ROW seeds anything but 1.0, so the
+// composition returns exactly normal on every live status.
 
 // Which RESOLVER runs when a cast lands. An enum of IMPLEMENTED BEHAVIOUR: a new value needs code on
 // both sides, so a spell seeded as `unimplemented` casts nothing and is greyed in the book.

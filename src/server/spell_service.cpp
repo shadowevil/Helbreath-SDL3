@@ -5,6 +5,7 @@
 #include "shared/game/spell.h"
 #include "shared/net/protocol.h"
 #include "shared/util/log.h"
+#include "shared/util/self_test.h"
 
 #include <algorithm>
 #include <map>
@@ -511,8 +512,9 @@ bool spell_service::load(hb::shared::db::database& world)
 			             modifier.protection_pct, game::magic_protection_pct_none,
 			             game::magic_protection_pct_immune, game::magic_protection_pct_immune);
 		}
-		// the FORWARD SLOT: validated here, read by nothing until Berserk exists (spell_service.h). Zero is
-		// legal and means "deals nothing", so only a NEGATIVE factor is an authoring error worth a line.
+		// validated here and READ by world_runtime's status_damage_output_scale (spell_service.h). No row
+		// seeds anything but 1.0 yet, so the read composes to exactly normal today. Zero is legal and means
+		// "deals nothing", so only a NEGATIVE factor is an authoring error worth a line.
 		const double authored_factor = record.find("damage_modifier_factor") != record.end()
 			                               ? cell_real(record, "damage_modifier_factor")
 			                               : game::damage_modifier_factor_normal;
@@ -1201,19 +1203,7 @@ bool spell_service::self_test_outcome_validator()
 {
 	namespace game = hb::shared::game;
 
-	bool ok = true;
-	const auto check = [&ok](bool condition, const char* what)
-	{
-		if (condition)
-		{
-			hb::log::info("self-test ok: {}", what);
-		}
-		else
-		{
-			hb::log::error("self-test FAIL: {}", what);
-			ok = false;
-		}
-	};
+	hb::shared::util::self_test_checks check;
 	const auto sound = [](const spell_outcome_def& outcome) { return outcome_fault(outcome).empty(); };
 
 	// --- THE CONDITIONAL RULE, WHICH IS WHY THIS TEST EXISTS (spells.md 4.50 item 4) ---
@@ -1338,7 +1328,7 @@ bool spell_service::self_test_outcome_validator()
 	conjure.creature_id = 7;
 	check(sound(conjure), "validator: summon naming a creature is accepted");
 
-	return ok;
+	return check.ok();
 }
 #endif
 

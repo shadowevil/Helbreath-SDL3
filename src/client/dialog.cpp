@@ -76,9 +76,9 @@ void dialog_local_point(const rect& panel, float scale, int screen_x, int screen
 // at a non-default UI scale would read as "the button moved" rather than "the report is wrong".
 //
 // NOT INSIDE DEF_CLAUDE_TESTING, and it must not go back in. It was, and that broke the RELEASE build
-// outright (C3861 at the call in clamp_to_drag_floor): the widget report is only one of its two callers
-// and the other is ordinary gameplay - keeping a window's drag grip above the action bar, which every
-// player relies on and no test does. The guard is the CALLER'S property, not this helper's.
+// outright (C3861 at the call in dialog_manager::keep_grip_reachable): the widget report is only one of
+// its two callers and the other is ordinary gameplay - keeping a window's drag grip above the action bar,
+// which every player relies on and no test does. The guard is the CALLER'S property, not this helper's.
 [[nodiscard]] rect dialog_screen_rect(const rect& panel, float scale, const rect& local)
 {
 	int pivot_x = 0;
@@ -293,31 +293,46 @@ void dialog::render_background(renderer& target, screen_context& ctx)
 	}
 }
 
+dialog::page_bands dialog::layout_active_page(screen_context& ctx)
+{
+	page_bands bands;
+	compute_layout(ctx, bands.content_area, bands.tabs_top);
+
+	const int page = active_page();
+	const int header_h = page_header_height(page);
+	const int footer_h = page_footer_height(page);
+	const rect& content_area = bands.content_area;
+	bands.header_area = rect{content_area.x, content_area.y, content_area.width, header_h};
+	bands.footer_area = rect{content_area.x, content_area.y + content_area.height - footer_h,
+	                         content_area.width, footer_h};
+	bands.scroll_viewport = rect{content_area.x, content_area.y + header_h, content_area.width,
+	                             content_area.height - header_h - footer_h};
+
+	scroll_view& sv = m_page_scroll[static_cast<std::size_t>(page)];
+	sv.set_viewport(bands.scroll_viewport);
+	sv.set_content_height(page_content_height(page));
+	const int top_y = sv.content_rect().y - sv.scroll_offset();
+	layout_page(page, sv.content_rect(), top_y, ctx);
+	bands.scroll = &sv;
+	return bands;
+}
+
 void dialog::render(renderer& target, screen_context& ctx)
 {
 	ensure_pages();
 	sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
 
-	rect content_area;
-	int tabs_top = 0;
-	compute_layout(ctx, content_area, tabs_top);
+	const page_bands bands = layout_active_page(ctx);
 
 	render_background(target, ctx); // phase 1: the panel (default content-box chrome, or the window's own art)
 
 	const int page = active_page();
 	const int header_h = page_header_height(page);
 	const int footer_h = page_footer_height(page);
-	const rect header_area{content_area.x, content_area.y, content_area.width, header_h};
-	const rect footer_area{content_area.x, content_area.y + content_area.height - footer_h, content_area.width,
-	                       footer_h};
-	const rect scroll_viewport{content_area.x, content_area.y + header_h, content_area.width,
-	                           content_area.height - header_h - footer_h};
-
-	scroll_view& sv = m_page_scroll[static_cast<std::size_t>(page)];
-	sv.set_viewport(scroll_viewport);
-	sv.set_content_height(page_content_height(page));
-	const int top_y = sv.content_rect().y - sv.scroll_offset();
-	layout_page(page, sv.content_rect(), top_y, ctx);
+	const rect header_area = bands.header_area;
+	const rect footer_area = bands.footer_area;
+	const int tabs_top = bands.tabs_top;
+	scroll_view& sv = *bands.scroll;
 
 	sv.begin(target);
 	render_contents(target, page, sv.content_rect(), ctx); // phase 2: the body
@@ -392,21 +407,15 @@ bool dialog::handle_event(const event& incoming_raw, screen_context& ctx)
 	}
 
 	const int page = active_page();
-	rect content_area;
-	int tabs_top = 0;
-	compute_layout(ctx, content_area, tabs_top);
+	const page_bands bands = layout_active_page(ctx);
+	const rect content_area = bands.content_area;
+	const rect header_area = bands.header_area;
+	const rect footer_area = bands.footer_area;
+	const rect scroll_viewport = bands.scroll_viewport;
 	const int header_h = page_header_height(page);
 	const int footer_h = page_footer_height(page);
-	const rect header_area{content_area.x, content_area.y, content_area.width, header_h};
-	const rect footer_area{content_area.x, content_area.y + content_area.height - footer_h, content_area.width,
-	                       footer_h};
-	const rect scroll_viewport{content_area.x, content_area.y + header_h, content_area.width,
-	                           content_area.height - header_h - footer_h};
-	scroll_view& sv = m_page_scroll[static_cast<std::size_t>(page)];
-	sv.set_viewport(scroll_viewport);
-	sv.set_content_height(page_content_height(page));
-	const int top_y = sv.content_rect().y - sv.scroll_offset();
-	layout_page(page, sv.content_rect(), top_y, ctx);
+	const int tabs_top = bands.tabs_top;
+	scroll_view& sv = *bands.scroll;
 	if (!m_tabs.empty())
 	{
 		m_tabs.layout(m_panel.x + tab_left_inset, tabs_top, ctx.dialog_font_label, kit);

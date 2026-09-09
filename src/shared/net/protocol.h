@@ -1327,9 +1327,55 @@ struct spell_cache_row
 	std::uint16_t line_width_tiles = 0;  // half-extent across the corridor (1 -> 3 wide)
 	std::uint16_t tick_count = 0;       // how many resolutions one cast produces (1 = the 1999 instant)
 	std::uint16_t tick_interval_ms = 0;
-	std::int32_t tooltip_damage_min = 0; // first `damage` outcome: magnitude_min + magnitude_bonus
-	std::int32_t tooltip_damage_max = 0; // first `damage` outcome: magnitude_max + magnitude_bonus
+	// THE HEADLINE MAGNITUDE BAND, AND THE NAME IS HISTORICAL. It is filled from the FIRST
+	// magnitude-bearing outcome in the set, in `ordinal` order, across FOUR kinds - `damage`, `heal`,
+	// `restore_pool` and `drain_pool` - with `magnitude_bonus` already folded in. So on Heal it is health
+	// restored, on Stamina Recovery stamina restored, and on Stamina Drain stamina taken; it is a
+	// MAGNITUDE, and only the commonest case is damage.
+	//
+	// WHY THE FIELD IS STILL CALLED `damage`. Until 2026-09-08 only `damage` fed it, which left five
+	// authored spells (Heal, Great Heal, Stamina Recovery, Great Stamina Recovery, Stamina Drain) with no
+	// number a description could quote - world.db 0059 recorded that gap and wrote them as prose because
+	// of it. Widening the fill needed no wire change and no schema change; RENAMING the pair would need
+	// the client's two reads changed in the same breath, and the token a description author writes
+	// ({damage_min} / {damage_max}, in 24 live descriptions) would still say "damage" afterwards. So the
+	// comment carries the meaning instead of the identifier, deliberately.
+	//
+	// FIRST-WINS IS THE PRECEDENCE RULE. A set with both a `damage` row and a `heal` row shows whichever
+	// sits at the lower `ordinal`; the author chooses by ordering the rows. "Damage always wins" was
+	// rejected because it makes `ordinal` stop meaning what it says for one special case, and a single
+	// sentence cannot quote two bands anyway.
+	//
+	// PRE-SCALING ON PURPOSE, like every number here: the cache cannot know the reader's MAG, so a scaled
+	// figure would be a lie to every character but one.
+	std::int32_t tooltip_damage_min = 0;
+	std::int32_t tooltip_damage_max = 0;
 	std::uint16_t tooltip_status_ms = 0; // first `apply_status` outcome's duration_ms (0 = no status)
+	// --- WHAT A PERSISTENT GROUND FIELD'S DESCRIPTION NEEDS (world.db 0093/0094; ground_fields.md 7) ---
+	//
+	// APPENDED, so every field above keeps the offset it had. All three are 0 on a spell that places no
+	// field, which is every spell but the six type-14s.
+	//
+	// THEY EXIST BECAUSE THE THREE NUMBERS ARE ONE HOP AWAY FROM THE PAIR ABOVE. A field spell's own
+	// outcome set holds a single `place_field` row carrying no magnitude at all - the lifetime is on that
+	// row, and the band a player standing in the field takes is on the SEPARATE set it names through
+	// `field_outcome_set_id`. 0094 section 9 measured exactly that, found tooltip_damage_max 0 for all six,
+	// and wrote every number into the prose as a literal instead ("thirty seconds", "1 to 6 ... every
+	// second"), reporting the cache following the reference as the server change that would undo the need.
+	// This is that change.
+	//
+	// THE UNIT IS PER TICK, NOT PER CAST, which is why they are not folded into the pair above. Every
+	// authored field ticks at 1000 ms, so per tick reads as per second today, and the cadence itself
+	// deliberately does NOT ride: world.db 0078 refused a {tick_interval} token as "a transform, not a
+	// column" and 0102 replaced the two that existed with a measured literal. A description states the
+	// cadence in prose, measured from the row, exactly as poison's and burn's do.
+	//
+	// THE FOOTPRINT DELIBERATELY DOES NOT RIDE EITHER - not field_width, not field_height. The SQL agent's
+	// reasoning, kept because it is the whole argument: the shape is on the ground the moment the field
+	// lands, and a token would only let "five paces long" survive longer than the tuning that made it true.
+	std::uint32_t tooltip_field_duration_ms = 0; // the `place_field` row's own duration_ms = the LIFETIME
+	std::int32_t tooltip_field_damage_min = 0;   // the PAYLOAD set's headline band, applied at each tick
+	std::int32_t tooltip_field_damage_max = 0;
 };
 
 // One creature TEMPLATE as the client cache carries it (cache_resource::creatures): enough to resolve a

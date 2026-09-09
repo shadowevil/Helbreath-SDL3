@@ -53,7 +53,11 @@ struct applied_migration
 	// UTC "YYYY-MM-DD HH:MM:SS". Not a real time on a backfilled row.
 	std::string applied_at;
 
-	// Full version string of the binary that applied it, e.g. "0.0.1-alpha:DEV.40648+50811".
+	// What applied it, e.g. "0.1.1-alpha:DEV.40648+50811". NOT the migration's own release and NOT the
+	// server's: the release half is the SQL component's release CURRENT AT APPLY TIME, so an early
+	// migration re-applied to a fresh database records today's release beside its own older
+	// "-- release:" line, and the two differing is correct rather than drift. The Build ID after the
+	// colon is what actually identifies the binary that ran it (claude_docs/versioning/).
 	std::string applied_by_build;
 
 	// True when the row was reconstructed on open for a migration applied before this table

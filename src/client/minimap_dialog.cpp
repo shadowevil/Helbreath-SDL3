@@ -6,7 +6,6 @@
 #include "screen.h"
 #include "sprite.h"
 
-#include <algorithm>
 #include <cmath>
 
 namespace hb::client

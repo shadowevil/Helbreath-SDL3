@@ -777,8 +777,8 @@ struct status_effect_definition
 	// every live status (two shields stack, in the same unit as items.defense) while two PROTECTIONS
 	// compose by multiplying what each one LETS THROUGH (two 30s leave 0.7 * 0.7 = 49% of the hit, so they
 	// read as 51% protected and never as 60%) - so neither can be pushed past its own limit by piling
-	// statuses on, and neither needs a cap of its own to be safe. status_magic_damage_scale() is where that
-	// composition lives, and world_runtime.h states why addition was rejected.
+	// statuses on, and neither needs a cap of its own to be safe. world_runtime's status_protection_scale()
+	// is where that composition lives, and world_runtime.h states why addition was rejected.
 	int defense_bonus = 0;      // flat, same unit as items.defense; SUMS across live statuses
 	std::string display_id;     // the AURA art key; VISUAL ONLY, never validated here (like spells.display_id)
 
@@ -800,10 +800,13 @@ struct status_effect_definition
 		hb::shared::game::damage_type aspect = hb::shared::game::damage_type::none;
 		// percent of a matching pass STOPPED: 0 takes it in full (the default), 100 is total immunity.
 		int protection_pct = hb::shared::game::magic_protection_pct_none;
-		// A DECLARED FORWARD SLOT, and the one that points the OTHER WAY: protection blunts a pass coming
-		// IN, this scales a pass the carrier DEALS. 1.0 normal, above is harder, 0 deals nothing. Nothing
-		// reads it until Berserk (spells.md 4.50 item 18) is authored, and it is loaded and range-checked
-		// anyway so an authored value is validated on the day it is seeded, not the day it is first read.
+		// THE ONE THAT POINTS THE OTHER WAY: protection blunts a pass coming IN, this scales a pass the
+		// carrier DEALS. 1.0 normal, above is harder, 0 deals nothing.
+		//
+		// IT IS READ (world_runtime's status_damage_output_scale - Berserk, spells.md 4.50 item 18). It was
+		// a declared forward slot until that landed, and the two states are worth telling apart: NO ROW
+		// SEEDS a value other than 1.0 today, so every live number is unmoved - but the reader exists, and
+		// the day a row is seeded it works rather than needing to be discovered as unwired.
 		double damage_modifier_factor = hb::shared::game::damage_modifier_factor_normal;
 	};
 	std::vector<damage_modifier> damage_modifiers;

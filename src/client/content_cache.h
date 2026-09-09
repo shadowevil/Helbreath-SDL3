@@ -135,7 +135,7 @@ public:
 	// NPC dialogue views (cache_resource::npc_dialogue): a creature's menu offerings (ordered for display;
 	// empty when it has none - the "is this NPC interactable" client signal), one greeting/node by id
 	// (nullptr on a miss), and a node's ordered choice buttons. The wire only carries ids
-	// (design/plans/npc-dialogue.md); everything displayable resolves through these + loc_dialogue. The server
+	// (design/decisions/npc-dialogue.md); everything displayable resolves through these + loc_dialogue. The server
 	// ROLLS the greeting and sends its id, so the client only ever looks a greeting up by id.
 	[[nodiscard]] const std::vector<hb::shared::net::npc_offering_row>& offerings_of(
 		std::uint16_t creature_id) const;

@@ -8,7 +8,6 @@
 #include "shared/game/entity_registry.h"
 
 #include <cstdint>
-#include <filesystem>
 #include <memory>
 #include <unordered_map>
 

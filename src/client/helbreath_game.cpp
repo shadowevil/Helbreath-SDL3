@@ -27,7 +27,6 @@
 #endif
 
 #include <cstdint>
-#include <cstdlib>
 #include <optional>
 #include <utility>
 #include <vector>

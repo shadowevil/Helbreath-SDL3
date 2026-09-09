@@ -214,6 +214,7 @@
     <ClInclude Include="emoji_text.h" />
     <ClInclude Include="lang.h" />
     <ClInclude Include="map_environment.h" />
+    <ClInclude Include="object_display_ids.h" />
     <ClInclude Include="object_tree_table.h" />
     <ClInclude Include="weather.h" />
     <ClInclude Include="effect_player.h" />

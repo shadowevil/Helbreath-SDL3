@@ -15,12 +15,9 @@
 #include "shared/util/log.h"
 #include "shared/util/version.h"
 
-#include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <exception>
 #include <format>
 #include <string>
 #include <string_view>
@@ -69,24 +66,15 @@ constexpr std::array<std::pair<int, int>, 3> version_shadow_offsets{{{0, 1}, {1,
 // the two wall lanterns, located in the 16:9 gate image (1920x1080) in SOURCE-IMAGE pixels; the glow is
 // centered on each flame and follows the image through the cover fit, so it stays on the lantern as the
 // visible crop changes with resolution. (Estimated from the art; tweak if a glow sits off the flame.)
-struct torch
-{
-	int image_x = 0; // glow center, in source-image pixels (1920x1080)
-	int image_y = 0;
-	double phase = 0.0; // a different phase per torch so they flicker independently
-};
-constexpr std::array<torch, 2> torches{{
+constexpr std::array<backdrop_flame, 2> torches{{
 	{674, 450, 0.0},
 	{1246, 450, 2.5},
 }};
 
-// the radial glow: a warm white-yellow, additive, its brightness and size flickering like a flame
+// the radial glow: a warm white-yellow, additive, its brightness and size flickering like a flame. These are
+// backdrop_flame_style's own defaults - the menu's torches are the reference the other screens dim from.
 constexpr int glow_texture_size = 128;
-constexpr color flame_color{255, 240, 180, 255}; // white-yellow
-constexpr double glow_min_intensity = 0.5;
-constexpr double glow_max_intensity = 1.0;
-constexpr double glow_image_radius = 200.0; // glow radius in source-image pixels; scaled to the output by the cover fit
-constexpr double glow_radius_jitter = 0.12; // +/- fraction of the radius, driven by the flicker
+constexpr backdrop_flame_style torch_style{};
 
 } // namespace
 
@@ -304,24 +292,7 @@ void main_menu_screen::render(renderer& target)
 	// flickering torch glows over the wall lanterns: white-yellow, additive, each on its own flicker so
 	// the page reads as lit by live flame. Each glow is mapped from its source-image position through the
 	// cover fit, so it tracks its lantern as the visible crop changes with resolution.
-	if (m_glow)
-	{
-		for (const torch& flame : torches)
-		{
-			const double f = flicker(m_elapsed, flame.phase);
-			const double intensity = glow_min_intensity + (glow_max_intensity - glow_min_intensity) * f;
-			const double radius =
-				glow_image_radius * fit.scale() * (1.0 - glow_radius_jitter + 2.0 * glow_radius_jitter * f);
-			const float center_x = fit.to_output_x(static_cast<float>(flame.image_x));
-			const float center_y = fit.to_output_y(static_cast<float>(flame.image_y));
-			const color tint{flame_color.r, flame_color.g, flame_color.b,
-			                 static_cast<std::uint8_t>(intensity * 255.0 + 0.5)};
-			target.draw_tinted_scaled_additive(
-				*m_glow, rect{0, 0, m_glow_size, m_glow_size}, static_cast<float>(center_x - radius),
-				static_cast<float>(center_y - radius), static_cast<float>(2.0 * radius),
-				static_cast<float>(2.0 * radius), tint);
-		}
-	}
+	draw_backdrop_flames(target, m_glow.get(), m_glow_size, torches, fit, torch_style, m_elapsed);
 
 	// ambient dust drifting across the whole scene, behind the bottom UI
 	if (m_dust)

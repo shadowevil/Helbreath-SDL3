@@ -19,7 +19,6 @@
 #include "shared/game/entity_registry.h"
 
 #include <chrono>
-#include <memory>
 #include <optional>
 #include <string>
 #include <vector>

@@ -12,7 +12,7 @@
 #include <cmath>
 #include <cstddef>
 #include <format>
-#include <numeric>
+#include <numeric> // std::gcd (the aspect-ratio label reduces w:h)
 #include <string>
 #include <string_view>
 #include <vector>

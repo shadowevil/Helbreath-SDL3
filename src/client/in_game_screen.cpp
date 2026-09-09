@@ -22,6 +22,7 @@
 #include "item_catalog.h"
 #include "light_emitters.h" // object-mounted lights (lamp posts, wall torches) from light_emitters.json
 #include "minimap_dialog.h"
+#include "object_display_ids.h" // no symbol used here - included so its cell static_asserts are BUILT
 #include "object_tree_table.h"
 #include "portrait.h"
 #include "resurrect_offer_dialog.h"
@@ -376,6 +377,32 @@ constexpr double vital_fill_snap_epsilon = 1e-6;
 	}
 	return items;
 }
+
+// The items-cache definition -> the panel_item fields every window reads off it (tooltip stats, icon, price).
+// The inventory stream and the shop ware builder both fill an entry from the same row and were writing the
+// same sixteen assignments out by hand, so a field added to item_cache_row could reach one window and not the
+// other. DURABILITY is deliberately NOT here: it is per-INSTANCE for an owned item (off the wire) and
+// full-of-max for a shop ware, so each caller sets it itself.
+void apply_item_definition(panel_item& entry, const hb::shared::net::item_cache_row& def)
+{
+	entry.display_id = static_cast<int>(def.display_id);
+	entry.item_type = static_cast<int>(def.item_type);
+	entry.item_sub_type = static_cast<int>(def.item_sub_type);
+	entry.material_type = static_cast<int>(def.material_type);
+	entry.equip_position = static_cast<int>(def.equip_position);
+	entry.effect_id = static_cast<int>(def.effect_id);
+	entry.effect_type = static_cast<int>(def.effect_type);
+	entry.effect_value1 = def.effect_value1;
+	entry.effect_value2 = def.effect_value2;
+	entry.damage_min = static_cast<int>(def.damage_min);
+	entry.damage_max = static_cast<int>(def.damage_max);
+	entry.defense = static_cast<int>(def.defense);
+	entry.sex_restriction = static_cast<int>(def.sex_restriction);
+	entry.sell_price = def.sell_price;
+	entry.effect_name = def.effect_name;
+	entry.name = def.item_name; // the raw internal name doubles as the loc key (localized at render)
+}
+
 // damage numbers: the original's distinct YELLOW, converted 1:1 from its source. The original authored
 // colour-table entry [13] as RGB(85,85,8) "Yellow", packed to RGB565 (components R5=10, G6=21, B5=1),
 // then drew the damage text at x2 brightness in 565-space (its colour "hack") -> components (20,42,2) ->
@@ -2236,8 +2263,6 @@ void in_game_screen::build_draw_items(double extra_seconds)
 {
 	const int player_x = m_player.tile_x();
 	const int player_y = m_player.tile_y();
-	const int origin_x = m_camera.origin_x();
-	const int origin_y = m_camera.origin_y();
 	const int radius_squared = m_object_render_radius_tiles * m_object_render_radius_tiles;
 
 	// draw_item and the sort rule now live in the header - the list is shared by the shadow pass and the
@@ -2626,29 +2651,48 @@ void in_game_screen::push_status_auras(const hb::shared::game::entity& subject, 
 		// nothing is drawn rather than a guessed sheet.
 		const hb::shared::net::status_effect_cache_row* row = m_context.content.status_effect_of(
 			live.status_effect_id);
-		if (row == nullptr || row->display_id.empty())
+		if (row == nullptr)
 		{
-			continue; // unknown to the cache, or a status that authors no aura (the common case)
+			continue; // unknown to the cache - the resource has not been delivered yet
+		}
+		// THE AUTHORED PRESENTATION, read from data/statuses.json by the SAME internal_name the tint and
+		// the loc strings use. It is looked up BEFORE the sheet is chosen rather than after, because it
+		// can now decide WHICH sheet as well as where that sheet hangs.
+		const status_overlay* authored = m_status_overlays.find(row->internal_name);
+		// THE SERVER'S SHEET WINS AND THE CLIENT'S ONLY FILLS A BLANK - see status_overlay::aura_effect.
+		// `status_effects.display_id` stays authoritative: an authored sheet is consulted ONLY where that
+		// column is empty, so no client record can ever move an aura the server named. It exists because
+		// SQL deliberately seeded five statuses blank and recorded that picking a sheet for them was a
+		// client question (spells.md 4.53), and this is the line where the client answers it.
+		const std::string& sheet_id = !row->display_id.empty() ? row->display_id
+		                              : authored != nullptr   ? authored->aura_effect
+		                                                      : row->display_id;
+		if (sheet_id.empty())
+		{
+			continue; // a status that authors no aura on either side - still the common case
 		}
 		std::string_view key;
-		const status_aura_art* art = aura_art_of(row->display_id, key);
+		const status_aura_art* art = aura_art_of(sheet_id, key);
 		if (art == nullptr)
 		{
 			continue;
 		}
-		// GROUND OR OVERHEAD, from data/statuses.json keyed by the SAME internal_name the tint and the
-		// loc strings use. A status with no record - which is every status today except poison - is
-		// ground, so nothing that already worked moves.
-		const status_overlay* authored = m_status_overlays.find(row->internal_name);
-		const bool overhead =
-			authored != nullptr && authored->aura_anchor == status_aura_anchor::overhead;
+		// GROUND, OVERHEAD OR BODY. A status with no record is ground, so nothing that already worked
+		// moves. GROUND and BODY resolve to the SAME position and differ only in the tie below - see
+		// status_aura_anchor.
+		const status_aura_anchor anchor = authored != nullptr ? authored->aura_anchor
+		                                                     : status_aura_anchor::ground;
+		const bool overhead = anchor == status_aura_anchor::overhead;
+		const bool over_entity = anchor != status_aura_anchor::ground;
 		draw_item d;
 		d.draw_band = band; // the body's own plane, so the ring never floats out from under a corpse
 		d.tile_y = subject.tile_y();
 		d.tile_x = subject.tile_x();
 		// a ring is a decal the entity (tie 1) stands in FRONT of; a cloud on the head is in the air over
-		// the tile and covers it, exactly as 1999 drew it last in the character pass
-		d.tie = overhead ? air_draw_tie : ground_draw_tie;
+		// the tile and covers it, exactly as 1999 drew it last in the character pass. BODY takes the air
+		// tie too, and that tie is the ONLY thing it takes: sparks and flames are placed exactly where a
+		// ring would be and simply draw over the entity rather than behind it.
+		d.tie = over_entity ? air_draw_tie : ground_draw_tie;
 		d.aura_index = static_cast<int>(m_status_auras.size());
 		items.push_back(d);
 		// WHERE IT HANGS, resolved here rather than in aura_art_of because only the overhead rule needs
@@ -2661,6 +2705,13 @@ void in_game_screen::push_status_auras(const hb::shared::game::entity& subject, 
 		// the ground floor's worst (it derives 34/137/103 against 1999's 35/135/107 on the three ward
 		// sheets). Measured off the CURRENT animation frame, so the cloud rides the head as the entity
 		// moves rather than hovering at a fixed height above a bobbing body.
+		//
+		// BODY TAKES THE GROUND BRANCH, which is the whole of what makes it cheap: it is a ground aura in
+		// every respect except the tie above, so `overhead` and not `over_entity` is the right test here
+		// and the two must not be collapsed. `fire_flames_smoke` is the case that exercises it - 1999's
+		// pivots float its ink at -140..-44, entirely clear of the tile, so the ground FLOOR pulls it down
+		// +60 to -80..+16 and the flames stand on the ground and rise past the head. The floor was written
+		// for the ward rings and this is the first new sheet to need it since.
 		const int offset_y = overhead ? m_hitmask.silhouette_top(subject, is_player) - art->ink_bottom
 		                              : art->ground_offset_y;
 		// AND ITS COLOUR-MOD, from the same authored record. Absent on all but the ward that shares its
@@ -3099,8 +3150,6 @@ void in_game_screen::draw_world_shadows(renderer& target, double extra_seconds, 
 		return;
 	}
 	constexpr color unshadowed{255, 255, 255, 255};
-	const int origin_x = m_camera.origin_x();
-	const int origin_y = m_camera.origin_y();
 	for (const draw_item& item : m_draw_items)
 	{
 		// INTERLEAVED, in depth order, exactly as the original did it: each caster's band goes down and
@@ -3967,6 +4016,35 @@ std::vector<spell_book_entry> in_game_screen::build_spell_book_rows() const
 		{
 			entry.description_values.push_back(
 				{"status_duration", spell_text::duration_text(row->tooltip_status_ms)});
+		}
+		// THE GROUND FIELD'S THREE, and they are deliberately a SEPARATE pair from the band above. A field
+		// spell's own outcome set holds one `place_field` row carrying no magnitude, so tooltip_damage_max
+		// stays 0 for all six and {damage_min} never quietly becomes a per-tick number; the band a body
+		// standing in the field takes lives on the set that row NAMES, and that is what the server projects
+		// into tooltip_field_damage_min/max (protocol.h, spell_cache_row).
+		//
+		// THE BAND IS PER TICK, NOT PER CAST AND NOT PER SECOND. Every authored field ticks at 1000 ms
+		// today, so per tick reads as per second, but the cadence deliberately does not ride the wire -
+		// world.db 0078 refused a {tick_interval} token as "a transform, not a column" - and a description
+		// states the cadence in its own prose. So there is no {field_tick} to bind, and neither the token
+		// names nor this comment says "per second": the day one field ticks at 500 ms the word would be a
+		// lie no data change could correct.
+		//
+		// EACH GATED ON ITS OWN > 0, like the two above: a spell that places no field binds nothing at all,
+		// so a stray token in a non-field description stays visibly verbatim instead of resolving to a zero
+		// that reads as content.
+		if (row->tooltip_field_duration_ms > 0)
+		{
+			entry.description_values.push_back(
+				{"field_duration",
+				 spell_text::duration_text(static_cast<int>(row->tooltip_field_duration_ms))});
+		}
+		if (row->tooltip_field_damage_max > 0)
+		{
+			entry.description_values.push_back(
+				{"field_damage_min", std::to_string(row->tooltip_field_damage_min)});
+			entry.description_values.push_back(
+				{"field_damage_max", std::to_string(row->tooltip_field_damage_max)});
 		}
 		rows.push_back(std::move(entry));
 	}
@@ -5153,25 +5231,10 @@ panel_item in_game_screen::make_shop_panel_item(std::uint32_t item_id, int quant
 		hb::log::warning("shop: item_id {} not in the items cache (placeholder ware)", item_id);
 		return entry;
 	}
-	entry.display_id = static_cast<int>(def->display_id);
-	entry.item_type = static_cast<int>(def->item_type);
-	entry.item_sub_type = static_cast<int>(def->item_sub_type);
-	entry.material_type = static_cast<int>(def->material_type);
-	entry.equip_position = static_cast<int>(def->equip_position);
-	entry.effect_id = static_cast<int>(def->effect_id);
-	entry.effect_type = static_cast<int>(def->effect_type);
-	entry.effect_value1 = def->effect_value1;
-	entry.effect_value2 = def->effect_value2;
-	entry.damage_min = static_cast<int>(def->damage_min);
-	entry.damage_max = static_cast<int>(def->damage_max);
-	entry.defense = static_cast<int>(def->defense);
-	entry.sex_restriction = static_cast<int>(def->sex_restriction);
-	entry.sell_price = def->sell_price;
+	apply_item_definition(entry, *def);
 	// a shop ware displays whole: full durability of the definition's max (0/0 = indestructible)
 	entry.max_durability = static_cast<int>(def->max_durability);
 	entry.current_durability = static_cast<int>(def->max_durability);
-	entry.effect_name = def->effect_name;
-	entry.name = def->item_name; // the raw internal name doubles as the loc key (localized at render)
 	return entry;
 }
 
@@ -5759,7 +5822,7 @@ bool in_game_screen::say_anchor(std::uint32_t speaker_id, double extra_seconds, 
 void in_game_screen::entity_overlay_anchor(const game::entity& subject, double extra_seconds,
                                            float& center_x, float& foot_y) const
 {
-	// entity_render_center IS the expression draw_world_sorted places the SPRITE at, sampled at the same
+	// entity_render_center IS the expression draw_world_sprites places the SPRITE at, sampled at the same
 	// instant - so an overlay anchored through here cannot drift from the art it belongs to during a
 	// slide, a flinch, a stop or a death fade. It is one function rather than two identical copies for
 	// exactly that reason: two call sites computing "where is this character drawn" separately is how a
@@ -8463,7 +8526,7 @@ void in_game_screen::play_attack_sounds(const hb::shared::net::attack_event& eve
 {
 	// A CREATURE attacking plays its own voice; a player swings their weapon. Both fire whether or
 	// not the blow lands - the swing happens either way.
-	constexpr std::uint8_t attack_type_critical = 2; // protocol.h: 0 basic, 1 dash, 2 critical
+	// (attack_type_critical / stance_peace are the file-scope wire constants near the top.)
 	if (attacker != nullptr)
 	{
 		if (attacker_remote != nullptr && attacker_remote->is_creature)
@@ -8520,7 +8583,7 @@ void in_game_screen::play_attack_sounds(const hb::shared::net::attack_event& eve
 // So this function deliberately consults no status set at all - it looks exactly as it did before
 // Invisibility existed, and that IS the implementation. A future change that reaches in here to silence
 // a footfall for an invisible entity is reverting a design decision, not tightening a leak. The same
-// applies to the run-dust puff spawned in advance_movement, which is likewise unconditioned.
+// applies to the run-dust puff spawned in advance_along_path, which is likewise unconditioned.
 void in_game_screen::update_footstep_sounds()
 {
 	// 1999 fired a footfall on specific frames of the move animation. Nothing in our client observes a
@@ -9073,7 +9136,7 @@ void in_game_screen::handle_event(const event& incoming)
 					return;                            // consume the click: do not also issue a generic move
 				}
 				// a non-attackable INTERACTABLE NPC routes the click to TALK: approach + open the
-				// conversation (design/plans/npc-dialogue.md). Never falls through to a move.
+				// conversation (design/decisions/npc-dialogue.md). Never falls through to a move.
 				if (hit.interactable)
 				{
 					begin_npc_interact(*target->sim);
@@ -10939,22 +11002,7 @@ void in_game_screen::poll_network()
 						entry.max_durability = static_cast<int>(owned.max_durability);
 						if (def != nullptr)
 						{
-							entry.display_id = static_cast<int>(def->display_id);
-							entry.item_type = static_cast<int>(def->item_type);
-							entry.item_sub_type = static_cast<int>(def->item_sub_type);
-							entry.material_type = static_cast<int>(def->material_type);
-							entry.equip_position = static_cast<int>(def->equip_position);
-							entry.effect_id = static_cast<int>(def->effect_id);
-							entry.effect_type = static_cast<int>(def->effect_type);
-							entry.effect_value1 = def->effect_value1;
-							entry.effect_value2 = def->effect_value2;
-							entry.damage_min = static_cast<int>(def->damage_min);
-							entry.damage_max = static_cast<int>(def->damage_max);
-							entry.defense = static_cast<int>(def->defense);
-							entry.sex_restriction = static_cast<int>(def->sex_restriction);
-							entry.sell_price = def->sell_price;
-							entry.effect_name = def->effect_name;
-							entry.name = def->item_name;
+							apply_item_definition(entry, *def);
 						}
 						else
 						{
@@ -10990,7 +11038,7 @@ void in_game_screen::poll_network()
 			else if (id == hb::shared::net::message_id::npc_interact_open)
 			{
 				// an NPC interaction opened: the server rolled the greeting; everything displayable
-				// resolves from the dialogue cache by id (design/plans/npc-dialogue.md)
+				// resolves from the dialogue cache by id (design/decisions/npc-dialogue.md)
 				if (const auto open = hb::shared::net::npc_interact_open::deserialize(incoming))
 				{
 					hb::log::info("npc talk: opened with npc {} (greeting {})", open->npc_guid,
@@ -11179,7 +11227,7 @@ void in_game_screen::render(renderer& target)
 #endif
 			// the rain's ground SPLASHES lie at TILE LEVEL: ripples and specks draw over the bare
 			// ground but BEFORE the objects/entities below, so the world occludes them and the light
-			// layer shades them. The falling STREAKS are NOT drawn here - draw_world_sorted below
+			// layer shades them. The falling STREAKS are NOT drawn here - draw_world_sprites below
 			// interleaves each one by its own impact tile, so a drop in front of a prop draws over
 			// it and one behind is occluded (set_view_origin stays current for that pass too).
 			m_weather.set_view_origin(m_camera.to_world_x(0), m_camera.to_world_y(0));

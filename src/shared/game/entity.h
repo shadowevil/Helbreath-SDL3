@@ -25,6 +25,7 @@ enum class faction : std::uint8_t
 	elvine = 4,   // players + Elvine NPCs/guards
 };
 
+// Total enumerator count (for iteration / validation). Grows with the enum above, never renumbers.
 constexpr std::uint8_t faction_count = 5;
 
 // A player's PvP opt-in (player-only state; creatures never carry it). Civilian cannot INITIATE attacks

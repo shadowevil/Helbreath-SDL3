@@ -8,7 +8,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <filesystem>
 #include <unordered_map>
 #include <vector>
 
@@ -32,7 +31,11 @@ struct shadow_projection
 
 // The historical fixed look (light at the lower-right): geometry measured from the original's baked
 // shadows (0.42x height foreshorten) with the user-tuned extra left lean (0.42 * tan(55.8deg) = 0.617).
-// Used by the test screens (no world/light exists there) and as the light's calibration reference.
+//
+// It has NO caller today and it stays anyway: it is the CALIBRATION REFERENCE the live sun projection is
+// judged against - the numbers are measurements of the 1999 art, not a default anyone picked, and they are
+// not recoverable from anything else in the tree. (It also served the standalone dev screens, which drew
+// with no world or light; those are retired, which is why the last call site went.)
 inline constexpr shadow_projection default_shadow_projection{-0.617f, -0.42f, 1.0f};
 
 // Ground darkening at full coverage (0..1; 0.75 reproduces the 1999 ~25% darken).

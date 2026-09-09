@@ -19,9 +19,7 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <exception>
 #include <format>
-#include <memory>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -57,7 +55,7 @@ constexpr rect form_panel{side_margin, top_panel_y, 314, panels_bottom - top_pan
 // right column: the live preview over the hint/action panel
 constexpr int column_gap = 4;
 constexpr int right_x = side_margin + 314 + column_gap; // 326
-constexpr int right_w = 640 - side_margin - right_x;    // 306
+constexpr int right_w = view_width - side_margin - right_x; // 306
 constexpr rect preview_panel{right_x, top_panel_y, right_w, 196};                        // y 72..268
 constexpr int hint_panel_y = 278;
 constexpr rect hint_panel{right_x, hint_panel_y, right_w, panels_bottom - hint_panel_y}; // y 278..470
@@ -596,7 +594,7 @@ void character_create_screen::render(renderer& target)
 	font& body_font = m_context.font_regular;
 
 	// the title on a standalone label plate above the panels (same spot as character select)
-	draw_standalone_title_plate(target, box, m_context.font_title, lang::get("charcreate.title"), 640 / 2,
+	draw_standalone_title_plate(target, box, m_context.font_title, lang::get("charcreate.title"), view_width / 2,
 	                            top_panel_y, title_gap);
 
 	// the name label + input box

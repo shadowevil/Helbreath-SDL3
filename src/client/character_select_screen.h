@@ -8,7 +8,6 @@
 
 #include "shared/game/player.h"
 
-#include <memory>
 #include <string>
 #include <vector>
 

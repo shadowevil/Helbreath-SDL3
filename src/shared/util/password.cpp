@@ -18,9 +18,6 @@ namespace
 // SHA-256 (FIPS 180-4)
 //============================================================================
 
-// SHA-256 emits a 32-byte digest; this is also the HMAC-SHA256 output size the PBKDF2 fold XORs over.
-constexpr std::size_t sha256_digest_size = 32;
-
 constexpr std::array<std::uint32_t, 64> sha_k = {
 	0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
 	0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -123,7 +120,7 @@ void sha256_update(sha256_state& state, std::span<const std::uint8_t> data)
 	}
 }
 
-std::array<std::uint8_t, 32> sha256_finish(sha256_state& state)
+sha256_digest sha256_finish(sha256_state& state)
 {
 	const std::uint64_t bit_length = state.total_bytes * 8;
 	const std::uint8_t pad_one = 0x80;
@@ -149,7 +146,7 @@ std::array<std::uint8_t, 32> sha256_finish(sha256_state& state)
 		}
 	}
 
-	std::array<std::uint8_t, 32> digest{};
+	sha256_digest digest{};
 	for (int i = 0; i < 8; ++i)
 	{
 		digest[i * 4] = static_cast<std::uint8_t>(state.h[i] >> 24);
@@ -251,7 +248,7 @@ hmac_states derive_hmac_states(std::span<const std::uint8_t> key)
 	return states;
 }
 
-std::array<std::uint8_t, 32> hmac_from_states(const hmac_states& states,
+sha256_digest hmac_from_states(const hmac_states& states,
                                               std::span<const std::uint8_t> data)
 {
 	sha256_state inner = states.inner;
@@ -265,20 +262,20 @@ std::array<std::uint8_t, 32> hmac_from_states(const hmac_states& states,
 
 } // namespace
 
-std::array<std::uint8_t, 32> sha256(std::span<const std::uint8_t> data)
+sha256_digest sha256(std::span<const std::uint8_t> data)
 {
 	sha256_state state;
 	sha256_update(state, data);
 	return sha256_finish(state);
 }
 
-std::array<std::uint8_t, 32> hmac_sha256(std::span<const std::uint8_t> key,
+sha256_digest hmac_sha256(std::span<const std::uint8_t> key,
                                          std::span<const std::uint8_t> data)
 {
 	return hmac_from_states(derive_hmac_states(key), data);
 }
 
-std::array<std::uint8_t, 32> pbkdf2_sha256(std::string_view password,
+sha256_digest pbkdf2_sha256(std::string_view password,
                                            std::span<const std::uint8_t> salt, int iterations)
 {
 	const hmac_states states = derive_hmac_states(as_bytes(password));
@@ -289,12 +286,12 @@ std::array<std::uint8_t, 32> pbkdf2_sha256(std::string_view password,
 	constexpr std::array<std::uint8_t, 4> pbkdf2_block_index_one{0, 0, 0, 1};
 	salted.insert(salted.end(), pbkdf2_block_index_one.begin(), pbkdf2_block_index_one.end());
 
-	std::array<std::uint8_t, 32> block = hmac_from_states(states, salted);
-	std::array<std::uint8_t, 32> result = block;
+	sha256_digest block = hmac_from_states(states, salted);
+	sha256_digest result = block;
 	for (int i = 1; i < iterations; ++i)
 	{
 		block = hmac_from_states(states, block);
-		for (std::size_t b = 0; b < sha256_digest_size; ++b)
+		for (std::size_t b = 0; b < sha256_digest_bytes; ++b)
 		{
 			result[b] ^= block[b];
 		}

@@ -50,14 +50,22 @@ class asset_archives;
 // where 1999 put it (`CheckActiveAura2`, `Client/Game.cpp:42148-42152`: `sY + 120 - the owner's height`,
 // i.e. scaled by how tall the thing is).
 //
+// BODY is a THIRD case and it is placed exactly as GROUND is - same floor, same centring - and differs
+// only in DRAW ORDER: it takes the air tie, so the sheet plays OVER the entity instead of behind it. That
+// is what electrocution's sparks and burning's flames need, because both are things happening TO the
+// body and belong in front of the pixels they are treating; drawn at GROUND's tie the entity hides the
+// middle of every frame, and pinned OVERHEAD they float in the air above a character who looks fine.
+//
 // IT CANNOT BE DERIVED FROM THE ART, which is the whole reason it is authored rather than measured.
 // `poison_cloud_small`'s ink runs -163..-136 in anchor space and `spin_slash`'s runs -167..-121 - the
 // cloud's range sits entirely INSIDE the ring's, so no property of a sheet's own geometry separates the
-// two. The difference is what the status MEANS.
+// two. The difference is what the status MEANS. BODY against GROUND is the sharpest form of that: the
+// geometry is not merely inseparable, it is IDENTICAL, and only the meaning differs.
 enum class status_aura_anchor
 {
-	ground,  // the default: floored on to the tile the entity stands on, drawn under it
-	overhead // pinned to the top of the entity's silhouette, drawn over it
+	ground,   // the default: floored on to the tile the entity stands on, drawn under it
+	overhead, // pinned to the top of the entity's silhouette, drawn over it
+	body      // placed exactly as `ground`, drawn OVER the entity - sparks and flames on a body
 };
 
 // HOW A STATUS IS DRAWN ON TO THE ENTITY - the "blend" field of a statuses.json record.
@@ -261,6 +269,26 @@ struct status_overlay
 	// WHERE THIS STATUS'S AURA HANGS - see status_aura_anchor. Ground by default, so every status that
 	// was authored before this field existed keeps the ring-at-the-feet placement it already had.
 	status_aura_anchor aura_anchor = status_aura_anchor::ground;
+	// WHICH SHEET THE AURA IS, FOR A STATUS THE SERVER NAMES NONE FOR - an effects.json id, empty for
+	// every status whose sheet arrives on the wire.
+	//
+	// `status_effects.display_id` REMAINS AUTHORITATIVE and this can never override it: the draw path
+	// reads this ONLY when that column is empty. So the server keeps deciding which statuses carry a ring
+	// and this decides nothing except what to draw where it decided nothing - which is the same division
+	// `aura_anchor` and `aura_tint` already sit on, and the reason all three live here rather than in a
+	// column.
+	//
+	// IT EXISTS BECAUSE SQL DECLINED TO PICK, AND SAID SO. Migrations 0096/0097/0105 seeded `immobile`,
+	// `paralyzed`, `inhibited`, `burn` and `electrocuted` with `display_id ''` deliberately: nothing in
+	// the aura catalogue means "cannot move" or "cannot cast", and borrowing a ward's ring would read as
+	// PROTECTION - the exact opposite of what is happening to the victim (spells.md 4.53, which states
+	// outright that "whether anything authored can serve is a client question"). This field is where the
+	// client answers it, and a status still shows nothing until someone authors an answer.
+	//
+	// AN EFFECTS.JSON ID, NOT A SHEET PATH, and the indirection is load-bearing: an id carries its own
+	// blend, pace and tint, so an ADDITIVE alias on an existing sheet is authorable without touching art
+	// (`spark_ring_shock`, `confusion_halo`). Every sheet reached this way is already in the archive.
+	std::string aura_effect;
 	// A PER-CHANNEL COLOUR-MOD ON THE AURA SHEET, for the case where two statuses correctly SHARE one
 	// sheet and must still be told apart (user, 2026-09-08: Absolute Magic Protection "should be using
 	// the same aura effect as Magic Protection except a bit tinted blue-ish"). Absent = the sheet's own

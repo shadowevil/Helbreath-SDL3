@@ -2,8 +2,17 @@
 
 #include "lang.h"
 
+#include "shared/util/claude_testing.h"
+
 #include <algorithm>
 #include <cstddef>
+
+#ifdef DEF_CLAUDE_TESTING
+#include "shared/util/log.h"
+
+#include <string>
+#include <unordered_set>
+#endif
 
 namespace hb::client::spell_text
 {
@@ -33,6 +42,58 @@ void inject(std::string& text, std::string_view key, std::string_view value)
 // Every duration on the wire and in the spell cache is milliseconds; every duration a tooltip shows is
 // seconds. One named divisor rather than a literal at each of the three sites below.
 constexpr int milliseconds_per_second = 1000;
+
+#ifdef DEF_CLAUDE_TESTING
+
+// AN UNBINDABLE TOKEN IS NOW LOUD IN DEBUG, because it was silent for months and a player saw it.
+// `status_effect.arrow_protection.description` asked for {arrow_protection_pct}, which the status bar's
+// value list does not bind and deliberately never will, and the braces printed verbatim under a live
+// icon until somebody happened to hover it. Nothing anywhere reported it.
+//
+// WHY THIS AND NOT ONE SHARED TOKEN LIST. There are three vocabularies, not one - the spell book's, the
+// status bar's and item_text's {v1}/{v2} - and they are separate ON PURPOSE: {status_duration} means the
+// AUTHORED full duration in a spell description and the status bar refuses to bind it because it only
+// holds the REMAINING time. Merging the lists would make that collision easier to write, not harder. So
+// the check goes where every vocabulary already funnels through - the substitution itself - and asks the
+// only question that holds for all of them: did this text name something the caller could not answer.
+//
+// It does NOT change what is drawn. The placeholder still renders verbatim (4.29), which is the whole
+// house rule for un-delivered content; this only makes sure the gap is also written down.
+//
+// ONCE PER NAME, mirroring lang.cpp's missing-id report: weave runs every frame a tooltip is up, so a
+// per-frame warning would bury the log it is meant to make readable.
+std::unordered_set<std::string>& reported_unbound_tokens()
+{
+	static std::unordered_set<std::string> reported;
+	return reported;
+}
+
+// A token name is lowercase, digits and underscores - the shape every authored placeholder has. Prose
+// that merely contains braces is not a failed binding, so it is not reported as one.
+[[nodiscard]] bool looks_like_token_name(std::string_view name)
+{
+	if (name.empty())
+	{
+		return false;
+	}
+	return std::all_of(name.begin(), name.end(),
+	                   [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'; });
+}
+
+void report_unbound_token(std::string_view name)
+{
+	if (!looks_like_token_name(name))
+	{
+		return;
+	}
+	if (reported_unbound_tokens().insert(std::string(name)).second)
+	{
+		log::warning("description token {{{}}} is not bound by any value list - it will print verbatim",
+		             name);
+	}
+}
+
+#endif // DEF_CLAUDE_TESTING
 
 } // namespace
 
@@ -193,7 +254,11 @@ std::vector<description_span> weave(std::string_view text, std::span<const descr
 		{
 			// A value this build does not hold: the placeholder stays VERBATIM (4.29) rather than
 			// becoming a hole in the sentence, so an unresolved value is visible instead of silent.
+			// In a debug build it is also WRITTEN DOWN, once per name - see report_unbound_token.
 			push_prose(text.substr(open, close - open + 1));
+#ifdef DEF_CLAUDE_TESTING
+			report_unbound_token(name);
+#endif
 		}
 		cursor = close + 1;
 	}

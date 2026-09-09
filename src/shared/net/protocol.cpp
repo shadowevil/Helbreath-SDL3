@@ -1964,6 +1964,15 @@ std::vector<std::uint8_t> serialize_spells_blob(const std::vector<spell_cache_ro
 		writer.write_i32(row.tooltip_damage_min);
 		writer.write_i32(row.tooltip_damage_max);
 		writer.write_u16(row.tooltip_status_ms);
+		// APPENDED, so every field above keeps the offset it had. The row grows by twelve bytes, so the
+		// blob's hash changes and every client refetches on its next handshake - which is the whole reason
+		// the world server exe and the client exe must be redeployed TOGETHER. A live server writing the
+		// narrow row while a fresh client parses the wide one runs the reader off the end, and
+		// parse_spells_blob answers {} - an empty spell book with no error anywhere (the exact failure
+		// serialize_status_effects_blob records from 2026-09-08).
+		writer.write_u32(row.tooltip_field_duration_ms);
+		writer.write_i32(row.tooltip_field_damage_min);
+		writer.write_i32(row.tooltip_field_damage_max);
 	}
 	return writer.take_bytes();
 }
@@ -2004,6 +2013,9 @@ std::vector<spell_cache_row> parse_spells_blob(std::span<const std::uint8_t> byt
 		row.tooltip_damage_min = reader.read_i32();
 		row.tooltip_damage_max = reader.read_i32();
 		row.tooltip_status_ms = reader.read_u16();
+		row.tooltip_field_duration_ms = reader.read_u32();
+		row.tooltip_field_damage_min = reader.read_i32();
+		row.tooltip_field_damage_max = reader.read_i32();
 		rows.push_back(std::move(row));
 	}
 	if (!reader.is_valid())

@@ -18,10 +18,6 @@
 #include "shared/util/log.h"
 
 #include <algorithm>
-#include <cmath>
-#include <cstddef>
-#include <cstdint>
-#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -63,23 +59,15 @@ constexpr color label_shadow_color = ui_colors::text_shadow;
 // the two wall lanterns in the 16:9 login image (1920x1080), in SOURCE-IMAGE pixels; the glow is centered
 // on each and follows the image through the cover fit, 25% less intense than the menu's torches.
 // (Estimated from the art; tweak if a glow sits off the flame.)
-struct lantern
-{
-	int image_x = 0; // glow center, in source-image pixels (1920x1080)
-	int image_y = 0;
-	double phase = 0.0;
-};
-constexpr std::array<lantern, 2> lanterns{{
+constexpr std::array<backdrop_flame, 2> lanterns{{
 	{580, 250, 0.0},
 	{1340, 250, 2.5},
 }};
 
 constexpr int glow_texture_size = 128;
-constexpr color flame_color{255, 240, 180, 255}; // white-yellow
-constexpr double glow_min_intensity = 0.375;     // the menu's 0.5 x 0.75
-constexpr double glow_max_intensity = 0.75;      // the menu's 1.0 x 0.75
-constexpr double glow_image_radius = 200.0; // glow radius in source-image pixels; scaled to the output by the cover fit
-constexpr double glow_radius_jitter = 0.12;
+constexpr backdrop_flame_style lantern_style{.tint = color{255, 240, 180, 255}, // white-yellow
+                                             .min_intensity = 0.375,           // the menu's 0.5 x 0.75
+                                             .max_intensity = 0.75};           // the menu's 1.0 x 0.75
 
 // the remembered-username store lives in the client's base directory (the asset root)
 [[nodiscard]] std::filesystem::path remembered_file(const std::filesystem::path& root)
@@ -408,24 +396,7 @@ void login_screen::render(renderer& target)
 
 	// the two lanterns, lit with a flickering white-yellow glow (25% dimmer than the menu's torches),
 	// each mapped from its source-image position through the cover fit
-	if (m_glow)
-	{
-		for (const lantern& light : lanterns)
-		{
-			const double f = flicker(m_elapsed, light.phase);
-			const double intensity = glow_min_intensity + (glow_max_intensity - glow_min_intensity) * f;
-			const double radius =
-				glow_image_radius * fit.scale() * (1.0 - glow_radius_jitter + 2.0 * glow_radius_jitter * f);
-			const float center_x = fit.to_output_x(static_cast<float>(light.image_x));
-			const float center_y = fit.to_output_y(static_cast<float>(light.image_y));
-			const color tint{flame_color.r, flame_color.g, flame_color.b,
-			                 static_cast<std::uint8_t>(intensity * 255.0 + 0.5)};
-			target.draw_tinted_scaled_additive(
-				*m_glow, rect{0, 0, m_glow_size, m_glow_size}, static_cast<float>(center_x - radius),
-				static_cast<float>(center_y - radius), static_cast<float>(2.0 * radius),
-				static_cast<float>(2.0 * radius), tint);
-		}
-	}
+	draw_backdrop_flames(target, m_glow.get(), m_glow_size, lanterns, fit, lantern_style, m_elapsed);
 
 	// ambient dust drifting across the whole scene, behind the panel
 	if (m_dust)

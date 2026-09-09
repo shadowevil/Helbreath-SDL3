@@ -22,7 +22,7 @@ constexpr int ui_view_height = 480;
 constexpr int action_bar_height = 82;
 
 // the bigmap.png open area (the transparent interior where the map renders), in SOURCE pixels of the
-// 516x516 frame (center flood-fill verified); scaled to logical at runtime by panel_logical_w / 516.
+// 516x516 frame (center flood-fill verified); scaled to logical at runtime by panel.logical_width() / 516.
 constexpr int source_panel_width = 516;
 constexpr int open_area_source_x = 40;
 constexpr int open_area_source_y = 40;

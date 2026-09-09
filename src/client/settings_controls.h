@@ -7,6 +7,7 @@
 #include <array>
 #include <cstddef>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -185,5 +186,11 @@ private:
 // "Unlimited" (the stored 0) followed by the rates the display reports. The GAME's render rate is not
 // bounded by the monitor, so nothing here is filtered against it.
 [[nodiscard]] std::vector<int> detect_refresh_rates(const renderer& target);
+
+// The System page's local clock read-out, "YYYY-MM-DD  HH:MM:SS" in LOCAL time. Both Settings surfaces
+// show the same line and both had their own copy of the formatting; a clock that reads differently in the
+// window than on the page is a bug with no cause worth having. Not a lang.json string: it is a numeric
+// timestamp, and its separators are the format, not prose.
+[[nodiscard]] std::string local_time_string();
 
 } // namespace hb::client

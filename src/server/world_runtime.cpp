@@ -9,6 +9,7 @@
 #include "shared/net/ports.h"
 #include "shared/net/timing.h"
 #include "shared/util/log.h"
+#include "shared/util/self_test.h"
 
 #include <algorithm>
 #include <array>
@@ -138,7 +139,12 @@ constexpr double ground_despawn_check_interval_seconds = 1.0;
 // perfectly overlap.
 constexpr int inventory_center_x = 157;
 constexpr int inventory_center_y = 125;
-constexpr int pickup_fan_step = 16; // spacing of the fan-out grid around the centre
+constexpr int pickup_fan_step = 16;    // spacing of the fan-out grid around the centre
+constexpr int pickup_fan_columns = 5;  // the fan wraps every this many slots; the middle column
+                                       // (pickup_fan_columns / 2) is the one that sits on the centre
+// The panel z the bag stack may reach. It is the WIRE's bound, not a layout one: inventory_item::pos_z is
+// a u8, so a deeper stack could not be described to the client whatever the panel would allow.
+constexpr int inventory_pos_z_max = std::numeric_limits<std::uint8_t>::max();
 // item_location enum codes (item.h) as the u8 the wire and player_items.location store; hoisted here so the
 // inventory handlers (build_worn / equip / unequip / drop / bag counts) all compare against one definition.
 constexpr auto location_equipped = static_cast<std::uint8_t>(hb::shared::game::item_location::equipped);
@@ -273,6 +279,7 @@ constexpr int spell_target_tolerance_tiles = 1;
 // A CHANNELED spell would bound itself by its own channel duration, read from the spell row - never by a
 // constant here, and never by a window measured off the wind-up. NO SPELL IS CHANNELED TODAY, so nothing
 // implements it; this note exists so the aim window is not reintroduced as the place to hang it.
+
 // a stored current_durability below zero (the migration default -1) means "not yet initialized": the
 // instance predates the durability column and enters play at its definition's full durability.
 constexpr int durability_uninitialized = -1;
@@ -613,8 +620,9 @@ hb::shared::net::world_enter_response world_runtime::handle_world_enter(
 	const auto name = std::get<std::string>(row.at("name"));
 	const auto level = static_cast<std::uint16_t>(as_int64(row.at("level")));
 
-	// derive the HP/MP/SP pools from the character's stats via the worldserver.json formulas; current = max
-	// for now (no combat yet). hunger is stored live state (full by default).
+	// derive the HP/MP/SP MAXIMA from the character's stats via the worldserver.json formulas. The CURRENT
+	// pools are not derived - they are restored from the persisted cur_hp/cur_mp/cur_sp columns further down
+	// (restore_pool), clamped to the maxima computed here. hunger is stored live state (full by default).
 	stat_block stats;
 	stats.strength = static_cast<int>(as_int64(row.at("strength")));
 	stats.vitality = static_cast<int>(as_int64(row.at("vitality")));
@@ -840,9 +848,13 @@ hb::shared::net::world_enter_response world_runtime::handle_world_enter(
 	response.criminal_count = session.entity.get_criminal_count();
 	response.damage_allowed = m_maps.damage_allowed(claimed->map_name) ? 1 : 0;
 
-	log::info("player entered: '{}' (object {}) at ({},{}) on '{}' [hp {} mp {} sp {} hunger {}/{}]", name,
-	          object_id, claimed->spawn.x, claimed->spawn.y, claimed->map_name, max_hp, max_mp, max_sp,
-	          hunger, m_combat.hunger_max);
+	// THE POOL FIGURES HERE ARE THE MAXIMA AND THE LABELS SAY SO. They used to read `hp {} mp {} sp {}` while
+	// printing max_hp/max_mp/max_sp, and that has already produced one confident wrong reading of a live
+	// session's mana (2026-09-06). Current/maximum, in that order, so the line answers the question it looks
+	// like it is answering.
+	log::info("player entered: '{}' (object {}) at ({},{}) on '{}' [hp {}/{} mp {}/{} sp {}/{} hunger {}/{}]",
+	          name, object_id, claimed->spawn.x, claimed->spawn.y, claimed->map_name, session.current_hp,
+	          max_hp, session.current_mp, max_mp, session.current_sp, max_sp, hunger, m_combat.hunger_max);
 	return response;
 }
 
@@ -2411,7 +2423,7 @@ void world_runtime::handle_stance_change(client_session& session,
 	// 3. MID-SWING. Not the reduced swing FLOOR handle_attack paces requests by (that floor is shortened by
 	//    a grace so a client-paced swing always lands); the full authoritative swing duration, because the
 	//    question here is whether the blow is still in flight, not whether another may be requested yet.
-	if (now - session.last_attack_seconds < static_cast<double>(m_combat.attack_swing_ms) / 1000.0)
+	if (now - session.last_attack_seconds < static_cast<double>(m_combat.attack_swing_ms) / milliseconds_per_second)
 	{
 		return;
 	}
@@ -2813,6 +2825,29 @@ int world_runtime::bag_item_load(const client_session& session) const
 		load += item.quantity;
 	}
 	return load;
+}
+
+world_runtime::bag_slot world_runtime::next_bag_slot(const client_session& session) const
+{
+	// THE FAN: successive acquisitions walk a pickup_fan_columns-wide grid centred on the panel, so a run of
+	// pickups spreads out instead of stacking on one pixel. bag_item_count is the ROW count (a stack is one
+	// row), which is what makes the walk advance once per visible icon.
+	const int slot_index = bag_item_count(session);
+	bag_slot slot;
+	slot.x = inventory_center_x +
+	         ((slot_index % pickup_fan_columns) - pickup_fan_columns / 2) * pickup_fan_step;
+	slot.y = inventory_center_y +
+	         ((slot_index / pickup_fan_columns) - pickup_fan_columns / 2) * pickup_fan_step;
+	// ON TOP OF EVERYTHING ALREADY IN THE BAG, so the newest item draws over the rest rather than under it.
+	for (const hb::shared::net::inventory_item& owned : session.inventory)
+	{
+		if (owned.location == location_inventory)
+		{
+			slot.z = std::max(slot.z, static_cast<int>(owned.pos_z) + 1);
+		}
+	}
+	slot.z = std::min(slot.z, inventory_pos_z_max);
+	return slot;
 }
 
 void world_runtime::send_action_notice(client_session& session, hb::shared::net::notice_code code)
@@ -3228,24 +3263,13 @@ bool world_runtime::take_top_ground_item(client_session& session, const std::str
 	                                  : std::clamp(top->current_durability, 0, def->max_durability);
 
 	// mint the leftover FIRST (the failure-prone op). land it in the MIDDLE of the bag, fanning successive
-	// pickups out in a small grid about the centre so they do not perfectly overlap.
+	// pickups out in a small grid about the centre so they do not perfectly overlap (next_bag_slot - the
+	// same placement a shop purchase and a conjured grant get).
 	std::int64_t new_guid = -1;
-	int new_pos_x = 0;
-	int new_pos_y = 0;
-	int new_pos_z = 1;
+	bag_slot slot;
 	if (remaining > 0)
 	{
-		const int slot_index = bag_item_count(session);
-		new_pos_x = inventory_center_x + ((slot_index % 5) - 2) * pickup_fan_step;
-		new_pos_y = inventory_center_y + ((slot_index / 5) - 2) * pickup_fan_step;
-		for (const hb::shared::net::inventory_item& it : session.inventory)
-		{
-			if (it.location == static_cast<std::uint8_t>(game::item_location::inventory))
-			{
-				new_pos_z = std::max(new_pos_z, static_cast<int>(it.pos_z) + 1);
-			}
-		}
-		new_pos_z = std::min(new_pos_z, 255);
+		slot = next_bag_slot(session);
 		new_guid = m_player.insert(
 			"player_items",
 			{{"account_id", session.account_id},
@@ -3253,9 +3277,9 @@ bool world_runtime::take_top_ground_item(client_session& session, const std::str
 			 {"item_id", static_cast<std::int64_t>(top->item_id)},
 			 {"quantity", static_cast<std::int64_t>(remaining)},
 			 {"location", static_cast<std::int64_t>(game::item_location::inventory)},
-			 {"pos_x", static_cast<std::int64_t>(new_pos_x)},
-			 {"pos_y", static_cast<std::int64_t>(new_pos_y)},
-			 {"pos_z", static_cast<std::int64_t>(new_pos_z)},
+			 {"pos_x", static_cast<std::int64_t>(slot.x)},
+			 {"pos_y", static_cast<std::int64_t>(slot.y)},
+			 {"pos_z", static_cast<std::int64_t>(slot.z)},
 			 {"current_durability", static_cast<std::int64_t>(pickup_durability)},
 			 {"obtained_when", now},
 			 {"last_updated", now}});
@@ -3295,9 +3319,9 @@ bool world_runtime::take_top_ground_item(client_session& session, const std::str
 		bag_item.item_id = static_cast<std::uint32_t>(top->item_id);
 		bag_item.quantity = static_cast<std::uint32_t>(remaining);
 		bag_item.location = static_cast<std::uint8_t>(game::item_location::inventory);
-		bag_item.pos_x = static_cast<std::int16_t>(new_pos_x);
-		bag_item.pos_y = static_cast<std::int16_t>(new_pos_y);
-		bag_item.pos_z = static_cast<std::uint8_t>(new_pos_z);
+		bag_item.pos_x = static_cast<std::int16_t>(slot.x);
+		bag_item.pos_y = static_cast<std::int16_t>(slot.y);
+		bag_item.pos_z = static_cast<std::uint8_t>(slot.z);
 		bag_item.current_durability = static_cast<std::uint16_t>(pickup_durability);
 		bag_item.max_durability = static_cast<std::uint16_t>(def->max_durability);
 		session.inventory.push_back(bag_item);
@@ -3612,6 +3636,13 @@ bool world_runtime::apply_health_delta(client_session& victim, int delta, const 
 		// messages carry the COMPLETE set, so the second simply supersedes the first and neither is wrong.
 		if (break_statuses_on_damage(victim.statuses, delta))
 		{
+			// SAYING SO, in the same family as the attack break and the cast break. The third way a status
+			// ends was the only silent one, which is why a concealed window closing in the live log had no
+			// recorded cause at all and had to be chased down in the source. The CAUSER is named as well as
+			// the blow, because "who broke it" is the first question asked of a hold or a concealment that
+			// ended - and unlike the other two sites the victim did not do it to themselves.
+			log::debug("statuses: player {} broke a status by taking {} damage from {}", victim.entity.id(),
+			           -delta, source.id);
 			broadcast_status_effects(victim.entity.id(), victim.statuses, now);
 		}
 	}
@@ -3726,6 +3757,10 @@ bool world_runtime::apply_health_delta(npc& victim, int delta, const health_sour
 	// order matches the player overload; a lethal blow's kill_creature clears and re-announces the set.
 	if (harmful && break_statuses_on_damage(victim.statuses, delta))
 	{
+		// The creature half of the same line, so the two overloads are as symmetrical in the log as they
+		// are in the code - a held creature that is freed by a blow has to be as visible as a held player.
+		log::debug("statuses: creature {} broke a status by taking {} damage from {}", victim.entity.id(),
+		           -delta, source.id);
 		broadcast_status_effects(victim.entity.id(), victim.statuses, now);
 	}
 
@@ -3913,7 +3948,8 @@ void world_runtime::handle_attack(client_session& session, const hb::shared::net
 	// 450ms, which also matches the original's anti-speedhack attack floor. Dropped silently if too soon.
 	// A slowing status stretches the floor by speed_scale, the same way it stretches the movement floor.
 	const double swing_floor_seconds =
-		std::max(0.0, static_cast<double>(m_combat.attack_swing_ms) / 1000.0 - attack_swing_grace_seconds) *
+		std::max(0.0, static_cast<double>(m_combat.attack_swing_ms) / milliseconds_per_second -
+		                  attack_swing_grace_seconds) *
 		attack_gates.speed_scale;
 	if (now - session.last_attack_seconds < swing_floor_seconds)
 	{
@@ -4048,7 +4084,7 @@ void world_runtime::handle_attack(client_session& session, const hb::shared::net
 		log::debug("move ok (dash): object {} -> ({},{})", session.entity.id(), step_x, step_y);
 		// the dash slide travels the tile over the swing's duration (the client blends move+attack), so the
 		// player counts as "still arriving" until then and creatures cannot strike it mid-lunge
-		session.settled_at_seconds = now + static_cast<double>(m_combat.attack_swing_ms) / 1000.0;
+		session.settled_at_seconds = now + static_cast<double>(m_combat.attack_swing_ms) / milliseconds_per_second;
 		broadcast_move(session);
 		reach = hand_melee_reach_tiles; // now adjacent to the target
 	}
@@ -4221,7 +4257,7 @@ void world_runtime::handle_attack(client_session& session, const hb::shared::net
 	}
 }
 
-void world_runtime::creature_attack(npc& subject, client_session& target, double now)
+void world_runtime::begin_creature_swing(npc& subject, const hb::shared::game::entity& victim, double now)
 {
 	namespace game = hb::shared::game;
 
@@ -4234,12 +4270,21 @@ void world_runtime::creature_attack(npc& subject, client_session& target, double
 	// slowed exactly as a chilled creature is.
 	const double varied_ms =
 		static_cast<double>(subject.attack_delay_ms) - m_roll.range(0, creature_attack_variance_ms);
-	subject.next_attack_time =
-		now + std::max(creature_attack_min_seconds, varied_ms / 1000.0) * gates_of(subject.statuses).speed_scale;
+	subject.next_attack_time = now +
+	                           std::max(creature_attack_min_seconds, varied_ms / milliseconds_per_second) *
+	                               gates_of(subject.statuses).speed_scale;
 	// face the victim so the swing reads correctly on observers
-	const game::direction face = game::direction_from_delta(
-		target.entity.tile_x() - subject.entity.tile_x(), target.entity.tile_y() - subject.entity.tile_y());
+	const game::direction face = game::direction_from_delta(victim.tile_x() - subject.entity.tile_x(),
+	                                                        victim.tile_y() - subject.entity.tile_y());
 	subject.entity.set_direction(static_cast<std::uint8_t>(face));
+}
+
+void world_runtime::creature_attack(npc& subject, client_session& target, double now)
+{
+	namespace game = hb::shared::game;
+
+	// charge the cadence and turn to face: identical whether the victim is a player or another creature
+	begin_creature_swing(subject, target.entity, now);
 
 	// roll the creature's per-strike damage (its template range), then percentage mitigation by the player's
 	// total worn-armor defense (0 if unarmoured) - the same formula creatures use.
@@ -4271,18 +4316,8 @@ void world_runtime::creature_attack_creature(npc& subject, npc& victim, double n
 {
 	namespace game = hb::shared::game;
 
-	// same attack cadence as a strike against a player (the creature's ATime with variance + floor)
-	// a slowing status (status_effects.speed_modifier_factor) stretches the cadence by the reciprocal of the
-	// factor - the 1999 freeze's "+50% action time", which THAT game applied to NPCs and only to NPCs. We
-	// no longer do: the same scale gates a player's move floor and attack floor, so a chilled player is
-	// slowed exactly as a chilled creature is.
-	const double varied_ms =
-		static_cast<double>(subject.attack_delay_ms) - m_roll.range(0, creature_attack_variance_ms);
-	subject.next_attack_time =
-		now + std::max(creature_attack_min_seconds, varied_ms / 1000.0) * gates_of(subject.statuses).speed_scale;
-	const game::direction face = game::direction_from_delta(
-		victim.entity.tile_x() - subject.entity.tile_x(), victim.entity.tile_y() - subject.entity.tile_y());
-	subject.entity.set_direction(static_cast<std::uint8_t>(face));
+	// same attack cadence and facing as a strike against a player (begin_creature_swing)
+	begin_creature_swing(subject, victim.entity, now);
 
 	// roll damage, then percentage mitigation by the VICTIM creature's defense (its template roll plus any
 	// status lending it defence), so a guard actually wears a monster down instead of chipping 1s off a
@@ -4586,7 +4621,6 @@ void world_runtime::kill_player(client_session& session, double now)
 	// observers that could see the blow - anyone who streamed the player in afterwards, or who was watching
 	// the victim but not the attacker, never learned they died and simply saw them stop moving.
 	broadcast_status(session);
-	static_cast<void>(now);
 	log::info("player {} ({}) was killed and awaits revive", session.entity.id(), session.name);
 }
 
@@ -4798,6 +4832,36 @@ bool world_runtime::summon_chase_leashed(bool owner_present, int gap_to_owner, i
 	// rules acting on the same tick with different anchors - the summon would break off a fight it is
 	// entitled to finish, for a reason that no longer exists.
 	return owner_present && gap_to_owner > leash_tiles;
+}
+
+world_runtime::chase_drop_reason world_runtime::resolve_chase_drop(bool target_ok, bool target_concealed,
+                                                                   bool target_leashed, bool we_strayed)
+{
+	// GONE FIRST, and the order is the rule rather than a style choice. Every other reason is a statement
+	// about a target that is STILL THERE, so asking them of a target that has died, logged out or crossed
+	// a map boundary would put a confident cause on a disappearance that had none. Concealment is the one
+	// that suffers most from getting this wrong: "lost it to concealment" is the evidence line for
+	// Invisibility working, and it must never be printed about a corpse.
+	if (!target_ok)
+	{
+		return chase_drop_reason::target_lost;
+	}
+	// CONCEALMENT BEFORE THE TWO LEASHES, because it is the only one of the three the target CHOSE. A
+	// player who casts Invisibility while being run down the edge of a leash is escaping by the spell, and
+	// crediting the leash for it would hide the very thing 4.67 exists to make visible.
+	if (target_concealed)
+	{
+		return chase_drop_reason::concealed;
+	}
+	if (target_leashed)
+	{
+		return chase_drop_reason::leashed;
+	}
+	if (we_strayed)
+	{
+		return chase_drop_reason::strayed;
+	}
+	return chase_drop_reason::keep;
 }
 
 world_runtime::inherit_verdict world_runtime::summon_inherit_verdict(std::int64_t summon_owner_character,
@@ -5688,11 +5752,14 @@ double world_runtime::speed_scale_of(double composed_factor)
 
 int world_runtime::status_defense_bonus(const std::vector<active_status>& statuses) const
 {
-	// SUMMED, not maxed - the opposite of speed_scale above, and the difference is the design. A slow is a
-	// STATE ("you are slowed"), so the worst one wins and two of them are not twice as slow. Defence is a
-	// QUANTITY in the same unit as a worn breastplate, so two shields add exactly the way two pieces of
-	// armour do. The mitigation curve (min(cap, def/(def+k))) already bounds the result, so nothing here
-	// needs a cap of its own to stay safe.
+	// SUMMED, not multiplied - the third of the three composition rules fold_action_gates names, and the
+	// difference from the speed factor above is the design rather than an inconsistency. A speed modifier is
+	// a FACTOR, so it composes by a PRODUCT and its compounding is bounded once, by the floor in
+	// speed_scale_of. (It did once compose by "the worst one wins"; that shape is gone - fold_speed_factor
+	// states why - and this comment described it for a while after it was.) Defence is a QUANTITY in the
+	// same unit as a worn breastplate, so two shields add exactly the way two pieces of armour do. The
+	// mitigation curve (min(cap, def/(def+k))) already bounds the result, so nothing here needs a cap of its
+	// own to stay safe.
 	int bonus = 0;
 	for (const active_status& live : statuses)
 	{
@@ -5755,12 +5822,45 @@ double world_runtime::status_protection_scale(const std::vector<active_status>& 
 			{
 				continue;
 			}
-			const int protection = std::clamp(modifier.protection_pct, game::magic_protection_pct_none,
-			                                  game::magic_protection_pct_immune);
-			scale *= static_cast<double>(game::magic_protection_pct_immune - protection) / percent_full;
+			scale = fold_protection_scale(scale, modifier.protection_pct);
 		}
 	}
 	return std::clamp(scale, 0.0, 1.0);
+}
+
+double world_runtime::fold_protection_scale(double running, int protection_pct)
+{
+	namespace game = hb::shared::game;
+
+	// THE WHOLE INVERSION, IN ONE LINE (world.db 0078): a row says how much is STOPPED and every caller
+	// needs how much GETS THROUGH. Lifted out of the walk above so the composition rule is drivable by a
+	// self-test - it is the exact mirror of fold_damage_output_factor on the other column of the same table,
+	// and both exist for that reason.
+	const int protection =
+		std::clamp(protection_pct, game::magic_protection_pct_none, game::magic_protection_pct_immune);
+	return running * static_cast<double>(game::magic_protection_pct_immune - protection) / percent_full;
+}
+
+bool world_runtime::protection_blocks_status(double protection_scale)
+{
+	// ONE POINT, NOT A CURVE - the full argument is on the declaration in world_runtime.h and is not
+	// repeated here, because the thing a reader needs at THIS line is that the narrowness is deliberate:
+	// a partial ward changes nothing about a rider, and only a remainder of zero stops one.
+	return protection_scale <= 0.0;
+}
+
+int world_runtime::protection_scaled_damage(int amount, double protection_scale)
+{
+	// ONE ROUNDING RULE FOR EVERY QUANTITY A WARD TOUCHES. Round to nearest, halves away from zero, and NO
+	// FLOOR - the floor is the whole point: a floor of 1 would leak damage through a remainder of 0.0, and
+	// total immunity is the one thing that value exists to express. Lifted out of the three sites that had
+	// written the identical expression by hand (the beat resolver's damage case, the field tick's, and the
+	// periodic status tick) so a ward cannot round one kind of damage differently from another - which is
+	// exactly the drift spells.md 4.68 asks against by requiring a tick be scaled "exactly as a spell's
+	// damage outcome is scaled".
+	//
+	// The remainder is already clamped to 0..1 by status_protection_scale, so this cannot amplify.
+	return static_cast<int>(std::lround(static_cast<double>(amount) * protection_scale));
 }
 
 double world_runtime::status_damage_output_scale(const std::vector<active_status>& statuses,
@@ -6144,7 +6244,7 @@ void world_runtime::handle_spell_arm(client_session& session,
 	session.cast_target_id = 0; // no aim yet - it arrives on spell_release_request
 	session.cast_tile_x = session.entity.tile_x();
 	session.cast_tile_y = session.entity.tile_y();
-	session.cast_resolve_seconds = now + static_cast<double>(spell->cast_ms) / 1000.0;
+	session.cast_resolve_seconds = now + static_cast<double>(spell->cast_ms) / milliseconds_per_second;
 	session.cast_id = m_next_cast_id++;
 	// There is no aim to face, so the caster takes the facing the client reported at arm time. Trusted
 	// only as far as a FACING goes - set_direction wraps it into 0-7, so a forged value cannot land the
@@ -6964,7 +7064,7 @@ void world_runtime::handle_spell_release(client_session& session,
 	           aimed_entity_id != 0 ? std::format("entity {}", aimed_entity_id)
 	                                : std::format("the sent tile ({}, {})", static_cast<int>(request.tile_x),
 	                                              static_cast<int>(request.tile_y)),
-	           static_cast<int>(std::max(0.0, session.cast_resolve_seconds - now) * 1000.0));
+	           static_cast<int>(std::max(0.0, session.cast_resolve_seconds - now) * milliseconds_per_second));
 }
 
 void world_runtime::cancel_cast(client_session& session,
@@ -7440,95 +7540,17 @@ int world_runtime::pick_roll_group_winner(const std::vector<spell_outcome_def>& 
 }
 
 #ifdef DEF_CLAUDE_TESTING
-bool world_runtime::self_test_roll_group_pick()
-{
-	bool ok = true;
-	const auto check = [&ok](bool condition, const char* what)
-	{
-		if (condition)
-		{
-			log::info("self-test ok: {}", what);
-		}
-		else
-		{
-			log::error("self-test FAIL: {}", what);
-			ok = false;
-		}
-	};
-
-	// CREATE FOOD'S SHAPE: two create_item outcomes sharing one group at equal weight, plus an ungrouped
-	// outcome that must be invisible to the pick.
-	constexpr int food_group = 1;
-	constexpr int meat_id = 10;
-	constexpr int bread_id = 11;
-	constexpr int ungrouped_id = 12;
-	std::vector<spell_outcome_def> outcomes(3);
-	outcomes[0].id = meat_id;
-	outcomes[0].roll_group = food_group;
-	outcomes[0].roll_weight = 1;
-	outcomes[1].id = bread_id;
-	outcomes[1].roll_group = food_group;
-	outcomes[1].roll_weight = 1;
-	outcomes[2].id = ungrouped_id;
-	outcomes[2].roll_group = 0;
-	outcomes[2].roll_weight = 1;
-
-	// 50/50 EXACTLY, checked as boundaries rather than as a sample: the whole ticket range is two values
-	// and each names a different member. A drifted walk (an off-by-one on the subtraction) shows up here
-	// as both tickets naming the same item, which a run of casts could easily be mistaken for.
-	check(pick_roll_group_winner(outcomes, food_group, 1) == meat_id,
-	      "roll_group: ticket 1 of 2 picks the first member");
-	check(pick_roll_group_winner(outcomes, food_group, 2) == bread_id,
-	      "roll_group: ticket 2 of 2 picks the second member");
-
-	// AN UNGROUPED OUTCOME IS NEVER A CANDIDATE, whatever the ticket - it always applies, so it must not
-	// be able to win (or lose) somebody else's pick.
-	check(pick_roll_group_winner(outcomes, food_group, 1) != ungrouped_id &&
-	          pick_roll_group_winner(outcomes, food_group, 2) != ungrouped_id,
-	      "roll_group: an ungrouped outcome never wins a group");
-	check(pick_roll_group_winner(outcomes, 99, 1) == 0, "roll_group: a group with no members picks nothing");
-
-	// UNEQUAL WEIGHTS take a proportional slice of the range, and the boundary between them is exact.
-	outcomes[0].roll_weight = 3;
-	outcomes[1].roll_weight = 1;
-	check(pick_roll_group_winner(outcomes, food_group, 1) == meat_id &&
-	          pick_roll_group_winner(outcomes, food_group, 3) == meat_id,
-	      "roll_group: weight 3 of 4 owns tickets 1-3");
-	check(pick_roll_group_winner(outcomes, food_group, 4) == bread_id,
-	      "roll_group: weight 1 of 4 owns ticket 4 alone");
-
-	// WEIGHT 0 CAN NEVER WIN. Legal in the schema (the CHECK allows it) and it means "authored but
-	// disabled", so it must occupy no part of the range at all rather than winning on ticket 1.
-	outcomes[0].roll_weight = 0;
-	outcomes[1].roll_weight = 2;
-	check(pick_roll_group_winner(outcomes, food_group, 1) == bread_id &&
-	          pick_roll_group_winner(outcomes, food_group, 2) == bread_id,
-	      "roll_group: a weight-0 member never wins");
-
-	// A GROUP WITH NO POSITIVE WEIGHT picks nothing rather than defaulting to its first member. The caller
-	// skips the whole group in that case, and spell_service names the fault at boot.
-	outcomes[1].roll_weight = 0;
-	check(pick_roll_group_winner(outcomes, food_group, 1) == 0,
-	      "roll_group: an all-zero-weight group picks nothing");
-
-	return ok;
-}
-
+// THE THREE SELF-TESTS THAT COULD NOT LEAVE THIS FILE. The other twenty moved to
+// world_runtime_self_test.cpp on 2026-09-08 (design/plans/cleanup_backlog.md 3a) because they touch
+// nothing that is private to this translation unit. These three do, and the whole value of that cut was
+// that it cost ZERO promotions - so they stay here rather than dragging an anonymous-namespace symbol
+// into a shared header to follow them. Each one names its anchor below.
+//
+// PINNED HERE BY: spell_target_tolerance_tiles (anonymous namespace above). The test asserts the
+// tolerance IS one tile, which is the point of it - the constant and its assertion belong together.
 bool world_runtime::self_test_aim_tolerance()
 {
-	bool ok = true;
-	const auto check = [&ok](bool condition, const char* what)
-	{
-		if (condition)
-		{
-			log::info("self-test ok: {}", what);
-		}
-		else
-		{
-			log::error("self-test FAIL: {}", what);
-			ok = false;
-		}
-	};
+	hb::shared::util::self_test_checks check;
 
 	// A CASTER, A NAMED AIM TWO TILES EAST, AND A COMFORTABLE RANGE - so every case below turns on the
 	// tolerance alone and the range only bites in the group that sets out to test it.
@@ -7584,401 +7606,17 @@ bool world_runtime::self_test_aim_tolerance()
 	          aim_tolerance_result::beyond_range,
 	      "aim tolerance: a zero-range spell follows nobody off the caster's tile");
 
-	return ok;
+	return check.ok();
 }
 
-bool world_runtime::self_test_regen_stat_weighting()
-{
-	bool ok = true;
-	const auto check = [&ok](bool condition, const char* what)
-	{
-		if (condition)
-		{
-			log::info("self-test ok: {}", what);
-		}
-		else
-		{
-			log::error("self-test FAIL: {}", what);
-			ok = false;
-		}
-	};
-
-	// THE SEEDED CAPS, taken from a default-constructed config rather than retyped, so this test describes
-	// whatever parse_combat_config actually seeds instead of a copy of it that can drift.
-	const combat_config seeded = parse_combat_config(nlohmann::json::object());
-	constexpr int stat_floor = hb::shared::net::character_stat_base;
-	const int stat_cap = seeded.stat_cap_per;
-	const leveling_config levels;
-	const int max_level = levels.max_level;
-	// a comparison that survives the arithmetic being reassociated - these are shares of a cap, not money
-	constexpr double tolerance = 1e-9;
-	const auto near_equal = [](double a, double b) { return std::abs(a - b) <= tolerance; };
-	const auto build = [&](int mag, int spi, int vit, int level)
-	{
-		stat_block s;
-		s.strength = stat_floor;
-		s.vitality = vit;
-		s.dexterity = stat_floor;
-		s.intelligence = stat_floor;
-		s.magic = mag;
-		s.spirit = spi;
-		s.agility = stat_floor;
-		s.level = level;
-		return s;
-	};
-	const auto amount_frac = [&](const regen_config& cfg, const stat_block& s)
-	{ return regen_weight_fraction(cfg.amount, s, stat_cap, max_level); };
-	const auto interval_frac = [&](const regen_config& cfg, const stat_block& s)
-	{ return regen_weight_fraction(cfg.interval, s, stat_cap, max_level); };
-
-	// THE RAMP'S THREE POINTS, pinned first: every share below is a percentage OF A RAMP, so a ramp that
-	// stopped hitting 0 at the floor and 1 at the cap would leave every later case testing a different claim
-	// than the one it reads as making.
-	check(near_equal(ramp_fraction(stat_floor, stat_floor, stat_cap), 0.0), "regen ramp: the floor is 0");
-	check(near_equal(ramp_fraction(stat_cap, stat_floor, stat_cap), 1.0), "regen ramp: the cap is 1");
-	check(near_equal(ramp_fraction(stat_floor - 5, stat_floor, stat_cap), 0.0) &&
-	          near_equal(ramp_fraction(stat_cap + 5, stat_floor, stat_cap), 1.0),
-	      "regen ramp: clamped at both ends");
-	// LEVEL RAMPS BETWEEN ITS OWN ENDS. Run through the stat ramp instead, a level 1 character would sit at
-	// exactly 0 too - which is why this needs the level 10 case to tell the two apart: on the LEVEL ramp that
-	// is 9/159, on the stat ramp it would be 0, and level's authored share would silently do nothing for the
-	// first ten levels of every character's life.
-	check(near_equal(ramp_fraction(1, 1, max_level), 0.0), "regen ramp: level 1 is the bottom of the level ramp");
-	check(near_equal(ramp_fraction(max_level, 1, max_level), 1.0), "regen ramp: max level is the top");
-	check(ramp_fraction(stat_floor, 1, max_level) > 0.0,
-	      "regen ramp: level uses its own floor, not the stat floor");
-
-	// THE MP SHARES ARE THE USER'S RULING - MAG 65%, Spirit 25%, the rest INT and level - so they are pinned
-	// as numbers. A change to any of them is a design decision and should have to edit this line to land.
-	check(near_equal(seeded.regen_mp.amount.terms.at("mag"), 0.65) &&
-	          near_equal(seeded.regen_mp.amount.terms.at("spi"), 0.25),
-	      "regen mp: the amount is MAG 0.65 / Spirit 0.25");
-	check(near_equal(seeded.regen_mp.interval.terms.at("spi"), 0.65) &&
-	          near_equal(seeded.regen_mp.interval.terms.at("mag"), 0.25),
-	      "regen mp: the interval mirrors it - Spirit 0.65 / MAG 0.25");
-	const auto sums_to_one = [&](const regen_weights& w)
-	{
-		double sum = 0.0;
-		for (const auto& [term, share] : w.terms)
-		{
-			sum += share;
-		}
-		return near_equal(sum, 1.0);
-	};
-	check(sums_to_one(seeded.regen_mp.amount) && sums_to_one(seeded.regen_mp.interval) &&
-	          sums_to_one(seeded.regen_hp.amount) && sums_to_one(seeded.regen_hp.interval) &&
-	          sums_to_one(seeded.regen_sp.amount) && sums_to_one(seeded.regen_sp.interval),
-	      "regen weights: every seeded map sums to 1.0 (the shares are percentages of a cap)");
-
-	// A MAXED CHARACTER GETS THE WHOLE CAP AND A FLOOR CHARACTER NONE OF IT. This is the property the
-	// sum-to-1.0 rule exists to produce, and it is what makes amount_bonus_max readable as "the most a tick
-	// can be scaled" rather than "the most one stat can contribute, times however many stats there are".
-	const stat_block maxed = build(stat_cap, stat_cap, stat_cap, max_level);
-	stat_block maxed_all = maxed;
-	maxed_all.intelligence = stat_cap;
-	check(near_equal(amount_frac(seeded.regen_mp, maxed_all), 1.0) &&
-	          near_equal(interval_frac(seeded.regen_mp, maxed_all), 1.0),
-	      "regen mp: a character capped in every named stat reaches the whole cap");
-	const stat_block floored = build(stat_floor, stat_floor, stat_floor, 1);
-	check(near_equal(amount_frac(seeded.regen_mp, floored), 0.0) &&
-	          near_equal(interval_frac(seeded.regen_mp, floored), 0.0),
-	      "regen mp: a character at the floor everywhere gets none of it");
-
-	// THE ACCEPTANCE TEST FOR THE WHOLE CHANGE: a MAG-dumping mage must get LESS amount than the old rule
-	// gave, because the old rule handed the entire amount cap to MAG alone. 0.65 rather than 1.00 is exactly
-	// the "reduce MAG's MP regen" half of the user's sentence, and it is the one number that would still look
-	// perfectly healthy in play if it had quietly stayed at 1.00.
-	const stat_block mag_dumper = build(stat_cap, stat_floor, stat_floor, 1);
-	check(near_equal(amount_frac(seeded.regen_mp, mag_dumper), 0.65),
-	      "regen mp: a capped-MAG / floor-Spirit mage gets 0.65 of the amount cap, not all of it");
-	check(near_equal(interval_frac(seeded.regen_mp, mag_dumper), 0.25),
-	      "regen mp: that same mage gets only 0.25 of the interval cut - Spirit is the frequency stat");
-	// AND THE OTHER HALF: Spirit alone now buys more frequency than MAG alone does, which is the whole of
-	// "spirit should control both, but more on the frequency". Comparing the two DIRECTLY rather than
-	// checking each against a constant is what pins the ORDERING even if both numbers are retuned later.
-	const stat_block spirit_caster = build(stat_floor, stat_cap, stat_floor, 1);
-	check(interval_frac(seeded.regen_mp, spirit_caster) > interval_frac(seeded.regen_mp, mag_dumper),
-	      "regen mp: Spirit buys more frequency than MAG does");
-	check(amount_frac(seeded.regen_mp, mag_dumper) > amount_frac(seeded.regen_mp, spirit_caster),
-	      "regen mp: MAG still buys more amount than Spirit does");
-	check(amount_frac(seeded.regen_mp, spirit_caster) > 0.0,
-	      "regen mp: Spirit contributes to the amount too, rather than only to the frequency");
-
-	// HP AND SP WERE NOT ASKED TO CHANGE, so they are checked against the OLD arithmetic explicitly: the
-	// pre-map rule was amount = amount_bonus_max * primary_ramp and cut = interval_cut_max_old * (primary_ramp
-	// + secondary_ramp), with the old cut cap being half of what the maps are seeded with. Reproducing that
-	// for a lopsided stat spread - not just at the floor and the cap, where almost any weighting agrees - is
-	// what says the new vocabulary re-expressed these two pools rather than quietly retuning them.
-	constexpr double old_hp_interval_cut_max = 0.20; // what regen_hp.interval_cut_max was before the maps
-	const stat_block tank = build(stat_floor, 60, stat_cap, 40); // capped VIT, middling Spirit
-	const double vit_ramp = ramp_fraction(tank.vitality, stat_floor, stat_cap);
-	const double spi_ramp = ramp_fraction(tank.spirit, stat_floor, stat_cap);
-	check(near_equal(seeded.regen_hp.amount_bonus_max * amount_frac(seeded.regen_hp, tank),
-	                 seeded.regen_hp.amount_bonus_max * vit_ramp),
-	      "regen hp: the amount is VIT alone, exactly as before the weight maps");
-	check(near_equal(seeded.regen_hp.interval_cut_max * interval_frac(seeded.regen_hp, tank),
-	                 old_hp_interval_cut_max * (vit_ramp + spi_ramp)),
-	      "regen hp: the interval cut is the old VIT + Spirit sum, exactly as before");
-	// SP IS THE SINGLE-STAT POOL, and the one most likely to be broken by a change like this: Spirit is its
-	// PRIMARY with no partner at all, so a scheme that reserved a share for a second stat, or that split a
-	// cap in half by default, would silently halve stamina recovery for every character in the game while
-	// looking like a tidy generalisation. It is a one-entry map against an UNdoubled cap for that reason.
-	const stat_block runner = build(stat_floor, 60, stat_floor, 40);
-	check(near_equal(amount_frac(seeded.regen_sp, runner), spi_ramp) &&
-	          near_equal(interval_frac(seeded.regen_sp, runner), spi_ramp),
-	      "regen sp: Spirit alone carries both axes, undiluted by an absent partner");
-	check(near_equal(seeded.regen_sp.interval_cut_max, old_hp_interval_cut_max),
-	      "regen sp: its interval cap is NOT doubled - it has no second stat to share with");
-
-	// MIS-AUTHORED SHARES CANNOT BREAK A CAP. Parse warns about a bad sum; evaluation still has to hold the
-	// line, because a cap that an authoring slip can exceed is not a cap - and this is the failure that would
-	// reach a live server as "regen is fine, but that one build regenerates absurdly fast".
-	regen_weights overweight;
-	overweight.terms = {{"mag", 3.0}};
-	check(near_equal(regen_weight_fraction(overweight, maxed, stat_cap, max_level), 1.0),
-	      "regen weights: shares summing past 1.0 are clamped to the cap");
-	regen_weights empty;
-	check(near_equal(regen_weight_fraction(empty, maxed, stat_cap, max_level), 0.0),
-	      "regen weights: an empty map contributes nothing rather than defaulting to everything");
-	regen_weights unknown;
-	unknown.terms = {{"luck", 1.0}};
-	check(near_equal(regen_weight_fraction(unknown, maxed, stat_cap, max_level), 0.0),
-	      "regen weights: an unrecognized term contributes nothing");
-
-	return ok;
-}
-
-bool world_runtime::self_test_multi_strike_footprint()
-{
-	namespace game = hb::shared::game;
-
-	bool ok = true;
-	const auto check = [&ok](bool condition, const char* what)
-	{
-		if (condition)
-		{
-			log::info("self-test ok: {}", what);
-		}
-		else
-		{
-			log::error("self-test FAIL: {}", what);
-			ok = false;
-		}
-	};
-
-	// --- THE PREDICATE, which IS the acceptance test for the whole feature ---
-	//
-	// "strike_count 1 with scatter_radius 0 is exactly today's behaviour, so every existing row is
-	// unchanged by construction" is true only while is_multi_strike says no to that pair - the resolver
-	// hangs the entire new path off this one answer.
-	spell_outcome_def single;
-	check(!is_multi_strike(single), "multi-strike: the default 1 strike / 0 scatter is NOT multi-strike");
-	spell_outcome_def volley;
-	volley.strike_count = 3;
-	check(is_multi_strike(volley), "multi-strike: a strike_count above 1 is multi-strike");
-	spell_outcome_def scattered;
-	scattered.scatter_radius = 2;
-	check(is_multi_strike(scattered), "multi-strike: a scatter_radius above 0 is multi-strike on its own");
-
-	// --- THE CLIP: THE DAMAGED AREA IS max(scatter, splash) (PM, 2026-09-07, amended the same day) ---
-	//
-	// Energy Strike's shape exactly: "a 3x3 damage area with splash damage per strike" is scatter 1 with
-	// splash 1, and without the clip that is a 5x5 and the sentence contradicts itself. Driven from the
-	// CORNER of the square, which is where an unclipped splash escapes furthest. The box here is
-	// max(1, 1) = 1, so this case is byte-identical under both spellings of the rule - which is the point:
-	// it is the regression guard for the seven seeded outcomes the amendment must not move.
-	constexpr int anchor_x = 50;
-	constexpr int anchor_y = 40;
-	constexpr int scatter = 1;
-	constexpr int splash = 1;
-	const game::tile_coord anchor{anchor_x, anchor_y};
-	std::vector<strike_point> strikes{{{anchor_x - scatter, anchor_y - scatter}, 0}};
-	std::vector<game::tile_coord> tiles;
-	std::vector<tile_source> tile_sources;
-	collect_strike_footprint(strikes, splash, anchor, scatter, tiles, tile_sources);
-	check(tiles.size() == 4, "multi-strike: a corner strike's 3x3 splash clips to 4 tiles inside a 3x3 box");
-	// THE PARALLEL VECTOR IS A CONTRACT, not a convenience: the sweep indexes both with one subscript, so
-	// a length that drifts is an out-of-range read on the very next tile rather than a wrong number.
-	check(tile_sources.size() == tiles.size(),
-	      "multi-strike: every footprint tile carries exactly one roll index");
-	// THE BOX IS PASSED IN rather than closed over, because the whole amendment is that it is no longer
-	// always the scatter: a helper that assumed the scatter would agree with every case below by
-	// construction and prove nothing about the one case the change exists for.
-	const auto inside_box = [&](const std::vector<game::tile_coord>& list, int box_radius)
-	{
-		for (const game::tile_coord& tile : list)
-		{
-			if (tile.x < anchor_x - box_radius || tile.x > anchor_x + box_radius ||
-			    tile.y < anchor_y - box_radius || tile.y > anchor_y + box_radius)
-			{
-				return false;
-			}
-		}
-		return true;
-	};
-	check(inside_box(tiles, strike_box_radius(scatter, splash)),
-	      "multi-strike: no clipped tile escapes the damage box");
-
-	// EVERY strike of a full volley, checked together - the property is about the OUTCOME's area, so one
-	// strike staying inside is not the claim. Three corners plus the centre still damage nine tiles and
-	// not one more, which is the size the player was promised.
-	tiles.clear();
-	tile_sources.clear();
-	strikes = {{{anchor_x - scatter, anchor_y - scatter}, 0},
-	           {{anchor_x + scatter, anchor_y + scatter}, 1},
-	           {{anchor_x + scatter, anchor_y - scatter}, 2},
-	           {{anchor_x, anchor_y}, 3}};
-	collect_strike_footprint(strikes, splash, anchor, scatter, tiles, tile_sources);
-	check(inside_box(tiles, strike_box_radius(scatter, splash)),
-	      "multi-strike: a whole volley's splash stays inside the damage box");
-	// EVERY STRIKE IS REPRESENTED IN THE ROLL INDICES, which is what makes the per-strike stagger and the
-	// per-strike hit cap addressable at all: a footprint that lost track of whose tile is whose would hand
-	// the whole volley one offset and one budget again.
-	const auto threw_strike = [&tile_sources](int roll_index)
-	{
-		return std::any_of(tile_sources.begin(), tile_sources.end(),
-		                   [roll_index](const tile_source& source)
-		                   { return source.strike_index == roll_index; });
-	};
-	check(threw_strike(0) && threw_strike(3),
-	      "multi-strike: the footprint names the first and last strike that produced it");
-	// --- EACH STRIKE'S OWN TILE IS ITS IMPACT, AND EXACTLY ONE TILE PER STRIKE IS (user, 2026-09-07) ---
-	//
-	// *"Each 'strike' i.e. each beat, should have a single tile of base damage ... with splash damage if
-	// specified"*. Four strikes therefore mark four direct entries out of the volley's whole footprint -
-	// no more (which would spread full damage) and no fewer (which would leave a strike with no impact at
-	// all). Asserted as a COUNT because both failure modes read as an ordinary spell hitting slightly
-	// wrong, which is the sort of thing a play session rationalises.
-	const auto direct_count = [&tile_sources]
-	{
-		return std::count_if(tile_sources.begin(), tile_sources.end(),
-		                     [](const tile_source& source) { return source.direct; });
-	};
-	check(direct_count() == static_cast<std::ptrdiff_t>(strikes.size()),
-	      "multi-strike: every strike marks exactly one impact tile and the rest of its square is splash");
-
-	// --- OVERLAPS ARE NOT DEDUPLICATED, which is the point of "splash per strike" ---
-	//
-	// Two strikes on one tile must produce TWO applications there, so whoever stands on it takes the
-	// volley twice (subject to the caps on the pending cast). A set here would look tidier and would
-	// quietly make a tight volley worth less than a loose one.
-	tiles.clear();
-	tile_sources.clear();
-	strikes = {{{anchor_x, anchor_y}, 0}, {{anchor_x, anchor_y}, 1}};
-	collect_strike_footprint(strikes, 0, anchor, scatter, tiles, tile_sources);
-	check(tiles.size() == 2, "multi-strike: two strikes on one tile stay two applications, not one");
-	// AND THEY ARE TOLD APART, which since 2026-09-07 is the difference between two sprites and one: the
-	// beat path draws per strike precisely because these two entries are no longer interchangeable.
-	check(tile_sources.size() == 2 && tile_sources[0].strike_index != tile_sources[1].strike_index,
-	      "multi-strike: two strikes on one tile keep their separate roll indices");
-	// AND BOTH ARE DIRECT. One tile, two strikes, two impacts - a target standing there takes the volley
-	// twice at FULL strength, because the splash rule is about distance from a strike and this tile is
-	// distance 0 from both. De-duplicating, or marking the second as splash "because the tile was already
-	// taken", would quietly make a tight volley worth less than a loose one all over again.
-	check(tile_sources.size() == 2 && tile_sources[0].direct && tile_sources[1].direct,
-	      "multi-strike: two strikes on one tile are two IMPACTS, not one impact and one splash");
-
-	// --- THE AMENDMENT ITSELF: A CONCENTRATED VOLLEY THAT STILL SPREADS (PM, 2026-09-07) ---
-	//
-	// Mass Lightning Arrow's shape, and the ONLY case the two spellings of the rule disagree on: "Mass
-	// Lightning Arrow should be multiple hits on a single tile but spread damage as well" (user). scatter 0
-	// puts every strike on the anchor and radius 1 spreads each one over the 3x3 around it. Under the
-	// scatter-only box the damaged area was a single tile and the spread was clipped away entirely, so the
-	// request was unsatisfiable - which is the whole reason the box became max(scatter, splash).
-	constexpr int scatter_none = 0;
-	constexpr int splash_none = 0;
-	constexpr int stacked_count = 3;
-	constexpr int tiles_in_3x3 = 9;
-	tiles.clear();
-	tile_sources.clear();
-	strikes = {{{anchor_x, anchor_y}, 0}, {{anchor_x, anchor_y}, 1}, {{anchor_x, anchor_y}, 2}};
-	collect_strike_footprint(strikes, splash, anchor, scatter_none, tiles, tile_sources);
-	check(tiles.size() == stacked_count * tiles_in_3x3,
-	      "multi-strike: scatter 0 with splash 1 spreads every strike over the full 3x3");
-	check(inside_box(tiles, strike_box_radius(scatter_none, splash)),
-	      "multi-strike: a scatter-0 volley's damage box is its splash, not the one anchor tile");
-	// AND THE STACK IS STILL A STACK. The spread is the half that was missing; it must be ADDED to
-	// "multiple hits on a single tile", never traded for it, so the anchor still takes all N.
-	check(std::count(tiles.begin(), tiles.end(), anchor) == stacked_count,
-	      "multi-strike: scatter 0 still lands every strike on the anchor tile");
-
-	// A SPLASH OF 0 IS THE GENUINELY DEGENERATE END: the box is max(0, 0) and collapses to the anchor, so
-	// N strikes damage exactly that tile N times and nothing else. This is what the scatter-0 case used to
-	// assert for a splash of ANY size, and it stays true for the one splash that should produce it.
-	tiles.clear();
-	tile_sources.clear();
-	collect_strike_footprint(strikes, splash_none, anchor, scatter_none, tiles, tile_sources);
-	check(tiles.size() == stacked_count,
-	      "multi-strike: scatter 0 with no splash damages the anchor tile alone");
-
-	// THE CLIP STILL BITES AT THE WIDENED BOX, which is the half of this amendment that is easiest to
-	// lose: max() makes the box bigger, it does not remove the clip. A strike in the corner of the SCATTER
-	// splashing 2 would reach 3 tiles from the anchor unclipped, and the box is 2, so it reaches 2.
-	constexpr int wide_splash = 2;
-	// x and y each run [anchor - scatter, anchor + wide_splash] - the far side is what the box clips.
-	constexpr int clipped_span = 4;
-	tiles.clear();
-	tile_sources.clear();
-	strikes = {{{anchor_x + scatter, anchor_y + scatter}, 0}};
-	collect_strike_footprint(strikes, wide_splash, anchor, scatter, tiles, tile_sources);
-	check(inside_box(tiles, strike_box_radius(scatter, wide_splash)),
-	      "multi-strike: a splash wider than the scatter is still clipped, to the wider box");
-	check(tiles.size() == clipped_span * clipped_span,
-	      "multi-strike: a corner strike splashing 2 inside a 5x5 box covers 16 tiles, not 25");
-
-	// No strikes (every one of them rolled off the map) damages nothing at all rather than falling back to
-	// the anchor - the volley missed, and a footprint invented here would be damage nobody aimed.
-	tiles.clear();
-	tile_sources.clear();
-	strikes.clear();
-	collect_strike_footprint(strikes, splash, anchor, scatter, tiles, tile_sources);
-	check(tiles.empty(), "multi-strike: a volley with no surviving strike damages nothing");
-
-	// --- THE AUTHORED STAGGER (spell_outcomes.strike_step_ms; reversed 2026-09-07) ---
-	//
-	// The derived stagger this replaces was not wrong arithmetic, it was too SMALL to see, so the property
-	// worth pinning is that the authored step is what separates the strikes and the ramp still rides under
-	// it. Driven through the one expression both the wire beat and the damage deadline read.
-	constexpr int ramp_ms = 200;
-	constexpr int step_ms = 120;
-	bool clamped = false;
-	check(strike_beat_offset_ms(ramp_ms, 0, step_ms, clamped) == ramp_ms,
-	      "stagger: the first strike is due at its tile's ramp and nothing more");
-	check(strike_beat_offset_ms(ramp_ms, 3, step_ms, clamped) == ramp_ms + 3 * step_ms,
-	      "stagger: strike i adds i x strike_step_ms on top of the ramp");
-	check(!clamped, "stagger: an ordinary volley does not touch the wire ceiling");
-	// A STEP OF 0 IS THE OLD BEHAVIOUR EXACTLY, which is the acceptance test for the reversal: every row
-	// that does not author the column resolves byte-identically to what it did before.
-	check(strike_beat_offset_ms(ramp_ms, 7, strike_step_none_ms, clamped) == ramp_ms,
-	      "stagger: strike_step_ms 0 reproduces the derived-era offset for every strike");
-	// THE CEILING, which is the half that cannot be seen in play: past it two strikes collapse onto one
-	// offset, so the flag has to be raised rather than the schedule quietly flattening.
-	clamped = false;
-	check(strike_beat_offset_ms(ramp_ms, max_strike_count - 1, max_beat_offset_ms, clamped) ==
-	          max_beat_offset_ms,
-	      "stagger: a volley past the u16 ceiling clamps to it rather than wrapping");
-	check(clamped, "stagger: hitting the ceiling is reported, not silent");
-
-	return ok;
-}
-
+// PINNED HERE BY: pack_tile_key (anonymous namespace above) - the tile-key packer the whole spell
+// resolver dedupes on. Promoting a key packer to a shared header is the cost the spells seam was
+// rejected for.
 bool world_runtime::self_test_line_splash_footprint()
 {
 	namespace game = hb::shared::game;
 
-	bool ok = true;
-	const auto check = [&ok](bool condition, const char* what)
-	{
-		if (condition)
-		{
-			log::info("self-test ok: {}", what);
-		}
-		else
-		{
-			log::error("self-test FAIL: {}", what);
-			ok = false;
-		}
-	};
+	hb::shared::util::self_test_checks check;
 
 	// A CORRIDOR WHOSE WALK IS KNOWN BY HAND, so every assertion below is about the FOOTPRINT and never
 	// about the Bresenham line (which has its own cross-check against the 1999 source). Due east, aimed far
@@ -8262,107 +7900,15 @@ bool world_runtime::self_test_line_splash_footprint()
 	check(is_known_beat_mode(beat_mode_direct_only) && !is_known_beat_mode(beat_mode_direct_only + 1),
 	      "beat mode: `direct_only` is a known mode and the set is still closed above it");
 
-	return ok;
+	return check.ok();
 }
 
-bool world_runtime::self_test_splash_damage_share()
-{
-	bool ok = true;
-	const auto check = [&ok](bool condition, const char* what)
-	{
-		if (condition)
-		{
-			log::info("self-test ok: {}", what);
-		}
-		else
-		{
-			log::error("self-test FAIL: {}", what);
-			ok = false;
-		}
-	};
-
-	// --- 100 IS THE IDENTITY, which is the acceptance test for the whole feature ---
-	//
-	// "Seeded at 100, not one number moves" has to be a property of this function rather than a claim
-	// about its rounding, because every row in the catalogue resolves through it the moment the column
-	// exists. Driven over a range rather than at one value: a rounding change that broke the identity
-	// would break it in the middle of the band, not at 0.
-	bool identity = true;
-	constexpr int identity_span = 200;
-	for (int rolled = 0; rolled <= identity_span; ++rolled)
-	{
-		identity = identity && splash_scaled_magnitude(rolled, splash_damage_pct_full) == rolled;
-	}
-	check(identity, "splash: 100% returns every roll untouched");
-
-	// --- THE OTHER END: 0 MEANS NO SPLASH DAMAGE, and the floor must not lift it ---
-	//
-	// The floor below exists so a small splash never rounds away to nothing, and the one value it must
-	// NOT rescue is the percentage that says "damage the impact tile alone". These two assertions are the
-	// pair - either one alone would pass a wrong implementation.
-	check(splash_scaled_magnitude(100, splash_damage_pct_none) == 0,
-	      "splash: 0% pays nothing at all, whatever the roll");
-	check(splash_scaled_magnitude(1, splash_damage_pct_none) == 0,
-	      "splash: 0% is not lifted to the floor by a roll of 1");
-	// A RESISTED HIT ROLLED 0 AND STAYS 0. It reaches this function like any other application, and the
-	// floor would otherwise invent a point of damage out of a hit that was resisted outright.
-	check(splash_scaled_magnitude(0, 50) == 0, "splash: a roll of 0 stays 0 and is never floored up");
-
-	// --- THE FLOOR ITSELF, which is the rule that keeps this from re-creating the bug it fixes ---
-	//
-	// A splash that silently deals nothing reads to a player exactly like "there is no splash damage",
-	// which is the report this column answers. So a non-zero percentage of a non-zero roll always pays at
-	// least one point - including the case that motivated it, a 1-damage roll halved.
-	check(splash_scaled_magnitude(1, 50) == splash_damage_floor,
-	      "splash: a 1-damage roll at 50% pays 1, never 0");
-	check(splash_scaled_magnitude(3, 1) == splash_damage_floor,
-	      "splash: the smallest non-zero percentage still pays the floor");
-
-	// --- THE ROUNDING, pinned at the boundary where it is decided ---
-	//
-	// Half away from zero, matching the std::lround the occupancy graze and the magic mitigation use, so
-	// the three reductions on one damage path do not each round a different way. 5 at 50% is 2.5 and pays
-	// 3; 7 at 50% is 3.5 and pays 4.
-	check(splash_scaled_magnitude(5, 50) == 3, "splash: an exact half rounds away from zero (2.5 -> 3)");
-	check(splash_scaled_magnitude(7, 50) == 4, "splash: an exact half rounds away from zero (3.5 -> 4)");
-	check(splash_scaled_magnitude(8, 50) == 4, "splash: 50% of 8 is 4");
-	check(splash_scaled_magnitude(10, 25) == 3, "splash: 25% of 10 rounds 2.5 up to 3");
-	// A PERCENTAGE ABOVE 100 CANNOT REACH HERE - the loader clamps it - but if one ever did it must not
-	// turn a splash into a harder hit than the impact it splashed from, which would invert the rule.
-	check(splash_scaled_magnitude(10, 150) == 10, "splash: a percentage above 100 cannot exceed the roll");
-
-	// --- WHAT PAYS EXPERIENCE (grants_experience; sql agent, 2026-09-07) ---
-	//
-	// The gate is the PAYLOAD and not the geometry, and both halves matter. An impact tile always pays.
-	// A splashed tile pays only where the outcome authors no falloff at all - which is every row in the
-	// catalogue today, so the collapse migration cannot quietly start paying experience for splash and
-	// the chill winds cannot quietly stop paying it for their storm.
-	check(takes_full_payload(50, true), "payload: an impact tile always took the full payload");
-	check(!takes_full_payload(50, false), "payload: a splashed tile of a reduced outcome did not");
-	check(takes_full_payload(splash_damage_pct_full, false),
-	      "payload: with no falloff authored, every tile took the full payload");
-	check(!takes_full_payload(splash_damage_pct_none, false),
-	      "payload: a 0% splash tile took nothing and is paid for nothing");
-
-	return ok;
-}
-
+// PINNED HERE BY: same_field_slot and pack_field_hit_key (anonymous namespace above) - the ground-field
+// slot identity and the once-per-sweep hit key.
 bool world_runtime::self_test_ground_field_rules()
 {
 	namespace game = hb::shared::game;
-	bool ok = true;
-	const auto check = [&ok](bool condition, const char* what)
-	{
-		if (condition)
-		{
-			log::info("self-test ok: {}", what);
-		}
-		else
-		{
-			log::error("self-test FAIL: {}", what);
-			ok = false;
-		}
-	};
+	hb::shared::util::self_test_checks check;
 
 	std::vector<game::tile_coord> offsets;
 	bool truncated = false;
@@ -8598,58 +8144,7 @@ bool world_runtime::self_test_ground_field_rules()
 	check(!spell_places_a_field(spell_definition{}),
 	      "safe-mode gate: a spell with no outcomes at all places nothing and is never refused by it");
 
-	return ok;
-}
-
-bool world_runtime::self_test_status_tick_readout()
-{
-	namespace game = hb::shared::game;
-	bool ok = true;
-	const auto check = [&ok](bool condition, const char* what)
-	{
-		if (condition)
-		{
-			log::info("self-test ok: {}", what);
-		}
-		else
-		{
-			log::error("self-test FAIL: {}", what);
-			ok = false;
-		}
-	};
-
-	constexpr std::uint32_t victim_id = 8801;
-	constexpr std::uint32_t source_id = 8802;
-	constexpr int applied = 11;
-	const hb::shared::net::spell_hit tick = make_status_tick_hit(victim_id, source_id, applied, false);
-
-	check(tick.target_id == victim_id && tick.caster_id == source_id && tick.amount == applied &&
-	          tick.killed == 0,
-	      "status tick: the readout names the victim, the applier and the health ACTUALLY taken");
-	// THE THREE DELIBERATE ZEROES. Each is an honest "no answer" and each would read as an oversight to a
-	// later reader; a test is the only place that distinction survives.
-	check(tick.cast_id == 0, "status tick: cast_id is 0 - a tick belongs to NO cast, and 0 already means "
-	                         "that (m_next_cast_id starts at 1 for this reason)");
-	check(tick.spell_id == 0, "status tick: spell_id is 0 - a status is not a spell, and the status "
-	                          "catalogue is shared with items and potions");
-	check(tick.element == static_cast<std::uint8_t>(game::damage_element::none),
-	      "status tick: element is `none` - the status catalogue carries no element column, and `none` is "
-	      "the ordinary combat ink rather than a fallback");
-	// LANDED, NEVER RESISTED OR IMMUNE: the resist roll happened once, when the status was applied. A
-	// `resisted` here would print the word instead of the number and lose the damage entirely.
-	check(tick.result == static_cast<std::uint8_t>(game::spell_hit_result::landed) && tick.splash == 0,
-	      "status tick: a tick always LANDED and is never splash - it has no footprint to be the edge of");
-	check(make_status_tick_hit(victim_id, source_id, applied, true).killed == 1,
-	      "status tick: a killing tick carries the killed flag, so the corpse retires the same way a "
-	      "killing blow's does");
-	const std::optional<hb::shared::net::spell_hit> trip =
-		hb::shared::net::spell_hit::deserialize(tick.serialize());
-	check(trip.has_value() && trip->target_id == victim_id && trip->caster_id == source_id &&
-	          trip->amount == applied && trip->cast_id == 0,
-	      "status tick: the message round-trips - the readout is a real spell_hit, not a shape that only "
-	      "compiles");
-
-	return ok;
+	return check.ok();
 }
 #endif
 
@@ -8743,16 +8238,38 @@ void world_runtime::announce_resisted(std::uint32_t cast_id, std::uint32_t caste
 	// NO NEW VOCABULARY. spell_hit_result::resisted already exists, already rides the wire and is already
 	// drawn by the client as a word over the target's head. A scan-specific message or a new notice code
 	// would have been a second channel saying what this one already says.
+	announce_no_payload(hb::shared::game::spell_hit_result::resisted, cast_id, caster_id, target_id, spell_id,
+	                    element, direct);
+}
+
+void world_runtime::announce_immune(std::uint32_t cast_id, std::uint32_t caster_id, std::uint32_t target_id,
+                                    int spell_id, int element, bool direct)
+{
+	// --- *"If I have Absolute Magic Protection, the cloud should not apply poison"* (user, 2026-09-08) ---
+	//
+	// THE WORD MATTERS AS MUCH AS THE MECHANIC. A rider stopped by a ward is not a rider the victim got
+	// lucky against, and announce_resisted would have told them it was - inviting them to stand there and
+	// try again at the one thing that cannot change. `immune` is the word the DAMAGE outcome has drawn for
+	// this exact victim state since the aura wave, so using it here means the client says the same word for
+	// the same reason on both ordinals of one cloud tick rather than two words for one cause.
+	announce_no_payload(hb::shared::game::spell_hit_result::immune, cast_id, caster_id, target_id, spell_id,
+	                    element, direct);
+}
+
+void world_runtime::announce_no_payload(hb::shared::game::spell_hit_result result, std::uint32_t cast_id,
+                                        std::uint32_t caster_id, std::uint32_t target_id, int spell_id,
+                                        int element, bool direct)
+{
 	hb::shared::net::spell_hit hit;
 	hit.cast_id = cast_id;
 	hit.caster_id = caster_id;
 	hit.target_id = target_id;
 	hit.spell_id = static_cast<std::uint16_t>(spell_id);
 	hit.element = static_cast<std::uint8_t>(element);
-	hit.result = static_cast<std::uint8_t>(hb::shared::game::spell_hit_result::resisted);
+	hit.result = static_cast<std::uint8_t>(result);
 	// NOTHING WAS APPLIED AND NOTHING DIED, and both are stated rather than left at a default that happens
-	// to be right: a resist is the ABSENCE of the payload, not a payload of zero, and the client draws the
-	// word instead of the figure precisely because there is no figure.
+	// to be right: a resist and an immunity are both the ABSENCE of the payload, not a payload of zero, and
+	// the client draws the word instead of the figure precisely because there is no figure.
 	hit.amount = 0;
 	hit.killed = 0;
 	hit.splash = direct ? 0 : 1;
@@ -9594,21 +9111,13 @@ double world_runtime::step_occupancy(int dest_x, int dest_y, int from_x, int fro
 }
 
 #ifdef DEF_CLAUDE_TESTING
+// PINNED HERE BY: min_move_interval_seconds and move_burst_steps (anonymous namespace at the top of this
+// file), the two anti-speedhack constants whose comments state why they are file-private rather than
+// config. The rest of the self-tests live in world_runtime_self_test.cpp; this one drives the budget
+// arithmetic against the very constants that define it, so it stays beside them.
 bool world_runtime::self_test_move_rate_budget()
 {
-	bool ok = true;
-	const auto check = [&ok](bool condition, const char* what)
-	{
-		if (condition)
-		{
-			log::info("self-test ok: {}", what);
-		}
-		else
-		{
-			log::error("self-test FAIL: {}", what);
-			ok = false;
-		}
-	};
+	hb::shared::util::self_test_checks check;
 
 	// A WALK, AS THE GATE SEES IT: arrival times in, accept/reject out. `ready` is the session field, so
 	// this is the gate's whole state - the same two lines handle_move runs, with nothing else in scope.
@@ -9729,1243 +9238,7 @@ bool world_runtime::self_test_move_rate_budget()
 		      "move budget: a slowing status accepts a step at its stretched floor");
 	}
 
-	return ok;
-}
-
-bool world_runtime::self_test_step_occupancy()
-{
-	bool ok = true;
-	const auto check = [&ok](bool condition, const char* what)
-	{
-		if (condition)
-		{
-			log::info("self-test ok: {}", what);
-		}
-		else
-		{
-			log::error("self-test FAIL: {}", what);
-			ok = false;
-		}
-	};
-	// the occupancies are exact halves and quarters of a step window, so they compare exactly under a
-	// tolerance far tighter than any rounding the caller then applies
-	constexpr double tolerance = 1e-9;
-	const auto near = [](double value, double expected) { return std::abs(value - expected) < tolerance; };
-
-	// The step under test: (4,4) -> (5,4), running from t = 10 to t = 11.
-	constexpr int from_x = 4, from_y = 4, dest_x = 5, dest_y = 4;
-	constexpr double started = 10.0, ends = 11.0;
-	const auto at = [&](int x, int y, double now)
-	{ return step_occupancy(dest_x, dest_y, from_x, from_y, started, ends, x, y, now); };
-
-	// SETTLED: a zero-length window is the never-moved / warped / spawned case, and it must read as wholly
-	// on the destination. This is the stationary regression in one line - every occupied tile in a cast
-	// that finds no movers pays out at exactly 1.
-	check(near(step_occupancy(dest_x, dest_y, from_x, from_y, 0.0, 0.0, dest_x, dest_y, 500.0), 1.0),
-	      "occupancy: a settled entity is wholly on its tile");
-	check(near(step_occupancy(dest_x, dest_y, from_x, from_y, 0.0, 0.0, from_x, from_y, 500.0), 0.0),
-	      "occupancy: a settled entity has left its origin entirely");
-
-	// THE FOUR CASES OF 4.4b, as one rule.
-	check(near(at(from_x, from_y, 10.0), 1.0), "occupancy: just leaving - the origin still holds all of it");
-	check(near(at(dest_x, dest_y, 10.0), 0.0), "occupancy: just leaving - none of it has arrived yet");
-	check(near(at(from_x, from_y, 10.25), 0.75) && near(at(dest_x, dest_y, 10.25), 0.25),
-	      "occupancy: a quarter through - 0.75 behind, 0.25 ahead");
-	check(near(at(from_x, from_y, 10.75), 0.25) && near(at(dest_x, dest_y, 10.75), 0.75),
-	      "occupancy: three quarters through - 0.25 behind, 0.75 ahead");
-	check(near(at(from_x, from_y, 11.0), 0.0) && near(at(dest_x, dest_y, 11.0), 1.0),
-	      "occupancy: arrived - the origin pays nothing and the destination pays in full");
-	check(near(at(from_x, from_y, 99.0), 0.0) && near(at(dest_x, dest_y, 99.0), 1.0),
-	      "occupancy: long past the step, still wholly on the destination");
-
-	// THE PROPERTY THAT MAKES IT SAFE: whatever the instant, an entity is worth exactly one full hit
-	// spread over its two tiles. Nobody dodges a corridor by standing on a boundary and nobody pays twice.
-	bool sums_to_one = true;
-	for (int step = 0; step <= 100; ++step)
-	{
-		const double now = started + (ends - started) * (static_cast<double>(step) / 100.0);
-		sums_to_one = sums_to_one && near(at(from_x, from_y, now) + at(dest_x, dest_y, now), 1.0);
-	}
-	check(sums_to_one, "occupancy: origin + destination == 1 at every point of the step");
-
-	// A TILE THAT IS NEITHER END pays nothing, however far through the step the entity is.
-	check(near(at(9, 9, 10.5), 0.0), "occupancy: an unrelated tile pays nothing");
-
-	// THE STALE-ORIGIN GUARD. A snap that moved the entity without clearing its recorded origin - a warp,
-	// a rejected-step snap-back - leaves an origin that is no longer one tile away, and it must contribute
-	// nothing rather than resurrect a tile the entity is nowhere near.
-	check(near(step_occupancy(dest_x, dest_y, 40, 40, started, ends, 40, 40, 10.5), 0.0),
-	      "occupancy: a stale origin two tiles away is refused");
-
-	return ok;
-}
-
-bool world_runtime::self_test_speed_composition()
-{
-	namespace game = hb::shared::game;
-
-	bool ok = true;
-	const auto check = [&ok](bool condition, const char* what)
-	{
-		if (condition)
-		{
-			log::info("self-test ok: {}", what);
-		}
-		else
-		{
-			log::error("self-test FAIL: {}", what);
-			ok = false;
-		}
-	};
-	// the factors under test are halves, thirds and their products, so they compare far inside a tolerance
-	// this loose - which is deliberately wider than the arithmetic needs, because this test is pinning a
-	// RULE and must not start failing over a last-bit difference in how a product is rounded
-	constexpr double tolerance = 1e-9;
-	const auto near = [](double value, double expected) { return std::abs(value - expected) < tolerance; };
-
-	// Compose a list exactly as gates_of does: start at normal, fold each status in, invert once.
-	const auto scale_of = [](std::initializer_list<double> factors)
-	{
-		double composed = game::speed_modifier_factor_normal;
-		for (const double factor : factors)
-		{
-			composed = fold_speed_factor(composed, factor);
-		}
-		return speed_scale_of(composed);
-	};
-
-	// The two numbers the live catalogue actually authors, and the ones a chilled player feels.
-	constexpr double chill = 0.667;   // status_effects.speed_modifier_factor on Chill - the 1999 Frozen
-	constexpr double haste = 1.5;     // what Haste (spells.md 4.50 item 17) would author, when it exists
-
-	// NOTHING ON THE ENTITY is the case every un-statused entity in the world takes, and the one that must
-	// cost nothing: an empty fold is exactly normal, so no cadence anywhere is multiplied by 1.0000001.
-	check(near(scale_of({}), 1.0), "speed: no statuses composes to exactly normal");
-	// A status that does not touch the column carries the 1.0 default and must be invisible here - a
-	// poison tick has no opinion about speed and folding it in must not create one.
-	check(near(scale_of({game::speed_modifier_factor_normal, game::speed_modifier_factor_normal}), 1.0),
-	      "speed: statuses at the 1.0 default leave the pace alone");
-
-	// ONE REDUCTION - the only case reachable in a running game today. 0.667 speed is 1.5x action time.
-	check(near(scale_of({chill}), 1.0 / chill), "speed: one chill stretches actions to 1.5x");
-
-	// ONE INCREASE ALONE, unreachable until Haste exists: it must actually take effect rather than being
-	// clipped back to normal, which is what the pre-0078 integer column would have done to it.
-	check(near(scale_of({haste}), 1.0 / haste), "speed: one haste alone shortens actions to two thirds");
-
-	// AN INCREASE AND A REDUCTION - the user's ruling, and the case the whole change exists for. 1.5 *
-	// 0.667 is 1.0005, so a hasted chill is a hair off normal rather than the slow winning outright.
-	check(near(scale_of({haste, chill}), 1.0 / (haste * chill)),
-	      "speed: a haste against a chill composes to ~normal");
-	// AND IN THE OTHER ORDER, which is what makes "increase first, then reduction" a non-statement: a
-	// product is commutative, so the rule needs no ordering pass and cannot acquire an order bug.
-	check(near(scale_of({haste, chill}), scale_of({chill, haste})),
-	      "speed: composition does not depend on the order statuses were applied");
-
-	// TWO REDUCTIONS COMPOUND. This is the case the user ruled on directly and the one an earlier shape
-	// deliberately prevented, so it is pinned with their own numbers rather than the catalogue's: two 50%
-	// reductions are 0.25 speed, not 0.5 - a quarter of the pace, four times the action time.
-	check(near(scale_of({0.5, 0.5}), 1.0 / 0.25), "speed: two 50% reductions compound to 0.25");
-	check(near(scale_of({chill, chill}), 1.0 / (chill * chill)), "speed: two chills compound, and do not tie");
-
-	// TWO INCREASES COMPOUND SYMMETRICALLY. Stated because an earlier rule made them select instead, so
-	// this is the half of the reversal that is easy to forget to change. Nothing caps this direction.
-	check(near(scale_of({haste, haste}), 1.0 / (haste * haste)), "speed: two hastes compound, and do not tie");
-
-	// THE FLOOR, and it is the GAME RULE: two 50% slows land exactly on it, and a third must change
-	// nothing at all rather than pushing on toward a standstill.
-	check(near(scale_of({0.5, 0.5, 0.5}), 1.0 / game::speed_modifier_factor_composed_minimum),
-	      "speed: a third 50% reduction cannot slow past the 0.25 floor");
-	check(near(scale_of({0.5, 0.5, 0.5}), scale_of({0.5, 0.5})),
-	      "speed: piling on more slows past the floor changes nothing");
-	check(near(scale_of({0.5, 0.5, 0.5, 0.5, 0.5, 0.5}), 1.0 / game::speed_modifier_factor_composed_minimum),
-	      "speed: six reductions still bottom out at the floor and no further");
-	// THE FLOOR IS THE WHOLE SAFETY STORY, so the worst action time this can ever hand a cadence is a
-	// finite 4x - there is no separate divisor guard to check because there is no divisor left to protect.
-	check(near(scale_of({0.5, 0.5, 0.5}), 4.0), "speed: the slowest possible pace is 4x action time");
-	// AND IT DOES NOT BITE ABOVE ITSELF: two chills compose to ~0.445, comfortably clear of 0.25, so the
-	// floor must not be quietly rounding ordinary stacking up to it.
-	check(scale_of({chill, chill}) < 1.0 / game::speed_modifier_factor_composed_minimum,
-	      "speed: ordinary stacking above the floor is left alone");
-
-	// A DEGENERATE ROW cannot invert or stop the pace. Nothing clamps an individual factor any more - the
-	// world.db CHECK (> 0) is what keeps rows sane - so the composed floor is the only thing standing
-	// between a bad row on an older database and a divide that means nothing.
-	const double zeroed = speed_scale_of(0.0);
-	check(std::isfinite(zeroed) && near(zeroed, 4.0), "speed: a zero product floors rather than dividing by zero");
-	const double negated = speed_scale_of(-1.0);
-	check(std::isfinite(negated) && near(negated, 4.0), "speed: a negative product cannot invert the pace");
-
-	return ok;
-}
-
-bool world_runtime::self_test_status_gate_composition()
-{
-	bool ok = true;
-	const auto check = [&ok](bool condition, const char* what)
-	{
-		if (condition)
-		{
-			log::info("self-test ok: {}", what);
-		}
-		else
-		{
-			log::error("self-test FAIL: {}", what);
-			ok = false;
-		}
-	};
-
-	// THE THREE ROWS 4.50 ITEMS 15, 16 AND 19 ARE, written as data because that is exactly what they are.
-	// None of these needs a line of spell-specific code: Hold Person and Paralyze both set blocks_move and
-	// nothing else, Inhibition Casting sets blocks_cast, and the engine has honoured all four gates since
-	// the status wave. What is worth pinning is that the COMPOSITION never loses one - and that the hold
-	// pair really is gate-identical, since what separates them is a duration and one boolean that is not a
-	// gate at all.
-	//
-	// THE NAMES ARE THE SHIPPED ONES (world.db 0097: immobile 9, paralyzed 10, berserk 11, inhibited 12),
-	// so a reader can put a failing line next to a real row. Nothing here READS them - the fixtures are
-	// hand-built and no database is opened - so a rename cannot break this test, only date it.
-	status_effect_definition hold_person;
-	hold_person.internal_name = "immobile";
-	hold_person.blocks_move = true;
-	hold_person.breaks_on_damage = true;
-
-	status_effect_definition paralyze;
-	paralyze.internal_name = "paralyzed";
-	paralyze.blocks_move = true;
-	// blocks_attack IS DELIBERATELY 0, and this fixture said otherwise until the SQL agent challenged it
-	// while seeding the rows (2026-09-08). The reading it had - "Paralyze is the absolute one, so it takes
-	// the swing too" - is not what "absolute" means here: 4.50 item 16 glosses it as "the one that does not
-	// release on damage", the user's spec separates the pair ONLY on the break rule and the duration, and
-	// world.db 0096's applied header states outright that the two "share blocks_move and differ in exactly
-	// one behaviour". So the pair is GATE-IDENTICAL and this fixture now mirrors the shipped row.
-	//
-	// (spell_service.h's older aside that "blocks_move + blocks_cast IS Paralyze" is an ILLUSTRATION of how
-	// a status is built out of columns, written long before the user specified the spell. It is not a third
-	// reading of the design, and it should not be mistaken for one.)
-
-	status_effect_definition inhibition;
-	inhibition.internal_name = "inhibited";
-	inhibition.blocks_cast = true;
-
-	status_effect_definition berserk; // a boon: it gates nothing at all
-	berserk.internal_name = "berserk";
-	berserk.positive = true;
-
-	const auto fold = [](std::initializer_list<const status_effect_definition*> statuses)
-	{
-		status_gates gates;
-		for (const status_effect_definition* status : statuses)
-		{
-			gates = fold_action_gates(gates, *status);
-		}
-		return gates;
-	};
-
-	// NOTHING ON THE ENTITY gates nothing. The case every un-statused entity in the world takes.
-	const status_gates none = fold({});
-	check(!none.blocks_move && !none.blocks_attack && !none.blocks_cast && !none.blocks_pickup,
-	      "gates: no statuses gates no action");
-
-	// A BOON GATES NOTHING. Berserk is the first non-elemental positive status the catalogue will carry,
-	// and a fold that let a status with every column at its default impose a gate would be catastrophic
-	// and invisible - it would read as "sometimes you just cannot move".
-	const status_gates boon = fold({&berserk});
-	check(!boon.blocks_move && !boon.blocks_attack && !boon.blocks_cast && !boon.blocks_pickup,
-	      "gates: a status authoring no gate imposes none");
-
-	// HOLD PERSON IS A MOVEMENT GATE AND ONLY A MOVEMENT GATE. The spec says "it immobilizes", not "it
-	// disables" - a held player may still swing at whatever is next to them and may still cast. Pinned
-	// because widening it is the easy mistake and would silently turn the breakable hold into the
-	// absolute one, erasing the whole point of the pair.
-	const status_gates held = fold({&hold_person});
-	check(held.blocks_move && !held.blocks_attack && !held.blocks_cast && !held.blocks_pickup,
-	      "gates: hold person stops movement and nothing else");
-
-	// THE PAIR IS GATE-IDENTICAL, and that is the assertion worth making rather than a lazy one. Hold
-	// Person and Paralyze impose exactly the same gate; everything that separates them - 30 s against 15 s,
-	// breakable against absolute - lives in the duration and in breaks_on_damage, which
-	// self_test_damage_break_rule pins. Written as an equality so that giving either row a gate the other
-	// does not have fails HERE, at boot, instead of showing up in play as "paralyze feels different in a
-	// way I cannot name".
-	const status_gates paralyzed = fold({&paralyze});
-	check(paralyzed.blocks_move && !paralyzed.blocks_attack && !paralyzed.blocks_cast &&
-	          !paralyzed.blocks_pickup,
-	      "gates: paralyze stops movement and nothing else");
-	check(paralyzed.blocks_move == held.blocks_move && paralyzed.blocks_attack == held.blocks_attack &&
-	          paralyzed.blocks_cast == held.blocks_cast && paralyzed.blocks_pickup == held.blocks_pickup,
-	      "gates: hold person and paralyze impose the SAME gates - they differ on breaks_on_damage");
-
-	// INHIBITION CASTING TOUCHES ONLY THE CAST. A silence that also rooted its victim would be a hold
-	// nobody authored, and the two spells are priced 26 INT apart precisely because they are not the same.
-	const status_gates silenced = fold({&inhibition});
-	check(!silenced.blocks_move && !silenced.blocks_attack && silenced.blocks_cast && !silenced.blocks_pickup,
-	      "gates: inhibition casting stops casting and nothing else");
-
-	// OR, NOT LAST-WINS. Two statuses each gating one thing must gate BOTH - a fold that assigned rather
-	// than ORed would let the second status hand back what the first took, and the failure would only
-	// appear when two statuses happened to overlap, which nothing seeded can currently produce.
-	const status_gates both = fold({&hold_person, &inhibition});
-	check(both.blocks_move && both.blocks_cast, "gates: two statuses compose by OR, not by last-wins");
-	// AND A BOON CANNOT UNSET AN AFFLICTION'S GATE, in either order. A held, berserk player is still held.
-	check(fold({&hold_person, &berserk}).blocks_move && fold({&berserk, &hold_person}).blocks_move,
-	      "gates: a boon folded over a hold cannot release it, in either order");
-
-	// --- THE COLUMNS world.db 0101 ADDED TO THIS STRUCT ---
-	//
-	// THEY DID NOT ALL COMPOSE THE SAME WAY, AND THE THIRD ONE IS GONE. 0101 added a quantity here as
-	// well as these two permissions - `cast_success_modifier_pct`, folded with `+=` and pinned by a
-	// two-confusions-are-worse-than-one case that lived right below. world.db 0106 moved Confusion onto
-	// `disguises_factions` (the 1999 spell is a faction lie and nothing else), the shift lost its last
-	// author, and the field, the addend and that case went with it. What CANNOT go with it is the
-	// knowledge: the fold is now uniformly OR, which makes "fold every field the same way" look like the
-	// rule when it is not. The argument is kept in full on fold_action_gates itself, because a comment
-	// there is read by the person about to add a field and a comment here is not.
-	status_effect_definition invisibility;
-	invisibility.internal_name = "invisibility";
-	invisibility.positive = true;
-	invisibility.hides_from_enemies = true;
-
-	status_effect_definition illusion_movement;
-	illusion_movement.internal_name = "illusion_movement";
-	illusion_movement.inverts_movement = true;
-
-	// NOTHING ON THE ENTITY LEAVES BOTH AT NEUTRAL.
-	check(!none.concealed && !none.inverts_movement,
-	      "gates: no statuses conceals nobody and reverses nothing");
-
-	// EACH COLUMN REACHES ITS OWN FIELD AND NO OTHER. Two single-status folds, each asserting the fields
-	// it must NOT have touched - which is what catches a copy-paste in fold_action_gates, the one failure
-	// mode a "does it work" test cannot see.
-	const status_gates hidden = fold({&invisibility});
-	check(hidden.concealed && !hidden.inverts_movement && !hidden.blocks_move,
-	      "gates: invisibility conceals and does nothing else");
-	const status_gates reversed = fold({&illusion_movement});
-	check(reversed.inverts_movement && !reversed.blocks_move && !reversed.concealed,
-	      "gates: illusion movement reverses controls and does NOT immobilise");
-
-	// AND A CONCEALING BOON CARRIES NOTHING ELSE WITH IT, in a mixed fold. The realistic live case - an
-	// invisible, held player with reversed controls - must read as exactly one of each, not as any column
-	// bleeding into another.
-	const status_gates mixed = fold({&invisibility, &illusion_movement, &hold_person});
-	check(mixed.concealed && mixed.inverts_movement && mixed.blocks_move && !mixed.blocks_cast,
-	      "gates: a mixed set composes each column independently");
-
-	return ok;
-}
-
-bool world_runtime::self_test_chat_jumble()
-{
-	bool ok = true;
-	const auto check = [&ok](bool condition, const char* what)
-	{
-		if (condition)
-		{
-			log::info("self-test ok: {}", what);
-		}
-		else
-		{
-			log::error("self-test FAIL: {}", what);
-			ok = false;
-		}
-	};
-
-	// CONFUSE LANGUAGE (#42) SCRAMBLES A LINE, and every property worth pinning here is a property of the
-	// TRANSPORT rather than of the gibberish. The line has already passed the byte cap, the printable-ASCII
-	// check and the emptiness check by the time it is jumbled, and a jumble that broke any of those would
-	// send a message the receiving client's own validation could reject - which is a disconnect, not a
-	// spell. Nothing here asserts what the letters ARE; that is deliberately unspecified.
-	const std::string spoken = "meet me at the north gate";
-
-	const std::string jumbled = jumble_chat_text(spoken, 12345);
-	check(jumbled.size() == spoken.size(), "chat jumble: the scrambled line is the same LENGTH");
-
-	// WORD BOUNDARIES SURVIVE AND NOTHING ELSE DOES. Keeping the spaces is what makes the result read as
-	// somebody talking rather than as a transmission fault - the 1999 handler kept them for the same
-	// reason - and it is the only structure the user's "impossible to see what other players are saying"
-	// allows to remain.
-	bool spaces_match = true;
-	bool nothing_else_survived = true;
-	for (std::size_t i = 0; i < spoken.size(); ++i)
-	{
-		if ((spoken[i] == ' ') != (jumbled[i] == ' '))
-		{
-			spaces_match = false;
-		}
-		else if (spoken[i] != ' ' && (jumbled[i] < 'a' || jumbled[i] > 'z'))
-		{
-			nothing_else_survived = false;
-		}
-	}
-	check(spaces_match, "chat jumble: spaces are preserved exactly, in place");
-	check(nothing_else_survived, "chat jumble: every non-space byte becomes a lowercase ASCII letter");
-
-	// THE LINE IS ACTUALLY UNREADABLE. A jumble that returned its input would pass every property above
-	// and do nothing at all - the exact silent-nothing shape this project keeps finding - so the one
-	// assertion that says the spell WORKS is that the output differs from the input.
-	check(jumbled != spoken, "chat jumble: the scrambled line is not the line that was spoken");
-
-	// SEEDED, AND THE SEED IS WHAT MAKES IT VARY. Same seed, same output (which is what lets the
-	// broadcast scramble ONCE and reuse the bytes for every confused listener); different seed, different
-	// output (which is what stops the same sentence producing the same gibberish every time it is said).
-	check(jumble_chat_text(spoken, 12345) == jumbled, "chat jumble: the same seed gives the same result");
-	check(jumble_chat_text(spoken, 999) != jumbled, "chat jumble: a different seed gives a different result");
-
-	// THE DEGENERATE INPUTS. An empty line cannot reach the broadcast (the emptiness check refuses it
-	// first), and a line that is all spaces cannot either - both are pinned because the loop's shape, not
-	// any guard, is what makes them safe, and a rewrite could easily lose that.
-	check(jumble_chat_text("", 1).empty(), "chat jumble: an empty line stays empty");
-	check(jumble_chat_text("   ", 1) == "   ", "chat jumble: a line of only spaces is unchanged");
-
-	return ok;
-}
-
-bool world_runtime::self_test_self_harm_rule()
-{
-	namespace game = hb::shared::game;
-
-	bool ok = true;
-	const auto check = [&ok](bool condition, const char* what)
-	{
-		if (condition)
-		{
-			log::info("self-test ok: {}", what);
-		}
-		else
-		{
-			log::error("self-test FAIL: {}", what);
-			ok = false;
-		}
-	};
-
-	constexpr bool affliction = true;
-	constexpr bool boon = false;
-	const auto harms = [](game::outcome_kind kind, bool status_is_affliction)
-	{
-		return outcome_harms_subject(static_cast<int>(kind), status_is_affliction);
-	};
-
-	// THE ROW THE USER REPORTED, and it is the reason this function exists: "Cancellation still does not
-	// allow me to remove my own statuses." Cancellation is nine remove_status outcomes on a category-1
-	// (offensive) spell, safe attack mode defaults ON, and the old self-skip tested CATEGORY - so every
-	// self-cast was dropped silently, forever, for every player. This assertion is that fix, stated as a
-	// rule rather than as a special case for one spell.
-	check(!harms(game::outcome_kind::remove_status, affliction),
-	      "self-harm: remove_status is NEVER harm - this is the Cancellation self-cast fix");
-
-	// THE TWO THAT ARE HARM BY CONSTRUCTION. Safe attack mode exists to stop these two landing on you and
-	// your allies, and losing either would mean standing in your own Blizzard with safe mode on.
-	check(harms(game::outcome_kind::damage, boon) && harms(game::outcome_kind::drain_pool, boon),
-	      "self-harm: damage and drain_pool are harm whatever else is true");
-
-	// THE ONE KIND WHOSE ANSWER IS IN THE ROW IT NAMES, and both halves matter. A ward on yourself must
-	// land with safe mode on (that is 4.58's sharpest edge and the reason the old test scoped itself to
-	// `offensive` at all); your own Blizzard's chill must not.
-	check(!harms(game::outcome_kind::apply_status, boon),
-	      "self-harm: applying a POSITIVE status to yourself is not harm - self-wards still work");
-	check(harms(game::outcome_kind::apply_status, affliction),
-	      "self-harm: applying an AFFLICTION to yourself is harm - safe mode still protects you");
-
-	// THE RESTORATIVES AND THE GRANTS, pinned as a group because the failure would be silent in exactly
-	// the same way the Cancellation one was: a self-heal that never lands looks like a heal that healed
-	// for zero.
-	check(!harms(game::outcome_kind::heal, affliction) &&
-	          !harms(game::outcome_kind::restore_pool, affliction) &&
-	          !harms(game::outcome_kind::create_item, affliction) &&
-	          !harms(game::outcome_kind::teleport, affliction) &&
-	          !harms(game::outcome_kind::resurrect, affliction) &&
-	          !harms(game::outcome_kind::scan_vitals, affliction) &&
-	          !harms(game::outcome_kind::summon, affliction) && !harms(game::outcome_kind::none, affliction),
-	      "self-harm: no restorative, grant, teleport, raise, scan, summon or cosmetic outcome is harm");
-
-	// THE STATUS ARGUMENT IS READ FOR apply_status AND FOR NOTHING ELSE. Pinned as an equality across both
-	// values so that a rewrite which started consulting it for, say, damage fails here rather than in a
-	// fight - a damage row names no status, so the caller passes whatever its nullptr fallback said.
-	check(harms(game::outcome_kind::damage, affliction) == harms(game::outcome_kind::damage, boon) &&
-	          harms(game::outcome_kind::heal, affliction) == harms(game::outcome_kind::heal, boon),
-	      "self-harm: the status polarity is consulted ONLY for apply_status");
-
-	// ARMOR BREAK'S DURABILITY HALF IS NOT HARM ON ITS OWN, and this is a decision rather than an
-	// oversight: the damage row it always travels beside is what safe mode protects the caster from, and
-	// classifying both would put one decision in two places. Pinned so that flipping it is a deliberate
-	// act with a failing test to acknowledge.
-	check(!harms(game::outcome_kind::damage_durability, affliction),
-	      "self-harm: damage_durability leans on its companion damage row and is not classified as harm");
-
-	// AND A KIND NOBODY HAS CLASSIFIED IS NOT HARM, which is the direction that FAILS LOUDLY. A new
-	// outcome defaulting to "harm" would be silently skipped on every self-cast - which is precisely the
-	// bug this whole function was written to end - while defaulting to "not harm" makes a mistake visible
-	// the first time somebody casts it on themselves.
-	constexpr int not_a_kind = 999;
-	check(!outcome_harms_subject(not_a_kind, affliction),
-	      "self-harm: an unclassified kind is not harm, so a new outcome fails VISIBLY and not silently");
-
-	return ok;
-}
-
-bool world_runtime::self_test_damage_break_rule()
-{
-	bool ok = true;
-	const auto check = [&ok](bool condition, const char* what)
-	{
-		if (condition)
-		{
-			log::info("self-test ok: {}", what);
-		}
-		else
-		{
-			log::error("self-test FAIL: {}", what);
-			ok = false;
-		}
-	};
-
-	// THE PAIR, AND THE PAIR IS THE DESIGN (spells.md 4.50 items 15-16). Hold Person is LONGER (30 s) and
-	// breakable; Paralyze is SHORTER (15 s) and absolute. One column separates them, so one wrong read
-	// collapses two spells into one - and the collapse is invisible in play, because a hold that ended
-	// early and a hold that was always short look identical from inside the game.
-	constexpr bool hold_person = true;   // status_effects.breaks_on_damage = 1
-	constexpr bool paralyze = false;     // status_effects.breaks_on_damage = 0
-
-	// A HARMFUL BLOW RELEASES THE BREAKABLE HOLD. The user's words: "Hold person released by damage".
-	check(damage_breaks_status(-1, hold_person), "breaks_on_damage: a 1 hp blow releases hold person");
-	check(damage_breaks_status(-999, hold_person), "breaks_on_damage: a lethal blow releases hold person");
-
-	// AND NEVER THE ABSOLUTE ONE. "This is the one that does not release on damage" - the same blow, the
-	// other row, the opposite answer.
-	check(!damage_breaks_status(-1, paralyze), "breaks_on_damage: a blow does not release paralyze");
-	check(!damage_breaks_status(-999, paralyze), "breaks_on_damage: a lethal blow does not release paralyze");
-
-	// A HEAL IS NOT DAMAGE. Reachable in ordinary play the moment a healer stands next to a held ally, and
-	// a positive delta that broke a hold would make Heal an accidental Cancellation.
-	check(!damage_breaks_status(1, hold_person), "breaks_on_damage: a heal leaves hold person standing");
-	check(!damage_breaks_status(999, hold_person), "breaks_on_damage: a large heal leaves hold person standing");
-
-	// A ZERO DELTA IS NOT DAMAGE EITHER, and this is the case nothing else would catch. A peace-stance
-	// swing and a swing inside a no-damage zone both call apply_health_delta with 0 - they announce a
-	// motion and land nothing - so a `!= 0` reading here would let a player break a hold by miming a
-	// punch, which is precisely the counterplay Paralyze is priced against.
-	check(!damage_breaks_status(0, hold_person),
-	      "breaks_on_damage: a zero blow (peace stance / no-damage zone) does not release a hold");
-	check(!damage_breaks_status(0, paralyze), "breaks_on_damage: a zero blow does not release paralyze");
-
-	// THE SAME THREE-WAY READING THE CAST CANCEL MAKES. Both rules live in apply_health_delta's harmful
-	// branch and both must agree on what "harmful" is; if they ever disagree, a blow would break a hold
-	// without breaking a cast or the reverse, and the two would have to be diagnosed separately.
-	for (const int delta : {-5, 0, 5})
-	{
-		check(damage_breaks_status(delta, true) == (delta < 0),
-		      "breaks_on_damage: the break agrees with the cast-cancel reading of the delta");
-	}
-
-	return ok;
-}
-
-bool world_runtime::self_test_action_break_rules()
-{
-	bool ok = true;
-	const auto check = [&ok](bool condition, const char* what)
-	{
-		if (condition)
-		{
-			log::info("self-test ok: {}", what);
-		}
-		else
-		{
-			log::error("self-test FAIL: {}", what);
-			ok = false;
-		}
-	};
-
-	// --- THREE CAUSES AGAINST THREE COLUMNS, THE WHOLE GRID (world.db 0104) ---
-	//
-	// THE FAILURE THIS PINS IS A COPY-PASTE, and it is the only one this rule has: three near-identical
-	// booleans read by three near-identical call sites, where wiring `cast` to breaks_on_attack compiles,
-	// runs, and produces a concealment that ends on the wrong action. In play that reads as "invisibility
-	// is flaky" rather than as a bug, because the player has usually done several things by the time they
-	// notice they are visible - which is exactly the class of fault a session rationalises instead of
-	// reporting.
-	//
-	// WHAT THIS GRID DOES NOT PIN, STATED BECAUSE IT LOOKS LIKE IT DOES. status_breaks_on is a pure
-	// column-to-cause map: it answers WHICH column a cause reads and says nothing whatever about WHEN the
-	// cause is raised. So when the cast break moved from handle_spell_release to handle_spell_arm (user,
-	// 2026-09-08) every assertion below passed untouched - correctly, because not one of them was ever
-	// about the moment. The moment lives at the call site and in its comment, and there is no automated
-	// pin on it, because a self-test here is pure and cannot drive a session through an arm. A reader who
-	// takes a green grid as proof that the break fires at the right instant is reading more into it than
-	// it says; the assertion strings below now name the moment so at least the CLAIM is on the page and
-	// goes stale loudly if it moves again.
-	//
-	// A ROW PER COLUMN, each carrying ONLY its own flag, so a cause reading a neighbour's column fails
-	// here rather than passing by coincidence.
-	status_effect_definition on_damage;
-	on_damage.breaks_on_damage = true;
-	status_effect_definition on_cast;
-	on_cast.breaks_on_cast = true;
-	status_effect_definition on_attack;
-	on_attack.breaks_on_attack = true;
-
-	check(status_breaks_on(on_damage, status_break_cause::damage) &&
-	          !status_breaks_on(on_damage, status_break_cause::cast) &&
-	          !status_breaks_on(on_damage, status_break_cause::attack),
-	      "action breaks: breaks_on_damage answers the damage cause (a harmful blow landed) and ONLY it");
-	check(!status_breaks_on(on_cast, status_break_cause::damage) &&
-	          status_breaks_on(on_cast, status_break_cause::cast) &&
-	          !status_breaks_on(on_cast, status_break_cause::attack),
-	      "action breaks: breaks_on_cast answers the cast cause (the wind-up STARTED, not the cast spent) "
-	      "and ONLY it");
-	check(!status_breaks_on(on_attack, status_break_cause::damage) &&
-	          !status_breaks_on(on_attack, status_break_cause::cast) &&
-	          status_breaks_on(on_attack, status_break_cause::attack),
-	      "action breaks: breaks_on_attack answers the attack cause (the swing committed) and ONLY it");
-
-	// THE DEFAULT ROW BREAKS ON NOTHING, which is what an unmigrated world.db reads on all three columns
-	// and what every status seeded before 0104 keeps doing. A default that broke on anything would end
-	// every ward in the catalogue the first time its carrier swung.
-	const status_effect_definition unbreakable;
-	check(!status_breaks_on(unbreakable, status_break_cause::damage) &&
-	          !status_breaks_on(unbreakable, status_break_cause::cast) &&
-	          !status_breaks_on(unbreakable, status_break_cause::attack),
-	      "action breaks: a row authoring none of the three columns is ended by no action at all");
-
-	// INVISIBILITY'S OWN SHAPE, all three at once (user, 2026-09-08: it "does go away on spell cast,
-	// attacking, taking damage or detect invisibility"). The fourth condition is Detect Invisibility,
-	// which is a remove_status outcome and needs no column - it is named here so the absence of a fourth
-	// cause is recorded as a decision rather than looking like something left out.
-	//
-	// AND THE CAST HALF MEANS THE WIND-UP (user, same day: "invis should be removed on windup not cast").
-	// Invisibility is the only row this ships on, so the moment that column names is, today, entirely a
-	// statement about this spell: an invisible player who arms ANY spell is visible from that instant,
-	// including one they cancel a moment later without ever casting it.
-	status_effect_definition invisible;
-	invisible.breaks_on_damage = true;
-	invisible.breaks_on_cast = true;
-	invisible.breaks_on_attack = true;
-	check(status_breaks_on(invisible, status_break_cause::damage) &&
-	          status_breaks_on(invisible, status_break_cause::cast) &&
-	          status_breaks_on(invisible, status_break_cause::attack),
-	      "action breaks: a row authoring all three columns is ended by every one of the three causes");
-
-	// AND THE COLUMNS ARE INDEPENDENT. A status that survives its carrier's own spells but not their
-	// blade is a spell nobody has authored yet, and it must be authorable without touching code - that is
-	// the whole reason these are two columns and not one `breaks_on_action`. The independence matters
-	// MORE now that the two fire at different points in an action's life: `attack` at the swing commit,
-	// `cast` a whole wind-up before anything is spent. A row wanting one of those moments and not the
-	// other has no way to say so if they are ever collapsed.
-	status_effect_definition blade_only;
-	blade_only.breaks_on_attack = true;
-	check(!status_breaks_on(blade_only, status_break_cause::cast) &&
-	          status_breaks_on(blade_only, status_break_cause::attack),
-	      "action breaks: cast and attack are independently authorable, not one collapsed flag");
-
-	// AN OUT-OF-RANGE CAUSE BREAKS NOTHING. Unreachable through the enum, and pinned because the direction
-	// of the fallthrough is the safety property: a fourth cause added carelessly must leave statuses
-	// standing rather than silently ending every one it is asked about.
-	constexpr int not_a_cause = 99;
-	check(!status_breaks_on(invisible, static_cast<status_break_cause>(not_a_cause)),
-	      "action breaks: an unrecognised cause ends nothing, even on a row that breaks on all three");
-
-	return ok;
-}
-
-bool world_runtime::self_test_indefinite_status_lifetime()
-{
-	bool ok = true;
-	const auto check = [&ok](bool condition, const char* what)
-	{
-		if (condition)
-		{
-			log::info("self-test ok: {}", what);
-		}
-		else
-		{
-			log::error("self-test FAIL: {}", what);
-			ok = false;
-		}
-	};
-
-	// --- A STATUS THAT HOLDS UNTIL SOMETHING ENDS IT (user, 2026-09-08) ---
-	//
-	// THE BUG THIS EXISTS TO MAKE UNWRITEABLE. The expiry sweep compared `expires_at <= now` inline, and
-	// an indefinite status carries the sentinel 0.0 - so it was applied, broadcast, and swept away inside
-	// one 2 ms poll. From a client that is not "the buff expired early", it is "the spell does nothing",
-	// and the icon never appears long enough to see. Every assertion below is invisible in play for the
-	// same reason: a status that never lands and a status that was never applied look identical.
-	constexpr double now = 1234.5;
-	constexpr double indefinite = status_indefinite_expiry;
-
-	check(!status_expired(indefinite, now), "indefinite status: the sentinel has NOT expired at any time");
-	check(!status_expired(indefinite, 0.0), "indefinite status: nor at time zero, before the loop moves");
-	check(!status_expired(indefinite, 1.0e9),
-	      "indefinite status: nor after a world has been up for thirty years");
-
-	// AND A TIMED STATUS IS UNCHANGED, both sides of its deadline. The sentinel test must not have made
-	// every status immortal, which is the way this change fails silently in the other direction: nothing
-	// in a running game distinguishes "durations stopped working" from "everybody is well buffed".
-	check(!status_expired(now + 1.0, now), "timed status: one still running has not expired");
-	check(status_expired(now - 0.001, now), "timed status: one a millisecond past its deadline has");
-	check(status_expired(now, now), "timed status: expiry is inclusive at the deadline, as it always was");
-
-	// A NEGATIVE expires_at IS TREATED AS THE SENTINEL rather than as a deadline long past. Nothing writes
-	// one - apply_status refuses a negative duration outright - so this pins the DIRECTION of the guard:
-	// `<= 0` rather than `== 0`, so no float that arrived at a small negative can delete a status.
-	check(!status_expired(-1.0, now), "indefinite status: a negative expiry reads as the sentinel, not as long past");
-
-	// --- expiry_outlasts: THE COMPARISON THE REAPPLY POLICIES USE ---
-	//
-	// The sentinel sorts BELOW every real deadline while MEANING later than all of them, so a bare `>` is
-	// wrong in both directions and both are pinned. The one that actually bites: a 60-second reapply
-	// landing on an indefinite Invisibility and quietly putting a clock on it - the spell would look
-	// correct for a minute and then end for no reason the player could name.
-	check(!expiry_outlasts(now + 60.0, indefinite),
-	      "indefinite status: a TIMED reapply never shortens an indefinite one to its own deadline");
-	check(!expiry_outlasts(indefinite, indefinite),
-	      "indefinite status: an indefinite reapply over an indefinite status changes nothing");
-	check(expiry_outlasts(indefinite, now + 60.0),
-	      "indefinite status: an INDEFINITE reapply lifts the clock off a timed status");
-
-	// AND THE ORDINARY TIMED CASE IS UNTOUCHED - the never-shorten rule refresh and stack have always had.
-	check(expiry_outlasts(now + 60.0, now + 30.0), "timed status: a longer reapply extends a shorter one");
-	check(!expiry_outlasts(now + 30.0, now + 60.0), "timed status: a shorter reapply never cuts a longer one");
-	check(!expiry_outlasts(now + 30.0, now + 30.0), "timed status: an identical reapply is not a change");
-
-	return ok;
-}
-
-bool world_runtime::self_test_summon_placement_search()
-{
-	bool ok = true;
-	const auto check = [&ok](bool condition, const char* what)
-	{
-		if (condition)
-		{
-			log::info("self-test ok: {}", what);
-		}
-		else
-		{
-			log::error("self-test FAIL: {}", what);
-			ok = false;
-		}
-	};
-
-	// --- WHERE A CONJURED BODY GOES (user, 2026-09-08) ---
-	//
-	// DRIVEN WITH SYNTHETIC PREDICATES because the case that matters cannot be built in play: walling a
-	// player into a single tile needs terrain nobody has authored, and the race that reaches the same
-	// answer at resolution needs a second player to step into the last free tile during a wind-up.
-	constexpr int origin_x = 50;
-	constexpr int origin_y = 50;
-	constexpr int radius = 3;
-	int x = 0;
-	int y = 0;
-
-	// OPEN GROUND: something adjacent, never the origin. THE ORIGIN IS THE WHOLE BUG - the summoner is
-	// standing on it - so "not the origin" is the single assertion this function was written for.
-	const auto anything = [](int, int) { return true; };
-	check(find_free_tile_near(origin_x, origin_y, radius, anything, x, y),
-	      "summon placement: open ground finds a tile");
-	check(!(x == origin_x && y == origin_y),
-	      "summon placement: the summoner's OWN tile is never chosen - the bug this search exists to fix");
-	check(std::max(std::abs(x - origin_x), std::abs(y - origin_y)) == 1,
-	      "summon placement: on open ground the tile is ADJACENT - nearest ring first, not merely inside "
-	      "the radius");
-
-	// NEAREST FIRST, PROVEN AGAINST A REAL OBSTACLE rather than against an empty map. The whole ring at
-	// distance 1 is refused, so the answer must come from ring 2 and must not skip past it to ring 3.
-	const auto ring_one_blocked = [](int tile_x, int tile_y)
-	{
-		return std::max(std::abs(tile_x - origin_x), std::abs(tile_y - origin_y)) > 1;
-	};
-	check(find_free_tile_near(origin_x, origin_y, radius, ring_one_blocked, x, y),
-	      "summon placement: a blocked adjacent ring does not refuse the summon");
-	check(std::max(std::abs(x - origin_x), std::abs(y - origin_y)) == 2,
-	      "summon placement: it steps out exactly one ring, not to the edge of the radius");
-
-	// BOXED IN. A caster in a doorway with nowhere to put a wolf: every tile refused, so the search says
-	// no rather than placing a creature inside a wall or on top of its summoner. This is the answer
-	// summon_placement_blocked turns into a refusal BEFORE the mana is spent.
-	const auto nothing = [](int, int) { return false; };
-	check(!find_free_tile_near(origin_x, origin_y, radius, nothing, x, y),
-	      "summon placement: a boxed-in summoner is refused rather than placed anywhere");
-
-	// THE ANSWER IS ALWAYS INSIDE THE RADIUS. Pinned against a predicate that would happily accept a tile
-	// far outside it, because a ring walk that ran one past its bound would conjure creatures through
-	// walls in a way no play session would attribute to the radius.
-	const auto far_away_only = [](int tile_x, int tile_y)
-	{
-		return std::max(std::abs(tile_x - origin_x), std::abs(tile_y - origin_y)) == radius;
-	};
-	check(find_free_tile_near(origin_x, origin_y, radius, far_away_only, x, y) &&
-	          std::max(std::abs(x - origin_x), std::abs(y - origin_y)) == radius,
-	      "summon placement: the search reaches the last ring and stops there");
-	check(!find_free_tile_near(origin_x, origin_y, radius - 1, far_away_only, x, y),
-	      "summon placement: a smaller radius never reaches a tile outside it");
-
-	// A NON-POSITIVE RADIUS SEARCHES NOTHING. The configuration refuses such a value and keeps the
-	// default, so this is unreachable through worldserver.json - it is pinned because the alternative
-	// implementation (starting the ring walk at 0) would place the creature on the summoner at radius 0,
-	// which is precisely the reported bug arriving through a dial.
-	check(!find_free_tile_near(origin_x, origin_y, 0, anything, x, y),
-	      "summon placement: radius 0 searches nothing at all and never falls back to the origin tile");
-	check(!find_free_tile_near(origin_x, origin_y, -1, anything, x, y),
-	      "summon placement: a negative radius searches nothing either");
-
-	// DETERMINISTIC. The same map answers the same tile every time - which is what makes the boxed-in
-	// case reproducible and this whole function pinnable. A random pick would buy nothing: one body per
-	// tile already stops a second summon taking the first one's place.
-	int repeat_x = 0;
-	int repeat_y = 0;
-	check(find_free_tile_near(origin_x, origin_y, radius, ring_one_blocked, x, y) &&
-	          find_free_tile_near(origin_x, origin_y, radius, ring_one_blocked, repeat_x, repeat_y) &&
-	          x == repeat_x && y == repeat_y,
-	      "summon placement: the search is deterministic - the same ground answers the same tile");
-
-	return ok;
-}
-
-bool world_runtime::self_test_damage_output_composition(const spell_service& spells)
-{
-	namespace game = hb::shared::game;
-
-	bool ok = true;
-	const auto check = [&ok](bool condition, const char* what)
-	{
-		if (condition)
-		{
-			log::info("self-test ok: {}", what);
-		}
-		else
-		{
-			log::error("self-test FAIL: {}", what);
-			ok = false;
-		}
-	};
-	constexpr double tolerance = 1e-9;
-	const auto near = [](double value, double expected) { return std::abs(value - expected) < tolerance; };
-
-	const auto factor_of = [](std::initializer_list<double> factors)
-	{
-		double composed = game::damage_modifier_factor_normal;
-		for (const double factor : factors)
-		{
-			composed = fold_damage_output_factor(composed, factor);
-		}
-		return composed;
-	};
-
-	// A SYNTHETIC FIXTURE THAT NAMES NOTHING, and the naming is the fix. It used to be `berserk = 1.5`,
-	// commented as "what a Berserk row on `physical` would author" - and world.db 0099 then moved that row
-	// to 2.0 (1999's `iAP_SM *= 2`, Game.cpp:53947) while this line went on saying 1.5 and went on PASSING,
-	// because it is arithmetic over a literal and reads no row. A fixture that claims to name authored data
-	// is a second copy of it with nothing keeping the two in step. This one is just "some boon above 1.0",
-	// which is all the composition rules below actually need; the SHIPPED row is asserted separately, and
-	// is read from the catalog.
-	constexpr double boost = 1.5;
-
-	// THE IDENTITY, AND IT IS THE ACCEPTANCE TEST FOR THE WHOLE CHANGE. Every status seeded today leaves
-	// damage_modifier_factor at its 1.0 default, so status_damage_output_scale returns exactly normal on
-	// every swing and every spell in the running game. If this ever stops being exact, EVERY damage number
-	// in the game moved on the day the read was added - which is the one outcome a play session would
-	// misread as tuning.
-	check(near(factor_of({}), game::damage_modifier_factor_normal),
-	      "damage output: no statuses composes to exactly normal");
-	check(near(factor_of({game::damage_modifier_factor_normal, game::damage_modifier_factor_normal}),
-	           game::damage_modifier_factor_normal),
-	      "damage output: statuses at the 1.0 default leave the number alone");
-	for (const int raw : {0, 1, 7, 40, 999})
-	{
-		check(scale_damage_output(raw, game::damage_modifier_factor_normal) == raw,
-		      "damage output: a factor of exactly 1.0 returns the roll untouched");
-	}
-
-	// A PRODUCT, NOT A SELECTION - the same shape as the speed factor and the OPPOSITE of defense_bonus's
-	// sum. Two boons compound; nothing wins outright. Nothing can reach this today (Berserk cannot stack
-	// with itself), which is exactly why it is pinned here rather than left to be rediscovered.
-	check(near(factor_of({boost, boost}), boost * boost),
-	      "damage output: two boons compound rather than one winning");
-	check(near(factor_of({boost, 0.5}), boost * 0.5),
-	      "damage output: a boon and a penalty compose by multiplication");
-	check(near(factor_of({boost, 0.5}), factor_of({0.5, boost})),
-	      "damage output: composition does not depend on the order statuses were applied");
-
-	// NO FLOOR AT 1, AND THAT IS THE POINT. A row authoring 0.0 means "deals nothing"; a well-meant
-	// max(1, ...) here would make that value unreachable and would look like a rounding choice rather than
-	// like the deletion of a design option. The DEFENDER's floor still exists and still lives in
-	// mitigated_damage, which every melee site calls after this one.
-	check(scale_damage_output(40, game::damage_modifier_factor_floor) == 0,
-	      "damage output: a factor of 0.0 deals nothing, and is not floored at 1");
-	// A non-positive roll stays nothing whatever the factor says - a resisted outcome rolls 0 and must not
-	// be turned into damage by a boon.
-	check(scale_damage_output(0, boost) == 0, "damage output: a zero roll stays zero under a boon");
-
-	// NO CEILING EITHER: nobody asked for one, and unlike speed there is no division downstream that a
-	// large factor could make meaningless.
-	check(near(factor_of({boost, boost, boost, boost}), boost * boost * boost * boost),
-	      "damage output: the increase direction is deliberately unbounded");
-
-	// --- THE SHIPPED BERSERK ROW, READ FROM THE CATALOG RATHER THAN RESTATED ---
-	//
-	// This is the half that could not drift: it names the STATUS and asks world.db what that status
-	// authors, so a migration retuning the factor retunes the test with it and a migration DELETING the
-	// effect is caught. The number is logged so a run says what shipped, which the old literal only
-	// pretended to do.
-	//
-	// A MISSING ROW IS NOT A FAILURE, and the distinction is deliberate. The status_effect_damage_modifiers
-	// seed is the SQL side's deliverable and arrives with its migration; a database that has not had it
-	// applied is behind, not broken, and failing here would make a code self-test report a deployment step.
-	// A row that EXISTS and authors 1.0 IS a failure, because that is the trap the sql agent named on
-	// 2026-09-08: Magic.cfg's Value4 for Berserk is 1 and is an ON FLAG rather than a magnitude, so seeding
-	// 1.0 from it authors a Berserk that does nothing, with no visible symptom in play at all.
-	constexpr std::string_view berserk_status_name = "berserk";
-	const status_effect_definition* berserk = spells.status_of_name(berserk_status_name);
-	const status_effect_definition::damage_modifier* physical = nullptr;
-	if (berserk != nullptr)
-	{
-		for (const status_effect_definition::damage_modifier& modifier : berserk->damage_modifiers)
-		{
-			if (modifier.aspect == game::damage_type::physical)
-			{
-				physical = &modifier;
-				break;
-			}
-		}
-	}
-	if (physical == nullptr)
-	{
-		log::warning("self-test skipped: status '{}' authors no physical damage modifier in this world.db - "
-		             "the shipped-row assertions need that seed",
-		             berserk_status_name);
-	}
-	else
-	{
-		const double authored = physical->damage_modifier_factor;
-		log::info("self-test: status '{}' authors damage_modifier_factor {} on physical", berserk_status_name,
-		          authored);
-		check(authored > game::damage_modifier_factor_normal,
-		      "damage output: the shipped Berserk row authors a BOOST, not the 1.0 that would do nothing");
-		// The arithmetic, over the shipped number rather than over a copy of it. lround, not floor - the
-		// rounding rule is scale_damage_output's own and is what a fixture must not quietly disagree with.
-		for (const int raw : {1, 7, 40, 999})
-		{
-			check(scale_damage_output(raw, authored) ==
-			          static_cast<int>(std::lround(static_cast<double>(raw) * authored)),
-			      "damage output: the shipped Berserk factor scales a roll by rounding to nearest");
-		}
-		check(near(factor_of({authored}), authored),
-		      "damage output: one shipped Berserk composes to exactly what it authors");
-	}
-
-	return ok;
-}
-
-bool world_runtime::self_test_no_damage_zone_gate()
-{
-	namespace game = hb::shared::game;
-
-	bool ok = true;
-	const auto check = [&ok](bool condition, const char* what)
-	{
-		if (condition)
-		{
-			log::info("self-test ok: {}", what);
-		}
-		else
-		{
-			log::error("self-test FAIL: {}", what);
-			ok = false;
-		}
-	};
-
-	const int offensive = static_cast<int>(game::spell_category::offensive);
-	const int support = static_cast<int>(game::spell_category::support);
-
-	// OUTSIDE A NO-DAMAGE ZONE NOTHING IS EVER REFUSED, whatever the category or the flag says. This is
-	// the state of every tile in the game today - all 79 maps allow damage and no compiled map carries a
-	// nodamage tile - so it is also the case that must stay a no-op.
-	check(!zone_refuses_spell(offensive, false, false), "zone: an offensive spell outside a zone is allowed");
-	check(!zone_refuses_spell(offensive, false, true), "zone: the exemption changes nothing outside a zone");
-	check(!zone_refuses_spell(support, false, false), "zone: a support spell outside a zone is allowed");
-
-	// INSIDE ONE, THE ORIGINAL RULE STILL HOLDS: an offensive spell with no exemption is refused, and a
-	// support spell was never the zone's business in the first place.
-	check(zone_refuses_spell(offensive, true, false), "zone: an unexempt offensive spell is refused inside");
-	check(!zone_refuses_spell(support, true, false), "zone: a support spell is allowed inside a zone");
-	check(!zone_refuses_spell(support, true, true), "zone: an exempt support spell is allowed inside");
-
-	// THE ROW THAT DID NOT WORK. `castable_in_no_damage_zone` was migrated in world.db 0081 and seeded 1
-	// on eleven rows, and the server read the column NOWHERE - so this case answered `refused`, exactly as
-	// if the migration had never run, and Cancellation (the spell the whole column exists for) could not
-	// be cast in a town. Nothing in play can distinguish the two answers today, because no map is a
-	// no-damage zone: this self-test is the only thing that reaches the rule at all.
-	check(!zone_refuses_spell(offensive, true, true),
-	      "zone: an EXEMPT offensive spell is allowed inside a no-damage zone");
-
-	// THE EXEMPTION IS THE ONLY TERM THAT MOVES THIS ANSWER, stated as an implication so a future fourth
-	// term cannot be added without this failing: for an offensive spell in a zone, refusal is exactly the
-	// negation of the flag.
-	check(zone_refuses_spell(offensive, true, false) != zone_refuses_spell(offensive, true, true),
-	      "zone: the authored flag is what decides an offensive spell inside a zone");
-
-	return ok;
-}
-
-bool world_runtime::self_test_resurrect_eligibility()
-{
-	bool ok = true;
-	const auto check = [&ok](bool condition, const char* what)
-	{
-		if (condition)
-		{
-			log::info("self-test ok: {}", what);
-		}
-		else
-		{
-			log::error("self-test FAIL: {}", what);
-			ok = false;
-		}
-	};
-
-	constexpr std::uint32_t healer = 41;
-	constexpr std::uint32_t body = 42;
-	// A SECOND CASTER THAT IS NOT THE BODY. Deliberately not `healer + 1`, which is 42 and IS the body -
-	// the last assertion would then be comparing an eligible caster against a self-raise and failing on the
-	// not-self term while claiming to say something about factions.
-	constexpr std::uint32_t other_healer = 77;
-	const std::string here = "aresden";
-	const std::string elsewhere = "elvine";
-
-	// THE ONE ROW THAT MUST BE TRUE. Everything else here is a refusal, and a rule that refuses everything
-	// passes a one-sided test while making the spell do nothing at all - which is indistinguishable, from
-	// the caster's side, from a prompt the corpse ignored.
-	check(may_resurrect(healer, here, body, here, true, true),
-	      "resurrect: a dead player on the caster's own map may be offered a raise");
-
-	// A LIVING TARGET IS NOT A TARGET - *"which can revive players when they are dead"*, and the one term
-	// the 1999 handler also checks by name (Game.cpp:19977). Without it Resurrection becomes a spell that
-	// pops a consent dialog on any player standing near you, which is a harassment tool rather than a heal.
-	check(!may_resurrect(healer, here, body, here, false, true),
-	      "resurrect: a LIVING player is never offered a raise");
-
-	// NOT YOURSELF. Unreachable through the cast path today (a corpse cannot cast), and refused anyway:
-	// unreachable-today is not impossible, and the failure would be a player raising themselves for free
-	// from whatever path reaches here next.
-	check(!may_resurrect(healer, here, healer, here, true, true),
-	      "resurrect: a caster can never raise themselves");
-
-	// NOT ACROSS MAPS. The beat resolves on the cast's own map so a body found by it is on that map by
-	// construction - this term is what makes that a RULE rather than a coincidence of the current caller,
-	// and it is the difference between a spell and a way to raise a stranger on another continent.
-	check(!may_resurrect(healer, here, body, elsewhere, true, true),
-	      "resurrect: a body on another map is never raised");
-
-	// A SESSION THAT HAS NOT ENTERED has no position and no client to put the question to. It is a
-	// half-connected socket, not a corpse.
-	check(!may_resurrect(healer, here, body, here, true, false),
-	      "resurrect: a session that has not entered the world is never raised");
-
-	// THE TWO ZERO IDS. 0 is "no entity" everywhere on this wire, so an id that failed to resolve must not
-	// coincidentally satisfy the not-self term by matching another zero.
-	check(!may_resurrect(0, here, body, here, true, true) && !may_resurrect(healer, here, 0, here, true, true),
-	      "resurrect: an unresolved (0) caster or target is never accepted");
-
-	// AND THERE IS DELIBERATELY NO FACTION TERM, pinned as an EQUALITY so nobody adds one quietly: the
-	// answer belongs to the person being asked - that is what makes this a request rather than an
-	// application - and a faction gate would make the spell useless in a mixed party or on a traveler.
-	// Two casters, same body, same answer.
-	check(may_resurrect(healer, here, body, here, true, true) ==
-	          may_resurrect(other_healer, here, body, here, true, true),
-	      "resurrect: eligibility does not depend on WHO is asking, only on the body and the map");
-
-	return ok;
-}
-
-bool world_runtime::self_test_summon_follow_rule()
-{
-	bool ok = true;
-	const auto check = [&ok](bool condition, const char* what)
-	{
-		if (condition)
-		{
-			log::info("self-test ok: {}", what);
-		}
-		else
-		{
-			log::error("self-test FAIL: {}", what);
-			ok = false;
-		}
-	};
-
-	// The seeded heel and leash (combat.spells). Named rather than inlined so the assertions read as
-	// statements about the RULE rather than about these two particular numbers - both are dials.
-	constexpr int heel = 2;
-	constexpr int leash = 12;
-
-	// --- THE HEEL DISTANCE, AT ITS BOUNDARY ---
-	//
-	// THE BOUNDARY IS THE WHOLE TEST. *"at least 2 tiles in toe"* means a summon standing exactly 2 tiles
-	// behind is where it wants to be, so `<=` and not `<`; an off-by-one here reads in play as "the pet
-	// follows a bit close" rather than as a bug, which is precisely why a play session will not catch it.
-	check(summon_follow_intent(true, 0, heel) == follow_intent::hold &&
-	          summon_follow_intent(true, 1, heel) == follow_intent::hold &&
-	          summon_follow_intent(true, heel, heel) == follow_intent::hold,
-	      "summon follow: at or inside the heel distance it holds");
-	check(summon_follow_intent(true, heel + 1, heel) == follow_intent::close &&
-	          summon_follow_intent(true, 40, heel) == follow_intent::close,
-	      "summon follow: one tile past the heel distance it closes");
-	// A HEEL OF 0 IS A LEGAL SETTING and means "as close as the world allows". It must still HOLD at 0,
-	// because the one-body-per-tile rule makes standing on the owner impossible and a pet that never
-	// stopped closing would push against its owner's tile forever.
-	check(summon_follow_intent(true, 0, 0) == follow_intent::hold &&
-	          summon_follow_intent(true, 1, 0) == follow_intent::close,
-	      "summon follow: a heel of 0 still holds on the owner's own tile");
-
-	// --- THE ORPHAN ANSWER, WHICH NOTHING IN A PLAY SESSION CAN REACH ON PURPOSE ---
-	//
-	// It needs the summoner to log out (or warp off the map) INSIDE the summon's own lifetime window, and
-	// the consequence - the summon stops being a pet and lives out the rest of its 300 seconds as an
-	// ordinary creature of its owner's faction - is invisible unless somebody is watching that exact
-	// creature at that exact moment. Answered FIRST, ahead of any distance: a gap measured against
-	// somebody who is not there is not a small gap.
-	check(summon_follow_intent(false, 0, heel) == follow_intent::orphaned &&
-	          summon_follow_intent(false, 99, heel) == follow_intent::orphaned,
-	      "summon follow: no owner present is 'orphaned' at every distance, near or far");
-
-	// --- THE PATH TRIM ---
-	//
-	// The follow path is planned to the owner's OWN TILE, which is occupied. Walking all of it ends with
-	// the summon refused by the one-body-per-tile rule and standing still - which looks exactly like a pet
-	// that lost interest, and is the failure this arithmetic exists to prevent.
-	check(follow_path_keep(10, heel) == 8, "summon follow: a 10-step path is trimmed to 8 at a heel of 2");
-	check(follow_path_keep(3, heel) == 1, "summon follow: a 3-step path keeps its first step only");
-	// SHORTER THAN THE HEEL: keep nothing. Not a negative, and not the whole path - both of those are the
-	// underflow this clamp exists for, and an unsigned underflow here would ask the mover to walk four
-	// billion steps.
-	check(follow_path_keep(2, heel) == 0 && follow_path_keep(1, heel) == 0 && follow_path_keep(0, heel) == 0,
-	      "summon follow: a path no longer than the heel distance keeps nothing (no underflow)");
-	// A HEEL OF 0 KEEPS THE WHOLE PATH - it walks right up to the owner and is stopped by the tile rule,
-	// which is what "as close as the world allows" means.
-	check(follow_path_keep(5, 0) == 5, "summon follow: a heel of 0 keeps every planned step");
-	// AND A NEGATIVE DISTANCE CANNOT EXTEND IT. The config parser refuses one; this is the second lock,
-	// because "keep MORE steps than were planned" would walk the summon straight past its owner.
-	check(follow_path_keep(5, -3) == 5, "summon follow: a negative heel distance never lengthens the path");
-
-	// --- THE LEASH, AND WHERE IT IS ANCHORED ---
-	//
-	// THE ANCHOR IS THE ENTIRE DIFFERENCE BETWEEN A PET AND A MONSTER. A creature is leashed to its spawn
-	// tile and goes home when a fight drags it away; a summon is leashed to its SUMMONER, because a pet
-	// anchored to the tile it was conjured on would break off a fight standing right beside its owner
-	// purely because the two of them had walked away from where the spell was cast.
-	check(!summon_chase_leashed(true, 0, leash) && !summon_chase_leashed(true, leash, leash),
-	      "summon leash: within the leash of its summoner the chase continues");
-	check(summon_chase_leashed(true, leash + 1, leash),
-	      "summon leash: one tile past the leash the chase breaks off");
-	// AN ABSENT OWNER NEVER LEASHES, and this is not a nicety: the orphan rule has already turned the
-	// creature back into an ordinary one by the time this is asked, so answering "leashed" as well would
-	// have two rules acting on one tick with two different anchors - and the summon would abandon a fight
-	// it is entitled to finish, for a reason that no longer exists.
-	check(!summon_chase_leashed(false, 999, leash),
-	      "summon leash: an absent owner never leashes (the orphan rule owns that case)");
-
-	return ok;
-}
-
-bool world_runtime::self_test_summon_target_inheritance()
-{
-	bool ok = true;
-	const auto check = [&ok](bool condition, const char* what)
-	{
-		if (condition)
-		{
-			log::info("self-test ok: {}", what);
-		}
-		else
-		{
-			log::error("self-test FAIL: {}", what);
-			ok = false;
-		}
-	};
-
-	constexpr std::int64_t owner_character = 501;
-	constexpr std::int64_t stranger_character = 502;
-	constexpr std::uint32_t owner_object = 9001;
-	constexpr std::uint32_t foe = 9002;
-	constexpr std::uint32_t sibling = 9003;
-	constexpr double now = 100.0;
-	constexpr double open = 0.0;        // the retarget floor has elapsed
-	constexpr double closed = now + 1.0; // it has not
-	constexpr bool offensive = false;
-	constexpr bool defensive = true;
-	constexpr bool defends_on = true;
-	constexpr bool defends_off = false;
-
-	// THE ROW THAT MUST BE TRUE, first and for the reason the resurrection test states it: a rule made
-	// entirely of refusals passes a one-sided test while producing a pet that never helps with anything,
-	// which is indistinguishable from the feature not being built.
-	check(summon_inherit_verdict(owner_character, owner_character, foe, owner_object, 0, offensive,
-	                             defends_on, now, open) == inherit_verdict::accept,
-	      "summon inherit: a summon takes the target its own summoner just attacked");
-	check(summon_inherit_verdict(owner_character, owner_character, foe, owner_object, 0, defensive,
-	                             defends_on, now, open) == inherit_verdict::accept,
-	      "summon inherit: a summon also takes whatever just attacked its summoner");
-
-	// SOMEBODY ELSE'S PET DOES NOT ANSWER TO YOU. Keyed on the CHARACTER id, which is what makes it
-	// survive a relog - an object-id link would have handed a stranger's summons to whoever happened to
-	// be minted that id next.
-	check(summon_inherit_verdict(stranger_character, owner_character, foe, owner_object, 0, offensive,
-	                             defends_on, now, open) == inherit_verdict::not_my_summoner,
-	      "summon inherit: another player's summon ignores this engagement");
-	// AND AN ORDINARY CREATURE INHERITS NOTHING. 0 is npc::summoner_character_id's "not a summon"
-	// sentinel, so a rule that treated two zeros as a match would put every wild animal in the world on
-	// the target of whichever player it happened to be compared against.
-	check(summon_inherit_verdict(0, 0, foe, owner_object, 0, offensive, defends_on, now, open) ==
-	          inherit_verdict::not_my_summoner,
-	      "summon inherit: a creature with no summoner never inherits (0 matches nobody)");
-
-	// NEVER TURN ON YOUR OWN SUMMONER. Reachable, and not as an edge case: a player standing in their own
-	// fire field is reported by the damage funnel as BOTH the source and the victim, so the defensive half
-	// would otherwise set a caster's whole pack on the caster.
-	check(summon_inherit_verdict(owner_character, owner_character, owner_object, owner_object, 0, defensive,
-	                             defends_on, now, open) == inherit_verdict::owner_is_target,
-	      "summon inherit: a summon never turns on its own summoner");
-
-	// NEVER TURN ON A LITTERMATE. The offensive half fires whenever the owner harms anything, and an
-	// owner's splash or field catches their own other summons - which ends with a caster's three pets
-	// fighting each other while the thing that hit them walks away.
-	check(summon_inherit_verdict(owner_character, owner_character, sibling, owner_object, owner_character,
-	                             offensive, defends_on, now, open) == inherit_verdict::sibling_is_target,
-	      "summon inherit: a summon never turns on another summon of the same owner");
-	// A STRANGER'S SUMMON IS A PERFECTLY GOOD TARGET, which is the assertion that stops the rule above
-	// from being written as "never attack a summon".
-	check(summon_inherit_verdict(owner_character, owner_character, sibling, owner_object,
-	                             stranger_character, offensive, defends_on, now, open) ==
-	          inherit_verdict::accept,
-	      "summon inherit: another player's summon IS a valid inherited target");
-
-	// THE RETARGET FLOOR. A summoner alternating swings between two creatures would otherwise flip their
-	// pet's target on every blow and it would close on neither - a pet that looks indecisive rather than
-	// broken, which is exactly what a play session rationalises as "the AI is a bit dumb".
-	check(summon_inherit_verdict(owner_character, owner_character, foe, owner_object, 0, offensive,
-	                             defends_on, now, closed) == inherit_verdict::too_soon,
-	      "summon inherit: a second target inside the retarget floor is refused");
-	check(summon_inherit_verdict(owner_character, owner_character, foe, owner_object, 0, offensive,
-	                             defends_on, now, now) == inherit_verdict::accept,
-	      "summon inherit: the retarget floor opens exactly when it elapses");
-
-	// THE DIAL. combat.spells.summon_defends_summoner is the half the user never asked for and therefore
-	// the one most likely to be turned off - so the rule must answer DIFFERENTLY with it off, and
-	// identically for the offensive half either way.
-	check(summon_inherit_verdict(owner_character, owner_character, foe, owner_object, 0, defensive,
-	                             defends_off, now, open) == inherit_verdict::defense_disabled,
-	      "summon inherit: with defence off, an attack on the summoner is not inherited");
-	check(summon_inherit_verdict(owner_character, owner_character, foe, owner_object, 0, offensive,
-	                             defends_off, now, open) == inherit_verdict::accept,
-	      "summon inherit: turning defence off leaves the OFFENSIVE half untouched");
-	// AND THE DIAL DOES NOT OUTRANK THE SAFETY REFUSALS: with defence off, an attack on the owner by the
-	// owner still reports the owner refusal rather than the dial, so the two locks stay independent.
-	check(summon_inherit_verdict(owner_character, owner_character, owner_object, owner_object, 0, defensive,
-	                             defends_off, now, open) == inherit_verdict::owner_is_target,
-	      "summon inherit: the self-target refusal is checked ahead of the defence dial");
-
-	return ok;
+	return check.ok();
 }
 #endif
 
@@ -11598,7 +9871,7 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 			const double magic_scale =
 				status_protection_scale(victim_statuses, hb::shared::game::damage_type::magic);
 			const bool immune = !resisted && magic_scale <= 0.0;
-			const int amount = static_cast<int>(std::lround(static_cast<double>(grazed) * magic_scale));
+			const int amount = protection_scaled_damage(grazed, magic_scale);
 			// EXPERIENCE is a property of the PAYLOAD, not of the spell: 1999 paid it for the aimed
 			// roll and never for splash. apply_health_delta pays it whenever a creature dies to a
 			// source carrying a live player, so a splash outcome deliberately hands over a source with
@@ -11685,6 +9958,15 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 			hit.splash = application.direct ? 0 : 1;
 			hit.amount = amount;
 			broadcast_spell_hit(hit);
+			if (immune)
+			{
+				// THIS CAST HAS NOW SAID THE WORD FOR THIS VICTIM, so its status rider will not say it again
+				// (pending_cast::announced_immune carries the whole argument). Recorded here rather than
+				// inside the rider branch because the DAMAGE ordinal is the one that speaks first and the
+				// rider is the duplicate, whatever order the ordinals happen to be authored in - a rider
+				// sorted ahead of the damage would simply be the one that speaks.
+				pending.announced_immune.insert(victim_id);
+			}
 			break;
 		}
 		case game::outcome_kind::heal:
@@ -11763,13 +10045,83 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 				                        outcome.status_effect_id));
 				break;
 			}
+			std::vector<active_status>& list =
+				victim_player != nullptr ? victim_player->statuses : victim_npc->statuses;
+			// --- AND A TARGET THE SPELL COULD NOT TOUCH TAKES NO RIDER (the user, 2026-09-08) ---
+			//
+			// THE SPELL DID NOTHING TO THIS TARGET, SO IT LEAVES NOTHING BEHIND. This branch gated on the
+			// chance roll and on the corpse test and consulted protection NOWHERE, while the damage outcome
+			// a few lines up computed the very same remainder for its own use - so a player under Absolute
+			// Magic Protection took `damage ... x0.00 paid 0 IMMUNE` on ordinal 1 and the poison rider on
+			// ordinal 2 of the same tick. Reported off a FIELD, but the gap was here too and identically, so
+			// Blizzard's chill, Mass Fire Strike's and Meteor Strike's burn and all five electrocuted riders
+			// were landing on targets that had just taken exactly zero.
+			//
+			// ITS OWN CALL, not a value borrowed from the damage case. `magic_scale` there is scoped to that
+			// case's block and only exists because a damage row was present; an outcome set with a status and
+			// no damage row - which nothing seeds today and nothing forbids - would compute it never. So the
+			// question is asked where it is answered, and this branch is correct on its own.
+			//
+			// `magic`, for the same reason the damage arithmetic gives: one code path resolves every spell, so
+			// the aspect is a constant here rather than a lookup until it arrives as data (damage.h).
+			//
+			// --- AND IT STOPS AFFLICTIONS ONLY. A WARD IS NOT A WALL AGAINST YOUR OWN ALLIES ---
+			//
+			// A protection reduces HARM, so a boon it also refused would not be protection - it would be the
+			// same class of bug as the one this gate closes, pointing the other way. And it is not
+			// hypothetical: `absolute_magic_protection` is itself a positive apply_status rider (world.db
+			// status 8, the only seeded row authoring 100 on `magic`), so a gate that read the remainder
+			// alone would make the ward REFUSE ITS OWN RENEWAL - cast it once and you could never refresh
+			// it, and every friendly Defense Shield, Berserk and Invisibility aimed at the warded player
+			// would silently evaporate as well.
+			//
+			// outcome_harms_subject IS THE CLASSIFIER, not a local `!positive`. Inside this case the kind is
+			// a constant and the call reduces to exactly that test - which is the point: "does this outcome
+			// hurt its subject" already has ONE answer in this server (safe attack mode asks it), and asking
+			// it a second way here is how the two start disagreeing.
+			const bool affliction = outcome_harms_subject(outcome.kind, !status->positive);
+			const double magic_scale =
+				status_protection_scale(list, hb::shared::game::damage_type::magic);
+			if (affliction && protection_blocks_status(magic_scale))
+			{
+				// IMMUNE, NOT RESISTED, and the client draws the difference. announce_resisted would say the
+				// victim was lucky; they were warded, and the damage row of this same tick already says
+				// `immune` for the same cause.
+				//
+				// AND IT SAYS IT ONLY IF THE DAMAGE ROW HAS NOT ALREADY (user, 2026-09-08). "The damage row
+				// already says immune for the same cause" was the sentence that should have stopped this
+				// second announcement being written: one cause deserves one word, and the client draws one
+				// floating label per spell_hit with no de-duplication, so a Poison Cloud's cast on a warded
+				// player stacked two "Immune"s on the same head. THE FIRST refusal for this victim in this
+				// cast speaks; the rest are dropped - which keeps a status-only spell's refusal (Poison,
+				// Paralyze: no damage ordinal at all) as loud as it ever was, and that is the case that makes
+				// this a dedupe rather than a suppression.
+				//
+				// THE LOG IS NOT DEDUPED. Both ordinals still state their own refusal below, because the
+				// record has to say what happened to each one - it is the CLIENT that should go quiet.
+				if (pending.announced_immune.insert(victim_id).second)
+				{
+					announce_immune(pending.cast_id, caster_id, victim_id, spell.id, spell.element,
+					                application.direct);
+				}
+				// AND IT IS RECORDED. A status that ends with nothing in the log is the shape of bug this
+				// project keeps finding, so the skip states the remainder that caused it.
+				note_victim(std::format("{} status {} SKIPPED - IMMUNE magic x{:.2f}", label,
+				                        outcome.status_effect_id, magic_scale));
+				break;
+			}
 			// the MAGNITUDE is grazed like any other; the DURATION is not, and neither is whether it
-			// lands - a status is a state, not a quantity of a state (4.4b scales magnitudes).
+			// lands - a status is a state, not a quantity of a state (4.4b scales magnitudes). THAT HALF
+			// STILL STANDS AND IS STILL THE RULE: a partial ward and a partial graze both leave the rider
+			// entirely alone, because "50% poisoned" is not a state anything can be in and scaling a
+			// duration or a chance by occupancy would invent a mechanic no row asked for. What it did not
+			// consider is the END of the range, which the gate immediately above now answers: at a
+			// remainder of zero the spell touched this target with nothing at all, and a spell that did
+			// nothing cannot leave a rider behind. One boundary, not a curve - between the two, nothing
+			// changes.
 			const int magnitude =
 				outcome.magnitude_max > 0 ? paid(roll_outcome_magnitude(outcome, pending.caster_stats)) : 0;
 			const int tick_ms = outcome.tick_ms > 0 ? outcome.tick_ms : status->default_tick_ms;
-			std::vector<active_status>& list =
-				victim_player != nullptr ? victim_player->statuses : victim_npc->statuses;
 			// READ BEFORE, so the record can name WHICH refusal this was. The two are different findings
 			// and were reported with one string: an exclusive-slot refusal means the target is already
 			// warded by something else (4.46) and the cast gate normally catches it, so seeing one HERE
@@ -13011,8 +11363,7 @@ void world_runtime::apply_field_cell_tick(const ground_field& field, const groun
 						const double magic_scale =
 							status_protection_scale(victim_statuses, game::damage_type::magic);
 						const bool immune = !resisted && magic_scale <= 0.0;
-						const int amount =
-							static_cast<int>(std::lround(static_cast<double>(splashed) * magic_scale));
+						const int amount = protection_scaled_damage(splashed, magic_scale);
 						// --- CRIMINAL BRANDING: WE BRAND ON THE KILL, AND A FIELD ADDS NO CODE FOR IT ---
 						//
 						// 1999 branded at PLACEMENT, per tile, before anything was standing in the field -
@@ -13053,6 +11404,38 @@ void world_runtime::apply_field_cell_tick(const ground_field& field, const groun
 						                        rolled, magic_scale, amount, resisted ? " resisted" : "",
 						                        immune ? " IMMUNE" : "", hp_before, hp_after,
 						                        killed ? " KILLED" : ""));
+						// --- AND AN IMMUNE FIELD TICK TELLS THE CLIENT NOTHING AT ALL (user, 2026-09-08) ---
+						//
+						// A CAST SAYS "IMMUNE" ONCE; A FIELD WOULD SAY IT THIRTY TIMES. That is the whole
+						// difference and it is why this is a suppression here and only a dedupe on the cast
+						// path. The user stood in a Cloud Kill under Absolute Magic Protection and got the
+						// word twice a second for the field's whole life: *"I would say we don't need to see
+						// immune for this"*, and the reasoning that settles which half is noise is theirs -
+						// *"the status applies the damage not the cloud"*. On Cloud Kill the direct tick rolls
+						// 2-13 while the poison it plants does far more, so labelling the minor half every
+						// second is noise twice over.
+						//
+						// THE RULE IS "DO NOT ANNOUNCE WHAT DID NOT HAPPEN", and this file already applies it:
+						// `heal` used to stamp its ROLL onto a spell_hit and drew a green +34 for a heal that
+						// changed nothing, and was fixed by announcing what was APPLIED. Same rule.
+						//
+						// THE PLAYER IS NOT LEFT GUESSING - Absolute Magic Protection is on their status bar
+						// with its own icon and countdown for the whole duration, which is where "you are
+						// immune" belongs: continuously, rather than as a caption repeated every second on a
+						// spell doing nothing to them.
+						//
+						// SCOPED TO IMMUNITY AND NOT TO "AMOUNT 0", deliberately. A RESISTED tick still
+						// announces: a resist is LUCK, it differs from tick to tick, and there is no
+						// continuous indicator anywhere telling the player they got lucky - so silencing it
+						// would delete information rather than stop repeating it. A tick that does something
+						// still announces it, so a partial ward scaling a tick to 3 draws 3.
+						//
+						// THE LOG IS UNTOUCHED. The line above still records every nullified tick with its
+						// remainder; it is the client that goes quiet, not the record.
+						if (immune)
+						{
+							break;
+						}
 						hb::shared::net::spell_hit hit;
 						// THE FIELD ID IS THE CAST ID (ground_fields.md 8). The cast that placed this is
 						// long retired, so there is no live cast to name; the client's handler already
@@ -13120,6 +11503,15 @@ void world_runtime::apply_field_cell_tick(const ground_field& field, const groun
 						const status_effect_definition* status = m_spells.status_of(outcome.status_effect_id);
 						if (status == nullptr)
 						{
+							// SAID OUT LOUD NOW, and it was the ONE skip on this branch that wrote nothing at
+							// all (spotted while closing the immunity gap, 2026-09-08). Every other refusal
+							// here names itself; a rider naming a status the catalog does not carry simply
+							// vanished, which is indistinguishable from a field whose payload was never
+							// seeded. Unreachable today - spell_service's load pass DROPS any outcome naming a
+							// status_effect_id the catalog does not hold - so this costs nothing and closes a
+							// blind spot rather than changing an outcome. The beat resolver has always said it.
+							note_victim(std::format("{} o{} skip status {} not in catalog", label,
+							                        outcome.ordinal, outcome.status_effect_id));
 							break;
 						}
 						// A CORPSE TAKES NO STATUS, and the ORDINAL is what makes that reachable: a Poison
@@ -13133,14 +11525,61 @@ void world_runtime::apply_field_cell_tick(const ground_field& field, const groun
 							                        outcome.ordinal, outcome.status_effect_id));
 							break;
 						}
+						std::vector<active_status>& list =
+							victim_player != nullptr ? victim_player->statuses : victim_npc->statuses;
+						// --- AND A WARD THAT STOPS THE CLOUD STOPS ITS RIDER (the user, 2026-09-08) ---
+						//
+						// THIS IS THE LINE THE BUG WAS REPORTED ON. A player standing in a Poison Cloud with
+						// Absolute Magic Protection read, every single second: `o1 damage ... magic x0.00 paid 0
+						// IMMUNE hp 581->581` and then `o2 status 6 applied (8000)`. The damage was blocked
+						// exactly as designed and the poison landed anyway - 102 hp gone across thirteen ticks
+						// whose every damage line said IMMUNE - and because a field re-applies its rider once a
+						// second the poison could never expire either. Same gate, same reason, as the beat
+						// resolver's; a rule that held for a cast and not for a field would only ever show up
+						// as "wards work on spells but not on clouds".
+						//
+						// ITS OWN CALL. The remainder in the damage case above is scoped to that case and only
+						// exists because this field HAS a damage row; a status-only field would compute it
+						// never, so this branch asks the question itself and is correct alone.
+						//
+						// AFFLICTIONS ONLY, exactly as the beat resolver's gate - a ward reduces harm, and one
+						// that refused a boon would be this same bug pointing the other way (a healing field
+						// is authorable today: heal is already a legal field outcome kind). The full argument,
+						// including why `absolute_magic_protection` would otherwise refuse its own renewal, is
+						// on the beat resolver's gate.
+						const bool affliction = outcome_harms_subject(outcome.kind, !status->positive);
+						const double magic_scale = status_protection_scale(list, game::damage_type::magic);
+						if (affliction && protection_blocks_status(magic_scale))
+						{
+							// --- REFUSED, RECORDED, AND SILENT ON THE WIRE (user, 2026-09-08) ---
+							//
+							// This branch used to call announce_immune here, and it was the SECOND of the two
+							// labels the user reported: *"It is also duplicated messages. I assume one for the
+							// application and the poison damage"*. Both halves of a Cloud Kill tick refused,
+							// both said so once a second, and neither is wanted. The damage case above carries
+							// the full argument for why a FIELD is the one place the word goes away entirely
+							// rather than being deduped down to one, as the cast path does.
+							//
+							// NOT DEDUPED AGAINST THE DAMAGE ORDINAL, because a status-only field is
+							// authorable today and would then be the only thing left saying anything - a
+							// dedupe would keep exactly the case the user called noise. A field does not
+							// narrate its refusals at all: the victim's ward is on their status bar with a
+							// countdown, and the log below has the whole story with its remainder.
+							note_victim(std::format("{} o{} status {} SKIPPED - IMMUNE magic x{:.2f}", label,
+							                        outcome.ordinal, outcome.status_effect_id, magic_scale));
+							break;
+						}
 						// THE MAGNITUDE IS NOT GRAZED HERE EITHER, and a DURATION never was on any path - a
-						// status is a state, not a quantity of a state.
+						// status is a state, not a quantity of a state. STILL TRUE, and the gate above does not
+						// weaken it: a PARTIAL protection leaves the rider completely alone, because there is
+						// no such thing as being half poisoned and scaling a chance or a duration by a ward
+						// would invent a mechanic no row asked for. Only the boundary is different - at a
+						// remainder of zero the tick did nothing at all to this victim, and a tick that did
+						// nothing leaves no rider.
 						const int magnitude = outcome.magnitude_max > 0
 						                          ? roll_outcome_magnitude(outcome, field.caster_stats)
 						                          : 0;
 						const int tick_ms = outcome.tick_ms > 0 ? outcome.tick_ms : status->default_tick_ms;
-						std::vector<active_status>& list =
-							victim_player != nullptr ? victim_player->statuses : victim_npc->statuses;
 						// THE SOURCE IS THE CASTER'S ID WITH NO SESSION, which is what a status has always
 						// carried - the credit is real, the experience is not, and here the applier is a
 						// patch of burning ground that may outlive them.
@@ -13324,9 +11763,9 @@ bool world_runtime::apply_status(std::vector<active_status>& statuses,
 
 	// The sentinel, never a computed `now + 0` - which would be a deadline that has already passed and
 	// would be swept on the next poll. See active_status::expires_at.
-	const double expires_at = duration_ms > 0 ? now + static_cast<double>(duration_ms) / 1000.0
+	const double expires_at = duration_ms > 0 ? now + static_cast<double>(duration_ms) / milliseconds_per_second
 	                                          : status_indefinite_expiry;
-	const double status_tick_seconds = tick_ms > 0 ? static_cast<double>(tick_ms) / 1000.0 : 0.0;
+	const double status_tick_seconds = tick_ms > 0 ? static_cast<double>(tick_ms) / milliseconds_per_second : 0.0;
 	const auto found = std::find_if(statuses.begin(), statuses.end(), [&status](const active_status& live)
 	                                { return live.status_effect_id == status.id; });
 	if (found == statuses.end())
@@ -13669,9 +12108,17 @@ void world_runtime::tick_status_effects(double now)
 	// and then crashed the server.
 	struct due_tick
 	{
+		// THE ROLL AND WHAT THE WARD LEFT OF IT, both kept, because the log line has to be able to say
+		// "rolled 7 magic x0.00 paid 0" - a nullified tick that recorded only its zero would be
+		// indistinguishable from a status whose magnitude was never seeded (spells.md 4.68).
+		int rolled = 0;
 		int amount = 0;
 		int floor_hp = 0;
 		std::uint32_t source_id = 0;
+		// THE STATUS'S OWN NAME for the record, not its id: a poison and a burn tick identically and the
+		// log is the only place they can be told apart. A view into the catalog row rather than a copy -
+		// the definition outlives the sweep and nothing here rehashes m_spells.
+		std::string_view status_name;
 	};
 	std::vector<due_tick> due;
 
@@ -13702,7 +12149,12 @@ void world_runtime::tick_status_effects(double now)
 	// `landed`, ALWAYS: a tick is neither resisted nor immune - the resist roll happened once, when the
 	// status was applied. And it is only ever sent for a tick that actually took health (the callers
 	// apply nothing when `applied` is 0), so poison's damage_floor_hp stopping a tick dead cannot draw a
-	// misleading 0 over anybody's head.
+	// misleading 0 over anybody's head - AND THAT IS NOW ALSO HOW A WARDED TICK STAYS QUIET (4.68): a tick
+	// the victim's magic protection scaled to nothing takes no health, so it announces nothing, and the
+	// alternative - sending a 0, or sending `immune` once a second for the poison's whole duration - was
+	// refused for the reason the user gave about the cloud: the ward is already on their status bar with its
+	// own icon and countdown, and that is where "you are immune" belongs, continuously, rather than as a
+	// caption repeated every second. The SERVER LOG still records every nullified tick (log::debug below).
 	//
 	// The message itself is built by make_status_tick_hit, which is static and pure so
 	// self_test_status_tick_readout can pin every one of those answers without a world.
@@ -13712,6 +12164,21 @@ void world_runtime::tick_status_effects(double now)
 		broadcast_spell_hit(make_status_tick_hit(victim_id, source_id, applied, killed));
 	};
 
+	// ONE LINE PER TICK THAT CAME DUE, whether it took health or not - and the "or not" is the point. A
+	// nullified tick sends the client nothing at all, so if the record were also gated on `applied > 0`
+	// there would be NO evidence anywhere that the tick happened, which is precisely the shape of the bug
+	// this whole item exists to have fixed (102 hp gone while every damage line read IMMUNE). At debug for
+	// the reason the field tick's line is: it is one line a second per afflicted entity, and only ever while
+	// something is actually afflicted.
+	const auto note_tick = [](const char* kind, std::uint32_t victim_id, std::string_view status_name,
+	                          int rolled, double magic_scale, int applied, int hp_before, int hp_after,
+	                          bool killed)
+	{
+		log::debug("status tick: {} {} '{}' rolled {} magic x{:.2f} paid {} hp {}->{}{}{}", kind, victim_id,
+		           status_name, rolled, magic_scale, applied, hp_before, hp_after,
+		           applied == 0 && magic_scale <= 0.0 ? " NULLIFIED" : "", killed ? " KILLED" : "");
+	};
+
 	const auto sweep = [&](std::vector<active_status>& statuses, std::uint32_t object_id, auto&& damage)
 	{
 		if (statuses.empty())
@@ -13719,6 +12186,35 @@ void world_runtime::tick_status_effects(double now)
 			return;
 		}
 		due.clear();
+		// --- WHAT THE VICTIM'S OWN WARDS LEAVE OF A TICK (spells.md 4.68, user 2026-09-08) ---
+		//
+		// *"Absolute magic protection means absolute. It allows the player to ignore magic all together."*
+		// The rider gate closed earlier the same day stopped a ward-refused status from ever LANDING; it did
+		// nothing about a poison already burning, and this sweep consulted protection NOWHERE - so raising
+		// Absolute Magic Protection over a live poison left it ticking at full strength, which is the 102 hp
+		// the user measured while every damage line read IMMUNE.
+		//
+		// SCALED, NOT GATED, and that shape is the ruling rather than an implementation detail. At a
+		// remainder of 0.0 the tick is zero, so absoluteness FALLS OUT of the general rule instead of being
+		// a special case bolted on beside it - and the same line hands Magic Protection's 50% a halved
+		// poison tick, which is what it already does to every other magic number. A `<= 0` gate would have
+		// worked for the reported case and left that arbitrary exception standing.
+		//
+		// IT NULLIFIES, IT DOES NOT DISPEL. Nothing here touches the status: it stays in the list, keeps its
+		// icon, and expires on its own schedule below, so a poison that outlives the ward resumes hurting
+		// the moment the ward drops. Removing it would make every protection a cleanse, and cleansing is
+		// Cancellation's job.
+		//
+		// `magic` IS A CONSTANT HERE, exactly as it is at the three damage sites, and for the same reason: a
+		// tick inherits no aspect of its own today. When an aspect SET arrives on the status row (4.63) a
+		// poison carrying {earth, poison} and no `magic` will correctly walk straight past a magic ward, and
+		// nothing on this line needs revisiting for it. Nothing today slips past: every periodic status in
+		// the catalogue (poison, burn) is applied only through a spell outcome.
+		//
+		// COMPUTED LAZILY AND ONCE, on the first tick that actually comes due, because the overwhelmingly
+		// common case is a sweep over an entity carrying a ward or a chill and no periodic status at all -
+		// and that case must stay the empty walk it has always been.
+		std::optional<double> magic_scale;
 		for (active_status& live : statuses)
 		{
 			// periodic ticks. The model is POISON (spell_effects.md sect. 7): roll [1, magnitude] and floor
@@ -13733,13 +12229,24 @@ void world_runtime::tick_status_effects(double now)
 			if (live.magnitude > 0)
 			{
 				const status_effect_definition* def = m_spells.status_of(live.status_effect_id);
-				due.push_back({m_roll.range(1, live.magnitude),
-				               def != nullptr ? def->damage_floor_hp : 0, live.source_id});
+				if (!magic_scale.has_value())
+				{
+					magic_scale =
+						status_protection_scale(statuses, hb::shared::game::damage_type::magic);
+				}
+				const int rolled = m_roll.range(1, live.magnitude);
+				due.push_back({rolled, protection_scaled_damage(rolled, *magic_scale),
+				               def != nullptr ? def->damage_floor_hp : 0, live.source_id,
+				               def != nullptr ? std::string_view(def->internal_name)
+				                              : std::string_view("(unknown)")});
 			}
 		}
 		for (const due_tick& tick : due)
 		{
-			damage(tick.amount, tick.floor_hp, tick.source_id);
+			// THE REMAINDER IS HANDED DOWN rather than recomputed, so the number the log prints is the same
+			// one the amount was scaled by. It is always set here - `due` is only ever pushed to after it is
+			// filled - and value_or keeps that a fact rather than an assumption.
+			damage(tick, magic_scale.value_or(1.0));
 			if (statuses.empty())
 			{
 				return; // the tick killed the victim; the death already cleared and announced the set
@@ -13767,25 +12274,39 @@ void world_runtime::tick_status_effects(double now)
 			continue;
 		}
 		sweep(session.statuses, session.entity.id(),
-		      [&](int amount, int floor_hp, std::uint32_t source_id)
+		      [&](const due_tick& tick, double magic_scale)
 		      {
 			      // damage_floor_hp = 1 is poison's rule: its own ticks bring the victim to that floor and
 			      // never past it. The source carries the applier's ID but NO session pointer - the credit
 			      // is real, the experience is not, and the applier may well have logged out.
-			      const int applied = floor_hp > 0
-			                              ? std::min(amount, std::max(0, session.current_hp - floor_hp))
-			                              : amount;
+			      //
+			      // THE FLOOR APPLIES TO THE WARDED AMOUNT, not the roll - tick.amount is already what the
+			      // victim's magic protection left of it, so "never take them below the floor" is asked about
+			      // the damage that is actually going to be taken. A nullified tick is 0 here and the floor
+			      // term simply has nothing to clamp.
+			      const int applied = tick.floor_hp > 0
+			                              ? std::min(tick.amount,
+			                                         std::max(0, session.current_hp - tick.floor_hp))
+			                              : tick.amount;
+			      // READ BEFORE THE HEALTH CALL, both of them: a kill retires the body, so the id and the
+			      // pool-before are taken while the session is unambiguously the victim. Reading the pool
+			      // back AFTER is safe for the reason the beat resolver states - kill_player only MARKS
+			      // dead and never erases - and it is the only way the line can state the delta that was
+			      // applied rather than the one that was rolled.
+			      const std::uint32_t victim_id = session.entity.id();
+			      const int hp_before = session.current_hp;
+			      bool killed = false;
 			      if (applied > 0)
 			      {
-				      const std::uint32_t victim_id = session.entity.id();
-				      const bool killed = apply_health_delta(session, -applied,
-				                                             health_source{nullptr, source_id}, nullptr, now);
+				      killed = apply_health_delta(session, -applied, health_source{nullptr, tick.source_id},
+				                                  nullptr, now);
 				      // AFTER the health call, never before: apply_health_delta pushes the bar and (on a
 				      // kill) retires the body, and the wire order every other damage site uses is bar
-				      // first, number second. Read the id out BEFORE the call, because a kill can retire
-				      // the session out from under the reference.
-				      announce_status_tick(victim_id, source_id, applied, killed);
+				      // first, number second.
+				      announce_status_tick(victim_id, tick.source_id, applied, killed);
 			      }
+			      note_tick("player", victim_id, tick.status_name, tick.rolled, magic_scale, applied,
+			                hp_before, session.current_hp, killed);
 		      });
 	}
 	for (npc& subject : m_npcs)
@@ -13795,18 +12316,23 @@ void world_runtime::tick_status_effects(double now)
 			continue;
 		}
 		sweep(subject.statuses, subject.entity.id(),
-		      [&](int amount, int floor_hp, std::uint32_t source_id)
+		      [&](const due_tick& tick, double magic_scale)
 		      {
-			      const int applied = floor_hp > 0
-			                              ? std::min(amount, std::max(0, subject.current_hp - floor_hp))
-			                              : amount;
+			      const int applied = tick.floor_hp > 0
+			                              ? std::min(tick.amount,
+			                                         std::max(0, subject.current_hp - tick.floor_hp))
+			                              : tick.amount;
+			      const std::uint32_t victim_id = subject.entity.id();
+			      const int hp_before = subject.current_hp;
+			      bool killed = false;
 			      if (applied > 0)
 			      {
-				      const std::uint32_t victim_id = subject.entity.id();
-				      const bool killed = apply_health_delta(subject, -applied,
-				                                             health_source{nullptr, source_id}, nullptr, now);
-				      announce_status_tick(victim_id, source_id, applied, killed);
+				      killed = apply_health_delta(subject, -applied, health_source{nullptr, tick.source_id},
+				                                  nullptr, now);
+				      announce_status_tick(victim_id, tick.source_id, applied, killed);
 			      }
+			      note_tick("npc", victim_id, tick.status_name, tick.rolled, magic_scale, applied, hp_before,
+			                subject.current_hp, killed);
 		      });
 	}
 }
@@ -14580,18 +13106,9 @@ int world_runtime::grant_item(client_session& session, const item_definition& de
 	while (remaining > 0)
 	{
 		const int mint_quantity = def.max_stack != 1 ? remaining : 1;
-		const int slot_index = bag_item_count(session);
-		const int pos_x = inventory_center_x + ((slot_index % 5) - 2) * pickup_fan_step;
-		const int pos_y = inventory_center_y + ((slot_index / 5) - 2) * pickup_fan_step;
-		int pos_z = 1;
-		for (const hb::shared::net::inventory_item& it : session.inventory)
-		{
-			if (it.location == location_inventory)
-			{
-				pos_z = std::max(pos_z, static_cast<int>(it.pos_z) + 1);
-			}
-		}
-		pos_z = std::min(pos_z, 255);
+		// re-asked EVERY iteration, not hoisted: a non-stackable grant mints one row per unit and each push
+		// below advances bag_item_count, so hoisting would stack a whole batch of daggers on one pixel.
+		const bag_slot slot = next_bag_slot(session);
 		const std::int64_t new_guid = m_player.insert(
 			"player_items",
 			{{"account_id", session.account_id},
@@ -14599,9 +13116,9 @@ int world_runtime::grant_item(client_session& session, const item_definition& de
 			 {"item_id", static_cast<std::int64_t>(def.id)},
 			 {"quantity", static_cast<std::int64_t>(mint_quantity)},
 			 {"location", static_cast<std::int64_t>(game::item_location::inventory)},
-			 {"pos_x", static_cast<std::int64_t>(pos_x)},
-			 {"pos_y", static_cast<std::int64_t>(pos_y)},
-			 {"pos_z", static_cast<std::int64_t>(pos_z)},
+			 {"pos_x", static_cast<std::int64_t>(slot.x)},
+			 {"pos_y", static_cast<std::int64_t>(slot.y)},
+			 {"pos_z", static_cast<std::int64_t>(slot.z)},
 			 {"current_durability", static_cast<std::int64_t>(std::clamp(durability, 0, def.max_durability))},
 			 {"obtained_when", now},
 			 {"last_updated", now}});
@@ -14615,9 +13132,9 @@ int world_runtime::grant_item(client_session& session, const item_definition& de
 		bag_item.item_id = static_cast<std::uint32_t>(def.id);
 		bag_item.quantity = static_cast<std::uint32_t>(mint_quantity);
 		bag_item.location = location_inventory;
-		bag_item.pos_x = static_cast<std::int16_t>(pos_x);
-		bag_item.pos_y = static_cast<std::int16_t>(pos_y);
-		bag_item.pos_z = static_cast<std::uint8_t>(pos_z);
+		bag_item.pos_x = static_cast<std::int16_t>(slot.x);
+		bag_item.pos_y = static_cast<std::int16_t>(slot.y);
+		bag_item.pos_z = static_cast<std::uint8_t>(slot.z);
 		bag_item.current_durability =
 			static_cast<std::uint16_t>(std::clamp(durability, 0, def.max_durability));
 		bag_item.max_durability = static_cast<std::uint16_t>(def.max_durability);
@@ -15200,8 +13717,9 @@ void world_runtime::init_npc_from_template(npc& instance, const creature_templat
 	// ATime. A fast creature whose cadence is shorter than the slide just rests the floor.
 	instance.step_interval =
 		instance.entity.action_duration(static_cast<std::uint8_t>(game::creature_action::walk));
-	instance.step_pause = std::max(min_step_pause_seconds,
-	                               static_cast<double>(tmpl.move_delay_ms) / 1000.0 - instance.step_interval);
+	instance.step_pause = std::max(
+		min_step_pause_seconds,
+		static_cast<double>(tmpl.move_delay_ms) / milliseconds_per_second - instance.step_interval);
 }
 
 npc world_runtime::roll_creature(const creature_spawn_def& spawn, const creature_template& tmpl, int x,
@@ -15289,7 +13807,7 @@ void world_runtime::respawn_creatures(double now)
 			const double delay =
 				static_cast<double>(m_roll.range(spawn.respawn_delay_ms,
 				                                 spawn.respawn_delay_ms + respawn_jitter_ms)) /
-				1000.0;
+				milliseconds_per_second;
 			m_spawn_respawn_time[spawn.id] = now + delay;
 			continue;
 		}
@@ -15486,9 +14004,16 @@ void world_runtime::decide_npc(npc& subject, const hb::shared::game::map_data& m
 	// map. The chase/leash/plan logic below cares only about WHERE the target is, not which kind it is.
 	int target_x = 0, target_y = 0;
 	bool target_valid = false;
+	// CAN WE STILL SEE WHAT WE ARE CHASING? Resolved here, beside the position, because this is the only
+	// place in decide_npc that holds the target as an OBJECT rather than as a pair of coordinates - and
+	// concealment is a question about the entity, not about the tile. With nobody in the world concealed it
+	// costs one empty-set test per creature that has a target at all - concealed_from_viewer's own early
+	// out - plus two small POD identities, which is why they are built unconditionally rather than guarded.
+	bool target_concealed = false;
 	std::string target_map;
 	if (subject.target_id != 0)
 	{
+		const game::combatant_identity viewer = game::identity_of_creature(subject.entity);
 		if (client_session* target_player = find_session(subject.target_id);
 		    target_player != nullptr && !target_player->dead)
 		{
@@ -15498,6 +14023,8 @@ void world_runtime::decide_npc(npc& subject, const hb::shared::game::map_data& m
 			target_map = target_player->map_name;
 			target_x = target_player->entity.tile_x();
 			target_y = target_player->entity.tile_y();
+			target_concealed = concealed_from_viewer(viewer, subject.entity.id(), target_player->entity.id(),
+			                                         game::identity_of_player(target_player->entity));
 		}
 		else if (npc* target_creature = find_npc(subject.target_id);
 		         target_creature != nullptr && !target_creature->dead)
@@ -15506,10 +14033,19 @@ void world_runtime::decide_npc(npc& subject, const hb::shared::game::map_data& m
 			target_map = target_creature->map_name;
 			target_x = target_creature->entity.tile_x();
 			target_y = target_creature->entity.tile_y();
+			// A CONCEALED CREATURE IS ASKED THE SAME QUESTION AS A CONCEALED PLAYER. Nothing seeds a
+			// concealed creature today, but the concealment set is keyed on the object id and says nothing
+			// about what kind of body it belongs to - so a summon carrying Invisibility one content edit
+			// from now breaks pursuit exactly as its caster does, rather than being the one body in the
+			// world the rule quietly skips.
+			target_concealed = concealed_from_viewer(viewer, subject.entity.id(),
+			                                         target_creature->entity.id(),
+			                                         game::identity_of_creature(target_creature->entity));
 		}
 	}
 
-	// while chasing, drop the target if it is gone, has run beyond the leash, or we have strayed too far
+	// while chasing, drop the target if it is gone, has CONCEALED itself from us, has run beyond the leash,
+	// or we have strayed too far
 	if (subject.state == npc::ai_state::chase)
 	{
 		const bool target_ok = target_valid && target_map == subject.map_name;
@@ -15527,8 +14063,29 @@ void world_runtime::decide_npc(npc& subject, const hb::shared::game::map_data& m
 		const bool we_strayed = leashed_to_owner
 		                            ? summon_chase_leashed(owner_present, gap_to_owner, leash)
 		                            : game::chebyshev_distance(here.x, here.y, anchor_x, anchor_y) > leash;
-		if (!target_ok || target_leashed || we_strayed)
+		// --- INVISIBILITY BREAKS AN EXISTING CHASE (design/plans/spells.md 4.67) ---
+		//
+		// THE FIFTH DROP REASON, and it goes THROUGH the existing exit rather than beside it. Everything
+		// the other four reasons already get right - a monster walks home, a pet heels, the path is
+		// cleared, target_valid is retracted so the planner below does not re-path at a target that is no
+		// longer there - is behaviour a second exit would have had to copy and then keep in step forever.
+		//
+		// It asks the same question the acquisition gate asks one screen below, with the CREATURE as the
+		// viewer: concealed_from_viewer is the single definition of "can this thing see that thing", so
+		// pursuit and acquisition can never disagree about the same pair.
+		const chase_drop_reason drop =
+			resolve_chase_drop(target_ok, target_concealed, target_leashed, we_strayed);
+		if (drop != chase_drop_reason::keep)
 		{
+			if (drop == chase_drop_reason::concealed)
+			{
+				// THE EVIDENCE LINE FOR THE SPELL. Concealment is the only one of the five drops that a
+				// player deliberately causes and the only one with nothing else on screen to explain it -
+				// the creature simply turns around - so without this the fix is unverifiable from a log and
+				// a regression would read as "the AI got bored". It fires once per drop, and only while
+				// somebody in the world is concealed at all.
+				log::debug("npc {} lost target {} to concealment", subject.entity.id(), subject.target_id);
+			}
 			subject.target_id = 0;
 			// A PET HEELS, IT DOES NOT GO HOME. `returning` paths to spawn_x/spawn_y, which for a summon
 			// is a tile with no meaning; `follow` paths to the person it belongs to. An orphaned summon
@@ -15565,16 +14122,25 @@ void world_runtime::decide_npc(npc& subject, const hb::shared::game::map_data& m
 			prey = nullptr;
 		}
 		// INVISIBILITY (#32) HIDES FROM "enemy players OR ENTITIES" - the user's own words, so a creature
-		// asks the same question a player's streamer asks. Dropped HERE, at ACQUISITION, and deliberately
-		// not in nearest_player: that function is also the DORMANCY test, and letting an invisible player
+		// asks the same question a player's streamer asks. Dropped HERE at ACQUISITION and at the
+		// CHASE-DROP above, and deliberately not in nearest_player: that function is also the DORMANCY
+		// test, and letting an invisible player
 		// put the world to sleep around them would freeze every creature they walked past - a far louder
 		// tell than the one the spell removes.
 		//
-		// AN ALREADY-ENGAGED CREATURE KEEPS ITS TARGET, because this gate is inside the `wander` branch and
-		// a chasing creature is in another state. Casting invisibility in the middle of a fight therefore
-		// does not shake off what is already hitting you; it stops the next thing from starting. That is a
-		// DECISION rather than an omission - breaking aggro on application would make the spell a
-		// combat escape, which is a different spell from the one that was specified.
+		// THIS GATE STOPS A CHASE FROM STARTING; THE CHASE-DROP ABOVE ENDS ONE ALREADY RUNNING, and the two
+		// halves are deliberate (spells.md 4.67, the user twice: *"invisible loses it's meaning if you can
+		// be seen and directly targetted"*, *"Also invis should break the chase"*). INVISIBILITY IS A
+		// COMBAT ESCAPE - that is the specified spell, not a side effect of one.
+		//
+		// WHAT KEEPS IT HONEST IS ALREADY BUILT, and it is the reason an escape does not become an
+		// advantage: breaks_on_attack and breaks_on_cast mean YOU CANNOT FIGHT FROM INSIDE IT. The moment
+		// you swing or so much as wind up a cast you are visible again and this gate re-acquires you. So
+		// the spell buys disengagement and never a free hit.
+		//
+		// IF IT PROVES TOO STRONG, THE DIAL IS THE MANA OR A RE-CAST COOLDOWN - never re-attaching the
+		// chase. The user has ruled on the chase twice, and this comment exists so a later reader does not
+		// re-derive the argument that was already overturned.
 		if (prey != nullptr &&
 		    concealed_from_viewer(self, subject.entity.id(), prey->entity.id(),
 		                          game::identity_of_player(prey->entity)))
@@ -15910,24 +14476,16 @@ double world_runtime::regen_weight_fraction(const regen_weights& weights, const 
 	double fraction = 0.0;
 	for (const auto& [term, share] : weights.terms)
 	{
-		int value = 0;
-		int floor_value = stat_floor;
-		int cap_value = stat_cap_per;
-		if (term == "str") value = stats.strength;
-		else if (term == "vit") value = stats.vitality;
-		else if (term == "dex") value = stats.dexterity;
-		else if (term == "int") value = stats.intelligence;
-		else if (term == "mag") value = stats.magic;
-		else if (term == "spi") value = stats.spirit;
-		else if (term == "agi") value = stats.agility;
-		else if (term == "level")
+		const std::optional<int> value = stat_term_value(term, stats);
+		if (!value.has_value())
 		{
-			value = stats.level;
-			floor_value = level_floor;
-			cap_value = max_level;
+			continue; // unrecognized (parse already warned); contributes nothing
 		}
-		else continue; // unrecognized (parse already warned); contributes nothing
-		fraction += share * ramp_fraction(value, floor_value, cap_value);
+		// every stat ramps between the stat floor and the per-stat cap; `level` is the one term that does not
+		// (see above), so it is the one term this asks about by name
+		const bool is_level = term == "level";
+		fraction += share * ramp_fraction(*value, is_level ? level_floor : stat_floor,
+		                                  is_level ? max_level : stat_cap_per);
 	}
 	// the shares are meant to sum to 1.0 (parse warns when they do not), so this is already 0..1 for any sane
 	// config. Clamped anyway: a cap that an authoring slip can exceed is not a cap.
@@ -15953,7 +14511,7 @@ bool world_runtime::regen_pool(double now, int& current, int max, const regen_co
 	{
 		const double cut = std::min(regen_interval_cut_limit, cfg.interval_cut_max * interval_frac);
 		const double base_ms = static_cast<double>(m_roll.range(cfg.interval_min_ms, cfg.interval_max_ms));
-		return std::max(0.5, base_ms * (1.0 - cut) / 1000.0);
+		return std::max(0.5, base_ms * (1.0 - cut) / milliseconds_per_second);
 	};
 	if (last == 0.0) // seed on the first visit so a fresh enter waits a full interval before its first tick
 	{

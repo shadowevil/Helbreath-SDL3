@@ -12,10 +12,8 @@
 #include "shared/util/claude_testing.h"
 #include "shared/util/log.h"
 
-#include <exception>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 namespace hb::client

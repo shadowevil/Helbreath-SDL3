@@ -1,9 +1,7 @@
 #pragma once
 
 #include <cstdint>
-#include <string>
 #include <string_view>
-#include <vector>
 
 namespace hb::client
 {
@@ -105,8 +103,11 @@ enum class weapon_class : std::uint8_t
 // when nothing matches, so every map has a theme.
 [[nodiscard]] std::string_view music_for_map(std::string_view map_internal_name);
 
-// Counts for the boot log line, so a manifest that failed to parse is visible in the log rather
-// than only as silence.
+// How much of the manifest actually loaded, so a file that failed to parse is a NUMBER somewhere
+// rather than only silence. The boot log line reports the same two counts, but off the loaded table
+// directly (load() has it in hand) - these are the read-back for anything that asks later, and today
+// nothing does. They stay because the alternative to a cheap accessor is a caller reaching into the
+// table, which is the thing this namespace exists to prevent.
 [[nodiscard]] std::size_t creature_count();
 [[nodiscard]] std::size_t event_count();
 

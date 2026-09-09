@@ -2,7 +2,6 @@
 
 #include "emoji_store.h"
 
-#include <utility>
 
 namespace hb::client::emoji_text
 {

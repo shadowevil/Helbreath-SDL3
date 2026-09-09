@@ -11,8 +11,7 @@ constexpr double item_double_click_window = 0.35; // seconds the first press sta
 constexpr int item_double_click_slop = 6;         // max cursor drift (px) between the two presses
 
 // The on-doll equip-overlay anchor table from the 1999 client - the ONE source shared by every paper-doll
-// view (the Character sheet doll, the action-bar portrait, the dev test screens) so a placement tweak lands
-// everywhere at once. Indexed by equip_position 1..12; each overlay anchors off the doll reference point, with
+// view (the Character sheet doll and the action-bar portrait) so a placement tweak lands in both at once. Indexed by equip_position 1..12; each overlay anchors off the doll reference point, with
 // separate male/female columns.
 struct slot_anchor
 {

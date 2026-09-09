@@ -59,6 +59,7 @@
     <ClCompile Include="sky_service.cpp" />
     <ClCompile Include="spell_service.cpp" />
     <ClCompile Include="world_runtime.cpp" />
+    <ClCompile Include="world_runtime_self_test.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="active_status.h" />

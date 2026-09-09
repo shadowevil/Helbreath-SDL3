@@ -4,7 +4,9 @@
 
 #include <nlohmann/json.hpp>
 
+#include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 
 namespace hb::server
@@ -25,6 +27,19 @@ struct stat_block
 	int agility = 0;
 	int level = 1;
 };
+
+// THE FORMULA VOCABULARY, IN ONE PLACE: which stat_block field a term key names, or nullopt when nothing
+// recognizes the key. `str vit dex int mag spi agi level` - the eight keys every data-driven formula in
+// worldserver.json is written in.
+//
+// It exists because the list used to be written out THREE times - the parser's known-term array, the pool
+// formula's evaluator, and the regen weight ramp in world_runtime - each an independent if-chain over the
+// same eight names. Three copies of a vocabulary is three chances for a term to be accepted at boot and
+// then contribute nothing at runtime, which is a config that validates and does not work.
+//
+// nullopt is "contributes nothing", never an error: the parser has already warned about an unknown key
+// once, at boot, and an evaluator that met one has nothing useful to say a second time.
+[[nodiscard]] std::optional<int> stat_term_value(std::string_view term, const stat_block& stats);
 
 // A derived-pool formula (max HP / MP / SP): a sum of (stat-or-level) * multiplier, floored, clamped to
 // at least 1. Terms are OPTIONAL and FLOAT-weighted, so the whole formula is data-driven from

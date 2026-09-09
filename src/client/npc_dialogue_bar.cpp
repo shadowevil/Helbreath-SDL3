@@ -33,7 +33,7 @@ constexpr float portrait_bake_density = 2.0f;
 // A constant whitespace gap between the content_box frame border and any content inside it, so nothing
 // hugs the border. The border SLICE thickness itself comes from the kit frames (queried per layout),
 // not hard-coded here - this is only the extra breathing room past it. (Ported from the dialog test
-// screen's polished bar treatment; see design/plans/npc-dialogue.md section 2a.)
+// screen's polished bar treatment; see design/decisions/npc-dialogue.md section 2a.)
 constexpr int content_pad = 5;
 constexpr int portrait_frame_px = 2; // the bronze portrait frame's line thickness
 
@@ -47,7 +47,7 @@ constexpr int bar_btn_gap = 7;          // gap between the buttons (their size c
 constexpr int bar_role_gap = 10;        // gap between the name and the role text on the shared line
 constexpr int bar_role_baseline_nudge = 4; // the smaller role font sits this far below the name's top
 
-// typewriter beat (design/plans/npc-dialogue.md section 9b): a silent hold, then a quick reveal; the
+// typewriter beat (design/decisions/npc-dialogue.md section 9b): a silent hold, then a quick reveal; the
 // caret blinks SLOWLY (1000ms on / 1000ms off - deliberately calmer than the test screen's 560).
 constexpr double typewriter_hold_seconds = 0.5;
 constexpr double typewriter_chars_per_second = 60.0;

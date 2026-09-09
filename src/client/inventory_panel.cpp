@@ -11,7 +11,6 @@
 #include "shared/game/item.h" // sex_can_wear (red restriction line)
 
 #include <algorithm>
-#include <cmath>
 #include <cstddef>
 #include <string>
 #include <vector>

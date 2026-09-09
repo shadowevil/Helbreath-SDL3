@@ -223,7 +223,7 @@ chat_overlay::chat_faces chat_overlay::faces()
 	// it costs a fraction of what the colour emoji bake does.
 	//
 	// Warmed first, then bound, so a later lookup cannot re-bake and invalidate an earlier reference
-	// (font_cache.h) - the same discipline bind_tooltip_fonts uses.
+	// (font_cache.h) - the same discipline tooltip_style::bind_fonts uses.
 	const float body_height = m_context.font_label.get_pixel_height();
 	static_cast<void>(m_context.fonts.at(font_face::body, body_height, m_font_scale));
 	static_cast<void>(m_context.fonts.at(font_face::emoji, emoji_store::emoji_face_height, m_font_scale));
@@ -328,6 +328,11 @@ void chat_overlay::receive(const hb::shared::net::chat_message& incoming)
 	line.speaker_side = static_cast<faction>(incoming.speaker_side);
 	line.text = incoming.text;
 	line.own = own;
+	append_line(std::move(line));
+}
+
+void chat_overlay::append_line(chat_line&& line)
+{
 	rewrap(line, faces());
 
 	const auto added_rows = static_cast<int>(line.rows.size());
@@ -401,21 +406,7 @@ void chat_overlay::reject(hb::shared::net::chat_reject reason)
 	line.notice_reason = reason;
 	line.notice_repeats = 1;
 	line.text = notice_text(reason, line.notice_repeats);
-	rewrap(line, faces());
-
-	const auto added_rows = static_cast<int>(line.rows.size());
-	m_lines.push_back(std::move(line));
-	while (m_lines.size() > chat_history_limit)
-	{
-		m_lines.pop_front();
-	}
-	rebuild_rows();
-
-	if (m_scroll > 0)
-	{
-		m_scroll = std::min(m_scroll + added_rows, max_scroll());
-		++m_unseen;
-	}
+	append_line(std::move(line));
 }
 
 //============================================================================

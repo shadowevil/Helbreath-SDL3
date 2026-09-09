@@ -7,7 +7,6 @@
 #include "shared/game/entity.h"
 
 #include <cstdint>
-#include <filesystem>
 #include <memory>
 #include <span>
 #include <string>

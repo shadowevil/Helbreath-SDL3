@@ -72,6 +72,19 @@ public:
 	//
 	// Add a case to this table for every future column that has to travel to the client.
 	[[nodiscard]] static bool self_test_status_effect_projection();
+
+	// THE SPELL TOOLTIP NUMBERS, WHICH ARE THE ONE PROJECTION IN THIS FILE THAT IS AN ARGUMENT RATHER THAN
+	// A COPY. Every other cache field is "read the column, write the field"; these are DERIVED - which
+	// outcome in a set is the one a description quotes, and for a field spell, which SET that outcome even
+	// lives on. Driven with synthetic spell_outcomes records and no database.
+	//
+	// IT EXISTS BECAUSE THE ONE-HOP MISTAKE IS INVISIBLE AND CONFIDENT. A field spell's own outcome set
+	// holds a `place_field` row whose OWN magnitude columns are 0 and unread; the numbers a player takes
+	// live on the separate set it names through `field_outcome_set_id`. Reading the placing row's magnitude,
+	// or its `apply_status` sibling's duration in place of the field's lifetime, produces a tooltip that is
+	// wrong by a factor rather than blank - Poison Cloud claiming its cloud hangs for 8 seconds when it
+	// hangs for 30 - and nothing in a running game distinguishes that from correct authoring.
+	[[nodiscard]] static bool self_test_spell_tooltip_projection();
 #endif
 
 private:
@@ -83,7 +96,14 @@ private:
 	// entries keyed by (resource, locale); structure resources are stored under the empty locale.
 	using entry_map = std::map<std::pair<cache_resource, std::string>, resource_entry>;
 
-	// reads + serializes + hashes every owned resource/locale into a fresh map (shared by load + recheck)
+	// THE ONLY WAY AN ENTRY IS MADE, so its hash is always the hash of ITS OWN bytes. The pair used to be
+	// assembled by hand at four sites, and the whole cache contract - "the client's hash matches, so its
+	// copy is current" - rests on the two never being set apart.
+	[[nodiscard]] static resource_entry make_entry(std::vector<std::uint8_t> bytes);
+
+	// reads + serializes + hashes every owned resource/locale into a fresh map. ONE caller: load(). It is
+	// NOT what recheck_next uses - that walks one resource per pass and compares hashes in place, which is
+	// the whole point of the slicing (a whole-set rebuild cost 110-260 ms on the loop thread).
 	[[nodiscard]] entry_map build(hb::shared::db::database& world) const;
 
 	entry_map m_entries;

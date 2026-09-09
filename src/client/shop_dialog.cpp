@@ -141,7 +141,7 @@ std::string entry_subtitle(const panel_item& item)
 }
 
 // The gold coin's live display id from the items cache (the currency is a plain item and its icon is
-// authored data); the phase-1 constant stays as the fallback for a cache-less run (the dev test screen).
+// authored data); the phase-1 constant stays as the fallback for a cache-less run.
 int gold_coin_display_id(screen_context& ctx)
 {
 	const hb::shared::net::item_cache_row* gold =

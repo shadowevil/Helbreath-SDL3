@@ -21,6 +21,7 @@
 #include "shared/util/claude_testing.h"
 #include "shared/util/config.h"
 #include "shared/util/log.h"
+#include "shared/util/self_test.h"
 #include "shared/util/version.h"
 
 #include <filesystem>
@@ -53,15 +54,42 @@ nlohmann::json default_config()
 		// combat tunables (pool formulas, hand damage, regen cadence, stat caps) - see combat_config.h.
 		// pool formulas are float-weighted optional terms; defaults mirror the verified original.
 		{"combat",
-		 {{"hand_damage", {{"min", 1}, {"max", 5}}},
-		  {"attack_cooldown_ms", 1000},
+		 // bare-hand damage roll + the critical's reach. THE NESTING IS THE PARSER'S: parse_combat_config
+		 // reads combat.hand.base_damage.{min,max} and combat.hand.crit_attack_range. A flat
+		 // `hand_damage: {min, max}` lived here until 2026-09-08 and was the SECOND dead key in this
+		 // function (see attack_swing_ms below) - it validated, it looked configured, and nothing ever
+		 // read it. Both values equal the C++ fallback, so correcting the shape moved nothing.
+		 {{"hand", {{"base_damage", {{"min", 1}, {"max", 5}}}, {"crit_attack_range", 2}}},
+		  // A DEAD KEY LIVED HERE: `attack_cooldown_ms`, 1000, which parse_combat_config never read - it
+		  // reads `attack_swing_ms` and always has. A fresh worldserver.json therefore shipped a swing
+		  // speed that looked configured and was not, and editing it did nothing at all. The value written
+		  // here is the one the C++ fallback already produced (combat_config.h), so nothing moves; the key
+		  // simply now means what it says. This is the bug 0018 pattern in a config file.
+		  {"attack_swing_ms", 600},
+		  // flat bonuses added on top of the rolled hand damage, and how long a slain body lingers before
+		  // the server retires it. All three are read by parse_combat_config and none of them appeared in
+		  // this block until 2026-09-08, so a fresh worldserver.json gave an operator no way to find them.
+		  {"dash_flat_bonus", 0},
+		  {"critical_flat_bonus", 0},
+		  {"corpse_linger_seconds", 1.5},
 		  // pool weights (HP is VIT-major, MP MAG-major, SP Spirit-major) + a per-Level bonus on top.
 		  {"max_hp", {{"vit", 3.0}, {"str", 1.8}, {"spi", 1.2}, {"level", 2.0}}},
 		  {"max_mp", {{"mag", 3.0}, {"int", 1.0}, {"spi", 1.0}, {"level", 2.0}}},
 		  {"max_sp", {{"spi", 3.0}, {"str", 0.5}, {"vit", 1.0}, {"level", 2.0}}},
 		  {"hunger_max", 100},
-		  // running spends stamina (1 SP per 2 tiles) and each spent SP nibbles hunger (1% per 10 SP); tune here.
-		  {"stamina", {{"run_cost_per_tile", 0.5}, {"hunger_percent_per_stamina", 0.1}}},
+		  // running spends stamina (1 SP per 2 tiles) and each spent SP nibbles hunger (1% per 20 SP); a
+		  // passive-regen tick that restores anything charges regen_hunger_percent once, and SP regen
+		  // pauses regen_pause_seconds after a running step. Tune the whole run/hunger economy here.
+		  //
+		  // hunger_percent_per_stamina READ 0.1 HERE until 2026-09-08 while combat_config.h's fallback said
+		  // 0.05 - halved when passive regen also began charging hunger. combat_config.h is canon (it is
+		  // what the live worldserver.json carries and what has been played); this block was simply never
+		  // updated, so a server started with NO config file burned hunger at twice the documented rate.
+		  {"stamina",
+		   {{"run_cost_per_tile", 0.5},
+		    {"hunger_percent_per_stamina", 0.05},
+		    {"regen_hunger_percent", 1.0},
+		    {"regen_pause_seconds", 1.5}}},
 		  // per-pool passive regen: a randomized interval + a rolled amount, each scaled by a {stat: share}
 		  // weight map - "amount" says who drives HOW MUCH a tick restores, "interval" who drives HOW OFTEN
 		  // one fires. Same vocabulary as max_hp/max_mp above, but the shares multiply each stat's 0..1 ramp
@@ -88,6 +116,12 @@ nlohmann::json default_config()
 		  // takes damage from an enemy-faction player (a criminal is exempt - an open target is open
 		  // to everyone). Creature combat is untouched by both.
 		  {"pvp", {{"traveler_immunity", true}, {"civilian_immunity", true}}},
+		  // the criminal brand (combat_config.h criminal_config, which already said "Authored in
+		  // worldserver.json combat.criminal" while this block never wrote it): how long a PvP aggression
+		  // mark exempts a retaliator, how far one branded kill moves the counter, and whether dying sheds
+		  // a count. Every value here is the sourced default the parser already used.
+		  {"criminal",
+		   {{"mutual_combat_window_seconds", 300.0}, {"brand_per_kill", 1}, {"decay_on_death", true}}},
 		  // spell-outcome dials the spell catalog has no column for (see combat_config.h spell_tuning):
 		  // how many summons one caster may hold and how long an un-authored one lasts, and what fraction
 		  // of max HP a resurrected player stands up with plus how long the consent prompt stands. Each was
@@ -160,19 +194,7 @@ nlohmann::json default_config()
 // handoff integration test instead.
 bool run_self_test(const map_service& maps, const spell_service& spells)
 {
-	bool ok = true;
-	const auto check = [&ok](bool condition, const char* what)
-	{
-		if (condition)
-		{
-			log::info("self-test ok: {}", what);
-		}
-		else
-		{
-			log::error("self-test FAIL: {}", what);
-			ok = false;
-		}
-	};
+	hb::shared::util::self_test_checks check;
 
 	using namespace hb::shared::game;
 
@@ -404,6 +426,15 @@ bool run_self_test(const map_service& maps, const spell_service& spells)
 	// carries a nodamage tile - so nothing but a self-test can tell the two answers apart.
 	check(world_runtime::self_test_no_damage_zone_gate(), "spell no-damage-zone gate and its exemption");
 
+	// THE ONE POINT WHERE A WARD STOPS A STATUS RIDER (the poison-cloud bug, user 2026-09-08). Absolute
+	// Magic Protection blocked a Poison Cloud's damage and let its poison rider land anyway, once a second,
+	// for 102 hp - every damage line reading IMMUNE while the cloud re-applied the status often enough that
+	// it could never expire. Both resolvers had the gap. It is pinned here because it fails in the direction
+	// of a PASS: a rider landing on an immune target is indistinguishable from a rider working, and the two
+	// halves of the rule - partial wards change NOTHING, a total ward changes everything - can only be told
+	// apart by asserting both.
+	check(world_runtime::self_test_status_immunity_gate(), "status rider immunity gate and ward composition");
+
 	// RESURRECTION'S ELIGIBILITY RULE (spells.md 4.50 item 8). Every answer it gives is invisible from
 	// both ends of the spell: the cast puts a question to somebody ELSE'S client, so a refusal and a
 	// prompt that nobody answered look identical to the caster, and a term quietly dropped here would show
@@ -430,6 +461,15 @@ bool run_self_test(const map_service& maps, const spell_service& spells)
 	check(world_runtime::self_test_summon_target_inheritance(),
 	      "summon target inheritance rules and the defence dial");
 
+	// WHY A CHASE ENDS (spells.md 4.67). Invisibility is a COMBAT ESCAPE by decision, and the whole of
+	// that decision lives in one drop reason among five - a creature must let go of a target it can no
+	// longer see. The behaviour it replaced (a slime tracking a concealed player across three tiles with
+	// perfect live positioning) is indistinguishable in play from the spell not being cast at all, which
+	// is exactly how it survived two reports. The PRECEDENCE is checked as hard as the verdicts, because
+	// it decides what the log claims: a target that died while concealed must be reported as lost, or the
+	// one line this change can be verified by becomes evidence for something that did not happen.
+	check(world_runtime::self_test_chase_drop_reasons(), "npc chase drop reasons and their precedence");
+
 	// THE OUTCOME BOOT VALIDATOR'S TABLE. It turns an authoring mistake into a boot warning instead of a
 	// silent nothing at cast time, and nothing in a running game can tell "the row was dropped and logged"
 	// from "the row was never authored" - so a rule that quietly stopped firing restores exactly the class
@@ -452,8 +492,17 @@ bool run_self_test(const map_service& maps, const spell_service& spells)
 	check(hb::shared::net::cache_service::self_test_status_effect_projection(),
 	      "status cache row projection and blob round trip");
 
-	log::info("world self-test {}", ok ? "PASSED" : "FAILED");
-	return ok;
+	// THE SPELL TOOLTIP NUMBERS, which are the one cache projection that is a DERIVATION rather than a
+	// copy: which outcome in a set a description quotes, and - for the six ground-field spells - which SET
+	// that outcome even lives on. Both halves are the kind of mistake that prints a confident wrong number
+	// instead of nothing, so neither is decidable by looking at a running game. The field hop in
+	// particular has four numbers a careless read pairs up wrongly: a cloud's 30 s lifetime, the 8 s venom
+	// it leaves, the 1-6 a body in it takes each tick, and the placing row's own unread magnitude.
+	check(hb::shared::net::cache_service::self_test_spell_tooltip_projection(),
+	      "spell tooltip projection, the field payload hop and the blob round trip");
+
+	log::info("world self-test {}", check.ok() ? "PASSED" : "FAILED");
+	return check.ok();
 }
 #endif
 

@@ -5,7 +5,6 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 
 namespace hb::server
@@ -14,11 +13,11 @@ namespace hb::server
 namespace
 {
 
-constexpr std::array<std::string_view, 8> known_terms{"str", "vit", "dex", "int", "mag", "spi", "agi", "level"};
-
+// A key is known exactly when stat_term_value can resolve it - the vocabulary is defined there and read
+// here, so the parser can never accept a term the evaluators go on to ignore.
 [[nodiscard]] bool is_known_term(const std::string& key)
 {
-	return std::find(known_terms.begin(), known_terms.end(), key) != known_terms.end();
+	return stat_term_value(key, stat_block{}).has_value();
 }
 
 using term_map = std::unordered_map<std::string, double>;
@@ -91,22 +90,30 @@ constexpr double regen_weight_sum_epsilon = 0.001;
 
 } // namespace
 
+std::optional<int> stat_term_value(std::string_view term, const stat_block& stats)
+{
+	if (term == "str") return stats.strength;
+	if (term == "vit") return stats.vitality;
+	if (term == "dex") return stats.dexterity;
+	if (term == "int") return stats.intelligence;
+	if (term == "mag") return stats.magic;
+	if (term == "spi") return stats.spirit;
+	if (term == "agi") return stats.agility;
+	if (term == "level") return stats.level;
+	return std::nullopt;
+}
+
 int pool_formula::evaluate(const stat_block& stats) const
 {
 	double sum = 0.0;
 	for (const auto& [term, multiplier] : terms)
 	{
-		int value = 0;
-		if (term == "str") value = stats.strength;
-		else if (term == "vit") value = stats.vitality;
-		else if (term == "dex") value = stats.dexterity;
-		else if (term == "int") value = stats.intelligence;
-		else if (term == "mag") value = stats.magic;
-		else if (term == "spi") value = stats.spirit;
-		else if (term == "agi") value = stats.agility;
-		else if (term == "level") value = stats.level;
-		else continue; // unrecognized (parse already warned); contributes nothing
-		sum += static_cast<double>(value) * multiplier;
+		const std::optional<int> value = stat_term_value(term, stats);
+		if (!value.has_value())
+		{
+			continue; // unrecognized (parse already warned); contributes nothing
+		}
+		sum += static_cast<double>(*value) * multiplier;
 	}
 	// floor to match the original's integer math, and never let a pool drop below 1
 	return std::max(1, static_cast<int>(std::floor(sum)));

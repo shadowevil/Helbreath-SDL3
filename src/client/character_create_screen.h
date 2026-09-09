@@ -10,8 +10,6 @@
 #include "shared/game/player.h"
 #include "shared/net/protocol.h"
 
-#include <memory>
-#include <string>
 #include <vector>
 
 namespace hb::client

@@ -1384,7 +1384,7 @@ private:
 	// true for a left click (may path / dash) and false for a right click (a stationary attack attempt).
 	void engage_target(const hb::shared::game::entity& target, bool allow_move);
 
-	// --- NPC dialogue (design/plans/npc-dialogue.md) ---
+	// --- NPC dialogue (design/decisions/npc-dialogue.md) ---
 	// Whether this streamed remote is a talkable NPC for us: a live creature with dialogue offerings in
 	// the content cache and a non-hostile relationship. Drives the cursor, the click routing, and the
 	// approach - the server re-validates everything on the request.

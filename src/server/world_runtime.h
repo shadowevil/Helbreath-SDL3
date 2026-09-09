@@ -575,6 +575,26 @@ private:
 		// is read by anything that decides an outcome.
 		std::unordered_set<std::uint32_t> anchored;
 		std::unordered_set<std::uint32_t> found;
+		// --- ONE "IMMUNE" PER VICTIM PER CAST, AND THIS IS WHAT MAKES IT ONE (user, 2026-09-08) ---
+		//
+		// A cast carrying damage AND a status rider announced its refusal TWICE on a warded victim: once for
+		// the damage ordinal and once for the rider the same ward stopped. Two labels, one cause, and the
+		// client queues one floating word per spell_hit with no de-duplication - the user saw it as
+		// *"duplicated messages. I assume one for the application and the poison damage"*.
+		//
+		// DEDUPED RATHER THAN SILENCED, and the difference is the whole decision. A single Lightning Bolt
+		// thrown at a warded player SHOULD say Immune - it arrives once and tells the caster their spell was
+		// wasted - and a status-only spell (Poison, Paralyze) has no damage ordinal, so its rider's refusal
+		// is the ONLY feedback there is and must survive. So the first refusal for a victim speaks and every
+		// later one for that same victim in that same cast is dropped.
+		//
+		// PER CAST, NOT PER BEAT, for the same reason hits_this_tick is: a spell's ordinals are spread across
+		// the beat schedule, so a set local to one beat would reset between the damage and the rider it is
+		// meant to be deduplicating against.
+		//
+		// A FIELD TICK IS THE OPPOSITE CASE AND DOES NOT USE THIS - it announces nothing at all, because it
+		// would otherwise restate the refusal once a second for the field's whole life (see tick_ground_field).
+		std::unordered_set<std::uint32_t> announced_immune;
 	};
 
 	void accept_peers();
@@ -992,6 +1012,23 @@ private:
 	// This is what the pickup cap (inventory_item_max) is measured against.
 	[[nodiscard]] int bag_item_load(const client_session& session) const;
 
+	// WHERE A NEWLY MINTED STACK LANDS IN THE BAG PANEL: near the middle of the chest art, fanned out in a
+	// small grid so successive acquisitions do not perfectly overlap, and on top of whatever is already
+	// there. Panel pixel bounds are a CLIENT concept - it clamps this in-bounds - so this only has to be a
+	// sensible starting point, not a valid slot.
+	//
+	// ONE FUNCTION because there are two ways an item is minted into a bag and they must agree: a ground
+	// pickup (take_top_ground_item) and every grant (grant_item - a shop purchase, a buy-back, a conjured
+	// item, gold). The two carried byte-identical copies of this arithmetic, which is one edit away from a
+	// purchase and a pickup fanning out differently for no reason anybody chose.
+	struct bag_slot
+	{
+		int x = 0;
+		int y = 0;
+		int z = 1; // 1 rather than 0: an empty bag's first item still sits above the panel background
+	};
+	[[nodiscard]] bag_slot next_bag_slot(const client_session& session) const;
+
 	// --- creature population (npc simulation) ---
 	// Builds the live creature population: resume the persisted instances (gamedata.spawned_creatures),
 	// then top each active world.db spawn up to its limit, rolling fresh instances. Phase 1 creatures
@@ -1128,6 +1165,12 @@ private:
 	// The creature overload. A creature HAS mp (npc.h) and has NO sp at all, so an sp change on one applies
 	// nothing and says so rather than inventing a pool the entity does not have.
 	int apply_pool_delta(npc& subject, hb::shared::game::stat_pool pool, int delta);
+	// THE OPENING OF EVERY CREATURE SWING, shared by both strikes below: charge the next-strike cadence (the
+	// creature's ATime with its variance and floor, stretched by any slowing status) and turn the attacker to
+	// face its victim. Identical whether the victim is a player or another creature - it reads nothing but the
+	// victim's tile - so it takes the shared entity rather than either wrapper, which is what stops the two
+	// call sites drifting into two different attack rates.
+	void begin_creature_swing(npc& subject, const hb::shared::game::entity& victim, double now);
 	// A creature strikes its acquired target (the adjacent player): set the next-strike cadence, face the
 	// victim, roll its damage, wear a worn piece, and hand the blow to apply_health_delta (which applies it,
 	// announces it, pushes the bar and kills at 0 hp).
@@ -1449,6 +1492,28 @@ private:
 	// in decide_npc has already turned it back into an ordinary creature by then.
 	[[nodiscard]] static bool summon_chase_leashed(bool owner_present, int gap_to_owner, int leash_tiles);
 
+	// --- WHY A CHASE ENDS (design/plans/spells.md 4.67) ---
+	//
+	// FIVE REASONS AND ONE EXIT. This was four reasons written inline as `!target_ok || target_leashed ||
+	// we_strayed`, and concealment is the fifth. It is NAMED rather than returned as a bool for the same
+	// reason follow_intent is: the reasons are not interchangeable to a reader of the log, and the one
+	// that was just added is the only one anybody will ever want to see happen.
+	//
+	// PURE AND STATIC so the precedence can be pinned without a world - which matters because the order is
+	// a real decision and not an accident. A target that is GONE is reported as gone even when it was also
+	// concealed a moment ago: "lost to concealment" is a claim about a live entity that walked away
+	// invisible, and saying it about a corpse or a logout would make the log lie about the spell.
+	enum class chase_drop_reason
+	{
+		keep,        // nothing has changed: still chasing
+		target_lost, // gone, dead, or on another map
+		concealed,   // it is still there, we simply cannot see it any more (Invisibility, #32)
+		leashed,     // the target has run beyond our leash
+		strayed,     // WE have wandered too far from our anchor
+	};
+	[[nodiscard]] static chase_drop_reason resolve_chase_drop(bool target_ok, bool target_concealed,
+	                                                          bool target_leashed, bool we_strayed);
+
 	// --- TARGET INHERITANCE (*"should attack what the summoner attacks"*) ---
 	//
 	// WHY a summon did or did not adopt the thing its owner just touched. Named for the same reason
@@ -1703,6 +1768,14 @@ public:
 	// unset - a difference no play session can see today either, because all 79 maps allow damage and no
 	// compiled map carries a nodamage tile. A self-test is the only thing that can reach this rule at all.
 	[[nodiscard]] static bool self_test_no_damage_zone_gate();
+	// THE ONE POINT ON THE PROTECTION CURVE WHERE A STATUS RIDER STOPS (the poison-cloud bug, user
+	// 2026-09-08). Two rules meet here and both are invisible in play until somebody is standing in a cloud
+	// with a ward up: composition never reaches immunity by stacking, and a remainder of exactly zero stops
+	// a rider that every lesser remainder still lets through. The failure this pins fails in the direction
+	// of a PASS - a rider landing on an immune target looks exactly like a rider working - and it drained
+	// 102 hp off a player whose every log line read IMMUNE. Pure and static, so it drives the real fold and
+	// the real predicate rather than a fixture's copy of the arithmetic.
+	[[nodiscard]] static bool self_test_status_immunity_gate();
 	// THE RESURRECTION ELIGIBILITY RULE (spells.md 4.50 item 8). Every one of its answers is INVISIBLE in
 	// play: the spell puts a question to somebody else's client, so from the caster's side a refusal and a
 	// prompt nobody answered look identical, and from the corpse's side a rule that let the wrong caster
@@ -1749,6 +1822,14 @@ public:
 	// most likely to be switched off: the rule must answer differently when the dial is off and identically
 	// when it is on.
 	[[nodiscard]] static bool self_test_summon_target_inheritance();
+	// WHY A CHASE ENDS, AND IN WHAT ORDER (spells.md 4.67). Two of the five verdicts are cheap to reach in
+	// a play session and three are not, and the one this exists for is CONCEALMENT: a creature must let go
+	// of a target that goes invisible to it, which is the behaviour the user reported missing twice. The
+	// PRECEDENCE is pinned as hard as the verdicts, because it is the half that decides what the log SAYS -
+	// a target that is gone must never be reported as "lost to concealment", or the line becomes evidence
+	// for a spell that did nothing. Only the DECISION is driven here; what the creature does next
+	// (`returning` for a monster, `follow` for a pet) needs a world and is checked in play.
+	[[nodiscard]] static bool self_test_chase_drop_reasons();
 #endif
 
 private:
@@ -1899,6 +1980,25 @@ private:
 	// from the application because a splash tile can resist exactly as a direct one can.
 	void announce_resisted(std::uint32_t cast_id, std::uint32_t caster_id, std::uint32_t target_id,
 	                       int spell_id, int element, bool direct);
+	// --- THE SAME SILENCE, THE OTHER CAUSE: A RIDER THE VICTIM'S WARD STOPPED (user, 2026-09-08) ---
+	//
+	// A status rider refused because the victim is fully protected against the aspect is NOT a resist and
+	// must not say so. A resist is luck - the chance roll went against the caster and the same cast on the
+	// same target could land next second; an immunity is a STATE the victim is holding, and telling them
+	// "resisted" invites them to try again at exactly the thing that cannot work. The damage outcome has
+	// drawn that distinction since the aura wave (spell_hit_result::immune); the status branches did not
+	// exist on this axis at all until the poison-cloud bug (see protection_blocks_status).
+	//
+	// SAME SHAPE, SAME WIRE, SAME CLIENT WORD as announce_resisted - both forward to announce_no_payload
+	// below, so there is exactly one place that decides what a payloadless spell_hit looks like.
+	void announce_immune(std::uint32_t cast_id, std::uint32_t caster_id, std::uint32_t target_id,
+	                     int spell_id, int element, bool direct);
+	// THE ONE BODY BEHIND BOTH ANNOUNCEMENTS. Every field but `result` is identical between a resist and an
+	// immunity - amount 0, killed 0, splash from the application - so the two differ by one enum value and
+	// share everything else rather than being two hand-kept copies that can drift apart.
+	void announce_no_payload(hb::shared::game::spell_hit_result result, std::uint32_t cast_id,
+	                         std::uint32_t caster_id, std::uint32_t target_id, int spell_id, int element,
+	                         bool direct);
 	// THE spell_hit A PERIODIC STATUS TICK SENDS. Split out of tick_status_effects and made STATIC because
 	// three of its fields - cast_id, spell_id, element - are questions a tick genuinely has no answer to,
 	// and a deliberate 0 is indistinguishable from a forgotten one unless something pins it:
@@ -1986,6 +2086,61 @@ private:
 	// adds more statuses and this rule deliberately does not depend on that staying true.
 	[[nodiscard]] double status_protection_scale(const std::vector<active_status>& statuses,
 	                                             hb::shared::game::damage_type aspect) const;
+	// Fold one authored protection percentage into the running remainder. PURE and static, so the
+	// composition rule above - multiplied remainders, immunity reachable only by an authored 100 - is
+	// checkable without a world (self_test_status_immunity_gate drives it). The mirror of
+	// fold_damage_output_factor on the other column, and clamped per row for the reason
+	// status_protection_scale states: a row the catalog somehow admitted out of range must not be able to
+	// make a remainder negative and flip the sign of a hit.
+	[[nodiscard]] static double fold_protection_scale(double running, int protection_pct);
+	// --- DOES A WARD THIS STRONG STOP A STATUS RIDER? PURE, static, and deliberately narrow ---
+	//
+	// TRUE AT FULL IMMUNITY AND NOWHERE ELSE. This is the boundary the status branches were missing until
+	// the poison-cloud bug (user, 2026-09-08): standing in a Poison Cloud under Absolute Magic Protection
+	// logged `damage ... x0.00 paid 0 IMMUNE` on ordinal 1 and then APPLIED the poison rider on ordinal 2,
+	// once every second - so the damage was correctly blocked, the poison drained 102 hp, and because the
+	// field re-applied the status every tick it could never expire either. Both resolvers had the identical
+	// gap, so the same rider landed off Blizzard, Mass Fire Strike, Meteor Strike and all five electrocuted
+	// spells on a target that had just taken exactly nothing.
+	//
+	// PARTIAL PROTECTION IS UNCHANGED AND THAT IS THE WHOLE DESIGN. A status cannot be scaled - there is no
+	// such thing as being 50% poisoned - so letting 50% Magic Protection halve a rider's CHANCE would be
+	// inventing a mechanic no row asked for, and halving its duration would be the same invention wearing a
+	// different hat. The existing rule stands: a magnitude is a quantity and is grazed and scaled; whether
+	// a status LANDS is not a quantity of anything. What that rule never considered is the END of the
+	// range - at a remainder of zero the spell did not touch this target at all, and a spell that did
+	// nothing cannot leave a rider behind. So this asks one question about one point, not about the curve.
+	//
+	// `<=` RATHER THAN `== 0.0`, and not out of float superstition: the remainder is a product of clamped
+	// per-row factors and cannot legitimately go below zero, so a value that IS below zero means something
+	// upstream is already wrong - and "stop the rider" is the safe answer to that, where letting it through
+	// on a technicality is not. It is also the exact test the damage outcome has always used for `immune`,
+	// so the two branches cannot disagree about what immunity is.
+	//
+	// IT ASKS ABOUT THE REMAINDER AND NOTHING ELSE, and the second term lives at the call sites: a rider is
+	// stopped only where it is ALSO an affliction (outcome_harms_subject). That term is deliberately not
+	// folded in here, because "does this outcome hurt its subject" already has exactly one answer in this
+	// server and a copy of it inside a protection helper is how two answers begin. A ward that refused a
+	// BOON would be this same bug pointing the other way, and it is not hypothetical:
+	// `absolute_magic_protection` is itself a positive rider and the only seeded row authoring 100 on
+	// `magic`, so a remainder-only gate would stop the ward from ever being refreshed.
+	[[nodiscard]] static bool protection_blocks_status(double protection_scale);
+	// --- AND THE OTHER HALF OF THE SAME RULE: A QUANTITY IS SCALED, NOT GATED (spells.md 4.68) ---
+	//
+	// THE ONE PLACE A PROTECTION REMAINDER MEETS A NUMBER. Round to nearest, halves away from zero, no
+	// floor. It existed as the identical hand-written expression at the beat resolver's damage case and the
+	// field tick's, and 4.68 needed a third at the periodic status tick - so it is a static instead, because
+	// three copies of a rounding rule is how a ward starts rounding poison differently from fire.
+	//
+	// THE CONTRAST WITH protection_blocks_status ABOVE IS THE DESIGN, not an inconsistency (user,
+	// 2026-09-08). A status is a STATE and cannot be 50% applied, so the rider question is a boundary test
+	// at exactly zero. A tick is a QUANTITY, so it scales like every other quantity - and total immunity
+	// then falls out of the general rule at a remainder of 0.0 rather than being bolted on beside it, which
+	// is why 4.68 is deliberately NOT a `<= 0` gate on the tick.
+	//
+	// NO FLOOR IS LOAD-BEARING: a floor of 1 would leak damage through an absolute ward, and absoluteness is
+	// the one thing magic_protection_pct_immune exists to express.
+	[[nodiscard]] static int protection_scaled_damage(int amount, double protection_scale);
 
 	// THE OTHER DIRECTION, AND IT IS BERSERK (spells.md 4.50 item 18). status_protection_scale asks what a
 	// pass arriving AT this entity is reduced to; this asks what a pass this entity DEALS is scaled by.

@@ -22,11 +22,29 @@ namespace
 // effects.json and spells.json, and because a record's natural neighbour is the aura sheet it describes.
 constexpr std::string_view manifest_path = "data/statuses.json";
 
-// The two spellings `aura_anchor` accepts. Anything else is a typo, and is reported rather than
+// The three spellings `aura_anchor` accepts. Anything else is a typo, and is reported rather than
 // silently taken as the default - a status whose anchor was meant to be overhead and quietly is not
 // looks exactly like the bug this field was added to fix.
 constexpr std::string_view anchor_ground = "ground";
 constexpr std::string_view anchor_overhead = "overhead";
+constexpr std::string_view anchor_body = "body";
+
+// The authored spelling of a parsed anchor, for the load log - the same job spelling_of does for the
+// model, and it exists for the same reason: with three values a ternary at the log site would print
+// "ground" for two of them, so a record whose `body` anchor was mistyped would log as correct.
+[[nodiscard]] std::string_view spelling_of(status_aura_anchor anchor)
+{
+	switch (anchor)
+	{
+	case status_aura_anchor::overhead:
+		return anchor_overhead;
+	case status_aura_anchor::body:
+		return anchor_body;
+	case status_aura_anchor::ground:
+		break;
+	}
+	return anchor_ground;
+}
 
 // The five spellings `blend` accepts, matching status_overlays.h's status_tint_model. `alpha` is the
 // default and what a record authored before the others existed keeps; `replace`, `composite` and
@@ -283,11 +301,21 @@ bool status_overlays::load(asset_archives& archives)
 		{
 			entry.aura_anchor = status_aura_anchor::overhead;
 		}
+		else if (anchor == anchor_body)
+		{
+			entry.aura_anchor = status_aura_anchor::body;
+		}
 		else if (anchor != anchor_ground)
 		{
 			log::warning("statuses: '{}' names an unknown aura_anchor '{}' - kept at '{}'", name, anchor,
 			             anchor_ground);
 		}
+		// THE CLIENT'S OWN AURA SHEET, for a status the server named none for - see
+		// status_overlay::aura_effect. Taken as authored and NOT validated against effects.json here: this
+		// loader runs at boot with no renderer and no effect catalogue to ask, and the draw path already
+		// warns by name, exactly once, for an effect id it cannot find (in_game_screen::aura_art_of). Two
+		// checks for one fault would report a typo twice and still only fix it once.
+		entry.aura_effect = record.value("aura_effect", std::string{});
 		// THE AURA'S OWN COLOUR-MOD, three channels and no alpha: it is a colour-mod on a sheet, not a
 		// layer laid over one, so there is no strength knob to author - the sheet's own alpha is still
 		// the sheet's. Optional, and absent on every status but the one that shares its ring with
@@ -310,7 +338,13 @@ bool status_overlays::load(asset_archives& archives)
 		// AN AURA TINT COUNTS AS AUTHORING SOMETHING. Without it in this test a record that tints only the
 		// ring - which is exactly what a status sharing another's sheet wants - would be reported as empty
 		// and dropped, and the shared aura would then be indistinguishable from the one it borrows.
-		if (!entry.treats_body() && !entry.has_aura_tint &&
+		//
+		// AND SO DOES AN AURA SHEET, for the same reason and a sharper one: naming the sheet is the ENTIRE
+		// content of a record for a status the server gave no display_id and that wants no tint, and such
+		// a record can sit at the default `ground` anchor quite legitimately. Without this clause it would
+		// trip every other test here, be reported as empty, and be dropped - leaving the status with no
+		// aura and a warning blaming the author for correct data.
+		if (!entry.treats_body() && !entry.has_aura_tint && entry.aura_effect.empty() &&
 		    entry.aura_anchor == status_aura_anchor::ground)
 		{
 			// A record that authors NOTHING is the one shape that is always a mistake: it changes no
@@ -343,14 +377,19 @@ bool status_overlays::load(asset_archives& archives)
 			                  entry.shimmer_period_seconds * milliseconds_per_second,
 			                  entry.shimmer_beat_ratio)
 				: std::string{};
+		// The client-authored sheet prints only when there IS one, so the line stays as it was for every
+		// status whose aura arrives on the wire - and so a record that was MEANT to name a sheet and lost
+		// it to a typo in the KEY (`aura_effects`, say) is visibly missing it here at boot, which is the
+		// one fault neither this loader nor the draw path can otherwise see.
+		const std::string aura_effect_text =
+			entry.aura_effect.empty() ? std::string{} : std::format(" sheet '{}'", entry.aura_effect);
 		log::debug("status '{}': {} rgba({},{},{},{}) offset({},{},{}) body_alpha {} shadow {} "
-		           "priority {} fade {:.0f}/{:.0f} ms, aura {}{}{}",
+		           "priority {} fade {:.0f}/{:.0f} ms, aura {}{}{}{}",
 		           name, spelling_of(entry.model), entry.overlay.r, entry.overlay.g, entry.overlay.b,
 		           entry.overlay.a, entry.offset_r, entry.offset_g, entry.offset_b, entry.body_alpha,
 		           entry.casts_shadow, entry.priority, entry.fade_in_seconds * milliseconds_per_second,
-		           entry.fade_out_seconds * milliseconds_per_second,
-		           entry.aura_anchor == status_aura_anchor::overhead ? anchor_overhead : anchor_ground,
-		           tint_text, shimmer_text);
+		           entry.fade_out_seconds * milliseconds_per_second, spelling_of(entry.aura_anchor),
+		           aura_effect_text, tint_text, shimmer_text);
 	}
 	log::info("statuses: loaded {} status presentation record(s)", m_overlays.size());
 	return true;

@@ -392,6 +392,12 @@ private:
 	void rewrap(chat_line& line, const chat_faces& faces);
 	void rebuild_rows();
 
+	// Wraps an already-composed line, pushes it, trims the history to chat_history_limit, rebuilds the row
+	// index, and - only when the reader has scrolled back - holds their position and counts the arrival as
+	// unseen. Every arriving line (a chat message, a refusal notice) takes this one path, so the history cap
+	// and the scroll hold cannot drift apart between them.
+	void append_line(chat_line&& line);
+
 	// --- ui scale -------------------------------------------------------------------------------
 	// Picks up the live effective chat scale and arms the atlas re-resolve when it moved. Called from
 	// every entry point, because a pointer hit-test outside render needs the same scale the draw used.

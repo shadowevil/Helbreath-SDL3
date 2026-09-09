@@ -238,6 +238,21 @@ private:
 	// the full content rect + the bottom-tab anchor, and updates the title/tab hit bands.
 	void compute_layout(screen_context& ctx, rect& content_area, int& tabs_top);
 
+	// Where the active page's three bands ended up, plus the scroll view that owns the middle one.
+	struct page_bands
+	{
+		rect content_area{}; // the whole content rect inside the chrome
+		rect header_area{};  // the fixed band at the top (height 0 when the page has no header)
+		rect footer_area{};  // the fixed band at the bottom (height 0 when the page has no footer)
+		rect scroll_viewport{}; // the scrolling middle band (content minus header and footer)
+		int tabs_top = 0;    // y the bottom tab strip hangs from
+		scroll_view* scroll = nullptr; // the active page's scroll view, viewport + content height applied
+	};
+	// Runs the page's layout pass: chrome geometry, the header/scroll/footer split, the scroll view's
+	// viewport and content height, then layout_page. render() and handle_event() BOTH need the result and
+	// both must see the same rects, so this is one function rather than the same fourteen lines twice.
+	page_bands layout_active_page(screen_context& ctx);
+
 	tab_strip m_tabs;
 	std::vector<scroll_view> m_page_scroll; // one per page: independent scroll positions
 	bool m_pages_built = false;

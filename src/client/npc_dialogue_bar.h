@@ -14,7 +14,7 @@
 namespace hb::client
 {
 
-// The in-world NPC conversation bar (design/plans/npc-dialogue.md): a non-modal bottom panel - drawn
+// The in-world NPC conversation bar (design/decisions/npc-dialogue.md): a non-modal bottom panel - drawn
 // with the shared content-box kit - that shows the talking NPC's face medallion, name + role, the
 // current message with a typewriter reveal, and a row of kit buttons (the server-provided offerings
 // or choices plus an always-present client Leave). Owned by in_game_screen, which routes the wire to

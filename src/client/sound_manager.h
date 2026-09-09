@@ -5,7 +5,6 @@
 #include "shared/util/claude_testing.h"
 
 #include <cstdint>
-#include <filesystem>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -34,7 +33,7 @@ constexpr sound_source_id no_sound_source = 0; // 0 is never a live object id (i
 // (ambiance / effect / music / ui) plus a master gain, per-channel mutes, a global voice budget with
 // steal-quietest, per-sound cooldowns, a per-sound-per-emitter voice cap, and the 1999 positional
 // model (pan by world x, attenuate by tile distance from the camera-center listener;
-// design/plans/sound-system.md).
+// design/decisions/sound-system.md).
 //
 // Init is NON-FATAL: when no audio device exists (headless runs, CI) the engine runs silent - every
 // play call is a safe no-op, mirroring how the 1999 client disabled sound on init failure. Playing an

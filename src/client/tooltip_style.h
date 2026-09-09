@@ -3,7 +3,6 @@
 #include "font_cache.h" // font_face (which TTF a bound face is cut from)
 #include "renderer.h"   // color
 
-#include <cmath>
 #include <string_view>
 
 namespace hb::client
@@ -20,7 +19,7 @@ struct screen_context;
 //
 // A tooltip is deliberately minimal: a thin-bordered dark strip (no full panel chrome) with compact text.
 // Sizes are LOGICAL pixels; text is drawn at a post-scale off faces baked at exactly that density
-// (bind_tooltip_fonts), so a post-scale above or below 1.0 is equally crisp - it is the atlas density
+// (tooltip_style::bind_fonts), so a post-scale above or below 1.0 is equally crisp - it is the atlas density
 // that decides sharpness here, not the direction of the scale.
 namespace tooltip_style
 {

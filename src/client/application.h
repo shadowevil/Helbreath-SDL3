@@ -10,7 +10,6 @@
 
 #include "shared/util/claude_testing.h"
 
-#include <cstdint>
 #include <filesystem>
 #include <string>
 
