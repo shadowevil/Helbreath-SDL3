@@ -1,0 +1,67 @@
+-- release: 0.1.1-alpha
+-- player.db schema v13: TWO OF THE FOUR EXPLICIT INDEXES CANNOT BE CHOSEN BY ANY QUERY THIS PROJECT CAN
+-- EMIT, and both are on the account column of a table only ever addressed per CHARACTER. They are
+-- dropped. No table, column, constraint or row is touched.
+--
+-- WHY. The whole-project review of 2026-09-08 (design/plans/cleanup_backlog.md section 4e); the user
+-- approved acting on all of it. This is the player-database third of one change set that also lands as
+-- world 0108 (two unread columns + eight indexes) and gamedata 0008 (the replaced respawn design). Three
+-- files because the three databases are separate and a migration in one may not assume a table in
+-- another - the full argument for dropping an index rather than neutralizing it is in world 0108
+-- section 4, and is not restated here.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 1. THE TWO, AND WHY NEITHER CAN EVER BE USED.
+--
+-- src/shared/db/database.h's `where` is a map of column -> value combined with AND. There is no ORDER BY,
+-- no range, no join, and no raw SQL outside src/shared/db/. So an index is only reachable when a read
+-- supplies an equality condition on its leading column. `account_id` is never such a condition on either
+-- table - it is WRITTEN on every insert and never filtered on:
+--
+--   idx_player_items_account       ON player_items(account_id)
+--     Every read and write of player_items addresses it by `character_id` (world_runtime's
+--     handle_world_enter loads a character's inventory) or by the item's own `guid` (every update and
+--     remove). `account_id` appears in exactly two places in src/, the INSERT field maps in
+--     take_top_ground_item and grant_item, and NEITHER is a condition. This is the hot one of the pair:
+--     player_items is written on every item move, mint, split, durability tick and sale, and each of
+--     those writes maintains a b-tree that nothing reads.
+--
+--   idx_character_spells_account   ON character_spells(account_id)
+--     The only read filters on `character_id` (world_runtime's load_character_spells, loading a
+--     character's spell book); the only delete addresses `id` in the same function; `account_id` appears
+--     only in grant_spell's INSERT.
+--
+-- THE TWO THAT EARN THEIR PLACE STAY, and they are the evidence this was measured rather than decided:
+-- idx_characters_account is used by the character list and the per-account cap (loginserver/accounts.cpp
+-- characters_of / create_character_verdict / resolve_enter_game / delete_character, and world_runtime's
+-- handle_world_enter), and
+-- idx_player_items_character serves the inventory load above. The rule caught the difference between an
+-- index on `account_id` and an index on `character_id` on the very same table.
+--
+-- CITED BY FUNCTION AND NOT BY LINE ON PURPOSE: src/server/world_runtime.cpp is being split as part of
+-- the same cleanup effort (design/plans/cleanup_backlog.md section 3a) and went from 16,029 lines to
+-- 14,544 while this file was being written. A line number here would have been stale before it was
+-- committed.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 2. WHY THIS NEEDS NO COORDINATED DEPLOY. No code anywhere can name an index - not through this access
+-- layer, and there is no raw SQL outside it - so an index is invisible to every binary ever built. An old
+-- binary against a database that has had these dropped behaves identically; a new binary against a
+-- database that still has them behaves identically. This is the property 0078 protected its retired
+-- COLUMNS for, and it is free here because a column has a name a reader can ask for and an index does
+-- not. A dropped index is also one CREATE INDEX line away from returning, so the day a genuine
+-- by-account query exists it should be indexed then, against that query.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 3. MEASURED, NOT ASSUMED. Both statements were run against a checkpointed snapshot of the live
+-- bin/server/data/player.db, taken through its -wal sidecar via the SQLite backup API (the main file is
+-- months stale - a plain copy would have proved nothing). Run with `PRAGMA foreign_keys = ON` and both
+-- statements inside one transaction, as database::apply_migrations applies them. Both succeeded; row
+-- counts unchanged on all five tables (21 accounts, 28 characters, 21 character_position, 77
+-- player_items, 108 character_spells); `PRAGMA integrity_check` ok and `PRAGMA foreign_key_check` empty;
+-- the surviving indexes are idx_characters_account and idx_player_items_character. Measured under SQLite
+-- 3.50.4 against the 3.53.2 the server vendors - stated because it is a difference, though DROP INDEX
+-- long predates both.
+
+DROP INDEX idx_player_items_account;
+DROP INDEX idx_character_spells_account;

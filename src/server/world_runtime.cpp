@@ -5793,6 +5793,19 @@ double world_runtime::status_protection_scale(const std::vector<active_status>& 
 {
 	namespace game = hb::shared::game;
 
+	// THE ONE-ASPECT FORM IS THE SET FORM WITH ONE MEMBER, so there is one composition rule and one walk
+	// rather than two that can drift. The set is a small stack struct that never allocates, built per call
+	// at the three melee sites, which is nothing beside the status walk it then does.
+	game::aspect_set carried;
+	carried.add(aspect);
+	return status_protection_scale(statuses, carried);
+}
+
+double world_runtime::status_protection_scale(const std::vector<active_status>& statuses,
+                                              const hb::shared::game::aspect_set& carried) const
+{
+	namespace game = hb::shared::game;
+
 	// EACH PROTECTION TAKES ITS SHARE OF WHAT THE ONE BEFORE IT LEFT, so what they let through MULTIPLIES
 	// rather than what they stop adding up. Two 30s leave 0.49 of the hit, not 0.40, and two 60s leave 0.16
 	// rather than turning into an immunity neither row asked for. A protection of 100 leaves exactly 0.0
@@ -5802,12 +5815,20 @@ double world_runtime::status_protection_scale(const std::vector<active_status>& 
 	// this function needs how much GETS THROUGH. Clamped per row before the subtraction so an entry the
 	// catalog somehow admitted out of range cannot make a factor negative and flip the sign of a hit.
 	//
-	// ONE ASPECT AT A TIME, and a pass asks once per aspect it carries. A bow shot is {physical, arrow}, so
-	// it asks for `physical` and for `arrow` and multiplies the two answers - which composes protections
-	// across aspects by the same multiplied-remainders rule they already compose by within one aspect, so
-	// there is ONE composition rule in the system rather than two, and the order the aspects are asked in
-	// cannot matter. The MODIFIER LIST IS SPARSE: a status with no entry for this aspect protects against
-	// nothing here, which is why the inner loop simply skips rather than defaulting.
+	// ONE PASS OVER THE STATUSES, ASKING MEMBERSHIP RATHER THAN EQUALITY, and that is the same answer as
+	// asking once per aspect and multiplying. A bow shot is {physical, arrow}: a modifier row keys on
+	// EXACTLY ONE aspect, so it can match at most one member of the set and is folded at most once
+	// whichever way the question is put. Composing across aspects therefore uses the same
+	// multiplied-remainders rule they already compose by WITHIN one aspect - so there is ONE composition
+	// rule in the system rather than two, and the order the aspects are carried in cannot matter.
+	//
+	// A SPELL'S SET COMES FROM world.db 0111 (spell_service's aspect_closure, computed at load), so
+	// Lightning Bolt asks `magic`, `air` and `electric` in this single walk and a Lightning Protection row
+	// on `electric` needs no code to be written for it. NOTHING HERE WALKS A PARENT - the closure already
+	// did, once, at boot.
+	//
+	// The MODIFIER LIST IS SPARSE: a status with no entry for any carried aspect protects against nothing
+	// here, which is why the inner loop simply skips rather than defaulting.
 	double scale = 1.0;
 	for (const active_status& live : statuses)
 	{
@@ -5818,7 +5839,7 @@ double world_runtime::status_protection_scale(const std::vector<active_status>& 
 		}
 		for (const status_effect_definition::damage_modifier& modifier : def->damage_modifiers)
 		{
-			if (modifier.aspect != aspect)
+			if (!carried.contains(modifier.aspect))
 			{
 				continue;
 			}
@@ -5868,6 +5889,18 @@ double world_runtime::status_damage_output_scale(const std::vector<active_status
 {
 	namespace game = hb::shared::game;
 
+	// The one-aspect form, exactly as on the protection side: one composition rule, one walk, and the
+	// three melee sites keep naming their constant instead of building a set at the call site.
+	game::aspect_set carried;
+	carried.add(aspect);
+	return status_damage_output_scale(statuses, carried);
+}
+
+double world_runtime::status_damage_output_scale(const std::vector<active_status>& statuses,
+                                                 const hb::shared::game::aspect_set& carried) const
+{
+	namespace game = hb::shared::game;
+
 	// THE MIRROR OF status_protection_scale ABOVE, walking the same sparse list on the same key and
 	// reading the OTHER column. Protection asks what a pass arriving at this entity is reduced to; this
 	// asks what a pass this entity DEALS is multiplied by, which is Berserk (spells.md 4.50 item 18).
@@ -5878,9 +5911,15 @@ double world_runtime::status_damage_output_scale(const std::vector<active_status
 	// one live damage number moves. That identity is the acceptance test for the whole change and is
 	// pinned by self_test_damage_output_composition.
 	//
-	// SPARSE, SO NO ENTRY MEANS NO CHANGE. A status with no modifier row for this aspect contributes
-	// nothing, which is why the inner loop skips rather than defaulting - the same contract the protection
-	// walk relies on, and the reason a Berserk row on `physical` cannot touch a spell.
+	// SPARSE, SO NO ENTRY MEANS NO CHANGE. A status with no modifier row for any carried aspect
+	// contributes nothing, which is why the inner loop skips rather than defaulting - the same contract
+	// the protection walk relies on, and the reason a Berserk row on `physical` cannot touch a spell.
+	//
+	// THAT REASON SURVIVED THE SET (world.db 0111). A cast now asks its whole closure rather than a bare
+	// `magic`, so the question "can Berserk reach a spell" is answered by the DATA rather than by this
+	// loop: no seeded spell declares `physical` or anything under it, so no cast's set contains it.
+	// self_test_seeded_aspect_sets asserts that negative directly, because widening the key is exactly the
+	// change that could have handed every mage a berserker's damage without a symptom anyone would notice.
 	//
 	// NOT CLAMPED, and the asymmetry with the protection walk above is deliberate. A protection is a
 	// remainder and must stay inside 0..1 or a hit changes sign; an output factor has no upper bound
@@ -5897,7 +5936,7 @@ double world_runtime::status_damage_output_scale(const std::vector<active_status
 		}
 		for (const status_effect_definition::damage_modifier& modifier : def->damage_modifiers)
 		{
-			if (modifier.aspect != aspect)
+			if (!carried.contains(modifier.aspect))
 			{
 				continue;
 			}
@@ -9831,13 +9870,18 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 			// unchanged and is still the rule: output scale -> splash percentage -> graze -> the victim's
 			// protection. Four independent statements, outermost first, none competing for the same job.
 			//
-			// `magic`, BECAUSE EVERY DAMAGING SPELL IS `magic` AND NOTHING ELSE TODAY - the same constant
-			// the protection walk four lines down already uses, and for the same reason: one code path
-			// resolves them all, so the aspect is a constant here and not a lookup. Berserk is a row on
-			// `physical`, so it deliberately does NOT reach this line - "a power up support spell for melee
-			// players" is delivered by the aspect key, not by melee-only code.
-			const double output_scale =
-				status_damage_output_scale(caster.statuses, hb::shared::game::damage_type::magic);
+			// THE SPELL'S OWN ASPECT SET, not a bare `magic` (world.db 0111; spells.md 4.63). It is the
+			// CLOSURE spell_service computed at load - the declared aspect, its ancestors through the
+			// forest, and `magic` because the pass was cast - so Lightning Bolt asks {magic, air,
+			// electric} here and Magic Missile asks {magic, energy} with no `air` in it at all. It comes
+			// off pending.spell, which is the resolve-time COPY, so a content edit mid-flight cannot
+			// change what a cast in the air carries.
+			//
+			// BERSERK STILL DOES NOT REACH THIS LINE, and now the DATA says so rather than the constant:
+			// its row keys on `physical` and no spell declares `physical` or anything under it, so no
+			// cast's set contains it. "A power up support spell for melee players" is still delivered by
+			// the aspect key and not by melee-only code.
+			const double output_scale = status_damage_output_scale(caster.statuses, spell.aspects);
 			const int rolled_output = scale_damage_output(rolled, output_scale);
 			const int splashed = application.direct
 				                     ? rolled_output
@@ -9864,12 +9908,17 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 			// spell changes, which is why it is flagged rather than merely written.
 			const std::vector<active_status>& victim_statuses =
 				victim_player != nullptr ? victim_player->statuses : victim_npc->statuses;
-			// EVERY DAMAGING SPELL IS `magic` AND NOTHING ELSE TODAY. One code path resolves them all, so a
-			// fire spell and an ice spell are indistinguishable here - the aspect is a constant, not a
-			// lookup, until it arrives as DATA on the spell or outcome row (shared/game/damage.h). The
-			// three melee sites are the `physical` half of the same split and do not name an aspect yet.
-			const double magic_scale =
-				status_protection_scale(victim_statuses, hb::shared::game::damage_type::magic);
+			// THE SAME SET THE OUTPUT SCALE ASKED, on the other side of the blow (world.db 0111). A fire
+			// spell and an ice spell are no longer indistinguishable here: each carries what its row
+			// declares plus what the forest adds, so a future Fire Protection is ONE seed row on `fire`
+			// and correctly reduces every spell under it without having been written knowing which. Magic
+			// Protection keeps catching everything cast, through `magic`, exactly as before.
+			//
+			// THE VARIABLE KEEPS ITS NAME. It is `magic_scale` in this function's log line, in
+			// announce_immune's contract and in the field tick's mirror of it, and renaming it here alone
+			// would only make the four read as different quantities. What it means is unchanged: the
+			// remainder this victim's wards leave of THIS pass.
+			const double magic_scale = status_protection_scale(victim_statuses, spell.aspects);
 			const bool immune = !resisted && magic_scale <= 0.0;
 			const int amount = protection_scaled_damage(grazed, magic_scale);
 			// EXPERIENCE is a property of the PAYLOAD, not of the spell: 1999 paid it for the aimed
@@ -10062,8 +10111,9 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 			// no damage row - which nothing seeds today and nothing forbids - would compute it never. So the
 			// question is asked where it is answered, and this branch is correct on its own.
 			//
-			// `magic`, for the same reason the damage arithmetic gives: one code path resolves every spell, so
-			// the aspect is a constant here rather than a lookup until it arrives as data (damage.h).
+			// THE SPELL'S ASPECT SET, for the same reason the damage arithmetic gives and read from the
+			// same place (world.db 0111). A rider and the damage beside it must be judged by the same
+			// wards or the gate this branch exists to close reopens on one ordinal and not the other.
 			//
 			// --- AND IT STOPS AFFLICTIONS ONLY. A WARD IS NOT A WALL AGAINST YOUR OWN ALLIES ---
 			//
@@ -10080,8 +10130,7 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 			// hurt its subject" already has ONE answer in this server (safe attack mode asks it), and asking
 			// it a second way here is how the two start disagreeing.
 			const bool affliction = outcome_harms_subject(outcome.kind, !status->positive);
-			const double magic_scale =
-				status_protection_scale(list, hb::shared::game::damage_type::magic);
+			const double magic_scale = status_protection_scale(list, spell.aspects);
 			if (affliction && protection_blocks_status(magic_scale))
 			{
 				// IMMUNE, NOT RESISTED, and the client draws the difference. announce_resisted would say the
@@ -11027,6 +11076,10 @@ std::size_t world_runtime::place_ground_field(client_session& caster, const spel
 	field.spell_id = spell.id;
 	field.spell_name = spell.spell_name;
 	field.element = spell.element;
+	// AND ITS ASPECT SET, snapshotted beside the element rather than looked up per tick (world.db 0111).
+	// The two are not the same thing and are allowed to disagree: `element` is the five-code DISPLAY value
+	// that picks the damage number's ink, and this is what the wards on whoever is standing here judge.
+	field.aspects = spell.aspects;
 	field.field_group = outcome.field_group;
 	field.tick_interval = static_cast<double>(outcome.tick_ms) / milliseconds_per_second;
 	// THE THREE SNAPSHOTS, and they are the reason this struct is self-contained. The caster may log out
@@ -11360,8 +11413,10 @@ void world_runtime::apply_field_cell_tick(const ground_field& field, const groun
 							direct ? rolled : splash_scaled_magnitude(rolled, outcome.splash_damage_pct);
 						const std::vector<active_status>& victim_statuses =
 							victim_player != nullptr ? victim_player->statuses : victim_npc->statuses;
-						const double magic_scale =
-							status_protection_scale(victim_statuses, game::damage_type::magic);
+						// THE FIELD'S SNAPSHOT SET, not a bare `magic` (world.db 0111). Read off the field
+						// rather than out of the catalog for the same reason its payload is: the placing
+						// spell may have been rebuilt, or gone, since the wall was laid.
+						const double magic_scale = status_protection_scale(victim_statuses, field.aspects);
 						const bool immune = !resisted && magic_scale <= 0.0;
 						const int amount = protection_scaled_damage(splashed, magic_scale);
 						// --- CRIMINAL BRANDING: WE BRAND ON THE KILL, AND A FIELD ADDS NO CODE FOR IT ---
@@ -11548,7 +11603,10 @@ void world_runtime::apply_field_cell_tick(const ground_field& field, const groun
 						// including why `absolute_magic_protection` would otherwise refuse its own renewal, is
 						// on the beat resolver's gate.
 						const bool affliction = outcome_harms_subject(outcome.kind, !status->positive);
-						const double magic_scale = status_protection_scale(list, game::damage_type::magic);
+						// The field's snapshot set, exactly as the damage case above - a rider and the
+						// damage beside it are judged by the same wards or the gate reopens on one
+						// ordinal and not the other (world.db 0111).
+						const double magic_scale = status_protection_scale(list, field.aspects);
 						if (affliction && protection_blocks_status(magic_scale))
 						{
 							// --- REFUSED, RECORDED, AND SILENT ON THE WIRE (user, 2026-09-08) ---
@@ -12205,11 +12263,16 @@ void world_runtime::tick_status_effects(double now)
 		// the moment the ward drops. Removing it would make every protection a cleanse, and cleansing is
 		// Cancellation's job.
 		//
-		// `magic` IS A CONSTANT HERE, exactly as it is at the three damage sites, and for the same reason: a
-		// tick inherits no aspect of its own today. When an aspect SET arrives on the status row (4.63) a
-		// poison carrying {earth, poison} and no `magic` will correctly walk straight past a magic ward, and
-		// nothing on this line needs revisiting for it. Nothing today slips past: every periodic status in
-		// the catalogue (poison, burn) is applied only through a spell outcome.
+		// `magic` IS STILL A CONSTANT HERE, AND IT IS NOW THE ONLY DAMAGE SITE WHERE IT IS. The spell sites
+		// took the aspect SET when world.db 0111 landed; this one deliberately did not, because a STATUS
+		// carries no aspect of its own - `status_effects` has no aspect column and 0111 added none, so
+		// there is nothing to read and inventing one here would be code deciding a schema question. A tick
+		// inherits nothing from the spell that applied it either: the status outlives the cast.
+		//
+		// When the aspect set reaches the STATUS row (4.63, a later phase) a poison carrying {earth,
+		// poison} and no `magic` will correctly walk straight past a magic ward, and nothing on this line
+		// needs revisiting for it - only the value it is handed. Nothing slips past today: every periodic
+		// status in the catalogue (poison, burn) is applied only through a spell outcome.
 		//
 		// COMPUTED LAZILY AND ONCE, on the first tick that actually comes due, because the overwhelmingly
 		// common case is a sweep over an entity carrying a ward or a chill and no periodic status at all -

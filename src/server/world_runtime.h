@@ -440,6 +440,14 @@ private:
 		int spell_id = 0;
 		std::string spell_name;    // internal name, for the log line
 		int element = 0;           // hb::shared::game::damage_element, stamped onto every spell_hit
+		// WHAT EVERY TICK OF THIS FIELD CARRIES (world.db 0111; spells.md 4.63) - the placing spell's
+		// closure, and a FOURTH SNAPSHOT for exactly the reasons the other three are snapshots: a content
+		// edit can rebuild the catalog under a field that has 25 seconds left to burn, and the honest
+		// semantics is that the field goes on being what it was placed as. Not derivable from `element`
+		// beside it, which is a lossy five-code display value the two deliberately disagree with (0111
+		// section 6); not derivable from `spell_id` either, because that is the id the catalog held at
+		// placement and a reseed can move it.
+		hb::shared::game::aspect_set aspects = hb::shared::game::cast_aspect_floor();
 		int field_group = 0;       // the (map, tile, field_group) "one per tile" key
 		double tick_interval = 0.0; // seconds, from the placement row's tick_ms
 		stat_block caster_stats;                              // snapshot: the field's power was set at placement
@@ -2071,7 +2079,11 @@ private:
 	//
 	// A PASS CARRYING SEVERAL ASPECTS asks once per aspect and multiplies the answers (a bow shot is
 	// {physical, arrow}); see shared/game/damage.h for why a pass carries a set and why an ELEMENTAL
-	// pairing is a second pass rather than a third aspect.
+	// pairing is a second pass rather than a third aspect. THAT IS WHAT THE aspect_set OVERLOAD BELOW
+	// DOES, and it is one walk rather than N: a modifier row keys on exactly ONE aspect, so a row can
+	// match at most one member of the set and folding every matching row in a single pass is the same
+	// product, in the same order-independent way, as asking once per aspect. The single-aspect form is
+	// the same call with a one-member set and is what the three melee sites use.
 	//
 	// PROTECTIONS COMPOSE BY MULTIPLYING WHAT THEY LET THROUGH, and adding them was considered and
 	// rejected. Two 60s ADDED give 120 - immune, and then some, from two rows neither of which was meant
@@ -2084,6 +2096,10 @@ private:
 	//
 	// The four wards share exclusive_group 1, so two magic protections cannot co-exist TODAY - but 4.50
 	// adds more statuses and this rule deliberately does not depend on that staying true.
+	[[nodiscard]] double status_protection_scale(const std::vector<active_status>& statuses,
+	                                             const hb::shared::game::aspect_set& carried) const;
+	// The one-aspect form: exactly the call above with a single-member set. Kept because a melee swing
+	// names a constant and reads better saying so than building a set at the call site.
 	[[nodiscard]] double status_protection_scale(const std::vector<active_status>& statuses,
 	                                             hb::shared::game::damage_type aspect) const;
 	// Fold one authored protection percentage into the running remainder. PURE and static, so the
@@ -2157,6 +2173,13 @@ private:
 	// one winning - and unlike defense_bonus, which sums because it is a quantity in armour's own unit.
 	// Nothing composes today (Berserk is one status and cannot stack with itself), and that is a reason
 	// to keep the rule simple rather than a reason to special-case it.
+	//
+	// THE aspect_set FORM IS WHAT A CAST USES, since world.db 0111 gave every spell a real set. THAT DOES
+	// NOT LET BERSERK REACH A SPELL: its row keys on `physical`, and no seeded spell declares `physical`
+	// or anything under it, so a cast's set never contains it (self_test_seeded_aspect_sets asserts that
+	// negative, because the widening is exactly the change that could have broken it).
+	[[nodiscard]] double status_damage_output_scale(const std::vector<active_status>& statuses,
+	                                                const hb::shared::game::aspect_set& carried) const;
 	[[nodiscard]] double status_damage_output_scale(const std::vector<active_status>& statuses,
 	                                                hb::shared::game::damage_type aspect) const;
 	// Fold one authored damage factor into the running product. PURE, so the composition is checkable

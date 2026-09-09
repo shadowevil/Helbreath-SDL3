@@ -479,6 +479,22 @@ bool run_self_test(const map_service& maps, const spell_service& spells)
 	// firework (spells.md 4.50 item 4).
 	check(spell_service::self_test_outcome_validator(), "spell outcome boot validator table");
 
+	// THE ASPECT FOREST'S CLOSURE (world.db 0111; spells.md 4.63). Three things it pins are invisible from
+	// a running game and every one of them fails in the direction of a pass: that `electric` reaches
+	// `air`, that a hostile `aspects.parent_id` chain TERMINATES rather than hanging the boot loop, and
+	// that a world.db with neither table degrades to exactly {magic}. A closure that quietly stopped
+	// walking would leave Magic Protection working - `magic` is added unconditionally - and would only
+	// surface the day a Lightning Protection row failed to reduce Lightning Bolt, which is a row nobody
+	// has written yet.
+	check(spell_service::self_test_aspect_closure(), "spell aspect forest closure and its bounds");
+
+	// AND THE SHIPPED ROWS, read from the catalog rather than restated. The one that matters most is a
+	// NEGATIVE: magic_missile must carry no `air`, while `spells.element` still reads 2 for it - 0111
+	// leaves the column alone deliberately, so the two DISAGREE by design and the aspect set is
+	// authoritative. A later tidy-up that derived the set from `element` would compile, pass every other
+	// check, and put `air` back on five energy spells.
+	check(spell_service::self_test_seeded_aspect_sets(spells), "seeded spell aspect sets");
+
 	// DOES A SEEDED COLUMN REACH THE CLIENT AT ALL? The status cache row's projection, driven with
 	// synthetic world.db records, end to end: record -> cache row -> canonical blob -> parsed row.
 	//

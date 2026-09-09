@@ -1107,6 +1107,151 @@ bool spell_service::load(hb::shared::db::database& world)
 		m_spells.emplace(spell.id, std::move(spell));
 	}
 
+	// --- THE ASPECT FOREST AND EVERY SPELL'S CLOSURE (world.db 0111; design/plans/spells.md 4.63) ---
+	//
+	// READ AFTER THE SPELLS because `spell_aspects` attaches to one of them, exactly as the damage
+	// modifiers attach to a status and are read after the status catalogue.
+	//
+	// TOLERANT OF BOTH TABLES BEING ABSENT, by the same rule and for the same reason as
+	// status_effect_damage_modifiers above: on a world.db older than 0111 the selects prepare nothing and
+	// yield no rows, every spell keeps the cast_aspect_floor() default of {magic}, and that is precisely
+	// the behaviour the game had before the forest existed. The failure direction is "the forest does
+	// nothing", never "every spell is suddenly electric".
+	std::size_t dropped_aspects = 0;
+	for (const hb::shared::db::row& record : world.select("aspects", {}, {}))
+	{
+		const int id = static_cast<int>(cell_int(record, "id"));
+		if (id <= static_cast<int>(game::damage_type::none))
+		{
+			// `none` is reserved everywhere in this schema and is never a row; a code at or below it names
+			// no aspect a pass could carry, so the node would sit in the forest matching nothing.
+			++dropped_aspects;
+			continue;
+		}
+		aspect_node node;
+		node.internal_name = cell_text(record, "internal_name");
+		// NULL READS AS 0 AND 0 IS A ROOT, and the coincidence with damage_type::none is correct rather
+		// than lucky: an aspect whose parent is "none" has no parent.
+		node.parent_id = static_cast<int>(cell_int(record, "parent_id"));
+		m_aspects.emplace(id, std::move(node));
+	}
+	if (dropped_aspects > 0)
+	{
+		log::warning("spells: dropped {} aspect row(s) with an id at or below 'none' - a code of 0 names no "
+		             "aspect a damage pass could carry",
+		             dropped_aspects);
+	}
+	// THE CYCLE CHECK, RUN ONCE OVER THE TABLE rather than once per spell. A cycle is a property of the
+	// FOREST, so this is where it can be named; the closure walk below is depth-bounded anyway and would
+	// merely terminate quietly. SQLite refuses self-parenting with a CHECK but cannot express "no cycles",
+	// which is the whole reason both halves exist.
+	for (const auto& [id, node] : m_aspects)
+	{
+		int current = node.parent_id;
+		int depth = 0;
+		bool dangling = false;
+		while (current > static_cast<int>(game::damage_type::none) && depth < max_aspect_parent_depth)
+		{
+			const auto parent = m_aspects.find(current);
+			if (parent == m_aspects.end())
+			{
+				dangling = true;
+				break;
+			}
+			current = parent->second.parent_id;
+			++depth;
+		}
+		if (dangling)
+		{
+			log::warning("spells: aspect '{}' (id {}) names a parent chain reaching id {}, which is not in "
+			             "the forest - the ancestors past it are lost, so a modifier row on one of them "
+			             "will not catch this aspect. SQLite's foreign key should have refused this",
+			             node.internal_name, id, current);
+		}
+		else if (depth >= max_aspect_parent_depth)
+		{
+			log::warning("spells: aspect '{}' (id {}) has a parent chain deeper than {} - either the forest "
+			             "grew past what this loader walks, or aspects.parent_id holds a CYCLE. The walk is "
+			             "bounded so this cannot hang the boot, but the ancestors past the bound are not "
+			             "carried (design/plans/spells.md 4.63)",
+			             node.internal_name, id, max_aspect_parent_depth);
+		}
+	}
+
+	// WHAT EACH SPELL DECLARES - one row per spell today, and many-to-many by construction, so this is a
+	// list per spell rather than a single value. The CLOSURE of it is what gets stored.
+	std::unordered_map<int, std::vector<int>> declared_by_spell;
+	std::size_t dropped_spell_aspects = 0;
+	for (const hb::shared::db::row& record : world.select("spell_aspects", {}, {}))
+	{
+		const int spell_id = static_cast<int>(cell_int(record, "spell_id"));
+		const int aspect_id = static_cast<int>(cell_int(record, "aspect_id"));
+		if (m_spells.find(spell_id) == m_spells.end())
+		{
+			// a declaration for a spell that is not in the catalog carries nothing; SQLite's foreign key
+			// already forbids it, so this is a completeness check rather than an expected path.
+			++dropped_spell_aspects;
+			continue;
+		}
+		if (m_aspects.find(aspect_id) == m_aspects.end())
+		{
+			// AND AN ASPECT THE FOREST DOES NOT HOLD IS DROPPED RATHER THAN CARRIED, which is the one
+			// judgement call in this block. Carrying it would put a code with no parent into the set, so a
+			// modifier row on its element would silently stop matching - a protection that works for five
+			// spells and not the sixth. Dropping it means the spell falls back to {magic}, which is the
+			// same safe direction the whole block takes.
+			++dropped_spell_aspects;
+			continue;
+		}
+		declared_by_spell[spell_id].push_back(aspect_id);
+	}
+	if (dropped_spell_aspects > 0)
+	{
+		log::warning("spells: dropped {} spell_aspects row(s) - an unknown spell_id, or an aspect_id the "
+		             "forest does not hold. Neither can resolve to anything at hit time",
+		             dropped_spell_aspects);
+	}
+	const std::vector<int> nothing_declared;
+	std::size_t spells_with_aspects = 0;
+	for (auto& [spell_id, spell] : m_spells)
+	{
+		const auto declared = declared_by_spell.find(spell_id);
+		const std::vector<int>& list =
+			declared != declared_by_spell.end() ? declared->second : nothing_declared;
+		// COMPUTED ONCE, HERE, AND NEVER AGAIN. This is the whole of the forest's cost: after this line no
+		// damage path walks a parent, asks the database, or does anything but a membership test.
+		spell.aspects = aspect_closure(m_aspects, list);
+		if (!list.empty())
+		{
+			++spells_with_aspects;
+		}
+		// A DECLARED ASPECT THAT DID NOT SURVIVE THE CLOSURE means the set overflowed, which cannot happen
+		// on any seeded row (the deepest set is three of eight) and would silently narrow a protection if
+		// it ever did. Said out loud rather than left to be discovered as a ward that stopped working.
+		for (const int aspect_id : list)
+		{
+			if (!spell.aspects.contains(static_cast<game::damage_type>(aspect_id)))
+			{
+				log::warning("spells: '{}' (id {}) declares aspect {} but the pass set is full at {} - the "
+				             "aspect is NOT carried and a modifier row keyed on it will not catch this "
+				             "spell (hb::shared::game::max_pass_aspects)",
+				             spell.spell_name, spell.id, aspect_id, game::max_pass_aspects);
+			}
+		}
+	}
+	if (m_aspects.empty())
+	{
+		log::warning("spells: world.db has no aspect forest - every spell carries {{magic}} alone, exactly "
+		             "as it did before world.db 0111, and a modifier row on any other aspect is unreachable "
+		             "until that migration is applied (design/plans/spells.md 4.63)");
+	}
+	else
+	{
+		log::info("spells: aspect forest holds {} node(s); {} of {} spell(s) declare one, and every cast "
+		          "carries {{magic}} on top of its closure",
+		          m_aspects.size(), spells_with_aspects, m_spells.size());
+	}
+
 	// KEEP EVERY SET, not just the ones a spell claimed. A field's payload set is deliberately owned by no
 	// spell - it is named by a place_field ROW - so it would otherwise be dropped on the floor here along
 	// with the loader's local. Moved rather than copied: `outcomes_by_set` is not read again below.
@@ -1160,6 +1305,42 @@ bool spell_service::load(hb::shared::db::database& world)
 	          m_statuses.size(), strings,
 	          dropped_outcomes != 0 ? " - SOME OUTCOME ROWS WERE DROPPED (see the warnings above)" : "");
 	return true;
+}
+
+// THE CLOSURE - declared in spell_service.h, which carries the full note on what it is and why it is a
+// pure static. Kept small on purpose: everything that could go wrong with the forest is reported by the
+// loader, and this function's only job is to be correct and to terminate.
+hb::shared::game::aspect_set spell_service::aspect_closure(
+	const std::unordered_map<int, aspect_node>& forest, const std::vector<int>& declared)
+{
+	namespace game = hb::shared::game;
+
+	// `magic` FIRST AND UNCONDITIONALLY - world.db 0111 keeps it out of `spell_aspects` because every row
+	// in `spells` is cast, so seeding it would state a constant sixty-four times. An empty declared set
+	// therefore returns exactly cast_aspect_floor(), which is the unmigrated answer and a correct one.
+	game::aspect_set carried = game::cast_aspect_floor();
+	for (const int start : declared)
+	{
+		int current = start;
+		// BOUNDED, AND THAT IS THE WHOLE POINT OF THE LOOP SHAPE. `add` already de-duplicates, so a cycle
+		// adds nothing new after its first lap and the bound is what ends it; a chain deeper than the
+		// bound loses only the ancestors past it, which the loader has already warned about by name.
+		for (int depth = 0; depth < max_aspect_parent_depth; ++depth)
+		{
+			if (current <= static_cast<int>(game::damage_type::none))
+			{
+				break; // a root's parent, or a NULL that read as 0
+			}
+			carried.add(static_cast<game::damage_type>(current));
+			const auto node = forest.find(current);
+			if (node == forest.end())
+			{
+				break; // dangling: the ancestors that ARE reachable are still the truth about the pass
+			}
+			current = node->second.parent_id;
+		}
+	}
+	return carried;
 }
 
 const spell_definition* spell_service::definition_of(int spell_id) const
@@ -1327,6 +1508,230 @@ bool spell_service::self_test_outcome_validator()
 	check(!sound(conjure), "validator: summon without a creature_id is dropped");
 	conjure.creature_id = 7;
 	check(sound(conjure), "validator: summon naming a creature is accepted");
+
+	return check.ok();
+}
+
+bool spell_service::self_test_aspect_closure()
+{
+	namespace game = hb::shared::game;
+
+	hb::shared::util::self_test_checks check;
+
+	const auto code = [](game::damage_type aspect) { return static_cast<int>(aspect); };
+
+	// THE SEEDED FOREST, restated as a fixture rather than read from a database, because the three
+	// properties below have to hold for ANY forest and the shipped rows are asserted separately by
+	// self_test_seeded_aspect_sets. Nothing here claims to be the seed.
+	const std::unordered_map<int, aspect_node> forest = {
+		{code(game::damage_type::earth), {"earth", 0}},
+		{code(game::damage_type::air), {"air", 0}},
+		{code(game::damage_type::fire), {"fire", 0}},
+		{code(game::damage_type::water), {"water", 0}},
+		{code(game::damage_type::physical), {"physical", 0}},
+		{code(game::damage_type::magic), {"magic", 0}},
+		{code(game::damage_type::poison), {"poison", code(game::damage_type::earth)}},
+		{code(game::damage_type::electric), {"electric", code(game::damage_type::air)}},
+		{code(game::damage_type::energy), {"energy", code(game::damage_type::magic)}},
+		{code(game::damage_type::burn), {"burn", code(game::damage_type::fire)}},
+		{code(game::damage_type::ice), {"ice", code(game::damage_type::water)}},
+	};
+
+	// --- THE CLOSURE ITSELF, AND `electric` IS THE CASE 4.63 IS WRITTEN AROUND ---
+	//
+	// A walk that stopped at the declared aspect would still let Magic Protection work, because `magic` is
+	// added unconditionally, so the only symptom would be a Lightning Protection row that fails to reduce
+	// Lightning Bolt - a row nobody has written yet. It is not decidable from a running game.
+	const game::aspect_set lightning = aspect_closure(forest, {code(game::damage_type::electric)});
+	check(lightning.contains(game::damage_type::electric) &&
+	          lightning.contains(game::damage_type::air) && lightning.contains(game::damage_type::magic),
+	      "aspect closure: a declared `electric` carries {magic, air, electric}");
+	check(lightning.size() == 3, "aspect closure: `electric` carries those three and nothing else");
+
+	// AND THE HALF THAT PROVES THE FOREST IS DOING WORK: Magic Missile declares `energy` and must carry NO
+	// `air` at all. Before 0111 it was element 2 (air) and indistinguishable from Lightning Bolt, which is
+	// the exact ambiguity that made "all electric spells" unanswerable.
+	const game::aspect_set missile = aspect_closure(forest, {code(game::damage_type::energy)});
+	check(missile.contains(game::damage_type::energy) && missile.contains(game::damage_type::magic),
+	      "aspect closure: a declared `energy` carries {magic, energy}");
+	check(!missile.contains(game::damage_type::air),
+	      "aspect closure: an energy spell carries no `air` - the re-classification 4.63 is named for");
+
+	// A ROOT DECLARES ITSELF AND STOPS. `fire` has no parent, so a bare fire spell is {magic, fire} and
+	// must not pick up `burn` - a parent catches its children, never the other way round.
+	const game::aspect_set fire = aspect_closure(forest, {code(game::damage_type::fire)});
+	check(fire.contains(game::damage_type::fire) && fire.contains(game::damage_type::magic),
+	      "aspect closure: a declared root carries itself and `magic`");
+	check(!fire.contains(game::damage_type::burn),
+	      "aspect closure: a parent does not inherit its children - `fire` is not `burn`");
+
+	// TWO DECLARED FLAVOURS, which no row seeds today and the table is shaped to allow (PRIMARY KEY on the
+	// pair, no uniqueness on spell_id). Pinned because the day it is seeded it must already work.
+	const game::aspect_set both =
+		aspect_closure(forest, {code(game::damage_type::electric), code(game::damage_type::burn)});
+	check(both.contains(game::damage_type::air) && both.contains(game::damage_type::fire) &&
+	          both.contains(game::damage_type::electric) && both.contains(game::damage_type::burn),
+	      "aspect closure: two declared aspects each contribute their own ancestors");
+	check(both.size() == 5, "aspect closure: two flavours compose without duplicating `magic`");
+
+	// --- ABSENT TABLES DEGRADE TO {magic}, WHICH IS TODAY'S BEHAVIOUR AND MUST STAY EXACT ---
+	const std::unordered_map<int, aspect_node> no_forest;
+	check(aspect_closure(no_forest, {}).size() == 1 &&
+	          aspect_closure(no_forest, {}).contains(game::damage_type::magic),
+	      "aspect closure: no forest and no declaration is exactly {magic}");
+	check(aspect_closure(forest, {}).size() == 1,
+	      "aspect closure: a spell with no spell_aspects row is exactly {magic}");
+	// AND A DECLARATION WITH NO FOREST still carries what it declared. This is the half-migrated shape -
+	// `spell_aspects` present, `aspects` empty - and losing the declared aspect here would be worse than
+	// losing its ancestors, because it is the one thing the row actually says.
+	const game::aspect_set orphan = aspect_closure(no_forest, {code(game::damage_type::electric)});
+	check(orphan.contains(game::damage_type::electric) && orphan.contains(game::damage_type::magic) &&
+	          orphan.size() == 2,
+	      "aspect closure: a declared aspect with no forest still carries itself and `magic`");
+
+	// --- A HOSTILE PARENT CHAIN TERMINATES, and nothing but this can tell whether it does ---
+	//
+	// SQLite refuses self-parenting with a CHECK and cannot express "no cycles" in one, so no seeded row
+	// can produce either of the two below. A walk without a bound would hang the BOOT, which is the one
+	// failure mode a self-test has to reach before a database does.
+	constexpr int hostile_a = 20;
+	constexpr int hostile_b = 21;
+	constexpr int hostile_self = 22;
+	const std::unordered_map<int, aspect_node> cycle = {
+		{hostile_a, {"a", hostile_b}},
+		{hostile_b, {"b", hostile_a}},
+		{hostile_self, {"self", hostile_self}},
+	};
+	const game::aspect_set looped = aspect_closure(cycle, {hostile_a});
+	check(looped.size() == 3, "aspect closure: a two-node cycle terminates and carries {magic, a, b}");
+	check(looped.contains(game::damage_type::magic),
+	      "aspect closure: a cycle does not cost the pass its `magic`");
+	const game::aspect_set self_parent = aspect_closure(cycle, {hostile_self});
+	check(self_parent.size() == 2, "aspect closure: a self-parent terminates and adds itself once");
+
+	// A CHAIN LONGER THAN THE BOUND, which is the honest cost of bounding it: the ancestors past the bound
+	// are not carried, and the loader has already warned by name. Asserted so the loss is a KNOWN one -
+	// the alternative is a walk that cannot be trusted to return.
+	std::unordered_map<int, aspect_node> deep;
+	constexpr int chain_base = 30;
+	constexpr int chain_length = max_aspect_parent_depth + 4; // longer than the bound, on purpose
+	for (int step = 0; step < chain_length; ++step)
+	{
+		// each links to the next; the last names a parent that does not exist, so only the bound ends it
+		deep.emplace(chain_base + step, aspect_node{"deep", chain_base + step + 1});
+	}
+	const game::aspect_set walked = aspect_closure(deep, {chain_base});
+	check(walked.size() <= game::max_pass_aspects,
+	      "aspect closure: a chain deeper than the bound cannot overflow the pass set");
+	check(walked.size() == static_cast<std::size_t>(max_aspect_parent_depth) + 1,
+	      "aspect closure: the walk stops at exactly max_aspect_parent_depth ancestors");
+
+	// --- THE SET'S OWN SEMANTICS, which the closure relies on and nothing else pins ---
+	game::aspect_set set;
+	check(set.size() == 0 && !set.contains(game::damage_type::magic),
+	      "aspect set: a fresh set is empty and carries nothing");
+	check(set.add(game::damage_type::fire) && set.size() == 1, "aspect set: add stores an aspect");
+	check(set.add(game::damage_type::fire) && set.size() == 1,
+	      "aspect set: adding the same aspect twice is a no-op, not an error");
+	check(!set.add(game::damage_type::none) && set.size() == 1,
+	      "aspect set: `none` is never carried");
+	for (std::size_t filled = set.size(); filled < game::max_pass_aspects; ++filled)
+	{
+		// codes 40+ name nothing; the set stores a code, it does not validate one
+		set.add(static_cast<game::damage_type>(40 + filled));
+	}
+	check(set.full() && set.size() == game::max_pass_aspects, "aspect set: it fills at its capacity");
+	check(!set.add(game::damage_type::ice), "aspect set: a full set REFUSES rather than overwriting");
+	check(set.add(game::damage_type::fire),
+	      "aspect set: a full set still reports an aspect it already carries");
+
+	return check.ok();
+}
+
+bool spell_service::self_test_seeded_aspect_sets(const spell_service& spells)
+{
+	namespace game = hb::shared::game;
+
+	hb::shared::util::self_test_checks check;
+
+	// A DATABASE WITHOUT THE FOREST IS BEHIND, NOT BROKEN - the same rule, and the same reason, as the
+	// Berserk half of self_test_damage_output_composition. The seed is the sql side's deliverable; failing
+	// here would make a code self-test report a deployment step. The skip is LOGGED so a run that proves
+	// nothing says so, rather than passing quietly.
+	if (spells.aspect_count() == 0)
+	{
+		log::info("self-test skip: world.db has no aspect forest (needs schema 111) - the closure rules are "
+		          "covered by self_test_aspect_closure, but nothing here read a seeded row");
+		return check.ok();
+	}
+
+	// THE THREE SETS 4.63 NAMES AS THE PROOF THE DESIGN IS RIGHT, read from the catalog rather than
+	// restated. Each names a SPELL and asks what it carries - stable in a way that naming a code is not,
+	// since world.db 0060 reseeded `spells` onto auto-increment and nothing may hardcode an id.
+	const auto carries = [&check, &spells](std::string_view spell_name, game::damage_type aspect,
+	                                       bool expected, const char* what)
+	{
+		const spell_definition* spell = spells.definition_of_name(spell_name);
+		if (spell == nullptr)
+		{
+			// a spell the catalogue does not hold is a seeding question, not a closure fault
+			log::info("self-test skip: no spell '{}' in the catalog", spell_name);
+			return;
+		}
+		check(spell->aspects.contains(aspect) == expected, what);
+	};
+
+	carries("lightning_bolt", game::damage_type::electric, true,
+	        "seeded aspects: lightning_bolt declares `electric`");
+	carries("lightning_bolt", game::damage_type::air, true,
+	        "seeded aspects: lightning_bolt inherits `air` from the forest, not from a stored row");
+	carries("lightning_bolt", game::damage_type::magic, true,
+	        "seeded aspects: lightning_bolt carries `magic` because it was cast");
+
+	// THE RE-CLASSIFICATION, AND IT IS THE ONE THAT COULD REGRESS SILENTLY. Magic Missile still reads
+	// `element` 2 (air) in the spells table - world.db 0111 section 6 leaves the column alone on purpose,
+	// because zeroing it is a CLIENT regression - so `element` and the aspect set DISAGREE here by design,
+	// and the aspect set is authoritative. A future tidy-up that derived the set from `element` would
+	// compile, pass everything else, and put `air` back on five energy spells.
+	carries("magic_missile", game::damage_type::energy, true,
+	        "seeded aspects: magic_missile declares `energy`");
+	carries("magic_missile", game::damage_type::air, false,
+	        "seeded aspects: magic_missile carries NO `air`, though spells.element still says 2");
+	carries("bloody_shock_wave", game::damage_type::blood, true,
+	        "seeded aspects: bloody_shock_wave declares `blood`");
+	carries("bloody_shock_wave", game::damage_type::air, false,
+	        "seeded aspects: bloody_shock_wave carries no `air` either");
+
+	// THE THREE CODES THIS PHASE APPENDED TO damage.h, asked of the forest by NAME - which is the one
+	// check that catches the enum and the migration disagreeing. If 0111 ever moved `burn` off 14, this
+	// says so instead of the game quietly reading a database through the wrong names.
+	carries("meteor_strike", game::damage_type::burn, true,
+	        "seeded aspects: meteor_strike declares `burn` (damage.h 14 == aspects.id 14)");
+	carries("meteor_strike", game::damage_type::fire, true,
+	        "seeded aspects: meteor_strike inherits `fire`");
+	carries("ice_storm", game::damage_type::ice, true,
+	        "seeded aspects: ice_storm declares `ice` (damage.h 15 == aspects.id 15)");
+	carries("ice_storm", game::damage_type::water, true, "seeded aspects: ice_storm inherits `water`");
+
+	// AND A NEUTRAL SPELL, one of the twenty-five that read as blank before 0111. It is the largest group
+	// and the reason `energy` exists at all: they were never elementless, there was simply no value that
+	// said so.
+	carries("heal", game::damage_type::magic, true, "seeded aspects: even a heal carries `magic`");
+	carries("berserk", game::damage_type::energy, true,
+	        "seeded aspects: a ward that read as blank now carries the neutral `energy`");
+	// BERSERK IS A ROW ON `physical` AND MUST STILL NOT REACH A SPELL. The caster's output scale now asks
+	// the spell's SET rather than a bare `magic`, so this is the assertion that the widening did not
+	// quietly hand every mage a berserker's damage.
+	carries("berserk", game::damage_type::physical, false,
+	        "seeded aspects: no spell carries `physical`, so Berserk cannot reach a cast");
+	carries("magic_missile", game::damage_type::physical, false,
+	        "seeded aspects: a damaging spell carries no `physical` either");
+	// AND `arrow`, WHICH IS THE OTHER LIVE ROW AND THE EASIER ONE TO MISS. arrow_protection authors a real
+	// 50% on `arrow` today and reaches nothing, because no pass in this server produces the aspect - so a
+	// spell that ever picked it up would quietly lose half its damage to a ward authored for bows.
+	// `arrow`'s parent is `physical`, so this and the two above are the same negative asked three ways.
+	carries("lightning_bolt", game::damage_type::arrow, false,
+	        "seeded aspects: no spell carries `arrow`, so Arrow Protection's live 50% cannot reach a cast");
 
 	return check.ok();
 }
