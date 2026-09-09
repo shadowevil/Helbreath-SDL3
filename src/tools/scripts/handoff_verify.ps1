@@ -46,21 +46,34 @@ New-Item -ItemType Directory -Force $testDir | Out-Null
 # exactly as the real bin/server deploy does - the server reads db + maps from here (assets_dir).
 & (Join-Path $PSScriptRoot 'deploy_assets.ps1') -Side server -Dest $testDir | Out-Null
 
+# PORTS THAT MISS THE DEV PAIR (18100 / 18201 / 18301). This script used to configure exactly those,
+# so it could not run beside the running dev servers - bug 0011, filed 2026-09-05. It did not fail
+# cleanly either: on 2026-09-09 its own servers died with winsock 10048 and the probe then connected
+# to the LIVE login server, created 'probehero' and entered the real world. A verification script
+# that silently retargets production is worse than one that refuses to start.
+#
+# The probe's port used to be a COMPILE-TIME CONSTANT (hb::shared::net::login_server_port), which is
+# why fixing the config alone was not enough - handoff_probe now takes it as argv[5], defaulting to
+# that same constant so every other caller is unchanged.
+$loginPort = 18194
+$worldGamePort = 18294
+$worldInterserverPort = 18394
+
 $loginConfig = [ordered]@{
 	bind_address           = '127.0.0.1'
-	port                   = 18100
+	port                   = $loginPort
 	max_connections        = 10
 	password_pepper        = '00112233445566778899aabbccddeeff'
 	databases              = [ordered]@{ player = 'data/player.db' }
 	assets_dir             = $testDir
 	world_address          = '127.0.0.1'
-	world_interserver_port = 18301
-	world_game_port        = 18201
+	world_interserver_port = $worldInterserverPort
+	world_game_port        = $worldGamePort
 }
 $worldConfig = [ordered]@{
 	bind_address     = '127.0.0.1'
-	port             = 18201
-	interserver_port = 18301
+	port             = $worldGamePort
+	interserver_port = $worldInterserverPort
 	max_players      = 50
 	databases        = [ordered]@{ player = 'data/player.db'; gamedata = 'data/gamedata.db'; world = 'data/world.db' }
 	assets_dir       = $testDir
@@ -97,7 +110,7 @@ try {
 	try {
 		$saved = $ErrorActionPreference
 		$ErrorActionPreference = 'Continue'
-		& $probe 2>&1 | Out-Null
+		& $probe '127.0.0.1' 'probe' 'probe123' 'probehero' $loginPort 2>&1 | Out-Null
 		$probeExit = $LASTEXITCODE
 		$ErrorActionPreference = $saved
 	}

@@ -1552,31 +1552,252 @@ rooted and its beats land on tiles), `create_dynamic`, and the other 64 spells.
 - The two 1999 config files have already drifted from each other (Illusion-Movement mana 130 server /
   150 client) - which is itself the argument for one table.
 
-## 8. Still open
+## 8. What is left, in phases
 
-- Splash radius and damage VALUES - flagged by the user as still to discuss. Nothing has fixed them.
-- Whether a status persists across logout. Recommend no, matching the original.
-- The status reapply policy. The original used overwrite for poison and refuse for everything else, so
-  it wants to be a per-status column rather than one global rule.
-- Cast time has no 1999 per-spell value. Recommend a `cast_ms` column seeded 1280 for all 66 rows.
-- The cast-success roll depends on a magic-skill system we do not have. Recommend implementing the
-  roll with a config default of mastery 100 rather than deleting the mechanic.
-- **The overhead spell name (4.11) has four unfixed details**, none of which block starting it:
-  - **Does it replace or queue?** The original replaced - it cleared the speaker's live lines first.
-    `say_bubbles` queues up to 6. Keeping the queue would show the name six lines late on a talkative
-    caster; replacing throws away speech a player is mid-read of. Recommend replace, matching the
-    original, but it is a judgement call and it is a change to shared chat behaviour, not a
-    spell-local one.
-  - **How long does it hang?** Speech uses `say_bubble_seconds = 6.0`. A cast is 1.28 s, so 6 s
-    outlives its own animation by nearly 5. Recommend tying it to the cast rather than reusing the
-    speech duration - but the original's own lifetime should be read first.
-  - **Does a REFUSED cast still flash the name?** The original pushed it at command-issue time, as a
-    local prediction, so in 1999 it did. That interacts with `spell_rendering.md` E.2/E.3 (the
-    prediction and its one rule, and why a silent refusal is the bug) and should be decided there
-    rather than twice.
-  - **Do creatures get one?** The original's remote path keys off the object id and would cover any
-    caster, but no 1999 creature casts by that route. Ours can choose. Not urgent - no creature casts
-    until the server does.
+**Rewritten 2026-09-08 after a completeness evaluation.** The list this section used to carry was
+STALE - it named the status reapply policy, `cast_ms` and the splash/damage values as open when all
+three had shipped. A "what is left" list that is wrong about what is left is worse than none, so the
+retired items are recorded at the bottom rather than silently dropped.
+
+**THE HEADLINE: the CATALOGUE is done, the SYSTEM around it is not.** 64 spells, 18 statuses, 116
+outcome rows, and **all 15 outcome kinds are used by a real spell** - no declared-but-unreachable
+resolver, which on this project is the strongest completeness signal there is. Localization is
+complete: zero spells and zero statuses lack a description. Every status now carries an icon.
+
+What remains is one structural system, the visual layer for half the statuses, and a short tail.
+
+---
+
+### PHASE 1 - Spell descriptions: shorter, and stop baking balance values into prose
+
+User, 2026-09-08: *"Some of them are longer than necessary, and I suspect that some of them are
+carrying hard coded interpreted values. The shorter the better because most players are not going to
+want to read more than 3 sentences."*
+
+**Measured, and the shape is not what the complaint sounds like.** Only **2 of 64** exceed three
+sentences. The problem is sentence LENGTH: 190 chars median, 505 worst (`invisibility`, four
+sentences). So the fix is compression, not splitting.
+
+**The hard-coded values are real, and the mechanism to fix them ALREADY EXISTS.** 43 of 64
+descriptions use placeholders - `{damage_min}`, `{damage_max}`, `{status_duration}`,
+`{required_int}`, `{required_spirit}` - and **9 bake a literal number instead**:
+
+    fire_wall, fire_field, poison_cloud, cloud_kill    field size + duration + damage
+    spike_field, ice_storm                             same
+    stamina_drain                                      drain magnitude
+    confusion, mass_confusion                          the Intelligence-above-50 clause
+
+`fire_wall` alone restates THREE columns in prose - "five paces long" (`field_width`), "burns for
+thirty seconds" (`duration_ms`), "takes 1 to 6" (`magnitude_min`/`max`). **Every one of those went
+stale silently when 0092 rewrote the damage curve.**
+
+**Two of the nine do BOTH** - `confusion` and `mass_confusion` use `{status_duration}` AND bake `50`.
+That is exactly how the "hundred points off any cast, less half a point per point of Intelligence
+above 50" clause survived migration 0106, which deleted the mechanic it describes.
+
+So this is not a design gap, it is an inconsistency: nine rows bypassing a mechanism their neighbours
+already use. The work:
+
+1. **Fix the five rows 0106 made false** - `status_effect.confused.description`,
+   `spell.confusion.description`, `spell.mass_confusion.description` (all three describe the deleted
+   cast penalty verbatim) and the two Illusion descriptions (they describe the faction lie and never
+   the appearance swap or the blanked names).
+2. **Extend the placeholder set** where the nine need one that does not exist - field width, field
+   height and field duration have no placeholder today.
+3. **Convert all nine** to placeholders, so a balance change reaches the text.
+4. **Compress all 64.** The governing rule, in the user's own words (2026-09-08): *"we want to convey
+   as much information in as little wording as possible. If we over complicate or elongate
+   descriptions and output, players will not want to read it properly."*
+
+   **THE TARGET IS DENSITY, NOT BREVITY, and the difference decides every rewrite.** Cutting words
+   until a description is short is easy and produces text that says nothing; the bar is that every
+   surviving word earns its place. Three short sentences is the CEILING, not the goal - a spell whose
+   whole truth fits in one sentence gets one.
+
+   **THE TEST, AND IT REPLACES EVERY WORD-COUNT RULE: the description carries what the NAME does
+   not.** The user, 2026-09-08, rewriting a 505-character Invisibility down to five words -
+   *"Invisibility, except your footprints"* - and stating the principle: *"We don't really need to
+   over explain things, some things can be interpreted like the foot prints, the possible
+   cancellations, the timing."*
+
+   That corrects an earlier draft of this rule, which said to cut any restatement of the spell's own
+   name. **Wrong: where the name carries the meaning, leaning on it is the most efficient sentence
+   available.** Detect Invisibility countering invisibility, Cancellation stripping a buff, a status
+   having a duration - a player infers all of it. Spending words on the inferable is what makes a
+   description go unread.
+
+   Three cases, and which one a spell is in decides its length:
+
+   - **The name says it all** -> the description carries only the EXCEPTION, or the number.
+     `invisibility` -> *"Invisibility, except your footprints."*
+   - **The name says half** -> carry the other half. `armor_break` -> the durability strip, not the
+     damage the name already implies.
+   - **The name MISLEADS** -> correct it, and here length is earned. `possession` sounds like mind
+     control and is actually a remote pickup; that sentence is doing real work.
+
+   **`great_heal` PROVES THE TARGET IS DENSITY AND NOT LENGTH.** At 88 characters it is the SHORTEST
+   description in the catalogue and among the least useful: *"A far deeper mending than the lesser
+   art allows, closing wounds that Heal can only ease"* is two clauses saying one thing, and it never
+   states how much it heals. `Restores {damage_min}-{damage_max} health.` is shorter AND strictly
+   more informative. Do not measure this phase in characters saved.
+
+   **The naming convention already carries targeting**, so do not restate it: a `Mass ` prefix means
+   area, its absence means single target, and `Great ` means a stronger version of a named spell.
+
+   **FLARE IS ALLOWED, AND ITS BUDGET IS INVERSE TO WHAT THE DESCRIPTION HAS TO CARRY.** User,
+   2026-09-08: *"It's okay to add flare to the description, but it needs to be minimal flare. UNLESS
+   it's a description that doesn't need to be read because it's lore or generalized."*
+
+   The reasoning behind that is the whole phase in one line: **the cost of an unread description is
+   proportional to the gameplay information it holds.** A description carrying numbers a player needs
+   in a fight must be read, so every ornament in it is a risk. A description carrying nothing
+   actionable cannot be misread, so ornament in it costs nothing.
+
+   So the budget runs opposite to instinct:
+
+   - **Carries numbers or a mechanic a player acts on** -> minimal flare. One image at most, and only
+     where it does not sit between the reader and a value.
+   - **Carries nothing actionable - lore, or a spell whose name already says everything** -> flare is
+     the content. Let it read well.
+
+   **THIS CORRECTS A REWRITE PROPOSED EARLIER IN THIS SECTION'S DRAFTING.** `celebrating_light` was
+   cut to "Coloured sparks over a chosen spot. Purely decorative." That was wrong. It is the one
+   spell in the catalogue whose every outcome is `kind 0` - it harms nothing, wards nothing, mends
+   nothing - so there is no gameplay information a skimming player can lose, and its 236 characters
+   of sparks cost nobody anything. **It KEEPS its flavour.** The same reasoning protects the other
+   spells with nothing to state: `recall`, `create_food`, `detect_invisibility`.
+
+   The test to apply per spell: **could a player lose a fight by skimming this?** If yes, strip it to
+   the facts. If no, let it be a pleasure to read.
+
+   **AND A FOURTH REASON TO CUT, WHICH IS NOT THE SAME AS THE OTHERS: leave some things to be
+   DISCOVERED.** User, 2026-09-08, on Possession - *"Takes the top item off any tile in range." let
+   them discover the thiefability.*
+
+   Every earlier cut removed what a player ALREADY KNOWS. This one removes what a player is BETTER
+   OFF FINDING OUT. The moment someone realises they can lift an item out from under another
+   player's feet is a moment; a description that pre-empts it turns a discovery into a bullet point.
+   Withholding it costs the player nothing and gains them something.
+
+   **THE BOUNDARY, or this becomes a licence to hide things that get people killed: WITHHOLD UPSIDE,
+   NEVER WITHHOLD A COST.**
+
+   - **Upside may be left to discovery** - that Possession reaches an occupied tile, that a spell has
+     a use its name does not suggest. Learning it late costs nothing but a missed opportunity.
+   - **A COST MUST BE STATED.** That a ground field burns its own caster, that Scan is often
+     resisted, that attacking ends Invisibility, that a mass form costs far more mana. Learning
+     those by discovery means learning them by dying, or by wasting money on a spell that does not
+     do what was implied - and a player who is caught out that way is right to feel cheated.
+
+   The asymmetry is the point: a hidden upside is a gift, a hidden cost is a trap.
+
+   **THE FAILURE MODE THIS EXISTS TO PREVENT is not a long description - it is an unread one.** A
+   player who skims past the text learns nothing, so a 500-character description conveys strictly
+   less than a 120-character one they actually read. Judge a rewrite by what a player would retain
+   after two seconds, not by what it contains.
+
+   **DURATION: the description describes the SPELL, not its clock.** User, 2026-09-08: *"the
+   description needs to describe the spell only, no timer reference unless it's a value that could
+   change."* That splits three ways and the middle case is the one that gets written wrongly:
+
+   - **A literal duration - "burns for thirty seconds" - NEVER.** It is a column restated in prose
+     and it goes stale silently. This is the fault Phase 1 exists to remove.
+   - **A placeholder duration - `for {field_duration}` - ALLOWED where the length genuinely shapes
+     how the spell is used.** A ground hazard's lifetime is tactical; most durations are not.
+   - **An editorial claim ABOUT the duration - "with no timer", "nothing counts down" - OUT.** It
+     reads as prose rather than a number, which is exactly what makes it dangerous: it is an
+     INTERPRETATION of `duration_ms = 0` that no future edit to that column will ever correct.
+
+   **The information is not lost by cutting it.** The status icon already carries a countdown ring,
+   and an indefinite status simply shows no ring - so the UI conveys duration better than a sentence
+   can, and continuously rather than once at purchase. A description restating it is duplication with
+   a decay rate.
+
+**SHIPS AS A REVIEWABLE DRAFT, NOT STRAIGHT INTO A MIGRATION.** The standard above was corrected by
+the user four times in one sitting - density over brevity, the name test, duration as data, the
+inverse flare budget, and discovery with its withhold-upside-never-a-cost boundary. A standard that
+moved that much deserves a look at its output before 64 rows are written. So: all 64 rewrites land in
+a review file first, the user reads them, and only then does a migration carry the approved text.
+
+---
+
+### PHASE 2 - The aspect forest (4.63): the one structural item left
+
+**25 of 64 spells still carry no element**, so a quarter of the book reads as blank - every ward,
+heal, buff, illusion and utility spell. They are not elementless, they are NEUTRAL, and there is no
+value that says so.
+
+Scoped by the user to the four status-bearing sub-elements: `earth -> poison`, `air -> electric`,
+`fire -> burn`, `water -> ice`, plus `energy` under `magic`. `poison` and `electric` exist as aspects;
+`burn` and `ice` do not.
+
+**Why this is the one that matters:** everything elemental built later inherits from it. Lightning
+Protection is one seed row instead of a spell list. An elemental weapon's second pass inherits the
+`electrocuted` rider for free. And **0105's electrocuted riders are seeded BY SPELL NAME rather than
+derived from data** - its own header says so - which is a proxy that is wrong the day someone authors
+a spell to the letter of the rule rather than its intent.
+
+Carries a live decision: whether `spells.element` widens or spells gain an aspect SET. Recommended: a
+set, because no single column can ever hold `{magic, air, electric}`.
+
+---
+
+### PHASE 3 - Status presentation: half the statuses are invisible on a body
+
+Last measured, **8 of 18 statuses have a presentation record**, so ten change nothing about how a
+character looks. Two specific holes:
+
+- **`electrocuted` applies and does absolutely nothing visible.** It was seeded in 0105 as a purely
+  visual status - and it has no visual.
+- **The static electricity effect (4.47) was specified and never dispatched**: a shared visual for the
+  Alt critical strike and the `electrocuted` status, visible to everyone, built from the existing
+  lightning system scaled to entity size.
+
+---
+
+### PHASE 4 - The tail: small, independent, each a yes/no
+
+- ~~**Periodic status ticks are not reduced by magic protection.**~~ **DECIDED and moved into wave 1
+  (see 4.68).** I had framed this as an open design question - does a ward stop damage already inside
+  you, or only damage arriving? The user answered that the name had already settled it: *"Absolute
+  magic protection means absolute. It allows the player to ignore magic all together."* The tick is
+  scaled by `status_protection_scale(..., magic)` exactly as a spell's damage outcome is, so
+  absoluteness falls out of the general rule at 100% rather than being a special case, and Magic
+  Protection's 50% halves a poison tick. It nullifies, it does not dispel.
+- **"Immune" now draws twice per cloud tick** - once for the damage ordinal, once for the refused
+  rider. A consequence of deliberately using one word for one reason; wants a client-side coalesce.
+- **Ice Strike / Mass Ice Strike chill a 5x5 while damaging one tile** (4.64). Blizzard's shape
+  inverted, and unlike Blizzard's it reads as an accident.
+- **Illusion on a criminal** - rule 0 makes it a no-op on a flagged player; the suppression hook is in
+  place, commented, unbuilt.
+- **Confuse Language ran 120 s in 1999 and runs 15 s here.** Explicitly NOT covered by 4.66, which
+  settles only the single-vs-mass axis. Unexamined.
+
+---
+
+### PHASE 5 - The magic-skill system
+
+The cast-success roll has no skill behind it. `status_effects.cast_success_modifier_pct` now has a
+reader, a self-test and **no producer** - kept deliberately as the dial a skill system would drive.
+The largest item here and the least urgent; nothing else waits on it.
+
+---
+
+### Retired from this list, because they shipped
+
+Recorded so the correction is visible rather than the entries just vanishing:
+
+- Splash radius and damage VALUES - the INT/mana damage curve landed in 0092; splash is 50% of a
+  direct hit and draws as its own smaller number.
+- The status reapply policy wants a per-status column - `status_effects.reapply_policy` exists and is
+  authored per status.
+- Cast time has no 1999 per-spell value; recommend a `cast_ms` column - `spells.cast_ms` exists,
+  seeded per spell.
+- The overhead spell name's four unfixed details - the name ships over the caster; the four details
+  were settled during the cast-flow work.
+
+Still genuinely open from the old list: **whether a status persists across logout** (recommendation
+unchanged - no, matching the original).
 
 ---
 
@@ -2840,3 +3061,89 @@ the four protections sit at 60 s for exactly that reason, with Great Defense Shi
 deliberately not copied (sect. 4, the protections table). This decision covers the SINGLE-vs-MASS axis
 and nothing else. Confuse Language's 120 s in 1999 against our 15 s is NOT covered by it and remains
 unexamined.
+
+**4.67 INVISIBILITY BREAKS AN EXISTING CHASE. IT IS A COMBAT ESCAPE, AND THAT IS THE POINT.** User,
+2026-09-08, after testing it live and reporting twice that the spell did nothing:
+
+> "invisible loses it's meaning if you can be seen and directly targetted"
+> "Also invis should break the chase"
+
+**THIS OVERTURNS A DECISION WRITTEN INTO THE CODE**, and the superseded reasoning is preserved here
+because it was not stupid - it was simply the wrong call, made without the user. `world_runtime.cpp`'s
+acquisition gate carried:
+
+    AN ALREADY-ENGAGED CREATURE KEEPS ITS TARGET ... Casting invisibility in the middle of a fight
+    therefore does not shake off what is already hitting you; it stops the next thing from starting.
+    That is a DECISION rather than an omission - breaking aggro on application would make the spell a
+    combat escape, which is a different spell from the one that was specified.
+
+The user has now specified exactly that spell. **Invisibility IS a combat escape.**
+
+**WHAT WAS ACTUALLY MEASURED, because the report was investigated rather than taken at face value.**
+Two concealed windows in the live log, and the acquisition gate is CORRECT in both: the only two
+`npc ... acquired target 1` lines in the entire log land 100 ms AFTER concealment ended. Nothing ever
+acquired a hidden player. The failure was entirely in the chase branch, which drops a target for
+exactly four reasons - target gone, off map, target past the leash, creature strayed - and
+**concealment is not one of them.** So two slimes tracked a concealed player across three tiles with
+perfect live positioning and ran them down.
+
+**THE SHAPE AS BUILT:** concealment became the fifth condition in a named pure rule, `resolve_chase_drop`,
+returning one of `keep / target_lost / concealed / leashed / strayed` and routed through the EXISTING exit
+(a creature goes `returning`, a summon `follow`). **Precedence is load-bearing and pinned by a self-test:
+gone > concealed > leashed > strayed.** `target_lost` outranks `concealed` so a player who dies or logs
+out while hidden is never reported as lost to concealment - that log line is the only evidence this rule
+can be verified by, so it must never be printed about a corpse. `concealed` outranks both leashes because
+it is the only one of the three the target CHOSE. Evidence line: `npc {} lost target {} to concealment`.
+
+**THE BALANCE CONSEQUENCE, STATED RATHER THAN DISCOVERED LATER.** Invisibility is INDEFINITE (4.62) and
+now breaks pursuit, so it is an unconditional escape from any losing fight for 31 mana. What keeps that
+honest is the cost already built: `breaks_on_attack` and `breaks_on_cast` mean **you cannot fight from
+inside it** - the moment you swing or wind up, you are visible and re-acquirable. So the spell buys
+disengagement, never advantage. If that proves too strong, the dial to turn is the mana or a re-cast
+cooldown, NOT re-attaching the chase - the user has ruled on the chase twice.
+
+**AND A REAL BUG FOUND WHILE DIAGNOSING THIS, WORTH MORE THAN THE FIX.** Invisibility ends three ways -
+attacking, winding up a cast, taking damage. The first two log (`world_runtime.cpp:4135`, `:6261` as of the fix; they move).
+**The third is completely silent**: `break_statuses_on_damage` is called from two sites and neither says
+anything. That is why a concealed window ending in the log had no visible cause and cost real time to
+chase down. It is this project's silent-failure class again, and the fix ships with this one.
+
+Related: 4.62 (invisibility is indefinite and spent by acting).
+
+
+**4.68 ABSOLUTE MAGIC PROTECTION MEANS ABSOLUTE, INCLUDING DAMAGE ALREADY INSIDE YOU.** User,
+2026-09-08, ruling on the half of the immunity problem left open earlier the same day:
+
+> "Absolute magic protection means absolute. It allows the player to ignore magic all together"
+
+**WHAT WAS ALREADY FIXED, AND WHAT THIS ADDS.** Earlier on 2026-09-08 the rider gate was closed: a
+spell that does zero damage to an immune target no longer hands it a status either (both
+`apply_status` branches now consult protection). **But PERIODIC damage was never consulted at all** -
+`tick_status_effects` appears in none of the four `status_protection_scale` call sites. So poison
+already burning in a player kept ticking at full strength the moment they raised the ward, and the
+measured case that started this was a player losing 102 hp while every damage line read `IMMUNE`.
+
+**THE RULING SETTLES A QUESTION I HAD FRAMED AS GENUINELY OPEN**, and it is worth recording that the
+framing was wrong rather than quietly dropping it. I asked whether a ward stops damage already inside
+you or only damage arriving, and offered both as defensible. **The name had already answered it.**
+`absolute_magic_protection` is not a description of a magnitude, it is a promise, and a promise that
+holds only against damage which has not landed yet is not absolute.
+
+**THE SHAPE, and it is deliberately NOT a special case for immunity.** A periodic tick is scaled by
+`status_protection_scale(..., damage_type::magic)` **exactly as a spell's damage outcome is**. At 100%
+that is zero, so absoluteness falls out of the general rule rather than being bolted on beside it -
+and the same line gives Magic Protection's 50% a halved poison tick, which is what it already does to
+every other magic number.
+
+**IT NULLIFIES, IT DOES NOT DISPEL.** The status stays on the player and keeps counting down; only its
+damage is scaled away. Removing it would make the ward a cleanse, and cleansing is Cancellation's job
+(4.50). So a poison that outlives the ward resumes hurting when the ward drops, which is the honest
+reading of "ignore" - the magic is still happening, it just cannot reach them.
+
+**AND IT GETS BETTER WHEN THE ASPECT FOREST LANDS (4.63).** The gate keys on `magic`, so once a tick
+carries an aspect SET rather than inheriting its caster's, a poison from a non-magical source -
+`{earth, poison}` with no `magic` - correctly slips past a magic ward. Nothing here needs revisiting
+for that; it falls out.
+
+Related: the rider gate (same day), 4.63, and Phase 4 of section 8, from which this item is now
+removed.

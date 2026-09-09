@@ -1,0 +1,482 @@
+# project cleanup backlog - the 2026-09-08 whole-project review
+
+**Status: WAVE 1 SHIPPED 2026-09-08 (world.db 108, player 13, gamedata 8, deployed and serving).
+Sections 1, 2a, 3a, 4b, 4c, 4d, 4e, 4f and all of 5 are DONE. Open: 2b, 3b, 4a, section 8, and the
+client half of 4b - all client-side or a standing question, listed in section 10.**
+
+The user asked on 2026-09-08 for a review, dedupe and simplify pass over the **entire** project, not
+just recent changes. It ran as three specialist passes - server (`src/server`, `src/loginserver`,
+`src/shared`), SQL (`stage/server/db`, `src/shared/db`) and client (`src/client`, assets). This file is
+the half that was deliberately NOT acted on: findings that change behaviour, cost a migration, or need
+a design call.
+
+**Read section 1 first. It is the only item that can lose work.**
+
+Scale of what was reviewed: **310 files, 114,844 lines** of C++ (`src/client` 74,395, `src/server`
+25,386, `src/shared` 13,433, `src/loginserver` 1,066), plus **125 migrations** across three databases
+(76,437 lines in world alone).
+
+---
+
+## THE RULE THAT MADE THIS PASS SAFE, and it must survive into any follow-up
+
+**This project deliberately lands vocabulary ahead of implementation.** `damage_type` declares
+`poison`, `electric`, `blood`, `shadow`, `light` and `arrow` while only `magic` is ever produced.
+`outcome_kind::satiate_hunger` exists so two vocabularies stay number-identical.
+`status_effect_cache_row::magic_protection_pct` rides the wire unread. `spell_outcomes.required_skill_level`
+is authored and read by nothing, on purpose.
+
+A pass optimising for "remove what is unused" would strip the design, and **every deletion would look
+defensible**. So the test given to all three agents was:
+
+> **Unused AND explained = it stays. Unused with NO explanation = a finding, to report, not to delete.**
+
+All three applied it to their own code, which is the evidence it works:
+
+- The server agent found `faction_count` - unused and uncommented - and left it, noting that its
+  neighbour `holiday_count` is equally unused but carries a one-line note.
+- The SQL agent found `database::migration_history()` with zero callers and kept it, because
+  `claude_docs/versioning/database_versioning.md:69` names it as the sanctioned read path.
+- The client agent kept `make_beam_glow`, `decode_ogg_file`, `cursor_frame_friendly` and four others
+  for the same reason, and listed ten more that lack the note.
+
+**Anyone picking up an item below inherits this rule.**
+
+---
+
+## 1. URGENT - Blizzard is tuned LIVE ONLY. Four values vanish on any `world.db` rebuild
+
+**The only item here with a deadline.** `world.db` is never written at runtime (no `world.insert/update/remove`
+anywhere in `src/`), so replaying all 106 migrations into a fresh database must reproduce it exactly.
+It does, for 50,794 gameobjects, 830 teleports, 101 creatures, 64 spells, 116 outcomes, 18 statuses and
+448 localization rows - **except four values, all Blizzard**:
+
+| | live | migrations (0055) |
+|---|---|---|
+| `spells.blizzard.area_x_tiles` | **1** | 3 |
+| `spells.blizzard.area_y_tiles` | **1** | 3 |
+| `spells.blizzard.line_length_tiles` | **13** | 9 |
+| `spell_outcomes` id 3 (blizzard o3) `.radius` | **1** | 3 |
+
+Someone narrowed the splash box from 7x7 to 3x3 and lengthened the corridor from 8 steps to 12, on the
+live rows, and never wrote the migration. Every migration naming blizzard was traced (0076, 0084, 0086,
+0087, 0090, 0092) and none touches geometry; 0101 even records that it verified it had **not** changed
+Blizzard's geometry columns.
+
+**The live values are the correct ones.** They are what has been played and tuned all branch, what the
+changelog describes as *"Blizzard's ice reaches as far as you are allowed to aim it"*, what decision
+4.64 was written against, and a backup set from 2026-09-06 is labelled `blizzard-line-length-13`.
+
+**Recommendation: world migration 0107 recording the live four as canonical.** Not a revert.
+
+**Why nothing detected it:** append-only integrity is perfect - all 125 migrations checksum-match what
+`schema_migrations` recorded. This was a change made *outside* the migration system entirely, which is
+the one thing the checksum cannot see.
+
+---
+
+## 2. Correctness decisions
+
+### 2a. `hunger_percent_per_stamina` - the two defaults disagree
+
+`app.cpp`'s `default_config()` says **0.1**. `combat_config.h` says **0.05**, with a dated comment
+explaining the halving ("because passive regen now also charges hunger"). The live
+`bin/server/worldserver.json` has 0.05.
+
+**So a server started with NO config file burns hunger at twice the documented rate.** One of the two is
+wrong. Reading: `combat_config.h` is canon and `app.cpp` was not updated. Left alone because it changes
+fresh-install behaviour.
+
+### 2b. `cell_int` vs `std::get<>` - a defensible split that is written down nowhere
+
+`src/shared/db/cell_readers.h` claimed *"server services share it instead of re-declaring it."* False:
+`world_runtime.cpp` (`as_int64`, ~90 row reads), `map_service.cpp` (`as_int`) and `loginserver/accounts.cpp`
+(~15 raw `std::get<>`) all re-declare it.
+
+The real shape is a **deliberate split**: every CONTENT loader uses the tolerant readers, every
+PLAYER/RUNTIME path uses strict `std::get` + `row.at()`.
+
+**Both failure modes are real, which is why this is a decision and not a cleanup:**
+
+- `cell_int` returns **0 for a missing column** where `row.at()` throws. A dropped or typo'd column
+  stops being a loud failure and becomes a stat, level or quantity of 0 written back to `player.db`.
+- A `bad_variant_access` escaping the tick loop kills the **whole world server**.
+
+The header now records the split as a rule rather than the false claim. **What is still open is whether
+the split is right.** Note in its favour: live NULLs exist (`spell_outcomes.item_id` and
+`status_effect_id` are NULL on all ten seeded summon rows) and those columns ARE read through the
+tolerant path, so the split is currently doing its job.
+
+---
+
+## 3. Structural - the two files that carry a quarter of the project
+
+`world_runtime.cpp` is **16,029 lines** and `in_game_screen.cpp` **12,971**. Both were analysed the
+same way: for each candidate seam, how many file-private symbols would have to be promoted into a
+shared header. **That number, not the unit's size, is the cost.**
+
+### 3a. `world_runtime.cpp` - start with the self-tests
+
+The `DEF_CLAUDE_TESTING` self-tests are **2,312 lines (14.4%)**, all `static`, all called only from
+`app.cpp`, **none called from inside the file**, and every declaration already lives in
+`world_runtime.h`'s testing block. Moving them to `world_runtime_self_test.cpp` is a **cut-and-paste
+with no header change at all.**
+
+Every other seam is expensive for one specific reason: the file holds **66 namespace-scope `constexpr`s
+and 19 file-local helpers** in two anonymous namespaces, and several of those constants carry comments
+explaining precisely why they are file-private rather than data. A split promotes all of it.
+
+If more is wanted after the self-tests: **ground fields (1,014 lines)**, then **chat + npc dialogue
+(477)**. Spells (3,718) is the largest and the *worst* candidate - `resolve_spell_cast`,
+`apply_spell_beat` and `apply_field_cell_tick` share the tile/strike key packers and the whole
+diagnostic vocabulary.
+
+**Risk to state plainly:** a split is compile-checked, not behaviour-checked. The 401 self-test checks
+cover the pure rules, not the wiring - a beat schedule assembled in a different translation unit still
+passes all 401.
+
+### 3b. `in_game_screen.cpp` - start with the spell client, NOT the testing block
+
+The client measured every seam against its 121 file-private symbols:
+
+| candidate | lines | must become shared |
+|---|---|---|
+| **spell client** (`arm_spell`..`handle_status_effects`, 21 fns) | **1005** | **1** |
+| shop + drop + quantity dialogs | 373 | 1 |
+| status auras + overlays | 569 | 3 |
+| debug overlays + FPS counter | 597 | 4 |
+| trailing `DEF_CLAUDE_TESTING` block | 470 | 6 |
+| `poll_network()` | 1060 | 3 |
+| `update()` | 755 | 13 |
+| `render()` | 1391 | **25** |
+
+**The server file's lesson does not transfer.** Here the testing block needs six shared symbols while
+the spell client needs exactly one - `constexpr double milliseconds_per_second = 1000.0`, which is
+separately declared in five client files anyway.
+
+Recommended order:
+
+1. **`in_game_screen_spells.cpp`** - 1005 lines, 21 contiguous functions, one shared constant, header
+   untouched.
+2. **`hud_layout.h`** - the seven HUD geometry helpers are the *only* thing blocking both the
+   debug-overlay TU (597) and the testing TU (470). One small inline header unblocks ~1,070 lines.
+3. **`in_game_screen_shop.cpp`** - 373 lines, a warm-up rather than a win.
+
+**Do not start with `render()`.** Biggest single function, most tempting, 25 promotions - the exact trap
+the server file had. The four giants (`render()` 1391, `poll_network()` 1060, `update()` 755,
+`handle_event()` 414) are 3,620 lines, 28% of the file.
+
+`in_game_screen.h` is a separate and larger problem: 2,098 lines, ~1,840 of them one class with 25
+nested types. Nothing above touches it.
+
+---
+
+## 4. Dead weight - each needs a yes/no, none is urgent
+
+### 4a. 72 dead keys in `data/lang.json` (13% of 565)
+
+Three retired features left their strings behind. **None carries an explanatory comment**, so by the
+rule above they are findings, not deletions.
+
+| group | keys | why |
+|---|---|---|
+| `test.*` | 24 | the retired dev test screens |
+| `charsheet.*` | 19 | an earlier character-window design |
+| `settings.opt_fps_cap_*` + 2 rows | 19 | FPS cap replaced by `refresh_rate`; retirement is documented in `graphics_settings.h:214`, the strings were never swept |
+| `settings.opt_scale_175/200` | 2 | the UI-scale ceiling dropped to 150% on 2026-09-08 |
+| misc | 8 | `npc.action.buy/chat/sell`, `shop.cost`, `shop.durability`, `shop.sold_full`, `charselect.empty`, `charselect.deferred`, `login.connected`, `world.exit_hint` |
+
+**Nothing is missing** - all ten apparent gaps are false positives (agent-bridge widget ids, include
+filenames, a `std::format` prefix).
+
+### 4b. `tile_registry` / `object_registry` - dead CLASSES, not just unused
+
+**No C++ caller anywhere in `src/`.** Every client include of those headers is for the *free* parts
+(`tile_pixels`, `tile_registry::none`, `tile_sheet_cell_of`, `object_sheet_cell_of`). Grepping for
+`object_registry::`, `tile_entry`, `object_entry`, `get_or_add`, `entry_of` returns nothing outside the
+registry files. `assetc`, the tool that wrote them, is gone from `src/tools/`; the `.json` files are now
+read by three PowerShell scripts. So `object_registry.cpp` (144 lines) and `tile_registry.cpp` (130)
+compile into `shared.lib` with no reader.
+
+**Do not merge them.** The useful change is a **split**: `tile_pixels` and the two `*_sheet_cell_of`
+helpers are the live half, and they currently drag `<filesystem>`, `<map>`, `<optional>`, `<string>` and
+`<vector>` into eleven client translation units so that `light_field.h` can have
+`constexpr int tile_pixels = 32`. A `tile_geometry.h` cuts that. Server-agent work (`src/shared`).
+
+Both headers also describe the append-only registration pipeline in the present tense. Nothing
+registers anything any more.
+
+### 4c. `gamedata.spawned_creatures` - four dead columns, a flag nothing sets, an unusable index
+
+4,709 rows.
+
+- `ai_state`, `target_guid`, `respawn_at`, `last_damaged_at`: never written, never read, all four at 0
+  on every row. No migration explains them.
+- **`dead` is read but never written.** `world_runtime.cpp` skips rows where `dead != 0`; nothing sets
+  it - corpses are `remove()`d. **That branch cannot execute.**
+- Migration 0001's header states *"a dead one respawns once `respawn_at` passes."* There is no respawn
+  timer; respawn tops each spawn up to its limit at boot. The header describes a replaced design and
+  the columns are its residue.
+- `idx_spawned_creatures_map` can never be used - the only read is a full scan.
+
+Correcting the record needs a migration (drop the columns, or a comment-only correction).
+
+### 4d. `localization.date_updated` - unread, and seven migrations keep maintaining it
+
+448 rows, `NOT NULL`, **no code anywhere reads it**. Yet 7 migrations carry 24 `UPDATE`s restamping it,
+and every new localization row hand-writes a `strftime` for it. It cannot even serve as a cache key -
+the content cache hashes the serialized blob. This one does not break anything; it taxes every future
+authoring pass forever.
+
+### 4e. Twelve of eighteen explicit indexes cannot be used by any query the access layer can emit
+
+The layer supports equality `WHERE` only - no `ORDER BY`, no ranges.
+
+- **world (8 of 11)**: `idx_creature_spawn_members_spawn`, `idx_creature_spawns_map`,
+  `idx_npc_greetings_creature`, `idx_npc_offerings_creature`, `idx_npc_talk_choices_node`,
+  `idx_npc_talk_choices_next`, `idx_shop_items_shop`, `idx_spell_outcomes_set`.
+- **player (2 of 4)**: `idx_player_items_account`, `idx_character_spells_account`.
+- **gamedata (2 of 3)**: `idx_ground_items_map`, `idx_spawned_creatures_map`.
+
+Earning their place: `idx_gameobjects_map`, `idx_map_spawn_points_map`, `idx_map_teleports_source`,
+`idx_characters_account`, `idx_player_items_character`, `idx_buyback_history_character`.
+
+Low cost today - these tables are small and read once at boot - but each one **implies a query shape
+that does not exist.**
+
+### 4f. Smaller items
+
+- **`archetype_presets.lang_id`** - five rows holding `archetype.warrior` etc. Unread and mechanically
+  derivable: the column is `code` with a fixed prefix, and the client resolves names through
+  `loc_archetype` keyed `archetype.<code>.name`.
+- **`faction_count`** (`src/shared/game/entity.h:28`) - unused **and** unexplained. Wants either
+  `holiday_count`'s one-line note or removal.
+- **`shop_dialog`'s three dead `DEF_CLAUDE_TESTING` hooks** - `preview_confirm`, `preview_repair_item`,
+  `set_force_sell_cue` have zero callers, and their comments claim a bridge-capture capability that does
+  not exist (no bridge command reaches them). Residue of the retired capture harness. **Open question:
+  wire them to the bridge, or delete them?**
+- **Ten unused-and-unexplained client symbols**, listed in the client pass: `entry_level_dy`,
+  `creature_name_color`, `male_sex`, `chat_picker_pad_right`, `parchment_ink`, `parchment_value_ink`,
+  and the member functions `item_catalog::get_by_model`, `map_environment::listed_count`,
+  `dialog_manager::is_registered`, `light_emitters::find_tile`, `light_emitters::any_tile_lights`,
+  `sound_manager::device_ready`, `sound_bindings::creature_count`/`event_count`.
+
+---
+
+## 5. Verification tooling - it reports PASS when it has proved nothing
+
+**This section is the most alarming thing the pass found after item 1**, because it undermines the
+evidence every other change rests on.
+
+### 5a. `db_migrate_verify.ps1` tests one of three databases
+
+It boots the **login** server, whose config declares `databases = { player = ... }` only. It exercises
+12 player migrations. The 106 world and 7 gamedata migrations are staged into the test dir and **never
+opened**. It exits 0 having proved nothing about `world.db`.
+
+### 5b. `world_boot_verify.ps1` reports PASS on a server that never served
+
+Two independent findings on 2026-09-08 explain each other:
+
+- **`world_boot_verify.ps1:54` hardcodes 18201** - the same defect as bug 0011, filed against
+  `handoff_verify.ps1`. With the dev servers up the test server cannot bind.
+- **Every line the script asserts on is logged during CONSTRUCTION**, before `run()`. So the bind
+  fails, `run()` returns early, and every string the script looks for has already been printed.
+
+It printed `PASS: world registry seeded...` while its own log held
+`[ERROR] world: inter-server listen failed on port 18301`. **It passes precisely when a developer is
+most likely to run it.** Bug 0011 has been amended with this.
+
+(`world_self_test_verify.ps1` does NOT share the fault - it writes the same port but `--self-test`
+never opens a listener. Clean by luck of the code path, not by design.)
+
+### 5c. The runner detects an EDITED migration but not a DELETED one
+
+`reconcile_history` warns when a file's checksum differs from what was recorded. It cannot notice a
+file that is **gone** - deleted migrations never enter `steps`, so their history rows are compared
+against nothing. **Deleting a migration is the more destructive half of the append-only violation and
+it is the half with no detector.**
+
+Same shape: nothing warns when `PRAGMA user_version` is **ahead** of the highest migration file - an old
+binary against a newer database. 0078 spends forty lines reasoning about that hazard; the runner does
+not mention it.
+
+### 5d. The header lint is weaker than the runner
+
+`db_migrate_verify.ps1` matches `-- release:` **anywhere** in the file. `parse_release_declaration`
+accepts it only in the **leading** comment block. So a file with the header below its first statement
+passes the lint and is recorded `unspecified`. Anchor the lint to the leading block.
+
+Cheap static lints it could add without booting anything: `NNNN` gaps and duplicates across all three
+dirs, and a leading-block `-- release:`. All three are clean today.
+
+### 5e. No server change can be tested against a real client without deploying to the live pair
+
+`src/client/server_request.cpp:13` uses `127.0.0.1` with a compile-time
+`hb::shared::net::login_server_port` (18100). The live login server holds 18100, so a parallel stack on
+another port is **unreachable by any client**, and the only stack a client can reach is the live pair.
+This is why the invisibility chase-break shipped `unverified` at the behavioural level.
+
+---
+
+## 6. What the pass BUILT (for context - no action needed)
+
+Server: -199 lines. 26 copies of the self-test reporter collapsed to one shared
+`hb::shared::util::self_test_checks`; the eight formula term keys behind one `stat_term_value()`;
+`begin_creature_swing` and `next_bag_slot` extracted; `entity::start_move` delegating to `slide_to`; a
+**dead `combat.attack_cooldown_ms` config key** replaced with the `attack_swing_ms` it should always
+have been; twelve contradicting comments corrected; eleven bare `1000.0` divisors named.
+
+Client: 57 files, +223/-283. `draw_backdrop_flames()`, `apply_item_definition()`,
+`dialog::layout_active_page()`, `chat_overlay::append_line()` and `local_time_string()` each collapsed
+from two or three copies; four compile warnings fixed; nine contradicting comments corrected; ten stale
+`design/plans/...` citations repointed; **48 unneeded includes removed**, verified against Debug AND
+Release because a testing-only transitive include only surfaces in Release.
+
+SQL: `database::select` no longer truncates a TEXT column at an embedded NUL;
+`placeholder_list`/`column_name_list` collapsed into one `join_names`; two false header claims
+corrected.
+
+Self-tests went **393 -> 401**. The solution builds warning-free apart from vendored zstd link noise.
+
+---
+
+## 7. Clean bills of health - all measured, not assumed
+
+Worth recording, because a findings list read alone gives a false impression.
+
+- **Append-only integrity: TRUE FOR `world.db` ONLY. This bill of health was WRONG and is corrected
+  below - see section 11.** All 106 world migrations genuinely checksum-match what was recorded at apply
+  time. `player.db` (11 of 12 rows) and `gamedata.db` (7 of 7) are **backfilled**, and a backfilled
+  checksum is reconstructed from TODAY's file, so it can never mismatch by construction. Their
+  checksums are not evidence of anything.
+- **`stage/` and `bin/server/db/` are byte-identical** for all 125 files.
+- **No numbering gaps or duplicates** in any database (world 1..106, player 1..12, gamedata 1..7), and
+  every migration has a `-- release:` header in the correct leading block.
+- **All three databases replay cleanly from zero** - no fresh clone is broken.
+- **Every CHECK constraint holds** against live data (57,000+ rows re-inserted through fresh schemas,
+  zero violations). `integrity_check` and `foreign_key_check` clean on all three.
+- **No orphaned spell data**: no empty outcome set, no unreferenced set, no spell without one.
+- **Localization coverage complete** for every status, spell, item, creature, map and dialogue node.
+- **No raw SQL outside `src/shared/db/`.**
+- **ASCII / `new`/`delete` / `shared_ptr` / `goto` / `printf` / PascalCase scans clean** across all
+  server and client files, before and after.
+- **No duplicate includes** anywhere in `src/client/`.
+
+---
+
+## 8. Two focused tasks that are not review work
+
+Both were identified, deliberately left, and are one-sitting jobs for someone who can eyeball the
+result.
+
+- **`sdl_renderer.cpp`'s eight near-identical draw wrappers** collapse into one private helper taking
+  `(blend_id, unsupported_flag&, blend_name)`, ~60 lines. Left because it is the light/blend hot path,
+  it is eight functions so doing half is worse than doing none, and there is no way to verify a blend
+  change short of eyeballing every effect. The long comments recording real on-screen failures (the
+  REV_SUBTRACT trap, the ONE_MINUS_DST_COLOR alpha-factor warning) stay at the call sites.
+- **Four copies of the same light loop inside `render()`** (`m_effects` and `m_spells` x spill-tier and
+  core-tier), ~36 lines. Left because the four are not byte-identical - two draw the sprite, two do not
+  - so the extraction needs a flag, and **casting a spell over the agent bridge renders no effect**, so
+  it could not have been exercised. Worth doing alongside the `render()` split, by hand.
+
+---
+
+## 9. Recorded, no action proposed
+
+- **The seven stats are enumerated in seven places** - `stat_term_value`, `to_wire_stats`,
+  `handle_world_enter`, the cap check, `persist_stats`, `handle_allocate_stats`,
+  `roll_outcome_magnitude`. An eighth stat means touching all seven. An X-macro or descriptor table
+  collapses them but crosses the DB read/write and the wire field order.
+- **`str_damage_bonus_bp` is per-mille, not basis points** (`protocol.h:648`, `1000 = +100%`). Renaming
+  a wire field is a client contract change.
+- **`service_clients`'s 40-branch `else if` chain** on `message_id` would be tighter as a `switch` with
+  exhaustiveness checking - but it is the dispatch of every packet.
+- **Universal constants declared per-file**: `milliseconds_per_second` in five, `two_pi` in three spelled
+  three ways, `rgba_bytes` in three plus a fourth spelling, `view_width`/`view_height` in five and
+  fifteen while `application.h` already carries `native_width`/`native_height`. No obvious home; a
+  `client/units.h` is a structural decision. **Note this interacts with 3b** - wherever
+  `milliseconds_per_second` lands must be reachable from `in_game_screen_spells.cpp`.
+- **`player_renderer`'s self-composite pair is intentional** - `draw_equipment` /
+  `draw_equipment_self_composite` differ only by `nullptr` vs `&modulate`, but they are `virtual` on
+  `entity_renderer` and the split is documented at `entity_renderer.h:141`. Recorded so a future pass
+  does not "fix" it.
+- **The identity column has three names**: `items.item_name`, `spells.spell_name`, and `internal_name`
+  everywhere else. Unfixable append-only; settle on `internal_name` for anything new.
+- **`shop-dialog.md` has 8 orphaned citations** and no successor doc: `inventory_panel.h:47`,
+  `in_game_screen.cpp:3836/6882/10943/11030`, `in_game_screen.h:1428`, `npc_dialogue_bar.cpp:205`,
+  `ui_colors.h:61`. Nearest candidate is `design/decisions/item-systems.md`. **Needs a target.**
+- **Migration churn density**, as context for how item 1 went unseen: 49 of the 106 world migrations sit
+  in release 0.1.1-alpha alone, and `spell_outcomes.magnitude_min/max` is rewritten by ten different
+  migrations.
+
+
+---
+
+## 10. What is still open after wave 1
+
+Everything below is client-side or a standing question. Nothing here blocks anything else.
+
+| item | why it is still open |
+|---|---|
+| **2b** `cell_int` vs `std::get` | The header now documents the CONTENT-tolerant / CHARACTER-strict split as a rule. Whether the split is right is a standing design question, not a task. Currently doing its job - live NULLs exist on ten summon rows and are read through the tolerant path. |
+| **3b** `in_game_screen_spells.cpp` | 1005 lines, one shared symbol. Recommended first cut. |
+| **4a** 72 dead `lang.json` keys | Needs an `.hba` edit; deliberately not done in a review pass. |
+| **4b** client half | `tile_geometry.h` exists and every current includer still compiles. The eleven files that could drop to the light header are listed in wave 1's server report - swap `tile_registry.h` for `tile_geometry.h`, plus a two-token rename at `tile_atlas.cpp:33`, `in_game_screen.cpp:1841` and `:7770`. **Each swap needs a Debug AND Release compile** - some files may be getting `<vector>`/`<string>` transitively from the heavy headers. |
+| **4f** `shop_dialog`'s three dead hooks | Wire to the bridge, or delete? Still a question. |
+| **4f** ten unused-and-unexplained client symbols | Each wants a note or a removal. |
+| **8** `sdl_renderer` wrappers + the four light loops | Both need a human eye on the result; neither is review work. |
+| **9** `client/units.h` | Structural. Note `milliseconds_per_second` is the single symbol 3b needs, so its home must be reachable from the new spell TU. |
+| **9** `shop-dialog.md` citations | **The doc was RECOVERED, not repointed** - it survived in the gitignored tree, has no successor, and durability/repair is documented nowhere else (zero hits for "durabilit" across `design/decisions/`). It now lives at `design/plans/completed/shop-dialog.md`; the eight citations need that path. |
+| **9** `str_damage_bonus_bp` | Per-mille, not basis points. Renaming a wire field is a client+server contract change. |
+
+**Held back deliberately, and worth doing next:**
+
+- **An unknown-key warning in `parse_combat_config`.** Wave 1 found a THIRD dead config key
+  (`combat.hand_damage`, where the parser reads `combat.hand.base_damage.{min,max}`) after
+  `attack_cooldown_ms` and the hunger mismatch. The parser already warns on an unknown stat term; the
+  same treatment for an unknown `combat` key would catch this class **at boot from any config**, not
+  just a fresh one.
+- **A round-trip self-test**: `parse_combat_config(default_config()["combat"])` must equal a
+  default-constructed `combat_config` field by field. That is item 2a caught mechanically. It was
+  deliberately NOT landed in wave 1 because it moves the self-test count off 401, which is the guard on
+  the split that shipped in the same wave. Land it next, and re-baseline the count in one step.
+- **Two `static_assert`s in `tile_geometry.h`** making the `tiles_per_sheet <= max_frames` convention
+  true instead of documented. The margin is currently zero - they are equal.
+- **`spawn_npcs` should stop reading `spawned_creatures.dead`** (see section 11). One deletion, and it
+  makes the column droppable with no coordination.
+
+---
+
+## 11. CORRECTION: the append-only rule HAS been violated, and the backfill hid it
+
+**Section 7 claimed "all 125 migrations checksum-match what `schema_migrations` recorded. Zero drift."
+That was wrong, and the way it was wrong matters more than the fact.**
+
+A history row can be **backfilled** - reconstructed for a database that was migrated before the history
+table existed. A backfilled checksum is computed from **today's file**, so it agrees with today's file
+by construction and can never report drift. `player.db` has 11 of 12 rows backfilled and `gamedata.db`
+7 of 7. Only `world.db` (106 of 106, recorded at apply time) has checksums that mean anything.
+
+**And there is a fingerprint of a real violation that the backfill concealed.** `accounts` is created by
+`0001_accounts.sql` and altered by no migration, so SQLite stores its `CREATE TABLE` text verbatim - yet
+the live text differs from what today's file produces:
+
+    live:  CREATE TABLE accounts (  id INTEGER PRIMARY KEY,  name ...
+    file:  CREATE TABLE accounts (
+	id INTEGER PRIMARY KEY,
+	name ...
+
+Every `
+	` is two spaces in the live copy. **An already-applied migration was re-indented**, and
+`0002_characters.sql` carries the same fingerprint. Semantically identical, harmless in effect - and
+exactly the violation the append-only rule exists to prevent, invisible because the backfill overwrote
+the evidence.
+
+**Proposed third detector, not built:** warn when a database's history is ENTIRELY backfilled, so nobody
+quotes its checksums as proof of integrity. Cheap, and it closes the gap that made section 7 wrong.
+
+**The lesson worth keeping:** "the checksums match" is only evidence when the checksums were recorded at
+apply time. Ask whether a row is backfilled before treating it as proof - which is precisely what the
+new `db_migrate_verify.ps1` does, by asserting `backfilled` is 0 on a fresh database and 1 only in the
+phase that deliberately drops the table.

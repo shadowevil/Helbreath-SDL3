@@ -211,6 +211,31 @@ def render(message, body=True):
 	return head + "\n" + ("-" * len(head)) + "\n" + message.get("body", "").rstrip() + "\n"
 
 
+def orphaned_messages(role, live_tag):
+	"""Unread mail addressed to a guid that is NOT the role's current holder.
+
+	WHY THIS EXISTS. Mail is addressed to a CLAIM GUID so that one of two concurrent agents of a role
+	does not read the other's instructions. The cost of that precision is a hole: when an agent
+	finishes, anything still addressed to its guid can never be read by anyone. `read` takes only the
+	caller's own tag plus untagged broadcasts, so those messages sit unread for ever and NOTHING
+	reports them.
+
+	Found 2026-09-09, when a blocked agent noticed SIX stranded messages in the sql inbox - three of
+	them `stop` priority, i.e. decisions that had changed under an agent mid-task. All six turned out
+	to have landed by other routes, so nothing was lost that time. The point is that if one had NOT
+	landed, no tool would ever have said so.
+	"""
+	out = []
+	for message in messages_for(role, include_read=False, everything=True):
+		tag = (message.get("for") or "").strip()
+		if not tag:
+			continue  # an untagged broadcast is readable by whoever holds the role - not orphaned
+		if live_tag and tag_match(tag, live_tag):
+			continue
+		out.append(message)
+	return out
+
+
 def do_claim(args):
 	"""Take this role for one agent, and hand back the guid that names it.
 
@@ -252,6 +277,25 @@ def do_claim(args):
 	print("  python src/tools/scripts/mailbox.py read  --as %s --for %s" % (args.role, short))
 	print("Release it when you finish your report:")
 	print("  python src/tools/scripts/mailbox.py release --as %s --for %s" % (args.role, short))
+
+	# ORPHANED MAIL IS SURFACED AT CLAIM TIME, which is the one moment it can still be acted on: a
+	# fresh holder is about to work in exactly the area those messages were about.
+	orphans = orphaned_messages(args.role, claim["guid"])
+	if orphans:
+		stops = sum(1 for m in orphans if (m.get("priority") or "") == "stop")
+		print("")
+		print("WARNING: %d unread message(s) in this inbox are addressed to a guid that no longer"
+		      % len(orphans))
+		print("holds the role, so nobody will ever read them by tag%s:"
+		      % (" - %d at STOP priority" % stops if stops else ""))
+		for message in orphans:
+			print("  [%s] %s from %s  (for %s)"
+			      % (message.get("priority", "?"), message.get("subject", "(no subject)"),
+			         message.get("from", "?"), (message.get("for") or "")[:8]))
+		print("")
+		print("These are decisions that changed under a PREVIOUS agent of this role. Read them")
+		print("before you start - a `stop` among them may already contradict your brief:")
+		print("  python src/tools/scripts/mailbox.py list --as %s" % args.role)
 	return 0
 
 

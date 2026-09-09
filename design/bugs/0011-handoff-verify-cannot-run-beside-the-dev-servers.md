@@ -46,10 +46,29 @@ green. A less careful reader - or the same script in CI - would have recorded a 
 verification tool, so a mode in which it can report success against the wrong process is worse than a
 script that simply refuses to run.
 
+## ANSWERED 2026-09-08: `world_boot_verify.ps1` SHARES THE FAULT, and it is worse there
+
+Both open questions below were resolved by two independent findings on 2026-09-08, and they explain
+each other.
+
+- **`world_boot_verify.ps1:54` hardcodes 18201.** Same defect, same cause. Confirmed against
+  worldserver pid 24052 holding 18201 and 18301.
+- **`world_self_test_verify.ps1` does NOT share it.** It writes 18201 into its config, but
+  `--self-test` never opens a listener, so it never binds. That is why it has always run clean beside
+  the dev servers - luck of the code path, not a different port.
+
+**AND THE TWO FAULTS COMPOUND INTO A FALSE PASS, which handoff_verify at least avoided.** A separate
+agent found the same day that `world_boot_verify.ps1` printed `PASS: world registry seeded...` while
+its own log held `[ERROR] world: inter-server listen failed on port 18301`. The reason the assertion
+survived a server that never served: **every line the script asserts on is logged during
+CONSTRUCTION**, before `run()` is entered. So the port collision kills the server, `run()` returns
+early, and every string the script looks for has already been printed.
+
+That is strictly worse than the handoff case this bug was filed for. There, the agent got an honest
+`UNVERIFIED`. Here the script reports **PASS** - and it does so precisely when a developer is most
+likely to run it, with the dev servers up.
+
 ## what is NOT known
 
-- Whether `world_boot_verify.ps1` and `world_self_test_verify.ps1` share the fault. Both PASSED with
-  the dev servers up, which suggests they either use different ports or do not bind at all, but
-  neither was read.
 - Whether anything runs these scripts unattended today. If something does, it has been capable of
   reporting a false pass for as long as the dev servers have been left running.

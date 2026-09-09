@@ -148,6 +148,8 @@
 - `status_effect_cache_row` carries `masks_identity` (u8, appended after `inverts_movement`), projected from world.db and serialized into the status cache blob.
 - The boot presence warning names `masks_identity`, so a world.db that missed 0106 is reported rather than silently disabling Illusion's larger half.
 - `self_test_status_effect_projection` pins `masks_identity` in isolation, composed with `disguises_factions` on one row, its normalization, its blob round trip, and an EXACT serialized row size - so a future widening cannot pass silently the way the 2026-09-08 one did.
+- `resolve_chase_drop` names the five reasons a pursuit ends and fixes their precedence - gone > concealed > leashed > strayed - pinned by `self_test_chase_drop_reasons`. `target_lost` outranks `concealed` so a player who dies or logs out while hidden is never reported as lost to concealment, which would have poisoned the only evidence line the rule has. World self-test 393 -> 401 checks.
+- `npc <id> lost target <id> to concealment` at debug level.
 
 **Changed**
 - A corridor outcome honours `radius` as a per-step splash, unioned with the 1999 plus rather than added to it, since a corridor's duplicate tiles are applied rather than de-duplicated.
@@ -195,12 +197,16 @@
 - `client_session::last_move_seconds` is now diagnostics plus the warp settle-collapse only; the anti-speedhack test moved to `move_ready_at_seconds`.
 - Revive and resurrect reset the movement budget to one floor rather than stamping the step clock, so materialising with a full banked burst cannot cross two tiles instantly.
 - Status cache blob row grew by one trailing byte (550 -> 568 bytes for the live 18-row catalogue); every pre-existing field keeps its offset and the resource hash moves, so clients refetch once through the existing handshake.
+- The `--self-test` reporter is one shared `hb::shared::util::self_test_checks` instead of 26 copies of an identical lambda across four files.
+- The eight formula term keys resolve through one `stat_term_value()`, so the config parser and both evaluators cannot disagree about what a term names.
+- Extracted `begin_creature_swing` and `next_bag_slot`; `entity::start_move` delegates to `entity::slide_to`; `cache_service::make_entry` is the only place an entry's bytes and hash are paired.
 
 **Removed**
 - `spell_arm_aim_window_ms` (2000 ms) and `cast_expire_seconds`: an armed cast lasts until it is cast or cancelled rather than decaying, with a comment at the constant's old site recording that a channeled spell would bound itself by its own channel duration and that nothing is channeled today.
 - `npc::summoner_id`, the object-id copy of the ownership link, which no rule read and which went stale the moment its owner relogged.
 - `cast_success_modifier_pct` dropped from every C++ consumer once 0106 left it with no author: the `status_effect_definition` field and its read, the `status_gates` field, the `+=` in `fold_action_gates`, the term in the cast-success roll, its boot presence warning and its three self-test cases. The world.db column is retained. `fold_action_gates` now carries the knowledge that left with the code - it is entirely permissions, and a future QUANTITY must SUM rather than OR.
 - The cast-fizzle debug line no longer reports a status shift.
+- ~290 lines of duplicated self-test scaffolding, a duplicate `known_terms` array, and eleven bare `1000.0` ms-to-seconds divisors replaced by the file's own named constant.
 
 **Fixed**
 - `spell_outcomes.radius` was silently ignored on corridor outcomes - `collect_line_tiles` never received the outcome, so an authored splash was unreachable.
@@ -243,6 +249,11 @@
 - The anti-speedhack floor is a token bucket (`move_ready_at_seconds`, a 2-step burst allowance counted in floors so a slowing status stretches it identically) rather than a minimum arrival gap, so jitter cannot manufacture a rejection while the sustained rate stays bounded at one step per `min_move_interval_seconds`.
 - The critical-strike dash lunge is charged to the movement budget, closing a dash-plus-step that covered two tiles on one step's allowance.
 - `cache_service::recheck` re-read, re-serialized and re-hashed all 12 owned resources on the world loop thread every 5 s, costing 110-260 ms per pass in Debug; replaced by `recheck_next`, one resource per call round-robin, with the loop's slice interval derived from the resource count so the 5 s freshness bound cannot stretch as resources are added.
+- Invisibility breaks an existing chase: a creature that can no longer see its target drops it through the existing exit, so a monster returns to spawn and a summon heels (spells.md 4.67). Acquisition was already gated; the chase branch had four drop reasons and concealment was not one of them, so creatures tracked a hidden player with perfect live positioning.
+- `break_statuses_on_damage` no longer ends a status in silence. Both call sites now log the victim, the amount and the CAUSER - unlike the attack and cast breaks the victim did not do this to themselves, and "who broke it" is the first question asked of a concealment that ended.
+- `default_config()` wrote a dead `combat.attack_cooldown_ms` key that `parse_combat_config` never read; it is now `attack_swing_ms` at the same effective 600, so a fresh `worldserver.json` configures the swing speed it appears to.
+- `player entered:` logged maxima under bare `hp`/`mp`/`sp` labels; it now prints current/maximum for all three.
+- Twelve comments that contradicted the code, including three separate claims that `damage_modifier_factor` is read by nothing (Berserk reads it) and `status_defense_bonus`'s claim that speed composes by "worst wins" when the fold is a product.
 
 ### Client
 
@@ -355,6 +366,8 @@
 - Weather lightning no longer strikes the view centre: the no-collision fallback scatters on a ring instead of pinning to the camera anchor, which sits within 8px of the player.
 - Weather lightning no longer takes the collision NEAREST the view centre every time; every colliding pair is a candidate and one is drawn at random, with the previous strike's position excluded so a roll cannot stack two.
 - Safe attack mode persists to `client.json` at the toggle, so the choice survives a relog instead of being discarded - it had never been written anywhere.
+- Four pre-existing compile warnings; the solution now builds warning-free apart from the vendored zstd link noise.
+- Nine comments naming functions, files or consumers that no longer exist, including five present-tense references to the retired dev test screens.
 
 **Changed**
 - A stated footprint REPLACES the authored shape with a world-axis rectangle rather than scaling it: the disk case is elliptical (y squashed 2:1), and no such ellipse covers a square box without spilling about twice outside it - containing a 5x5 would need radius 5.59 and draw 11 tiles wide.
@@ -399,6 +412,13 @@
 - Status-icon sheet grown 364x480 -> 364x600 (a fifth row, 18 of 20 slots) rather than reflowing, holding the 91x120 cell so the row's derived 21x28 geometry cannot move - confirmed against `sprite_collection.cpp`, which divides each FRAME's own size by the density, never the sheet's.
 - Nine `status_icons::frame` members renumbered to keep the sheet alphabetical by source file name.
 - The art-names-the-spell / status-names-the-victim split is documented once in `asset_ids.h` as the sheet's general rule, with the binding table named as the only place the two vocabularies meet. Four of seventeen symbols now differ from their status name.
+- The flickering backdrop-lantern pass is one `draw_backdrop_flames()` instead of the same eight lines in the main menu, login and settings screens.
+- The items-cache row to `panel_item` copy is one `apply_item_definition()` rather than sixteen assignments written twice; per-instance durability deliberately stays at the call sites.
+- `dialog::render()` and `handle_event()` share one `layout_active_page()`, so the header/scroll/footer bands cannot be computed two ways.
+- `chat_overlay` appends every arriving line through one `append_line()`, so the history cap and the reader's scroll hold cannot drift between chat lines and refusal notices.
+- `local_time_string()` is shared by the Settings page and the in-game Settings window, which each had their own clock formatter.
+- Raw 640/480 in the character-select and character-create layouts use those files' own `view_width`/`view_height`.
+- Ten stale `design/plans/...` citations repointed to their `design/decisions/` successors.
 
 **Removed**
 - `"name"` from all 66 `data/spells.json` entries and from `spell_player::spell_entry` / `spell_def`.
@@ -408,6 +428,7 @@
 - The undocumented `u` hotkey that flipped and persisted the damage-number face with no on-screen feedback - the hidden key that had silently switched the decorative face off in the user's own config.
 - `dialog::page_wheel_first` and the spell book's override of it: the base scroll view's own viewport-and-overflow test already gives the wheel its region routing, so the fix was deleting code.
 - The "STATUSES STILL DELIBERATELY ABSENT" block and three stale claims it rested on (`electrocuted` has no world.db row; two symbols deliberately unbound; world.db carries seventeen statuses), plus a fourth in `in_game_screen.cpp` that miscounted both authored treatments and unbound icons.
+- 48 unneeded standard-library includes across 37 files, including `<filesystem>` from seven headers that never mention it. Verified against Debug AND Release, since a testing-only transitive include only shows up in Release.
 
 ### Project
 

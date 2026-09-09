@@ -150,9 +150,11 @@ undone within a minute by a leftover probe process nobody remembered starting. *
 `player.db`, check for entered sessions in `worldserver.log` and for stray `python`/`client`
 processes.**
 
-**`player entered: ... [hp 80 mp 239 sp 54]` logs MAX values, not current.** That line
-(`world_runtime.cpp:724-726`) reads the pool maxima, so it is not evidence that a character has the
-mana to cast anything. It has already been misread as a live pool once.
+**`player entered:` now prints CURRENT/MAXIMUM for all three pools**, e.g.
+`[hp 62/80 mp 12/239 sp 54/54 hunger 88/100]` (`world_runtime.cpp:855`). It used to print the maxima
+under bare `hp`/`mp`/`sp` labels, which produced one confident wrong reading of a live session's mana
+(2026-09-06) and is why the labels were changed on 2026-09-08. So the line now DOES answer whether a
+character has the mana to cast something - read the first number.
 
 ## 6. MCP servers
 
