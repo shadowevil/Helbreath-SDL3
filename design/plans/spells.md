@@ -1713,6 +1713,20 @@ already use. The work:
    can, and continuously rather than once at purchase. A description restating it is duplication with
    a decay rate.
 
+**DEPLOY HAZARD, FOUND 2026-09-09 AND NOT YET CLEARED: 0109 ALONE STRIPS ELEVEN TOOLTIPS OF THEIR
+NUMBERS.** Migration 0109 removes the baked literals from the six field spells and the five magnitude
+spells - correctly, that is the point of the phase - but the placeholders that replace them were
+authored by a DIFFERENT change. The server added `{field_duration}`, `{field_damage_min}`,
+`{field_damage_max}` and widened `{damage_min}`/`{damage_max}` to four outcome kinds; the client bound
+all five. **Neither of those wrote the tokens INTO the eleven description rows.** So applying 0109 on
+its own leaves Fire Wall, Fire Field, Poison Cloud, Spike Field, Ice Storm, Cloud Kill, Heal, Great
+Heal, Stamina Recovery, Great Stamina Recovery and Stamina Drain with prose and no figures at all.
+
+**A follow-up migration must author those tokens into those eleven rows, and it must land in the SAME
+DEPLOY as 0109.** Until it exists `world.db` stays at 108 - which is why the live database is
+deliberately one migration behind its staged files, and that gap is a decision, not an oversight.
+
+
 **SHIPS AS A REVIEWABLE DRAFT, NOT STRAIGHT INTO A MIGRATION.** The standard above was corrected by
 the user four times in one sitting - density over brevity, the name test, duration as data, the
 inverse flare budget, and discovery with its withhold-upside-never-a-cost boundary. A standard that
@@ -1744,14 +1758,41 @@ set, because no single column can ever hold `{magic, air, electric}`.
 
 ### PHASE 3 - Status presentation: half the statuses are invisible on a body
 
-Last measured, **8 of 18 statuses have a presentation record**, so ten change nothing about how a
-character looks. Two specific holes:
+**SHIPPED 2026-09-09. Coverage 12/18 -> 16/18. Two remain, both deliberate.**
 
-- **`electrocuted` applies and does absolutely nothing visible.** It was seeded in 0105 as a purely
-  visual status - and it has no visual.
-- **The static electricity effect (4.47) was specified and never dispatched**: a shared visual for the
-  Alt critical strike and the `electrocuted` status, visible to everyone, built from the existing
-  lightning system scaled to entity size.
+**MY FRAMING OF THIS PHASE WAS WRONG TWICE, and both corrections are worth more than the entry was.**
+
+**1. "8 records, so 10 are invisible" was bad arithmetic.** A `statuses.json` record is not the only
+way a status becomes visible: five of the ten un-recorded statuses carry a SERVER-side aura through
+`status_effects.display_id` and were always visible. **Genuinely invisible: six** - `burn`,
+`electrocuted`, `babbling`, `confused`, `illusion`, `illusion_movement`. Four are now authored.
+
+**2. "Reuse the weather lightning" would have shipped an effect that vanishes at noon.** I proposed the
+spark be built from the weather strike, as "the smallest path to the largest missing piece". **The
+weather strike draws no channel at all** - it declares two `light_shape::path` emitters and lets the
+light layer do the work, and that layer composites MULTIPLICATIVELY (`renderer.h:270-282`). Light
+added to a daylit frame clamps, so the spark would have been invisible in daylight, which is precisely
+the case 4.53 exists for. **Do not repeat this suggestion.**
+
+What was built instead needed no new draw code: `spark_ring` already carries real 1999 pivots whose Y
+walks -40 to -81 across 13 frames, so the sheet's own animation IS a ring of sparks climbing a body.
+
+**`burn`'s pivots were RECOVERED, not authored** - the `Effect11.pak` sprite-4 transfer 4.47 asked for,
+with all 12 frame rects verified byte-identical first, which is what makes the pivots usable rather
+than merely plausible. `aura_art_of`'s existing floor then placed it, so nothing was hand-tuned.
+
+**CUT HONESTLY, and the reason is structural rather than effort:** 4.47's poison "green drops
+dripping" and chilled "chilled smoke" both need an EMITTER - spawn, lifetime, gravity - and
+`particle_system` has none of the three: its bounds are copied at construction with no setter,
+particles WRAP rather than live and die, and there is no age-fade. That is a system to build, not a
+number to author.
+
+**OPEN, AND IT NEEDS THE USER: `illusion` and `illusion_movement` deliberately author nothing, which
+contradicts 4.53 as written.** The argument for the exception is strong: a distinctive tint on a
+disguised player would not merely weaken the spell, it would make them EASIER to pick out of a crowd
+than an undisguised one. Invisibility is the comparison that proves the rule rather than breaking it -
+it authors a treatment because its treatment CONCEALS. Nothing regresses while the question is open;
+they draw what they drew before.
 
 ---
 
@@ -1768,18 +1809,59 @@ character looks. Two specific holes:
   rider. A consequence of deliberately using one word for one reason; wants a client-side coalesce.
 - **Ice Strike / Mass Ice Strike chill a 5x5 while damaging one tile** (4.64). Blizzard's shape
   inverted, and unlike Blizzard's it reads as an accident.
-- **Illusion on a criminal** - rule 0 makes it a no-op on a flagged player; the suppression hook is in
-  place, commented, unbuilt.
+- ~~**Illusion on a criminal**~~ **ALREADY CLOSED, 2026-09-09, and not by anyone setting out to.**
+  This entry claimed rule 0 made Illusion a no-op on a flagged player and that a suppression hook sat
+  commented and unbuilt. **Both halves are stale.** No such hook exists, and the no-op was a property
+  of the OLD faction-COLOUR lie: `compute_relationship`'s first line is
+  `if (viewer.criminal_count > 0) return enemy`, consulted before the target is looked at, so a
+  criminal viewer's plates already read enemy-red and nothing done to the target could change them.
+  The 2026-09-08 rewrite replaced that with 1999's fixed `"(Unknown)"` string, which **never asks
+  `compute_relationship` at all** - so there is nothing left for rule 0 to short-circuit.
+  `viewed_identity_of` also sets `criminal_count = 0`, because a plate reading "(Unknown)" over a name
+  burning red is not a partial disguise but a broken one. Verified in
+  `in_game_screen.cpp:6484-6516`, which records the closure at the site.
+
+  **Worth noting as a pattern, not just an entry.** Section 8 was rewritten hours earlier precisely
+  because four of its items had shipped without the list being updated. This is the fifth, inside a
+  day. An open-items list decays every time work lands near it, so **check the code before acting on
+  any entry here** - the same rule the folder convention states for plans.
 - **Confuse Language ran 120 s in 1999 and runs 15 s here.** Explicitly NOT covered by 4.66, which
   settles only the single-vs-mass axis. Unexamined.
 
 ---
 
-### PHASE 5 - The magic-skill system
+### PHASE 5 - The magic-skill system: NOT A MAGIC PHASE, and it is already designed elsewhere
 
-The cast-success roll has no skill behind it. `status_effects.cast_success_modifier_pct` now has a
-reader, a self-test and **no producer** - kept deliberately as the dial a skill system would drive.
-The largest item here and the least urgent; nothing else waits on it.
+**Do not write a design for this. One exists**, it is bigger than magic, and duplicating it here is
+exactly the two-homes-for-one-fact fault the rest of this file exists to remove.
+
+`design/plans/skills.md` (reviewed 2026-09-04, not started) already carries the roster, the schema,
+the gain path and a ten-phase build order. **Magic is two of its phases:**
+
+- its **phase 7, Resistances** - `magic_resistance` and `poison_resistance` read by the spell slice's
+  resist rolls, explicitly sequenced to land *with or after* spells, never before.
+- its **phase 8, Magic mastery** - the cast-success roll reads the caster's `magic` mastery, and a
+  successful cast gains 1.
+
+Both depend on its **phase 1** (`world.db.skills` + `player.db.character_skills`) and **phase 2**
+(load, persist, and the single `raise_skill`). So the honest statement of magic's Phase 5 is: **it is
+blocked on the first two phases of a different plan**, and nothing in magic can start it.
+
+**THE ONE THING MAGIC OWNS HERE, and it is a rename with a meaning attached.** `skills.md` section 4.2
+recommends `magic_mastery_default` become **`magic_mastery_fallback`**: a value used ONLY when the
+caster has no skill row - which is every NPC - while a player reads their real mastery. That is a
+one-line change at the call site, and it is what lets the spell resolver stop pretending every caster
+is equally skilled. The number matters: at mastery 0 the 1999 formula substitutes 1.0 and a
+first-circle spell lands at **3%**, which is why the fallback is 100 and not 0.
+
+**And it is what `cast_success_modifier_pct` was kept for.** That column has a reader, a self-test and
+no producer, deliberately (cleanup backlog section 4). A skill system is the producer. Until then it
+is an authored dial with nothing authoring it - which is a documented hole, not a bug.
+
+**BLOCKED BEFORE IT STARTS, and `skills.md` says so itself:** nothing in dev can grant a skill, and
+mastery 0 blocks all gain, so the whole system is inert until acquisition exists. Its recommended fix
+is to seed new characters with a small starting set. **That is a skills decision, not a magic one** -
+it belongs to whoever picks that plan up.
 
 ---
 
