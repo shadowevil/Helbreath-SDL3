@@ -541,9 +541,9 @@ bool world_runtime::self_test_status_tick_readout()
 	                         "that (m_next_cast_id starts at 1 for this reason)");
 	check(tick.spell_id == 0, "status tick: spell_id is 0 - a status is not a spell, and the status "
 	                          "catalogue is shared with items and potions");
-	check(tick.element == static_cast<std::uint8_t>(game::damage_element::none),
-	      "status tick: element is `none` - the status catalogue carries no element column, and `none` is "
-	      "the ordinary combat ink rather than a fallback");
+	check(tick.element == static_cast<std::uint8_t>(game::damage_element::magic),
+	      "status tick: element is 0, now named Magic - the status catalogue carries no element column, the "
+	      "wards judge a tick as the Magic element, and the field is unread because spell_id is 0");
 	// LANDED, NEVER RESISTED OR IMMUNE: the resist roll happened once, when the status was applied. A
 	// `resisted` here would print the word instead of the number and lose the damage entirely.
 	check(tick.result == static_cast<std::uint8_t>(game::spell_hit_result::landed) && tick.splash == 0,
@@ -1362,6 +1362,173 @@ bool world_runtime::self_test_damage_output_composition(const spell_service& spe
 		check(near(factor_of({authored}), authored),
 		      "damage output: one shipped Berserk composes to exactly what it authors");
 	}
+
+	return check.ok();
+}
+
+bool world_runtime::self_test_damage_type_model(const spell_service& spells)
+{
+	namespace game = hb::shared::game;
+
+	hb::shared::util::self_test_checks check;
+	constexpr double tolerance = 1e-9;
+	const auto near = [](double value, double expected) { return std::abs(value - expected) < tolerance; };
+
+	// THE FOUR SHIPPED STATUSES THE IDENTITY IS ABOUT, BY NAME - never by id or by a restated number, for the
+	// reason self_test_damage_output_composition gives: a fixture that copies authored data is a second copy
+	// of it with nothing keeping the two in step.
+	const status_effect_definition* magic_protection = spells.status_of_name("magic_protection");
+	const status_effect_definition* absolute = spells.status_of_name("absolute_magic_protection");
+	const status_effect_definition* berserk = spells.status_of_name("berserk");
+	const status_effect_definition* arrow_protection = spells.status_of_name("arrow_protection");
+	if (magic_protection == nullptr || absolute == nullptr || berserk == nullptr || arrow_protection == nullptr)
+	{
+		log::warning("self-test skipped: world.db does not ship all four of magic_protection, "
+		             "absolute_magic_protection, berserk and arrow_protection - the damage-type identity is "
+		             "asserted over the shipped rows or not at all");
+		return check.ok();
+	}
+	if (spells.definitions().empty())
+	{
+		log::warning("self-test skipped: the spell catalog is empty, so 'every spell' would be vacuously true");
+		return check.ok();
+	}
+
+	const auto wearing = [](const status_effect_definition& status)
+	{
+		active_status live;
+		live.status_effect_id = status.id;
+		return std::vector<active_status>{live};
+	};
+	// THE ONE ROW A STATUS AUTHORS on the named column - nullptr unless there is EXACTLY one. For a ward that is
+	// itself the double-dip guard: Magic Protection as five element rows is precisely the seed 4.73 warned
+	// would let a two-element hit keep 25%.
+	const auto only_row = [&near](const status_effect_definition& status, bool protection)
+		-> const status_effect_definition::damage_modifier*
+	{
+		const status_effect_definition::damage_modifier* found = nullptr;
+		std::size_t rows = 0;
+		for (const status_effect_definition::damage_modifier& modifier : status.damage_modifiers)
+		{
+			const bool authored =
+				protection ? modifier.protection_pct != game::magic_protection_pct_none
+				           : !near(modifier.damage_modifier_factor, game::damage_modifier_factor_normal);
+			if (authored)
+			{
+				found = &modifier;
+				++rows;
+			}
+		}
+		return rows == 1 ? found : nullptr;
+	};
+	// EVERY SPELL, NOT A SAMPLE - and the first spell that breaks a claim is named, so a failure says where.
+	const auto every_spell = [&spells](const auto& holds)
+	{
+		for (const auto& [spell_id, spell] : spells.definitions())
+		{
+			if (!holds(spell))
+			{
+				log::warning("self-test: spell '{}' breaks the damage-type identity asserted next", spell.spell_name);
+				return false;
+			}
+		}
+		return true;
+	};
+
+	const std::vector<active_status> warded = wearing(*magic_protection);
+	const std::vector<active_status> nullifying = wearing(*absolute);
+	const std::vector<active_status> enraged = wearing(*berserk);
+	const std::vector<active_status> arrow_warded = wearing(*arrow_protection);
+	const game::aspect_set swing = game::melee_pass_aspects();
+	const game::aspect_set tick = game::magic_pass_aspects();
+
+	// --- MAGIC PROTECTION: EVERY SPELL, BY EXACTLY ITS AUTHORED SHARE, ONCE ---
+	const status_effect_definition::damage_modifier* ward_row = only_row(*magic_protection, true);
+	check(ward_row != nullptr,
+	      "damage-type identity: Magic Protection authors exactly ONE protection row - a group, not five elements");
+	if (ward_row != nullptr)
+	{
+		// THE REMAINDER ONE FOLD OF THE AUTHORED ROW LEAVES. Every spell must land on exactly this: a spell the
+		// row missed would read 1.0, unprotected, and one it matched twice would read the square.
+		const double share = fold_protection_scale(1.0, ward_row->protection_pct);
+		check(share < 1.0, "damage-type identity: Magic Protection's shipped row actually protects");
+		if (spells.damage_model_seeded())
+		{
+			check(ward_row->aspect == game::damage_type::elemental,
+			      "damage-type identity: Magic Protection is keyed on `elemental` (19), not `magic` (6)");
+		}
+		else
+		{
+			log::info("self-test skip: world.db is below schema {}, so Magic Protection is still keyed on type {} - "
+			          "the re-key needs the migration; the reductions below are asserted on the fallback anyway",
+			          game::damage_model_world_schema, static_cast<int>(ward_row->aspect));
+		}
+		const auto reduced_once = [&](const spell_definition& spell)
+		{
+			return near(catalog_protection_scale(spells, warded, spell.aspects), share);
+		};
+		check(every_spell(reduced_once),
+		      "damage-type identity: Magic Protection reduces EVERY spell by exactly its authored share, once - no "
+		      "spell unprotected, none double-dipped");
+		check(near(catalog_protection_scale(spells, warded, tick), share),
+		      "damage-type identity: Magic Protection still reduces a periodic status tick by exactly its share");
+		check(near(catalog_protection_scale(spells, warded, swing), 1.0),
+		      "damage-type identity: Magic Protection does not touch a melee swing - it stops elements, never "
+		      "Physical");
+	}
+
+	// --- ABSOLUTE MAGIC PROTECTION: NOTHING OF ANY SPELL, AND NOTHING OF A TICK ---
+	const status_effect_definition::damage_modifier* absolute_row = only_row(*absolute, true);
+	check(absolute_row != nullptr && absolute_row->protection_pct == game::magic_protection_pct_immune,
+	      "damage-type identity: Absolute Magic Protection authors exactly one row, at total immunity");
+	const auto nullified = [&](const spell_definition& spell)
+	{
+		return near(catalog_protection_scale(spells, nullifying, spell.aspects), 0.0);
+	};
+	check(every_spell(nullified), "damage-type identity: Absolute Magic Protection leaves NOTHING of any spell");
+	check(near(catalog_protection_scale(spells, nullifying, tick), 0.0),
+	      "damage-type identity: Absolute Magic Protection still nullifies a periodic status tick (4.68)");
+	check(near(catalog_protection_scale(spells, nullifying, swing), 1.0),
+	      "damage-type identity: Absolute Magic Protection does not touch a melee swing");
+
+	// --- BERSERK: EVERY SWING, THROUGH melee -> physical, AND NO SPELL ---
+	const status_effect_definition::damage_modifier* boon_row = only_row(*berserk, false);
+	check(boon_row != nullptr && boon_row->aspect == game::damage_type::physical &&
+	          boon_row->damage_modifier_factor > game::damage_modifier_factor_normal,
+	      "damage-type identity: Berserk authors exactly one boost, on `physical`");
+	if (boon_row != nullptr)
+	{
+		check(near(catalog_damage_output_scale(spells, enraged, swing), boon_row->damage_modifier_factor),
+		      "damage-type identity: Berserk multiplies a melee swing by exactly its authored factor, reached "
+		      "through `melee` -> `physical`");
+	}
+	// THE CALL THE REMOVED ONE-TYPE FORM WOULD HAVE ALLOWED, and the reason it is gone: a bare `melee` has no
+	// closure, matches no Berserk row, and a swing handed it would silently stop doubling.
+	game::aspect_set bare_melee;
+	bare_melee.add(game::damage_type::melee);
+	check(near(catalog_damage_output_scale(spells, enraged, bare_melee), game::damage_modifier_factor_normal),
+	      "damage-type identity: a BARE `melee` reaches no Berserk row - a swing must carry its closure");
+	const auto unboosted = [&](const spell_definition& spell)
+	{
+		return near(catalog_damage_output_scale(spells, enraged, spell.aspects),
+		            game::damage_modifier_factor_normal);
+	};
+	check(every_spell(unboosted), "damage-type identity: Berserk reaches NO spell");
+
+	// --- ARROW PROTECTION: NOTHING AT ALL, BECAUSE NOTHING CARRIES `arrow` ---
+	const status_effect_definition::damage_modifier* arrow_row = only_row(*arrow_protection, true);
+	check(arrow_row != nullptr && arrow_row->aspect == game::damage_type::arrow,
+	      "damage-type identity: Arrow Protection authors its one row on `arrow`, so the negatives below mean "
+	      "something");
+	const auto untouched_by_arrow_ward = [&](const spell_definition& spell)
+	{
+		return near(catalog_protection_scale(spells, arrow_warded, spell.aspects), 1.0);
+	};
+	check(every_spell(untouched_by_arrow_ward), "damage-type identity: Arrow Protection reaches NO spell");
+	check(near(catalog_protection_scale(spells, arrow_warded, swing), 1.0) &&
+	          near(catalog_protection_scale(spells, arrow_warded, tick), 1.0),
+	      "damage-type identity: Arrow Protection reaches neither a swing nor a tick - no hit in the game carries "
+	      "`arrow`, because no bows exist");
 
 	return check.ok();
 }

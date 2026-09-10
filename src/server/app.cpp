@@ -420,6 +420,14 @@ bool run_self_test(const map_service& maps, const spell_service& spells)
 	check(world_runtime::self_test_damage_output_composition(spells),
 	      "status damage output factor composition");
 
+	// THE 4.73b ACCEPTANCE IDENTITY, over the shipped statuses, every shipped spell and the REAL protection and
+	// output walks: Magic Protection and Absolute Magic Protection still reduce every spell and a status tick by
+	// exactly their authored share, once; Berserk still multiplies a swing (through `melee` -> `physical`) and
+	// reaches no spell; Arrow Protection reaches nothing. The model re-keyed a ward, moved the swing's type and
+	// retired the cast floor, and the promise was that no player-visible damage number moved - widening or
+	// re-keying a match is exactly the change that breaks that silently.
+	check(world_runtime::self_test_damage_type_model(spells), "damage type model acceptance identity");
+
 	// THE NO-DAMAGE-ZONE GATE'S TRUTH TABLE, and specifically the row that never worked:
 	// `spells.castable_in_no_damage_zone` was migrated in world.db 0081, seeded on eleven rows, and read
 	// by nothing at all. Unreachable in play from both ends - all 79 maps allow damage and no compiled map
@@ -497,21 +505,21 @@ bool run_self_test(const map_service& maps, const spell_service& spells)
 	// firework (spells.md 4.50 item 4).
 	check(spell_service::self_test_outcome_validator(), "spell outcome boot validator table");
 
-	// THE ASPECT FOREST'S CLOSURE (world.db 0111; spells.md 4.63). Three things it pins are invisible from
-	// a running game and every one of them fails in the direction of a pass: that `electric` reaches
-	// `air`, that a hostile `aspects.parent_id` chain TERMINATES rather than hanging the boot loop, and
-	// that a world.db with neither table degrades to exactly {magic}. A closure that quietly stopped
-	// walking would leave Magic Protection working - `magic` is added unconditionally - and would only
-	// surface the day a Lightning Protection row failed to reduce Lightning Bolt, which is a row nobody
-	// has written yet.
-	check(spell_service::self_test_aspect_closure(), "spell aspect forest closure and its bounds");
+	// THE DAMAGE-TYPE MODEL'S PURE RULES (world.db 0112; spells.md 4.73b), driven with synthetic forests. Every
+	// one fails toward a pass in a running game: that an element closes over the hidden `elemental` group
+	// exactly once (the double-dip guard) and carries no `magic` it did not declare (the retired cast floor),
+	// that `melee` and `magic` close to the code constants a swing and a status tick carry, that an 0111 forest
+	// is detected as unseeded, and that a hostile `aspects.parent_id` chain TERMINATES rather than hanging the
+	// boot loop.
+	check(spell_service::self_test_aspect_closure(), "damage type model closure, rules and bounds");
 
-	// AND THE SHIPPED ROWS, read from the catalog rather than restated. The one that matters most is a
-	// NEGATIVE: magic_missile must carry no `air`, while `spells.element` still reads 2 for it - 0111
-	// leaves the column alone deliberately, so the two DISAGREE by design and the aspect set is
-	// authoritative. A later tidy-up that derived the set from `element` would compile, pass every other
-	// check, and put `air` back on five energy spells.
-	check(spell_service::self_test_seeded_aspect_sets(spells), "seeded spell aspect sets");
+	// AND THE SHIPPED ROWS, read from the catalog rather than restated: each contracted code asked of the
+	// forest BY NAME (the one check that catches damage.h and world.db 0112 disagreeing), the thirteen spells
+	// 4.73 reclassified to Magic, and no spell carrying anything Physical. The reclassified names matter most,
+	// because `spells.element` still reads their old codes on purpose - a later tidy-up deriving the display
+	// from the column would compile, pass every damage number, and put Magic Missile back under Lightning.
+	// Below schema 112 it asserts the degraded fallback instead, and says so.
+	check(spell_service::self_test_seeded_aspect_sets(spells), "seeded damage types and spell element sets");
 
 	// DOES A SEEDED COLUMN REACH THE CLIENT AT ALL? The status cache row's projection, driven with
 	// synthetic world.db records, end to end: record -> cache row -> canonical blob -> parsed row.

@@ -1292,7 +1292,12 @@ struct spell_cache_row
 	std::uint16_t behaviour = 0;      // spell_behaviour: 0 here means the client cannot render it at all
 	std::uint16_t target_kind = 0;    // spell_target: decides the cursor and what a click means
 	std::uint16_t area_shape = 0;     // spell_area: decides the ground preview under the cursor
-	std::uint16_t element = 0;        // damage_element: tints the book row and the damage number
+	// damage_element: tints the book row and the damage number. 0 IS MAGIC, a real element, not "no element"
+	// (spells.md 4.73b renamed the codes and moved none of them). DERIVED by the server from the spell's
+	// declared damage types on a world.db at 0112 or later (shared/game/damage.h display_element_of), and read
+	// from `spells.element` only below that - so thirteen spells that arrived as air, earth or water now arrive
+	// as 0. Same u16, same position: a value change, not a layout change.
+	std::uint16_t element = 0;
 	std::uint16_t category = 0;       // spell_category: support | offensive | defensive
 	std::uint16_t required_int = 0;   // book gating (DISPLAY only - the server enforces it)
 	std::uint16_t required_level = 0;
@@ -1418,6 +1423,10 @@ struct status_effect_cache_row
 	// position, same blob size - this is a VALUE change on a field nothing on the client reads yet, not a
 	// packet-contract change, and it needed no client edit. The day a tooltip does read it, the number it
 	// wants is this one: "reduces magic damage by N%" reads straight off the field.
+	//
+	// WHICH ROW IT IS READ FROM MOVED IN world.db 0112, AND THE FIELD DID NOT (spells.md 4.73b). Magic
+	// Protection is keyed on the hidden `elemental` damage group now, so the server projects that row here;
+	// below 0112 it projects the `magic` row, where the ward was keyed before. Same number, same meaning.
 	std::int32_t defense_bonus = 0;
 	std::uint16_t magic_protection_pct = 0;
 	// THE THREE ILLUSION FLAGS, AND WHY THEY RIDE THE VIEWER RATHER THAN THE WIRE (spells.md 4.50 items
@@ -2491,7 +2500,10 @@ struct spell_hit
 	std::uint32_t caster_id = 0;
 	std::uint32_t target_id = 0;
 	std::uint16_t spell_id = 0;
-	std::uint8_t element = 0;    // hb::shared::game::damage_element
+	// hb::shared::game::damage_element - 0 IS MAGIC (spells.md 4.73b), a real element, not "no element". The
+	// spell's DERIVED display element (see spell_cache_row::element). A periodic status tick sends 0 with
+	// spell_id 0, and there this field is UNREAD: spell_id says a hit is not a spell, never the element.
+	std::uint8_t element = 0;
 	std::uint8_t result = 0;     // hb::shared::game::spell_hit_result (resisted / landed / immune)
 	std::uint8_t killed = 0;
 	// WAS THIS HIT SPLASH? 0 = direct (the outcome's impact tile), 1 = splash (a tile around it, paid at

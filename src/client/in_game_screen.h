@@ -784,14 +784,17 @@ private:
 	// The spell twin: a figure tinted by its payload's ELEMENT, or a `label` ("Resisted") drawn where the
 	// figure would be. Separate from the plain overload so a melee blow cannot accidentally acquire an
 	// element, and so the resist readout has one place that decides what it says.
-	// `is_heal` decides the WORDING only ("+N" against "-Npts"); the colour still comes from the element,
-	// which is what tells a heal from a frost hit. A spell heal used to read "-17pts" because this
-	// producer never set the flag that the melee one did.
+	// `from_spell` (spell_hit.spell_id != 0, carried on the impact) is what lets `element` tint the figure
+	// at all. The readout gate also sends a LABEL or a SPLASH here on its own, and such a readout keeps the
+	// melee ink unless the flag says a spell made it - never inferred from the element, since 0 is Magic.
+	// `is_heal` decides the WORDING ("+N" against "-Npts") and is tested before any ink: a heal is green
+	// whatever element its spell carries. A spell heal used to read "-17pts" because this producer never
+	// set the flag that the melee one did.
 	// `splash` is the wire's own spell_hit.splash and is the ONLY thing that puts a readout in a side
 	// column: melee and pool changes never reach here, and nothing about a spell's beats or element could
 	// answer the question (protocol.h states why it is on the wire rather than derived).
 	void spawn_spell_number(std::uint32_t anchor_id, int amount, double foot_world_x, double foot_world_y,
-	                        hb::shared::game::damage_element element, std::string label,
+	                        bool from_spell, hb::shared::game::damage_element element, std::string label,
 	                        bool is_heal = false, bool splash = false);
 	// IDENTIFY: the topmost streamed entity - player or creature, living or DEAD - whose pixel-perfect
 	// silhouette the logical point lands on, within the hit margin, with both verdicts (attackable /
@@ -1862,9 +1865,14 @@ private:
 		double world_y = 0.0;
 		double age_seconds = 0.0;
 		bool is_heal = false; // a heal (HP gain) draws green "+N" instead of the damage "-Npts"
-		// A spell's payload element tints the figure (ui_colors::element_color): a Blizzard reads as ice
-		// rather than as the melee ochre. none = the ordinary combat colours above.
-		hb::shared::game::damage_element element = hb::shared::game::damage_element::none;
+		// WHETHER A SPELL MADE THIS READOUT: the impact's from_spell, which is spell_hit.spell_id != 0.
+		// It, and never the element, picks the element ink over the melee ochre - 0 is Magic now, a real
+		// element (design/plans/spells.md 4.73b), so no element value is left that means "not a spell". A
+		// swing, a pool push and a status tick all leave it false.
+		bool from_spell = false;
+		// The spell's element, which tints the figure when from_spell (ui_colors::element_color): a Blizzard
+		// reads as ice rather than as the melee ochre. Unread otherwise.
+		hb::shared::game::damage_element element = hb::shared::game::damage_element::magic;
 		// Drawn INSTEAD of the number when set - "Resisted" / "Immune". A resisted spell has no number,
 		// and drawing nothing would make a resist indistinguishable from the spell not firing at all.
 		std::string label;
@@ -2021,9 +2029,14 @@ private:
 		// A RESISTED or IMMUNE spell does not stagger its target: nothing landed on them, so the word is
 		// the whole feedback. A swing and a landed payload both keep the flinch.
 		bool flinch = true;
-		// A SPELL hit tints its number by the payload's element (ui_colors::element_color) rather than
-		// using the melee ink; none = an ordinary swing, which keeps its own colour.
-		hb::shared::game::damage_element element = hb::shared::game::damage_element::none;
+		// CAME FROM A SPELL, set from spell_hit.spell_id != 0 and from nothing else. A swing never sets it,
+		// and neither does a periodic status tick, which rides spell_hit with spell_id 0 (protocol.h). The
+		// element cannot answer this any more - 0 is Magic (design/plans/spells.md 4.73b) - and cast_id
+		// cannot either, because a tick carries cast_id 0 as well.
+		bool from_spell = false;
+		// ...and that spell's element, which tints the number (ui_colors::element_color) instead of the melee
+		// ink. Read only when from_spell: a tick's element byte is unread on the wire and unread here.
+		hb::shared::game::damage_element element = hb::shared::game::damage_element::magic;
 		// spell_hit.splash, carried through the impact queue untouched: the readout is scheduled at the
 		// blow's wind-up and only spawns when the strike lands, so the flag has to survive that wait. A
 		// swing never sets it - a melee blow has no footprint to be at the edge of.

@@ -40,7 +40,9 @@ struct spell_book_entry
 	// It rides beside required_int because the server gates on BOTH and, until the cache row carried this,
 	// the book showed a spirit-gated spell as castable and the cast gate refused it.
 	int required_spirit = 0;
-	hb::shared::game::damage_element element = hb::shared::game::damage_element::none;
+	// Always one of the five: 0 is Magic, the default element of a spell that names no other
+	// (design/plans/spells.md 4.73b), so the row and the tooltip always name one.
+	hb::shared::game::damage_element element = hb::shared::game::damage_element::magic;
 	// Why this row cannot be cast right now. A locked row is drawn GREY WITH ITS REASON and never
 	// hidden: losing the INT disables a spell, it never unlearns it (4.17), so a row that disappeared
 	// would read to the player as a purchase that disappeared.

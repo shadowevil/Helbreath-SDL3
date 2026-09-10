@@ -538,7 +538,12 @@ struct spell_definition
 	int behaviour = 0;          // hb::shared::game::spell_behaviour - which resolver runs
 	int target_kind = 0;        // hb::shared::game::spell_target
 	int area_shape = 0;         // hb::shared::game::spell_area
-	int element = 0;            // hb::shared::game::damage_element
+	// WHAT THIS SPELL DISPLAYS AS - hb::shared::game::damage_element, carried on every spell_hit and every
+	// field it places. DERIVED AT LOAD on a world.db at 0112 or later: display_element_of(aspects) below, so
+	// the ink on a damage number is decided by the same data as the wards that judge the hit. `spells.element`
+	// is consulted only when the damage model is NOT seeded, because below 0112 the forest is not read and
+	// the column is the only honest display value left (spell_service.cpp's loader says why).
+	int element = 0;
 	int category = 0;           // hb::shared::game::spell_category
 
 	int required_int = 0;       // INT gates LEARNING; this is the cast-time backstop
@@ -644,18 +649,20 @@ struct spell_definition
 
 	std::vector<spell_outcome_def> outcomes; // sorted by ordinal, then by id
 
-	// WHAT A PASS OF THIS SPELL CARRIES - the CLOSURE, computed ONCE at load (world.db 0111; spells.md
-	// 4.63). world.db stores what a spell DECLARES, one row in `spell_aspects`; this is that plus every
-	// ancestor of it through `aspects.parent_id` plus `magic`, because the pass was cast at all.
-	// `lightning_bolt` declares `electric` and carries {magic, air, electric}.
+	// WHAT A HIT OF THIS SPELL CARRIES - the CLOSURE, computed ONCE at load (world.db 0112; spells.md 4.73b).
+	// world.db stores what a spell DECLARES, one row in `spell_aspects`; this is each declared element plus
+	// its ancestors through `aspects.parent_id`, and NOTHING ELSE - there is no `magic` floor any more.
+	// `fire_ball` declares `fire` and carries {fire, elemental}; `heal` declares `magic` and carries {magic,
+	// elemental}.
 	//
 	// COMPUTED HERE SO NOTHING ON THE DAMAGE PATH EVER WALKS A PARENT. It is read at four sites (the beat
 	// resolver's damage arithmetic and rider gate, and the field tick's two equivalents) and it is a
-	// membership test at each, so the whole cost of the forest is paid at boot.
+	// membership test at each, so the whole cost of the model is paid at boot.
 	//
-	// {magic} ALONE IS THE UNMIGRATED ANSWER and is a correct one - see hb::shared::game::
-	// cast_aspect_floor(). No row anywhere means every spell reads exactly as it did before 0111.
-	hb::shared::game::aspect_set aspects = hb::shared::game::cast_aspect_floor();
+	// THE DEFAULT IS THE MAGIC ELEMENT, hb::shared::game::magic_pass_aspects(). It is what a spell declaring
+	// no element carries, and what EVERY spell carries on a world.db below 0112 - where a Magic Protection
+	// row keyed on either `magic` (0111) or `elemental` (0112) still catches it.
+	hb::shared::game::aspect_set aspects = hb::shared::game::magic_pass_aspects();
 
 	// localized text by locale (unified localization table, 'spell.<spell_name>.name' / '.description').
 	// Held for the cache path and for logs; NEVER resolved server-side onto the wire.
@@ -663,8 +670,9 @@ struct spell_definition
 	std::unordered_map<std::string, std::string> descriptions;
 };
 
-// ONE NODE OF THE ASPECT FOREST (world.db 0111's `aspects`). The whole table is six roots and nine
-// children today, so it is a map from code to this and nothing more.
+// ONE NODE OF THE DAMAGE-TYPE FOREST (world.db `aspects`; re-seeded by 0112 to nine rows - `physical` and
+// `elemental` the roots, `melee` and `arrow` under the first, the five elements under the second). A map
+// from code to this and nothing more.
 //
 // THE PARENT IS THE ONLY COLUMN WITH ANY MECHANISM BEHIND IT, and it is the reason 0111 stores a
 // DECLARED aspect rather than a closure: duplicating the parent relation into sixty-four spell rows
@@ -677,26 +685,6 @@ struct aspect_node
 	// those two meanings coincide correctly here, because an aspect whose parent is "none" is a root.
 	int parent_id = 0;
 };
-
-// HOW FAR A PARENT WALK MAY GO BEFORE IT GIVES UP. The seeded forest is TWO deep, so this is double the
-// headroom it needs, and it is the bound that makes the walk safe rather than lucky.
-//
-// NOT A TUNABLE, AND DELIBERATELY NOT IN combat_config. It exists so that something cannot go wrong -
-// SQLite refuses self-parenting with a CHECK but cannot express "no cycles", so one bad row could
-// otherwise hang the boot loop - and a number whose only job is to bound a loop is not a balance dial.
-// Moving it to data would let a config edit reintroduce exactly the hang it prevents.
-//
-// GROWTH IS LOUD, NOT SILENT: the loader walks the forest once at boot and names, by aspect, any chain
-// that reaches this bound. A forest that legitimately grows deeper raises that warning before it loses
-// an ancestor, so the number is corrected here rather than discovered as a protection that half works.
-inline constexpr int max_aspect_parent_depth = 4;
-
-// ONE DECLARED ASPECT'S CHAIN MUST NOT BE ABLE TO FILL THE PASS SET BY ITSELF - it walks at most
-// max_aspect_parent_depth ancestors and the set already holds `magic`, so this is the relationship
-// between the two bounds and the reason neither can be moved without looking at the other. A set that
-// one flavour could fill would silently drop the SECOND flavour of any spell that ever carries two.
-static_assert(max_aspect_parent_depth < static_cast<int>(hb::shared::game::max_pass_aspects),
-              "max_aspect_parent_depth must leave room in an aspect_set for `magic` and a second flavour");
 
 // One entry of the status catalog (world.db status_effects). The GATE columns are the design move: a row
 // that only combines them is DATA and needs no code - blocks_move + blocks_cast IS Paralyze, a bare
@@ -906,28 +894,38 @@ public:
 
 	[[nodiscard]] std::size_t definition_count() const { return m_spells.size(); }
 	[[nodiscard]] std::size_t status_count() const { return m_statuses.size(); }
-	// HOW MANY ASPECTS THE FOREST HOLDS. 0 means world.db predates 0111 (or the table is empty), which is
-	// the state every spell's set falls back to {magic} in - a legitimate state, not a fault, so this is
-	// exposed for the boot line and the self-test rather than for a branch.
+	// HOW MANY NODES THE DAMAGE-TYPE FOREST HOLDS - nine on a seeded world.db. Exposed for the boot line and
+	// the self-test rather than for a branch.
 	[[nodiscard]] std::size_t aspect_count() const { return m_aspects.size(); }
+	// DID THE LOADER FIND THE 4.73b MODEL SEEDED - does `aspects` hold the hidden `elemental` group? FALSE on
+	// any world.db below 0112, and then every spell carries magic_pass_aspects() and displays its legacy
+	// `spells.element`, and the boot said so as an ERROR (spell_service.cpp has the reasoning).
+	[[nodiscard]] bool damage_model_seeded() const { return m_damage_model_seeded; }
+	// EVERY SPELL IN THE CATALOG, read-only. It exists for the damage-model self-tests, which must assert the
+	// acceptance identity over ALL of them rather than a hand-picked few: "Magic Protection still reduces
+	// every damaging spell" is a claim about every spell, and a sample cannot make it.
+	[[nodiscard]] const std::unordered_map<int, spell_definition>& definitions() const { return m_spells; }
 
-	// THE CLOSURE OF A DECLARED ASPECT SET THROUGH THE FOREST, plus `magic` (world.db 0111 section 5;
-	// spells.md 4.63):
+	// THE CLOSURE OF A DECLARED TYPE SET THROUGH THE FOREST (world.db 0112; spells.md 4.73b):
 	//
-	//     aspects_of(spell) = { declared } U { every ancestor of each declared } U { magic }
+	//     closure(declared) = { declared } U { every ancestor of each declared }
 	//
-	// PURE AND STATIC so self_test_aspect_closure can drive it with a HOSTILE forest and no database -
-	// which is the only way to assert the thing that actually matters about it. The walk is DEPTH-BOUNDED
-	// at max_aspect_parent_depth: `aspects.parent_id` is nullable and self-parenting is refused by a
-	// CHECK, but SQLite cannot express "no cycles" in a CHECK, so a walk without a bound can be hung by
-	// one bad row. A bound is what makes this safe rather than lucky, and it is unreachable on the seeded
-	// forest, which is two deep.
+	// NO `magic` FLOOR ANY MORE. 4.63 added `magic` to every cast; 4.73b retired that, because a Fireball is
+	// Fire and Magic Protection reaches it through `elemental`. An empty declared set therefore returns an
+	// EMPTY set, and it is the LOADER that decides an elementless spell is Magic - a pure closure that
+	// invented a type would be deciding a design question.
 	//
-	// `magic` IS SEEDED INTO THE RESULT BEFORE ANYTHING IS WALKED, so an empty declared set - a spell with
-	// no `spell_aspects` row, or a database with no such table - returns exactly cast_aspect_floor().
+	// ONE WALK FOR THE WHOLE SERVER: each declared code goes through hb::shared::game::aspect_closure_of,
+	// which cache_service also uses to project the same spell's displayed element into the client cache, so
+	// the catalog and the cache cannot compute different answers.
 	//
-	// A DANGLING PARENT STOPS THE WALK rather than failing it. SQLite's foreign key already forbids one;
-	// if a database somehow holds it, the ancestors that ARE reachable are still the truth about the pass.
+	// PURE AND STATIC so self_test_aspect_closure can drive it with a HOSTILE forest and no database. The walk
+	// is DEPTH-BOUNDED at hb::shared::game::max_aspect_parent_depth: `aspects.parent_id` is nullable and
+	// self-parenting is refused by a CHECK, but SQLite cannot express "no cycles", so a walk without a bound
+	// can be hung by one bad row.
+	//
+	// A DANGLING PARENT STOPS THE WALK rather than failing it. SQLite's foreign key already forbids one; if a
+	// database somehow holds it, the ancestors that ARE reachable are still the truth about the hit.
 	[[nodiscard]] static hb::shared::game::aspect_set aspect_closure(
 		const std::unordered_map<int, aspect_node>& forest, const std::vector<int>& declared);
 
@@ -970,27 +968,32 @@ public:
 	// re-tightening would compile, pass every other check, and silently delete a firework.
 	[[nodiscard]] static bool self_test_outcome_validator();
 
-	// THE CLOSURE WALK, DRIVEN WITH SYNTHETIC FORESTS AND NO DATABASE. Three things are only decidable
-	// here, and every one of them fails in the direction of a pass in a running game:
+	// THE CLOSURE WALK AND THE MODEL'S PURE RULES, DRIVEN WITH SYNTHETIC FORESTS AND NO DATABASE. Every one
+	// of these fails in the direction of a pass in a running game, which is why each is pinned by name:
 	//
-	//   - THAT THE CLOSURE IS THE CLOSURE. `electric` must yield {magic, air, electric}. A walk that
-	//     stopped at the declared aspect would leave Magic Protection still working (it catches `magic`,
-	//     which is added unconditionally) and would only show up the day a Fire Protection row failed to
-	//     reduce a Burn - which is a row nobody has written yet.
+	//   - THAT AN ELEMENT CLOSES OVER `elemental` EXACTLY ONCE and carries no `magic` it did not declare. The
+	//     first is the double-dip guard (a two-element spell must match a group row once); the second is
+	//     4.73b's retirement of the cast floor, and a floor quietly reinstated would pass every damage number
+	//     in the game while making every spell match a future Magic-only rule.
+	//   - THAT `melee` CLOSES TO melee_pass_aspects() AND `magic` TO magic_pass_aspects(). The three melee
+	//     sites and the status tick use those CONSTANTS, so a forest that disagreed would split "what the
+	//     data says" from "what the swing carries" with no symptom until a rule keyed the gap.
+	//   - THAT THE DISPLAY PROJECTION NAMES THE RIGHT CODE, Magic -> 0 included.
+	//   - THAT AN 0111 FOREST IS DETECTED AS UNSEEDED, and that the fallback set is caught by a ward on EITHER
+	//     keying - the property that keeps Magic Protection working on a database behind 0112.
 	//   - THAT A HOSTILE PARENT CHAIN TERMINATES. A cycle in `aspects.parent_id` is a boot that never
-	//     returns, and no seeded row can produce one, so nothing but this can tell whether the bound is
-	//     there. Driven with a two-node cycle, a self-parent and a chain longer than the bound.
-	//   - THAT ABSENT TABLES DEGRADE TO {magic}. An empty forest is what a world.db older than 0111 hands
-	//     the loader, and it must read exactly as the game read before the forest landed.
+	//     returns, and no seeded row can produce one, so nothing but this can tell whether the bound is there.
 	[[nodiscard]] static bool self_test_aspect_closure();
 
-	// THE SHIPPED ROWS, READ FROM THE CATALOG RATHER THAN RESTATED - the same shape, and for the same
-	// reason, as self_test_damage_output_composition's Berserk half: a fixture that copies authored data
-	// is a second copy of it with nothing keeping the two in step.
+	// THE SHIPPED ROWS, READ FROM THE CATALOG RATHER THAN RESTATED - the same shape, and for the same reason,
+	// as self_test_damage_output_composition's Berserk half: a fixture that copies authored data is a second
+	// copy of it with nothing keeping the two in step.
 	//
-	// A DATABASE WITH NO ASPECT TABLE IS NOT A FAILURE and is reported as a skip, because the seed is the
-	// sql side's deliverable and arrives with its migration; failing here would make a code self-test
-	// report a deployment step. A forest that EXISTS and gets a set wrong IS a failure.
+	// It asks the forest for each contracted code BY NAME (the one check that catches damage.h and world.db
+	// 0112 disagreeing), asserts the thirteen spells 4.73 reclassified to Magic by name, and asserts no spell
+	// carries `physical`, `melee` or `arrow`. On a world.db below 0112 it asserts the FALLBACK instead - every
+	// spell carrying exactly magic_pass_aspects() - and logs the skip of the seeded half, so a run that
+	// proved only the fallback says so rather than passing quietly.
 	[[nodiscard]] static bool self_test_seeded_aspect_sets(const spell_service& spells);
 #endif
 
@@ -998,11 +1001,15 @@ private:
 	std::unordered_map<int, spell_definition> m_spells;             // by spells.id
 	std::unordered_map<std::string, int> m_by_name;                 // spell_name -> spells.id
 	std::unordered_map<int, status_effect_definition> m_statuses;   // by status_effects.id
-	// THE ASPECT FOREST (world.db 0111's `aspects`), by code. KEPT PAST LOAD only because the boot line
-	// and the self-test read it back; nothing on the damage path touches it, because every spell's
-	// closure was already computed into spell_definition::aspects before load() returned. EMPTY is a
-	// legitimate state and means the table is not there - see aspect_closure.
+	// THE DAMAGE-TYPE FOREST (world.db `aspects`), by code. KEPT PAST LOAD only because the boot line and the
+	// self-test read it back; nothing on the damage path touches it, because every spell's closure was
+	// already computed into spell_definition::aspects before load() returned. Below 0112 it holds whatever
+	// that database's forest held, and none of it was used (m_damage_model_seeded).
 	std::unordered_map<int, aspect_node> m_aspects;                 // by aspects.id (= damage_type)
+	// THE GATE THE LOADER TOOK (hb::shared::game::damage_model_seeded): true when `aspects` holds the hidden
+	// `elemental` group. False means every spell carries magic_pass_aspects() and displays its legacy
+	// `spells.element`, and the boot logged that as an error.
+	bool m_damage_model_seeded = false;
 	// EVERY outcome set, kept past load rather than discarded with the loader's local. A spell copies the
 	// set it names into its own `outcomes`; this is the only way to reach a set that no spell owns, which
 	// is exactly what a field's payload set is.

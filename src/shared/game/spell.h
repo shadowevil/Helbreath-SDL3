@@ -152,15 +152,28 @@ enum class spell_area : std::uint16_t
 	line_plus = 4, // a corridor whose every step covers a four-arm plus (the 1999 line walk)
 };
 
-// The elemental school of a payload: the 1999 Attr column. Picks the element colour in the spell book
-// and on the floating damage number, and (later) the target's per-element absorb.
+// THE ELEMENT A PAYLOAD DISPLAYS AS - the book row's element line and the floating damage number's ink.
+// The 1999 Attr column's five codes, RENAMED BY design/plans/spells.md 4.73b AND NOT RENUMBERED: the codes
+// ride the wire (spell_hit.element, spell_cache_row.element) and sit in every client's content cache, so
+// only the names moved - none -> magic, air -> lightning, water -> ice.
+//
+// 0 IS MAGIC, A REAL ELEMENT, AND NO LONGER "NO ELEMENT". Magic is the default element of a spell that
+// names no other (4.73: "Magic being the default for utility spells"), so Heal, Magic Missile and every
+// ward display as Magic. Nothing on the server reads 0 as an absence. A periodic status tick still sends
+// 0, and there the field is UNREAD: a tick carries spell_id 0, and spell_id - never the element - is what
+// tells a reader the hit was not a spell.
+//
+// DERIVED, NOT STORED, on a world.db at 0112 or later: the server projects it from the spell's damage type
+// set (shared/game/damage.h display_element_of), and `spells.element` is read only on an older database.
+// It is damage_type's first four codes with Magic mapped to 0, which is why a spell's displayed element
+// and the types its hits carry cannot disagree once the model is seeded.
 enum class damage_element : std::uint8_t
 {
-	none = 0,
+	magic = 0,
 	earth = 1,
-	air = 2,
+	lightning = 2,
 	fire = 3,
-	water = 4,
+	ice = 4,
 };
 
 // What KIND of spell this is. Deliberately not a boolean: a boolean collapses support and defensive

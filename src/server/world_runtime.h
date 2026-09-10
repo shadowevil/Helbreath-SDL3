@@ -440,14 +440,13 @@ private:
 		int spell_id = 0;
 		std::string spell_name;    // internal name, for the log line
 		int element = 0;           // hb::shared::game::damage_element, stamped onto every spell_hit
-		// WHAT EVERY TICK OF THIS FIELD CARRIES (world.db 0111; spells.md 4.63) - the placing spell's
+		// WHAT EVERY TICK OF THIS FIELD CARRIES (world.db 0112; spells.md 4.73b) - the placing spell's
 		// closure, and a FOURTH SNAPSHOT for exactly the reasons the other three are snapshots: a content
 		// edit can rebuild the catalog under a field that has 25 seconds left to burn, and the honest
-		// semantics is that the field goes on being what it was placed as. Not derivable from `element`
-		// beside it, which is a lossy five-code display value the two deliberately disagree with (0111
-		// section 6); not derivable from `spell_id` either, because that is the id the catalog held at
-		// placement and a reseed can move it.
-		hb::shared::game::aspect_set aspects = hb::shared::game::cast_aspect_floor();
+		// semantics is that the field goes on being what it was placed as. `element` beside it is a lossy
+		// PROJECTION of this set (display_element_of), so the set cannot be rebuilt from it; nor from
+		// `spell_id`, which is the id the catalog held at placement and a reseed can move.
+		hb::shared::game::aspect_set aspects = hb::shared::game::magic_pass_aspects();
 		int field_group = 0;       // the (map, tile, field_group) "one per tile" key
 		double tick_interval = 0.0; // seconds, from the placement row's tick_ms
 		stat_block caster_stats;                              // snapshot: the field's power was set at placement
@@ -1794,6 +1793,16 @@ public:
 	// name nothing; only the shipped-row block consults the catalog, and it SKIPS (with a warning, not a
 	// failure) on a database whose status_effect_damage_modifiers seed has not been applied yet.
 	[[nodiscard]] static bool self_test_damage_output_composition(const spell_service& spells);
+	// THE 4.73b ACCEPTANCE IDENTITY, OVER THE SHIPPED CATALOG AND THE REAL WALKS (world.db 0112). The model
+	// re-keyed Magic Protection from `magic` to `elemental`, moved the swing from `physical` to {melee,
+	// physical}, and retired the cast floor, and the promise that went with it is that NO PLAYER-VISIBLE
+	// DAMAGE NUMBER MOVED. Each half is pinned by name, against every spell rather than a sample: Magic
+	// Protection and Absolute Magic Protection still reduce every spell and a status tick by exactly their
+	// authored share, once; Berserk still multiplies a swing and reaches no spell; Arrow Protection reaches
+	// nothing at all; and a bare `melee` - the call the removed one-type form would have allowed - reaches no
+	// Berserk row. Widening or re-keying a match is exactly the change that breaks these silently. SKIPS,
+	// logged, when the database does not ship all four statuses.
+	[[nodiscard]] static bool self_test_damage_type_model(const spell_service& spells);
 	// THE NO-DAMAGE-ZONE TRUTH TABLE (spells.md 4.57). Eight rows, and the one that matters is the row
 	// that did not work: offensive + zone forbids + flagged castable must be ALLOWED. That flag was
 	// migrated in world.db 0081 and read by nothing, so the gate answered the same way with it set and
@@ -2142,10 +2151,19 @@ private:
 	// adds more statuses and this rule deliberately does not depend on that staying true.
 	[[nodiscard]] double status_protection_scale(const std::vector<active_status>& statuses,
 	                                             const hb::shared::game::aspect_set& carried) const;
-	// The one-aspect form: exactly the call above with a single-member set. Kept because a melee swing
-	// names a constant and reads better saying so than building a set at the call site.
-	[[nodiscard]] double status_protection_scale(const std::vector<active_status>& statuses,
-	                                             hb::shared::game::damage_type aspect) const;
+	// THE SAME WALK OVER AN EXPLICIT CATALOG, static - the member above is exactly this with m_spells. It
+	// exists so self_test_damage_type_model can drive the REAL walk over the SHIPPED statuses and every
+	// shipped spell's set without standing up a world, which is the only way "no damage number moved" can be
+	// asserted rather than restated.
+	//
+	// THERE IS NO ONE-TYPE FORM ANY MORE, and that is deliberate (spells.md 4.73b). It built a single-member
+	// set from a bare code, which was harmless while every rule keyed on the code a call site named. Under
+	// the model a bare code carries no closure: a swing handed `melee` alone matches no Berserk row (keyed on
+	// `physical`), and a tick handed `magic` alone matches no Magic Protection (keyed on `elemental`). Every
+	// caller passes a set - melee_pass_aspects(), magic_pass_aspects(), or a spell's own closure.
+	[[nodiscard]] static double catalog_protection_scale(const spell_service& catalog,
+	                                                     const std::vector<active_status>& statuses,
+	                                                     const hb::shared::game::aspect_set& carried);
 	// Fold one authored protection percentage into the running remainder. PURE and static, so the
 	// composition rule above - multiplied remainders, immunity reachable only by an authored 100 - is
 	// checkable without a world (self_test_status_immunity_gate drives it). The mirror of
@@ -2208,24 +2226,28 @@ private:
 	// FACTOR where 1.0 is unchanged, above is harder and 0.0 deals nothing.
 	//
 	// IT WAS A DECLARED FORWARD SLOT UNTIL NOW - loaded, range-checked and read by nothing - and it is the
-	// column Berserk turns live. A row on `physical` raises melee and touches no spell; a row on `magic`
+	// column Berserk turns live. A row on `physical` raises melee and touches no spell; a row on `elemental`
 	// would raise every damaging spell and touch no swing. That split is the whole reason the user's "a
-	// power up support spell for melee players" needs no melee-only code: the ASPECT decides, and the
-	// three melee sites now name `physical` where they named nothing (shared/game/damage.h).
+	// power up support spell for melee players" needs no melee-only code: the TYPE decides, and the three
+	// melee sites carry melee_pass_aspects(), {melee, physical} (shared/game/damage.h).
 	//
 	// A PRODUCT, exactly like the speed factor and for the same reason - two boons compound rather than
 	// one winning - and unlike defense_bonus, which sums because it is a quantity in armour's own unit.
 	// Nothing composes today (Berserk is one status and cannot stack with itself), and that is a reason
 	// to keep the rule simple rather than a reason to special-case it.
 	//
-	// THE aspect_set FORM IS WHAT A CAST USES, since world.db 0111 gave every spell a real set. THAT DOES
-	// NOT LET BERSERK REACH A SPELL: its row keys on `physical`, and no seeded spell declares `physical`
-	// or anything under it, so a cast's set never contains it (self_test_seeded_aspect_sets asserts that
-	// negative, because the widening is exactly the change that could have broken it).
+	// EVERY CALLER PASSES A SET (world.db 0112): a swing its melee closure, a cast its spell's closure. THAT
+	// DOES NOT LET BERSERK REACH A SPELL: its row keys on `physical`, no seeded spell declares `physical` or
+	// anything under it, and the loader refuses a declaration that would - so a cast's set never contains it
+	// (self_test_damage_type_model asserts that negative over every spell, because widening a key is exactly
+	// the change that could break it).
 	[[nodiscard]] double status_damage_output_scale(const std::vector<active_status>& statuses,
 	                                                const hb::shared::game::aspect_set& carried) const;
-	[[nodiscard]] double status_damage_output_scale(const std::vector<active_status>& statuses,
-	                                                hb::shared::game::damage_type aspect) const;
+	// The same walk over an explicit catalog, static, for the reason catalog_protection_scale gives - and
+	// with no one-type form either, for the same reason.
+	[[nodiscard]] static double catalog_damage_output_scale(const spell_service& catalog,
+	                                                        const std::vector<active_status>& statuses,
+	                                                        const hb::shared::game::aspect_set& carried);
 	// Fold one authored damage factor into the running product. PURE, so the composition is checkable
 	// without a world. NOTHING IS CLAMPED HERE: a row may author whatever world.db's CHECK (>= 0) admits,
 	// and unlike speed there is no composed floor at all - damage has a genuine meaning at zero ("deals

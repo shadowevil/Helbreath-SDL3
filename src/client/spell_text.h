@@ -34,8 +34,9 @@ enum class spell_lock : std::uint8_t
 	insufficient_spirit,
 };
 
-// The element's display name ("Fire"), or "" for damage_element::none - which the row and the tooltip
-// then omit rather than printing a placeholder.
+// The element's display name ("Fire"). Every spell names one of the five - 0 is Magic, not "no element"
+// (design/plans/spells.md 4.73b) - so the row and the tooltip always carry it. Only a code this client
+// does not know returns "", which they then omit rather than printing a placeholder.
 [[nodiscard]] std::string element_name(hb::shared::game::damage_element which);
 
 // The one-line reason a locked row carries ("Insufficient intelligence"); "" for spell_lock::none.

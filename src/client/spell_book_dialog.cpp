@@ -364,7 +364,7 @@ void spell_book_dialog::render_contents(renderer& target, int page, const rect& 
 		}
 
 		// the element, indented under the name in its own colour - dimmed toward the disabled grey rather
-		// than replaced by it, so four elements do not collapse into one ink the moment a row locks
+		// than replaced by it, so five elements do not collapse into one ink the moment a row locks
 		const int sub_y = name_y + m_name_line;
 		const std::string element = spell_text::element_name(entry.element);
 		if (!element.empty())

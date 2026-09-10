@@ -3448,3 +3448,220 @@ been true, and it is why the hunt started client-side.
 
 **STILL UNEXERCISED: the ordinary Revive button** (`world_runtime.cpp:2108`) sat on the identical lock
 and has never been tested. It is fixed by the same clock, and nobody has looked at it.
+
+
+**4.73 THE ELEMENT MODEL IS REWORKED: THREE DAMAGE SOURCES, FIVE FLAT ELEMENTS, NO SUB-ELEMENTS.**
+User, 2026-09-10. **Supersedes the structure of 4.63**; the reasoning below says what survives.
+
+> "Magic, Fire, Ice, Earth, Lightning - these are technically the only classifications we really need.
+> Magic being the default for utility spells"
+> "the only damage sources we have are melee, magic and arrow. Melee and arrow can inherit magic. But
+> magic cannot inherit melee or arrow."
+> "Key it on the element ... Melee, Arrow and Spell sound great for damage sources."
+
+**THE MODEL.**
+
+| Source | Can carry an element |
+|---|---|
+| Melee | yes - any element |
+| Arrow | yes - any element |
+| Spell | always carries one; never becomes Melee or Arrow |
+
+**Elements:** Magic, Fire, Ice, Earth, Lightning. Magic is the default, and **every spell carries Magic in
+addition to its own element** - so a Fireball is Magic + Fire.
+
+**Inheritance is one-directional**, and that is the rule doing the work: a weapon can be imbued with an
+element, a spell can never be made physical. It is 4.63's pairing rule (*"a pairing is a second pass,
+not an extra aspect"*) with its direction stated.
+
+**THE PROTECTIONS, and the one decision the model needed.**
+
+| Status | Keys on |
+|---|---|
+| Magic Protection, Absolute Magic Protection | EVERY element - all spells and all elemental damage; never physical |
+| Arrow Protection | the Arrow SOURCE |
+| Berserk | the Melee and Arrow SOURCES |
+
+**CORRECTED THE SAME DAY. Magic Protection covers every element, not only the Magic element.** User:
+*"Magic Protection blocks spells and elemental damage. But not physical damage. So the distinction
+matters."* An earlier draft of this entry keyed it on the Magic element alone and concluded that *"a
+Fire sword answers to a future Fire Protection, not to Magic Protection."* **That was wrong.** The
+dividing line is physical versus not-physical:
+
+| Attack | Carries | Magic Protection |
+|---|---|---|
+| Fireball | Spell + Magic + Fire | blocked |
+| Magic sword's magic hit | Melee + Magic | blocked |
+| Fire sword's fire hit | Melee + Fire | **blocked** |
+| Plain sword hit | Melee | not blocked |
+| Arrow | Arrow | not blocked |
+
+So Magic Protection is **everything except the bare physical hit.** Since every spell carries Magic, and
+every enchanted weapon pass carries some element, the rule reduces to one test: *does this pass carry
+any element?*
+
+**THE IMPLEMENTATION TRAP THIS CREATES - read before seeding it.** A modifier row keys on ONE aspect,
+and a pass's modifiers MULTIPLY. Seeding Magic Protection as five rows, one per element, would make a
+Fireball - which carries Magic AND Fire - match TWO 50% rows and keep **25%**, not 50%. Every spell
+would double-dip; Absolute Magic Protection at 100% would be unaffected only because 0 x 0 is still 0.
+**The correct shape is ONE parent node over the five elements**, with Magic Protection keyed on that
+parent: the closure places the parent in a pass's set exactly once, so it matches exactly once
+(`aspect_set` is a set, and the server's fold was proved equal to asking once per aspect). This is the
+one place the flat model still wants a single level of hierarchy - not sub-elements, just a common
+parent for "elemental".
+
+**AN ENCHANTED WEAPON HIT IS TWO HITS.** User, the same day: *"When a melee or arrow hits. It should be
+like being hit twice, once with the physical and once with the element damage."* This is 4.63's pairing
+rule (*"A PAIRING IS A SECOND PASS, NOT AN EXTRA ASPECT"*) carried into the new model, and **it is what
+makes the physical / not-physical line drawable at all** - one combined pass could not be half-blocked.
+Each pass is judged on its own:
+
+| Fire sword hit | Carries | Berserk | Magic Protection |
+|---|---|---|---|
+| Pass 1 - physical | Melee | doubled | not blocked |
+| Pass 2 - fire | Fire | not doubled | blocked |
+
+**Berserk doubles the physical pass only.** The elemental pass carries an element and no Melee or Arrow
+source, so Berserk does not reach it - consistent with Berserk's own text, *"doubles your physical
+damage"*. So a Berserk fighter swinging a fire sword at a Magic-Protected target lands double physical
+and half fire.
+
+**"SPELL", NOT "MAGIC", FOR THE THIRD SOURCE.** The user's own phrasing used "magic" for both the source
+and the element. One name for two things is the collision this rework exists to remove, so the source
+is Spell and Magic means only the element.
+
+**WHY 4.63'S FOREST NO LONGER EARNS ITS PLACE.** 4.63 merged "kinds of damage" and "elements" into ONE
+forest because shadow and light were kinds of magic and arrow was a kind of physical, so a single
+parent relation expressed both. Flattening the elements removes that reason entirely - with no
+sub-elements left, the only hierarchy remaining was physical -> arrow, which is not an element. **4.63
+even considered this exact two-list split and rejected it; the rejection was correct for the forest it
+was designing and is simply no longer load-bearing.**
+
+**MEASURED BEFORE DECIDING: nothing is lost.** Zero `status_effect_damage_modifiers` rows key on any
+sub-element - only magic, physical and arrow were ever read. And each status already maps to exactly
+one of the five: burn to Fire, chilled to Ice, electrocuted to Lightning, poison to Earth.
+
+**THE FIVE ARE THE 1999 VOCABULARY, RENAMED.** Every spell genuinely filed under `air` is lightning,
+every one genuinely under `water` is ice:
+
+| 1999 code | becomes |
+|---|---|
+| none | Magic |
+| earth | Earth |
+| air | Lightning |
+| fire | Fire |
+| water | Ice |
+
+So the codes already on the wire had the right shape; only their names were wrong for how this game uses
+them. **The substantive work is 13 spells filed under an element by accident**, all of which become
+Magic - the nine `air` spells that are not lightning (the five energy spells, Bloody Shock Wave,
+Resurrection, both Illusion Movements), the three `earth` spells that are not earth (Cure, Scan, Summon
+Creature) and `water`'s Heal. **This closes 4.70.**
+
+**Result:** Magic 38, Earth 9, Fire 6, Ice 6, Lightning 5.
+
+**ONE THING FLAT MERGES, recorded rather than hidden:** Earth now holds both the poison spells and the
+impact spells (Tremor, Spike Field, Earth Shock Wave). It only matters if a Poison Protection distinct
+from an Earth one is ever wanted; Cure keys on the poison STATUS, not an element, so nothing breaks.
+
+**NOT YET BUILT.** The review table is `working/.claude-working/spell_elements_proposed.md`. The
+`aspects`/`spell_aspects` tables and the server's closure code handle a flat set unchanged, so this is a
+re-seed; the source axis is the part that needs design, because `arrow` is currently a CHILD of
+`physical` and Berserk relies on that link to cover both.
+
+
+**4.73a THE TREE HAS TWO ROOTS: PHYSICAL AND SPELL.** **[SUPERSEDED THE SAME DAY BY 4.73b - elements
+are base types, not children of Spell. Kept for the reasoning; do not build from it.]** User, 2026-09-10, refining 4.73 the same day:
+
+> "So the damage sources should be Physical and Spell - Physical has sub items such as Melee and Arrow.
+> Spell has sub-types such as elements"
+
+| Root | Sub-types |
+|---|---|
+| Physical | Melee, Arrow |
+| Spell | Magic, Fire, Ice, Earth, Lightning |
+
+**THIS SUPERSEDES THE THREE FLAT SOURCES in 4.73** (Melee, Arrow, Spell) and settles BOTH questions 4.73
+left open, with the same move:
+
+- **Berserk keys on Physical**, so ONE row covers Melee and Arrow. 4.73 had flagged that `arrow` was a
+  child of `physical` and that Berserk relied on the link; the tree keeps the link and names it.
+- **Magic Protection keys on Spell**, so ONE row covers every element, every spell, and the elemental
+  hit of an enchanted weapon, while never touching Physical. That is exactly the user's rule from
+  4.73: *"Magic Protection blocks spells and elemental damage. But not physical damage."*
+
+**THE DOUBLE-DIP TRAP IS SOLVED BY CONSTRUCTION.** 4.73 warned that seeding Magic Protection as five rows,
+one per element, would make a Fireball carrying Magic AND Fire keep 25% instead of 50%, and that the fix
+was one shared parent over the elements. **Spell is that parent.** A pass's closure holds Spell once, so it
+matches once.
+
+**AND IT RETIRES "EVERY SPELL ALSO CARRIES MAGIC".** 4.73 needed that rule so Magic Protection, keyed on
+the Magic element, would still catch a Fireball. Keyed on Spell, it no longer needs it. **Magic is now
+simply the sub-type of a spell with no other element** - Heal is Spell > Magic, Fireball is Spell > Fire,
+and a Fireball does not additionally carry Magic. Worth noting for the build: the server currently adds
+`{magic}` to every cast as a floor; under this tree that floor should become Spell, or a Fireball would
+still carry Magic and match any future row keyed on the Magic sub-type specifically.
+
+**THE ONE-DIRECTION RULE SURVIVES UNCHANGED:** a Physical hit may carry a Spell sub-type (an enchanted
+weapon's second hit), and a Spell hit may never carry Physical.
+
+**ONE READING TO BE AWARE OF:** under this tree a fire sword's fire hit is Spell damage. That is correct by
+the user's rule - the enchantment is magic, and Magic Protection is meant to block it - but a reader who
+takes "Spell" to mean "cast" will find it surprising, so it is stated here rather than discovered.
+
+**NOT YET BUILT.** `physical` (5) and `arrow` (12) exist with the right parent link. A `spell` root and a
+`melee` child are new, and the five element codes keep their numbers - earth 1, air 2, fire 3, water 4,
+magic 6 - with only their parent and, for 2 and 4, their NAMES changing (Lightning, Ice). The codes
+already on the wire therefore do not move.
+
+
+**4.73b ELEMENTS ARE BASE TYPES; SPELL IS NOT A CONTAINER. THIS IS THE MODEL TO BUILD.** User,
+2026-09-10, correcting 4.73a within minutes:
+
+> "But elements can be their own base type as well"
+> "Or at least displayed and effected as a base type"
+> "yes, update the doc and ledger - then lets implement this"
+
+**WHY 4.73a WAS WALKED BACK.** Putting the elements under Spell made a fire sword's fire hit "Spell"
+damage - the surprising reading 4.73a itself flagged. The user wants Fire to be Fire: displayed as
+Fire, and targetable as Fire by a rule of its own.
+
+**THE MODEL.**
+
+| Base type | Sub-types |
+|---|---|
+| Physical | Melee, Arrow |
+| Magic | - |
+| Fire | - |
+| Ice | - |
+| Earth | - |
+| Lightning | - |
+
+- **Spell is not a node.** It is what a hit IS when it carries an element and no Physical. A Fireball is
+  Fire, Heal is Magic, and a fire sword's second hit is Fire.
+- **One direction only:** a Physical hit may carry an element as a SECOND hit; a spell never carries
+  Physical.
+- **The five elements share ONE HIDDEN GROUP.** It exists solely so a rule meaning "any element" is a
+  single modifier row, which is what prevents the double-dip 4.73 found (five 50% rows would let a hit
+  carrying two elements keep 25%). **It is never displayed, never named in a tooltip, and never a type a
+  player or designer reasons about.** That is the whole difference from 4.73a: the grouping is mechanical,
+  not conceptual.
+
+| Rule | Keys on |
+|---|---|
+| Magic Protection, Absolute Magic Protection | the hidden element group |
+| a future Fire Protection | Fire |
+| Arrow Protection | Arrow |
+| Berserk | Physical |
+
+**WHAT THE TWO-HIT RULE THEN GIVES, unchanged from 4.73:** a Berserk fighter swinging a fire sword at a
+Magic-Protected target lands double physical and half fire.
+
+**RETIRES "EVERY SPELL ALSO CARRIES MAGIC" (4.73) AND THE SERVER'S `{magic}` CAST FLOOR.** A Fireball is
+Fire; Magic Protection catches it through the hidden group, so it no longer needs to carry Magic as well.
+Leaving the floor in place would not double-dip - Magic and Fire share the one group - but it would make
+every spell match any future rule keyed on Magic specifically, which is exactly the targeting precision
+this model exists to give.
+
+**SUPERSEDES 4.63's aspect forest** and **closes 4.70** (the 13 accidental elements). Result: Magic 38,
+Earth 9, Fire 6, Ice 6, Lightning 5. Review table: `working/.claude-working/spell_elements_proposed.md`.

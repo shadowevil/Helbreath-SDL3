@@ -12,6 +12,7 @@
 #include <array>
 #include <initializer_list>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -400,6 +401,78 @@ struct spell_tooltip_numbers
 	return tooltips;
 }
 
+// --- THE DAMAGE-TYPE MODEL'S TWO PROJECTIONS INTO THE CACHE (world.db 0112; design/plans/spells.md 4.73b) ---
+//
+// A spell row's `element` and a status row's `magic_protection_pct` are both answers the model now gives,
+// and both used to be read straight off a key that 0112 made stale. They are derived here with the SAME
+// shared walk and the SAME gate spell_service uses (shared/game/damage.h), so the ink on a book row and the
+// number in a ward's tooltip cannot disagree with what the server's resolver judges.
+//
+// SILENT on purpose, like every other projection in this file: these loaders re-run on the cache recheck
+// timer, and spell_service already says at boot - once - everything that could be wrong with the forest.
+
+// world.db `aspects` as code -> parent (0 = a root). Empty on a database without the table.
+[[nodiscard]] std::unordered_map<int, int> load_aspect_parents(hb::shared::db::database& world)
+{
+	std::unordered_map<int, int> parents;
+	for (const hb::shared::db::row& record : world.select("aspects", {}, {}))
+	{
+		const int id = static_cast<int>(cell_int(record, "id"));
+		if (id > static_cast<int>(hb::shared::game::damage_type::none))
+		{
+			parents.emplace(id, static_cast<int>(cell_int(record, "parent_id")));
+		}
+	}
+	return parents;
+}
+
+// the parent-lookup shape hb::shared::game::aspect_closure_of and damage_model_seeded ask for
+[[nodiscard]] auto parent_lookup_over(const std::unordered_map<int, int>& parents)
+{
+	return [&parents](int type_code) -> std::optional<int>
+	{
+		const auto found = parents.find(type_code);
+		return found != parents.end() ? std::optional<int>(found->second) : std::nullopt;
+	};
+}
+
+// WHAT ONE SPELL DISPLAYS AS, from its declared types - PURE, so self_test_spell_tooltip_projection can drive
+// both kinds of forest with synthetic rows. On a seeded forest it is display_element_of the union of every
+// declared ELEMENT's closure (a declaration that is not one is ignored, exactly as spell_service refuses it),
+// so a spell with none is Magic. Below 0112 the forest is not trusted - its closures carry no `elemental` -
+// and the row keeps the legacy `spells.element` column, byte for byte what it shipped before.
+[[nodiscard]] std::uint16_t project_spell_element(const std::unordered_map<int, int>& parents,
+                                                  const std::vector<int>& declared, std::int64_t legacy_element)
+{
+	namespace game = hb::shared::game;
+
+	const auto parent_of = parent_lookup_over(parents);
+	if (!game::damage_model_seeded(parent_of))
+	{
+		return static_cast<std::uint16_t>(legacy_element);
+	}
+	game::aspect_set carried;
+	for (const int type_code : declared)
+	{
+		const game::aspect_set closure = game::aspect_closure_of(type_code, parent_of);
+		if (game::is_elemental_pass(closure))
+		{
+			carried.add_all(closure);
+		}
+	}
+	return static_cast<std::uint16_t>(game::display_element_of(carried));
+}
+
+// WHICH status_effect_damage_modifiers ROW IS "MAGIC PROTECTION": the `elemental` row on a seeded forest,
+// where 0112 keys the ward, and the `magic` row below it, where 0080 put it. PURE, for the same reason.
+[[nodiscard]] hb::shared::game::damage_type magic_protection_type(const std::unordered_map<int, int>& parents)
+{
+	namespace game = hb::shared::game;
+
+	return game::damage_model_seeded(parent_lookup_over(parents)) ? game::damage_type::elemental
+	                                                              : game::damage_type::magic;
+}
+
 // the SPELL definitions the client cache carries (design/plans/spells.md 4.32). Two things happen here
 // that do not happen for any other resource, and both are the point:
 //
@@ -427,6 +500,17 @@ struct spell_tooltip_numbers
 	}
 	const std::unordered_map<int, spell_tooltip_numbers> tooltips = project_spell_tooltips(by_set);
 
+	// THE FOREST AND EVERY SPELL'S DECLARED TYPES, for the displayed element (project_spell_element). Read once
+	// per rebuild beside the outcome rows, never per spell.
+	const std::unordered_map<int, int> aspect_parents = load_aspect_parents(world);
+	std::unordered_map<int, std::vector<int>> declared_by_spell;
+	for (const hb::shared::db::row& record : world.select("spell_aspects", {}, {}))
+	{
+		declared_by_spell[static_cast<int>(cell_int(record, "spell_id"))].push_back(
+			static_cast<int>(cell_int(record, "aspect_id")));
+	}
+	const std::vector<int> nothing_declared;
+
 	std::vector<spell_cache_row> rows;
 	for (const hb::shared::db::row& record : world.select("spells", {}, {}))
 	{
@@ -437,7 +521,13 @@ struct spell_tooltip_numbers
 		row.behaviour = static_cast<std::uint16_t>(cell_int(record, "behaviour"));
 		row.target_kind = static_cast<std::uint16_t>(cell_int(record, "target_kind"));
 		row.area_shape = static_cast<std::uint16_t>(cell_int(record, "area_shape"));
-		row.element = static_cast<std::uint16_t>(cell_int(record, "element"));
+		// THE DISPLAYED ELEMENT IS DERIVED, NOT READ (world.db 0112; spells.md 4.73b) - the projection of the
+		// spell's declared types, with Magic as 0. `spells.element` is consulted only below 0112, and 0112 leaves
+		// the column untouched precisely so a database that is behind still ships what it always shipped.
+		const auto declared = declared_by_spell.find(static_cast<int>(cell_int(record, "id")));
+		row.element = project_spell_element(
+			aspect_parents, declared != declared_by_spell.end() ? declared->second : nothing_declared,
+			cell_int(record, "element"));
 		row.category = static_cast<std::uint16_t>(cell_int(record, "category"));
 		row.required_int = static_cast<std::uint16_t>(cell_int(record, "required_int"));
 		row.required_level = static_cast<std::uint16_t>(cell_int(record, "required_level"));
@@ -557,15 +647,19 @@ struct spell_tooltip_numbers
 	// moved every protection into status_effect_damage_modifiers, keyed by (status_effect_id, damage_type),
 	// so the one number this blob carries has to be looked up rather than read off the row.
 	//
-	// ONLY THE `magic` ASPECT TRAVELS, and that is deliberate rather than a first cut. Widening the blob to
-	// per-aspect rows is a packet change that needs the client agent's agreement, and there is nothing to
-	// show yet - no status protects against fire because nothing DEALS fire. The wire stays specific while
-	// the storage becomes general; the day elemental protections exist, the two sides design it together.
+	// ONLY THE MAGIC PROTECTION ROW TRAVELS, and that is deliberate rather than a first cut. Widening the blob
+	// to per-type rows is a packet change that needs the client agent's agreement; the wire stays specific
+	// while the storage becomes general, and the day a Fire Protection exists the two sides design it together.
+	//
+	// WHICH ROW THAT IS MOVED IN world.db 0112 (spells.md 4.73b). Magic Protection and Absolute Magic
+	// Protection are keyed on the hidden `elemental` group now, not on `magic`, so reading `magic` here would
+	// have shipped both tooltips a 0 - "turning aside 0%" under a ward that halves every spell.
+	// magic_protection_type answers `elemental` on a seeded forest and `magic` below it.
+	const int magic_protection_key = static_cast<int>(magic_protection_type(load_aspect_parents(world)));
 	std::unordered_map<int, int> magic_protection_by_status;
 	for (const hb::shared::db::row& record : world.select("status_effect_damage_modifiers", {}, {}))
 	{
-		if (static_cast<int>(cell_int(record, "damage_type")) !=
-		    static_cast<int>(hb::shared::game::damage_type::magic))
+		if (static_cast<int>(cell_int(record, "damage_type")) != magic_protection_key)
 		{
 			continue;
 		}
@@ -576,7 +670,7 @@ struct spell_tooltip_numbers
 	std::vector<status_effect_cache_row> rows;
 	for (const hb::shared::db::row& record : world.select("status_effects", {}, {}))
 	{
-		// SPARSE: a status with no `magic` row protects against nothing, which is the default and the safe
+		// SPARSE: a status with no Magic Protection row protects against nothing, which is the default and the safe
 		// direction - never immunity.
 		const auto protection = magic_protection_by_status.find(static_cast<int>(cell_int(record, "id")));
 		rows.push_back(project_status_effect_row(record,
@@ -754,6 +848,28 @@ bool cache_service::self_test_status_effect_projection()
 {
 	hb::shared::util::self_test_checks check;
 
+	// --- WHICH ROW IS MAGIC PROTECTION (world.db 0112; spells.md 4.73b) ---
+	//
+	// The tooltip number is read off ONE modifier row, and 0112 moved that row from `magic` to `elemental`.
+	// Reading the old key on a new database ships "0%" under a ward that halves every spell, and reading the
+	// new key on an old database does the same - so both directions are pinned.
+	{
+		namespace game = hb::shared::game;
+		const std::unordered_map<int, int> parents_0112 = {
+			{static_cast<int>(game::damage_type::magic), static_cast<int>(game::damage_type::elemental)},
+			{static_cast<int>(game::damage_type::fire), static_cast<int>(game::damage_type::elemental)},
+			{static_cast<int>(game::damage_type::elemental), static_cast<int>(game::damage_type::none)}};
+		const std::unordered_map<int, int> parents_0111 = {
+			{static_cast<int>(game::damage_type::magic), static_cast<int>(game::damage_type::none)},
+			{static_cast<int>(game::damage_type::retired_energy), static_cast<int>(game::damage_type::magic)}};
+		check(magic_protection_type(parents_0112) == game::damage_type::elemental,
+		      "status projection: on a 0112 forest the tooltip's Magic Protection is the `elemental` row");
+		check(magic_protection_type(parents_0111) == game::damage_type::magic,
+		      "status projection: below 0112 the tooltip's Magic Protection is still the `magic` row");
+		check(magic_protection_type({}) == game::damage_type::magic,
+		      "status projection: with no forest at all the tooltip reads the `magic` row, as before 0111");
+	}
+
 	// one synthetic status_effects record; `set` adds a column, and a column simply left out of the map is
 	// EXACTLY what world.db's SELECT * yields on a database the migration has not reached yet.
 	const auto seeded = [](std::initializer_list<std::pair<const char*, std::int64_t>> columns)
@@ -897,6 +1013,50 @@ bool cache_service::self_test_spell_tooltip_projection()
 {
 	namespace game = hb::shared::game;
 	hb::shared::util::self_test_checks check;
+
+	// --- THE SPELL ROW'S DISPLAYED ELEMENT (world.db 0112; spells.md 4.73b) ---
+	//
+	// Derived from the declared types rather than read off `spells.element`, which 0112 leaves stale on purpose.
+	// The case that matters is Magic Missile: its column still reads 2 (once `air`, now lightning) while its
+	// declaration says Magic, and a projection that read the column would put it back under Lightning.
+	{
+		const int elemental = static_cast<int>(game::damage_type::elemental);
+		const int root = static_cast<int>(game::damage_type::none);
+		const std::unordered_map<int, int> parents_0112 = {
+			{static_cast<int>(game::damage_type::earth), elemental},
+			{static_cast<int>(game::damage_type::lightning), elemental},
+			{static_cast<int>(game::damage_type::fire), elemental},
+			{static_cast<int>(game::damage_type::ice), elemental},
+			{static_cast<int>(game::damage_type::magic), elemental},
+			{static_cast<int>(game::damage_type::physical), root},
+			{static_cast<int>(game::damage_type::melee), static_cast<int>(game::damage_type::physical)},
+			{elemental, root}};
+		const std::unordered_map<int, int> parents_0111 = {
+			{static_cast<int>(game::damage_type::lightning), root},
+			{static_cast<int>(game::damage_type::retired_electric), static_cast<int>(game::damage_type::lightning)}};
+		const auto code = [](game::damage_element element) { return static_cast<std::uint16_t>(element); };
+		const auto declares = [](game::damage_type type) { return std::vector<int>{static_cast<int>(type)}; };
+
+		check(project_spell_element(parents_0112, declares(game::damage_type::fire), code(game::damage_element::fire)) ==
+		          code(game::damage_element::fire),
+		      "spell element: a Fire declaration displays as Fire");
+		check(project_spell_element(parents_0112, declares(game::damage_type::lightning),
+		                            code(game::damage_element::lightning)) == code(game::damage_element::lightning),
+		      "spell element: a Lightning declaration displays as Lightning");
+		check(project_spell_element(parents_0112, declares(game::damage_type::magic),
+		                            code(game::damage_element::lightning)) == code(game::damage_element::magic),
+		      "spell element: a Magic declaration displays as Magic (0) whatever the legacy column still says");
+		check(project_spell_element(parents_0112, {}, code(game::damage_element::ice)) == code(game::damage_element::magic),
+		      "spell element: a spell declaring nothing is Magic, not its legacy column");
+		check(project_spell_element(parents_0112, declares(game::damage_type::melee),
+		                            code(game::damage_element::lightning)) == code(game::damage_element::magic),
+		      "spell element: a Physical declaration is ignored, exactly as spell_service refuses it");
+		check(project_spell_element(parents_0111, declares(game::damage_type::retired_electric),
+		                            code(game::damage_element::lightning)) == code(game::damage_element::lightning),
+		      "spell element: below 0112 the row keeps its legacy spells.element, byte for byte");
+		check(project_spell_element({}, {}, code(game::damage_element::fire)) == code(game::damage_element::fire),
+		      "spell element: with no forest at all the row keeps its legacy spells.element");
+	}
 
 	// one synthetic spell_outcomes record. A column left out is EXACTLY what a SELECT * yields on a
 	// database the migration has not reached - cell_int answers 0 - so the outcomes below name only the

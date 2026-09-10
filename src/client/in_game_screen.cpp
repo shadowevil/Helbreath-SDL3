@@ -4914,6 +4914,11 @@ void in_game_screen::handle_spell_hit(const hb::shared::net::spell_hit& hit)
 	pending_impact impact;
 	impact.target_id = hit.target_id;
 	impact.remaining_seconds = delay;
+	// A SPELL, decided by spell_id and by nothing else (protocol.h, spell_hit.element). A periodic status
+	// tick rides this same message with spell_id 0 and an element byte of 0 - which is MAGIC now, not "no
+	// element" (design/plans/spells.md 4.73b) - so the element cannot tell the two apart, and neither can
+	// cast_id, which a tick also leaves at 0.
+	impact.from_spell = hit.spell_id != 0;
 	impact.element = element;
 	impact.cast_id = hit.cast_id;
 	// DIRECT OR SPLASH, straight off the wire and never inferred. It rides the impact queue rather than
@@ -6051,19 +6056,20 @@ void in_game_screen::draw_entity_overlays(renderer& target, double extra_seconds
 		const float draw_y = bottom_y - text_h;
 		// A SPELL'S NUMBER TAKES ITS PAYLOAD'S ELEMENT (ui_colors::element_color - the same palette the
 		// book row's element line draws from, which is why it lives in ui_colors and not in the book).
-		// A melee blow names no element and keeps the ordinary combat ink.
+		// A melee blow and a status tick are not spells and keep the ordinary combat ink. WHICH IS WHICH IS
+		// number.from_spell, never the element: 0 is Magic now (design/plans/spells.md 4.73b), and a test
+		// on `element != none` would read a Magic Missile, which arrives as 0, as a melee blow.
 		//
 		// A HEAL IS TESTED FIRST AND IS ALWAYS GREEN, whatever element the spell carries (user,
-		// 2026-09-06). The element ink is for DAMAGE: it says what hurt you. Migration 0059 transcribes
-		// Magic.cfg faithfully, so Heal is element `water` and Great Heal is element `none` - which meant
-		// the SAME Heal read water-blue on the caster's screen (the spell path, which carries the element)
-		// and green on the recipient's (the pool path, which does not). One heal, two colours, decided by
-		// which side of it you were standing on. Testing is_heal first collapses that to green on both.
+		// 2026-09-06). The element ink is for DAMAGE: it says what hurt you. Heal was then authored element
+		// `water` - which meant the SAME Heal read water-blue on the caster's screen (the spell path, which
+		// carries the element) and green on the recipient's (the pool path, which does not). One heal, two
+		// colours, decided by which side of it you were standing on. Testing is_heal first collapses that
+		// to green on both, and it still has to: Heal is Magic since 4.73b and would otherwise read violet.
 		const color base_col =
 			number.is_heal ? heal_number_color
-			               : (number.element != hb::shared::game::damage_element::none
-			                      ? ui_colors::element_color(number.element)
-			                      : damage_number_color);
+			               : (number.from_spell ? ui_colors::element_color(number.element)
+			                                    : damage_number_color);
 		const color fill{base_col.r, base_col.g, base_col.b, alpha};
 		const color shadow{0, 0, 0, static_cast<std::uint8_t>(alpha / 2)};
 		draw_font.draw_text_scaled(target, text, draw_x + 1.0f, draw_y + 1.0f, draw_scale, shadow);
@@ -6265,17 +6271,19 @@ void in_game_screen::spawn_damage_number(std::uint32_t anchor_id, int amount, do
 }
 
 void in_game_screen::spawn_spell_number(std::uint32_t anchor_id, int amount, double foot_world_x,
-                                        double foot_world_y, hb::shared::game::damage_element element,
-                                        std::string label, bool is_heal, bool splash)
+                                        double foot_world_y, bool from_spell,
+                                        hb::shared::game::damage_element element, std::string label,
+                                        bool is_heal, bool splash)
 {
 	damage_number number;
 	number.amount = amount;
 	number.world_x = foot_world_x;
 	number.world_y = foot_world_y;
+	number.from_spell = from_spell;
 	number.element = element;
-	// WHAT THE FIGURE SAYS, not what colour it is. Every spell payload carries an element, so the colour
-	// branch below always takes the element ink and this flag never competes with it - but the TEXT branch
-	// reads it, and without it a heal read out as "-17pts" over the head of the player it had just healed
+	// WHAT THE FIGURE SAYS. The draw tests this before any ink as well, so a heal is green whatever element
+	// its spell carries - but the TEXT branch is why it is set here: without it a heal read out as "-17pts"
+	// over the head of the player it had just healed
 	// (measured 2026-09-06: spell_hit amount -17 drew the damage wording). The melee producer has always
 	// passed this; this one dropped it, which is why only SPELL heals were affected.
 	number.is_heal = is_heal;
@@ -6313,6 +6321,7 @@ void in_game_screen::spawn_spell_number(std::uint32_t anchor_id, int amount, dou
 			.add("heal", is_heal)
 			.add("x", foot_world_x)
 			.add("y", foot_world_y)
+			.add("from_spell", from_spell)
 			.add("element", static_cast<int>(element))
 			.add("label", m_damage_numbers.back().label)
 			.add("anchor", anchor_id)
@@ -9957,19 +9966,24 @@ void in_game_screen::update(double step_seconds)
 			// flinch below is deliberately NOT gated, so a bystander still sees the target recoil
 			if (it->show_number)
 			{
-				// a SPELL impact carries an element (and, for a resist, a word instead of a figure); a
-				// swing carries neither and takes the plain melee readout. A heal is on BOTH sides of
-				// this branch - Heal is authored water, Great Heal element none - which is why the
-				// anchor above is chosen once, ahead of it, rather than inside either arm.
+				// a SPELL impact (from_spell: spell_hit.spell_id != 0) takes the spell readout - its
+				// element's ink and, for a resist, a word instead of a figure; a swing and a status
+				// tick take the plain melee readout. The test is the flag and NEVER the element: 0 is
+				// Magic now (design/plans/spells.md 4.73b), so a Magic Missile arriving as 0 would
+				// otherwise read as a melee blow. It settles heals too: Heal and Great Heal both take
+				// the spell readout, where Great Heal (then authored element none) used to fall through
+				// to the melee one. The two draw alike - same column, anchor, "+N" and green - and the
+				// anchor above is chosen ahead of the branch because it follows the readout's kind,
+				// not which producer draws it.
 				//
-				// SPLASH IS A THIRD WAY IN, and it has to be: the melee readout only knows the centre
-				// column, and an elementless spell (Great Heal is authored element none) that landed as
-				// splash would otherwise fall through to it and lose its side column silently.
-				if (it->splash || it->element != hb::shared::game::damage_element::none ||
-				    !it->label.empty())
+				// A LABEL or a SPLASH still opens the spell readout on its own. Neither arrives without a
+				// spell today - a resist or an immunity names the spell that missed, and splash is scoped
+				// to spell damage - but the melee readout knows neither a word nor a side column, so a
+				// readout carrying one must never fall through to it and lose it silently.
+				if (it->from_spell || it->splash || !it->label.empty())
 				{
-					spawn_spell_number(it->target_id, it->amount, foot.x, readout_y, it->element,
-					                   it->label, it->is_heal, it->splash);
+					spawn_spell_number(it->target_id, it->amount, foot.x, readout_y, it->from_spell,
+					                   it->element, it->label, it->is_heal, it->splash);
 				}
 				else
 				{

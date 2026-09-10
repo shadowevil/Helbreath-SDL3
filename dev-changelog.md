@@ -1,6 +1,20 @@
-## Magic arrives - sixty-four spells, fields that burn whoever stands in them, and magic you can see on a body
+## Magic arrives - sixty-four spells in five elements, fields that burn whoever stands in them, and magic you can see on a body
 
 ### SQL
+
+**Fixed**
+- `field_shape` is written in OUR numbering (1 = rect, 2 = wall) rather than transcribed from `Magic.cfg`'s inverted `Value11` (1 = wall, 2 = field). Both values are legal in both schemes, so a straight transcription would have made Fire Wall a rect and Fire Field a wall, and both would still have resolved and drawn.
+- Poison Cloud's and Cloud Kill's poison riders converted from 1999's twelve-second-tick levels (15, 40) to the one-second-tick magnitudes 0088 already established (12, 18). Untouched, Cloud Kill would have dealt ~1517 to a 1067 HP warrior; it now deals ~814. Same fault class as the `damage_type` renumber that silently made Magic Protection mitigate nothing - a number that stayed still while the thing underneath it moved.
+- Both poison descriptions moved with the magnitudes, which is the rule 0089 exists to enforce.
+- `earthworm_strike.beat_step_ms` 28 -> 0: the art authors neither a projectile nor a spawn point, so nothing crosses the ground (0098).
+- Berserk's damage factor 1.5 -> 2.0 (0099), matching 1999's `iAP_SM *= 2`. The 1.5 was authored only because the real read was believed absent - it lifts the status flag into a local bool 350 lines before spending it, so a search for the status array missed it. Both descriptions moved with the number.
+- Confusion's modifier is seeded at -100 rather than a value the roll's own clamp would silently discard: the INT term gives up to 75 points of headroom, so anything weaker than -76 is a no-op against a maxed caster.
+- Earth Shock Wave draws one line instead of three: its corridor moved to the new `direct_only` beat mode, taking a measured cast from 24 drawn tiles to 6.
+- Both Illusion Movement spells take an authored 20 s duration; `Magic.cfg` gives them 0, which the boot validator drops outright rather than applying - they would have been silent no-ops, not short spells.
+- `status_effect.chilled`, `.poison` and `.burn` no longer print raw `{slow_pct}` and `{tick_interval}` tokens at players.
+- Confusion no longer applies an invented -100 cast-success penalty (world.db 0106). The 1999 original never touched casting: across the whole 1999 server the confuse flag is read in exactly one place, testing `== 1` for Confuse Language's chat scrambler, so values 2 and 3 reached no server logic at all.
+- Confusion now carries `disguises_factions`, the faction lie that is its entire 1999 mechanic.
+- world.db 0107 records Blizzard's four live-tuned geometry values, which existed only in `bin/server/data/world.db` and in no migration, so a rebuilt database would have silently lost them; how Blizzard plays does not change.
 
 **Added**
 - `spell_outcomes.strike_step_ms` and `spells.max_hits_per_target_per_strike` (0073): a volley's stagger is authored rather than derived, and a hit cap can be scoped to one projectile.
@@ -39,6 +53,9 @@
 - Summon Creature carries 1999's ten-creature ladder as one weighted `roll_group` (slime 30% down to cyclops 0.5%), with `required_skill_level` authored into the dormant forward slot.
 - world.db 0104: `status_effects.breaks_on_cast` and `.breaks_on_attack`, same shape and default as 0096's `breaks_on_damage`; Invisibility set indefinite (`spell_outcomes` 204 `duration_ms` 60000 -> 0, where 0 now means unbounded) and breaking on all three causes.
 - `status_effects.masks_identity` (world.db 0106), set on `illusion`: every other entity draws with the carrier's appearance and no names draw at all.
+- world.db 0111 seeds a parent hierarchy into `aspects` and each spell's declared aspect into `spell_aspects`, so a spell carries a set rather than one flattened `spells.element` code; its sub-element structure is replaced by 0112 on this branch.
+- world.db 0112 adds aspect codes `melee` (18, under `physical`) and `elemental` (19, a hidden root that only the wards key on), leaving `aspects` at nine rows.
+- world.db 0112 refuses to apply, and rolls back, if any `status_effect_damage_modifiers` row still keys a retired aspect code - that table has no foreign key to catch it.
 
 **Changed**
 - Ice Strike, Mass Ice Strike and Mass Magic Missile became real multi-strike volleys (0073): every projectile the player sees is now a hit that happened, where before a shower of art applied a single roll.
@@ -64,7 +81,7 @@
 - Area-only spells grant experience, deviating from 1999's `bExp false`: their box is their ONLY outcome, so a faithful transcription would leave four high-circle spells killing things and paying nothing.
 - Energy Bolt's splash is seeded at radius 1 (3x3) rather than the 1999 file's 5x5, and both stamina spells are seeded single-target, dropping the area splash their second effect triple encoded - both at the user's explicit framing.
 - The new spells' circles are assigned by quantile banding over all 65 authored spells' required INT rather than by hand.
-- `sql_release` 0.0.2-alpha -> 0.1.1-alpha across the branch (user-approved). Migrations 0055-0057 shipped under 0.1.0-alpha and KEEP that header: an applied migration is checksummed (`schema_migrations.checksum`), so editing one after the fact would fail the runner's integrity check. 0.1.1-alpha is the release the next migration declares - releases repeat freely and one usually ships several migrations.
+- `sql_release` 0.0.2-alpha -> 0.1.2-alpha across the branch (user-approved). Migrations 0055-0057 shipped under 0.1.0-alpha and KEEP that header: an applied migration is checksummed (`schema_migrations.checksum`), so editing one after the fact would fail the runner's integrity check. 0.1.1-alpha is the release the next migration declares - releases repeat freely and one usually ships several migrations.
 - Energy Strike's flight sped up a further 75% (0083); the 50% cut in 0076 had left it still reading as slow.
 - Damage split into DIRECT and SPLASH with an authored percentage (0084): `spell_outcomes.splash_damage_pct`, default 50, so a splash tile is a stated fraction of the band rather than a second full roll. Every splash spell reduces to one direct tile plus a radius-1 splash - except the corridor spells, whose direct damage IS the line. Lightning Bolt's corridor outcome is deleted outright: it damages only at impact.
 - A collapsed direct-plus-splash outcome draws exactly one beat (0085): the merge in 0084 kept `emits_beats 1` on a nine-tile row, so nine spells drew nine projectiles each.
@@ -73,22 +90,69 @@
 - **Every damage band re-derived from a curve on required INT and mana cost** (0092): `damage = 1.333 x (required_int x mana_cost)^0.481`, fitted through the two anchors the user set - Magic Missile 12 and Blizzard 200. It moved 26 rows and took the catalogue from sixteen INT-and-mana ordering violations to zero, replacing eight passes of hand tuning with one statement of intent. The guarantee is narrower than it looks: the curve is monotone in `int x mana`, which agrees with circle order only because no current spell's product crosses a circle boundary.
 - Illusion is a strict superset of Confusion, carrying both `disguises_factions` and `masks_identity`, matching the original's shared gate.
 - `status_effects.cast_success_modifier_pct` has no non-zero row left and no code consumer; the column is retained as a documented future dial, and 0106's header carries the warning a future author needs - seeding it today does nothing silently, and it SUMS where every other gate ORs.
+- world.db 0109 rewrites 79 spell and status descriptions to the Phase 1 standard (`spells.md` section 8): 27 are corrections, eleven of them false, incomplete or unrenderable, and 52 are length alone.
+- world.db 0110 binds the tooltip placeholders 0109 stripped literals for and names the ward-exclusivity cost five ward descriptions still hid (20 `localization` rows); it is only true alongside the client that binds the tokens.
+- world.db 0112 renames aspect 2 `air` -> `lightning` and 4 `water` -> `ice` and re-parents earth, lightning, fire, ice and magic under `elemental`; no code changes number and `spells.element` is untouched.
+- world.db 0112 re-seeds `spell_aspects` to exactly one base element per spell - magic 38, earth 9, fire 6, ice 6, lightning 5 - moving 13 misclassified spells to magic (`spells.md` 4.70, 4.73b).
+- world.db 0112 re-keys the `magic_protection` and `absolute_magic_protection` modifier rows from `magic` (6) to `elemental` (19), percentages unchanged.
 
-**Fixed**
-
-- `field_shape` is written in OUR numbering (1 = rect, 2 = wall) rather than transcribed from `Magic.cfg`'s inverted `Value11` (1 = wall, 2 = field). Both values are legal in both schemes, so a straight transcription would have made Fire Wall a rect and Fire Field a wall, and both would still have resolved and drawn.
-- Poison Cloud's and Cloud Kill's poison riders converted from 1999's twelve-second-tick levels (15, 40) to the one-second-tick magnitudes 0088 already established (12, 18). Untouched, Cloud Kill would have dealt ~1517 to a 1067 HP warrior; it now deals ~814. Same fault class as the `damage_type` renumber that silently made Magic Protection mitigate nothing - a number that stayed still while the thing underneath it moved.
-- Both poison descriptions moved with the magnitudes, which is the rule 0089 exists to enforce.
-- `earthworm_strike.beat_step_ms` 28 -> 0: the art authors neither a projectile nor a spawn point, so nothing crosses the ground (0098).
-- Berserk's damage factor 1.5 -> 2.0 (0099), matching 1999's `iAP_SM *= 2`. The 1.5 was authored only because the real read was believed absent - it lifts the status flag into a local bool 350 lines before spending it, so a search for the status array missed it. Both descriptions moved with the number.
-- Confusion's modifier is seeded at -100 rather than a value the roll's own clamp would silently discard: the INT term gives up to 75 points of headroom, so anything weaker than -76 is a no-op against a maxed caster.
-- Earth Shock Wave draws one line instead of three: its corridor moved to the new `direct_only` beat mode, taking a measured cast from 24 drawn tiles to 6.
-- Both Illusion Movement spells take an authored 20 s duration; `Magic.cfg` gives them 0, which the boot validator drops outright rather than applying - they would have been silent no-ops, not short spells.
-- `status_effect.chilled`, `.poison` and `.burn` no longer print raw `{slow_pct}` and `{tick_interval}` tokens at players.
-- Confusion no longer applies an invented -100 cast-success penalty (world.db 0106). The 1999 original never touched casting: across the whole 1999 server the confuse flag is read in exactly one place, testing `== 1` for Confuse Language's chat scrambler, so values 2 and 3 reached no server logic at all.
-- Confusion now carries `disguises_factions`, the faction lie that is its entire 1999 mechanic.
+**Removed**
+- world.db 0108 retires two unread columns (`localization.date_updated`, `archetype_presets.lang_id`) and drops eight explicit indexes no query this project emits could choose, with every row's payload unchanged.
+- world.db 0112 deletes retired aspect rows 7-11 and 13-15 (poison, electric, blood, shadow, light, energy, burn and the old `ice` sub-element); codes 7-17 are never reissued.
 
 ### Server (login/world)
+
+**Fixed**
+- `spell_outcomes.radius` was silently ignored on corridor outcomes - `collect_line_tiles` never received the outcome, so an authored splash was unreachable.
+- A resolution-time retarget could drag a cast past `cast_range_tiles` with no bound at all; the moved tile is now range-checked against the caster.
+- A named target's tile is resolved server-side for the caster's own id too, so the exclusive-ward gate judges the tile the ward will actually land on.
+- Energy Bolt drew nine projectiles for its 3x3 splash; the aimed bolt draws and the splash now lands unseen.
+- `spell_hit.amount` for a heal is the health ACTUALLY restored rather than the rolled magnitude, so a heal at full health announces 0 - and the client's existing "no number for 0" rule makes it silent with no client change. `restore_pool`'s hp branch already did this correctly; heal was the one restorative path still reporting its roll.
+- `spell_outcomes.roll_group` / `roll_weight` were loaded and never read, so every member of a pick-one group applied - Create Food would have granted both its items every cast and looked correct.
+- An item drop whose definition is missing is refused and logged instead of creating a ground item with no display id or name.
+- A move request during an armed or winding cast cancels the cast and proceeds as a normal move, instead of being rejected with `move_reject` reason 5 and rooting the caster with no exit at all.
+- Taking damage cancels an armed or winding cast: any negative HP delta reaching `apply_health_delta` ends it, which is the whole of the rule in one place rather than a hook at each damage site. The cancel runs before the health is written, so a lethal blow cancels once rather than twice through `kill_player`.
+- A second `spell_arm_request` while a cast is armed replaces the arm instead of being dropped silently at gate 1, which left the player clicking a spell with no wind-up, no refusal and no reply.
+- Every cancel route broadcasts `spell_cast_cancelled`, so an observer's rune circle is retracted rather than burning for the full `cast_ms`.
+- Beat offsets ramp by distance from the caster instead of restarting per outcome, which had turned the 7x7 area into a 3.8-second raster scan.
+- The status sweep no longer walks a vector that a lethal periodic tick clears underneath it - unreachable today, and it would have crashed the server the day poison shipped.
+- The debug kill (`DEF_CLAUDE_TESTING`) now ends an open NPC conversation like every other death.
+- The 3-hit-per-target cap counted status applications as hits, so Mass Ice Strike's Chill and Mass Fire Strike's Burn silently stopped firing once a target had taken three strikes. No authored column value could have fixed it; the cap is now gated on `outcome_kind::damage`.
+- Spirit contributed nothing to any regen amount and shortened the interval by exactly as much as the primary stat did, making it strictly the weaker half of every regen pair.
+- Field ticks use binary occupancy at full magnitude rather than the beat resolver's proportional graze; splash falloff and magic mitigation still apply.
+- A field's damage, aggression mark and kill judgement all route through `apply_health_delta`, so criminal branding stays on the KILL with no field-specific code at all.
+- Periodic status damage (poison, and any future periodic effect) now broadcasts `spell_hit`, so it draws a number instead of taking HP silently. Poison was the first periodic status ever shipped, so nothing had exposed this.
+- Self-inflicted damage no longer enters the PvP aggression record and never reaches `judge_player_kill`. It had avoided branding only by accident - the self-mark made the retaliation check true - so with a zero mutual-combat window, dying in your own field would have branded you a murderer.
+- Ground-field placement gates on `is_passable` rather than `is_walkable`, so a field can no longer be laid on water where nothing can stand.
+- A standing resurrection offer survived the Revive button, so a player who died again inside the window could be raised off an offer cast on an earlier death - possibly on a different map. Its re-validation could not catch it, because every term it checks is true again by then.
+- `spells.castable_in_no_damage_zone` was migrated in 0081 with eleven rows seeded and NEVER LOADED - the whole source tree held one mention of it, a comment. Cancellation had been refused in no-damage zones exactly as if the migration had never applied.
+- The berserk self-test asserted a 1.5 factor after 0099 shipped 2.0 and could not fail, because it read no row; it now reads the shipped row.
+- Safe attack mode's self-skip tested the spell's category rather than whether an outcome could HARM its subject, so every self-cast Cancellation was dropped silently for every player.
+- A zero-durability item still contributed defence and weapon damage while sitting in an equipped slot; broken gear is now unequipped at world entry and contributes nothing anywhere.
+- `cache_service::load_status_effects` never projected `disguises_factions` or `inverts_movement`, so both shipped as 0 and all four Illusion spells landed inert - the fourth instance of a migrated, seeded column that nothing read.
+- Eleven comments and log messages named "world.db 0100" as the source of four columns that arrive in 0101.
+- A resisted NON-DAMAGE outcome failed in complete silence across **twelve** call sites on the cast and field-tick paths - Scan, heal, apply/remove status, restore, drain, teleport, durability and create item, three of which did not even log. All now send `spell_hit` with `spell_hit_result::resisted`, which the client already renders.
+- `remove_status` never read `spell_outcomes.chance_pct` on either path, so an authored 50% Cancellation would have dispelled every time. Inert on current data (all 16 rows carry 100) - the FIFTH instance of a seeded column that nothing read.
+- A summon would have hunted its own summoner if that summoner was a criminal: `compute_relationship` reads a criminal player as an enemy to a same-faction creature, so matching factions never covered it.
+- A summon caught in its owner's own splash would have turned the whole pack on them - the damage funnel reports a player standing in their own field as both source and victim.
+- An indefinite status failed silently in THREE places: `apply_status` dropped it on `duration_ms <= 0`, the expiry sweep would have erased it within one 2 ms poll (0.0 is the sentinel), and the boot validator rejected the seed as "apply_status without a duration" - blaming the author for correct data. All three now agree 0 means indefinite and only a negative is an error.
+- A timed reapply could put a clock back on an indefinite status: `0.0` sorts BELOW every real deadline while meaning later than all of them, so the comparison goes through `expiry_outlasts` rather than a bare `>`.
+- Summons are placed on the nearest free tile around the summoner rather than the aim tile, tested with `is_passable` - a summon could previously be conjured standing on water, or on top of its own caster.
+- Movement no longer refuses legitimate steps as `too_fast`: `handle_move` measured against the tick's OPENING timestamp, so every request drained on a slow tick looked as though it had arrived at the start of the stall. Measured: all five rejections in the reported walk fell inside the same 0.52 s window of a repeating 5 s cycle.
+- Client requests are timed by their own arrival (`monotonic_seconds()` per drained message in `service_clients`) instead of sharing the tick's stamp; the simulation still runs on the tick stamp.
+- The anti-speedhack floor is a token bucket (`move_ready_at_seconds`, a 2-step burst allowance counted in floors so a slowing status stretches it identically) rather than a minimum arrival gap, so jitter cannot manufacture a rejection while the sustained rate stays bounded at one step per `min_move_interval_seconds`.
+- The critical-strike dash lunge is charged to the movement budget, closing a dash-plus-step that covered two tiles on one step's allowance.
+- `cache_service::recheck` re-read, re-serialized and re-hashed all 12 owned resources on the world loop thread every 5 s, costing 110-260 ms per pass in Debug; replaced by `recheck_next`, one resource per call round-robin, with the loop's slice interval derived from the resource count so the 5 s freshness bound cannot stretch as resources are added.
+- Invisibility breaks an existing chase: a creature that can no longer see its target drops it through the existing exit, so a monster returns to spawn and a summon heels (spells.md 4.67). Acquisition was already gated; the chase branch had four drop reasons and concealment was not one of them, so creatures tracked a hidden player with perfect live positioning.
+- `break_statuses_on_damage` no longer ends a status in silence. Both call sites now log the victim, the amount and the CAUSER - unlike the attack and cast breaks the victim did not do this to themselves, and "who broke it" is the first question asked of a concealment that ended.
+- `default_config()` wrote a dead `combat.attack_cooldown_ms` key that `parse_combat_config` never read; it is now `attack_swing_ms` at the same effective 600, so a fresh `worldserver.json` configures the swing speed it appears to.
+- `player entered:` logged maxima under bare `hp`/`mp`/`sp` labels; it now prints current/maximum for all three.
+- Twelve comments that contradicted the code, including three separate claims that `damage_modifier_factor` is read by nothing (Berserk reads it) and `status_defense_bonus`'s claim that speed composes by "worst wins" when the fold is a product.
+- The world server never called `entity::advance()`, so no server-side action ever finished: a player who had died refused every later action change, a resurrected player streamed `entity_moved.running = 0` at run cadence, and `settled_at_seconds` read the 640 ms dying duration instead of the 304 ms run; `advance_entities()` now ticks every entity, at 5.45 us per tick for 2,000 entities in Release.
+- A body stands up on the frame its fall completes, so a revive inside the dying animation no longer holds the corpse pose until the next step, and the advance delta is clamped so a debugger break cannot flood the phase clock.
+- The cast gate reported `int_too_low` for any unmet requirement; it keeps its wire value and narrows to intelligence, `level_too_low` and `spirit_too_low` are additive, and the first unmet one is reported in the order INT, level, Spirit.
+- Absolute Magic Protection refuses a spell's status rider at full immunity and scales periodic ticks by the protection remainder, so a poison already burning no longer drains a player whose every hit reads `immune` - a rider is a boundary test, a tick a quantity.
+- A wholly-inert field tick sends no `immune` readout, instead of two a second (one for the damage ordinal, one for the refused rider); a single cast still reports it once.
 
 **Added**
 - Per-aspect protection and damage modifiers read from a child table, composing by multiplied remainders so two protections can never reach immunity by accident.
@@ -150,6 +214,11 @@
 - `self_test_status_effect_projection` pins `masks_identity` in isolation, composed with `disguises_factions` on one row, its normalization, its blob round trip, and an EXACT serialized row size - so a future widening cannot pass silently the way the 2026-09-08 one did.
 - `resolve_chase_drop` names the five reasons a pursuit ends and fixes their precedence - gone > concealed > leashed > strayed - pinned by `self_test_chase_drop_reasons`. `target_lost` outranks `concealed` so a player who dies or logs out while hidden is never reported as lost to concealment, which would have poisoned the only evidence line the rule has. World self-test 393 -> 401 checks.
 - `npc <id> lost target <id> to concealment` at debug level.
+- `spell_service` walks `aspects.parent_id` once at boot, depth-bounded because SQLite can refuse self-parenting but not cycles, and stamps each spell's aspect closure on every damage site.
+- `damage_type::melee` (18) and the hidden `elemental` group (19); codes 7-11 and 13-15 are declared `retired_*` and never reissued.
+- Shared `aspect_closure_of`, `damage_model_seeded`, `is_elemental_pass`, `display_element_of`, `magic_pass_aspects()` and `melee_pass_aspects()` in `shared/game/damage.h`.
+- A boot ERROR when world.db holds no `elemental` group (below 0112), with a fallback in which every spell carries `{magic, elemental}` and the display element comes from `spells.element`.
+- Self-test "damage type model acceptance identity" (17 checks) runs the real protection and output scales over every shipped spell; the world self-test is 597 checks, 0 FAIL, against a fresh 0112.
 
 **Changed**
 - A corridor outcome honours `radius` as a per-step splash, unioned with the 1999 plus rather than added to it, since a corridor's duplicate tiles are applied rather than de-duplicated.
@@ -174,7 +243,7 @@
 - A moving entity occupies its origin and destination tiles in proportion to step progress, and a beat pays `magnitude x occupancy` - the two shares sum to exactly 1 at any instant, so straddling a tile boundary is neither an exploit nor a double punishment. Occupancy scales magnitudes only: durations, chance rolls and whether a status applies stay binary, because "30% frozen" is not a state.
 - `retarget_each_tick = 0` locks the beats as well as the tick, scheduling every application at offset 0 and draining inside the resolve, so the column reproduces the previous single instant resolution exactly rather than needing a second code path.
 - `max_hits_per_target_*` accounting moved onto the pending cast, so one tick's cap spans all its beats instead of silently becoming per beat or per tile.
-- `server_release` 0.0.3-alpha -> 0.1.0-alpha (user-approved): the spell wire contract is a breaking change, and the Minor covers the whole of it rather than any single message.
+- `server_release` 0.0.3-alpha -> 0.2.2-alpha across the branch (user-approved): the spell wire contract is a breaking change, and the Minor covers the whole of it rather than any single message.
 - `handle_move` rejects under `blocks_move`; move and swing floors and NPC cadences scale by `speed_scale_pct`.
 - A warp or a death breaks off a wind-up and clears the caster's statuses.
 - What ends an armed cast is now exhaustive and carries no timer: it is cast, or the player cancels, moves, is hit, dies, or logs out. The three world-caused routes (hit, death, warp) answer `cast_interrupted`; the three player-initiated ones are silent.
@@ -200,6 +269,15 @@
 - The `--self-test` reporter is one shared `hb::shared::util::self_test_checks` instead of 26 copies of an identical lambda across four files.
 - The eight formula term keys resolve through one `stat_term_value()`, so the config parser and both evaluators cannot disagree about what a term names.
 - Extracted `begin_creature_swing` and `next_bag_slot`; `entity::start_move` delegates to `entity::slide_to`; `cache_service::make_entry` is the only place an entry's bytes and hash are paired.
+- The three melee sites pass `{melee, physical}` to the output scale, so Berserk still reaches a swing through `physical` (requires world.db 0112).
+- A spell carries only the closure of its declared elements: the `{magic}` cast floor is gone, an undeclared or non-element declaration is Magic with a warning, and Magic Protection reaches every spell through `elemental`.
+- `spell_definition::element`, `spell_hit.element` and the cached spell row's `element` are derived from the aspect set, and `spells.element` is read only below 0112.
+- The periodic status tick is judged as `{magic, elemental}`, so both wards still reduce poison and burn ticks.
+- The status cache row's `magic_protection_pct` reads the `elemental` row (the `magic` row below 0112), without which both wards' tooltips would have read 0.
+- `damage_element` is renamed magic/earth/lightning/fire/ice and `damage_type` air/water to lightning/ice with values unchanged; `protocol.h` documents that element 0 now means Magic and is unread when `spell_id` is 0.
+- `max_aspect_parent_depth` moves from `spell_service.h` to `damage.h`, and the protection and output scales delegate to static walks over an explicit catalog.
+- The aspect self-tests are rewritten for the 4.73b model and its fallback, and the cache self-tests gain element and protection-row checks.
+- `loginserver/accounts.cpp` names the two printable-ASCII password bounds and spells the session-proof digest as the shared `password::sha256_digest` instead of `std::array<std::uint8_t, 32>` in four places.
 
 **Removed**
 - `spell_arm_aim_window_ms` (2000 ms) and `cast_expire_seconds`: an armed cast lasts until it is cast or cancelled rather than decaying, with a comment at the constant's old site recording that a channeled spell would bound itself by its own channel duration and that nothing is channeled today.
@@ -207,55 +285,57 @@
 - `cast_success_modifier_pct` dropped from every C++ consumer once 0106 left it with no author: the `status_effect_definition` field and its read, the `status_gates` field, the `+=` in `fold_action_gates`, the term in the cast-success roll, its boot presence warning and its three self-test cases. The world.db column is retained. `fold_action_gates` now carries the knowledge that left with the code - it is entirely permissions, and a future QUANTITY must SUM rather than OR.
 - The cast-fizzle debug line no longer reports a status shift.
 - ~290 lines of duplicated self-test scaffolding, a duplicate `known_terms` array, and eleven bare `1000.0` ms-to-seconds divisors replaced by the file's own named constant.
-
-**Fixed**
-- `spell_outcomes.radius` was silently ignored on corridor outcomes - `collect_line_tiles` never received the outcome, so an authored splash was unreachable.
-- A resolution-time retarget could drag a cast past `cast_range_tiles` with no bound at all; the moved tile is now range-checked against the caster.
-- A named target's tile is resolved server-side for the caster's own id too, so the exclusive-ward gate judges the tile the ward will actually land on.
-- Energy Bolt drew nine projectiles for its 3x3 splash; the aimed bolt draws and the splash now lands unseen.
-- `spell_hit.amount` for a heal is the health ACTUALLY restored rather than the rolled magnitude, so a heal at full health announces 0 - and the client's existing "no number for 0" rule makes it silent with no client change. `restore_pool`'s hp branch already did this correctly; heal was the one restorative path still reporting its roll.
-- `spell_outcomes.roll_group` / `roll_weight` were loaded and never read, so every member of a pick-one group applied - Create Food would have granted both its items every cast and looked correct.
-- An item drop whose definition is missing is refused and logged instead of creating a ground item with no display id or name.
-- A move request during an armed or winding cast cancels the cast and proceeds as a normal move, instead of being rejected with `move_reject` reason 5 and rooting the caster with no exit at all.
-- Taking damage cancels an armed or winding cast: any negative HP delta reaching `apply_health_delta` ends it, which is the whole of the rule in one place rather than a hook at each damage site. The cancel runs before the health is written, so a lethal blow cancels once rather than twice through `kill_player`.
-- A second `spell_arm_request` while a cast is armed replaces the arm instead of being dropped silently at gate 1, which left the player clicking a spell with no wind-up, no refusal and no reply.
-- Every cancel route broadcasts `spell_cast_cancelled`, so an observer's rune circle is retracted rather than burning for the full `cast_ms`.
-- Beat offsets ramp by distance from the caster instead of restarting per outcome, which had turned the 7x7 area into a 3.8-second raster scan.
-- The status sweep no longer walks a vector that a lethal periodic tick clears underneath it - unreachable today, and it would have crashed the server the day poison shipped.
-- The debug kill (`DEF_CLAUDE_TESTING`) now ends an open NPC conversation like every other death.
-- The 3-hit-per-target cap counted status applications as hits, so Mass Ice Strike's Chill and Mass Fire Strike's Burn silently stopped firing once a target had taken three strikes. No authored column value could have fixed it; the cap is now gated on `outcome_kind::damage`.
-- Spirit contributed nothing to any regen amount and shortened the interval by exactly as much as the primary stat did, making it strictly the weaker half of every regen pair.
-- Field ticks use binary occupancy at full magnitude rather than the beat resolver's proportional graze; splash falloff and magic mitigation still apply.
-- A field's damage, aggression mark and kill judgement all route through `apply_health_delta`, so criminal branding stays on the KILL with no field-specific code at all.
-- Periodic status damage (poison, and any future periodic effect) now broadcasts `spell_hit`, so it draws a number instead of taking HP silently. Poison was the first periodic status ever shipped, so nothing had exposed this.
-- Self-inflicted damage no longer enters the PvP aggression record and never reaches `judge_player_kill`. It had avoided branding only by accident - the self-mark made the retaliation check true - so with a zero mutual-combat window, dying in your own field would have branded you a murderer.
-- Ground-field placement gates on `is_passable` rather than `is_walkable`, so a field can no longer be laid on water where nothing can stand.
-- A standing resurrection offer survived the Revive button, so a player who died again inside the window could be raised off an offer cast on an earlier death - possibly on a different map. Its re-validation could not catch it, because every term it checks is true again by then.
-- `spells.castable_in_no_damage_zone` was migrated in 0081 with eleven rows seeded and NEVER LOADED - the whole source tree held one mention of it, a comment. Cancellation had been refused in no-damage zones exactly as if the migration had never applied.
-- The berserk self-test asserted a 1.5 factor after 0099 shipped 2.0 and could not fail, because it read no row; it now reads the shipped row.
-- Safe attack mode's self-skip tested the spell's category rather than whether an outcome could HARM its subject, so every self-cast Cancellation was dropped silently for every player.
-- A zero-durability item still contributed defence and weapon damage while sitting in an equipped slot; broken gear is now unequipped at world entry and contributes nothing anywhere.
-- `cache_service::load_status_effects` never projected `disguises_factions` or `inverts_movement`, so both shipped as 0 and all four Illusion spells landed inert - the fourth instance of a migrated, seeded column that nothing read.
-- Eleven comments and log messages named "world.db 0100" as the source of four columns that arrive in 0101.
-- A resisted NON-DAMAGE outcome failed in complete silence across **twelve** call sites on the cast and field-tick paths - Scan, heal, apply/remove status, restore, drain, teleport, durability and create item, three of which did not even log. All now send `spell_hit` with `spell_hit_result::resisted`, which the client already renders.
-- `remove_status` never read `spell_outcomes.chance_pct` on either path, so an authored 50% Cancellation would have dispelled every time. Inert on current data (all 16 rows carry 100) - the FIFTH instance of a seeded column that nothing read.
-- A summon would have hunted its own summoner if that summoner was a criminal: `compute_relationship` reads a criminal player as an enemy to a same-faction creature, so matching factions never covered it.
-- A summon caught in its owner's own splash would have turned the whole pack on them - the damage funnel reports a player standing in their own field as both source and victim.
-- An indefinite status failed silently in THREE places: `apply_status` dropped it on `duration_ms <= 0`, the expiry sweep would have erased it within one 2 ms poll (0.0 is the sentinel), and the boot validator rejected the seed as "apply_status without a duration" - blaming the author for correct data. All three now agree 0 means indefinite and only a negative is an error.
-- A timed reapply could put a clock back on an indefinite status: `0.0` sorts BELOW every real deadline while meaning later than all of them, so the comparison goes through `expiry_outlasts` rather than a bare `>`.
-- Summons are placed on the nearest free tile around the summoner rather than the aim tile, tested with `is_passable` - a summon could previously be conjured standing on water, or on top of its own caster.
-- Movement no longer refuses legitimate steps as `too_fast`: `handle_move` measured against the tick's OPENING timestamp, so every request drained on a slow tick looked as though it had arrived at the start of the stall. Measured: all five rejections in the reported walk fell inside the same 0.52 s window of a repeating 5 s cycle.
-- Client requests are timed by their own arrival (`monotonic_seconds()` per drained message in `service_clients`) instead of sharing the tick's stamp; the simulation still runs on the tick stamp.
-- The anti-speedhack floor is a token bucket (`move_ready_at_seconds`, a 2-step burst allowance counted in floors so a slowing status stretches it identically) rather than a minimum arrival gap, so jitter cannot manufacture a rejection while the sustained rate stays bounded at one step per `min_move_interval_seconds`.
-- The critical-strike dash lunge is charged to the movement budget, closing a dash-plus-step that covered two tiles on one step's allowance.
-- `cache_service::recheck` re-read, re-serialized and re-hashed all 12 owned resources on the world loop thread every 5 s, costing 110-260 ms per pass in Debug; replaced by `recheck_next`, one resource per call round-robin, with the loop's slice interval derived from the resource count so the 5 s freshness bound cannot stretch as resources are added.
-- Invisibility breaks an existing chase: a creature that can no longer see its target drops it through the existing exit, so a monster returns to spawn and a summon heels (spells.md 4.67). Acquisition was already gated; the chase branch had four drop reasons and concealment was not one of them, so creatures tracked a hidden player with perfect live positioning.
-- `break_statuses_on_damage` no longer ends a status in silence. Both call sites now log the victim, the amount and the CAUSER - unlike the attack and cast breaks the victim did not do this to themselves, and "who broke it" is the first question asked of a concealment that ended.
-- `default_config()` wrote a dead `combat.attack_cooldown_ms` key that `parse_combat_config` never read; it is now `attack_swing_ms` at the same effective 600, so a fresh `worldserver.json` configures the swing speed it appears to.
-- `player entered:` logged maxima under bare `hp`/`mp`/`sp` labels; it now prints current/maximum for all three.
-- Twelve comments that contradicted the code, including three separate claims that `damage_modifier_factor` is read by nothing (Berserk reads it) and `status_defense_bonus`'s claim that speed composes by "worst wins" when the fold is a product.
+- `cast_aspect_floor()`, and the one-code overloads of `status_protection_scale` and `status_damage_output_scale`, whose single-code set would have left a bare `melee` pass unable to reach Berserk.
 
 ### Client
+
+**Fixed**
+- Spell aim now runs the entity pick for every spell, not just entity-targeted ones, and sends that entity's own tile: the cursor's tile sat 1-2 tiles north of a humanoid's silhouette on 63% of its pickable rows, which made a radius-0 ward a total miss.
+- Status countdowns and the status tint fade aged by subtracting the frame delta, which the capped fixed-step loop discards on a stall; both now run off an absolute deadline, so a five-second hang costs nothing.
+- A spell with no projectile group billed its impact the cast distance, holding its burst back by ~117 ms at seven tiles after the damage had already landed.
+- Poisoned entities show the green body tint, and the poison cloud hangs over the head instead of at the feet - its 21 pivots were recovered verbatim from the 1999 pak.
+- A one-beat resolve's authored volley is now scattered across the server's damage footprint instead of its authored spread, so the drawn burst covers the tiles the cast harms - `ice_strike` drew 21 shards over 3.5 x 1.75 tiles inside a 5x5 it damaged, and `mass_magic_volley` 5.0 x 2.5 inside a 7x7.
+- The volley and the end burst now derive their footprint through one shared substitution (`spell_player::with_stated_footprint`), so the two cannot drift on what a stated size means.
+- A cancelled spell wind-up stops its rune effect and its cast voice instead of playing both out over an abandoned cast (IS-0011).
+- A right-click that abandoned an armed cast tore down only locally; it now sends `spell_cancel_request`, so the server stops holding a caster the player has already let go of.
+- An armed cast whose aim was sent but never resolved wedged the client, swallowing every later click as `cast_click_ignored {reason: aim_sent}` until Escape - it stranded the character until logout once the server learned to cancel on damage.
+- A cast cancelled by the server (damage, death, warp, a move) left the rune circle, charge pose, cast voice and overhead spell name burning on the caster forever; `spell_cast_cancelled` is now handled for the local player and for remote casters alike.
+- Selecting a second spell while one was armed was refused client-side, so the book's highlight and the server's armed cast disagreed.
+- `hb_probe` reported the raw Ctrl+A toggle as `force_attack` while the attack gate reads `force_attack_armed()`, so a held-Ctrl latch showed `false` and contradicted `attackable` in the same reply.
+- `hb_probe` reported a player's id under `creature_id`; `creature_id` is now emitted only for creatures, `entity_id` always.
+- `hb_wheel` injected a wheel event with no preceding motion, so it reached whichever window the cursor was last over rather than the one it named.
+- A footer-band mouse release was swallowed before reaching the band's own controls.
+- The character sheet folds active-status `defense_bonus` into Defense BEFORE the mitigation curve, so Damage Reduction no longer under-reports for a buff's whole duration; the buffed term shows beside the total as `65 (+15)`, signed so an affliction reads `(-5)` rather than the display assuming a status is a boon.
+- `content_cache`'s resource label table was missing `spells` and `loc_spell`, so every log line naming either printed `unknown` - since the day the spell cache shipped.
+- Click targeting runs the pixel-perfect entity pick BEFORE the self-pickup test, so an attackable entity whose art overlaps the player's generous self box is struck instead of starting a pickup; the self-pickup wins only where the player's own silhouette is the topmost thing at that pixel. Applied to the left click, the right-click stationary attack and the held-action resolve, each of which carried its own copy of the early return.
+- The attack cursor and the click read one cached verdict, so a sword cursor can no longer appear over an entity a click will not strike.
+- The bottom action bar is offered a mouse press before the dialog stack, matching its draw order, so a window dragged under the bar no longer swallows clicks on the bar's buttons; modals, capturing windows and live item drags still take precedence, and only the press is pre-empted.
+- Damage numbers landing on one target in the same instant spill upward as a column instead of overlapping, spaced at spawn by each readout's measured height plus a named gap, capped at four rows.
+- Damage numbers no longer march up the screen under sustained attack: a new readout takes the lowest row not occupied ON SCREEN rather than clearing every number still alive, so a risen readout frees its row and consecutive blows keep landing at the head.
+- The rise curve is one shared function read by both the draw pass and the column's slot search, so the two cannot disagree about where a readout actually is.
+- A spell hit is placed onto the beat that anchored its target even though the server sends `spell_hit` BEFORE `spell_cast_resolved`; the number moved from +18 ms after the hit to +563 ms, landing with the ice instead of ahead of it.
+- The agent journal names an unrecognised packet by its hex id rather than a constant "unknown"; the six spell ids are named outright.
+- Spell book row order is stable across sessions (sorted by circle then id, rather than hash-set iteration order).
+- Berserk's added light was near-white rather than orange: 1999's literal ratios could never work here, because the original tinted a body of SKIN (red-dominant, so red clips first and it goes amber) where ours is plate armour (blue-dominant, so blue clips first and it goes cool white).
+- `SDL_BLENDOPERATION_SUBTRACT` is `src - dst`, not `dst - src`; the wrong one inverted every body and blackened the blit quad, since a transparent source pixel gives `0 - dst`.
+- The composite pass no longer ghosts a behind-the-body weapon or cape through the body, or pants through armour.
+- A server-resolved cast no longer replays each impact layer's TILE-SPACE emitter pattern per beat. `cast_beat` already suppressed the spell-level footprint; the per-layer emitter went straight through, so `along_path` (which runs caster -> this beat's tile) repainted the whole corridor once per beat. Earth Shock Wave drew **200 sprites for a 10-beat schedule** and read as a solid smear; it now draws 2 per beat.
+- Mass Fire Strike painted its authored five-tile plus pattern at every strike - the same bug, never reported. Each strike now draws one impact.
+- `design/effects/schema.md` stated that every per-layer emitter key transfers to the wire path, which was the opposite of what it should say, and its `cast` / `cast_beat` line citations were stale.
+- Invisibility applied no transparency at all: the body record was keyed `invisibility` while the status is named `invisible`, so the `translucent` model was correct and nothing ever looked it up.
+- Two dead `freeze` keys removed from the body-treatment table and the icon bindings - a pre-0077 alias for `chilled`, each carrying its own written removal condition, both binding a status that no longer exists.
+- Corrected the icon-sheet comment claiming `burning` has no `status_effects` row; the row exists as `burn` and its binding is withheld deliberately, the names having been authored independently.
+- Every `energy_ball_8` pivot dropped 10px so the cast rune sits under the caster's feet rather than a tile behind; the authored per-frame track is preserved, not flattened. Ours was byte-identical to the 1999 sheet, and 1999's only consumer of it (effect case 57) is unreachable, so there was no original placement to match.
+- Weather lightning no longer strikes the view centre: the no-collision fallback scatters on a ring instead of pinning to the camera anchor, which sits within 8px of the player.
+- Weather lightning no longer takes the collision NEAREST the view centre every time; every colliding pair is a candidate and one is drawn at random, with the previous strike's position excluded so a roll cannot stack two.
+- Safe attack mode persists to `client.json` at the toggle, so the choice survives a relog instead of being discarded - it had never been written anywhere.
+- Four pre-existing compile warnings; the solution now builds warning-free apart from the vendored zstd link noise.
+- Nine comments naming functions, files or consumers that no longer exist, including five present-tense references to the retired dev test screens.
+- A resurrected player's own screen kept "You Have Died" over a live HP bar, because `apply_warp` was the only thing clearing local death and revive-in-place performs no warp; local death state now follows the authoritative `entity_status_changed`, guarded off during a warp fade.
+- A refused cast names the stat actually missing, from the split `int_too_low` / `level_too_low` / `spirit_too_low` codes.
+- Spell tooltips bind field duration and the per-tick field damage band, the damage band resolves for heals, pool restores and drains (five spells showed nothing), and an unresolved placeholder logs a warning - which would have caught the raw `{arrow_protection_pct}` under a live icon.
+- The spell-versus-melee readout and ink are decided by a `from_spell` flag set from `spell_hit.spell_id != 0`, not by `element != none`, so Magic spells (element 0) keep the spell readout while swings and status ticks keep the melee one (matches the server's 4.73b `protocol.h` contract).
+- Every spell's book row and tooltip show an element line; element 0 resolves to "Magic" instead of being omitted.
 
 **Added**
 - A status icon row above the action bar: one plate per active status, positives left and negatives right, each side half the bar, wrapping upward and scaling with the bar.
@@ -325,49 +405,11 @@
 - `data/lang.json`: `world.faction.unknown` and `world.nameplate_masked`.
 - Four status symbols baked into `sprites/status_icons/00`: `confuse_language`, `confusion`, `illusion`, `illusion_movement`.
 - Six statuses bound to icons - `babbling`, `confused`, `illusion`, `illusion_movement`, `burn`, `electrocuted`. All eighteen world.db statuses now carry a symbol and the boot audit reports 18 bindings against 18 statuses, 0 unmatched.
-
-**Fixed**
-- Spell aim now runs the entity pick for every spell, not just entity-targeted ones, and sends that entity's own tile: the cursor's tile sat 1-2 tiles north of a humanoid's silhouette on 63% of its pickable rows, which made a radius-0 ward a total miss.
-- Status countdowns and the status tint fade aged by subtracting the frame delta, which the capped fixed-step loop discards on a stall; both now run off an absolute deadline, so a five-second hang costs nothing.
-- A spell with no projectile group billed its impact the cast distance, holding its burst back by ~117 ms at seven tiles after the damage had already landed.
-- Poisoned entities show the green body tint, and the poison cloud hangs over the head instead of at the feet - its 21 pivots were recovered verbatim from the 1999 pak.
-- A one-beat resolve's authored volley is now scattered across the server's damage footprint instead of its authored spread, so the drawn burst covers the tiles the cast harms - `ice_strike` drew 21 shards over 3.5 x 1.75 tiles inside a 5x5 it damaged, and `mass_magic_volley` 5.0 x 2.5 inside a 7x7.
-- The volley and the end burst now derive their footprint through one shared substitution (`spell_player::with_stated_footprint`), so the two cannot drift on what a stated size means.
-- A cancelled spell wind-up stops its rune effect and its cast voice instead of playing both out over an abandoned cast (IS-0011).
-- A right-click that abandoned an armed cast tore down only locally; it now sends `spell_cancel_request`, so the server stops holding a caster the player has already let go of.
-- An armed cast whose aim was sent but never resolved wedged the client, swallowing every later click as `cast_click_ignored {reason: aim_sent}` until Escape - it stranded the character until logout once the server learned to cancel on damage.
-- A cast cancelled by the server (damage, death, warp, a move) left the rune circle, charge pose, cast voice and overhead spell name burning on the caster forever; `spell_cast_cancelled` is now handled for the local player and for remote casters alike.
-- Selecting a second spell while one was armed was refused client-side, so the book's highlight and the server's armed cast disagreed.
-- `hb_probe` reported the raw Ctrl+A toggle as `force_attack` while the attack gate reads `force_attack_armed()`, so a held-Ctrl latch showed `false` and contradicted `attackable` in the same reply.
-- `hb_probe` reported a player's id under `creature_id`; `creature_id` is now emitted only for creatures, `entity_id` always.
-- `hb_wheel` injected a wheel event with no preceding motion, so it reached whichever window the cursor was last over rather than the one it named.
-- A footer-band mouse release was swallowed before reaching the band's own controls.
-- The character sheet folds active-status `defense_bonus` into Defense BEFORE the mitigation curve, so Damage Reduction no longer under-reports for a buff's whole duration; the buffed term shows beside the total as `65 (+15)`, signed so an affliction reads `(-5)` rather than the display assuming a status is a boon.
-- `content_cache`'s resource label table was missing `spells` and `loc_spell`, so every log line naming either printed `unknown` - since the day the spell cache shipped.
-- Click targeting runs the pixel-perfect entity pick BEFORE the self-pickup test, so an attackable entity whose art overlaps the player's generous self box is struck instead of starting a pickup; the self-pickup wins only where the player's own silhouette is the topmost thing at that pixel. Applied to the left click, the right-click stationary attack and the held-action resolve, each of which carried its own copy of the early return.
-- The attack cursor and the click read one cached verdict, so a sword cursor can no longer appear over an entity a click will not strike.
-- The bottom action bar is offered a mouse press before the dialog stack, matching its draw order, so a window dragged under the bar no longer swallows clicks on the bar's buttons; modals, capturing windows and live item drags still take precedence, and only the press is pre-empted.
-- Damage numbers landing on one target in the same instant spill upward as a column instead of overlapping, spaced at spawn by each readout's measured height plus a named gap, capped at four rows.
-- Damage numbers no longer march up the screen under sustained attack: a new readout takes the lowest row not occupied ON SCREEN rather than clearing every number still alive, so a risen readout frees its row and consecutive blows keep landing at the head.
-- The rise curve is one shared function read by both the draw pass and the column's slot search, so the two cannot disagree about where a readout actually is.
-- A spell hit is placed onto the beat that anchored its target even though the server sends `spell_hit` BEFORE `spell_cast_resolved`; the number moved from +18 ms after the hit to +563 ms, landing with the ice instead of ahead of it.
-- The agent journal names an unrecognised packet by its hex id rather than a constant "unknown"; the six spell ids are named outright.
-- Spell book row order is stable across sessions (sorted by circle then id, rather than hash-set iteration order).
-- Berserk's added light was near-white rather than orange: 1999's literal ratios could never work here, because the original tinted a body of SKIN (red-dominant, so red clips first and it goes amber) where ours is plate armour (blue-dominant, so blue clips first and it goes cool white).
-- `SDL_BLENDOPERATION_SUBTRACT` is `src - dst`, not `dst - src`; the wrong one inverted every body and blackened the blit quad, since a transparent source pixel gives `0 - dst`.
-- The composite pass no longer ghosts a behind-the-body weapon or cape through the body, or pants through armour.
-- A server-resolved cast no longer replays each impact layer's TILE-SPACE emitter pattern per beat. `cast_beat` already suppressed the spell-level footprint; the per-layer emitter went straight through, so `along_path` (which runs caster -> this beat's tile) repainted the whole corridor once per beat. Earth Shock Wave drew **200 sprites for a 10-beat schedule** and read as a solid smear; it now draws 2 per beat.
-- Mass Fire Strike painted its authored five-tile plus pattern at every strike - the same bug, never reported. Each strike now draws one impact.
-- `design/effects/schema.md` stated that every per-layer emitter key transfers to the wire path, which was the opposite of what it should say, and its `cast` / `cast_beat` line citations were stale.
-- Invisibility applied no transparency at all: the body record was keyed `invisibility` while the status is named `invisible`, so the `translucent` model was correct and nothing ever looked it up.
-- Two dead `freeze` keys removed from the body-treatment table and the icon bindings - a pre-0077 alias for `chilled`, each carrying its own written removal condition, both binding a status that no longer exists.
-- Corrected the icon-sheet comment claiming `burning` has no `status_effects` row; the row exists as `burn` and its binding is withheld deliberately, the names having been authored independently.
-- Every `energy_ball_8` pivot dropped 10px so the cast rune sits under the caster's feet rather than a tile behind; the authored per-frame track is preserved, not flattened. Ours was byte-identical to the 1999 sheet, and 1999's only consumer of it (effect case 57) is unreachable, so there was no original placement to match.
-- Weather lightning no longer strikes the view centre: the no-collision fallback scatters on a ring instead of pinning to the camera anchor, which sits within 8px of the player.
-- Weather lightning no longer takes the collision NEAREST the view centre every time; every colliding pair is a candidate and one is drawn at random, with the previous strike's position excluded so a roll cannot stack two.
-- Safe attack mode persists to `client.json` at the toggle, so the choice survives a relog instead of being discarded - it had never been written anywhere.
-- Four pre-existing compile warnings; the solution now builds warning-free apart from the vendored zstd link noise.
-- Nine comments naming functions, files or consumers that no longer exist, including five present-tense references to the retired dev test screens.
+- Visuals for four statuses that drew nothing on a body: `electrocuted` (a climbing spark ring and a charged tint), `burn` (1999's flames, pivots recovered from Effect11.pak with every frame rect verified byte-for-byte), and `confused` and `babbling` as aura tints; the weather lightning was not reused because the light layer composites multiplicatively and would hide it in daylight.
+- Mailbox gameobject art, `object_display_ids` `mailbox_sw` (1031) and `mailbox_se` (1032) on sheet 04 frames 6 and 7, for the future mailbox system and spawned nowhere.
+- `ui_colors::element_magic` (`#ad73ff`), measured against the book panel base, the armed-row highlight, the tooltip fill and simulated red-green colour blindness.
+- `lang.json` keys `spell.element.magic`, `spell.element.lightning` and `spell.element.ice`.
+- The `visual.damage` `damage_number` journal event carries `from_spell`.
 
 **Changed**
 - A stated footprint REPLACES the authored shape with a world-axis rectangle rather than scaling it: the disk case is elliptical (y squashed 2:1), and no such ellipse covers a square box without spilling about twice outside it - containing a 5x5 would need radius 5.59 and draw 11 tiles wide.
@@ -378,7 +420,7 @@
 - `font::draw_text_shadowed`, `draw_icon` and `draw_emoji` are scale-1.0 wrappers over one scaled implementation each, so the chat path and the world path share one glyph walk.
 - A local cast abandon tears the client state down BEFORE it tells the server, so a dropped or unanswered packet can never leave a player unable to move, attack or re-arm; the server's reply is confirmation, never permission.
 - A move intent cancels an armed cast instead of being refused while the caster is rooted.
-- `client_release` 0.1.1-alpha -> 0.1.2-alpha (user-approved).
+- `client_release` 0.1.1-alpha -> 0.3.1-alpha across the branch (user-approved).
 - The old two-tab dev spell book is `DEF_CLAUDE_TESTING`-only, behind the player book; the raw effect browser no longer ships.
 - A cast announcement draws at the say bubble's own lift rather than carrying a separate constant, and the two now CO-EXIST over one head: a bubble rises above the spell name by the two blocks' measured depths plus a named gap. `announce_cast` used to clear the speaker's say queue - a port of the 1999 behaviour - so speech and a spell name could never be on screen together and the layering rule was literally unexpressible.
 - Cast text draws at three-quarter size, rasterised natively at that density rather than minified.
@@ -419,6 +461,9 @@
 - `local_time_string()` is shared by the Settings page and the in-game Settings window, which each had their own clock formatter.
 - Raw 640/480 in the character-select and character-create layouts use those files' own `view_width`/`view_height`.
 - Ten stale `design/plans/...` citations repointed to their `design/decisions/` successors.
+- The client follows the `damage_element` rename (none -> magic, air -> lightning, water -> ice): `element_air`/`element_water` become `element_lightning`/`element_ice` with unchanged hexes, and `element_name`/`element_color` cover all five codes.
+- A resisted or immune word on a Magic spell takes the Magic ink, as a resisted Fireball already took Fire's.
+- Great Heal on another player reads out through `spawn_spell_number` like Heal, and draws identically.
 
 **Removed**
 - `"name"` from all 66 `data/spells.json` entries and from `spell_player::spell_entry` / `spell_def`.
@@ -429,8 +474,19 @@
 - `dialog::page_wheel_first` and the spell book's override of it: the base scroll view's own viewport-and-overflow test already gives the wheel its region routing, so the fix was deleting code.
 - The "STATUSES STILL DELIBERATELY ABSENT" block and three stale claims it rested on (`electrocuted` has no world.db row; two symbols deliberately unbound; world.db carries seventeen statuses), plus a fourth in `in_game_screen.cpp` that miscounted both authored treatments and unbound icons.
 - 48 unneeded standard-library includes across 37 files, including `<filesystem>` from seven headers that never mention it. Verified against Debug AND Release, since a testing-only transitive include only shows up in Release.
+- `lang.json` keys `spell.element.air` and `spell.element.water`.
 
 ### Project
+
+**Fixed**
+- `spell_effects.md` sect. 8 recommended putting the no-damage-zone rule inside `apply_health_delta`; that function sees damage ARRIVING and cannot tell whose action caused it, so it would have stopped keepers fighting hostile creatures in town. The rule gates a player's action and stays at the action gate.
+- Stale line citations across `spells.md` and `spell_effects.md` (six in one table), and a `spells.md` 4.16 contradiction that folded the magnitude bonus into the range while also holding it separate.
+- Playbook corrections: the drain's two filter axes, the shop window being enumerable, `hb_probe`'s reported fields, the HUD hit region reaching far outside the visible panel, and the practice dummy being a ranged spawn rather than a fixed tile.
+- `db_migrate_verify.ps1` booted the LOGIN server, so it exercised 12 player migrations and never opened world.db or gamedata.db; it now runs seven phases over all three databases, including drift detection and the duplicate-version abort.
+- `world_boot_verify.ps1` printed PASS on a server that never served - its hardcoded dev ports made the bind fail and every asserted line is logged before `run()`; it now uses its own ports, asserts the serving state, and exits 1 when forced back onto the colliding ports.
+- `handoff_verify.ps1`'s probe connected to the LIVE login server and entered the real world as `probehero`; `handoff_probe` now takes the login port as an argument.
+- `mailbox.py` surfaces mail addressed to a guid that no longer holds the role, which had stranded six messages, three of them stop-priority.
+- `.claude/agents/test.md` states `build/screenshots/` as a 20MB hard cap rather than a threshold to prune at, matching `CLAUDE.md`.
 
 **Added**
 - `src/tools/scripts/mailbox.py`: a pull-based agent mailbox, with every agent definition telling its agent to poll its own inbox between tool calls. `SendMessage` is blocked in the desktop app by both a spawn flag and a `PreToolUse` hook, so a running agent was previously unreachable. It caught three things in one session, including a frozen contract whose message ids collided with live shipping messages.
@@ -440,6 +496,10 @@
 - `design/plans/spells.md` sect. 4.12-4.32: twenty further decisions and the frozen wire contract, making that file canonical for the effort.
 - `spell_player` gained persistent field cells: a keyed live-instance registry, entry into a repeating stage at a wire-supplied offset, and retirement of one instance with or without its closing stage.
 - `age_ms` selects the stage - 0 plays the opening, non-zero joins the repeating stage mid-cycle - so streaming into view of a burning field does not replay its ignition.
+- `design/plans/cleanup_backlog.md`: the 2026-09-08 whole-project review's open findings, indexed from the decisions ledger.
+- `design/plans/completed/shop-dialog.md`, recovered from a gitignored tree - eight source comments cited it and durability is documented nowhere else.
+- `design/plans/spells.md` decisions 4.64-4.73b, ending in the damage-type model 4.73b (Physical with Melee and Arrow; Magic, Fire, Ice, Earth and Lightning under a hidden `elemental` group), with 4.73a marked superseded.
+- Scratch rule (user, 2026-09-10): every agent keeps throwaway files in gitignored `working/.claude-working/<role>/` and deletes them before reporting, including the working directory of anything it launches - in all four `.claude/agents/*.md`, `claude_docs/team_workflow.md` (lifecycle steps 4 and 5) and `CLAUDE.md`.
 
 **Changed**
 - Hard rule 9 added to the decisions ledger: invalid authored data is logged by name and disabled, never silently accepted - written after a seeded enum value silently disabled a ward.
@@ -449,10 +509,9 @@
 - The agent-bridge playbook's cast section and `spells.md` sect. 6 rewritten for the two-step cast - both still said to arm, wait out the wind-up, and only then click, which is now backwards.
 - `design/plans/` vocabulary corrected across all four spell documents: `conditions` -> `status_effects`, `outcome_sets`/`outcomes` -> `spell_outcome_sets`/`spell_outcomes`, `apply_condition` -> `apply_status`.
 - Superseded-in-place banners on the three spell evidence documents, each naming what in it was overturned.
+- `spells.md` section 8 is rewritten as five phases, with four entries that had already shipped recorded as retired rather than dropped.
 
-**Fixed**
-- `spell_effects.md` sect. 8 recommended putting the no-damage-zone rule inside `apply_health_delta`; that function sees damage ARRIVING and cannot tell whose action caused it, so it would have stopped keepers fighting hostile creatures in town. The rule gates a player's action and stays at the action gate.
-- Stale line citations across `spells.md` and `spell_effects.md` (six in one table), and a `spells.md` 4.16 contradiction that folded the magnitude bonus into the range while also holding it separate.
-- Playbook corrections: the drain's two filter axes, the shop window being enumerable, `hb_probe`'s reported fields, the HUD hit region reaching far outside the visible panel, and the practice dummy being a ranged spawn rather than a fixed tile.
+**Removed**
+- Five stub databases tracked at the repo root (`data/gamedata.db`, `data/player.db`, `data/world.db` and `world.db`'s two sidecars, committed in 4df0a07 and 31e3270), which held only an empty `schema_migrations` table; plus a stray empty `bin/server/data/account.db`.
 
-Summary: the spell system's first vertical slice - schema, wire, server resolution, status effects and a rebuilt player spell book - built around Blizzard as the only seeded spell, on top of a single extracted `apply_health_delta` verified in live combat; plus an agent mailbox that replaces the unavailable `SendMessage`, and a changelog lifecycle that now follows the branch. (2026-09-06)
+Summary: the spell system end to end - world.db migrations through 0112 seed all sixty-four spells, their fields and statuses, and the 4.73b damage-type model (Physical with Melee and Arrow, plus Magic, Fire, Ice, Earth and Lightning under a hidden `elemental` group); the world server resolves casts, wards, periodic ticks and pets and finally keeps an animation clock; and the client's spell book, tooltips, status visuals and readouts follow the new element set - plus the agent mailbox and scratch rule, repaired verification scripts, and the branch-scoped changelog lifecycle. (2026-09-10)

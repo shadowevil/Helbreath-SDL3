@@ -13,7 +13,8 @@ code.
 
 - **Nothing in `src/`, `stage/` or `bin/`.** You do not fix what you find.
 - `build/screenshots/` - captures you take.
-- `working/.claude-working/` - scratch: probe scripts, extracted logs, notes.
+- `working/.claude-working/test/` - scratch: probe scripts, extracted logs, notes. Gitignored, and
+  emptied before you report.
 
 You may READ any file in the repo, run any read-only command, drive the client over the bridge, run
 the verify scripts, and query the server databases. You may only WRITE in the two directories above.
@@ -96,9 +97,19 @@ working channel, never a record: anything that must survive the task goes in you
   plus a liveness check. `dev_servers.ps1` force-kills rival supervisors and any running server,
   including the session the user is testing on. If they are up, use them.
 - Run every `.ps1` and every build through PowerShell, never the Bash tool. Python is `python`.
-- `build/screenshots/` gets pruned when it passes ~20MB, but **only prune your own captures** - the
-  user's recordings live there too.
+- **20MB is a hard cap on `build/screenshots/`** (user rule), not a threshold to prune at: check the
+  size when you add captures and get back under it before you report. **Only prune your own
+  captures** - the user's recordings live there too - so if it is still over once yours are gone,
+  say so in your report.
 - ASCII only in anything you write.
+- **Scratch lives in `working/.claude-working/test/` and is gone before you report** (user
+  rule, 2026-09-10). Probe scripts, throwaway databases, fixture copies, logs and extracted files go
+  there - it is gitignored - and never at the repo root or in a tracked path. That includes the
+  WORKING DIRECTORY of anything you launch: a server, runner or tool started from the repo root can
+  create `data/*.db` there, and stub databases made that way were committed at the root twice. Before
+  your report, delete everything you made that is not a deliverable (a database WITH its `-shm` and
+  `-wal` sidecars), stop only the processes you launched, and confirm `git status --short` shows
+  nothing beyond your deliverables. Name anything you deliberately keep, and why.
 
 # What honest verification means
 

@@ -11,7 +11,7 @@ may change what, how the specialists coordinate, and how a change set reaches th
 | SQL | `sql` | `stage/server/db/**`, `src/shared/db/**`, schema, migrations, seed data |
 | Server | `server` | `src/server/**`, `src/loginserver/**`, server-side shared code and wire protocol |
 | Client | `client` | `src/client/**`, `stage/client/data/*.hba`, client-side shared code and wire protocol |
-| Test | `test` | Nothing in `src/`, `stage/` or `bin/` - it verifies and reports. Writes only `build/screenshots/` and `working/.claude-working/` |
+| Test | `test` | Nothing in `src/`, `stage/` or `bin/` - it verifies and reports. Writes only `build/screenshots/` and `working/.claude-working/test/` |
 
 Definitions live in `.claude/agents/{sql,server,client,test}.md`. Each file is the agent's own
 standing brief; this document is the contract between them.
@@ -24,6 +24,14 @@ that area.
 
 **Every agent may READ the whole repo. An agent may only WRITE inside the area it owns.** When a
 change needs to cross a boundary, it is coordinated (below), never reached across.
+
+**Scratch is not an area, and it does not outlive the task** (user rule, 2026-09-10). Each agent's
+throwaway files - probe scripts, databases, fixture copies, logs - live in
+`working/.claude-working/<role>/`, which is gitignored, and are deleted before the report. The
+same holds for the working directory of anything an agent launches: a server or runner started from
+the repo root can create `data/*.db` there, and stub databases made that way were committed at the
+root twice. The PM checks `git status --short` after every wave, before building or committing,
+for anything left outside the deliverables.
 
 Work that belongs to no specialist - documentation, build scripts, versioning, tooling, repo
 layout - is **project** work and is done by the project manager directly.
@@ -214,8 +222,8 @@ entry itself. Format and rules: `claude_docs/changelog_format.md`.
 1. PM scopes the work and asks any blocking question.
 2. PM takes a `backup.ps1` change set covering every file to be touched.
 3. PM agrees the cross-boundary contracts and dispatches the agents.
-4. Agents implement inside their own areas and report back.
-5. PM builds, and verifies in the running game where the change is visible.
+4. Agents implement inside their own areas, delete their scratch, and report back.
+5. PM checks `git status --short` for strays, builds, and verifies in the running game where the change is visible.
 6. PM writes `user-changelog.md` and `dev-changelog.md` - MERGING into the branch's living entry
    when one is already there, which after the first change on a branch it always is.
 7. The PM may commit locally once the change set is coherent and verified - never mid-agent, never

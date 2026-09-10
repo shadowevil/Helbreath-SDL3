@@ -71,6 +71,10 @@ Agent definitions live in `.claude/agents/{sql,server,client,test}.md`.
   docs, build, versioning, tooling - is **project** work and stays with the PM.
 - **Every agent may READ the whole repo; an agent may only WRITE inside its own area.** A change that
   crosses a boundary is coordinated, never reached across.
+- **Scratch lives in `working/.claude-working/<role>/` (gitignored) and is deleted before the agent
+  reports** (user rule, 2026-09-10) - including the working directory of anything it launches, since a
+  server or runner started from the repo root can leave `data/*.db` there. Check `git status --short`
+  for strays after every wave.
 - **`test` never fixes what it finds** (a tester that edits code becomes the author of what it is
   testing). Dispatch it AFTER the change is built and deployed, never alongside the agent writing it.
   It reports `verified` / `failed` / `unverified (and why)`, and an `unverified` is never rounded up

@@ -1,33 +1,4 @@
-## Magic arrives - sixty-four spells, fields that burn whoever stands in them, and magic you can see on a body
-
-**Added**
-- Spells are real, and there are thirty-four - the fire, lightning and ice families, the healing and stamina spells, Create Food, Poison and Cure, Tremor, Cancellation, and four protections.
-- **Spells that throw several strikes at once.** Energy Strike lands five, Lightning Strike six, Mass Fire Strike three across a wide field, and Triple Energy Bolt three - each strike scattered at random and splashing on its own, so no two casts look the same and the field of fire is genuinely uneven. The further a strike lands, the later it arrives, so a volley staggers itself.
-- Casting is two steps - pick the spell to begin the incantation, then click where it should land. The aim can be given while you are still chanting.
-- Everyone nearby sees a caster wind up. The rune circle at a spellcaster's feet was only ever visible to the person casting it; it is now drawn for every player who can see them, along with the incantation.
-- **Protective wards you can see.** Defense Shield, Greater Defense Shield, Magic Protection and Arrow Protection lay a ward on a tile, and whoever is standing there carries a glowing aura at their feet for the whole minute it lasts - visible to every player nearby, not just to you. The two shields are the same ward in two strengths, told apart by colour.
-- Defence and magic protection actually change what a blow does to you, and the character sheet shows the buff in its total rather than quietly under-reporting.
-- A rebuilt spell book. Spells are organised into circles you page through with the mouse wheel, each showing its element in that element's colour and what it costs to cast.
-- Hovering a spell for a moment explains it - what it costs, what element it is, what intelligence it needs, and what it does, with its real numbers written into the description.
-- A spell you cannot cast yet still appears in the book, greyed, and tells you why. Losing the intelligence for a spell no longer takes it away from you; it simply waits until you meet the requirement again.
-- Create Food makes a meal on the ground - meat or bread, an even chance of either.
-- A training dummy that cannot be killed, so you can practise on something that stays put.
-- Speech appears in a proper bubble now - a panel with a tail pointing at whoever spoke.
-- The ornate damage-number lettering is a Graphics setting you can turn on and off, instead of an undocumented key that changed it by accident.
-- **Six lingering field spells.** Fire Wall, Fire Field, Poison Cloud, Spike Field, Ice Storm and Cloud Kill leave a hazard on the ground that burns for thirty seconds and harms whoever is standing in it, tile by tile, once a second. Walk in and it hurts you; walk out and it stops. They stack by kind, so a fire field laid over a poison cloud leaves both ticking, while a second fire replaces the first.
-- A field placed out of sight keeps burning while you are away, and joins its animation mid-flame when you come back into view rather than restarting from the ignition.
-- A field outlives its caster. Lay one down, walk off, and it keeps burning without you.
-- **Your own fields burn you.** A fire or a poison cloud you laid down harms you exactly as it harms anyone else, and safe attack mode will not let you place one at all - once a field is on the ground it is a thing on the map, not something you are still doing.
-- **Fourteen more spells.** Earth Shock Wave, Earthworm Strike, Absolute Magic Protection and Celebrating Light; Hold Person, Paralyze, Berserk and Inhibition Casting; and the resolvers behind Stamina Drain, Recall, Summon Creature, Resurrection and Scan.
-- **Hold Person and Paralyze are a deliberate pair** - the first lasts twice as long but breaks the moment you are hit, the second is half the length and nothing but time or Cancellation will end it.
-- **Resurrection asks.** A dead player is offered a revival and can decline it; they come back where they fell, not at their recall point.
-- **Scan** tells you a target's health and mana, and only you - nobody else on screen learns it.
-- **Berserk doubles your physical damage** for a minute and shows it: your body and armour take an orange glow.
-- **All sixty-four spells are in.** The last of them: Confusion and Mass Confusion make spells harder to cast, Confuse Language scrambles what you read and write, Invisibility hides you from enemies while your footsteps still give you away, Detect Invisibility reveals them, Possession steals an item off the ground from across the room, Armor Break strips durability off what your target is wearing, Summon Creature calls something to fight for you, and the four Illusions lie to a victim about who is friendly and which way their feet are taking them.
-- **Broken equipment comes off, and stops helping you before it does.** A worn item at zero durability no longer quietly gives its defence or its damage.
-- **A summoned creature is yours.** It follows you two tiles behind, attacks what you attack, defends you when something attacks you, and steps aside instead of trapping you in a doorway. Lose it by logging out and it goes feral rather than hostile - and it remembers you if you come back before it fades.
-- **A resisted spell says so.** Scan, healing, dispels, drains and teleports all used to fail in total silence, which was indistinguishable from a broken spell.
-- **Inhibition Casting has a symbol of its own.** It was the one status in the row that drew an empty plate.
+## Magic arrives - sixty-four spells in five elements, fields that burn whoever stands in them, and magic you can see on a body
 
 **Fixed**
 - **A spell arrives when it looks like it should.** A bolt used to sit invisible for up to a second and only then set off, so distance was paid twice and the damage landed before the projectile did. It now leaves on your click, crosses the ground at the speed it was drawn for, and strikes exactly when it arrives.
@@ -59,6 +30,41 @@
 - The rune circle under a caster sits at their feet rather than a tile behind them.
 - **Running no longer snaps you backwards.** Roughly one step in thirty was refused as "too fast" and rubber-banded you to the tile behind - not because you were moving too fast, but because the server stalled for a fifth of a second every five seconds and then judged every step that had piled up behind the stall as though it had arrived at once. The stall is gone and the speed limit now forgives a short burst without raising the speed you can actually sustain.
 - A refused step no longer manufactures a second one: being snapped back used to put you somewhere the next step disagreed with, so one rejection became two.
+- **Absolute Magic Protection is absolute.** A spell's status can no longer land on you through it, and poison already in you stops hurting the moment you raise it.
+- Standing in a hazard while immune no longer flashes "Immune" over your head twice a second.
+- **A resurrected player is really back.** Their own screen no longer keeps the "You Have Died" window up, other players no longer see them walking while they run, and monsters and spells no longer find them harder to hit until they relog.
+- A spell you cannot cast names the requirement you are actually missing - intelligence, level or Spirit - instead of always blaming intelligence.
+- Five spells whose tooltips showed no numbers - the heals, restores and drains - now show them, and the field spells say how long they last and what they do each second.
+
+**Added**
+- Spells are real - the fire, lightning and ice families, the healing and stamina spells, Create Food, Poison and Cure, Tremor, Cancellation, and four protections.
+- **Spells that throw several strikes at once.** Energy Strike lands five, Lightning Strike six, Mass Fire Strike three across a wide field, and Triple Energy Bolt three - each strike scattered at random and splashing on its own, so no two casts look the same and the field of fire is genuinely uneven. The further a strike lands, the later it arrives, so a volley staggers itself.
+- Casting is two steps - pick the spell to begin the incantation, then click where it should land. The aim can be given while you are still chanting.
+- Everyone nearby sees a caster wind up. The rune circle at a spellcaster's feet was only ever visible to the person casting it; it is now drawn for every player who can see them, along with the incantation.
+- **Protective wards you can see.** Defense Shield, Greater Defense Shield, Magic Protection and Arrow Protection lay a ward on a tile, and whoever is standing there carries a glowing aura at their feet for the whole minute it lasts - visible to every player nearby, not just to you. The two shields are the same ward in two strengths, told apart by colour.
+- Defence and magic protection actually change what a blow does to you, and the character sheet shows the buff in its total rather than quietly under-reporting.
+- A rebuilt spell book. Spells are organised into circles you page through with the mouse wheel, each showing its element in that element's colour and what it costs to cast.
+- Hovering a spell for a moment explains it - what it costs, what element it is, what intelligence it needs, and what it does, with its real numbers written into the description.
+- A spell you cannot cast yet still appears in the book, greyed, and tells you why. Losing the intelligence for a spell no longer takes it away from you; it simply waits until you meet the requirement again.
+- Create Food makes a meal on the ground - meat or bread, an even chance of either.
+- A training dummy that cannot be killed, so you can practise on something that stays put.
+- Speech appears in a proper bubble now - a panel with a tail pointing at whoever spoke.
+- The ornate damage-number lettering is a Graphics setting you can turn on and off, instead of an undocumented key that changed it by accident.
+- **Six lingering field spells.** Fire Wall, Fire Field, Poison Cloud, Spike Field, Ice Storm and Cloud Kill leave a hazard on the ground that burns for thirty seconds and harms whoever is standing in it, tile by tile, once a second. Walk in and it hurts you; walk out and it stops. They stack by kind, so a fire field laid over a poison cloud leaves both ticking, while a second fire replaces the first.
+- A field placed out of sight keeps burning while you are away, and joins its animation mid-flame when you come back into view rather than restarting from the ignition.
+- A field outlives its caster. Lay one down, walk off, and it keeps burning without you.
+- **Your own fields burn you.** A fire or a poison cloud you laid down harms you exactly as it harms anyone else, and safe attack mode will not let you place one at all - once a field is on the ground it is a thing on the map, not something you are still doing.
+- **Fourteen more spells.** Earth Shock Wave, Earthworm Strike, Absolute Magic Protection and Celebrating Light; Hold Person, Paralyze, Berserk and Inhibition Casting; and the resolvers behind Stamina Drain, Recall, Summon Creature, Resurrection and Scan.
+- **Hold Person and Paralyze are a deliberate pair** - the first lasts twice as long but breaks the moment you are hit, the second is half the length and nothing but time or Cancellation will end it.
+- **Resurrection asks.** A dead player is offered a revival and can decline it; they come back where they fell, not at their recall point.
+- **Scan** tells you a target's health and mana, and only you - nobody else on screen learns it.
+- **Berserk doubles your physical damage** for a minute and shows it: your body and armour take an orange glow.
+- **All sixty-four spells are in.** The last of them: Confusion and Mass Confusion lie to a victim about who is friendly, Confuse Language scrambles what you read and write, Invisibility hides you from enemies while your footsteps still give you away, Detect Invisibility reveals them, Possession steals an item off the ground from across the room, Armor Break strips durability off what your target is wearing, Summon Creature calls something to fight for you, Illusion and Mass Illusion make everyone a victim sees wear the victim's own face, and Illusion Movement and Mass Illusion Movement lie about which way their feet are taking them.
+- **Broken equipment comes off, and stops helping you before it does.** A worn item at zero durability no longer quietly gives its defence or its damage.
+- **A summoned creature is yours.** It follows you two tiles behind, attacks what you attack, defends you when something attacks you, and steps aside instead of trapping you in a doorway. Lose it by logging out and it goes feral rather than hostile - and it remembers you if you come back before it fades.
+- **A resisted spell says so.** Scan, healing, dispels, drains and teleports all used to fail in total silence, which was indistinguishable from a broken spell.
+- **Inhibition Casting has a symbol of its own.** It was the one status in the row that drew an empty plate.
+- **You can see what is wrong with someone.** Electrocuted, burning, confused and babbling characters now look it to everyone around them.
 
 **Changed**
 - **Safe attack mode returns.** Rather than each spell deciding whether it can hurt a friend, you decide: Ctrl+A protects your allies and yourself, holding Ctrl makes a single action unsafe, and standing in your own blizzard hurts while it is off. It starts off, it shows on the stance button in amber, and it remembers what you set.
@@ -80,5 +86,8 @@
 - **Invisibility no longer runs out.** It holds until you cast, attack, take damage, are revealed by Detect Invisibility, or are dispelled - and it now actually turns you translucent, with a slow shimmer over it.
 - **The status icons are sharper.** They were stored far larger than they are ever drawn, which sounds safe and is not: the renderer samples only a few pixels of a shrunken image, so most of the detail was thrown away every frame. They are now stored close to the size they appear at.
 - The action bar's maximum scale is 150% rather than 200%.
+- **Spell and status descriptions are shorter**, and their numbers come from the game itself, so they no longer go stale when a spell is rebalanced.
+- **Every spell has an element** - Magic, Fire, Ice, Earth or Lightning - shown in the spell book and its tooltip in that element's colour. Air is now called Lightning and Water is Ice, and thirteen spells that had been filed under the wrong element are Magic.
+- A Magic spell's damage, and its "Resisted" or "Immune", are drawn in violet.
 
-Summary: magic is playable end to end. Thirty-four spells cast, cost mana, obey their ranges, damage and heal and ward, and are visible to everyone nearby while they happen. Casting is two deliberate steps you can abandon at any point; a spell arrives when it looks like it arrives; a storm harms whoever is actually standing in it as it sweeps past; and a burst covers the ground it harms rather than a patch in the middle of it. Around that: protective wards that glow at your feet, speech in real bubbles, world-scaled text, and a long tail of fixes to clicking, layering and readouts. (2026-09-07)
+Summary: magic is playable end to end - all sixty-four spells cast, cost mana, damage, heal and ward in five elements, and are visible to everyone nearby, with fields that burn whoever stands in them and statuses you can see on a body. Around it: resurrection, pets, tooltips that tell the truth, and a long tail of fixes to casting, movement and readouts. (2026-09-10)

@@ -101,17 +101,18 @@ std::string element_name(hb::shared::game::damage_element which)
 {
 	switch (which)
 	{
+	case hb::shared::game::damage_element::magic:
+		return localized("spell.element.magic");
 	case hb::shared::game::damage_element::earth:
 		return localized("spell.element.earth");
-	case hb::shared::game::damage_element::air:
-		return localized("spell.element.air");
+	case hb::shared::game::damage_element::lightning:
+		return localized("spell.element.lightning");
 	case hb::shared::game::damage_element::fire:
 		return localized("spell.element.fire");
-	case hb::shared::game::damage_element::water:
-		return localized("spell.element.water");
-	case hb::shared::game::damage_element::none:
+	case hb::shared::game::damage_element::ice:
+		return localized("spell.element.ice");
 	default:
-		return {};
+		return {}; // a code this client does not know (see spell_text.h) - omitted, never guessed
 	}
 }
 

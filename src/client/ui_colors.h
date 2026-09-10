@@ -140,18 +140,31 @@ inline constexpr color chat_notice = chat_chip_blocked;
 // in, which is the thing the eye is actually tracking while typing.
 inline constexpr color chat_picker_selection{86, 70, 44, 190};
 
-// REMAKE: THE FOUR SPELL ELEMENTS (design/plans/spells.md 4.27). New here rather than in the spell
-// book's own file because there are TWO consumers, not one: the book row's element line, and the
-// floating damage number, which `spell_hit` already carries an element for. A palette with two
-// surfaces is a shared palette.
+// REMAKE: THE FIVE SPELL ELEMENTS (design/plans/spells.md 4.27; renamed and completed by 4.73b). New here
+// rather than in the spell book's own file because there are TWO consumers, not one: the book row's
+// element line, and the floating damage number, which `spell_hit` already carries an element for. A
+// palette with two surfaces is a shared palette.
 //
-// Water is deliberately more saturated than the mana figure beside it, so a water spell's element and
-// its cost do not read as the same ink at a glance. Air is the palest of the four - it is the one to
-// check first against `spell_disabled` below, since a greyed row dims what is already faint.
-inline constexpr color element_earth{143, 160, 90, 255}; // #8fa05a
-inline constexpr color element_air{169, 201, 220, 255};  // #a9c9dc
-inline constexpr color element_fire{224, 112, 58, 255};  // #e0703a
-inline constexpr color element_water{79, 168, 232, 255}; // #4fa8e8
+// Ice is deliberately more saturated than the mana figure beside it, so an ice spell's element and its
+// cost do not read as the same ink at a glance. Lightning is the palest of the five - it is the one to
+// check first against `spell_disabled` below, since a greyed row dims what is already faint. Lightning
+// and Ice keep the hexes Air and Water had: 4.73b renamed those elements and asked for no new colours.
+inline constexpr color element_earth{143, 160, 90, 255};      // #8fa05a
+inline constexpr color element_lightning{169, 201, 220, 255}; // #a9c9dc
+inline constexpr color element_fire{224, 112, 58, 255};       // #e0703a
+inline constexpr color element_ice{79, 168, 232, 255};        // #4fa8e8
+// MAGIC IS VIOLET, the one hue family nothing on either surface already owns: green is Earth and the
+// heal "+N", ochre the melee figure, gold the mana cost, orange Fire, the two blues Lightning and Ice,
+// beige panel_hint. Measured 2026-09-10 against this palette (WCAG contrast, CIELAB dE76):
+//   - readable wherever Fire is: 5.4:1 on the book panel's measured base (Fire 5.3), 3.0:1 on the armed
+//     row's blue wash (Fire 2.9), 6.0:1 on the tooltip fill (Fire 5.9). Its luminance sits with the
+//     damage inks, so over the world it reads like them rather than like the bright heal green;
+//   - dE 62 from its nearest ink (Ice) with normal vision, where the closest existing pairs are 21-30;
+//   - SATURATED ON PURPOSE. The paler lavender that looks like the obvious pick lands on Ice under
+//     red-green colour blindness (simulated deutan dE 4); this one keeps dE 18 (protan 28), clear of
+//     the pairs the palette already has there (Earth/gold 9-11, Fire/melee 13).
+// The element's NAME rides beside it in the book row and the tooltip, so colour is not the only marker.
+inline constexpr color element_magic{173, 115, 255, 255};     // #ad73ff
 
 // The colour for one element. Keyed on the SHARED enum (shared/game/spell.h), not a client copy of it:
 // the element is the server's vocabulary and rides the wire on spell_hit and the spell cache row, so a
@@ -160,17 +173,20 @@ inline constexpr color element_water{79, 168, 232, 255}; // #4fa8e8
 {
 	switch (which)
 	{
+	case hb::shared::game::damage_element::magic:
+		return element_magic;
 	case hb::shared::game::damage_element::earth:
 		return element_earth;
-	case hb::shared::game::damage_element::air:
-		return element_air;
+	case hb::shared::game::damage_element::lightning:
+		return element_lightning;
 	case hb::shared::game::damage_element::fire:
 		return element_fire;
-	case hb::shared::game::damage_element::water:
-		return element_water;
-	case hb::shared::game::damage_element::none:
+	case hb::shared::game::damage_element::ice:
+		return element_ice;
 	default:
-		return panel_hint; // no element: the neutral panel ink, never one of the four
+		// a code this client does not know (a newer server's sixth element): the neutral panel ink, never a
+		// guess at one of the five. Not "no element" - 4.73b retired that, and every spell names one.
+		return panel_hint;
 	}
 }
 
@@ -190,12 +206,12 @@ inline constexpr color circle_current{255, 246, 220, 255};
 
 // REMAKE: a spell that is shown but cannot be cast - the INT that bought it has since been lost (4.17
 // keeps the spell, it never unlearns it), so the row STAYS and goes grey. Its element keeps its own
-// hue at this weight (see spell_disabled_element_mix) rather than going flat grey, or four elements
+// hue at this weight (see spell_disabled_element_mix) rather than going flat grey, or five elements
 // would become one unreadable colour the moment a player's INT dropped.
 inline constexpr color spell_disabled{124, 117, 105, 255};
 // How far a disabled row's element colour is pulled toward `spell_disabled`: 0 keeps the full hue, 1
-// is flat grey. 0.55 was picked against AIR, the palest of the four - past that it stops being a
-// colour at all, short of it the row does not read as disabled.
+// is flat grey. 0.55 was picked against AIR (Lightning since 4.73b), still the palest of the five -
+// past that it stops being a colour at all, short of it the row does not read as disabled.
 inline constexpr double spell_disabled_element_mix = 0.55;
 
 // REMAKE: the status row's countdown pie (content_box's fill_pie_sweep). A DARKENING VEIL over the part
