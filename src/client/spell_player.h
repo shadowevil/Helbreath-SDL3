@@ -1,5 +1,6 @@
 #pragma once
 
+#include "bolt_geometry.h" // bolt_style + the path walk and draw a strike shares with the status static
 #include "camera.h"        // world_point (a bolt's path is a list of them)
 #include "effect_player.h" // blend_mode + the baked effect blocks the spells compose
 
@@ -415,16 +416,13 @@ private:
 		double roughness = 0.62;    // how much wander each finer level keeps (0.5 = smooth ribbon,
 		                            // higher = the sharp small kinks a real bolt has)
 		int forks = 0;              // extra branches that peel off the path and die out early
-		double core_width = 2.0;    // px width of the bright core
-		double glow_width = 11.0;   // px width of the soft outer glow
-		color core{235, 240, 255, 255};
-		color glow{90, 90, 220, 255};
-		// what the channel becomes where the return stroke has passed: the cold blue burns out to this
-		// (near-white) and the channel swells, so the surge reads as heat racing up rather than just a
-		// brightness step
-		color hot{255, 255, 255, 255};
-		double hot_mix = 1.0;        // how far a lit segment shifts from its cold colour toward `hot`
-		double hot_width_gain = 1.5; // width multiplier where the channel is lit
+		// HOW THE CHANNEL IS LIT - the core and glow widths and colours, what a lit segment burns toward
+		// (`hot`, `hot_mix`, `hot_width_gain`: the cold blue burns out near-white and the channel swells, so
+		// the surge reads as heat racing up rather than a brightness step), and how dim the groping leader
+		// is (`leader_alpha`). Held as the shared bolt_style (bolt_geometry.h) so the one draw both
+		// lightning consumers go through takes it whole. The spells.json keys are unchanged and still sit
+		// flat in the beam block; only where the parsed values land moved.
+		bolt_style look;
 		// A strike runs in four phases, mirroring how real lightning reads:
 		//   LEADER  - the channel gropes downward, re-rolling its shape every flicker and drawn dim
 		//   SURGE   - contact: the return stroke races back UP the channel from the impact, the shape
@@ -433,7 +431,7 @@ private:
 		//   FADE    - it dies away, shape still frozen
 		double flicker_seconds = 0.012; // one leader shape's dwell before it re-rolls
 		int flashes = 5;                // leader shapes; flicker * flashes = the leader phase
-		double leader_alpha = 0.5;      // how dim the groping leader is against the peak
+		                                // (how dim that leader burns is look.leader_alpha)
 		double surge_seconds = 0.045;   // the return stroke's climb up the channel
 		double hold_seconds = 0.05;     // the solid channel at full brightness
 		double fade_seconds = 0.22;     // the die-away
@@ -821,15 +819,9 @@ private:
 	// the depth sort, the sprite, the shadow and the light must all agree on where it is. A projectile
 	// crosses from where it launched to where it lands, its emitter offset tapering out as it closes.
 	void instance_ground(const live_fx& fx, double life, double& ground_x, double& ground_y) const;
-	// Builds one flicker's path from a to b by midpoint displacement: split every span, push each new
-	// midpoint sideways by a halving amount. Appends the points (a first, b last) to `out`.
-	static void build_bolt_path(std::vector<world_point>& out, world_point a, world_point b, int splits,
-	                            double jitter, double roughness, std::mt19937& rng);
-	// Draws one polyline as stacked quads (wide dim glow, then thin bright core). `lit_fraction` is how
-	// much of the path, measured from its END (the impact), the return stroke has already brightened -
-	// 1 lights the whole channel, 0 leaves it all at the dim leader level.
-	void draw_bolt_path(renderer& target, const camera& view, const std::vector<world_point>& path,
-	                    const beam_spec& spec, double alpha, double lit_fraction) const;
+	// (A path's SHAPE and its DRAW are the free build_bolt_path / draw_bolt_path in bolt_geometry.h, shared
+	// with the electrocuted status's static electricity. What stays here is what only a strike has: its
+	// anchors, its forks and its four-phase clock.)
 	// A strike's phase readout at `life` seconds: how bright it is, how much of the channel the return
 	// stroke has lit, and whether the shape has locked (contact made).
 	struct beam_phase

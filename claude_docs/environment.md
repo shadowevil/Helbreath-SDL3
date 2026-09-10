@@ -24,6 +24,14 @@ Two shells are available and they are not interchangeable.
 
 Output lands in `build/bin/x64/debug/`. `zstd.lib` LNK4099 warnings are pre-existing noise.
 
+**Building ONE project needs the solution directory passed in.** The projects resolve their shared
+props through `$(SolutionDir)`, which only the `.slnx` supplies, so a bare `client.vcxproj` build fails
+with MSB4019. Pass it explicitly, trailing backslash included:
+
+```
+& "C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe" src\client\client.vcxproj /p:Configuration=Debug /p:Platform=x64 /p:SolutionDir=C:\Users\ShadowEvil\source\repos4\Helbreath\ /m /v:minimal /nologo
+```
+
 **Every build stamps itself.** `shared.vcxproj`'s `GenerateBuildId` target runs
 `src/tools/scripts/gen_build_id.ps1` before anything compiles, deriving the Build ID from the
 current source state and writing `build/generated/build_id_generated.h`. It prints one line:

@@ -3665,3 +3665,96 @@ this model exists to give.
 
 **SUPERSEDES 4.63's aspect forest** and **closes 4.70** (the 13 accidental elements). Result: Magic 38,
 Earth 9, Fire 6, Ice 6, Lightning 5. Review table: `working/.claude-working/spell_elements_proposed.md`.
+
+**4.74 A FIELD IS THE APPLICATOR, THE STATUS IS THE DAMAGE, AND THE CHAIN OF COMMAND RUNS BACK TO THE
+CASTER.** User, 2026-09-10, while testing live:
+
+> "The cloud is the applicator, the status is the damage. The caster should always see damage they deal,
+> even if it's caused by a field spell, which the world then owns. This should be reversable to keep the
+> chain of command. Field spell -> caster -> world -> status"
+
+> "The fire in the field should both deal damage and apply burn."
+
+> "The poison cloud should not deal damage along side the status. The status is the damage. The cloud is
+> the applicator. If it has that wrong it is indeed wrong."
+
+**WHAT WAS WRONG, MEASURED ON THE LIVE DATA AND LOG.** Poison Cloud's field (outcome set 43) and Cloud
+Kill's (set 46) each struck directly every second - o1 `damage` 1-6 / 1-8, the only row carrying
+`grants_experience` - AND applied poison (o2). Every kill in the log came from that direct strike. Fire
+Wall (set 41) and Fire Field (set 42) only struck; neither applied burn.
+
+**"POISON TICKS ONCE AND THEN STOPS" WAS THE FLOOR, NOT A STOPPED STATUS.** Poison carried
+`damage_floor_hp 1` (0067). A slime at 17 HP reaches 1 in one or two ticks, and every tick after that pays
+0 - and a tick that pays 0 draws nothing. The follow-up report, that a CHASING NPC takes no poison, is the
+same floor: npc 536876553 ticked every second through its whole pursuit and paid 0 at 1 HP each time. The
+status sweep has no movement gate. A symptom that correlates with movement is not evidence of a movement
+bug until the log says the ticks stopped; here the log said they never did.
+
+**THE RULINGS.**
+
+- **A field whose damage belongs to a status only applies it.** Poison Cloud and Cloud Kill lose their
+  direct damage row.
+- **A field that burns does both.** Fire Wall and Fire Field keep their damage and gain the burn rider that
+  Mass Fire Strike and Meteor Strike already carry (magnitude 10, magic-scaled, 8 s).
+- **Poison cannot kill; its 1-HP floor stays.** Asked what poison should do once it is a cloud's only
+  damage, the user first chose "can kill, no experience", then reversed it minutes later: *"Poison should
+  not kill entities. That is my mistake."* So Poison Cloud and Cloud Kill wear a target down to 1 HP and
+  never finish it - accepted, and the reason the clouds' direct strike was the only thing that ever killed.
+- **The chain.** A status a field applies already carries the field's CASTER as its source
+  (`apply_status(..., field.caster_id, ...)`), so its ticks name the caster and the caster's client draws
+  them. What is not recorded is WHICH field or spell applied it - the link that makes the chain walkable
+  from the status end.
+
+**SPIRIT DRIVES HEALING.** User: *"200 spirit should warrant ~200pt of healing per cast of great heal."*
+Heal and Great Heal already scaled on Spirit, but at the 1999 MAG/3.3 rate (0.33333% per point) on a 12-32
+base - about 37 at Spirit 200, which reads as no effect at all. The rate rises to about 4% per point, so
+Great Heal averages ~200 at Spirit 200. The stamina spells' Spirit-scaled rows are untouched; the user
+asked about healing.
+
+**A TOOLTIP SHOWS THE READER'S OWN RANGE** (user's choice). A tooltip reading 12-32 on a heal that lands
+~200 is exactly the lie Phase 1 exists to end - and every Magic-scaled damage band has understated the same
+way since the bands shipped. The band is computed from the viewer's own stats by the SAME formula the
+server rolls with, which is why that formula moves into `shared/`: two copies of it would be the tooltip
+and the roll disagreeing by construction.
+
+**Built by:** world.db 0113 (the four field sets, the heal rate, the descriptions); the server and the
+client for the scaled tooltip band.
+
+**4.75 "RESISTED" AND "IMMUNE" STAY NEUTRAL, WHATEVER THE ELEMENT.** User, 2026-09-10: *"Keep resisted and
+immune neutral."* Once 4.73b made Magic a real element, the resist and immunity words began taking the
+spell's element ink - violet on all 38 Magic spells, orange on a resisted Fireball. The element ink says
+what HURT you; a resist or an immunity is the report that nothing did, so it carries no element colour.
+Every resist and immunity word draws in the one neutral ink the elementless spells used before 4.73b.
+Damage numbers keep their element ink. Built in the client wave that follows the scaled tooltip band.
+
+**4.76 AN INVISIBLE CHARACTER STILL SHOWS ITS STATUSES TO ITS OWN SIDE, AND ITS SHIMMER MUST ACTUALLY
+SHIMMER.** User, 2026-09-10, testing an invisible berserker at night:
+
+> "Invisibility doesn't show the berserk - it shouldn't show for enemy players, but same faction should see
+> all status effects that have visuals - invisibility also still needs a shimmer effect"
+
+**AN EXCEPTION TO 4.53, NOT A REVERSAL OF IT.** The client resolves ONE record that "wins the body", so an
+invisible berserker read as invisible and not as a blend - accepted at the time as *"more of a trade off
+instead of a real issue"*. The Berserk light added under 4.74 inherited it, shining only while Berserk wins
+the body. In play that loss is real for invisibility alone: an ally cannot tell a buffed invisible friend
+from an unbuffed one. **Every status that has a visual draws on an invisible character for any viewer who
+can see that character at all** - the body keeps its translucent treatment, and the others (Berserk's glow
+and light, Electrocuted's static, auras and tints) layer with it instead of losing to it.
+
+**INVISIBILITY IS THE ONLY STATUS THAT BLENDS.** User, the same day: *"Invisbility is the only status that
+blends other status visuals."* Every other pairing - Berserk and Chilled, Poison and Burn - still resolves
+one winner by priority, exactly as 4.53 built it. Do not generalise this into "statuses blend".
+
+**ENEMIES SEE NONE OF IT, AND THAT IS ALREADY THE SERVER'S JOB.** An invisible character is concealed from
+every viewer whose relationship to it is enemy (`concealed_from_viewer`, the shared relationship rather
+than a faction compare), so an enemy never receives the body to draw anything on. **Detect Invisibility does
+not reveal a still-invisible body - it REMOVES the status** (`remove_status` of `invisible` at radius 2), so
+there is no state in which an enemy holds an invisible character. The client's part is only the layering,
+plus not letting a visual outlive the body during the conceal hand-off.
+
+**THE SHIMMER EXISTS AND DOES NOT READ.** 2026-09-08 authored it as an alpha modulation centred on
+`body_alpha` - two waves at 1500 ms and a 1.37 beat - so the MEAN visibility stayed at the value the user
+signed off. Centring is what kept it from dimming the body, and it is also why it is invisible in play: it
+only moves a translucency the eye already reads as "faint". **It must be visible as a shimmer** without
+lowering the mean visibility the user approved (they rejected an alpha of 96 as "super hard to see the
+player"). Built in the client wave that follows the scaled tooltip band.

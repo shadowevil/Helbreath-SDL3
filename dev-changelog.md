@@ -56,6 +56,7 @@
 - world.db 0111 seeds a parent hierarchy into `aspects` and each spell's declared aspect into `spell_aspects`, so a spell carries a set rather than one flattened `spells.element` code; its sub-element structure is replaced by 0112 on this branch.
 - world.db 0112 adds aspect codes `melee` (18, under `physical`) and `elemental` (19, a hidden root that only the wards key on), leaving `aspects` at nine rows.
 - world.db 0112 refuses to apply, and rolls back, if any `status_effect_damage_modifiers` row still keys a retired aspect code - that table has no foreign key to catch it.
+- world.db 0113: burn riders (outcomes 240, 241) on the Fire Wall and Fire Field payloads (sets 41, 42), matching Mass Fire Strike's rider but aimed at the field cell's own tile (`target_tile`, radius 0), so a 3x3 field burns 3x3 (spells.md 4.74).
 
 **Changed**
 - Ice Strike, Mass Ice Strike and Mass Magic Missile became real multi-strike volleys (0073): every projectile the player sees is now a hit that happened, where before a shower of art applied a single roll.
@@ -95,10 +96,14 @@
 - world.db 0112 renames aspect 2 `air` -> `lightning` and 4 `water` -> `ice` and re-parents earth, lightning, fire, ice and magic under `elemental`; no code changes number and `spells.element` is untouched.
 - world.db 0112 re-seeds `spell_aspects` to exactly one base element per spell - magic 38, earth 9, fire 6, ice 6, lightning 5 - moving 13 misclassified spells to magic (`spells.md` 4.70, 4.73b).
 - world.db 0112 re-keys the `magic_protection` and `absolute_magic_protection` modifier rows from `magic` (6) to `elemental` (19), percentages unchanged.
+- world.db 0113: Heal and Great Heal scale on Spirit at 4.04545%/pt (was 0.33333), so Great Heal averages 200 at Spirit 200 (spells.md 4.74).
+- world.db 0113: the Poison Cloud and Cloud Kill poison riders (183, 188) move to ordinal 1 as their payloads' only row, keeping every set contiguous from 1.
+- world.db 0113: enUS descriptions of fire_wall, fire_field, poison_cloud and cloud_kill rewritten; the clouds no longer quote a field damage band, and the fire fields state that they set victims burning.
 
 **Removed**
 - world.db 0108 retires two unread columns (`localization.date_updated`, `archetype_presets.lang_id`) and drops eight explicit indexes no query this project emits could choose, with every row's payload unchanged.
 - world.db 0112 deletes retired aspect rows 7-11 and 13-15 (poison, electric, blood, shadow, light, energy, burn and the old `ice` sub-element); codes 7-17 are never reissued.
+- world.db 0113: the direct `damage` rows (182, 187) from the Poison Cloud and Cloud Kill payloads (sets 43, 46) - a cloud applies poison and the status is the damage, so the clouds no longer kill or grant experience (poison keeps `damage_floor_hp` 1).
 
 ### Server (login/world)
 
@@ -336,6 +341,8 @@
 - Spell tooltips bind field duration and the per-tick field damage band, the damage band resolves for heals, pool restores and drains (five spells showed nothing), and an unresolved placeholder logs a warning - which would have caught the raw `{arrow_protection_pct}` under a live icon.
 - The spell-versus-melee readout and ink are decided by a `from_spell` flag set from `spell_hit.spell_id != 0`, not by `element != none`, so Magic spells (element 0) keep the spell readout while swings and status ticks keep the melee one (matches the server's 4.73b `protocol.h` contract).
 - Every spell's book row and tooltip show an element line; element 0 resolves to "Magic" instead of being omitted.
+- Berserk reads at night: a `statuses.json` record can declare a `"light"` (colour, radius, intensity, lift, flicker) that follows the body's status fade and draws as a normal radial light inside the light layer, so every observer sees it and it adds nothing in daylight.
+- Electrocuted reads by day and by night: its static draws after the light layer's multiply and before the over-expose layer, depth-tested at the body's row where the renderer supports it.
 
 **Added**
 - A status icon row above the action bar: one plate per active status, positives left and negatives right, each side half the bar, wrapping upward and scaling with the bar.
@@ -410,6 +417,9 @@
 - `ui_colors::element_magic` (`#ad73ff`), measured against the book panel base, the armed-row highlight, the tooltip fill and simulated red-green colour blindness.
 - `lang.json` keys `spell.element.magic`, `spell.element.lightning` and `spell.element.ice`.
 - The `visual.damage` `damage_number` journal event carries `from_spell`.
+- `bolt_geometry.{h,cpp}`: the lightning path builder and additive draw, shared by `spell_player` and the status static, drawing randoms in the same order so spell bolts are unchanged.
+- `static_electricity.{h,cpp}`: stateless branching lightning webs sized to the body's measured height, tuned by a `"static"` block in `statuses.json` (six arc slots, two forks each, ~90 ms re-roll per slot).
+- The `statuses.json` loader range-checks the `"light"` and `"static"` blocks, and refuses with a boot warning a light on a record that has no body tint.
 
 **Changed**
 - A stated footprint REPLACES the authored shape with a world-axis rectangle rather than scaling it: the disk case is elliptical (y squashed 2:1), and no such ellipse covers a square box without spilling about twice outside it - containing a 5x5 would need radius 5.59 and draw 11 tiles wide.
@@ -464,6 +474,8 @@
 - The client follows the `damage_element` rename (none -> magic, air -> lightning, water -> ice): `element_air`/`element_water` become `element_lightning`/`element_ice` with unchanged hexes, and `element_name`/`element_color` cover all five codes.
 - A resisted or immune word on a Magic spell takes the Magic ink, as a resisted Fireball already took Fire's.
 - Great Heal on another player reads out through `spawn_spell_number` like Heal, and draws identically.
+- Berserk's self-composite colour `[255,158,67,150]` -> `[255,132,38,190]` (brighter, redder), plus a warm body light `[255,140,50]` at intensity 0.7 (halved from 1.4 after a night test: the pool had been clipping at its core), 90x130 px lifted 42 px, flicker 0.12 over 700 ms.
+- `spell_player::beam_spec`'s style fields live in a shared `bolt_style`; `spells.json` keys are unchanged.
 
 **Removed**
 - `"name"` from all 66 `data/spells.json` entries and from `spell_player::spell_entry` / `spell_def`.
@@ -475,6 +487,8 @@
 - The "STATUSES STILL DELIBERATELY ABSENT" block and three stale claims it rested on (`electrocuted` has no world.db row; two symbols deliberately unbound; world.db carries seventeen statuses), plus a fourth in `in_game_screen.cpp` that miscounted both authored treatments and unbound icons.
 - 48 unneeded standard-library includes across 37 files, including `<filesystem>` from seven headers that never mention it. Verified against Debug AND Release, since a testing-only transitive include only shows up in Release.
 - `lang.json` keys `spell.element.air` and `spell.element.water`.
+- Electrocuted's `spark_ring_shock` aura and its blue charge tint (the effect block itself is still declared in `effects.json`, now unused).
+- `spell_player`'s own `build_bolt_path`, `draw_bolt_path`, `mix_color` and `segment_normal`, superseded by `bolt_geometry`.
 
 ### Project
 
@@ -487,6 +501,7 @@
 - `handoff_verify.ps1`'s probe connected to the LIVE login server and entered the real world as `probehero`; `handoff_probe` now takes the login port as an argument.
 - `mailbox.py` surfaces mail addressed to a guid that no longer holds the role, which had stranded six messages, three of them stop-priority.
 - `.claude/agents/test.md` states `build/screenshots/` as a 20MB hard cap rather than a threshold to prune at, matching `CLAUDE.md`.
+- `claude_docs/environment.md`: building a single `.vcxproj` needs `/p:SolutionDir=<repo>\` or MSBuild fails with MSB4019; the doc showed only the `.slnx` command.
 
 **Added**
 - `src/tools/scripts/mailbox.py`: a pull-based agent mailbox, with every agent definition telling its agent to poll its own inbox between tool calls. `SendMessage` is blocked in the desktop app by both a spawn flag and a `PreToolUse` hook, so a running agent was previously unreachable. It caught three things in one session, including a frozen contract whose message ids collided with live shipping messages.
@@ -498,7 +513,7 @@
 - `age_ms` selects the stage - 0 plays the opening, non-zero joins the repeating stage mid-cycle - so streaming into view of a burning field does not replay its ignition.
 - `design/plans/cleanup_backlog.md`: the 2026-09-08 whole-project review's open findings, indexed from the decisions ledger.
 - `design/plans/completed/shop-dialog.md`, recovered from a gitignored tree - eight source comments cited it and durability is documented nowhere else.
-- `design/plans/spells.md` decisions 4.64-4.73b, ending in the damage-type model 4.73b (Physical with Melee and Arrow; Magic, Fire, Ice, Earth and Lightning under a hidden `elemental` group), with 4.73a marked superseded.
+- `design/plans/spells.md` decisions 4.64-4.74, including the damage-type model 4.73b (Physical with Melee and Arrow; Magic, Fire, Ice, Earth and Lightning under a hidden `elemental` group), with 4.73a marked superseded, and 4.74: a field is the applicator and the status the damage, poison keeps its 1-HP floor, Spirit drives healing, and tooltips show the reader's own range.
 - Scratch rule (user, 2026-09-10): every agent keeps throwaway files in gitignored `working/.claude-working/<role>/` and deletes them before reporting, including the working directory of anything it launches - in all four `.claude/agents/*.md`, `claude_docs/team_workflow.md` (lifecycle steps 4 and 5) and `CLAUDE.md`.
 
 **Changed**

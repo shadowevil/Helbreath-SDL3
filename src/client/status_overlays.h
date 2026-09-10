@@ -1,6 +1,7 @@
 #pragma once
 
-#include "renderer.h" // color
+#include "renderer.h"           // color
+#include "static_electricity.h" // static_spec - a record's "static" block
 
 #include <cmath>
 #include <cstdint>
@@ -29,6 +30,10 @@ class asset_archives;
 //   THE AURA'S ANCHOR - whether the aura sheet the server names in `status_effects.display_id` hangs at
 //     the entity's FEET or over its HEAD. The sheet is the server's; which end of the entity it belongs
 //     at is presentation, and lives here. See `status_aura_anchor` below for why it cannot be derived.
+//
+// AND TWO ADDITIONS THAT ARE NEITHER: a LIGHT a body treatment throws (status_light - berserk, so its glow
+// survives the light layer's multiply at night) and STATIC ELECTRICITY over the body (static_spec -
+// electrocuted's procedural sparks). Neither changes the body's own pixels.
 //
 // IT IS DELIBERATELY CLIENT-SIDE DATA, with no column, no wire field and no server change. The question
 // was settled once already: migration 0065 declined the tint column that 4.43 had contemplated, on the
@@ -162,6 +167,33 @@ inline constexpr std::uint8_t opaque_body_alpha = 255;
 	return beat_weight * (primary + beat);
 }
 
+// THE LIGHT A BODY TREATMENT THROWS - a record's "light" block (user, 2026-09-10, confirming that the light
+// layer swallows Berserk at night: "It might be wise to actually add a light source to the berserk effect so
+// it shines through").
+//
+// WHY A LIGHT AND NOT A STRONGER GLOW. Every body treatment is drawn in the world pass, and the light layer
+// then MULTIPLIES the finished frame - so at night a glow is darkened together with the body it sits on, and
+// no strength can push a pixel past what the light over it allows. A light raises that ceiling where the body
+// stands: by night the pool lifts the dark round the body and the glow reads on top of it; by day the sun has
+// already filled the light layer to the top, so the pool adds nothing and the daytime look cannot move.
+//
+// IT IS AN EMITTER LIKE EVERY OTHER (light_controller.h), declared once per frame per treated body by
+// in_game_screen::gather_status_lights and drawn by the same pool loop as the lamps. It rides the treatment's
+// FADE, so it blooms on and ebbs off with the glow, and it belongs to the WINNING record only - an invisible
+// berserker throws no light, for the same reason it shows no glow. The flags it is declared with (no
+// shadows, depth-compared, not weather-dimmed, soft-edged) are fixed there, with the reasons.
+struct status_light
+{
+	bool enabled = false;
+	color tint{255, 255, 255, 255};
+	double intensity = 1.0;       // the pool's strength; above 1 is spent as extra passes, so the hue holds
+	double radius = 0.0;          // world px, the wide (screen x) axis
+	double radius_y = 0.0;        // world px, the tall axis - a body is lit round, not foreshortened
+	double lift = 0.0;            // px above the foot the pool is centred on - the body's middle, not its boots
+	double flicker = 0.0;         // the +- fraction of intensity it breathes by (flame_noise); 0 = steady
+	double flicker_seconds = 0.5; // the breathing's base period
+};
+
 // One status's authored presentation.
 struct status_overlay
 {
@@ -287,7 +319,7 @@ struct status_overlay
 	//
 	// AN EFFECTS.JSON ID, NOT A SHEET PATH, and the indirection is load-bearing: an id carries its own
 	// blend, pace and tint, so an ADDITIVE alias on an existing sheet is authorable without touching art
-	// (`spark_ring_shock`, `confusion_halo`). Every sheet reached this way is already in the archive.
+	// (`confusion_halo`). Every sheet reached this way is already in the archive.
 	std::string aura_effect;
 	// A PER-CHANNEL COLOUR-MOD ON THE AURA SHEET, for the case where two statuses correctly SHARE one
 	// sheet and must still be told apart (user, 2026-09-08: Absolute Magic Protection "should be using
@@ -312,6 +344,14 @@ struct status_overlay
 	// Authored rather than implied by the model, so a future record can drop its shadow without becoming
 	// `translucent`, and so `translucent` can keep one if a treatment ever wants that.
 	bool casts_shadow = true;
+	// THE LIGHT THIS TREATMENT THROWS - see status_light. Disabled on every record but berserk's, and the
+	// loader refuses one on a record with no body treatment, because it would have no fade to ride.
+	status_light light;
+	// STATIC ELECTRICITY OVER THE BODY - see static_electricity.h. NOT a body treatment and NOT an aura: it
+	// does not compete on priority (so it shows whatever else is winning the body), it takes no draw_item, and
+	// it draws after the light layer so it reads by day and by night without a light of its own.
+	bool has_static = false;
+	static_spec static_charge;
 
 	// DOES THIS RECORD TOUCH THE ENTITY'S OWN PIXELS AT ALL? Any one of the five counts on its own: a
 	// colour to lay over it, an offset to shift it by, a translucency to draw it at, a shimmer to move

@@ -2155,6 +2155,77 @@ void in_game_screen::gather_object_lights()
 	}
 }
 
+void in_game_screen::gather_status_lights(double extra_seconds)
+{
+	// A TREATED BODY THAT SHINES (user, 2026-09-10, confirming that the light layer swallows Berserk at night:
+	// "It might be wise to actually add a light source to the berserk effect so it shines through"). The glow
+	// is drawn in the world pass and the light layer then multiplies the whole frame, so at night the glow is
+	// darkened along with the body under it and no strength can push it past the dark. An emitter raises that
+	// ceiling where the body stands: the pool lifts the night round the berserker and the glow reads on top.
+	// By day the sun has already filled the light layer to the top, so the pool adds nothing.
+	//
+	// AN EMITTER LIKE EVERY OTHER, declared to the one list: no bespoke pass and no compositing rules of its
+	// own. It rides the body's FADE (status_overlay_fade::light), so only the winning treatment's light shines
+	// and it blooms on and ebbs off with the glow, its intensity scaled by the same level.
+	//
+	// EVERY BODY IS WALKED - other players, creatures and the local player alike - so every observer sees it.
+	//
+	// THE FLAGS ARE THE CONTRACT, stated rather than implied:
+	//   produces_shadows false - a glow round a body lights it; nothing should fall from it, and a light that
+	//                            walks with a player would swing every nearby shadow as they moved.
+	//   occludable true        - the pool takes the depth compare at the body's own row, so something standing
+	//                            IN FRONT of the berserker is not lit from behind - the reason the stamp exists.
+	//   weather_dimmed false   - it is not in the sky; an overcast does not reach it.
+	//   hard_edged false       - a soft wash with no rim; a hardened falloff would draw a disc round the body.
+	// The pool is centred `lift` px UP the body rather than at the feet, because the ellipse lies flat on the
+	// screen and a pool at the feet lights the boots and leaves the face dark - but it still COMPARES at the
+	// foot's row (depth_row_override), which is where the body stands in the sort.
+	//
+	// Phase-shifted by entity id, as the lamps are by position, so two berserkers side by side do not breathe
+	// in unison.
+	constexpr double flicker_phase_per_id = 0.37;
+	const auto push_status_light = [&](const game::entity& subject, const status_overlay_fade& fade)
+	{
+		const status_light& light = fade.light;
+		if (!light.enabled || fade.level <= 0.0f)
+		{
+			return;
+		}
+		const world_point foot = entity_render_center(subject, extra_seconds, tile_pixels);
+		light_emitter emitter;
+		emitter.world_x = foot.x;
+		emitter.world_y = foot.y - light.lift;
+		emitter.depth_row_override = foot.y / tile_pixels;
+		emitter.depth_tile_y = subject.tile_y();
+		emitter.depth_tile_x = subject.tile_x();
+		emitter.shape = light_shape::radial;
+		emitter.radius = light.radius;
+		emitter.radius_y = light.radius_y;
+		emitter.tint = light.tint;
+		emitter.intensity = static_cast<float>(light.intensity * static_cast<double>(fade.level));
+		if (light.flicker > 0.0)
+		{
+			// BRIGHTNESS ONLY - light_emitter::flicker_scale, never `intensity`, exactly as the lamps do it
+			const double phase = static_cast<double>(subject.id()) * flicker_phase_per_id;
+			emitter.flicker_scale = static_cast<float>(
+				1.0 + light.flicker * flame_noise(m_ambient_life_seconds / light.flicker_seconds + phase));
+		}
+		emitter.produces_shadows = false;
+		emitter.occludable = true;
+		emitter.weather_dimmed = false;
+		emitter.hard_edged = false;
+		m_lights.push(emitter);
+	};
+	for (const auto& remote : m_remote_entities)
+	{
+		if (remote.second.sim != nullptr)
+		{
+			push_status_light(*remote.second.sim, remote.second.status_fade);
+		}
+	}
+	push_status_light(m_player, m_player_status_fade);
+}
+
 void in_game_screen::gather_firefly_lights(double extra_seconds)
 {
 	// FIREFLIES EMIT. They have been DRAWN since long before the lighting rework - a bright head and a
@@ -2348,6 +2419,7 @@ void in_game_screen::build_draw_items(double extra_seconds)
 	// instead of over the character, while an overhead one takes the air tie so the cloud covers the head
 	// it sits on. push_status_auras picks per status.
 	m_status_auras.clear();
+	m_status_statics.clear();
 	for (const auto& remote : m_remote_entities)
 	{
 		if (remote.second.sim == nullptr)
@@ -2659,6 +2731,13 @@ void in_game_screen::push_status_auras(const hb::shared::game::entity& subject, 
 		// the loc strings use. It is looked up BEFORE the sheet is chosen rather than after, because it
 		// can now decide WHICH sheet as well as where that sheet hangs.
 		const status_overlay* authored = m_status_overlays.find(row->internal_name);
+		// STATIC ELECTRICITY rides the same record and is gathered in this same walk rather than a second pass
+		// over the status set - but it is not an aura and takes no draw_item: it draws after the light layer
+		// (draw_status_statics). A corpse carries none; a body that has stopped moving has stopped crackling.
+		if (authored != nullptr && authored->has_static && band != corpse_draw_band)
+		{
+			m_status_statics.push_back(status_static_draw{&subject, is_player, &authored->static_charge});
+		}
 		// THE SERVER'S SHEET WINS AND THE CLIENT'S ONLY FILLS A BLANK - see status_overlay::aura_effect.
 		// `status_effects.display_id` stays authoritative: an authored sheet is consulted ONLY where that
 		// column is empty, so no client record can ever move an aura the server named. It exists because
@@ -2754,6 +2833,57 @@ void in_game_screen::draw_status_aura(renderer& target, const draw_item& item, d
 }
 
 //=============================================================================
+// STATIC ELECTRICITY ON A BODY (statuses.json "static"; static_electricity.h for the shape itself)
+//
+// WHY IT DRAWS AFTER THE LIGHT LAYER AND NOT IN THE DEPTH-SORTED PASS. The world pass is multiplied by the
+// light layer once it is finished, so anything drawn in it comes out only as bright as the light over it
+// allows: a gold spark under the moon's fill (about 56, 68, 100) lands near (56, 53, 18), a dull olive smear
+// on a dark body. Drawn AFTER that multiply it is added to the finished frame at full strength, at noon and
+// at midnight alike - and nothing else moves: the body under it stays exactly as dark as the night made it.
+// The opposite trap is the weather strike's: light drawn INTO the light layer is capped by a daylit frame
+// that is already full, and vanishes at noon. This is neither of those.
+//
+// WHAT LEAVING THE SORTED PASS COSTS, and how it is paid. That pass is what occludes, so a spark drawn over
+// the finished frame would draw over a wall standing in front of the body. The depth stamp answers exactly
+// that question, so each body's sparks run through the same depth compare the lit effects' cores use, at
+// the body's own row: a nearer sprite cuts them and the body itself does not. On a backend with no depth
+// compare they draw uncut, which is the degradation every effect core already takes there.
+//=============================================================================
+
+void in_game_screen::draw_status_statics(renderer& target, double extra_seconds, bool depth_lit_wanted,
+                                         int depth_view_tile_y)
+{
+	// A floor on the measured height, for art the hit masks cannot resolve - silhouette_top then returns a
+	// safe default that can sit at the foot, and static over a body with no height would draw nothing at all.
+	constexpr double min_body_height = tile_pixels;
+	constexpr double full_strength = 1.0;
+	const double seconds = m_status_aura_seconds + extra_seconds;
+	for (const status_static_draw& crackle : m_status_statics)
+	{
+		if (crackle.subject == nullptr || crackle.spec == nullptr)
+		{
+			continue;
+		}
+		const world_point foot = entity_render_center(*crackle.subject, extra_seconds, tile_pixels);
+		// silhouette_top is NEGATIVE above the foot, so the height is its negation - measured off the current
+		// animation frame, so the web follows a body that crouches or rears
+		const double body_height =
+			std::max(min_body_height,
+			         -static_cast<double>(m_hitmask.silhouette_top(*crackle.subject, crackle.is_player)));
+		const bool depth_lit =
+			depth_lit_wanted
+			&& target.begin_depth_lit(
+				static_cast<float>(depth_row_biased(foot.y / tile_pixels, depth_view_tile_y)), pool_depth_softness);
+		m_static_electricity.draw(target, m_camera, *crackle.spec, foot, body_height, crackle.subject->id(),
+		                          seconds, full_strength);
+		if (depth_lit)
+		{
+			target.end_depth_lit();
+		}
+	}
+}
+
+//=============================================================================
 // STATUS BODY OVERLAYS (design/plans/spells.md 4.47 for the tint, 4.50 items 18 and 20 for the
 // additive treatments, 4.53 for the rule that every status must author one)
 //
@@ -2771,6 +2901,11 @@ void in_game_screen::draw_status_aura(renderer& target, const draw_item& item, d
 //                                                       own light added back over itself
 //   invisible               `translucent`, FAINT body   no colour at all - a body drawn at 120/255 with
 //                                                       a slow shimmer riding that alpha, and no shadow
+//
+// TWO ADDITIONS RIDE A RECORD WITHOUT BEING A MODEL. A LIGHT (berserk) is declared as an emitter by
+// gather_status_lights, so its glow is not buried by the light layer's multiply at night; STATIC ELECTRICITY
+// (electrocuted) is procedural bolts drawn after that multiply by draw_status_statics. Neither touches the
+// body's own pixels, and electrocuted no longer authors a model at all.
 //
 // The additive blend is why Berserk reaches "armor included" convincingly: an ALPHA wash strong enough
 // to read as orange on dark plate also flattens the plate, because it replaces the sprite's own pixels
@@ -2853,6 +2988,9 @@ void in_game_screen::advance_status_overlay(
 		fade.shimmer_alpha = winner->shimmer_alpha;
 		fade.shimmer_period_seconds = winner->shimmer_period_seconds;
 		fade.shimmer_beat_ratio = winner->shimmer_beat_ratio;
+		// AND ITS LIGHT, for the same reason: it is part of the look, and it has to outlive the status so the
+		// pool ebbs with the glow rather than going out under it.
+		fade.light = winner->light;
 		fade.priority = winner->priority;
 		fade.fade_in_seconds = winner->fade_in_seconds;
 		fade.fade_out_seconds = winner->fade_out_seconds;
@@ -3055,6 +3193,7 @@ void in_game_screen::advance_status_preview(status_overlay_fade& fade, double st
 	fade.shimmer_alpha = m_agent_preview_overlay->shimmer_alpha;
 	fade.shimmer_period_seconds = m_agent_preview_overlay->shimmer_period_seconds;
 	fade.shimmer_beat_ratio = m_agent_preview_overlay->shimmer_beat_ratio;
+	fade.light = m_agent_preview_overlay->light;
 	// THE SHIMMER'S CLOCK RUNS HERE TOO. This function stands in for advance_status_overlay entirely
 	// while a preview is latched, so a phase advanced only there would leave a previewed shimmer frozen -
 	// and a preview that does not move is exactly the evidence the bridge command exists to produce.
@@ -11348,6 +11487,9 @@ void in_game_screen::render(renderer& target)
 			// holds if both pass the same time. They did not, and the glow trailed the bug by an
 			// interpolation step every frame.
 			gather_firefly_lights(extra_seconds);
+			// A TREATED BODY'S OWN LIGHT - berserk shining through the night. Declared here with every other
+			// emitter so the light layer below draws it like a lamp (see gather_status_lights).
+			gather_status_lights(extra_seconds);
 			// THE WEATHER'S LIGHTNING STRIKE. Procedural geometry with no sheet, so it authors its light
 			// rather than deriving it (design/effects.md 10c) - and current_flash_light already hands over
 			// the world spot, the ground ellipse and the flash envelope, so the emitter is just a
@@ -11985,6 +12127,12 @@ void in_game_screen::render(renderer& target)
 			// max sibling, and the "Blended light" setting that picks between them, are the accumulation
 			// model the field is built on - not lamp features.
 			target.end_light_layer();
+			// STATIC ELECTRICITY, over the lit frame and before the over-expose layer opens. A spark has to be
+			// ADDED to the finished, already-darkened world to read at night; adding it here or inside the
+			// over-expose buffer lands the same pixels (saturating addition is associative), and it is not put
+			// inside that buffer because the buffer hangs off a debug toggle and a status must read with the
+			// toggle off. draw_status_statics carries the reasoning and what it costs.
+			draw_status_statics(target, extra_seconds, depth_lit_wanted, depth_view_tile_y);
 			// THE SECOND LIGHT LAYER opens here, the moment the multiply has landed. Everything that needs
 			// to exceed a pixel's painted colour accumulates into it and is ADDED once at the end - which is
 			// the ceiling the multiply layer cannot break and the reason a strike could not flash.

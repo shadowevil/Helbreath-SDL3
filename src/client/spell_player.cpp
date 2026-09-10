@@ -47,7 +47,6 @@ constexpr double max_beam_light_width_per_length = 0.4;
 }
 #include "renderer.h"
 #include "sound_bindings.h" // which sound a spell phase / an effect raises
-#include "ui_effects.h"     // make_beam (the bolt's soft-edged strip)
 
 #include "shared/game/tile_registry.h" // tile_pixels
 #include "shared/util/log.h"
@@ -73,38 +72,13 @@ constexpr double min_flight_seconds = 0.05; // a same-tile cast still shows a br
 constexpr double ground_ellipse_squash = 0.5; // scatter y-range vs x-range: 2:1 so it lands on the floor
 
 // --- procedural bolts ---
-constexpr int beam_texture_size = 16;      // the beam strip's own size; it is stretched far past this
-constexpr int max_bolt_splits = 7;         // 2^7 = 128 segments, well past what reads at this scale
+// The path walk, the strip texture and the draw are bolt_geometry.h's, shared with the status static. What
+// is left here is a strike's own: how its forks peel off, and how its locked shape is seeded.
 constexpr int max_bolt_forks = 6;
-constexpr double glow_pass_alpha = 0.45;   // the wide outer pass against the core's full strength
 constexpr double fork_alpha = 0.6;         // branches are dimmer than the main channel
 constexpr double fork_reach = 0.45;        // how far down the remaining drop a branch gets
 constexpr double fork_spread = 60.0;       // px a branch may wander sideways from straight down
 constexpr std::uint32_t locked_shape_salt = 0x10c1eu; // the frozen post-contact shape's seed mix
-
-// Blend two colours; t = 0 is `from`, 1 is `to`. Alpha rides `from` - the callers here carry alpha
-// separately (as a light intensity or a per-segment fade) and only ever want the hue mixed.
-color mix_color(const color& from, const color& to, double t)
-{
-	const auto channel = [t](std::uint8_t a, std::uint8_t b)
-	{
-		return static_cast<std::uint8_t>(std::clamp(a + (b - a) * t, 0.0, 255.0));
-	};
-	return color{channel(from.r, to.r), channel(from.g, to.g), channel(from.b, to.b), from.a};
-}
-
-// The unit perpendicular of the (ax, ay)->(bx, by) segment (screen +y is down), plus the segment's own
-// length so a caller that needs both does not take the square root twice. Zero normal for a zero-length
-// segment; the caller decides whether that is a skip or a harmless zero.
-double segment_normal(double ax, double ay, double bx, double by, double& normal_x, double& normal_y)
-{
-	const double dx = bx - ax;
-	const double dy = by - ay;
-	const double len = std::sqrt(dx * dx + dy * dy);
-	normal_x = len > 0.0 ? -dy / len : 0.0;
-	normal_y = len > 0.0 ? dx / len : 0.0;
-	return len;
-}
 
 // Read an authored tile pattern: `tiles` as [[dx, dy], ...] plus the `space` it is read in ("facing"
 // rotates it with the cast; "world", the default, is absolute). Two schema keys carry this same shape -
@@ -440,16 +414,16 @@ bool spell_player::load(asset_archives& archives)
 		};
 		read_end(*b, "from", spec.from);
 		read_end(*b, "to", spec.to);
-		spec.splits = std::clamp(b->value("splits", spec.splits), 1, max_bolt_splits);
+		spec.splits = std::clamp(b->value("splits", spec.splits), 1, bolt_max_splits);
 		spec.wander = std::max(0.0, b->value("wander", spec.wander));
 		spec.roughness = std::clamp(b->value("roughness", spec.roughness), 0.3, 0.9);
 		spec.forks = std::clamp(b->value("forks", spec.forks), 0, max_bolt_forks);
-		spec.core_width = std::max(0.5, b->value("core_width", spec.core_width));
-		spec.glow_width = std::max(0.5, b->value("glow_width", spec.glow_width));
+		spec.look.core_width = std::max(0.5, b->value("core_width", spec.look.core_width));
+		spec.look.glow_width = std::max(0.5, b->value("glow_width", spec.look.glow_width));
 		spec.flicker_seconds = std::clamp(b->value("flicker_ms", spec.flicker_seconds * ms_per_second),
 		                                  min_beam_flicker_ms, max_beam_flicker_ms) / ms_per_second;
 		spec.flashes = std::clamp(b->value("flashes", spec.flashes), 1, 60);
-		spec.leader_alpha = std::clamp(b->value("leader_alpha", spec.leader_alpha), 0.0, 1.0);
+		spec.look.leader_alpha = std::clamp(b->value("leader_alpha", spec.look.leader_alpha), 0.0, 1.0);
 		spec.surge_seconds = std::clamp(b->value("surge_ms", spec.surge_seconds * ms_per_second), 0.0,
 		                                max_beam_surge_ms) / ms_per_second;
 		spec.hold_seconds = std::clamp(b->value("hold_ms", spec.hold_seconds * ms_per_second), 0.0,
@@ -468,11 +442,11 @@ bool spell_player::load(asset_archives& archives)
 		// key is still present in spells.json (6.5 on lightning, 5.0 on the other two) where it is now
 		// skipped as an unknown key - exactly as invisible as it already was.
 		spec.path_light = std::clamp(b->value("path_light", spec.path_light), 0.0, max_beam_path_light);
-		parse_rgb(*b, "core", spec.core);
-		parse_rgb(*b, "glow", spec.glow);
-		parse_rgb(*b, "hot", spec.hot);
-		spec.hot_mix = std::clamp(b->value("hot_mix", spec.hot_mix), 0.0, 1.0);
-		spec.hot_width_gain = std::clamp(b->value("hot_width_gain", spec.hot_width_gain), 1.0, 4.0);
+		parse_rgb(*b, "core", spec.look.core);
+		parse_rgb(*b, "glow", spec.look.glow);
+		parse_rgb(*b, "hot", spec.look.hot);
+		spec.look.hot_mix = std::clamp(b->value("hot_mix", spec.look.hot_mix), 0.0, 1.0);
+		spec.look.hot_width_gain = std::clamp(b->value("hot_width_gain", spec.look.hot_width_gain), 1.0, 4.0);
 		spec.enabled = true;
 	};
 	// Which spell is being parsed, for diagnostics - parse_layer runs a couple of lambdas deep and the
@@ -1107,7 +1081,7 @@ void spell_player::ensure_beam_texture(renderer& target) const
 {
 	if (m_beam_texture == nullptr)
 	{
-		m_beam_texture = make_beam(target, beam_texture_size);
+		m_beam_texture = make_bolt_strip(target);
 	}
 }
 
@@ -1141,7 +1115,7 @@ spell_player::beam_phase spell_player::beam_phase_at(const beam_spec& spec, doub
 	if (life < leader)
 	{
 		// groping downward: a fresh shape every flicker, dim, nothing lit yet
-		out.alpha = spec.leader_alpha;
+		out.alpha = spec.look.leader_alpha;
 		out.shape_step = static_cast<int>(life / std::max(0.001, spec.flicker_seconds));
 		return out;
 	}
@@ -1151,7 +1125,7 @@ spell_player::beam_phase spell_player::beam_phase_at(const beam_spec& spec, doub
 	{
 		// the return stroke climbs the channel; brightness rises with how much of it is lit
 		out.lit_fraction = after / std::max(0.001, spec.surge_seconds);
-		out.alpha = spec.leader_alpha + (1.0 - spec.leader_alpha) * out.lit_fraction;
+		out.alpha = spec.look.leader_alpha + (1.0 - spec.look.leader_alpha) * out.lit_fraction;
 		return out;
 	}
 	out.lit_fraction = 1.0;
@@ -1164,97 +1138,6 @@ spell_player::beam_phase spell_player::beam_phase_at(const beam_spec& spec, doub
 	const double fading = (held - spec.hold_seconds) / std::max(0.001, spec.fade_seconds);
 	out.alpha = std::max(0.0, 1.0 - fading);
 	return out;
-}
-
-void spell_player::build_bolt_path(std::vector<world_point>& out, world_point a, world_point b,
-                                   int splits, double jitter, double roughness, std::mt19937& rng)
-{
-	out.clear();
-	out.push_back(a);
-	out.push_back(b);
-	std::uniform_real_distribution<double> sway(-1.0, 1.0);
-	double amount = jitter;
-	for (int level = 0; level < std::clamp(splits, 1, max_bolt_splits); ++level)
-	{
-		std::vector<world_point> next;
-		next.reserve(out.size() * 2);
-		for (std::size_t i = 0; i + 1 < out.size(); ++i)
-		{
-			const world_point p0 = out[i];
-			const world_point p1 = out[i + 1];
-			// push the midpoint along the PERPENDICULAR, so the channel wanders without doubling back
-			double nx = 0.0;
-			double ny = 0.0;
-			segment_normal(p0.x, p0.y, p1.x, p1.y, nx, ny);
-			const double push = sway(rng) * amount;
-			next.push_back(p0);
-			next.push_back(world_point{(p0.x + p1.x) * 0.5 + nx * push, (p0.y + p1.y) * 0.5 + ny * push});
-		}
-		next.push_back(out.back());
-		out.swap(next);
-		// each finer level wanders less far. At exactly 0.5 the fine detail vanishes and the channel
-		// reads as a smooth ribbon; holding more (roughness > 0.5) keeps the small kinks a real bolt has.
-		amount *= roughness;
-	}
-}
-
-void spell_player::draw_bolt_path(renderer& target, const camera& view,
-                                  const std::vector<world_point>& path, const beam_spec& spec,
-                                  double alpha, double lit_fraction) const
-{
-	if (m_beam_texture == nullptr || path.size() < 2)
-	{
-		return;
-	}
-	// The finished channel used to be handed to the LIGHT pass here, so its glow ribbon could never
-	// disagree with what was drawn. That whole tier is gone (design/plans/partial/lighting-rework.md 1a); if it
-	// returns, this is still the one place every polyline passes through, main channel and forks alike.
-	const rect source{0, 0, beam_texture_size, beam_texture_size};
-	const std::size_t segments = path.size() - 1;
-	// the return stroke lights the channel from its END (the impact) backwards
-	const std::size_t lit_from =
-		static_cast<std::size_t>((1.0 - std::clamp(lit_fraction, 0.0, 1.0)) * segments);
-	for (int pass = 0; pass < 2; ++pass)
-	{
-		const bool core = pass == 1;
-		const double base_width = (core ? spec.core_width : spec.glow_width);
-		const color& cold = core ? spec.core : spec.glow;
-		for (std::size_t i = 0; i < segments; ++i)
-		{
-			// segments the surge has reached burn hotter, whiter and wider; the rest stay the cold,
-			// dim leader
-			const bool lit = i >= lit_from;
-			const double heat = lit ? std::clamp(spec.hot_mix, 0.0, 1.0) : 0.0;
-			const double seg_alpha = lit ? alpha : alpha * spec.leader_alpha;
-			const double a = seg_alpha * (core ? 1.0 : glow_pass_alpha);
-			if (a <= 0.004)
-			{
-				continue;
-			}
-			const double width = base_width * (lit ? spec.hot_width_gain : 1.0);
-			const color hue = mix_color(cold, spec.hot, heat);
-			// ADDITIVE: a channel of light has to out-run the ground it is drawn over. Alpha-blended it
-			// can never exceed the backdrop, so at night it reads as dull grey (the first cut did).
-			const double x0 = view.to_screen_x(path[i].x);
-			const double y0 = view.to_screen_y(path[i].y);
-			const double x1 = view.to_screen_x(path[i + 1].x);
-			const double y1 = view.to_screen_y(path[i + 1].y);
-			double unit_x = 0.0;
-			double unit_y = 0.0;
-			if (segment_normal(x0, y0, x1, y1, unit_x, unit_y) <= 0.0)
-			{
-				continue;
-			}
-			const double nx = unit_x * width * 0.5; // half-width, perpendicular
-			const double ny = unit_y * width * 0.5;
-			const float xs[4] = {static_cast<float>(x0 - nx), static_cast<float>(x1 - nx),
-			                     static_cast<float>(x1 + nx), static_cast<float>(x0 + nx)};
-			const float ys[4] = {static_cast<float>(y0 - ny), static_cast<float>(y1 - ny),
-			                     static_cast<float>(y1 + ny), static_cast<float>(y0 + ny)};
-			const color tint{hue.r, hue.g, hue.b, static_cast<std::uint8_t>(std::clamp(a, 0.0, 1.0) * 255.0)};
-			target.draw_quad_additive(*m_beam_texture, source, xs, ys, tint);
-		}
-	}
 }
 
 // ONE BUILD PER FRAME, kept on the instance. This used to live inside draw_beam, which meant the geometry
@@ -1314,10 +1197,15 @@ void spell_player::draw_beam(const live_fx& fx, renderer& target, const camera& 
 		return;
 	}
 	ensure_beam_texture(target);
-	draw_bolt_path(target, view, fx.bolt_path, spec, phase.alpha, phase.lit_fraction);
+	if (m_beam_texture == nullptr)
+	{
+		return;
+	}
+	draw_bolt_path(target, *m_beam_texture, view, fx.bolt_path, spec.look, phase.alpha, phase.lit_fraction);
 	for (const std::vector<world_point>& branch : fx.bolt_forks)
 	{
-		draw_bolt_path(target, view, branch, spec, phase.alpha * fork_alpha, phase.lit_fraction);
+		draw_bolt_path(target, *m_beam_texture, view, branch, spec.look, phase.alpha * fork_alpha,
+		               phase.lit_fraction);
 	}
 }
 
@@ -2606,13 +2494,13 @@ bool spell_player::world_sprite_light(std::size_t index, light_emitter& out) con
 		double fade = 0.0;
 		if (beam_life < leader_end)
 		{
-			fade = b.leader_alpha; // the channel gropes downward, dim
+			fade = b.look.leader_alpha; // the channel gropes downward, dim
 		}
 		else if (beam_life < surge_end && b.surge_seconds > 0.0)
 		{
 			// contact: the return stroke climbs the channel and everything it passes snaps to full
-			fade = b.leader_alpha
-			       + (1.0 - b.leader_alpha) * ((beam_life - leader_end) / b.surge_seconds);
+			fade = b.look.leader_alpha
+			       + (1.0 - b.look.leader_alpha) * ((beam_life - leader_end) / b.surge_seconds);
 		}
 		else if (beam_life < hold_end)
 		{
@@ -2651,14 +2539,14 @@ bool spell_player::world_sprite_light(std::size_t index, light_emitter& out) con
 		// across against master's 200 px cap, and a band that wide over a bolt's whole length whites out
 		// the screen (user, with a capture). A pool's radius and a ribbon's half-width are not the same
 		// quantity and must not share a number.
-		out.radius = std::max(fx.layer->beam.glow_width * beam_light_width_gain, beam_min_channel_half_width);
+		out.radius = std::max(fx.layer->beam.look.glow_width * beam_light_width_gain, beam_min_channel_half_width);
 		// but never wider than the run it lights, or a short fork becomes a blob bigger than the branch
 		// that cast it
 		out.radius = std::min({out.radius, max_beam_light_width,
 		                       std::max(channel_length * max_beam_light_width_per_length,
 		                                beam_min_channel_half_width)});
 		out.radius_y = out.radius;
-		out.tint = fx.layer->beam.glow; // the channel's own glow colour, not the white-hot core
+		out.tint = fx.layer->beam.look.glow; // the channel's own glow colour, not the white-hot core
 		// PATH_LIGHT IS THE SPELL'S OWN KNOB, and it is already authored - Lightning says 2.0. It carries
 		// the channel's brightness rather than the light block's gain, because a procedural bolt has no
 		// effects.json entry for a gain to have come from in the first place.

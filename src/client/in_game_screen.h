@@ -144,6 +144,10 @@ struct status_overlay_fade
 	// different moments shimmer out of step with each other for free. Two that went invisible in the same
 	// frame will move together, which is accepted: it needs no per-entity seed, and the case is rare.
 	double shimmer_phase_seconds = 0.0;
+	// THE LIGHT the winning treatment throws (status_light), copied like everything else here so it ebbs out
+	// with the glow instead of going dark the instant the status leaves the list. gather_status_lights scales
+	// its intensity by `level`, which is what puts the light on the colour's own ramp.
+	status_light light;
 	int priority = 0;                // the winning status's priority, to decide a mid-fade swap
 	std::uint16_t status_id = 0;     // which status this colour came from (0 = none)
 	float level = 0.0f;              // 0 = invisible, 1 = the authored alpha. Multiplies overlay.a.
@@ -501,6 +505,15 @@ private:
 		// the draw so the per-frame path does no map lookup and reads one optional either way.
 		std::optional<color> tint;
 	};
+	// One body's static electricity this frame (statuses.json "static"). Gathered in the same walk as the
+	// auras and drawn apart from them - after the light layer, not in the depth-sorted pass
+	// (draw_status_statics says why) - so it takes no draw_item.
+	struct status_static_draw
+	{
+		const hb::shared::game::entity* subject = nullptr;
+		bool is_player = false;            // which hit masks measure its height (see push_status_auras)
+		const static_spec* spec = nullptr; // into m_status_overlays, loaded once and never erased
+	};
 
 	// The sun/moon caster, which is not in the emitter list as a shadow source: the celestial pair are
 	// fills, and light_source picks between them internally.
@@ -550,6 +563,11 @@ private:
 	                                                 std::string_view& out_key);
 	// ONE aura at its depth slot: the sheet's current global frame, at the entity's live foot point.
 	void draw_status_aura(renderer& target, const draw_item& item, double extra_seconds);
+	// EVERY GATHERED BODY'S STATIC ELECTRICITY, drawn AFTER the light layer's multiply so it reads at night as
+	// well as by day. `depth_lit_wanted` and `depth_view_tile_y` are the frame's own, so a spark behind a wall
+	// is cut by the same depth compare the lit effects' cores use.
+	void draw_status_statics(renderer& target, double extra_seconds, bool depth_lit_wanted,
+	                         int depth_view_tile_y);
 	// ONE ENTITY'S OVERLAY FADE, advanced by this frame (spells.md 4.47). It resolves the status set to a
 	// single colour - each status goes id -> content cache -> internal_name -> statuses.json, and the
 	// HIGHEST PRIORITY present wins outright, because flat colours do not blend and two laid over one
@@ -641,6 +659,9 @@ private:
 	// frame's interpolation offset because the bugs are DRAWN at that instant, and a pure position
 	// function is only a single source of truth if both callers pass it the same time.
 	void gather_firefly_lights(double extra_seconds);
+	// Every treated body's authored LIGHT (statuses.json "light", status_light) - berserk's warm pool - so the
+	// light layer lifts the dark where that body stands instead of burying its glow. Rides the body's fade.
+	void gather_status_lights(double extra_seconds);
 	// Overlays a player's worn equipment on the body (over the same foot anchor). Takes the already-resolved
 	// world models (build_worn output) so the caller resolves them once and shares the list with the under pass.
 	// `alpha` fades the gear with the body, so a fading corpse keeps what it was wearing.
@@ -1746,6 +1767,11 @@ private:
 	// This frame's status auras (draw_item::aura_index points in here). Rebuilt with m_draw_items and
 	// never read across frames - it holds a raw pointer to an entity the streams own.
 	std::vector<status_aura_draw> m_status_auras;
+	// This frame's static electricity (push_status_auras gathers it, draw_status_statics draws it). Rebuilt
+	// with m_draw_items and never read across frames, for the same reason m_status_auras is not.
+	std::vector<status_static_draw> m_status_statics;
+	// The one drawer every crackling body shares - it holds only its strip texture and scratch paths.
+	static_electricity m_static_electricity;
 	// THE GLOBAL AURA CLOCK, and global is the point: every aura on screen takes its frame from this one
 	// number, so two shielded players pulse together. Per-entity clocks would drift into a shimmer.
 	double m_status_aura_seconds = 0.0;

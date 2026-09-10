@@ -1,6 +1,7 @@
 #include "status_overlays.h"
 
 #include "asset_archives.h"
+#include "light_emitters.h" // flame_flicker_max - a status light breathes within the lamps' own ceiling
 
 #include "shared/util/log.h"
 
@@ -9,7 +10,9 @@
 #include <algorithm>
 #include <cstdint>
 #include <format>
+#include <numbers>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace hb::client
@@ -136,6 +139,175 @@ constexpr double milliseconds_per_second = 1000.0;
 [[nodiscard]] std::uint8_t channel_of(const nlohmann::json& array, std::size_t index)
 {
 	return array[index].get<std::uint8_t>();
+}
+
+// THE "light" BLOCK'S AUTHORED RANGES (status_light). Out of range is reported and the key keeps its
+// default, the same policy body_alpha and the offsets follow: a number outside these was not a light anyone
+// was reaching for, and clamping it would hide the typo behind a value that looks deliberate.
+constexpr double max_light_intensity = 4.0; // spent as whole additive passes, so this bounds the draw cost
+constexpr double min_light_radius = 4.0;
+constexpr double max_light_radius = 480.0;  // six times a player's height - past this it is a street lamp
+constexpr double max_light_lift = 240.0;
+constexpr double min_light_flicker_ms = 100.0;
+constexpr double max_light_flicker_ms = 10000.0;
+
+// THE "static" BLOCK'S AUTHORED RANGES (static_spec). Lengths and the root ellipse are fractions of the
+// body's height, so two bodies is already absurd; the roughness bounds are the ones spells.json's beam
+// takes for the same knob.
+constexpr int max_static_arcs = 16;
+constexpr int max_static_forks = 6;
+constexpr double min_static_fraction = 0.01;
+constexpr double max_static_fraction = 2.0;
+constexpr double max_static_spread = 0.9;
+constexpr double min_static_roughness = 0.3;
+constexpr double max_static_roughness = 0.9;
+constexpr double max_static_branch_degrees = 150.0;
+constexpr double min_static_width = 0.5;
+constexpr double max_static_width = 24.0;
+constexpr double min_static_flicker_ms = 20.0;
+constexpr double max_static_flicker_ms = 2000.0;
+constexpr double min_static_duty = 0.05;
+constexpr int max_channel_value = 255;
+constexpr double degrees_per_radian = 180.0 / std::numbers::pi;
+
+// One optional number from a block, kept only when it is a number inside [low, high]. Anything else is
+// reported by status, block and key, and `value` keeps what it had - its default.
+template <typename T>
+void read_ranged(const nlohmann::json& block, const char* key, T low, T high, T& value, std::string_view name,
+                 std::string_view group)
+{
+	const auto found = block.find(key);
+	if (found == block.end())
+	{
+		return;
+	}
+	if (!found->is_number())
+	{
+		log::warning("statuses: '{}' {} '{}' is not a number - kept {}", name, group, key, value);
+		return;
+	}
+	const T authored = found->get<T>();
+	if (authored < low || authored > high)
+	{
+		log::warning("statuses: '{}' {} '{}' {} outside {}..{} - kept {}", name, group, key, authored, low, high,
+		             value);
+		return;
+	}
+	value = authored;
+}
+
+// One optional [r, g, b] from a block, opaque. Absent keeps `out`; malformed or out of range is reported and
+// keeps it too.
+void read_rgb(const nlohmann::json& block, const char* key, color& out, std::string_view name,
+              std::string_view group)
+{
+	const auto found = block.find(key);
+	if (found == block.end())
+	{
+		return;
+	}
+	if (!found->is_array() || found->size() < aura_tint_channel_count)
+	{
+		log::warning("statuses: '{}' {} '{}' is not [r,g,b] - kept", name, group, key);
+		return;
+	}
+	int channels[aura_tint_channel_count] = {};
+	for (std::size_t index = 0; index < aura_tint_channel_count; ++index)
+	{
+		if (!(*found)[index].is_number())
+		{
+			log::warning("statuses: '{}' {} '{}' has a channel that is not a number - kept", name, group, key);
+			return;
+		}
+		channels[index] = (*found)[index].get<int>();
+		if (channels[index] < 0 || channels[index] > max_channel_value)
+		{
+			log::warning("statuses: '{}' {} '{}' channel {} outside 0..{} - kept", name, group, key,
+			             channels[index], max_channel_value);
+			return;
+		}
+	}
+	out = color{static_cast<std::uint8_t>(channels[channel_r]), static_cast<std::uint8_t>(channels[channel_g]),
+	            static_cast<std::uint8_t>(channels[channel_b]), static_cast<std::uint8_t>(max_channel_value)};
+}
+
+// THE "light" BLOCK - see status_light. `tint` and `radius` are REQUIRED: a light with no colour or no reach is
+// not a default anyone meant, and quietly supplying one would author a light nobody asked for. The returned
+// light is disabled when the block is unusable or lights nothing.
+[[nodiscard]] status_light read_light(const nlohmann::json& block, std::string_view name)
+{
+	constexpr std::string_view group = "light";
+	status_light light;
+	if (!block.is_object() || block.find("tint") == block.end() || block.find("radius") == block.end())
+	{
+		log::warning("statuses: '{}' authors a light without both a tint and a radius - ignored", name);
+		return light;
+	}
+	read_rgb(block, "tint", light.tint, name, group);
+	read_ranged(block, "intensity", 0.0, max_light_intensity, light.intensity, name, group);
+	read_ranged(block, "radius", min_light_radius, max_light_radius, light.radius, name, group);
+	// ROUND BY DEFAULT: a floor pool is foreshortened because the floor is seen at an angle, but a body stands
+	// up out of it, and a squashed pool would light the waist and leave the head in the dark
+	light.radius_y = light.radius;
+	read_ranged(block, "radius_y", min_light_radius, max_light_radius, light.radius_y, name, group);
+	read_ranged(block, "lift", -max_light_lift, max_light_lift, light.lift, name, group);
+	read_ranged(block, "flicker", 0.0, static_cast<double>(light_emitters::flame_flicker_max), light.flicker, name,
+	            group);
+	double flicker_ms = light.flicker_seconds * milliseconds_per_second;
+	read_ranged(block, "flicker_ms", min_light_flicker_ms, max_light_flicker_ms, flicker_ms, name, group);
+	light.flicker_seconds = flicker_ms / milliseconds_per_second;
+	light.enabled = light.intensity > 0.0 && light.radius >= min_light_radius;
+	return light;
+}
+
+// THE "static" BLOCK - see static_spec. Every key is optional and keeps static_spec's default when absent or
+// unusable. True when the block leaves anything to draw.
+[[nodiscard]] bool read_static(const nlohmann::json& block, std::string_view name, static_spec& out)
+{
+	constexpr std::string_view group = "static";
+	if (!block.is_object())
+	{
+		log::warning("statuses: '{}' authors a static block that is not an object - ignored", name);
+		return false;
+	}
+	static_spec spec;
+	read_ranged(block, "arcs", 1, max_static_arcs, spec.arcs, name, group);
+	read_ranged(block, "reach", min_static_fraction, max_static_fraction, spec.reach, name, group);
+	read_ranged(block, "reach_spread", 0.0, max_static_spread, spec.reach_spread, name, group);
+	read_ranged(block, "splits", 1, bolt_max_splits, spec.splits, name, group);
+	read_ranged(block, "wander", 0.0, max_static_fraction, spec.wander, name, group);
+	read_ranged(block, "roughness", min_static_roughness, max_static_roughness, spec.roughness, name, group);
+	read_ranged(block, "branches", 0, max_static_forks, spec.branches, name, group);
+	read_ranged(block, "twigs", 0, max_static_forks, spec.twigs, name, group);
+	read_ranged(block, "branch_reach", min_static_fraction, max_static_fraction, spec.branch_reach, name, group);
+	// authored in DEGREES because that is what a person turning the dial thinks in; stored as radians
+	double branch_degrees = spec.branch_angle_radians * degrees_per_radian;
+	read_ranged(block, "branch_angle", 0.0, max_static_branch_degrees, branch_degrees, name, group);
+	spec.branch_angle_radians = branch_degrees / degrees_per_radian;
+	read_ranged(block, "branch_alpha", 0.0, 1.0, spec.branch_alpha, name, group);
+	read_ranged(block, "root_center", 0.0, max_static_fraction, spec.root_center, name, group);
+	read_ranged(block, "root_width", 0.0, max_static_fraction, spec.root_width, name, group);
+	read_ranged(block, "root_height", 0.0, max_static_fraction, spec.root_height, name, group);
+	read_ranged(block, "core_width", min_static_width, max_static_width, spec.core_width, name, group);
+	read_ranged(block, "glow_width", min_static_width, max_static_width, spec.glow_width, name, group);
+	read_rgb(block, "core", spec.primary.core, name, group);
+	read_rgb(block, "glow", spec.primary.glow, name, group);
+	read_rgb(block, "accent_core", spec.accent.core, name, group);
+	read_rgb(block, "accent_glow", spec.accent.glow, name, group);
+	read_ranged(block, "accent_share", 0.0, 1.0, spec.accent_share, name, group);
+	read_rgb(block, "hot", spec.hot, name, group);
+	read_ranged(block, "hot_mix", 0.0, 1.0, spec.hot_mix, name, group);
+	int intensity = spec.intensity;
+	read_ranged(block, "intensity", 0, max_channel_value, intensity, name, group);
+	spec.intensity = static_cast<std::uint8_t>(intensity);
+	double flicker_ms = spec.flicker_seconds * milliseconds_per_second;
+	read_ranged(block, "flicker_ms", min_static_flicker_ms, max_static_flicker_ms, flicker_ms, name, group);
+	spec.flicker_seconds = flicker_ms / milliseconds_per_second;
+	read_ranged(block, "flicker_spread", 0.0, max_static_spread, spec.flicker_spread, name, group);
+	read_ranged(block, "duty", min_static_duty, 1.0, spec.duty, name, group);
+	read_ranged(block, "skip_chance", 0.0, max_static_spread, spec.skip_chance, name, group);
+	out = spec;
+	return spec.intensity > 0;
 }
 
 } // namespace
@@ -335,6 +507,25 @@ bool status_overlays::load(asset_archives& archives)
 				                        channel_of(*tint_found, channel_b), 255};
 			}
 		}
+		// THE TWO ADDITIONS - a LIGHT the treatment throws (status_light) and STATIC ELECTRICITY over the body
+		// (static_spec). Both optional, and each absent on every record but the one that needs it.
+		if (const auto light_found = record.find("light"); light_found != record.end())
+		{
+			entry.light = read_light(*light_found, name);
+			// A LIGHT RIDES THE BODY TREATMENT'S FADE (status_overlay_fade::light), so a record with no
+			// treatment never wins the body and its light would never shine. Said once, here, at boot, rather
+			// than left as a light that silently never appears.
+			if (entry.light.enabled && !entry.treats_body())
+			{
+				log::warning("statuses: '{}' authors a light but no body treatment for it to ride - ignored",
+				             name);
+				entry.light.enabled = false;
+			}
+		}
+		if (const auto static_found = record.find("static"); static_found != record.end())
+		{
+			entry.has_static = read_static(*static_found, name, entry.static_charge);
+		}
 		// AN AURA TINT COUNTS AS AUTHORING SOMETHING. Without it in this test a record that tints only the
 		// ring - which is exactly what a status sharing another's sheet wants - would be reported as empty
 		// and dropped, and the shared aura would then be indistinguishable from the one it borrows.
@@ -344,8 +535,11 @@ bool status_overlays::load(asset_archives& archives)
 		// a record can sit at the default `ground` anchor quite legitimately. Without this clause it would
 		// trip every other test here, be reported as empty, and be dropped - leaving the status with no
 		// aura and a warning blaming the author for correct data.
+		// STATIC counts as well: electrocuted authors nothing BUT its sparks, and without this clause it would
+		// be reported as empty and dropped. A light cannot stand alone (it was refused above without a
+		// treatment), so it needs no clause of its own.
 		if (!entry.treats_body() && !entry.has_aura_tint && entry.aura_effect.empty() &&
-		    entry.aura_anchor == status_aura_anchor::ground)
+		    entry.aura_anchor == status_aura_anchor::ground && !entry.has_static)
 		{
 			// A record that authors NOTHING is the one shape that is always a mistake: it changes no
 			// pixel, and the file exists for nothing else. Say which status rather than dropping it
@@ -383,13 +577,29 @@ bool status_overlays::load(asset_archives& archives)
 		// one fault neither this loader nor the draw path can otherwise see.
 		const std::string aura_effect_text =
 			entry.aura_effect.empty() ? std::string{} : std::format(" sheet '{}'", entry.aura_effect);
+		// The light and the static print only when authored, for the same reason the sheet and the shimmer
+		// do: a record that was MEANT to carry one and lost it to a range warning is visibly missing it here.
+		const std::string light_text =
+			entry.light.enabled
+				? std::format(" light({},{},{}) x{:.2f} r{:.0f}/{:.0f} lift {:.0f} flicker {:.2f} @ {:.0f} ms",
+			                  entry.light.tint.r, entry.light.tint.g, entry.light.tint.b, entry.light.intensity,
+			                  entry.light.radius, entry.light.radius_y, entry.light.lift, entry.light.flicker,
+			                  entry.light.flicker_seconds * milliseconds_per_second)
+				: std::string{};
+		const std::string static_text =
+			entry.has_static
+				? std::format(" static {} arcs forks {}/{} reach {:.2f} a{} @ {:.0f} ms", entry.static_charge.arcs,
+			                  entry.static_charge.branches, entry.static_charge.twigs, entry.static_charge.reach,
+			                  entry.static_charge.intensity,
+			                  entry.static_charge.flicker_seconds * milliseconds_per_second)
+				: std::string{};
 		log::debug("status '{}': {} rgba({},{},{},{}) offset({},{},{}) body_alpha {} shadow {} "
-		           "priority {} fade {:.0f}/{:.0f} ms, aura {}{}{}{}",
+		           "priority {} fade {:.0f}/{:.0f} ms, aura {}{}{}{}{}{}",
 		           name, spelling_of(entry.model), entry.overlay.r, entry.overlay.g, entry.overlay.b,
 		           entry.overlay.a, entry.offset_r, entry.offset_g, entry.offset_b, entry.body_alpha,
 		           entry.casts_shadow, entry.priority, entry.fade_in_seconds * milliseconds_per_second,
 		           entry.fade_out_seconds * milliseconds_per_second, spelling_of(entry.aura_anchor),
-		           aura_effect_text, tint_text, shimmer_text);
+		           aura_effect_text, tint_text, shimmer_text, light_text, static_text);
 	}
 	log::info("statuses: loaded {} status presentation record(s)", m_overlays.size());
 	return true;

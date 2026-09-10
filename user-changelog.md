@@ -35,6 +35,8 @@
 - **A resurrected player is really back.** Their own screen no longer keeps the "You Have Died" window up, other players no longer see them walking while they run, and monsters and spells no longer find them harder to hit until they relog.
 - A spell you cannot cast names the requirement you are actually missing - intelligence, level or Spirit - instead of always blaming intelligence.
 - Five spells whose tooltips showed no numbers - the heals, restores and drains - now show them, and the field spells say how long they last and what they do each second.
+- **Berserk shows at night.** Its orange glow is brighter and warmer, and a berserker now gives off a faint warm light of their own, so the fury reads in the dark as well as by day.
+- **Electrocuted crackles with real lightning.** Small branching yellow sparks dance off the body, by day and by night, instead of a ring at the feet.
 
 **Added**
 - Spells are real - the fire, lightning and ice families, the healing and stamina spells, Create Food, Poison and Cure, Tremor, Cancellation, and four protections.
@@ -89,5 +91,8 @@
 - **Spell and status descriptions are shorter**, and their numbers come from the game itself, so they no longer go stale when a spell is rebalanced.
 - **Every spell has an element** - Magic, Fire, Ice, Earth or Lightning - shown in the spell book and its tooltip in that element's colour. Air is now called Lightning and Water is Ice, and thirteen spells that had been filed under the wrong element are Magic.
 - A Magic spell's damage, and its "Resisted" or "Immune", are drawn in violet.
+- **A poison cloud poisons; it no longer strikes.** Poison Cloud and Cloud Kill only poison whoever stands in them, and poison never finishes anyone off, so a cloud wears its victims down to their last breath but never kills.
+- **Fire fields set you alight.** Fire Wall and Fire Field still burn whoever stands in them, and now set them burning as well, which keeps hurting after they step out.
+- **Spirit makes a healer.** Great Heal restores about 200 at 200 Spirit, instead of barely more than its base.
 
 Summary: magic is playable end to end - all sixty-four spells cast, cost mana, damage, heal and ward in five elements, and are visible to everyone nearby, with fields that burn whoever stands in them and statuses you can see on a body. Around it: resurrection, pets, tooltips that tell the truth, and a long tail of fixes to casting, movement and readouts. (2026-09-10)
