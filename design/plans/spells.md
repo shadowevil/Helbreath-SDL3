@@ -3408,3 +3408,43 @@ faction 0, so `poison` between players is refused outright. Cure had to be teste
 dummy.
 
 Related: 4.60 (a resisted spell must say so - the same lesson, unlearned in a third place).
+
+
+**4.72 RESURRECTION WORKS, AND THE THREE BUGS BEHIND IT WERE ALL THE SAME OMISSION.** User confirmed
+live, 2026-09-09: *"It is working now nicely."*
+
+**Revive-in-place performs no warp - that is the user's own rule - and THREE separate things were
+quietly relying on a warp happening.** None of them was wrong when written; each was correct until a
+revival stopped moving people:
+
+1. **The death dialog cleared only on `world_warp`.** `apply_warp` was the sole place the client
+   dropped `m_player_dead`, and its comment said so plainly: *"a warp is the resurrection for a dead
+   player (the revive server-warps us home)."* True while the Revive button was the only way up. The
+   message the client needed - `entity_status_changed` with `dead = 0` - was already arriving and
+   being ignored. Local death state now follows the authoritative status.
+2. **The observers' dead flag was only re-read on a fresh stream**, so a revived player stayed a
+   corpse on every screen that had been watching the body. Caught earlier and fixed by adding the
+   second broadcast.
+3. **The server had no animation clock at all**, so the session entity stayed locked in `dying`
+   forever and streamed `running = 0` on every step while tiles advanced at run cadence.
+
+**THE THIRD ONE HID A GAMEPLAY BUG BEHIND A COSMETIC ONE.** `settled_at_seconds` is stamped with
+`action_duration(action())`, so a pinned `dying` read **640 ms instead of the run's 304**. Creatures
+gate their strikes on that value and spell beats read it for tile occupancy - a resurrected player was
+**harder to hit and straddled tiles for twice as long to every spell in the game.** Nobody would have
+found that by watching an animation; it came out of chasing the wrong-looking walk.
+
+**THE METHOD LESSON, because I got the diagnosis wrong and an agent corrected it.** I blamed a
+`!is_moving()` guard in the client's settle pass. `is_moving()` is ACTION-derived, so while the action
+is `dying` it returns false however fast the entity slides - the guard was satisfied and the branch
+fired every time. The client agent disproved it by compiling a probe against the real `shared/game`
+and replaying both call sequences side by side, rather than by arguing. **A plausible reading of a
+guard is not a measurement of it.**
+
+**AND THE COMMENT THAT COST THE MOST WAS NOT WRONG CODE.** `entity.h` asserted *"both walk the same
+milliseconds, so an action finishes at the same moment on each side"* - written as a guarantee before
+the server made a single `advance()` call. It is the sentence that would have prevented the bug had it
+been true, and it is why the hunt started client-side.
+
+**STILL UNEXERCISED: the ordinary Revive button** (`world_runtime.cpp:2108`) sat on the identical lock
+and has never been tested. It is fixed by the same clock, and nobody has looked at it.
