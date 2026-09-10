@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <initializer_list>
 #include <optional>
@@ -1617,6 +1618,81 @@ bool world_runtime::self_test_resurrect_eligibility()
 	check(may_resurrect(healer, here, body, here, true, true) ==
 	          may_resurrect(other_healer, here, body, here, true, true),
 	      "resurrect: eligibility does not depend on WHO is asking, only on the body and the map");
+
+	return check.ok();
+}
+
+bool world_runtime::self_test_death_action_lock()
+{
+	hb::shared::util::self_test_checks check;
+	namespace game = hb::shared::game;
+
+	// THE PURE RULE, DRIVEN WITH NO WORLD. Everything below is a `player` on a table: the death lock is a
+	// property of the shared state machine, so the whole bug reproduces (and the fix is pinned) without a
+	// session, a socket or a map. What made this worth a self-test is that NOTHING in the server can see
+	// the failure - can_start refusing an action change is exactly what the rule is for, so a permanently
+	// shut gate looks identical to a correctly shut one from every log line in the process. The only
+	// visible symptom was one byte on the wire, on somebody else's screen.
+	constexpr double dying_seconds = game::action_duration_seconds(game::entity_action::dying);
+	constexpr double tick = 0.05;         // the world's sim step
+	constexpr double part_way = 0.2;      // comfortably inside the 640 ms fall
+	constexpr int steps_taken = 3;        // enough steps that "it recovers on its own" would have shown
+
+	// --- BASELINE: THE RULE IS NOT "REFUSE EVERYTHING" ---
+	// Asserted first because every other check here is a refusal, and a gate that refused unconditionally
+	// would pass all of them while making the state machine inert.
+	game::player alive;
+	check(alive.start_action(game::entity_action::run), "death lock: a living player may change action");
+	alive.slide_to(1, 0, game::direction::east, true);
+	check(alive.is_running(), "death lock: a living player's run step reads as running on the wire");
+
+	// --- THE LOCK CLOSES ON DEATH, AND IT IS SUPPOSED TO ---
+	game::player corpse;
+	check(corpse.start_action(game::entity_action::dying), "death lock: dying is startable");
+	check(!corpse.action_finished(), "death lock: dying does not begin finished");
+	check(!corpse.start_rest(), "death lock: a body mid-fall refuses to stand up");
+
+	// --- WITHOUT A CLOCK IT NEVER OPENS, WHICH WAS THE WHOLE BUG (server-side, before 2026-09-09) ---
+	// The steps still LAND - slide_to moves the tile before it touches the action - so movement looked
+	// perfect while every one of these steps went out with running = 0 and observers played a walk.
+	for (int i = 0; i < steps_taken; ++i)
+	{
+		corpse.slide_to(static_cast<std::int16_t>(i + 1), 0, game::direction::east, true);
+	}
+	check(corpse.tile_x() == steps_taken, "death lock: an un-ticked body still MOVES (the tile is not gated)");
+	check(corpse.action() == static_cast<std::uint8_t>(game::entity_action::dying) && !corpse.is_running(),
+	      "death lock: an un-ticked body's run steps report running = 0 - the reported bug, exactly");
+
+	// --- A PARTIAL TICK DOES NOT OPEN IT EITHER: the release is the FULL duration, not any advance() at all
+	corpse.advance(part_way);
+	check(!corpse.action_finished() && !corpse.start_rest(),
+	      "death lock: part way through the fall the body still refuses to stand");
+
+	// --- AND THE CLOCK IS WHAT OPENS IT. Ticked in the world's own 50 ms steps rather than one big jump,
+	// so this fails if advance() only ever finishes an action when handed the whole duration at once.
+	for (double elapsed = part_way; elapsed < dying_seconds + tick; elapsed += tick)
+	{
+		corpse.advance(tick);
+	}
+	check(corpse.action_finished(), "death lock: the dying animation finishes once its duration is ticked");
+	// the two states advance_entities() keys its revive repair on, pinned as a pair
+	check(corpse.action() == static_cast<std::uint8_t>(game::entity_action::dying) && corpse.action_finished(),
+	      "death lock: a finished fall still READS as dying - which is what the revive repair looks for");
+	check(corpse.start_rest(), "death lock: a finished fall stands up");
+	corpse.slide_to(static_cast<std::int16_t>(steps_taken + 1), 0, game::direction::east, true);
+	check(corpse.is_running(), "death lock: a revived player's run step reports running = 1");
+
+	// --- THE RELEASE IS SPECIFIC TO ONE-SHOTS. A looping gait must never self-finish, or the same clock
+	// that fixes the corpse would start reporting a walking player as "done" and hand can_start a release
+	// it was never meant to have.
+	game::player runner;
+	check(runner.start_action(game::entity_action::run), "death lock: run is startable");
+	for (int i = 0; i < 200; ++i)
+	{
+		runner.advance(tick); // ten seconds, many run cycles
+	}
+	check(!runner.action_finished(), "death lock: a LOOPING gait never reports finished, however long it runs");
+	check(runner.is_running(), "death lock: ten seconds of clock leaves a runner running");
 
 	return check.ok();
 }

@@ -1097,6 +1097,22 @@ private:
 	// - the caps and the caller's randomness stay outside - so self_test_regen_stat_weighting can drive it.
 	[[nodiscard]] static double regen_weight_fraction(const regen_weights& weights, const stat_block& stats,
 	                                                  int stat_cap_per, int max_level);
+	// THE WORLD'S ANIMATION CLOCK. Walks every entered session's player and every npc's creature and hands
+	// each one step_seconds of entity::advance() - the same call the client makes every frame. Without it a
+	// server-side entity's action clock never moves at all, so a ONE-SHOT action (dying is the only one the
+	// server starts today) never reports action_finished() and every gate built on it stays shut forever:
+	// player::can_start refuses EVERY action change after a death, which silently turned a resurrected
+	// player's start_rest / start_move(run) into no-ops and left is_running() reading the dying action - so
+	// entity_moved carried running = 0 on every step and observers walk-gaited a sprite moving at run pace
+	// (fixed 2026-09-09; entity.h's "both walk the same milliseconds" was a contract only the client kept).
+	//
+	// IT IS THE WHOLE SWEEP, NOT A ONE-SHOT-ONLY SLICE, and the cost is why: measured at 1.5 us/tick for 500
+	// entities and 77 us/tick for 10,000 in Release (2.2x that in Debug), i.e. 0.003% and 0.15% of the 50 ms
+	// tick. A narrower sweep would have to duplicate advance()'s own early-out as a predicate that can drift
+	// from it, and would save nothing measurable. It also repairs a latent trap: with no advance() the render
+	// slide clock never moved either, so a server-side entity that had ever stepped reported is_sliding()
+	// true and move_progress() 0.0 for the rest of its life.
+	void advance_entities(double step_seconds);
 	void tick_npcs(double now);
 	// Re-evaluate one npc's behaviour state and (re)plan its path. now is the loop time in seconds.
 	void decide_npc(npc& subject, const hb::shared::game::map_data& map, double now);
@@ -1799,6 +1815,17 @@ public:
 	// the server can produce - raising the dead somewhere other than a town spawn - so a term quietly
 	// dropped here is a player standing up on the wrong map with no way to tell it happened wrongly.
 	[[nodiscard]] static bool self_test_resurrect_eligibility();
+	// THE DEATH ACTION LOCK, AND WHAT REOPENS IT (2026-09-09). player::can_start refuses every action
+	// change while the dying animation runs, which is right - a body mid-fall must not be interrupted by a
+	// stray step - and is released by ONE thing only: entity::advance() eventually setting
+	// action_finished(). The server never called advance(), so the lock never opened, and the whole visible
+	// consequence was a wire flag: a resurrected player's start_action(run) was refused, is_running() kept
+	// reading the dying action, and every entity_moved went out with running = 0 while the steps landed at
+	// run cadence - a walk animation at a run's pace on every observer's screen, cured only by a relog.
+	// Nothing in the server could see it, because refusing an action change is exactly what the rule is
+	// for. This drives the PURE rule with no world at all: the same death/revive cycle, once with the clock
+	// ticked and once without, so the fix is pinned as the CLOCK rather than as a special case in revive.
+	[[nodiscard]] static bool self_test_death_action_lock();
 	// THE CAST GATE'S STAT BACKSTOP AND ITS REPORTING ORDER (2026-09-09). The three requirements were
 	// tested together and answered with one code for months, so a character short on level or on SPI was
 	// told their INTELLIGENCE was too low - a fault that is invisible from the server (the cast is

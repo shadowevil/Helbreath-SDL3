@@ -444,6 +444,16 @@ bool run_self_test(const map_service& maps, const spell_service& spells)
 	// The last assertion pins an ABSENCE: there is no faction term and there must not become one.
 	check(world_runtime::self_test_resurrect_eligibility(), "resurrection eligibility rule");
 
+	// THE DEATH ACTION LOCK AND THE CLOCK THAT RELEASES IT (user report 2026-09-09). A resurrected player
+	// ran at run cadence while every observer watched a WALK, and only a relog cured it: the server never
+	// ticked entity::advance(), so action_finished() was false for the life of the process, player::can_start
+	// refused every action change after a death, and is_running() kept reading the dying action - one wire
+	// byte, on somebody else's screen, with nothing wrong anywhere in the log. It is pinned here because
+	// the failure IS the rule working: a gate that never opens and a gate that correctly refuses are the
+	// same function call. The test drives the whole death/revive cycle on a bare `player`, once without the
+	// clock and once with it, so the fix is fixed as the CLOCK rather than as a special case in revive.
+	check(world_runtime::self_test_death_action_lock(), "death action lock and its animation-clock release");
+
 	// THE CAST GATE'S STAT BACKSTOP AND THE ORDER IT REPORTS IN (2026-09-09). This is a self-test about a
 	// SENTENCE, which is unusual here and is the point: the gate always refused the right casts, so the
 	// server saw nothing wrong while it told players short on level or SPI that their intelligence was

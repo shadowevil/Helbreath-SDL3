@@ -39,6 +39,14 @@ constexpr auto tick_interval = std::chrono::milliseconds(50);
 constexpr auto network_poll_interval = std::chrono::milliseconds(2);
 constexpr int max_accepts_per_tick = 8;
 
+// Ceiling on the delta handed to advance_entities() in one sim step. The animation clock is fed the REAL
+// elapsed time so the server walks the same milliseconds the client does (entity.h), and real elapsed can
+// be arbitrarily large after a debugger break, a machine sleep or a long stall - so it is clamped. One
+// second is ~20 nominal ticks and comfortably longer than the longest one-shot any kind owns (the player's
+// dying action is 640 ms), so nothing a clamp swallows can leave an action unfinished; it only stops a
+// multi-minute stall from being poured into the phase clock in a single call.
+constexpr double max_advance_step_seconds = 1.0;
+
 // How often the whole world's live state is flushed to the database (every entered player's position).
 // A safety net against crashes/power loss between the authoritative disconnect saves; 4 minutes keeps
 // the write load trivial while bounding how much progress a hard kill could lose.
@@ -14398,6 +14406,45 @@ void world_runtime::plan_wander_path(npc& subject, const hb::shared::game::map_d
 	subject.path_index = 0;
 }
 
+void world_runtime::advance_entities(double step_seconds)
+{
+	namespace game = hb::shared::game;
+
+	// THE SERVER'S HALF OF entity.h's TIMING CONTRACT. That header promises both sides walk the same
+	// milliseconds so a one-shot action finishes at the same moment on each; until this existed the server
+	// walked NONE, and every rule keyed on action_finished() was permanently false on the authoritative
+	// side. See the declaration for the full failure it produced and the measured cost of the sweep.
+	if (step_seconds <= 0.0)
+	{
+		return; // a zero or backwards delta (first tick, clock seeded) advances nothing
+	}
+	for (client_session& session : m_clients)
+	{
+		if (!session.entered)
+		{
+			continue; // a half-connected socket has no body in the world yet
+		}
+		session.entity.advance(step_seconds);
+		// THE ONE REPAIR THE CLOCK ALONE DOES NOT MAKE. A revive landing INSIDE the dying animation (640 ms
+		// for a player - entity_action.h) is still refused by can_start, because the body is genuinely still
+		// falling; the revive paths call start_rest() once and never again, so the pose would stay `dying`
+		// for an ALIVE player until their next step happened to be accepted. Standing them up on the frame
+		// the fall completes is both the correct animation order and the only moment the gate allows it.
+		if (!session.dead &&
+		    session.entity.action() == static_cast<std::uint8_t>(game::entity_action::dying) &&
+		    session.entity.action_finished())
+		{
+			session.entity.start_rest();
+		}
+	}
+	for (npc& subject : m_npcs)
+	{
+		// creatures too: they carry the identical dying lock (creature.h), and a creature that is reaped and
+		// respawned gets a fresh entity, so this is about a live one's one-shots rather than about corpses.
+		subject.entity.advance(step_seconds);
+	}
+}
+
 void world_runtime::tick_npcs(double now)
 {
 	namespace game = hb::shared::game;
@@ -14795,6 +14842,14 @@ int world_runtime::run(double run_seconds)
 		if (now - m_last_sim_seconds >= std::chrono::duration<double>(tick_interval).count())
 		{
 			const double sim_started = monotonic_seconds();
+			// THE ANIMATION CLOCK FIRST, because everything below it that changes an action asks
+			// can_start() - and can_start's one release (a finished one-shot) is set here. Fed the REAL
+			// elapsed since the last sim step rather than the nominal tick, so the server walks the same
+			// milliseconds the client does; clamped, and skipped entirely on the first pass, when
+			// m_last_sim_seconds is still its 0.0 seed and the "elapsed" would be the machine's uptime.
+			advance_entities(m_last_sim_seconds > 0.0
+			                     ? std::min(now - m_last_sim_seconds, max_advance_step_seconds)
+			                     : 0.0);
 			tick_npcs(now);
 			reap_dead_creatures(now); // finished corpses, and summons whose conjured lifetime ran out
 			// A RESURRECTION OFFER IS THE ONLY SERVER STATE WITH A DEADLINE THAT NOTHING ELSE TOUCHES
