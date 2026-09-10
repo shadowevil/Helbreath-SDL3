@@ -855,7 +855,9 @@ bool agent_bridge::run_command(const std::string& cmd, const json& request, cons
 	//
 	// IT IS A RENDER PREVIEW, NOT A FAKE STATUS. Nothing is sent, nothing is applied, no gate and no icon
 	// changes, and no other client sees a thing: it substitutes ONE record into the local body's overlay
-	// fade and then the ordinary shipping draw runs. So what it proves is exactly the pixels a real
+	// fade - on the layer that record resolves on (status_body_layer, spells.md 4.76), so the other layer
+	// keeps showing the server's statuses and a previewed Invisibility can be looked at over a real
+	// Berserk - and then the ordinary shipping draw runs. So what it proves is exactly the pixels a real
 	// status would produce, and nothing about whether the status works.
 	else if (cmd == "preview_status")
 	{

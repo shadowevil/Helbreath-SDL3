@@ -1584,7 +1584,8 @@ void sdl_renderer::end_shadow_mask()
 
 void sdl_renderer::begin_light_merge()
 {
-	// the scratch the pools screen-merge in; meaningless without an active light layer
+	// the scratch one lamp's pool and its own shadow mask meet in (renderer.h, begin_light_merge);
+	// meaningless without an active light layer
 	if (!m_light_layer_active)
 	{
 		return;
@@ -1604,10 +1605,10 @@ void sdl_renderer::begin_light_merge()
 		{
 			log::error("light merge target {}x{} failed: {}", m_light_target_w, m_light_target_h,
 			           SDL_GetError());
-			// pools then screen straight onto the COLORED ambient, which costs them a per-channel gain
-			// of (1 - ambient): against the far-night ambient that is 0.78 / 0.73 / 0.61, so the pools
-			// come out dimmer AND warm-biased (blue loses most). Degraded, not corrupt - the scene stays
-			// readable and every pool is still there, just weaker and slightly off-hue.
+			// the lamp's pool then draws straight onto the light layer, and begin_shadow_mask returns its
+			// multiply there too - so that lamp's shadows darken the sky term and every other pool under
+			// them instead of only its own light. Degraded, not corrupt - the scene stays readable and every
+			// pool is still there, its shadows just too broad in what they take away.
 			return;
 		}
 		m_light_merge_w = m_light_target_w;
@@ -1619,13 +1620,12 @@ void sdl_renderer::begin_light_merge()
 		log::warning("set light merge target failed: {}", SDL_GetError());
 		return;
 	}
-	// black = "no local light": screen-merged pools rise from it, and the additive composite back onto
-	// the light layer leaves un-pooled pixels untouched. Alpha stays opaque so the ADD carries RGB 1:1.
-	// The black start is also what makes the merge FIELD-INDEPENDENT: screen attenuates the source by
-	// (1 - dst), so screening onto the celestial fill would scale each channel differently, while
-	// screening onto 0 is the identity - the pools come out at exactly their authored color. The layer's
-	// own black start does NOT make this redundant: by the time the pools merge it holds the sun, the
-	// moon, the cloud shadows and the player's pool, so the destination here would be far from zero.
+	// black = "no local light": the lamp's pool is ADDED into it, the shadow mask then multiplies that pool
+	// and nothing else, and the additive composite back onto the light layer leaves un-pooled pixels
+	// untouched. Alpha stays opaque so the ADD carries RGB 1:1. The black start is what confines the mask:
+	// the layer itself already holds the sun, the moon, the cloud shadows and every pool drawn before this
+	// one, and a multiply there would darken all of them. (Were a screen or max merge ever wired back in,
+	// black would also keep it hue-neutral - renderer.h, begin_light_merge, keeps that analysis.)
 	SDL_SetRenderDrawBlendMode(m_renderer, SDL_BLENDMODE_NONE);
 	SDL_SetRenderDrawColor(m_renderer, light_layer_dark_level, light_layer_dark_level,
 	                       light_layer_dark_level, light_layer_opaque);
@@ -1645,10 +1645,8 @@ void sdl_renderer::end_light_merge()
 		log::warning("restore light target failed: {}", SDL_GetError());
 		return;
 	}
-	// ONE additive blit: the pools merged among THEMSELVES in the scratch (screen, hue-neutral against
-	// black), and this single ADD is the only place the ambient enters - so the falloff fades warmly
-	// into the night instead of picking up the per-channel bias that merging directly onto a colored
-	// ambient would impose on every pool
+	// ONE additive blit: the lamp's pool, already masked by its own shadows, added onto the light layer -
+	// the only place that pool meets the ambient and every other light
 	SDL_SetTextureBlendMode(m_light_merge_target, SDL_BLENDMODE_ADD);
 	SDL_RenderTexture(m_renderer, m_light_merge_target, nullptr, nullptr);
 }

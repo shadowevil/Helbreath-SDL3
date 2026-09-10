@@ -37,6 +37,7 @@
 - Five spells whose tooltips showed no numbers - the heals, restores and drains - now show them, and the field spells say how long they last and what they do each second.
 - **Berserk shows at night.** Its orange glow is brighter and warmer, and a berserker now gives off a faint warm light of their own, so the fury reads in the dark as well as by day.
 - **Electrocuted crackles with real lightning.** Small branching yellow sparks dance off the body, by day and by night, instead of a ring at the feet.
+- A player killed by someone else's burn now counts as killed by whoever set them alight, so the murder rules apply exactly as they would to the spell itself.
 
 **Added**
 - Spells are real - the fire, lightning and ice families, the healing and stamina spells, Create Food, Poison and Cure, Tremor, Cancellation, and four protections.
@@ -90,9 +91,13 @@
 - The action bar's maximum scale is 150% rather than 200%.
 - **Spell and status descriptions are shorter**, and their numbers come from the game itself, so they no longer go stale when a spell is rebalanced.
 - **Every spell has an element** - Magic, Fire, Ice, Earth or Lightning - shown in the spell book and its tooltip in that element's colour. Air is now called Lightning and Water is Ice, and thirteen spells that had been filed under the wrong element are Magic.
-- A Magic spell's damage, and its "Resisted" or "Immune", are drawn in violet.
+- A Magic spell's damage is drawn in violet, while "Resisted" and "Immune" keep one neutral colour whatever the spell's element.
 - **A poison cloud poisons; it no longer strikes.** Poison Cloud and Cloud Kill only poison whoever stands in them, and poison never finishes anyone off, so a cloud wears its victims down to their last breath but never kills.
 - **Fire fields set you alight.** Fire Wall and Fire Field still burn whoever stands in them, and now set them burning as well, which keeps hurting after they step out.
 - **Spirit makes a healer.** Great Heal restores about 200 at 200 Spirit, instead of barely more than its base.
+- **Tooltips show your own numbers.** A spell's damage, its healing and how hard its poison or burn bites are worked out from your own stats, so Great Heal at 200 Spirit reads 109 to 291 rather than its base 12 to 32 - and spending a point changes the next look.
+- Poison, the poison clouds, and the fire spells and fields now say in their descriptions how hard they hit each second and for how long.
+- **Invisible allies still show what is on them.** A friend who is invisible and berserk, chilled or electrocuted still shows it to you and your side. Enemies still see nothing at all.
+- **Poisoning, paralyzing or confusing a player is an attack.** It lets them fight back against you without being branded, exactly as striking them would.
 
 Summary: magic is playable end to end - all sixty-four spells cast, cost mana, damage, heal and ward in five elements, and are visible to everyone nearby, with fields that burn whoever stands in them and statuses you can see on a body. Around it: resurrection, pets, tooltips that tell the truth, and a long tail of fixes to casting, movement and readouts. (2026-09-10)

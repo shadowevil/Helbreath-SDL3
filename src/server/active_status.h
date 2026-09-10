@@ -5,6 +5,26 @@
 namespace hb::server
 {
 
+// WHERE A LIVE STATUS CAME FROM - THE CHAIN OF COMMAND, RECORDED SO IT CAN BE WALKED BACK (design/plans/
+// spells.md 4.74; user, 2026-09-10: "Field spell -> caster -> world -> status", and it "should be reversable").
+//
+// THE CASTER WAS ALWAYS HERE; THE REST WAS NOT. caster_id is what a status has carried from the start, and every
+// tick names it as its spell_hit's caster_id - which is what lets a caster see damage they dealt through a field
+// the world now owns. What was missing is WHICH spell and, when there was one, WHICH field put the status there,
+// so from the status end the chain stopped at a bare object id. With these the status names its field, the field
+// its cast and its caster, the cast its spell - and the apply and tick log lines print every link, so the chain
+// can be read back off one line (world_runtime::describe_status_source).
+//
+// RUNTIME ONLY, like everything on active_status: nothing here reaches a database or the wire. 0 means "none" in
+// every field - no caster, not a spell, no cast, applied directly rather than by a field.
+struct status_source
+{
+	std::uint32_t caster_id = 0; // who applied it: kill credit, PvP attribution, and the id every tick names
+	int spell_id = 0;            // world.db spells(id) whose outcome applied it; 0 = not a spell
+	std::uint32_t cast_id = 0;   // the cast that applied it, or that PLACED the field that did; 0 = no cast
+	std::uint32_t field_id = 0;  // the ground field whose tick applied it; 0 = applied directly
+};
+
 // One state currently sitting on an entity - a freeze, a poison, a haste, a concealment. Most are TIMED;
 // one whose expires_at is 0.0 holds until something ENDS it (see that field). The catalog it names
 // lives in world.db status_effects (shared with items, because a poison is a poison whoever applied it);
@@ -46,7 +66,10 @@ struct active_status
 	double expires_at = 0.0;
 	double next_tick_at = 0.0;     // next periodic fire (0 = not periodic)
 	double tick_interval = 0.0;    // seconds between ticks (0 = not periodic)
-	std::uint32_t source_id = 0;   // who applied it (kill credit, and PvP attribution); 0 = nobody
+	// WHO AND WHAT APPLIED IT (status_source, above). An `overwrite` reapply replaces it with the arrival's,
+	// because after an overwrite the status on the victim IS the arrival; `refresh` and `stack` keep the
+	// original, exactly as they always kept its caster.
+	status_source source;
 };
 
 } // namespace hb::server

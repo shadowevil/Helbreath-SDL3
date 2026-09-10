@@ -45,6 +45,7 @@
 #include "shared/game/object_registry.h"
 #include "shared/game/relationship.h"
 #include "shared/game/shop.h" // the shared economy rules (the gold item id + the repair-cost formula)
+#include "shared/game/spell_magnitude.h" // the tooltip's ranges, by the formula the server's roll uses
 #include "shared/game/tile_registry.h"
 #include "shared/net/protocol.h"
 #include "shared/util/log.h"
@@ -409,6 +410,11 @@ void apply_item_definition(panel_item& entry, const hb::shared::net::item_cache_
 // bit-replicated back to RGBA8888 = (165,170,16). It was also slightly alpha-blended (peak alpha < full).
 constexpr color damage_number_color{165, 170, 16, 255};
 constexpr color heal_number_color{86, 222, 96, 255};   // green "+N" for an HP gain (regen / potion), same style
+// THE ONE INK EVERY RESIST AND IMMUNITY WORD DRAWS IN, whatever the spell's element (design/plans/spells.md
+// 4.75, user: "Keep resisted and immune neutral"). It is the melee figure's ochre - the ink those words drew in
+// for every elementless spell before 4.73b made Magic a real element and turned them violet on all 38 Magic
+// spells. An element ink says what HURT you; "Resisted" and "Immune" report that nothing did.
+constexpr color spell_word_color = damage_number_color;
 constexpr int damage_number_base_alpha = 224;          // peak alpha (slightly translucent, like the original)
 constexpr int damage_number_head_gap_pixels = 6;       // gap between the silhouette top (head) and the number
 constexpr int name_font_reduction_pixels = 3;          // shrink the name label by this many px (2-4 range)
@@ -1541,6 +1547,9 @@ void in_game_screen::apply_spawn(const hb::shared::net::world_enter_response& sp
 	{
 		m_stats.attributes[i] = static_cast<int>(spawn.stats[i]);
 	}
+	// the spell book's tooltips quote ranges computed from these stats (build_spell_book_rows), so a book built
+	// before they arrived re-binds against the real ones
+	m_spell_book_dirty = true;
 	m_stats.unspent_points = static_cast<int>(spawn.unspent_stat_points);
 	m_stats.base = static_cast<int>(spawn.stat_base);
 	m_stats.cap = static_cast<int>(spawn.stat_cap);
@@ -2165,8 +2174,11 @@ void in_game_screen::gather_status_lights(double extra_seconds)
 	// By day the sun has already filled the light layer to the top, so the pool adds nothing.
 	//
 	// AN EMITTER LIKE EVERY OTHER, declared to the one list: no bespoke pass and no compositing rules of its
-	// own. It rides the body's FADE (status_overlay_fade::light), so only the winning treatment's light shines
-	// and it blooms on and ebbs off with the glow, its intensity scaled by the same level.
+	// own. It rides the body's FADE (status_overlay_fade::light), so only the light of the record that wins its
+	// LAYER shines, and it blooms on and ebbs off with the glow, its intensity scaled by the same level.
+	// BOTH LAYERS ARE ASKED (spells.md 4.76), which is what lets an invisible berserker's pool shine: Berserk
+	// wins the treatment layer under Invisibility's veil. The veil does not dim the pool - it lights the ground
+	// round the body, not the body - so at night the faint glow still has the light it needs to read.
 	//
 	// EVERY BODY IS WALKED - other players, creatures and the local player alike - so every observer sees it.
 	//
@@ -2221,9 +2233,11 @@ void in_game_screen::gather_status_lights(double extra_seconds)
 		if (remote.second.sim != nullptr)
 		{
 			push_status_light(*remote.second.sim, remote.second.status_fade);
+			push_status_light(*remote.second.sim, remote.second.status_veil_fade);
 		}
 	}
 	push_status_light(m_player, m_player_status_fade);
+	push_status_light(m_player, m_player_status_veil_fade);
 }
 
 void in_game_screen::gather_firefly_lights(double extra_seconds)
@@ -2374,13 +2388,8 @@ void in_game_screen::build_draw_items(double extra_seconds)
 		                 remote.second.fade_elapsed});
 		// the status TINT rides on the body's own renderable (unlike the aura, which is a renderable of
 		// its own at tie 0): it draws over the sprite, so it belongs to the sprite's draw. Read, never
-		// resolved, here - update() advanced the fade once for the whole frame.
-		items.back().status_tint = status_tint_of(remote.second.status_fade);
-		items.back().status_tint_mode = remote.second.status_fade.model;
-		status_offsets_of(remote.second.status_fade, items.back().status_offset_r,
-		                  items.back().status_offset_g, items.back().status_offset_b);
-		items.back().status_casts_shadow = remote.second.status_fade.casts_shadow;
-		items.back().status_body_alpha = status_body_alpha_of(remote.second.status_fade);
+		// resolved, here - update() advanced both layers' fades once for the whole frame.
+		resolve_status_body(items.back(), remote.second.status_fade, remote.second.status_veil_fade);
 		// EVERY OTHER PLAYER WEARS YOUR FACE. 1999 gated the substitution on
 		// `strcmp(_tmp_cName, m_cPlayerName) != 0 && _tmp_sOwnerType < 10` - "not me, and a player" - and
 		// owner type 10 is where GetNpcName's table STARTS (Game.cpp:30008, case 10 = Slime), so `< 10`
@@ -2407,12 +2416,7 @@ void in_game_screen::build_draw_items(double extra_seconds)
 	// sets it; the revive warp clears it)
 	items.push_back({m_player_dead ? corpse_draw_band : live_draw_band, m_player.tile_y(),
 	                 m_player.tile_x(), 1, nullptr, &m_player});
-	items.back().status_tint = status_tint_of(m_player_status_fade);
-	items.back().status_tint_mode = m_player_status_fade.model;
-	status_offsets_of(m_player_status_fade, items.back().status_offset_r, items.back().status_offset_g,
-	                  items.back().status_offset_b);
-	items.back().status_casts_shadow = m_player_status_fade.casts_shadow;
-	items.back().status_body_alpha = status_body_alpha_of(m_player_status_fade);
+	resolve_status_body(items.back(), m_player_status_fade, m_player_status_veil_fade);
 	// STATUS AURAS, one renderable per drawn status per entity. They are gathered here rather than drawn
 	// with the body because each needs a tie of its OWN: a ground aura takes tie 0 - the ground/decal
 	// layer an entity (tie 1) stands in FRONT of - which is what puts the ring under the player's feet
@@ -2900,7 +2904,25 @@ void in_game_screen::draw_status_statics(renderer& target, double extra_seconds,
 //   berserk                 `composite`, opaque body    a power-up glowing out of the armour, the art's
 //                                                       own light added back over itself
 //   invisible               `translucent`, FAINT body   no colour at all - a body drawn at 120/255 with
-//                                                       a slow shimmer riding that alpha, and no shadow
+//                                                       a shimmer riding that alpha, and no shadow
+//
+// TWO LAYERS, AND ONLY ONE OF THEM BLENDS (spells.md 4.76; status_overlays.h, status_body_layer). The first
+// four resolve ONE winner by priority, exactly as 4.53 built it - Berserk against Chilled is still one look.
+// `translucent` is resolved apart, as a VEIL over whichever of them won, because Invisibility is the one
+// treatment with no colour to fight over: an ally watching an invisible berserker sees the glow, the pool
+// of light and any static or aura, all of it faint. Enemies see none of it because the server never streams
+// them the body (concealed_from_viewer); the client's whole part is the layering.
+//
+// HOW THE VEIL MEETS A TREATMENT: IT DISSOLVES THE TREATED BODY AS A WHOLE. The body is drawn at the veil's
+// alpha and the treatment is scaled by the SAME alpha - the self-composite's added sheen, the `replace`
+// offsets, a flat colour - so on screen it is ground * (1 - a) + a * (treated body): the berserk look at
+// exactly the faintness Invisibility gives any body, shimmer included. The alternative, a sheen left at
+// full over a faint body, adds the armour's own highlights straight on to the ground - an invisible
+// berserker would read almost as solid as a visible one, and stacking a buff would quietly undo the
+// translucency the user signed off at 120. The status LIGHT is the deliberate exception and stays at full:
+// it lights the ground round the body rather than the body, and at night it is what keeps the faint glow
+// readable. (A treatment's OWN body_alpha, which no record authors today, still does not scale its own
+// treatment - see the body draw. Only the veil does.)
 //
 // TWO ADDITIONS RIDE A RECORD WITHOUT BEING A MODEL. A LIGHT (berserk) is declared as an emitter by
 // gather_status_lights, so its glow is not buried by the light layer's multiply at night; STATIC ELECTRICITY
@@ -2926,7 +2948,7 @@ void in_game_screen::draw_status_statics(renderer& target, double extra_seconds,
 
 void in_game_screen::advance_status_overlay(
 	std::span<const hb::shared::net::active_status_entry> statuses, std::uint32_t revision,
-	std::chrono::steady_clock::time_point received_at, status_overlay_fade& fade,
+	std::chrono::steady_clock::time_point received_at, status_body_layer layer, status_overlay_fade& fade,
 	double step_seconds) const
 {
 	// THE SHIMMER'S CLOCK, advanced before anything else and for every entity, held or not. It is a free
@@ -2947,10 +2969,12 @@ void in_game_screen::advance_status_overlay(
 			continue;
 		}
 		const status_overlay* authored = m_status_overlays.find(row->internal_name);
-		if (authored == nullptr || !authored->treats_body())
+		if (authored == nullptr || !authored->treats_body() || authored->layer() != layer)
 		{
 			// the common case: a status that leaves the entity's own pixels alone. TREATS_BODY rather
-			// than a bare alpha test, so a status that only makes the body translucent still competes.
+			// than a bare alpha test, so a status that only makes the body translucent still competes. And a
+			// record on the OTHER layer is no rival at all (status_body_layer): Invisibility never takes the
+			// treatment from Berserk, and Berserk never takes the veil from Invisibility.
 			continue;
 		}
 		// HIGHEST PRIORITY WINS OUTRIGHT - see status_overlays.h. Strictly greater, so a tie keeps the
@@ -2973,9 +2997,10 @@ void in_game_screen::advance_status_overlay(
 		fade.overlay = winner->overlay;
 		// AND ITS BLEND AND ITS TRANSLUCENCY. The whole body treatment travels together, because they are
 		// one look: an additive glow at an alpha record's translucency, or the reverse, is neither status.
-		// This is also where 4.53's accepted loss lands - ONE record wins the body, so an invisible
-		// berserker reads as invisible and not as a blend of the two. That is deliberate (the user:
-		// "more of a trade off instead of a real issue"), and the priorities are what pick the winner.
+		// ONE record wins EACH LAYER. 4.53 accepted that an invisible berserker read as invisible and not as
+		// a blend ("more of a trade off instead of a real issue"); 4.76 took that back for Invisibility alone,
+		// which is why the veil is resolved by a second call rather than competing here. Within a layer the
+		// priorities still pick the winner.
 		fade.model = winner->model;
 		fade.offset_r = winner->offset_r;
 		fade.offset_g = winner->offset_g;
@@ -3105,6 +3130,26 @@ std::uint8_t in_game_screen::status_body_alpha_of(const status_overlay_fade& fad
 	// record never sits against it.
 	return static_cast<std::uint8_t>(std::lround(
 		std::clamp(faded, 0.0, static_cast<double>(opaque_body_alpha))));
+}
+
+void in_game_screen::resolve_status_body(draw_item& item, const status_overlay_fade& treatment,
+                                         const status_overlay_fade& veil)
+{
+	// THE TREATMENT'S LOOK: colour, model and offsets come from the winning treatment alone - the veil authors
+	// no colour, by the definition of its model.
+	item.status_tint = status_tint_of(treatment);
+	item.status_tint_mode = treatment.model;
+	status_offsets_of(treatment, item.status_offset_r, item.status_offset_g, item.status_offset_b);
+	// EITHER LAYER CAN TAKE THE SHADOW AWAY. An invisible berserker casts none, exactly as an invisible body
+	// does: the shadow is the one part of a character that a translucency cannot fade.
+	item.status_casts_shadow = treatment.casts_shadow && veil.casts_shadow;
+	// BOTH LAYERS' ALPHAS MULTIPLY into the body's, and the veil's share rides apart - it is the one that
+	// also scales the treatment at the draw, so the treated body dissolves as a whole (the note above
+	// advance_status_overlay).
+	item.status_veil_alpha = status_body_alpha_of(veil);
+	item.status_body_alpha = static_cast<std::uint8_t>(
+		(static_cast<int>(status_body_alpha_of(treatment)) * static_cast<int>(item.status_veil_alpha)) /
+		static_cast<int>(opaque_body_alpha));
 }
 
 //=============================================================================
@@ -3805,21 +3850,28 @@ void in_game_screen::draw_world_sprites(renderer& target, double extra_seconds)
 			// otherwise a frozen body dissolved out from under a tint that stayed at full strength, and the
 			// last thing on the tile was a flat blue ghost of a sprite that had gone.
 			//
-			// IT IS NOT SCALED BY THE STATUS'S OWN TRANSLUCENCY, and the two are kept apart on purpose: a
+			// AND BY THE VEIL (spells.md 4.76): the translucency Invisibility lays over the winning treatment
+			// dissolves the TREATED body, so the sheen, the offsets and a flat colour all fade with the body they
+			// sit on. An invisible berserker reads as a berserker at Invisibility's faintness rather than as a
+			// full-strength glow standing on the ground with a ghost inside it, which would let a buff undo the
+			// translucency the user signed off. The shimmer rides along, because the veil's alpha carries it.
+			//
+			// IT IS NOT SCALED BY A TREATMENT'S OWN TRANSLUCENCY, and the two are kept apart on purpose: a
 			// record authors "how faint the body is" and "how strongly it is treated" as two independent
-			// numbers, so a treatment folded into the translucency would fade in exact step with the thing
-			// it is laid over and the entity would simply have got dimmer. (Invisibility itself no longer
-			// exercises this - `translucent` lays no colour on at all - but a future faint-bodied record
-			// that DOES tint depends on it, which is why the split stays.)
+			// numbers, so a treatment folded into its own translucency would fade in exact step with the thing
+			// it is laid over and the entity would simply have got dimmer. No treatment record authors a
+			// body_alpha today, but one that does depends on this - which is why status_veil_alpha rides apart
+			// from status_body_alpha rather than being read back out of it.
+			const int treatment_strength =
+				(static_cast<int>(corpse_alpha) * static_cast<int>(item.status_veil_alpha)) / entity_opaque_alpha;
 			color tint = item.status_tint;
-			tint.a = (tint.a > 0 && corpse_alpha > 0)
-				         ? static_cast<std::uint8_t>((static_cast<int>(tint.a) *
-				                                      static_cast<int>(corpse_alpha)) / entity_opaque_alpha)
+			tint.a = (tint.a > 0 && treatment_strength > 0)
+				         ? static_cast<std::uint8_t>((static_cast<int>(tint.a) * treatment_strength) / entity_opaque_alpha)
 				         : static_cast<std::uint8_t>(0);
-			// the `replace` offset rides the same corpse fade, for the same reason and by the same factor
+			// the `replace` offset rides the same two fades, for the same reasons and by the same factor
 			const auto fade_offset = [&](int channel)
 			{
-				return (channel * static_cast<int>(corpse_alpha)) / entity_opaque_alpha;
+				return (channel * treatment_strength) / entity_opaque_alpha;
 			};
 			const int offset_r = fade_offset(item.status_offset_r);
 			const int offset_g = fade_offset(item.status_offset_g);
@@ -4142,49 +4194,69 @@ std::vector<spell_book_entry> in_game_screen::build_spell_book_rows() const
 			entry.lock = spell_text::spell_lock::insufficient_spirit;
 		}
 		// The description itself is server-authored prose and resolves through loc_spell at render time;
-		// what the client supplies is the VALUES its named placeholders weave in, and those are the
-		// cache's resolved tooltip numbers. tooltip_damage_min/max are the pre-scaling band on purpose -
-		// the cache cannot know the caster's MAG, so a tooltip that claimed the scaled figure would be
-		// lying to every character but one.
-		if (row->tooltip_damage_max > 0)
-		{
-			entry.description_values.push_back({"damage_min", std::to_string(row->tooltip_damage_min)});
-			entry.description_values.push_back({"damage_max", std::to_string(row->tooltip_damage_max)});
-		}
-		if (row->tooltip_status_ms > 0)
-		{
-			entry.description_values.push_back(
-				{"status_duration", spell_text::duration_text(row->tooltip_status_ms)});
-		}
-		// THE GROUND FIELD'S THREE, and they are deliberately a SEPARATE pair from the band above. A field
-		// spell's own outcome set holds one `place_field` row carrying no magnitude, so tooltip_damage_max
-		// stays 0 for all six and {damage_min} never quietly becomes a per-tick number; the band a body
-		// standing in the field takes lives on the set that row NAMES, and that is what the server projects
-		// into tooltip_field_damage_min/max (protocol.h, spell_cache_row).
+		// what the client supplies is the VALUES its named placeholders weave in.
 		//
-		// THE BAND IS PER TICK, NOT PER CAST AND NOT PER SECOND. Every authored field ticks at 1000 ms
-		// today, so per tick reads as per second, but the cadence deliberately does not ride the wire -
-		// world.db 0078 refused a {tick_interval} token as "a transform, not a column" - and a description
-		// states the cadence in its own prose. So there is no {field_tick} to bind, and neither the token
-		// names nor this comment says "per second": the day one field ticks at 500 ms the word would be a
-		// lie no data change could correct.
+		// EVERY STAT-SCALED FIGURE IS THIS CHARACTER'S OWN (design/plans/spells.md 4.74). The cache row carries
+		// each band as the server AUTHORED it - range, bonus, stat, floor and rate, never a finished number -
+		// and the range is computed here against m_stats.attributes, the seven stats exactly as the server last
+		// sent them, by the shared functions the server's own roll calls (shared/game/spell_magnitude.h). So
+		// the tooltip and the roll cannot disagree by construction: a Spirit-200 Great Heal reads 109 to 291
+		// where the unscaled band read 12 to 32, and a character with no stat above a band's floor reads the
+		// base range, because that is what the formula pays them.
 		//
-		// EACH GATED ON ITS OWN > 0, like the two above: a spell that places no field binds nothing at all,
-		// so a stray token in a non-field description stays visibly verbatim instead of resolving to a zero
-		// that reads as content.
-		if (row->tooltip_field_duration_ms > 0)
+		// RE-BOUND WHENEVER THE STATS MOVE: world entry and stats_updated mark the book dirty, so the hover
+		// after a stat point is spent quotes the new range. A band is inputs, never a cached number.
+		//
+		// EACH PAIR BINDS ONLY WHEN ITS COMPUTED MAX IS ABOVE 0, and each duration only when it is above 0 -
+		// the gate the old fields had, applied to the computed value. An unbound token prints VERBATIM and a
+		// debug build names it once in the log (spell_text::weave), which is the visible failure the house
+		// rule wants instead of a 0 that reads as content.
+		const std::span<const int, game::primary_stat_count> stats(m_stats.attributes);
+		const auto stat_for = [&stats](const game::magnitude_band& band)
+		{ return game::primary_stat_of(band.scale_stat, stats); };
+		const auto bind_range = [&entry](const char* min_token, const char* max_token, game::magnitude_range range)
 		{
-			entry.description_values.push_back(
-				{"field_duration",
-				 spell_text::duration_text(static_cast<int>(row->tooltip_field_duration_ms))});
-		}
-		if (row->tooltip_field_damage_max > 0)
+			if (range.max > 0)
+			{
+				entry.description_values.push_back({min_token, std::to_string(range.min)});
+				entry.description_values.push_back({max_token, std::to_string(range.max)});
+			}
+		};
+		const auto bind_duration = [&entry](const char* token, int milliseconds)
 		{
-			entry.description_values.push_back(
-				{"field_damage_min", std::to_string(row->tooltip_field_damage_min)});
-			entry.description_values.push_back(
-				{"field_damage_max", std::to_string(row->tooltip_field_damage_max)});
-		}
+			if (milliseconds > 0)
+			{
+				entry.description_values.push_back({token, spell_text::duration_text(milliseconds)});
+			}
+		};
+		// THE SPELL'S OWN SET: its headline band - per CAST, and a heal's health or a drain's pool as much as
+		// a strike's damage, still quoted as {damage_*} because the live descriptions already say so - and its
+		// first status rider, whose duration and per-TICK band always describe the same status.
+		bind_range("damage_min", "damage_max",
+		           game::scaled_band(row->tooltip_magnitude, stat_for(row->tooltip_magnitude)));
+		bind_duration("status_duration", row->tooltip_status_ms);
+		bind_range("status_tick_min", "status_tick_max",
+		           game::status_tick_range(row->tooltip_status_tick, stat_for(row->tooltip_status_tick)));
+		// THE GROUND FIELD'S, deliberately SEPARATE tokens from the set above. A field spell's own outcome set
+		// holds one `place_field` row carrying no magnitude, so its headline band is zero and {damage_min} never
+		// quietly becomes a per-tick number; what a body standing in the field takes lives on the PAYLOAD set
+		// that row names, and the server projects that set's first magnitude row and first status rider into
+		// the tooltip_field_* bands (protocol.h, spell_cache_row). Poison Cloud and Cloud Kill have carried a
+		// rider and no strike since world.db 0113 (4.74: the cloud applies, the status damages), so their
+		// {field_damage_*} does not bind; Fire Wall and Fire Field carry both.
+		//
+		// THE FIELD AND TICK BANDS ARE PER TICK, NOT PER CAST AND NOT PER SECOND. Every authored field and
+		// periodic status ticks at 1000 ms today, so per tick reads as per second, but the cadence deliberately
+		// does not ride the wire - world.db 0078 refused a {tick_interval} token as "a transform, not a
+		// column" - and a description states the cadence in its own prose. So there is no {field_tick} to
+		// bind, and neither the token names nor this comment says "per second": the day one field ticks at
+		// 500 ms the word would be a lie no data change could correct.
+		bind_duration("field_duration", static_cast<int>(row->tooltip_field_duration_ms));
+		bind_range("field_damage_min", "field_damage_max",
+		           game::scaled_band(row->tooltip_field_magnitude, stat_for(row->tooltip_field_magnitude)));
+		bind_duration("field_status_duration", row->tooltip_field_status_ms);
+		bind_range("field_status_tick_min", "field_status_tick_max",
+		           game::status_tick_range(row->tooltip_field_status_tick, stat_for(row->tooltip_field_status_tick)));
 		rows.push_back(std::move(entry));
 	}
 	// STABLE ORDER. The learned set is a hash set, so its iteration order is an implementation detail that
@@ -6205,10 +6277,17 @@ void in_game_screen::draw_entity_overlays(renderer& target, double extra_seconds
 		// carries the element) and green on the recipient's (the pool path, which does not). One heal, two
 		// colours, decided by which side of it you were standing on. Testing is_heal first collapses that
 		// to green on both, and it still has to: Heal is Magic since 4.73b and would otherwise read violet.
+		//
+		// A WORD IS TESTED NEXT AND IS ALWAYS NEUTRAL (spell_word_color, spells.md 4.75). "Resisted" and
+		// "Immune" took the element ink until then - violet on every Magic spell once 4.73b made Magic an
+		// element, orange on a resisted Fireball - which coloured the one readout that says nothing hurt you
+		// in the colour of what would have. No label ever carries a heal, so the order of the first two tests
+		// changes nothing; heal stays first because it is the older rule.
 		const color base_col =
 			number.is_heal ? heal_number_color
-			               : (number.from_spell ? ui_colors::element_color(number.element)
-			                                    : damage_number_color);
+			               : (!number.label.empty() ? spell_word_color
+			                                        : (number.from_spell ? ui_colors::element_color(number.element)
+			                                                             : damage_number_color));
 		const color fill{base_col.r, base_col.g, base_col.b, alpha};
 		const color shadow{0, 0, 0, static_cast<std::uint8_t>(alpha / 2)};
 		draw_font.draw_text_scaled(target, text, draw_x + 1.0f, draw_y + 1.0f, draw_scale, shadow);
@@ -10105,9 +10184,9 @@ void in_game_screen::update(double step_seconds)
 			// flinch below is deliberately NOT gated, so a bystander still sees the target recoil
 			if (it->show_number)
 			{
-				// a SPELL impact (from_spell: spell_hit.spell_id != 0) takes the spell readout - its
-				// element's ink and, for a resist, a word instead of a figure; a swing and a status
-				// tick take the plain melee readout. The test is the flag and NEVER the element: 0 is
+				// a SPELL impact (from_spell: spell_hit.spell_id != 0) takes the spell readout - a figure in its
+				// element's ink or, for a resist or an immunity, a word in the neutral ink (spells.md 4.75); a swing
+				// and a status tick take the plain melee readout. The test is the flag and NEVER the element: 0 is
 				// Magic now (design/plans/spells.md 4.73b), so a Magic Missile arriving as 0 would
 				// otherwise read as a melee blow. It settles heals too: Heal and Great Heal both take
 				// the spell readout, where Great Heal (then authored element none) used to fall through
@@ -10169,24 +10248,36 @@ void in_game_screen::update(double step_seconds)
 	// that costs a single float compare and then resets itself to "never had one".
 	for (auto& remote : m_remote_entities)
 	{
+		// ONE CALL PER LAYER (status_body_layer, spells.md 4.76): the winning treatment, then the veil over it
 		advance_status_overlay(remote.second.statuses, remote.second.statuses_revision,
-		                       remote.second.statuses_received_at, remote.second.status_fade, step_seconds);
+		                       remote.second.statuses_received_at, status_body_layer::treatment,
+		                       remote.second.status_fade, step_seconds);
+		advance_status_overlay(remote.second.statuses, remote.second.statuses_revision,
+		                       remote.second.statuses_received_at, status_body_layer::veil,
+		                       remote.second.status_veil_fade, step_seconds);
 	}
 	// THE AGENT PREVIEW REPLACES the local body's own resolution while one is held, and only the local
 	// body's - every remote entity above still reads the server's list. It is not merged with the real
 	// statuses because a preview exists precisely for a status that has no server row to merge with.
 	// Releasing it (an empty name) drops straight back to the ordinary call, and the fade's held colour
 	// carries the ebb off, so a preview leaves exactly the way a real status does.
+	//
+	// IT REPLACES ONE LAYER - the one the previewed record resolves on - and the other keeps reading the
+	// server's list, so a previewed Invisibility can be looked at over a real Berserk, which is the pairing
+	// 4.76 is about.
+	for (const status_body_layer layer : {status_body_layer::treatment, status_body_layer::veil})
+	{
+		status_overlay_fade& fade =
+			layer == status_body_layer::veil ? m_player_status_veil_fade : m_player_status_fade;
 #ifdef DEF_CLAUDE_TESTING
-	if (m_agent_preview_overlay != nullptr)
-	{
-		advance_status_preview(m_player_status_fade, step_seconds);
-	}
-	else
+		if (m_agent_preview_overlay != nullptr && m_agent_preview_overlay->layer() == layer)
+		{
+			advance_status_preview(fade, step_seconds);
+			continue;
+		}
 #endif
-	{
-		advance_status_overlay(m_player_statuses, m_player_statuses_revision,
-		                       m_player_statuses_received_at, m_player_status_fade, step_seconds);
+		advance_status_overlay(m_player_statuses, m_player_statuses_revision, m_player_statuses_received_at,
+		                       layer, fade, step_seconds);
 	}
 	// count down the brief "Shadows: <mode>" label shown after the 'o' toggle
 	if (m_shadow_label_seconds > 0.0)
@@ -11012,9 +11103,19 @@ void in_game_screen::poll_network()
 				// reads m_stats each frame, so a rejected batch reverts and an accepted one shows the new totals).
 				if (const auto update = hb::shared::net::stats_updated::deserialize(incoming))
 				{
+					bool attributes_moved = false;
 					for (std::size_t i = 0; i < m_stats.attributes.size(); ++i)
 					{
-						m_stats.attributes[i] = static_cast<int>(update->stats[i]);
+						const int value = static_cast<int>(update->stats[i]);
+						attributes_moved = attributes_moved || m_stats.attributes[i] != value;
+						m_stats.attributes[i] = value;
+					}
+					// THE BOOK'S TOOLTIPS QUOTE RANGES COMPUTED FROM THESE (build_spell_book_rows, spells.md 4.74), so a
+					// spent point re-binds them - but only on a real change, because a rebuild drops the book's hover and
+					// a level-up that moved only the point pool has nothing new to quote.
+					if (attributes_moved)
+					{
+						m_spell_book_dirty = true;
 					}
 					m_stats.unspent_points = static_cast<int>(update->unspent_stat_points);
 					m_vitals.hp = update->hp;
@@ -12115,17 +12216,16 @@ void in_game_screen::render(renderer& target)
 			}
 			// (each lamp's own shadows went down with its own pool, inside the loop above - that is what
 			// makes a lamp's shadow subtract that lamp's light rather than everything beneath it.)
-			// NOTHING ELSE CONTRIBUTES TO THE FIELD YET, and that is deliberate rather than a gap: the
-			// placed lamps, the firefly glows, the bolt channel and the weather's lightning wash all drew
-			// here - each with its own compositing - and were deleted together with the effect lights
-			// (design/plans/partial/lighting-rework.md 1a, user: "I do not want any lights in the world that is
-			// not part of the 1 field"). Until the field lands, night is the sun, the moon and the
-			// player's focus light, and the post-composite over-expose tier below is empty for the same
-			// reason - the lamp flame cores, the bolt kicker and the lightning kicker were all of it.
-			// The MECHANISM they used stays and goes dormant, because rebuilding it would mean building
-			// the identical thing twice: begin/end_light_merge, draw_tinted_scaled_screen and its classic
-			// max sibling, and the "Blended light" setting that picks between them, are the accumulation
-			// model the field is built on - not lamp features.
+			// EVERY CONTRIBUTOR ABOVE IS AN EMITTER IN THE ONE FIELD (m_lights). The placed lamps, the firefly
+			// glows, a treated body's light and the weather's lightning wash each drew here once with their own
+			// compositing, were deleted by design/plans/partial/lighting-rework.md 1a (user: "I do not want any
+			// lights in the world that is not part of the 1 field"), and came back as declared emitters - and every
+			// pool draws ADDITIVELY (draw_tinted_scaled_additive).
+			// THE SCREEN AND MAX BLENDS ARE DORMANT: draw_tinted_scaled_screen and draw_tinted_scaled_max have no
+			// caller, and graphics_settings::light_screen_blend - still saved, and still a Graphics row - is read by
+			// nothing on this path. They are kept, not deleted, as the accumulation model the field may yet merge
+			// with. begin/end_light_merge is NOT dormant: it is the per-lamp shadow scope in the loop above. (Until
+			// 2026-09-10 this note said the field held only the sun, the moon and the focus light.)
 			target.end_light_layer();
 			// STATIC ELECTRICITY, over the lit frame and before the over-expose layer opens. A spark has to be
 			// ADDED to the finished, already-darkened world to read at night; adding it here or inside the

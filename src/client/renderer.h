@@ -233,9 +233,14 @@ public:
 	// overlapping light pools in the light layer merge like bubbles instead of stacking hotter where
 	// they cross. The max operation ignores blend factors, so intensity rides the tint's RGB (the caller
 	// pre-scales it; tint.a is ignored) and the texture must carry its radial falloff in RGB, not alpha -
-	// draw the PREMULTIPLIED glow (make_glow_premultiplied) with this, never the additive one. This is
-	// now the CLASSIC light path, kept behind a graphics setting so the pre-screen look stays available
-	// for a side-by-side; new light work goes through draw_tinted_scaled_screen.
+	// draw the PREMULTIPLIED glow (make_glow_premultiplied) with this, never the additive one.
+	//
+	// NO CALLER TODAY, and neither has draw_tinted_scaled_screen below. Every live light pool draws with
+	// draw_tinted_scaled_additive, and the Graphics toggle meant to choose between this and screen
+	// (graphics_settings::light_screen_blend) is still saved and still shown but read by nothing on the
+	// draw path. Both blends are kept DORMANT on purpose, as the accumulation model the lighting field may
+	// yet merge with (in_game_screen.cpp render(), the note where the light layer ends) - a missing caller
+	// here is not a licence to delete them.
 	virtual void draw_tinted_scaled_max(const texture& source_texture, const rect& source, float dest_x,
 	                                    float dest_y, float dest_width, float dest_height,
 	                                    const color& tint) = 0;
@@ -315,26 +320,28 @@ public:
 
 	// A MERGE SCOPE inside the light layer: draws between the two calls land in a scratch buffer
 	// cleared to BLACK, and end composites the whole buffer back onto the light layer with ONE
-	// additive blit. Light pools drawn into the scratch merge among THEMSELVES first - screen
-	// (draw_tinted_scaled_screen) on the current path, per-channel max on the classic one - and only
-	// the finished field ever meets what the layer already holds.
+	// additive blit.
 	//
-	// The BLACK start is what keeps that merge hue-neutral, so this scratch is load-bearing and NOT a
-	// layer of indirection to be simplified away. Screening n pools straight onto a COLORED destination
-	// D gives, per channel:
+	// WHAT IT IS FOR TODAY IS ONE LAMP'S SHADOWS (in_game_screen.cpp, the pool loop). A lamp with a shadow
+	// caster in its pool draws that pool into the scratch ALONE - additively, draw_tinted_scaled_additive,
+	// like every live pool - then opens begin/end_shadow_mask inside the scope, whose multiply lands on the
+	// scratch it opened over, and end ADDs the masked pool back. So the lamp's shadow removes that lamp's
+	// light and nothing else; the same mask drawn straight into the layer would darken the sky term and every
+	// other pool beneath it. Pools do NOT screen- or max-merge on any live path - both blends are dormant
+	// (see draw_tinted_scaled_max above) - which this comment claimed they did until 2026-09-10.
+	//
+	// THE BLACK START IS LOAD-BEARING, for the mask's sake: a multiply removes only what is in the buffer it
+	// lands on, so the scratch must hold this pool and nothing else. With additive pools it is not a hue
+	// question - adding into black and then adding the result is the same sum as adding directly.
+	//
+	// IF A MERGE BLEND COMES BACK, the black start becomes load-bearing a second way, and that analysis is
+	// kept because it is the trap. Screening n pools straight onto a COLORED destination D gives, per channel,
 	//     L_c = D_c + (1 - D_c) * (1 - prod_i(1 - p_ic))
-	// - the destination applies a per-channel GAIN of (1 - D_c) to the whole merged field. Against the
-	// moon's full fill light_moon_fill {56, 68, 100} those gains are 0.780 / 0.733 / 0.608, so every pool
-	// would come out dimmer AND warm-biased (blue kept at only 0.78 of red). Screening against black
-	// makes the gain exactly 1.0 on all three channels - screening against 0 is the identity - and the
-	// single final ADD then lays the field over the celestial fill with its authored hue intact. The
-	// classic max path wants the scratch for the same reason: a direct per-channel max against a colored
-	// destination hue-shifts the falloff ring, red beating a blue-ish field long before green and blue do.
-	//
-	// THE LAYER'S OWN BLACK START DOES NOT MAKE THIS SCRATCH REDUNDANT - which is the obvious wrong
-	// conclusion to draw from it, and this comment used to invite it. By the time the pools merge, the
-	// layer already holds the celestial fills, the cloud shadows and the player's pool, so the
-	// destination they would screen against is emphatically not zero and the gain returns in full.
+	// - a per-channel GAIN of (1 - D_c) on the whole merged field. Against the moon's full fill
+	// light_moon_fill {56, 68, 100} those gains are 0.780 / 0.733 / 0.608, so every pool would come out dimmer
+	// AND warm-biased, where screening against black is the identity. A per-channel max against a colored
+	// destination hue-shifts the falloff ring the same way. And the layer's own black start does not rescue
+	// either: by the time the pools draw, the layer already holds the celestial fills and the cloud shadows.
 	// Removing the scratch is a behaviour change, not a cleanup.
 	// Not nestable; must balance inside begin/end_light_layer.
 	virtual void begin_light_merge() = 0;

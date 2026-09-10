@@ -4,6 +4,7 @@
 #include "shared/game/damage.h"
 #include "shared/game/item.h"
 #include "shared/game/spell.h"
+#include "shared/game/spell_magnitude.h"
 #include "shared/util/hash.h"
 #include "shared/util/log.h"
 #include "shared/util/self_test.h"
@@ -26,6 +27,7 @@ namespace
 {
 
 using hb::shared::db::cell_int;
+using hb::shared::db::cell_real;
 using hb::shared::db::cell_text;
 
 // resource ids >= 10 are the per-locale localization slices (structure resources are 1..9); mirrors the
@@ -266,9 +268,9 @@ using hb::shared::db::cell_text;
 	return data;
 }
 
-// the widest status duration spell_cache_row::tooltip_status_ms can carry (it is a u16). An authored
-// duration above it is clamped rather than wrapped: a tooltip promising 65 s instead of 66 s is a small
-// lie, one promising 0.5 s is a different spell.
+// the widest status duration spell_cache_row::tooltip_status_ms and tooltip_field_status_ms can carry (both are
+// u16). An authored duration above it is clamped rather than wrapped: a tooltip promising 65 s instead of 66 s
+// is a small lie, one promising 0.5 s is a different spell.
 inline constexpr std::int32_t tooltip_status_ms_max = 0xffff;
 
 // WHAT ONE OUTCOME SET LETS A TOOLTIP QUOTE. Factored out of the loader below - with the walk that fills
@@ -276,22 +278,32 @@ inline constexpr std::int32_t tooltip_status_ms_max = 0xffff;
 // cache_service::self_test_spell_tooltip_projection pins.
 struct spell_tooltip_numbers
 {
-	// THE SPELL'S HEADLINE MAGNITUDE BAND, and it is a MAGNITUDE rather than a damage - see the field pair
-	// on spell_cache_row for the full argument and the precedence rule. `magnitude_bonus` is already folded
-	// in, because the bonus is part of the number a player is promised.
-	std::int32_t magnitude_min = 0;
-	std::int32_t magnitude_max = 0;
+	// THE SPELL'S HEADLINE BAND, and it is a MAGNITUDE rather than a damage - see spell_cache_row's contract
+	// block for the precedence rule. AS AUTHORED, which is the whole of spells.md 4.74: nothing here is scaled
+	// and the bonus stays in its own field, because the client computes each reader's own numbers from these
+	// inputs with the function the server rolls with. Folding the bonus in first - which this used to do - puts
+	// the formula's terms in the wrong order for every scaled row.
+	hb::shared::game::magnitude_band magnitude;
 	std::int32_t status_ms = 0; // the first `apply_status` row's duration_ms
+	// THAT SAME `apply_status` ROW'S MAGNITUDE, when the status it lands really ticks (rider_tick_band), and the
+	// zero band otherwise. One row feeds both, so {status_duration} and {status_tick_*} cannot describe two
+	// different statuses.
+	hb::shared::game::magnitude_band status_tick;
 	// --- THE ONE HOP A FIELD SPELL NEEDS (world.db 0093/0094; ground_fields.md 7) ---
 	//
 	// A field spell's own set holds a single `place_field` row that carries NO magnitude of its own: the
 	// numbers a player stands in live one hop away, on the set named by `field_outcome_set_id`. That is
 	// exactly the distinction 0094 section 9 measured and worked around with literal prose, and following
 	// the reference is the fix it reported as a server change.
+	//
+	// AND THE RIDER TRAVELS THE HOP TOO (spells.md 4.74). After world.db 0113 a Poison Cloud's payload holds
+	// nothing BUT its venom and a Fire Wall's burns as well as striking, so the payload's `apply_status` row is
+	// most of what a field does - and {status_duration} reads the SPELL's own set, which never holds it.
 	std::int32_t field_duration_ms = 0; // the place_field row's own duration_ms = the field's LIFETIME
-	std::int32_t field_damage_min = 0;  // the PAYLOAD set's headline band, applied at each cell EACH TICK
-	std::int32_t field_damage_max = 0;
-	int field_payload_set_id = 0; // the set the band above is copied from; 0 = this set places no field
+	hb::shared::game::magnitude_band field_magnitude;   // the PAYLOAD set's headline band, applied EACH TICK
+	std::int32_t field_status_ms = 0;                   // the PAYLOAD set's rider duration
+	hb::shared::game::magnitude_band field_status_tick; // the PAYLOAD set's rider magnitude, under the same gate
+	int field_payload_set_id = 0; // the set every field_* number is copied from; 0 = this set places no field
 	bool has_magnitude = false;
 	bool has_status = false;
 	bool has_field = false;
@@ -316,6 +328,53 @@ struct spell_tooltip_numbers
 	       kind == game::outcome_kind::restore_pool || kind == game::outcome_kind::drain_pool;
 }
 
+// status id -> its default_tick_ms: the half of "does this status tick" that a row does not carry. spell_service
+// loads the same column into status_effect_definition::default_tick_ms, which both resolvers fall back to.
+using status_tick_lookup = std::unordered_map<int, int>;
+
+// ONE ROW'S MAGNITUDE, AS AUTHORED: the six columns the server's roll reads, taken exactly as spell_service.cpp
+// loads them into spell_outcome_def - no clamp and no default - so the band a tooltip computes from and the band
+// the roll computes from are the same six numbers.
+[[nodiscard]] hb::shared::game::magnitude_band band_of_record(const hb::shared::db::row& record)
+{
+	hb::shared::game::magnitude_band band;
+	band.magnitude_min = static_cast<int>(cell_int(record, "magnitude_min"));
+	band.magnitude_max = static_cast<int>(cell_int(record, "magnitude_max"));
+	band.magnitude_bonus = static_cast<int>(cell_int(record, "magnitude_bonus"));
+	band.scale_stat = static_cast<hb::shared::game::stat_code>(cell_int(record, "scale_stat"));
+	band.scale_floor = static_cast<int>(cell_int(record, "scale_floor"));
+	band.scale_percent_per = cell_real(record, "scale_percent_per");
+	return band;
+}
+
+// THE PER-TICK BAND AN `apply_status` ROW LETS A TOOLTIP QUOTE - and the zero band unless a tick would really
+// take something. Gated exactly as the server gates it, on all three of its conditions:
+//
+//   the status is in the catalogue - both resolvers skip a row naming one that is not;
+//   the row authors a magnitude_max above 0 - both resolvers land the status with magnitude 0 otherwise, and the
+//   status sweep never ticks a magnitude of 0;
+//   the status TICKS - the row's own tick_ms, else the status's default_tick_ms, which is the fallback both
+//   resolvers apply before apply_status turns it into a tick interval.
+//
+// A NON-PERIODIC STATUS CARRYING A MAGNITUDE is why the third condition exists. Nothing ever reads that
+// magnitude, so quoting it "per tick" would promise a number that happens to nobody.
+[[nodiscard]] hb::shared::game::magnitude_band rider_tick_band(const hb::shared::db::row& record,
+                                                               const status_tick_lookup& status_ticks)
+{
+	const auto status = status_ticks.find(static_cast<int>(cell_int(record, "status_effect_id")));
+	if (status == status_ticks.end() || cell_int(record, "magnitude_max") <= 0)
+	{
+		return {};
+	}
+	const int row_tick_ms = static_cast<int>(cell_int(record, "tick_ms"));
+	const int tick_ms = row_tick_ms > 0 ? row_tick_ms : status->second;
+	if (tick_ms <= 0)
+	{
+		return {};
+	}
+	return band_of_record(record);
+}
+
 // WALK ONE OUTCOME SET AND ANSWER WHAT A TOOLTIP MAY QUOTE FROM IT. `records` may arrive in any order:
 // it is ordered by `ordinal` here, so "first" means the same thing it means to a reader of the table, and
 // a caller cannot change the answer by handing the rows over in a different order.
@@ -324,7 +383,8 @@ struct spell_tooltip_numbers
 // - a drain that feeds the caster, say - shows whichever sits at the LOWER ordinal, and the author decides
 // which by putting it first. The alternative (damage always wins) would make `ordinal` stop meaning what
 // it says for one special case, and a single description cannot say "and also" anyway.
-[[nodiscard]] spell_tooltip_numbers scan_outcome_set(const std::vector<hb::shared::db::row>& records)
+[[nodiscard]] spell_tooltip_numbers scan_outcome_set(const std::vector<hb::shared::db::row>& records,
+                                                     const status_tick_lookup& status_ticks)
 {
 	namespace game = hb::shared::game;
 
@@ -344,14 +404,13 @@ struct spell_tooltip_numbers
 		const auto kind = static_cast<game::outcome_kind>(cell_int(*record, "kind"));
 		if (quotable_magnitude(kind) && !numbers.has_magnitude)
 		{
-			const auto bonus = static_cast<std::int32_t>(cell_int(*record, "magnitude_bonus"));
-			numbers.magnitude_min = static_cast<std::int32_t>(cell_int(*record, "magnitude_min")) + bonus;
-			numbers.magnitude_max = static_cast<std::int32_t>(cell_int(*record, "magnitude_max")) + bonus;
+			numbers.magnitude = band_of_record(*record);
 			numbers.has_magnitude = true;
 		}
 		else if (kind == game::outcome_kind::apply_status && !numbers.has_status)
 		{
 			numbers.status_ms = static_cast<std::int32_t>(cell_int(*record, "duration_ms"));
+			numbers.status_tick = rider_tick_band(*record, status_ticks);
 			numbers.has_status = true;
 		}
 		else if (kind == game::outcome_kind::place_field && !numbers.has_field)
@@ -372,15 +431,15 @@ struct spell_tooltip_numbers
 // a `place_field` row names a payload set that may be walked LATER than the set naming it, so the band to
 // copy is not known until every set has been scanned once.
 [[nodiscard]] std::unordered_map<int, spell_tooltip_numbers> project_spell_tooltips(
-	const std::map<int, std::vector<hb::shared::db::row>>& by_set)
+	const std::map<int, std::vector<hb::shared::db::row>>& by_set, const status_tick_lookup& status_ticks)
 {
 	std::unordered_map<int, spell_tooltip_numbers> tooltips;
 	tooltips.reserve(by_set.size());
 	for (const auto& [set_id, records] : by_set)
 	{
-		tooltips.emplace(set_id, scan_outcome_set(records));
+		tooltips.emplace(set_id, scan_outcome_set(records, status_ticks));
 	}
-	// PASS TWO READS ONLY WHAT PASS ONE WROTE. field_damage_* is written here and `magnitude_*` never is,
+	// PASS TWO READS ONLY WHAT PASS ONE WROTE. Every field_* number is written here and no pass-one number is,
 	// so the copy cannot chain through a second field and the iteration order cannot change the answer.
 	// (The boot validator refuses a `place_field` inside a payload set anyway - a field that re-places
 	// itself every tick - but this holds without leaning on that.)
@@ -395,8 +454,9 @@ struct spell_tooltip_numbers
 		{
 			continue; // a dangling reference; the boot validator warns about it and drops the row
 		}
-		numbers.field_damage_min = payload->second.magnitude_min;
-		numbers.field_damage_max = payload->second.magnitude_max;
+		numbers.field_magnitude = payload->second.magnitude;
+		numbers.field_status_ms = payload->second.status_ms;
+		numbers.field_status_tick = payload->second.status_tick;
 	}
 	return tooltips;
 }
@@ -476,11 +536,12 @@ struct spell_tooltip_numbers
 // the SPELL definitions the client cache carries (design/plans/spells.md 4.32). Two things happen here
 // that do not happen for any other resource, and both are the point:
 //
-//   1. The TOOLTIP numbers are RESOLVED from the spell's outcome set at cache-build time - the first
-//      magnitude-bearing outcome's range plus its bonus, the first `apply_status` outcome's duration, and
-//      for a field spell the lifetime and per-tick band that live one hop away on its payload set. The
-//      client then shows what a player must see without ever holding an outcome row, so splash
-//      magnitudes, caster-stat scaling and the permission columns never reach it.
+//   1. The TOOLTIP bands are RESOLVED from the spell's outcome set at cache-build time - the first
+//      magnitude-bearing outcome, the first `apply_status` outcome's duration and (when it ticks) its
+//      magnitude, and for a field spell the lifetime, band and rider that live one hop away on its payload
+//      set. Each band rides as its authored inputs, scaling included, so the client computes the READER'S own
+//      range (spells.md 4.74) without ever holding an outcome row; splash magnitudes and the permission
+//      columns still never reach it.
 //   2. area_x_tiles / area_y_tiles are projected because they are the CLIENT'S ground preview.
 //      spell_outcomes.radius - what the resolver actually reads - is deliberately NOT projected. Both
 //      carry a 3 for Blizzard and they are NOT the same number.
@@ -498,7 +559,16 @@ struct spell_tooltip_numbers
 	{
 		by_set[static_cast<int>(cell_int(record, "set_id"))].push_back(record);
 	}
-	const std::unordered_map<int, spell_tooltip_numbers> tooltips = project_spell_tooltips(by_set);
+	// WHICH STATUSES TICK, for the rider bands (rider_tick_band). Two NAMED columns, which is safe here and would
+	// not be for a newer one: world.db 0055 created status_effects with both, so no database this binary can
+	// open lacks either.
+	status_tick_lookup status_ticks;
+	for (const hb::shared::db::row& record : world.select("status_effects", {"id", "default_tick_ms"}, {}))
+	{
+		status_ticks.emplace(static_cast<int>(cell_int(record, "id")),
+		                     static_cast<int>(cell_int(record, "default_tick_ms")));
+	}
+	const std::unordered_map<int, spell_tooltip_numbers> tooltips = project_spell_tooltips(by_set, status_ticks);
 
 	// THE FOREST AND EVERY SPELL'S DECLARED TYPES, for the displayed element (project_spell_element). Read once
 	// per rebuild beside the outcome rows, never per spell.
@@ -560,17 +630,19 @@ struct spell_tooltip_numbers
 		const auto found = tooltips.find(static_cast<int>(cell_int(record, "outcome_set_id")));
 		if (found != tooltips.end())
 		{
-			row.tooltip_damage_min = found->second.magnitude_min;
-			row.tooltip_damage_max = found->second.magnitude_max;
+			row.tooltip_magnitude = found->second.magnitude;
 			row.tooltip_status_ms = static_cast<std::uint16_t>(
 				std::clamp<std::int32_t>(found->second.status_ms, 0, tooltip_status_ms_max));
-			// THE FIELD PAIR STAYS OFF THE PAIR ABOVE. A field spell's own set has no magnitude-bearing row,
-			// so tooltip_damage_max is 0 for all six and the client binds no {damage_min} for them - which is
-			// what keeps "per cast" and "per tick" from ever arriving under one token name.
+			row.tooltip_status_tick = found->second.status_tick;
+			// THE FIELD BANDS STAY OFF THE HEADLINE. A field spell's own set has no magnitude-bearing row, so
+			// tooltip_magnitude is the zero band for all six and the client binds no {damage_min} for them -
+			// which is what keeps "per cast" and "per tick" from ever arriving under one token name.
 			row.tooltip_field_duration_ms =
 				static_cast<std::uint32_t>(std::max<std::int32_t>(0, found->second.field_duration_ms));
-			row.tooltip_field_damage_min = found->second.field_damage_min;
-			row.tooltip_field_damage_max = found->second.field_damage_max;
+			row.tooltip_field_magnitude = found->second.field_magnitude;
+			row.tooltip_field_status_ms = static_cast<std::uint16_t>(
+				std::clamp<std::int32_t>(found->second.field_status_ms, 0, tooltip_status_ms_max));
+			row.tooltip_field_status_tick = found->second.field_status_tick;
 		}
 		rows.push_back(std::move(row));
 	}
@@ -1078,115 +1150,219 @@ bool cache_service::self_test_spell_tooltip_projection()
 		return outcome(ordinal, kind,
 		               {{"magnitude_min", min}, {"magnitude_max", max}, {"magnitude_bonus", bonus}});
 	};
+	// THE STATUS CATALOGUE'S TICK INTERVALS AS world.db AUTHORS THEM for the three statuses the shipped riders
+	// land: a chill that never ticks, and a poison and a burn that tick every second.
+	constexpr int chill_id = 1;
+	constexpr int poison_id = 6;
+	constexpr int burn_id = 7;
+	constexpr int one_second_ms = 1000;
+	const status_tick_lookup shipped_ticks = {{chill_id, 0}, {poison_id, one_second_ms}, {burn_id, one_second_ms}};
+	const status_tick_lookup empty_catalogue;
+	const auto scan = [&shipped_ticks](const std::vector<hb::shared::db::row>& records)
+	{ return scan_outcome_set(records, shipped_ticks); };
+	const auto zero_band = [](const game::magnitude_band& quoted)
+	{
+		return quoted.magnitude_min == 0 && quoted.magnitude_max == 0 && quoted.magnitude_bonus == 0 &&
+		       quoted.scale_stat == game::stat_code::none && quoted.scale_floor == 0 &&
+		       quoted.scale_percent_per == 0.0;
+	};
 
 	// --- THE FOUR MAGNITUDE KINDS, EACH ALONE, WHICH IS THE WIDENING ITSELF ---
 	//
 	// Pinned one kind per case rather than as a set, because the failure being guarded against is a kind
 	// silently dropping OFF the list: a single case holding all four would still pass with three of them
 	// deleted, and the symptom in game is a brace token printed at the player, not a wrong number.
-	check(scan_outcome_set({band(1, game::outcome_kind::damage, 3, 9, 0)}).magnitude_min == 3,
+	check(scan({band(1, game::outcome_kind::damage, 3, 9, 0)}).magnitude.magnitude_min == 3,
 	      "spell tooltip: a `damage` outcome feeds the headline band (the case that always worked)");
-	const spell_tooltip_numbers healed = scan_outcome_set({band(1, game::outcome_kind::heal, 4, 12, 0)});
-	check(healed.has_magnitude && healed.magnitude_min == 4 && healed.magnitude_max == 12,
+	const spell_tooltip_numbers healed = scan({band(1, game::outcome_kind::heal, 4, 12, 0)});
+	check(healed.has_magnitude && healed.magnitude.magnitude_min == 4 && healed.magnitude.magnitude_max == 12,
 	      "spell tooltip: a `heal` outcome feeds the headline band (Heal's authored 4-12)");
-	const spell_tooltip_numbers restored =
-		scan_outcome_set({band(1, game::outcome_kind::restore_pool, 8, 18, 0)});
-	check(restored.has_magnitude && restored.magnitude_min == 8 && restored.magnitude_max == 18,
+	const spell_tooltip_numbers restored = scan({band(1, game::outcome_kind::restore_pool, 8, 18, 0)});
+	check(restored.has_magnitude && restored.magnitude.magnitude_min == 8 && restored.magnitude.magnitude_max == 18,
 	      "spell tooltip: a `restore_pool` outcome feeds the headline band (Stamina Recovery's 8-18)");
-	const spell_tooltip_numbers drained =
-		scan_outcome_set({band(1, game::outcome_kind::drain_pool, 8, 18, 0)});
-	check(drained.has_magnitude && drained.magnitude_min == 8 && drained.magnitude_max == 18,
+	const spell_tooltip_numbers drained = scan({band(1, game::outcome_kind::drain_pool, 8, 18, 0)});
+	check(drained.has_magnitude && drained.magnitude.magnitude_min == 8 && drained.magnitude.magnitude_max == 18,
 	      "spell tooltip: a `drain_pool` outcome feeds the headline band (Stamina Drain's 8-18)");
-	check(scan_outcome_set({band(1, game::outcome_kind::damage, 3, 9, 2)}).magnitude_max == 11,
-	      "spell tooltip: magnitude_bonus is folded into both ends of the band");
+
+	// --- THE BAND RIDES AS AUTHORED: THE BONUS APART, AND NOTHING SCALED (spells.md 4.74) ---
+	//
+	// THIS CHECK USED TO ASSERT THE OPPOSITE - the bonus folded into both ends - and that fold was a real fault
+	// the moment a stat scaled the row. The server scales the ROLL and adds the bonus AFTER, so a band that
+	// arrived with the bonus inside it could not be scaled correctly by anyone.
+	const spell_tooltip_numbers bonused = scan({band(1, game::outcome_kind::damage, 3, 9, 2)});
+	check(bonused.magnitude.magnitude_min == 3 && bonused.magnitude.magnitude_max == 9 &&
+	          bonused.magnitude.magnitude_bonus == 2,
+	      "spell tooltip: magnitude_bonus rides apart from the range and is never folded into it");
+	// GREAT HEAL, AS world.db 0113 AUTHORS IT, and the figure that migration's own table promises: 12-32 scaled on
+	// Spirit at 4.04545% per point is 109-291 at Spirit 200. The band is built by this projection and computed by
+	// the shared function the server's roll calls, so the migration's figure, the tooltip and the roll agree.
+	constexpr double spirit_heal_rate = 4.04545;
+	constexpr int great_heal_min = 12;
+	constexpr int great_heal_max = 32;
+	constexpr int spirit_200 = 200;
+	constexpr int great_heal_min_at_spirit_200 = 109;
+	constexpr int great_heal_max_at_spirit_200 = 291;
+	hb::shared::db::row great_heal = outcome(
+		1, game::outcome_kind::heal,
+		{{"magnitude_min", great_heal_min},
+		 {"magnitude_max", great_heal_max},
+		 {"scale_stat", static_cast<std::int64_t>(game::stat_code::spirit)}});
+	great_heal["scale_percent_per"] = spirit_heal_rate;
+	const spell_tooltip_numbers mending = scan({great_heal});
+	check(mending.magnitude.scale_stat == game::stat_code::spirit && mending.magnitude.scale_floor == 0 &&
+	          mending.magnitude.scale_percent_per == spirit_heal_rate,
+	      "spell tooltip: the scaling columns ride through the projection exactly as authored");
+	const game::magnitude_range at_spirit_200 = game::scaled_band(mending.magnitude, spirit_200);
+	check(at_spirit_200.min == great_heal_min_at_spirit_200 && at_spirit_200.max == great_heal_max_at_spirit_200,
+	      "spell tooltip: Great Heal at Spirit 200 reads 109-291, the figure world.db 0113's table promises");
+	const game::magnitude_range at_spirit_0 = game::scaled_band(mending.magnitude, 0);
+	check(at_spirit_0.min == great_heal_min && at_spirit_0.max == great_heal_max,
+	      "spell tooltip: the same band at Spirit 0 reads exactly as authored, 12-32");
 
 	// --- AND THE KINDS THAT MUST NOT FEED IT ---
 	//
 	// `place_field` is the one that matters. Its own magnitude columns are unread by the resolver and 0 on
 	// every authored row, but a row CAN carry them, and quoting them would put a number on a field spell
 	// that nothing in the game ever applies.
-	const spell_tooltip_numbers status_only = scan_outcome_set(
+	const spell_tooltip_numbers status_only = scan(
 		{outcome(1, game::outcome_kind::apply_status, {{"duration_ms", 8000}, {"magnitude_min", 12}})});
-	check(!status_only.has_magnitude && status_only.magnitude_min == 0 && status_only.status_ms == 8000,
+	check(!status_only.has_magnitude && zero_band(status_only.magnitude) && status_only.status_ms == 8000,
 	      "spell tooltip: an `apply_status` magnitude is not the headline band, but its duration is read");
-	const spell_tooltip_numbers placer_only =
-		scan_outcome_set({band(1, game::outcome_kind::place_field, 99, 99, 0)});
-	check(!placer_only.has_magnitude && placer_only.magnitude_min == 0 && placer_only.magnitude_max == 0,
+	const spell_tooltip_numbers placer_only = scan({band(1, game::outcome_kind::place_field, 99, 99, 0)});
+	check(!placer_only.has_magnitude && zero_band(placer_only.magnitude),
 	      "spell tooltip: a `place_field` row's OWN magnitude is never the headline band");
+
+	// --- THE RIDER'S PER-TICK BAND, AND EVERY HALF OF ITS GATE (spells.md 4.74) ---
+	//
+	// Poison as Poison authors it - a ticking status, a magnitude, MAG-scaled - and then each way the gate must
+	// close: a status that never ticks, a row with no magnitude, a status the catalogue does not hold. Last, the
+	// one way it opens without the status's own interval: a row that authors its own tick_ms.
+	constexpr int rider_ms = 8000;
+	constexpr int venom_magnitude = 12;
+	const auto rider = [&outcome](int status_id, int magnitude_max, int tick_ms)
+	{
+		return outcome(1, game::outcome_kind::apply_status,
+		               {{"duration_ms", rider_ms},
+		                {"status_effect_id", status_id},
+		                {"magnitude_min", magnitude_max},
+		                {"magnitude_max", magnitude_max},
+		                {"tick_ms", tick_ms},
+		                {"scale_stat", static_cast<std::int64_t>(game::stat_code::magic)}});
+	};
+	const spell_tooltip_numbers venom = scan({rider(poison_id, venom_magnitude, 0)});
+	check(venom.status_ms == rider_ms && venom.status_tick.magnitude_max == venom_magnitude &&
+	          venom.status_tick.scale_stat == game::stat_code::magic,
+	      "spell tooltip: a ticking rider's magnitude rides as its per-tick band, scaling included");
+	check(zero_band(scan({rider(chill_id, venom_magnitude, 0)}).status_tick),
+	      "spell tooltip: a rider whose status never ticks quotes NO per-tick band, whatever magnitude it carries");
+	check(zero_band(scan({rider(poison_id, 0, 0)}).status_tick),
+	      "spell tooltip: a ticking rider with no magnitude_max quotes no per-tick band - it lands a magnitude of 0");
+	check(zero_band(scan_outcome_set({rider(poison_id, venom_magnitude, 0)}, empty_catalogue).status_tick),
+	      "spell tooltip: a rider naming a status the catalogue does not hold quotes no per-tick band");
+	check(scan({rider(chill_id, venom_magnitude, one_second_ms)}).status_tick.magnitude_max == venom_magnitude,
+	      "spell tooltip: a row's own tick_ms makes its rider periodic over a status that does not tick");
+	const game::magnitude_range venom_ticks = game::status_tick_range(venom.status_tick, 0);
+	check(venom_ticks.min == game::status_tick_roll_min && venom_ticks.max == venom_magnitude,
+	      "spell tooltip: an unscaled venom of 12 ticks for 1 to 12, the tick floor to the magnitude");
 
 	// --- FIRST-WINS, BY ORDINAL, ACROSS KINDS ---
 	//
 	// Both directions, because a rule that only ever sees damage-then-heal would also be satisfied by
 	// "damage always wins" - which is the rule that was rejected.
 	const spell_tooltip_numbers heal_first =
-		scan_outcome_set({band(1, game::outcome_kind::heal, 4, 12, 0),
-		                  band(2, game::outcome_kind::damage, 30, 40, 0)});
-	check(heal_first.magnitude_min == 4 && heal_first.magnitude_max == 12,
+		scan({band(1, game::outcome_kind::heal, 4, 12, 0), band(2, game::outcome_kind::damage, 30, 40, 0)});
+	check(heal_first.magnitude.magnitude_min == 4 && heal_first.magnitude.magnitude_max == 12,
 	      "spell tooltip: a heal at the lower ordinal wins over a damage row below it");
 	const spell_tooltip_numbers damage_first =
-		scan_outcome_set({band(1, game::outcome_kind::damage, 30, 40, 0),
-		                  band(2, game::outcome_kind::heal, 4, 12, 0)});
-	check(damage_first.magnitude_min == 30 && damage_first.magnitude_max == 40,
+		scan({band(1, game::outcome_kind::damage, 30, 40, 0), band(2, game::outcome_kind::heal, 4, 12, 0)});
+	check(damage_first.magnitude.magnitude_min == 30 && damage_first.magnitude.magnitude_max == 40,
 	      "spell tooltip: a damage row at the lower ordinal wins over a heal below it");
 	// The rows handed over in DESCENDING ordinal. "First" has to mean the table's first, not the caller's,
 	// or the answer would depend on the order SQLite happened to return - which no test of a sorted input
 	// can see.
 	const spell_tooltip_numbers unordered =
-		scan_outcome_set({band(2, game::outcome_kind::heal, 4, 12, 0),
-		                  band(1, game::outcome_kind::damage, 30, 40, 0)});
-	check(unordered.magnitude_min == 30,
+		scan({band(2, game::outcome_kind::heal, 4, 12, 0), band(1, game::outcome_kind::damage, 30, 40, 0)});
+	check(unordered.magnitude.magnitude_min == 30,
 	      "spell tooltip: the walk orders by `ordinal`, so the caller's row order cannot change it");
 
 	// --- THE ONE HOP, WHICH IS THE WHOLE SECOND HALF OF THIS TEST ---
 	//
-	// Poison Cloud's exact authored shape (world.db 0094): its own set holds ONE place_field row with a
-	// 30 s lifetime naming a payload set; the payload holds the 1-6 band a body in the cloud takes each
-	// tick plus the 8 s venom it leaves behind. Four numbers that a careless read confuses pairwise, so
-	// each is asserted against the wrong one it would be mistaken for.
-	constexpr int spell_set = 37;
-	constexpr int payload_set = 43;
+	// TWO AUTHORED SHAPES AFTER world.db 0113, because the hop now carries two different things. Poison Cloud's
+	// payload is NOTHING BUT its venom - the cloud is the applicator and the status is the damage - so it has a
+	// rider and no band at all. Fire Wall's payload strikes AND burns. Each placing row carries a 30 s lifetime
+	// and its own unread 99, and every number below is asserted against the one it could be mistaken for.
+	constexpr int cloud_spell_set = 37;
+	constexpr int cloud_payload_set = 43;
+	constexpr int wall_spell_set = 35;
+	constexpr int wall_payload_set = 41;
 	constexpr int field_lifetime_ms = 30000;
-	constexpr int venom_ms = 8000;
+	constexpr int burn_magnitude = 10;
+	constexpr int wall_strike_min = 1;
+	constexpr int wall_strike_max = 6;
+	const auto placer = [&outcome](int payload_set)
+	{
+		return outcome(1, game::outcome_kind::place_field,
+		               {{"duration_ms", field_lifetime_ms},
+		                {"tick_ms", one_second_ms},
+		                {"field_shape", 1},
+		                {"field_outcome_set_id", payload_set},
+		                {"magnitude_min", 99},
+		                {"magnitude_max", 99}});
+	};
+	hb::shared::db::row wall_burn = rider(burn_id, burn_magnitude, 0);
+	wall_burn["ordinal"] = static_cast<std::int64_t>(2);
 	std::map<int, std::vector<hb::shared::db::row>> authored;
-	authored[spell_set] = {outcome(1, game::outcome_kind::place_field,
-	                               {{"duration_ms", field_lifetime_ms},
-	                                {"tick_ms", 1000},
-	                                {"field_shape", 1},
-	                                {"field_outcome_set_id", payload_set},
-	                                {"magnitude_min", 99},
-	                                {"magnitude_max", 99}})};
-	authored[payload_set] = {band(1, game::outcome_kind::damage, 1, 6, 0),
-	                         outcome(2, game::outcome_kind::apply_status, {{"duration_ms", venom_ms}})};
-	const std::unordered_map<int, spell_tooltip_numbers> projected = project_spell_tooltips(authored);
-	const spell_tooltip_numbers& cloud = projected.at(spell_set);
+	authored[cloud_spell_set] = {placer(cloud_payload_set)};
+	authored[cloud_payload_set] = {rider(poison_id, venom_magnitude, 0)};
+	authored[wall_spell_set] = {placer(wall_payload_set)};
+	authored[wall_payload_set] = {band(1, game::outcome_kind::damage, wall_strike_min, wall_strike_max, 0),
+	                              wall_burn};
+	const std::unordered_map<int, spell_tooltip_numbers> projected =
+		project_spell_tooltips(authored, shipped_ticks);
+	const spell_tooltip_numbers& cloud = projected.at(cloud_spell_set);
 	check(cloud.has_field && cloud.field_duration_ms == field_lifetime_ms,
 	      "spell tooltip: the field's LIFETIME is the place_field row's own duration_ms");
-	check(cloud.field_damage_min == 1 && cloud.field_damage_max == 6,
-	      "spell tooltip: the field band is the PAYLOAD set's, not the placing row's own 99");
-	check(cloud.status_ms == 0,
-	      "spell tooltip: the payload's 8 s venom is not the placing spell's status duration");
-	check(cloud.field_duration_ms != venom_ms,
+	check(zero_band(cloud.field_magnitude),
+	      "spell tooltip: a cloud whose payload only poisons has NO field band, so {field_damage_*} binds nothing");
+	check(cloud.field_status_ms == rider_ms && cloud.field_status_tick.magnitude_max == venom_magnitude,
+	      "spell tooltip: the cloud's venom travels the hop - its duration and its per-tick band both");
+	check(cloud.status_ms == 0 && zero_band(cloud.status_tick),
+	      "spell tooltip: the payload's venom is not the placing spell's OWN status, so {status_duration} stays "
+	      "unbound on a field spell");
+	check(cloud.field_duration_ms != cloud.field_status_ms,
 	      "spell tooltip: the 30 s lifetime and the 8 s venom are never the same number");
-	check(!cloud.has_magnitude && cloud.magnitude_min == 0 && cloud.magnitude_max == 0,
-	      "spell tooltip: a field spell's headline band stays 0, so {damage_min} binds only per-cast");
+	check(!cloud.has_magnitude && zero_band(cloud.magnitude),
+	      "spell tooltip: a field spell's headline band stays zero, so {damage_min} binds only per-cast");
+	const spell_tooltip_numbers& wall = projected.at(wall_spell_set);
+	check(wall.field_magnitude.magnitude_min == wall_strike_min && wall.field_magnitude.magnitude_max == wall_strike_max,
+	      "spell tooltip: a wall's field band is the PAYLOAD set's strike, not the placing row's own 99");
+	check(wall.field_status_ms == rider_ms && wall.field_status_tick.magnitude_max == burn_magnitude,
+	      "spell tooltip: a wall that strikes AND burns carries both - its strike band and its burn's tick band");
 
 	// THE REFERENCE POINTS BOTH WAYS, which is what makes the two passes necessary. A payload set with a
 	// HIGHER id than the set naming it is walked after it, so a single-pass projection would copy a band
-	// that had not been scanned yet - and would silently answer 0.
+	// that had not been scanned yet - and would silently answer 0. The rider rides both directions too.
+	hb::shared::db::row second_rider = rider(poison_id, venom_magnitude, 0);
+	second_rider["ordinal"] = static_cast<std::int64_t>(2);
 	std::map<int, std::vector<hb::shared::db::row>> backward;
 	backward[9] = {outcome(1, game::outcome_kind::place_field,
 	                       {{"duration_ms", 12000}, {"field_shape", 1}, {"field_outcome_set_id", 2}})};
-	backward[2] = {band(1, game::outcome_kind::damage, 2, 8, 0)};
+	backward[2] = {band(1, game::outcome_kind::damage, 2, 8, 0), second_rider};
 	const std::unordered_map<int, spell_tooltip_numbers> resolved_backward =
-		project_spell_tooltips(backward);
-	check(resolved_backward.at(9).field_damage_min == 2 && resolved_backward.at(9).field_damage_max == 8,
-	      "spell tooltip: a payload set with a LOWER id than its placer resolves");
+		project_spell_tooltips(backward, shipped_ticks);
+	check(resolved_backward.at(9).field_magnitude.magnitude_min == 2 &&
+	          resolved_backward.at(9).field_magnitude.magnitude_max == 8 &&
+	          resolved_backward.at(9).field_status_tick.magnitude_max == venom_magnitude,
+	      "spell tooltip: a payload set with a LOWER id than its placer resolves, band and rider");
 	std::map<int, std::vector<hb::shared::db::row>> forward;
 	forward[2] = {outcome(1, game::outcome_kind::place_field,
 	                      {{"duration_ms", 12000}, {"field_shape", 1}, {"field_outcome_set_id", 9}})};
-	forward[9] = {band(1, game::outcome_kind::damage, 2, 8, 0)};
-	const std::unordered_map<int, spell_tooltip_numbers> resolved_forward = project_spell_tooltips(forward);
-	check(resolved_forward.at(2).field_damage_min == 2 && resolved_forward.at(2).field_damage_max == 8,
+	forward[9] = {band(1, game::outcome_kind::damage, 2, 8, 0), second_rider};
+	const std::unordered_map<int, spell_tooltip_numbers> resolved_forward =
+		project_spell_tooltips(forward, shipped_ticks);
+	check(resolved_forward.at(2).field_magnitude.magnitude_min == 2 &&
+	          resolved_forward.at(2).field_magnitude.magnitude_max == 8 &&
+	          resolved_forward.at(2).field_status_tick.magnitude_max == venom_magnitude,
 	      "spell tooltip: a payload set with a HIGHER id than its placer resolves (the two-pass case)");
 
 	// A DANGLING REFERENCE. The boot validator drops such a row with a warning, so the cache must simply
@@ -1196,39 +1372,72 @@ bool cache_service::self_test_spell_tooltip_projection()
 	dangling[1] = {outcome(1, game::outcome_kind::place_field,
 	                       {{"duration_ms", 5000}, {"field_shape", 1}, {"field_outcome_set_id", 404}})};
 	const std::unordered_map<int, spell_tooltip_numbers> resolved_dangling =
-		project_spell_tooltips(dangling);
+		project_spell_tooltips(dangling, shipped_ticks);
 	const spell_tooltip_numbers& orphan = resolved_dangling.at(1);
-	check(orphan.field_damage_min == 0 && orphan.field_damage_max == 0 && orphan.field_duration_ms == 5000,
+	check(zero_band(orphan.field_magnitude) && zero_band(orphan.field_status_tick) && orphan.field_status_ms == 0 &&
+	          orphan.field_duration_ms == 5000,
 	      "spell tooltip: a payload reference to a set that is not there yields no band and no crash");
 
 	// --- THE LAST HOP: THE BYTES A CLIENT ACTUALLY PARSES ---
 	//
-	// The three field numbers are APPENDED, so this pins them at their real offsets and asserts the row's
-	// exact byte count. The count is the number the other side must parse and is written down here for the
-	// same reason the status blob's is: on 2026-09-08 a widening that landed on one side only ran the
-	// reader off the end, parse returned {}, and a catalogue went to zero rows with no error anywhere. A
-	// round trip alone cannot see that, because both halves of it move together.
+	// The tail from tick_interval_ms onward was REWRITTEN on 2026-09-10 - four bands and a second rider duration -
+	// so this pins every band at its real offset and asserts the row's exact byte count. The count is the number
+	// the other side must parse, written down for the reason the status blob's is: on 2026-09-08 a widening that
+	// landed on one side only ran the reader off the end, parse returned {}, and a catalogue went to zero rows
+	// with no error anywhere. A round trip alone cannot see that, because both halves of it move together.
+	//
+	// EVERY BAND IS DISTINCT, so a reader that swapped two bands - or read one field of a band out of order - fails
+	// the comparison instead of reading back an identical neighbour. And the rate is not a finite binary fraction,
+	// so only a bit-exact encoding survives the equality below.
+	const auto distinct_band = [spirit_heal_rate](int seed)
+	{
+		game::magnitude_band made;
+		made.magnitude_min = seed;
+		made.magnitude_max = seed + 1;
+		made.magnitude_bonus = seed + 2;
+		made.scale_stat = game::stat_code::spirit;
+		made.scale_floor = seed + 3;
+		made.scale_percent_per = spirit_heal_rate + seed;
+		return made;
+	};
+	const auto same_band = [](const game::magnitude_band& a, const game::magnitude_band& b)
+	{
+		return a.magnitude_min == b.magnitude_min && a.magnitude_max == b.magnitude_max &&
+		       a.magnitude_bonus == b.magnitude_bonus && a.scale_stat == b.scale_stat &&
+		       a.scale_floor == b.scale_floor && a.scale_percent_per == b.scale_percent_per;
+	};
+	constexpr int headline_seed = 11;
+	constexpr int status_tick_seed = 21;
+	constexpr int field_seed = 31;
+	constexpr int field_tick_seed = 41;
 	spell_cache_row wire;
 	wire.id = 37;
 	wire.spell_name = "poison_cloud";
 	wire.display_id = "fog_green";
-	wire.tooltip_damage_min = 11;
-	wire.tooltip_damage_max = 22;
+	wire.tooltip_magnitude = distinct_band(headline_seed);
 	wire.tooltip_status_ms = 4000;
+	wire.tooltip_status_tick = distinct_band(status_tick_seed);
 	wire.tooltip_field_duration_ms = field_lifetime_ms;
-	wire.tooltip_field_damage_min = 1;
-	wire.tooltip_field_damage_max = 6;
+	wire.tooltip_field_magnitude = distinct_band(field_seed);
+	wire.tooltip_field_status_ms = rider_ms;
+	wire.tooltip_field_status_tick = distinct_band(field_tick_seed);
 	wire.circle = 5;
 	wire.tick_count = 1;
 	const std::vector<std::uint8_t> blob = serialize_spells_blob({wire});
-	// u16 row count, then per row: 21 u16 (id + the eight requirement/classification fields + the eleven
-	// timing/geometry fields + tooltip_status_ms), two length-prefixed strings, 6 i32 (mana, learn, the
-	// headline pair, the field pair) and 1 u32 (the field lifetime).
-	constexpr std::size_t row_u16_count = 21;
-	constexpr std::size_t row_i32_count = 6;
+	// u16 row count, then per row: 22 u16 (id, the eight requirement/classification fields, the eleven
+	// timing/geometry fields and the two status durations), two length-prefixed strings, 2 i32 (mana, learn),
+	// 1 u32 (the field lifetime) and 4 bands. A band is 4 i32 (min, max, bonus, floor), a u16 and a u64.
+	constexpr std::size_t row_u16_count = 22;
+	constexpr std::size_t row_i32_count = 2;
+	constexpr std::size_t row_band_count = 4;
+	constexpr std::size_t band_i32_count = 4;
+	constexpr std::size_t documented_band_bytes = 26;
+	constexpr std::size_t band_bytes =
+		band_i32_count * sizeof(std::int32_t) + sizeof(std::uint16_t) + sizeof(std::uint64_t);
+	check(band_bytes == documented_band_bytes, "spell blob: one magnitude_band is the 26 bytes protocol.h documents");
 	const std::size_t expected_bytes = sizeof(std::uint16_t) + row_u16_count * sizeof(std::uint16_t) +
 	                                   row_i32_count * sizeof(std::int32_t) + sizeof(std::uint32_t) +
-	                                   sizeof(std::uint16_t) + wire.spell_name.size() +
+	                                   row_band_count * band_bytes + sizeof(std::uint16_t) + wire.spell_name.size() +
 	                                   sizeof(std::uint16_t) + wire.display_id.size();
 	check(blob.size() == expected_bytes,
 	      "spell blob: one row is exactly the byte layout the client must parse");
@@ -1236,17 +1445,19 @@ bool cache_service::self_test_spell_tooltip_projection()
 	check(parsed.size() == 1, "spell blob: one row in, one row out");
 	if (parsed.size() == 1)
 	{
-		check(parsed.front().tooltip_field_duration_ms == wire.tooltip_field_duration_ms &&
-		          parsed.front().tooltip_field_damage_min == wire.tooltip_field_damage_min &&
-		          parsed.front().tooltip_field_damage_max == wire.tooltip_field_damage_max,
-		      "spell blob: all three field tooltip numbers survive the round trip");
-		check(parsed.front().id == wire.id && parsed.front().spell_name == wire.spell_name &&
-		          parsed.front().display_id == wire.display_id && parsed.front().circle == wire.circle &&
-		          parsed.front().tick_count == wire.tick_count &&
-		          parsed.front().tooltip_damage_min == wire.tooltip_damage_min &&
-		          parsed.front().tooltip_damage_max == wire.tooltip_damage_max &&
-		          parsed.front().tooltip_status_ms == wire.tooltip_status_ms,
-		      "spell blob: every field ahead of the three keeps the offset it had");
+		const spell_cache_row& back = parsed.front();
+		check(same_band(back.tooltip_magnitude, wire.tooltip_magnitude) &&
+		          same_band(back.tooltip_status_tick, wire.tooltip_status_tick) &&
+		          same_band(back.tooltip_field_magnitude, wire.tooltip_field_magnitude) &&
+		          same_band(back.tooltip_field_status_tick, wire.tooltip_field_status_tick),
+		      "spell blob: all four tooltip bands survive the round trip field for field, the rate bit-exact");
+		check(back.tooltip_status_ms == wire.tooltip_status_ms &&
+		          back.tooltip_field_duration_ms == wire.tooltip_field_duration_ms &&
+		          back.tooltip_field_status_ms == wire.tooltip_field_status_ms,
+		      "spell blob: the three durations between the bands keep their places");
+		check(back.id == wire.id && back.spell_name == wire.spell_name && back.display_id == wire.display_id &&
+		          back.circle == wire.circle && back.tick_count == wire.tick_count,
+		      "spell blob: every field ahead of the tooltip bands keeps the offset it had");
 	}
 
 	return check.ok();

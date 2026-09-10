@@ -1,6 +1,7 @@
 #pragma once
 
 #include "shared/game/appearance.h"
+#include "shared/game/spell_magnitude.h"
 #include "shared/net/message.h"
 
 #include <array>
@@ -1273,13 +1274,20 @@ struct item_cache_row
 // the spell book row, its tooltip and its ground preview, and to pace its own wind-up - and NOTHING it
 // could lie about. Sorted by id in the blob (see serialize_spells_blob).
 //
-// Three things are deliberately ABSENT (design/plans/spells.md 4.32): splash magnitudes, the caster-stat
-// scaling, the permission columns and retarget_each_tick. The client has no use for them and no authority
-// over them, and shipping them would only give a modified client something to lie about.
+// WHAT IS DELIBERATELY ABSENT (design/plans/spells.md 4.32): splash magnitudes, the permission columns and
+// retarget_each_tick. The client has no use for them and no authority over them, and shipping them would only
+// give a modified client something to lie about.
 //
-// The three tooltip numbers are RESOLVED SERVER-SIDE from the spell's outcome set at cache-build time, so
-// the client gets what it must display without ever seeing an outcome row. They are TOTALS a player sees
-// (magnitude + bonus), not the bare roll, because that is what a tooltip means.
+// THE CASTER-STAT SCALING WAS ON THAT LIST AND IS NOT ANY MORE (spells.md 4.74; user, 2026-09-10: a tooltip
+// shows the READER'S OWN range). A number that is the same for every reader cannot be the number any reader
+// gets once a stat scales it - Great Heal's row read 12-32 while a Spirit-200 caster healed 109-291 - so each
+// quoted band now rides as its AUTHORED INPUTS (hb::shared::game::magnitude_band) and the client computes it
+// against the viewer's own stats with the same shared function the server rolls with. It leaks nothing a
+// player cannot measure by casting the spell twice at two stat values.
+//
+// WHICH ROW A TOKEN QUOTES is still RESOLVED SERVER-SIDE at cache-build time - and for a field spell, which SET
+// that row lives on - so the client never sees an outcome row. The full contract, field by field and token by
+// token, is the block above the tooltip fields at the end of this struct.
 //
 // TRAP, and it is a real one: `area_x_tiles`/`area_y_tiles` here are the CLIENT'S ground-preview footprint
 // (half-extents, so 3/3 previews as 7x7). The RESOLVER reads spell_outcomes.radius, which never reaches
@@ -1292,7 +1300,9 @@ struct spell_cache_row
 	std::uint16_t behaviour = 0;      // spell_behaviour: 0 here means the client cannot render it at all
 	std::uint16_t target_kind = 0;    // spell_target: decides the cursor and what a click means
 	std::uint16_t area_shape = 0;     // spell_area: decides the ground preview under the cursor
-	// damage_element: tints the book row and the damage number. 0 IS MAGIC, a real element, not "no element"
+	// damage_element: tints the BOOK ROW, and nothing else. The number a spell's hit draws takes its ink from
+	// spell_hit.element, which every hit carries, and never from this field (the client agent found this comment
+	// claiming both, 2026-09-10). 0 IS MAGIC, a real element, not "no element"
 	// (spells.md 4.73b renamed the codes and moved none of them). DERIVED by the server from the spell's
 	// declared damage types on a world.db at 0112 or later (shared/game/damage.h display_element_of), and read
 	// from `spells.element` only below that - so thirteen spells that arrived as air, earth or water now arrive
@@ -1332,55 +1342,100 @@ struct spell_cache_row
 	std::uint16_t line_width_tiles = 0;  // half-extent across the corridor (1 -> 3 wide)
 	std::uint16_t tick_count = 0;       // how many resolutions one cast produces (1 = the 1999 instant)
 	std::uint16_t tick_interval_ms = 0;
-	// THE HEADLINE MAGNITUDE BAND, AND THE NAME IS HISTORICAL. It is filled from the FIRST
-	// magnitude-bearing outcome in the set, in `ordinal` order, across FOUR kinds - `damage`, `heal`,
-	// `restore_pool` and `drain_pool` - with `magnitude_bonus` already folded in. So on Heal it is health
-	// restored, on Stamina Recovery stamina restored, and on Stamina Drain stamina taken; it is a
-	// MAGNITUDE, and only the commonest case is damage.
+	// --- THE TOOLTIP BANDS: WHAT RIDES, AND WHAT THE CLIENT MUST COMPUTE (design/plans/spells.md 4.74) ---
 	//
-	// WHY THE FIELD IS STILL CALLED `damage`. Until 2026-09-08 only `damage` fed it, which left five
-	// authored spells (Heal, Great Heal, Stamina Recovery, Great Stamina Recovery, Stamina Drain) with no
-	// number a description could quote - world.db 0059 recorded that gap and wrote them as prose because
-	// of it. Widening the fill needed no wire change and no schema change; RENAMING the pair would need
-	// the client's two reads changed in the same breath, and the token a description author writes
-	// ({damage_min} / {damage_max}, in 24 live descriptions) would still say "damage" afterwards. So the
-	// comment carries the meaning instead of the identifier, deliberately.
+	// THIS BLOCK IS THE CONTRACT. On 2026-09-10 it replaced four pre-computed numbers - tooltip_damage_min/max
+	// and tooltip_field_damage_min/max, which carried the UNSCALED range with the bonus already folded in - so the
+	// layout is NEW FROM tick_interval_ms ONWARD. A client parsing the old layout runs its reader off the end, and
+	// parse_spells_blob answers {}: an empty spell book with no error anywhere. Both binaries ship together.
 	//
-	// FIRST-WINS IS THE PRECEDENCE RULE. A set with both a `damage` row and a `heal` row shows whichever
-	// sits at the lower `ordinal`; the author chooses by ordering the rows. "Damage always wins" was
-	// rejected because it makes `ordinal` stop meaning what it says for one special case, and a single
-	// sentence cannot quote two bands anyway.
+	// WIRE ORDER, immediately after tick_interval_ms:
 	//
-	// PRE-SCALING ON PURPOSE, like every number here: the cache cannot know the reader's MAG, so a scaled
-	// figure would be a lie to every character but one.
-	std::int32_t tooltip_damage_min = 0;
-	std::int32_t tooltip_damage_max = 0;
-	std::uint16_t tooltip_status_ms = 0; // first `apply_status` outcome's duration_ms (0 = no status)
-	// --- WHAT A PERSISTENT GROUND FIELD'S DESCRIPTION NEEDS (world.db 0093/0094; ground_fields.md 7) ---
+	//     tooltip_magnitude            magnitude_band   (26 bytes)
+	//     tooltip_status_ms            u16
+	//     tooltip_status_tick          magnitude_band   (26 bytes)
+	//     tooltip_field_duration_ms    u32
+	//     tooltip_field_magnitude      magnitude_band   (26 bytes)
+	//     tooltip_field_status_ms      u16
+	//     tooltip_field_status_tick    magnitude_band   (26 bytes)
 	//
-	// APPENDED, so every field above keeps the offset it had. All three are 0 on a spell that places no
-	// field, which is every spell but the six type-14s.
+	// ONE magnitude_band ON THE WIRE, little-endian like everything else, in this order:
 	//
-	// THEY EXIST BECAUSE THE THREE NUMBERS ARE ONE HOP AWAY FROM THE PAIR ABOVE. A field spell's own
-	// outcome set holds a single `place_field` row carrying no magnitude at all - the lifetime is on that
-	// row, and the band a player standing in the field takes is on the SEPARATE set it names through
-	// `field_outcome_set_id`. 0094 section 9 measured exactly that, found tooltip_damage_max 0 for all six,
-	// and wrote every number into the prose as a literal instead ("thirty seconds", "1 to 6 ... every
-	// second"), reporting the cache following the reference as the server change that would undo the need.
-	// This is that change.
+	//     i32  magnitude_min       the authored roll range, UNSCALED
+	//     i32  magnitude_max
+	//     i32  magnitude_bonus     NOT folded into the range: it is added after scaling
+	//     u16  scale_stat          hb::shared::game::stat_code (0 = none)
+	//     i32  scale_floor
+	//     u64  scale_percent_per   the IEEE-754 binary64 BIT PATTERN (std::bit_cast), so the client holds the
+	//                              exact double the server rolls with. A decimal or fixed-point encoding would
+	//                              round, and a tooltip one point off the roll is the bug this contract closes.
 	//
-	// THE UNIT IS PER TICK, NOT PER CAST, which is why they are not folded into the pair above. Every
-	// authored field ticks at 1000 ms, so per tick reads as per second today, and the cadence itself
-	// deliberately does NOT ride: world.db 0078 refused a {tick_interval} token as "a transform, not a
-	// column" and 0102 replaced the two that existed with a measured literal. A description states the
-	// cadence in prose, measured from the row, exactly as poison's and burn's do.
+	// WHAT THE CLIENT COMPUTES. `stats` is the viewer's seven primary stats exactly as the server last sent them -
+	// the character_stat_count array on world entry and on every stat update, str vit dex int mag spi agi. That
+	// array IS what the server scales on: a cast snapshots session.stats at release, a field at placement, and
+	// to_wire_stats sends that same struct. Nothing modifies a stat today; the day gear or a status does, both
+	// sides move together or this contract breaks. For each band B:
 	//
-	// THE FOOTPRINT DELIBERATELY DOES NOT RIDE EITHER - not field_width, not field_height. The SQL agent's
-	// reasoning, kept because it is the whole argument: the shape is on the ground the moment the field
-	// lands, and a token would only let "five paces long" survive longer than the tuning that made it true.
-	std::uint32_t tooltip_field_duration_ms = 0; // the `place_field` row's own duration_ms = the LIFETIME
-	std::int32_t tooltip_field_damage_min = 0;   // the PAYLOAD set's headline band, applied at each tick
-	std::int32_t tooltip_field_damage_max = 0;
+	//     S = hb::shared::game::primary_stat_of(B.scale_stat, stats)
+	//
+	//     {damage_min} {damage_max}                   game::scaled_band(tooltip_magnitude, S)           .min .max
+	//     {status_duration}                           tooltip_status_ms, as before
+	//     {status_tick_min} {status_tick_max}         game::status_tick_range(tooltip_status_tick, S)   .min .max
+	//     {field_duration}                            tooltip_field_duration_ms, as before
+	//     {field_damage_min} {field_damage_max}       game::scaled_band(tooltip_field_magnitude, S)     .min .max
+	//     {field_status_duration}                     tooltip_field_status_ms
+	//     {field_status_tick_min} {field_status_tick_max}
+	//                                                 game::status_tick_range(tooltip_field_status_tick, S)
+	//                                                                                                   .min .max
+	//
+	// Both functions live in shared/game/spell_magnitude.h and are what the server's roll calls - never
+	// reimplement them. Bind each PAIR only when its computed .max is above 0, and each duration only when it is
+	// above 0, exactly as the book gated the old fields: an unbound token prints verbatim, which is the visible
+	// failure the house rule wants instead of a 0 that reads as content. Recompute whenever the viewer's stats
+	// change - a band is inputs, never a cached number.
+	//
+	// WHICH ROW EACH BAND IS READ FROM (the server resolves it at cache-build time):
+	//
+	//   tooltip_magnitude          THE HEADLINE BAND: the spell's own set's first row, by `ordinal`, of the four
+	//                              magnitude kinds - `damage`, `heal`, `restore_pool`, `drain_pool`. On Heal it
+	//                              is health restored and on Stamina Drain stamina taken: a MAGNITUDE, still
+	//                              quoted as {damage_*} only because 24 live descriptions already say so.
+	//                              FIRST-WINS is the precedence rule, and the author chooses by ordering rows.
+	//   tooltip_status_ms          the spell's own set's first `apply_status` row's duration_ms, clamped to u16.
+	//   tooltip_status_tick        THAT SAME `apply_status` row's magnitude, so {status_duration} and
+	//                              {status_tick_*} always describe one status - and ONLY when that status is
+	//                              periodic (the row's tick_ms, else the status's default_tick_ms, above 0) and
+	//                              the row authors a magnitude_max above 0, the gate both resolvers apply before
+	//                              a status carries any magnitude at all. Otherwise every field is 0 and
+	//                              scale_stat is none. Today: Poison 12, Mass Poison 18, and the burn 10 on Mass
+	//                              Fire Strike and Meteor Strike.
+	//   tooltip_field_duration_ms  the `place_field` row's own duration_ms: the field's LIFETIME.
+	//   tooltip_field_magnitude    the headline band of the PAYLOAD set that row names (field_outcome_set_id), by
+	//                              the same four-kind first-wins rule.
+	//   tooltip_field_status_ms    the payload set's first `apply_status` row's duration_ms: the rider a field
+	//                              leaves on whoever stands in it, clamped to u16. {status_duration} cannot reach
+	//                              it, because a field spell's own set holds nothing but its `place_field` row.
+	//   tooltip_field_status_tick  that payload rider's magnitude, under the same periodic gate as
+	//                              tooltip_status_tick. Today: Poison Cloud 12, Cloud Kill 18, and the burn 10 on
+	//                              Fire Wall and Fire Field.
+	//
+	// THE UNITS DIFFER, WHICH IS WHY THE FIELD BANDS ARE SEPARATE. The headline band is per CAST; the field band
+	// and both tick bands are per TICK. Every authored field and periodic status ticks at 1000 ms, so per tick
+	// reads as per second today - and the cadence deliberately does NOT ride: world.db 0078 refused a
+	// {tick_interval} token as "a transform, not a column", so a description states the cadence in prose.
+	//
+	// THE APPLIER'S SIDE ONLY. A band is what the applier's stats buy. The victim's wards, poison's
+	// damage_floor_hp and the occupancy graze all reduce what lands, and none is a property of the spell.
+	//
+	// THE FOOTPRINT STILL DOES NOT RIDE for a field - not field_width, not field_height. The shape is on the
+	// ground the moment the field lands, and a token would only let "five paces long" outlive the tuning.
+	hb::shared::game::magnitude_band tooltip_magnitude;
+	std::uint16_t tooltip_status_ms = 0;
+	hb::shared::game::magnitude_band tooltip_status_tick;
+	std::uint32_t tooltip_field_duration_ms = 0;
+	hb::shared::game::magnitude_band tooltip_field_magnitude;
+	std::uint16_t tooltip_field_status_ms = 0;
+	hb::shared::game::magnitude_band tooltip_field_status_tick;
 };
 
 // One creature TEMPLATE as the client cache carries it (cache_resource::creatures): enough to resolve a

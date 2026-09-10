@@ -203,7 +203,16 @@ struct remote_entity
 	// It lives on the entity for the same reason last_animation_step does - see that note: object ids are
 	// recycled, so a side map keyed by one outlives its entity and a new entity inheriting a retired id
 	// would inherit a half-faded tint with it. Here the fade dies with the record, exactly like the aura.
+	//
+	// TWO FADES, ONE PER LAYER (status_body_layer, spells.md 4.76): the winning TREATMENT, and the VEIL
+	// Invisibility lays over it. Two because the layers arrive, hold and ebb on their own clocks - an
+	// invisibility that breaks must dissolve back to a body that is still berserk, not blink its glow.
+	// BOTH DIE WITH THIS RECORD, and that is the whole of the conceal hand-off: when the server stops
+	// streaming this entity to a viewer, entity_vanished erases the record in the same pump, and every
+	// status visual - treatment, veil, aura, static and light - is gathered per frame off the live map, so
+	// none of them can outlive the body.
 	status_overlay_fade status_fade;
+	status_overlay_fade status_veil_fade;
 	// Bumped on every entity_status_effects for this entity. The fade re-seeds its countdown copy from
 	// the message when this moves, which is the only thing that distinguishes "the server just told us
 	// 4 s remain" from "we have been counting down locally for 4 s". See status_overlay_fade.
@@ -447,8 +456,14 @@ private:
 		// HOW SOLID THE ENTITY IS DRAWN, already resolved through the fade (spells.md 4.50 item 20).
 		// opaque_body_alpha is "untouched", which is every renderable that is not an entity and every
 		// entity carrying no translucent status. It MULTIPLIES with the corpse fade rather than replacing
-		// it, so an invisible player who dies still fades out to nothing.
+		// it, so an invisible player who dies still fades out to nothing. Since 4.76 it is BOTH layers'
+		// alphas multiplied - the winning treatment's own (no record authors one today) and the veil's.
 		std::uint8_t status_body_alpha = opaque_body_alpha;
+		// THE VEIL'S SHARE OF THAT, alone - the translucency the Invisibility layer contributes, shimmer
+		// included. Carried apart because it is the one translucency that also scales the TREATMENT: the veil
+		// dissolves the treated body as a whole, where a treatment's own body_alpha deliberately does not
+		// (resolve_status_body, and the body draw). opaque_body_alpha on every entity with no veil.
+		std::uint8_t status_veil_alpha = opaque_body_alpha;
 	};
 
 	// THE STATUS AURA: a looping ring under an entity for as long as the server says the status is on it
@@ -568,16 +583,18 @@ private:
 	// is cut by the same depth compare the lit effects' cores use.
 	void draw_status_statics(renderer& target, double extra_seconds, bool depth_lit_wanted,
 	                         int depth_view_tile_y);
-	// ONE ENTITY'S OVERLAY FADE, advanced by this frame (spells.md 4.47). It resolves the status set to a
-	// single colour - each status goes id -> content cache -> internal_name -> statuses.json, and the
-	// HIGHEST PRIORITY present wins outright, because flat colours do not blend and two laid over one
-	// another read as neither status - then eases `fade.level` toward it. The cache lookup is what makes
+	// ONE ENTITY'S OVERLAY FADE ON ONE LAYER, advanced by this frame (spells.md 4.47, 4.76). It resolves the
+	// status set to a single record on `layer` - each status goes id -> content cache -> internal_name ->
+	// statuses.json, a record on the other layer is skipped, and the HIGHEST PRIORITY left wins outright,
+	// because flat colours do not blend and two laid over one another read as neither status - then eases
+	// `fade.level` toward it. It is called once per layer per entity, so the veil (Invisibility) and the
+	// winning treatment (Berserk, say) each hold a fade of their own. The cache lookup is what makes
 	// any of it resolvable: the wire carries a bare integer and nothing else can say what it is.
 	// `revision` is the entity's statuses_revision, which is how the countdown copy knows a fresh
 	// remaining_ms has arrived rather than continuing to age the one it had.
 	void advance_status_overlay(std::span<const hb::shared::net::active_status_entry> statuses,
 	                            std::uint32_t revision,
-	                            std::chrono::steady_clock::time_point received_at,
+	                            std::chrono::steady_clock::time_point received_at, status_body_layer layer,
 	                            status_overlay_fade& fade, double step_seconds) const;
 	// The colour that fade paints RIGHT NOW - the held overlay with its alpha scaled by `level`. Alpha 0
 	// means "draw nothing", which is both "no status" and "the ebb has finished".
@@ -592,6 +609,11 @@ private:
 	// instead of the body blinking to translucent the instant the status lands (spells.md 4.50 item 20).
 	// Returns opaque_body_alpha whenever no translucent status is on the entity, which is the common case.
 	[[nodiscard]] static std::uint8_t status_body_alpha_of(const status_overlay_fade& fade);
+	// ONE BODY'S TWO LAYERS, resolved on to its draw item (spells.md 4.76): the treatment's colour, model and
+	// offsets, a shadow either layer can take away, and a body alpha that is both layers' multiplied - with
+	// the veil's share carried apart, because it is the one translucency that scales the treatment too.
+	static void resolve_status_body(draw_item& item, const status_overlay_fade& treatment,
+	                                const status_overlay_fade& veil);
 	// THE KEY AUDIT. Every table the client keys on a status's internal_name - data/statuses.json's body
 	// treatments and status_icon_bar's icon bindings - checked against the status names the content cache
 	// actually holds, with one warning per key that matches none.
@@ -612,7 +634,9 @@ private:
 	void audit_status_key_bindings();
 #ifdef DEF_CLAUDE_TESTING
 	// The held preview's own ramp, standing in for advance_status_overlay on the local body while a
-	// preview is latched. It seeds the same fields the real resolution seeds and eases `level` toward 1
+	// preview is latched - on the ONE LAYER the previewed record resolves on, so the other layer keeps
+	// reading the server's list and a previewed Invisibility can be looked at over a real Berserk. It
+	// seeds the same fields the real resolution seeds and eases `level` toward 1
 	// at the record's own fade_in - so what is on screen is the shipping fade with the shipping colour,
 	// and only the SOURCE of the winning record differs.
 	void advance_status_preview(status_overlay_fade& fade, double step_seconds) const;
@@ -803,8 +827,9 @@ private:
 	void place_splash_readout(std::uint32_t anchor_id, std::string_view text, const readout_style& style,
 	                          float height, readout_column& column, float& side_offset) const;
 	// The spell twin: a figure tinted by its payload's ELEMENT, or a `label` ("Resisted") drawn where the
-	// figure would be. Separate from the plain overload so a melee blow cannot accidentally acquire an
-	// element, and so the resist readout has one place that decides what it says.
+	// figure would be - in the neutral word ink, never the element's (spells.md 4.75). Separate from the
+	// plain overload so a melee blow cannot accidentally acquire an element, and so the resist readout has
+	// one place that decides what it says.
 	// `from_spell` (spell_hit.spell_id != 0, carried on the impact) is what lets `element` tint the figure
 	// at all. The readout gate also sends a LABEL or a SPLASH here on its own, and such a readout keeps the
 	// melee ink unless the flag says a spell made it - never inferred from the element, since 0 is Magic.
@@ -1896,11 +1921,13 @@ private:
 		// element (design/plans/spells.md 4.73b), so no element value is left that means "not a spell". A
 		// swing, a pool push and a status tick all leave it false.
 		bool from_spell = false;
-		// The spell's element, which tints the figure when from_spell (ui_colors::element_color): a Blizzard
-		// reads as ice rather than as the melee ochre. Unread otherwise.
+		// The spell's element, which tints the FIGURE when from_spell (ui_colors::element_color): a Blizzard
+		// reads as ice rather than as the melee ochre. Unread otherwise - and unread for a label.
 		hb::shared::game::damage_element element = hb::shared::game::damage_element::magic;
 		// Drawn INSTEAD of the number when set - "Resisted" / "Immune". A resisted spell has no number,
 		// and drawing nothing would make a resist indistinguishable from the spell not firing at all.
+		// A LABEL IS ALWAYS NEUTRAL INK (spell_word_color, spells.md 4.75), whatever element the spell
+		// carries: the element ink says what hurt you, and these words are the report that nothing did.
 		std::string label;
 		// WHICH TARGET this readout belongs to, how far up that target's column it starts, and how tall it
 		// is. All three are fixed at spawn (next_damage_stack_offset) and never revisited: every number
@@ -2061,7 +2088,8 @@ private:
 		// cannot either, because a tick carries cast_id 0 as well.
 		bool from_spell = false;
 		// ...and that spell's element, which tints the number (ui_colors::element_color) instead of the melee
-		// ink. Read only when from_spell: a tick's element byte is unread on the wire and unread here.
+		// ink. Read only when from_spell: a tick's element byte is unread on the wire and unread here. Never
+		// read for a resist or an immunity word, which draws neutral whatever the element (spells.md 4.75).
 		hb::shared::game::damage_element element = hb::shared::game::damage_element::magic;
 		// spell_hit.splash, carried through the impact queue untouched: the readout is scheduled at the
 		// blow's wind-up and only spawns when the strike lands, so the flag has to survive that wait. A
@@ -2111,9 +2139,10 @@ private:
 	// The local player's own status set, the twin of remote_entity::statuses. Same rule: the message is
 	// the complete list, so this is replaced whole and never merged.
 	std::vector<hb::shared::net::active_status_entry> m_player_statuses;
-	// the local body's own overlay fade + status revision - the two fields remote_entity carries, for the
-	// one entity that is not in m_remote_entities
+	// the local body's own overlay fades (the treatment and the veil over it, spells.md 4.76) + status
+	// revision - the fields remote_entity carries, for the one entity that is not in m_remote_entities
 	status_overlay_fade m_player_status_fade;
+	status_overlay_fade m_player_status_veil_fade;
 #ifdef DEF_CLAUDE_TESTING
 	// THE HELD AGENT PREVIEW (agent_preview_status): a borrowed pointer into m_status_overlays' map,
 	// which never erases, so it stays valid for the life of the screen. nullptr - the only state a

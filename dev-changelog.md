@@ -57,6 +57,7 @@
 - world.db 0112 adds aspect codes `melee` (18, under `physical`) and `elemental` (19, a hidden root that only the wards key on), leaving `aspects` at nine rows.
 - world.db 0112 refuses to apply, and rolls back, if any `status_effect_damage_modifiers` row still keys a retired aspect code - that table has no foreign key to catch it.
 - world.db 0113: burn riders (outcomes 240, 241) on the Fire Wall and Fire Field payloads (sets 41, 42), matching Mass Fire Strike's rider but aimed at the field cell's own tile (`target_tile`, radius 0), so a 3x3 field burns 3x3 (spells.md 4.74).
+- world.db 0114's guard refuses the file if a rider-bearing description is missing its rider tokens or carries one that cannot bind, or if a rider does not tick at 1000 ms.
 
 **Changed**
 - Ice Strike, Mass Ice Strike and Mass Magic Missile became real multi-strike volleys (0073): every projectile the player sees is now a hit that happened, where before a shower of art applied a single roll.
@@ -99,6 +100,8 @@
 - world.db 0113: Heal and Great Heal scale on Spirit at 4.04545%/pt (was 0.33333), so Great Heal averages 200 at Spirit 200 (spells.md 4.74).
 - world.db 0113: the Poison Cloud and Cloud Kill poison riders (183, 188) move to ordinal 1 as their payloads' only row, keeping every set contiguous from 1.
 - world.db 0113: enUS descriptions of fire_wall, fire_field, poison_cloud and cloud_kill rewritten; the clouds no longer quote a field damage band, and the fire fields state that they set victims burning.
+- world.db 0114 adds `{status_tick_min}`/`{status_tick_max}` and `{status_duration}` to the Poison, Mass Poison, Mass Fire Strike and Meteor Strike descriptions, replacing Mass Poison's "over the same {status_duration}" comparison with its own band (requires the tooltip-band client).
+- world.db 0114 adds `{field_status_tick_min}`/`{field_status_tick_max}` and `{field_status_duration}` to the Poison Cloud, Cloud Kill, Fire Wall and Fire Field descriptions, which become three sentences.
 
 **Removed**
 - world.db 0108 retires two unread columns (`localization.date_updated`, `archetype_presets.lang_id`) and drops eight explicit indexes no query this project emits could choose, with every row's payload unchanged.
@@ -158,6 +161,8 @@
 - The cast gate reported `int_too_low` for any unmet requirement; it keeps its wire value and narrows to intelligence, `level_too_low` and `spirit_too_low` are additive, and the first unmet one is reported in the order INT, level, Spirit.
 - Absolute Magic Protection refuses a spell's status rider at full immunity and scales periodic ticks by the protection remainder, so a poison already burning no longer drains a player whose every hit reads `immune` - a rider is a boundary test, a tick a quantity.
 - A wholly-inert field tick sends no `immune` readout, instead of two a second (one for the damage ordinal, one for the refused rider); a single cast still reports it once.
+- A status tick that damaged a player carried no session, so it never recorded PvP aggression or judged a kill; it now resolves its source's session exactly as the field tick does, so a burn kill of a same-faction player brands its caster, while a creature victim still grants no experience (spells.md 4.77).
+- Stale comments corrected: the field tick's Poison Cloud ordinals, both "nothing seeded is periodic" notes, the tick's element note, and what `spell_cache_row.element` tints (the number uses `spell_hit.element`).
 
 **Added**
 - Per-aspect protection and damage modifiers read from a child table, composing by multiplied remainders so two protections can never reach immunity by accident.
@@ -224,6 +229,13 @@
 - Shared `aspect_closure_of`, `damage_model_seeded`, `is_elemental_pass`, `display_element_of`, `magic_pass_aspects()` and `melee_pass_aspects()` in `shared/game/damage.h`.
 - A boot ERROR when world.db holds no `elemental` group (below 0112), with a fallback in which every spell carries `{magic, elemental}` and the display element comes from `spells.element`.
 - Self-test "damage type model acceptance identity" (17 checks) runs the real protection and output scales over every shipped spell; the world self-test is 597 checks, 0 FAIL, against a fresh 0112.
+- `shared/game/spell_magnitude.h`: the one stat-scaling formula, called by `roll_outcome_magnitude` and by the client's tooltip, so the two cannot disagree (spells.md 4.74).
+- The spell cache row carries four magnitude bands - raw min/max, bonus, `scale_stat`, `scale_floor` and the exact bits of `scale_percent_per` - so the client computes every tooltip range from the viewer's own stats.
+- Rider tooltip bands and tokens: `{status_tick_min}`/`{status_tick_max}` for a spell's own ticking rider, and `{field_status_duration}` plus `{field_status_tick_min}`/`{field_status_tick_max}` for a field payload's first rider.
+- Every live status records its `status_source` (caster, spell, cast, field), printed on apply and tick log lines, so 4.74's chain of command can be walked back from the status.
+- Self-tests pinning magnitude scaling through a real serialize/parse (Great Heal 109-291 at Spirit 200), a field-applied tick naming the field's caster, a chasing mid-step creature ticking like a standing one, and a floored tick paying 0 silently; the world self-test is 657 checks, 0 FAIL, with 4.77's aggression checks.
+- A harmful status (an affliction per `outcome_harms_subject`) landing on a player records PvP aggression exactly as a blow does, on the spell beat resolver and the ground-field tick, so the victim may retaliate against the caster without a brand; a resisted, immune or no-op application marks nothing (spells.md 4.77).
+- `self_test_status_application_aggression` pins the rule on real sessions through the resolvers' own helpers.
 
 **Changed**
 - A corridor outcome honours `radius` as a per-step splash, unioned with the 1999 plus rather than added to it, since a corridor's duplicate tiles are applied rather than de-duplicated.
@@ -283,6 +295,8 @@
 - `max_aspect_parent_depth` moves from `spell_service.h` to `damage.h`, and the protection and output scales delegate to static walks over an explicit catalog.
 - The aspect self-tests are rewritten for the 4.73b model and its fallback, and the cache self-tests gain element and protection-row checks.
 - `loginserver/accounts.cpp` names the two printable-ASCII password bounds and spells the session-proof digest as the shared `password::sha256_digest` instead of `std::array<std::uint8_t, 32>` in four places.
+- The spell cache blob is rewritten from `tick_interval_ms` onward and requires the matching client; the status sweep is split into pure helpers with no behaviour change.
+- The blow's aggression rule moves out of `apply_health_delta` into `note_harm_aggression` / `harm_is_self_inflicted`, shared with the new `note_status_aggression`; `note_pvp_aggression` and `is_retaliating_against` are static and take the mutual-combat window as a parameter.
 
 **Removed**
 - `spell_arm_aim_window_ms` (2000 ms) and `cast_expire_seconds`: an armed cast lasts until it is cast or cancelled rather than decaying, with a comment at the constant's old site recording that a channeled spell would bound itself by its own channel duration and that nothing is channeled today.
@@ -291,6 +305,7 @@
 - The cast-fizzle debug line no longer reports a status shift.
 - ~290 lines of duplicated self-test scaffolding, a duplicate `known_terms` array, and eleven bare `1000.0` ms-to-seconds divisors replaced by the file's own named constant.
 - `cast_aspect_floor()`, and the one-code overloads of `status_protection_scale` and `status_damage_output_scale`, whose single-code set would have left a bare `melee` pass unable to reach Berserk.
+- `spell_cache_row::tooltip_damage_min/max` and `tooltip_field_damage_min/max`, superseded by the magnitude bands.
 
 ### Client
 
@@ -343,6 +358,7 @@
 - Every spell's book row and tooltip show an element line; element 0 resolves to "Magic" instead of being omitted.
 - Berserk reads at night: a `statuses.json` record can declare a `"light"` (colour, radius, intensity, lift, flicker) that follows the body's status fade and draws as a normal radial light inside the light layer, so every observer sees it and it adds nothing in daylight.
 - Electrocuted reads by day and by night: its static draws after the light layer's multiply and before the over-expose layer, depth-tested at the body's row where the renderer supports it.
+- Light-layer comments in `renderer.h`, `sdl_renderer.cpp` and `in_game_screen.cpp` no longer claim that light pools screen- or max-merge; they draw additively.
 
 **Added**
 - A status icon row above the action bar: one plate per active status, positives left and negatives right, each side half the bar, wrapping upward and scaling with the bar.
@@ -420,6 +436,8 @@
 - `bolt_geometry.{h,cpp}`: the lightning path builder and additive draw, shared by `spell_player` and the status static, drawing randoms in the same order so spell bolts are unchanged.
 - `static_electricity.{h,cpp}`: stateless branching lightning webs sized to the body's measured height, tuned by a `"static"` block in `statuses.json` (six arc slots, two forks each, ~90 ms re-roll per slot).
 - The `statuses.json` loader range-checks the `"light"` and `"static"` blocks, and refuses with a boot warning a light on a record that has no body tint.
+- Spell tooltips compute every stat-scaled range from the viewer's current stats through `shared/game/spell_magnitude.h`, binding `{status_tick_*}`, `{field_status_duration}` and `{field_status_tick_*}` alongside the now-scaled `{damage_*}` and `{field_damage_*}` (spells.md 4.74; requires the matching server and world.db 0114).
+- `status_body_layer`: the colourless `translucent` model resolves on its own veil fade over the winning treatment, so an invisible character keeps Berserk's glow and light and any tint - the one blend 4.76 allows; every other pairing still resolves one winner.
 
 **Changed**
 - A stated footprint REPLACES the authored shape with a world-axis rectangle rather than scaling it: the disk case is elliptical (y squashed 2:1), and no such ellipse covers a square box without spilling about twice outside it - containing a 5x5 would need radius 5.59 and draw 11 tiles wide.
@@ -472,10 +490,14 @@
 - Raw 640/480 in the character-select and character-create layouts use those files' own `view_width`/`view_height`.
 - Ten stale `design/plans/...` citations repointed to their `design/decisions/` successors.
 - The client follows the `damage_element` rename (none -> magic, air -> lightning, water -> ice): `element_air`/`element_water` become `element_lightning`/`element_ice` with unchanged hexes, and `element_name`/`element_color` cover all five codes.
-- A resisted or immune word on a Magic spell takes the Magic ink, as a resisted Fireball already took Fire's.
+- Resist and immune readout words draw in `spell_word_color` (#a5aa10, the melee ochre) whatever the spell's element, while damage figures keep their element ink (spells.md 4.75).
 - Great Heal on another player reads out through `spawn_spell_number` like Heal, and draws identically.
 - Berserk's self-composite colour `[255,158,67,150]` -> `[255,132,38,190]` (brighter, redder), plus a warm body light `[255,140,50]` at intensity 0.7 (halved from 1.4 after a night test: the pool had been clipping at its core), 90x130 px lifted 42 px, flicker 0.12 over 700 ms.
 - `spell_player::beam_spec`'s style fields live in a shared `bolt_style`; `spells.json` keys are unchanged.
+- The spell book re-binds its tooltips on world entry and whenever `stats_updated` changes an attribute, so a spent stat point moves the next hover.
+- The veil's alpha, shimmer included, scales the treatment's sheen, offsets and flat colour; the status light stays at full because it lights the ground around the body, not the body.
+- Invisibility's shimmer in `statuses.json` is retuned from `shimmer_alpha` 22 / `shimmer_ms` 1500 to 44 / 800 at an unchanged mean body alpha of 120: a one-second glance now moves a median 69 alpha steps, against 8 before (spells.md 4.76).
+- The agent bridge's `preview_status` replaces only the previewed record's own layer.
 
 **Removed**
 - `"name"` from all 66 `data/spells.json` entries and from `spell_player::spell_entry` / `spell_def`.
@@ -489,6 +511,7 @@
 - `lang.json` keys `spell.element.air` and `spell.element.water`.
 - Electrocuted's `spark_ring_shock` aura and its blue charge tint (the effect block itself is still declared in `effects.json`, now unused).
 - `spell_player`'s own `build_bolt_path`, `draw_bolt_path`, `mix_color` and `segment_normal`, superseded by `bolt_geometry`.
+- The client's reads of `tooltip_damage_min/max` and `tooltip_field_damage_min/max`.
 
 ### Project
 
@@ -513,7 +536,7 @@
 - `age_ms` selects the stage - 0 plays the opening, non-zero joins the repeating stage mid-cycle - so streaming into view of a burning field does not replay its ignition.
 - `design/plans/cleanup_backlog.md`: the 2026-09-08 whole-project review's open findings, indexed from the decisions ledger.
 - `design/plans/completed/shop-dialog.md`, recovered from a gitignored tree - eight source comments cited it and durability is documented nowhere else.
-- `design/plans/spells.md` decisions 4.64-4.74, including the damage-type model 4.73b (Physical with Melee and Arrow; Magic, Fire, Ice, Earth and Lightning under a hidden `elemental` group), with 4.73a marked superseded, and 4.74: a field is the applicator and the status the damage, poison keeps its 1-HP floor, Spirit drives healing, and tooltips show the reader's own range.
+- `design/plans/spells.md` decisions 4.64-4.77, including the damage-type model 4.73b (Physical with Melee and Arrow; Magic, Fire, Ice, Earth and Lightning under a hidden `elemental` group), with 4.73a marked superseded, and 4.74: a field is the applicator and the status the damage, poison keeps its 1-HP floor, Spirit drives healing, and tooltips show the reader's own range; 4.75 keeps resist and immunity words neutral; 4.76 lets invisibility alone blend other status visuals and requires a visible shimmer; 4.77 makes a harmful status an attack.
 - Scratch rule (user, 2026-09-10): every agent keeps throwaway files in gitignored `working/.claude-working/<role>/` and deletes them before reporting, including the working directory of anything it launches - in all four `.claude/agents/*.md`, `claude_docs/team_workflow.md` (lifecycle steps 4 and 5) and `CLAUDE.md`.
 
 **Changed**

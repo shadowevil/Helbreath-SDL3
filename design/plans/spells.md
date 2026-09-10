@@ -3758,3 +3758,87 @@ signed off. Centring is what kept it from dimming the body, and it is also why i
 only moves a translucency the eye already reads as "faint". **It must be visible as a shimmer** without
 lowering the mean visibility the user approved (they rejected an alpha of 96 as "super hard to see the
 player"). Built in the client wave that follows the scaled tooltip band.
+
+**4.77 A HARMFUL STATUS IS AN ATTACK, AND A STATUS TICK'S KILL IS JUDGED.** User, 2026-09-10, asked whether
+casting a harmful status - poison, paralyze, confusion, before any damage - on a same-faction player should
+open the same fight-back window a hit does: *"Yes, a harmful status is an attack."*
+
+**WHAT THE SERVER FOUND FOLLOWING 4.74's CHAIN OF COMMAND.** A status tick damaged a player with no session
+attached (`health_source{nullptr, source}`), so it never recorded PvP aggression and never judged the kill:
+a burn could kill a same-faction player and brand nobody, even with its caster standing there. The spell
+path always hands a player victim the caster's session, and the field path hands it
+`find_session(field.caster_id)`. **Fixed with the 4.74 server wave:** a tick on a PLAYER resolves its
+source's session exactly as the field tick does. A creature victim keeps the null session, so a status kill
+still grants no experience (4.74); a self-inflicted death stays unjudged; a logged-out source leaves the
+kill unbranded, as the field path already documented; object ids are never reused, so a stale source can
+never resolve to someone else. **A consequence:** a burn kill now brands, and ticks open the mutual-combat
+window.
+
+**THE RULING.** Applying a harmful status - an affliction, in `outcome_harms_subject`'s sense - to a player
+records aggression exactly as a blow does, so the victim may retaliate against the caster without being
+branded. Without it, a status that takes no health (paralyze, confusion, poison already at its 1-HP floor)
+opened nothing, and a victim who killed the caster after the window lapsed could be branded for defending
+themselves. It is 4.74's chain of command carried into PvP: the caster is responsible for what their
+statuses do.
+
+**Built by:** the server - the tick fix with the 4.74 wave, the apply-as-aggression change as a follow-up.
+
+**4.78 A TICKING STATUS'S TOOLTIP STATES WHAT IT TICKS FOR.** User, 2026-09-10, on learning that the
+status bar's tooltip cannot show a rider's numbers: *"We should probably add it, if it is needed."*
+
+**IT IS NEEDED, FOR A STATUS THAT TICKS.** Poison and Burn tell their victim how long is left and not how hard
+they hit - and no description can say it, because the strength depends on the SOURCE (Poison applies 12,
+Cloud Kill 18) and on the caster's stat. The server already holds the applied, stat-scaled magnitude on
+every live status; the wire (`active_status_entry`) carries only the id, `remaining_ms` and `stacks`. A
+status that does not tick (a ward, a hold) needs nothing: its own tokens (`{defense_bonus}`,
+`{magic_protection_pct}`) already say what it does.
+
+**THE CONTRACT, SET BY THE PM BEFORE EITHER SIDE IS WRITTEN.**
+
+- `active_status_entry` APPENDS `std::int32_t magnitude` - the status's applied magnitude, already
+  stat-scaled when it landed; 0 means none - and `std::uint32_t tick_ms` - 0 means not periodic.
+- The status tooltip binds `{tick_min}` (always 1, a tick rolls `[1, magnitude]`) and `{tick_max}`
+  (= magnitude) only when both fields are above 0; otherwise neither binds.
+- It is the band BEFORE the victim's wards, which act at tick time. The tooltip describes the status, not
+  the ward.
+
+**Built by:** a follow-up wave after the 4.74-4.77 deploy - the server (the two fields, their
+serialize/deserialize, `build_status_effects`, a round-trip self-test), the client (the binding), and SQL
+(0115: the tokens in the Poison and Burn status descriptions, placed only where they bind).
+
+**4.79 DEATH CLEARS EVERY STATUS, AND AN INVISIBLE BODY'S RINGS AND SPARKS FADE WITH IT.** User, 2026-09-10,
+ruling on three findings from the 4.76 client wave:
+
+> "Remove the light screen blend toggle / Fade status rings and sparks. / Yes statuses should all clear on
+> death"
+
+**DEATH CLEARS EVERY STATUS.** The client agent found that a status's body LIGHT does not fade on a corpse,
+and did not establish whether the server keeps statuses on the dead. The ruling makes the question moot in
+both directions:
+
+- **Every death path clears the victim's statuses and announces the resulting set.** That covers melee,
+  spell, field, status tick and debug kills, on players and creatures alike. The sweep already ASSUMES this
+  on a tick kill ("the death already cleared and announced the set"); it is to be verified on every path,
+  not trusted from one comment.
+- **EXCEPT A STATUS FLAGGED TO PERSIST THROUGH DEATH.** User, the same day: *"Except for statuses that may,
+  in the future, persist through death."* That is DATA, not a list in code:
+  `status_effects.persists_through_death` (world.db 0116, default 0, 0 on every row today) - vocabulary
+  landed ahead of its first use, exactly as 0096 landed `breaks_on_damage`. The death clear keeps any
+  status whose row says 1.
+- **The client drops status visuals at death by following the server's post-death set**, which it already
+  replaces wholesale - tints, the invisibility veil, auras, static and body lights all go with a status that
+  went, and none lingers on a corpse through a client-side fade. The client needs no knowledge of the flag;
+  a persisting status simply stays in the set it is sent. A revived body carries only what survived.
+
+**AN INVISIBLE BODY'S RINGS AND SPARKS FADE WITH IT** (amends 4.76). The 4.76 wave left auras and
+Electrocuted's static at full strength on an invisible body, because they never depended on which status won.
+The ruling: the veil's alpha scales them exactly as it scales Berserk's glow, the tints and the flat colour.
+**The one exception stays the Berserk light pool**, which lights the ground around the body rather than the
+body, and is what keeps an invisible berserker readable at night.
+
+**AND THE "LIGHT SCREEN BLEND" GRAPHICS TOGGLE IS REMOVED** - a Graphics row that was saved, loaded and
+shown while nothing read it. A setting that does nothing is a small lie in the UI. Not a spell decision;
+recorded here because it came out of the same finding.
+
+**Built by:** the wave that also builds 4.78 - the server (death clears statuses on every path), then the
+client (visuals clear at death, rings and sparks fade under the veil, the toggle removed).

@@ -513,7 +513,7 @@ bool status_overlays::load(asset_archives& archives)
 		{
 			entry.light = read_light(*light_found, name);
 			// A LIGHT RIDES THE BODY TREATMENT'S FADE (status_overlay_fade::light), so a record with no
-			// treatment never wins the body and its light would never shine. Said once, here, at boot, rather
+			// treatment never wins either layer and its light would never shine. Said once, here, at boot, rather
 			// than left as a light that silently never appears.
 			if (entry.light.enabled && !entry.treats_body())
 			{

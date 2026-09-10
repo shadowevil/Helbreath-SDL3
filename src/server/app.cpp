@@ -353,6 +353,23 @@ bool run_self_test(const map_service& maps, const spell_service& spells)
 	// read to a later reader as something nobody had got round to filling in.
 	check(world_runtime::self_test_status_tick_readout(), "periodic status tick damage readout");
 
+	// THE ROLL AND THE TOOLTIP ARE ONE FORMULA (spells.md 4.74). A tooltip showing the reader's own range is only
+	// honest if it computes that range with what the server rolls with, and the failure is invisible in play: a
+	// book row that understates is believed, and the heal that lands higher reads as a lucky roll.
+	check(world_runtime::self_test_outcome_magnitude_scaling(), "outcome magnitude scaling: the roll and the tooltip agree");
+
+	// THE CHAIN OF COMMAND (spells.md 4.74): a status a field applies names the field's caster, its ticks name that
+	// caster to the client, and the status records the field, the cast and the spell it came from.
+	check(world_runtime::self_test_status_chain_of_command(), "status chain of command, from field to caster to tick");
+
+	// THE STATUS SWEEP'S MISREADABLE RULES (spells.md 4.74): a chasing creature keeps ticking, and a tick at the
+	// damage floor pays 0 and says nothing - the pair that made a working poison look as if it had stopped.
+	check(world_runtime::self_test_status_tick_sweep_rules(), "status sweep: no movement gate, and the silent floor");
+
+	// A HARMFUL STATUS IS AN ATTACK (spells.md 4.77): an affliction applied to a player records aggression exactly as
+	// a blow does, on the cast path and the field path alike, so the victim may answer the caster without a brand.
+	check(world_runtime::self_test_status_application_aggression(), "status aggression: a harmful status is an attack");
+
 	// THE FOUR ACTION GATES' COMPOSITION. Hold Person, Paralyze and Inhibition Casting (spells.md 4.50
 	// items 15, 16, 19) are entirely DATA on gates that already existed, so the only thing code can get
 	// wrong about them is the fold - and a fold that lost a gate would read in play as "paralyze lets you
@@ -538,8 +555,10 @@ bool run_self_test(const map_service& maps, const spell_service& spells)
 	// copy: which outcome in a set a description quotes, and - for the six ground-field spells - which SET
 	// that outcome even lives on. Both halves are the kind of mistake that prints a confident wrong number
 	// instead of nothing, so neither is decidable by looking at a running game. The field hop in
-	// particular has four numbers a careless read pairs up wrongly: a cloud's 30 s lifetime, the 8 s venom
-	// it leaves, the 1-6 a body in it takes each tick, and the placing row's own unread magnitude.
+	// particular has numbers a careless read pairs up wrongly: a cloud's 30 s lifetime, the 8 s venom it leaves
+	// and that venom's per-tick band, a wall's per-tick strike, and the placing row's own unread magnitude. The
+	// bands ride as authored inputs the client scales by its own stats (spells.md 4.74), so the byte layout they
+	// travel in is pinned here as well.
 	check(hb::shared::net::cache_service::self_test_spell_tooltip_projection(),
 	      "spell tooltip projection, the field payload hop and the blob round trip");
 

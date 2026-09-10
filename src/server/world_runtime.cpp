@@ -357,14 +357,24 @@ std::int64_t now_epoch_ms()
 	    .count();
 }
 
+// THE WIRE HAS SEVEN STATS AND SO DOES THE SHARED FORMULA, and the two counts are one fact: a client computes its
+// tooltip bands by indexing the array this sends with hb::shared::game::primary_stat_of (spells.md 4.74).
+static_assert(hb::shared::net::character_stat_count == hb::shared::game::primary_stat_count,
+              "the wire's seven-stat array and the shared scaling formula must count the same stats");
+
 // the one canonical stat_block -> wire array mapping (str,vit,dex,int,mag,spi,agi), shared by every stats
-// message so a new/reordered stat is spelled out in exactly one place.
+// message so a new/reordered stat is spelled out in exactly one place. That place is primary_stats_of
+// (combat_config.h), which the spell roll reads as well - so the array a client scales its tooltip on and the
+// stats the server scales the roll on cannot be laid out differently.
 std::array<std::uint16_t, hb::shared::net::character_stat_count> to_wire_stats(const stat_block& s)
 {
-	return {static_cast<std::uint16_t>(s.strength),     static_cast<std::uint16_t>(s.vitality),
-	        static_cast<std::uint16_t>(s.dexterity),    static_cast<std::uint16_t>(s.intelligence),
-	        static_cast<std::uint16_t>(s.magic),        static_cast<std::uint16_t>(s.spirit),
-	        static_cast<std::uint16_t>(s.agility)};
+	const std::array<int, hb::shared::game::primary_stat_count> ordered = primary_stats_of(s);
+	std::array<std::uint16_t, hb::shared::net::character_stat_count> wire{};
+	for (std::size_t i = 0; i < wire.size(); ++i)
+	{
+		wire[i] = static_cast<std::uint16_t>(ordered[i]);
+	}
+	return wire;
 }
 
 } // namespace
@@ -3499,14 +3509,14 @@ bool world_runtime::is_retaliating_against(client_session& subject, std::uint32_
 	return retaliating;
 }
 
-void world_runtime::note_pvp_aggression(client_session& victim, client_session& aggressor, double now)
+void world_runtime::note_pvp_aggression(client_session& victim, client_session& aggressor, double window_seconds,
+                                        double now)
 {
-	const double window = m_combat.criminal.mutual_combat_window_seconds;
-	if (window <= 0.0)
+	if (window_seconds <= 0.0)
 	{
 		return; // the window is configured off: nobody is ever exempt, so there is nothing worth recording
 	}
-	const double expiry = now + window;
+	const double expiry = now + window_seconds;
 
 	// Is this blow RETALIATION? If the striker already holds a live mark naming the player they just hit,
 	// then that player threw the first punch - so this does not make the striker an aggressor, it refreshes
@@ -3545,7 +3555,62 @@ void world_runtime::note_pvp_aggression(client_session& victim, client_session& 
 	}
 	victim.aggressors.push_back(aggression_mark{aggressor.entity.id(), expiry});
 	log::debug("pvp aggression: player {} struck player {} unprovoked - {} may answer for {:.0f}s with no brand",
-	           aggressor.entity.id(), victim.entity.id(), victim.entity.id(), window);
+	           aggressor.entity.id(), victim.entity.id(), victim.entity.id(), window_seconds);
+}
+
+bool world_runtime::harm_is_self_inflicted(const health_source& source, std::uint32_t victim_id)
+{
+	// By ID, not by pointer: a status tick or a field whose caster is gone carries a causer id with no session,
+	// and a pointer comparison there would silently be no comparison. Id 0 is "nothing caused this".
+	return source.id != 0 && source.id == victim_id;
+}
+
+void world_runtime::note_harm_aggression(client_session& victim, const health_source& source, bool harmed,
+                                         double window_seconds, double now)
+{
+	// Recorded on HARM, not on the swing: a peace-stance or no-damage-zone attack harms nobody, so it makes nobody
+	// an aggressor and buys nobody the right to answer it. The record decides nothing on its own - it is read only
+	// when one of the two lands a killing blow (judge_player_kill). A source holding no live session - a creature,
+	// or a player who has logged out - is recorded against nobody, because there is no session to hold the mark.
+	if (!harmed || source.player == nullptr || harm_is_self_inflicted(source, victim.entity.id()))
+	{
+		return;
+	}
+	note_pvp_aggression(victim, *source.player, window_seconds, now);
+}
+
+void world_runtime::note_status_aggression(client_session& victim, client_session* author,
+                                           const status_source& source, bool affliction, bool applied,
+                                           double window_seconds, double now)
+{
+	// --- A HARMFUL STATUS IS AN ATTACK (user, 2026-09-10; spells.md 4.77) ---
+	//
+	// "Yes, a harmful status is an attack." Before this a status that takes no health - paralyze, confusion, a
+	// poison already at its 1-hp floor - opened no window at all, and a victim who killed the caster after an
+	// earlier window had lapsed could be branded for defending themselves. It is 4.74's chain of command carried
+	// into PvP: the caster answers for what their statuses do.
+	//
+	// IT INVENTS NOTHING. Every term below is the blow's, because this hands the blow's own rule
+	// (note_harm_aggression) a status-shaped harm:
+	//
+	//   THE SOURCE  the status's recorded author holding their live session - the very health_source the damage
+	//               row on the same resolver hands a player victim: {&caster, caster_id} on a cast,
+	//               {find_session(field.caster_id), field.caster_id} on a field. A creature or a logged-out
+	//               author holds no session and marks nobody, as their blow would not.
+	//   SELF        an author applying a status to themselves is not their own aggressor, by the same id test.
+	//   FACTION     not a term, exactly as for a blow. Both resolvers ask attack_permission_of BEFORE any outcome
+	//               of an offensive spell resolves, so a traveler, an enemy-faction civilian and an invulnerable
+	//               target never reach this line, any more than a forbidden blow reaches apply_health_delta. A
+	//               non-offensive spell skips that gate for its damage rows too, so the two still agree. Past the
+	//               gate a same-faction victim and an enemy-faction one are marked alike, as a blow marks them.
+	//   LANDED      a blow that pays 0 opens nothing, and its status twin is a status that changed nothing. A
+	//               RESISTED or IMMUNE rider never gets here - both resolvers stop before apply_status, just as
+	//               the damage beside it pays 0 - and a reapply the status's policy refuses comes back `applied`
+	//               false. A refresh, an overwrite or a stack did change the victim, and refreshes the window as a
+	//               second blow does.
+	//   BOON        a positive status is not harm (outcome_harms_subject), so a ward is never an attack.
+	note_harm_aggression(victim, health_source{author, source.caster_id}, affliction && applied, window_seconds,
+	                     now);
 }
 
 void world_runtime::judge_player_kill(client_session& killer, client_session& victim, double now)
@@ -3699,15 +3764,10 @@ bool world_runtime::apply_health_delta(client_session& victim, int delta, const 
 	// Keyed on the ID rather than on the session pointer so it holds for a source that carries a causer id
 	// with no live session (a status tick, a field whose caster is gone), where the pointer is null and the
 	// comparison would silently be no comparison.
-	const bool self_inflicted = source.id != 0 && source.id == victim.entity.id();
-	if (harmful && source.player != nullptr && !self_inflicted)
-	{
-		// open (or refresh) the mutual-combat window between these two. Recorded on DAMAGE, not on the
-		// swing: a peace-stance or no-damage-zone attack harms nobody, so it makes nobody an aggressor and
-		// buys nobody the right to answer it. The record decides nothing on its own - it is read only when
-		// one of them lands a killing blow (judge_player_kill, below).
-		note_pvp_aggression(victim, *source.player, now);
-	}
+	const bool self_inflicted = harm_is_self_inflicted(source, victim.entity.id());
+	// open (or refresh) the mutual-combat window between these two. The rule lives in note_harm_aggression so a
+	// harmful STATUS is judged by the same words as this blow (spells.md 4.77) rather than by a copy of them.
+	note_harm_aggression(victim, source, harmful, m_combat.criminal.mutual_combat_window_seconds, now);
 	if (harmful && !killed)
 	{
 		// a surviving hit staggers the player: their moves are rejected while the hit animation plays (the
@@ -8245,30 +8305,35 @@ bool world_runtime::self_test_ground_field_rules()
 
 int world_runtime::roll_outcome_magnitude(const spell_outcome_def& outcome, const stat_block& caster)
 {
-	// The range, then the caster-stat scaling, then the bonus. The ORDER is the whole reason the bonus is
-	// its own column: scale_percent_per scales the ROLL, and the bonus is a guaranteed floor the stat must
-	// not multiply. Seeded to reproduce the 1999 MAG/3.3 percent exactly, so no 1999 constant is read at
-	// runtime - the numbers are data (spells.md 4.7 / 4.16).
-	int rolled = m_roll.range(outcome.magnitude_min, outcome.magnitude_max);
-	int stat_value = 0;
-	switch (static_cast<hb::shared::game::stat_code>(outcome.scale_stat))
-	{
-	case hb::shared::game::stat_code::strength: stat_value = caster.strength; break;
-	case hb::shared::game::stat_code::vitality: stat_value = caster.vitality; break;
-	case hb::shared::game::stat_code::dexterity: stat_value = caster.dexterity; break;
-	case hb::shared::game::stat_code::intelligence: stat_value = caster.intelligence; break;
-	case hb::shared::game::stat_code::magic: stat_value = caster.magic; break;
-	case hb::shared::game::stat_code::spirit: stat_value = caster.spirit; break;
-	case hb::shared::game::stat_code::agility: stat_value = caster.agility; break;
-	case hb::shared::game::stat_code::none: break;
-	}
-	const int above_floor = std::max(0, stat_value - outcome.scale_floor);
-	if (above_floor > 0 && outcome.scale_percent_per > 0.0)
-	{
-		rolled = static_cast<int>(
-			std::lround(rolled * (1.0 + above_floor * outcome.scale_percent_per / 100.0)));
-	}
-	return std::max(0, rolled + outcome.magnitude_bonus);
+	// THE DICE, THEN THE SHARED FORMULA. The range is rolled here because the dice are the server's alone;
+	// everything after the roll - the stat, the floor, the rate, the rounding and the bonus, in that order - is
+	// hb::shared::game::scaled_magnitude, the function a client's tooltip computes its band with (spells.md
+	// 4.74). This body used to hold that arithmetic itself, which is exactly how a tooltip and a roll come to
+	// disagree. Seeded to reproduce the 1999 MAG/3.3 percent exactly, so no 1999 constant is read at runtime.
+	return scaled_outcome_roll(outcome, caster, m_roll.range(outcome.magnitude_min, outcome.magnitude_max));
+}
+
+hb::shared::game::magnitude_band world_runtime::magnitude_band_of(const spell_outcome_def& outcome)
+{
+	hb::shared::game::magnitude_band band;
+	band.magnitude_min = outcome.magnitude_min;
+	band.magnitude_max = outcome.magnitude_max;
+	band.magnitude_bonus = outcome.magnitude_bonus;
+	band.scale_stat = static_cast<hb::shared::game::stat_code>(outcome.scale_stat);
+	band.scale_floor = outcome.scale_floor;
+	band.scale_percent_per = outcome.scale_percent_per;
+	return band;
+}
+
+int world_runtime::scaled_outcome_roll(const spell_outcome_def& outcome, const stat_block& caster, int rolled)
+{
+	namespace game = hb::shared::game;
+
+	// THE CASTER'S STATS AS THE WIRE LAYS THEM OUT, so the stat picked here is the stat a client's tooltip picks
+	// from the array it was sent: one layout (primary_stats_of), one pick (primary_stat_of), one formula.
+	const game::magnitude_band band = magnitude_band_of(outcome);
+	const std::array<int, game::primary_stat_count> stats = primary_stats_of(caster);
+	return game::scaled_magnitude(rolled, band, game::primary_stat_of(band.scale_stat, stats));
 }
 
 world_runtime::client_session* world_runtime::player_at(const std::string& map_name, int x, int y)
@@ -10232,14 +10297,24 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 			// says the gate was bypassed - a second occupant of the tile, or someone warded during the
 			// wind-up - which is precisely the case worth being able to read off the log.
 			const status_effect_definition* rival = live_exclusive_rival(list, *status);
+			// THE CHAIN OF COMMAND (spells.md 4.74), recorded on the status and printed on the record below. A cast
+			// applies directly, so its chain is the caster, the cast and the spell.
+			const status_source source = cast_status_source(pending);
 			const bool applied =
-				apply_status(list, *status, magnitude, outcome.duration_ms, tick_ms, caster_id, now);
+				apply_status(list, *status, magnitude, outcome.duration_ms, tick_ms, source, now);
+			// A HARMFUL STATUS IS AN ATTACK (spells.md 4.77): an affliction that landed on a PLAYER marks the
+			// caster exactly as the damage row above does, through the same live session. A creature is not PvP.
+			if (victim_player != nullptr)
+			{
+				note_status_aggression(*victim_player, &caster, source, affliction, applied,
+				                       m_combat.criminal.mutual_combat_window_seconds, now);
+			}
 			if (applied)
 			{
 				broadcast_status_effects(victim_id, list, now);
 			}
 			note_victim(std::format(
-				"{} status {} {} ({} ms)", label, outcome.status_effect_id,
+				"{} [{}] status {} {} ({} ms)", label, describe_status_source(source), outcome.status_effect_id,
 				applied ? "applied"
 				        : (rival != nullptr
 				               ? std::format("refused - '{}' holds exclusive group {}", rival->internal_name,
@@ -11624,10 +11699,11 @@ void world_runtime::apply_field_cell_tick(const ground_field& field, const groun
 							                        outcome.ordinal, outcome.status_effect_id));
 							break;
 						}
-						// A CORPSE TAKES NO STATUS, and the ORDINAL is what makes that reachable: a Poison
-						// Cloud's damage is ordinal 1 and its poison ordinal 2, so a victim the damage just
-						// killed must not be left as a poisoned corpse. Same rule, same reason, as the beat
-						// resolver's.
+						// A CORPSE TAKES NO STATUS, and the ORDINAL is what makes that reachable: a Fire Wall's
+						// damage is ordinal 1 and its burn ordinal 2 (world.db 0113), so a victim the damage just
+						// killed must not be left as a burning corpse. Same rule, same reason, as the beat
+						// resolver's. It is the fire fields' rule now and not the clouds': since 0113 a Poison
+						// Cloud's venom is its only row, so nothing ahead of it can kill anyone.
 						const bool alive = victim_player != nullptr ? !victim_player->dead : !victim_npc->dead;
 						if (!alive)
 						{
@@ -11693,14 +11769,27 @@ void world_runtime::apply_field_cell_tick(const ground_field& field, const groun
 						                          ? roll_outcome_magnitude(outcome, field.caster_stats)
 						                          : 0;
 						const int tick_ms = outcome.tick_ms > 0 ? outcome.tick_ms : status->default_tick_ms;
-						// THE SOURCE IS THE CASTER'S ID WITH NO SESSION, which is what a status has always
-						// carried - the credit is real, the experience is not, and here the applier is a
-						// patch of burning ground that may outlive them.
-						if (apply_status(list, *status, magnitude, outcome.duration_ms, tick_ms,
-						                 field.caster_id, now))
+						// THE CHAIN OF COMMAND (spells.md 4.74). The status names the FIELD'S CASTER as its
+						// source, so every tick it pays is drawn by the caster's client as damage they dealt;
+						// and it names the field, the cast that placed it and the spell, so the chain can be
+						// walked back from the status end. None of it needs the caster's session - the applier
+						// here is a patch of ground that may outlive them.
+						const status_source source = field_status_source(field);
+						const bool applied =
+							apply_status(list, *status, magnitude, outcome.duration_ms, tick_ms, source, now);
+						// A HARMFUL STATUS IS AN ATTACK (spells.md 4.77), judged exactly as on the cast path: the
+						// field's caster, through the session this tick already looked up, is marked as the damage
+						// row above marks them - so a caster who has logged out marks nobody, on either row.
+						if (victim_player != nullptr)
+						{
+							note_status_aggression(*victim_player, caster, source, affliction, applied,
+							                       m_combat.criminal.mutual_combat_window_seconds, now);
+						}
+						if (applied)
 						{
 							broadcast_status_effects(victim_id, list, now);
-							note_victim(std::format("{} o{} status {} applied ({} ms)", label,
+							note_victim(std::format("{} [{}] o{} status {} applied ({} ms)", label,
+							                        describe_status_source(source),
 							                        outcome.ordinal, outcome.status_effect_id,
 							                        outcome.duration_ms));
 						}
@@ -11837,7 +11926,7 @@ void world_runtime::apply_field_cell_tick(const ground_field& field, const groun
 
 bool world_runtime::apply_status(std::vector<active_status>& statuses,
                                  const status_effect_definition& status, int magnitude, int duration_ms,
-                                 int tick_ms, std::uint32_t source_id, double now)
+                                 int tick_ms, const status_source& source, double now)
 {
 	namespace game = hb::shared::game;
 
@@ -11887,15 +11976,8 @@ bool world_runtime::apply_status(std::vector<active_status>& statuses,
 		{
 			return changed; // the wire cannot carry more; refusing is better than carrying an invisible one
 		}
-		active_status fresh;
-		fresh.status_effect_id = status.id;
-		fresh.magnitude = magnitude;
-		fresh.stacks = 1;
-		fresh.expires_at = expires_at;
-		fresh.tick_interval = status_tick_seconds;
-		fresh.next_tick_at = status_tick_seconds > 0.0 ? now + status_tick_seconds : 0.0;
-		fresh.source_id = source_id;
-		statuses.push_back(fresh);
+		statuses.push_back(
+			fresh_active_status(status.id, magnitude, expires_at, status_tick_seconds, source, now));
 		return true;
 	}
 
@@ -11929,7 +12011,9 @@ bool world_runtime::apply_status(std::vector<active_status>& statuses,
 		found->expires_at = expires_at;
 		found->tick_interval = status_tick_seconds;
 		found->next_tick_at = status_tick_seconds > 0.0 ? now + status_tick_seconds : 0.0;
-		found->source_id = source_id;
+		// THE ARRIVAL'S PROVENANCE WITH IT (spells.md 4.74): after an overwrite the status on the victim IS the
+		// arrival, so the chain has to name the arrival's field and spell as well as its caster.
+		found->source = source;
 		return true;
 	case game::reapply_policy::stack:
 		if (found->stacks < status.max_stacks)
@@ -11946,6 +12030,39 @@ bool world_runtime::apply_status(std::vector<active_status>& statuses,
 		return changed;
 	}
 	return changed;
+}
+
+active_status world_runtime::fresh_active_status(int status_effect_id, int magnitude, double expires_at,
+                                                 double tick_seconds, const status_source& source, double now)
+{
+	active_status fresh;
+	fresh.status_effect_id = status_effect_id;
+	fresh.magnitude = magnitude;
+	fresh.stacks = 1;
+	fresh.expires_at = expires_at;
+	fresh.tick_interval = tick_seconds;
+	fresh.next_tick_at = tick_seconds > 0.0 ? now + tick_seconds : 0.0;
+	fresh.source = source;
+	return fresh;
+}
+
+status_source world_runtime::cast_status_source(const pending_cast& pending)
+{
+	// A CAST APPLIES DIRECTLY: no field in this chain, only the caster, the cast and its spell.
+	return status_source{pending.caster_id, pending.spell.id, pending.cast_id, 0};
+}
+
+status_source world_runtime::field_status_source(const ground_field& field)
+{
+	// THE FIELD'S CASTER, THE FIELD, AND THE CAST THAT PLACED IT. spell_id is the field's own snapshot of the
+	// placing spell, never re-read from the catalog - which a reseed can move under a field still burning.
+	return status_source{field.caster_id, field.spell_id, field.cast_id, field.field_id};
+}
+
+std::string world_runtime::describe_status_source(const status_source& source)
+{
+	return std::format("caster {} spell {} cast {} field {}", source.caster_id, source.spell_id, source.cast_id,
+	                   source.field_id);
 }
 
 const status_effect_definition* world_runtime::live_exclusive_rival(
@@ -12213,6 +12330,46 @@ hb::shared::net::spell_hit world_runtime::make_status_tick_hit(std::uint32_t vic
 	return hit;
 }
 
+std::optional<hb::shared::net::spell_hit> world_runtime::status_tick_announcement(std::uint32_t victim_id,
+                                                                                 std::uint32_t source_id,
+                                                                                 int applied, bool killed)
+{
+	// A TICK THAT TOOK NOTHING SAYS NOTHING - whether the floor, a ward or anything else zeroed it. A 0 would draw a
+	// misleading 0 over the victim once a second; the server log (note_tick) still records every such tick.
+	if (applied <= 0)
+	{
+		return std::nullopt;
+	}
+	return make_status_tick_hit(victim_id, source_id, applied, killed);
+}
+
+int world_runtime::status_tick_payable(int amount, int floor_hp, int current_hp)
+{
+	// damage_floor_hp above 0 is poison's rule: its own ticks bring the victim to that floor and never past it. At 0
+	// - burn's - a tick pays in full, and kills. The floor is asked of the WARDED amount rather than the roll,
+	// because "never below the floor" is a question about the damage actually going to be taken; a nullified tick
+	// is already 0 and gives the floor nothing to clamp.
+	return floor_hp > 0 ? std::min(amount, std::max(0, current_hp - floor_hp)) : amount;
+}
+
+bool world_runtime::status_tick_comes_due(active_status& live, double now)
+{
+	if (live.tick_interval <= 0.0 || live.next_tick_at <= 0.0 || now < live.next_tick_at)
+	{
+		return false; // not periodic, or not yet
+	}
+	live.next_tick_at = now + live.tick_interval;
+	return true;
+}
+
+bool world_runtime::creature_takes_status_ticks(const npc& subject)
+{
+	// ALIVE IS THE WHOLE TEST. kill_creature clears a corpse's statuses; every living state - wandering, chasing,
+	// returning, following, mid-step, flinching - ticks exactly the same. The declaration says why a movement gate
+	// must never be added here.
+	return !subject.dead;
+}
+
 void world_runtime::tick_status_effects(double now)
 {
 	// ONE sweep, and it touches only entities that actually carry a status - which is what makes it free in
@@ -12221,8 +12378,9 @@ void world_runtime::tick_status_effects(double now)
 	// one due tick, gathered during the walk and applied AFTER it. The separation is not tidiness: a tick
 	// that kills runs kill_player / kill_creature, which CLEAR the victim's status vector and broadcast the
 	// empty set - and doing that while a range-for is walking that same vector invalidates the iterator.
-	// Nothing seeded today is periodic, so this would have sat unreachable until the first poison shipped
-	// and then crashed the server.
+	// That case is live, not hypothetical: burn has no damage_floor_hp (world.db 0088), and since 0113 Fire Wall and
+	// Fire Field apply it as well as Mass Fire Strike and Meteor Strike - so a burn tick really does kill, after the
+	// victim has stepped out of the fire, and its own caster included.
 	struct due_tick
 	{
 		// THE ROLL AND WHAT THE WARD LEFT OF IT, both kept, because the log line has to be able to say
@@ -12231,7 +12389,9 @@ void world_runtime::tick_status_effects(double now)
 		int rolled = 0;
 		int amount = 0;
 		int floor_hp = 0;
-		std::uint32_t source_id = 0;
+		// WHO AND WHAT APPLIED THE STATUS (spells.md 4.74): the tick names source.caster_id, and the log line prints
+		// the whole chain.
+		status_source source;
 		// THE STATUS'S OWN NAME for the record, not its id: a poison and a burn tick identically and the
 		// log is the only place they can be told apart. A view into the catalog row rather than a copy -
 		// the definition outlives the sweep and nothing here rehashes m_spells.
@@ -12259,9 +12419,9 @@ void world_runtime::tick_status_effects(double now)
 	//                  and the status catalogue is deliberately shared between all three; putting the
 	//                  STATUS id in a field the client resolves against the SPELL catalogue would be a
 	//                  lie that only shows up in a tooltip much later.
-	//   element none - the status catalogue carries no element column, so there is nothing to name. The
-	//                  client already reads `none` as "use the ordinary combat ink", the same ink a melee
-	//                  blow uses, so this is a real answer rather than a fallback.
+	//   element 0    - MAGIC, since spells.md 4.73b renamed code 0 (it was `none`). The status catalogue carries
+	//                  no element column, the wards judge a tick as the Magic element, and the client decides
+	//                  spell-versus-not by spell_id 0 and never reads the element of a tick at all.
 	//
 	// `landed`, ALWAYS: a tick is neither resisted nor immune - the resist roll happened once, when the
 	// status was applied. And it is only ever sent for a tick that actually took health (the callers
@@ -12278,7 +12438,13 @@ void world_runtime::tick_status_effects(double now)
 	const auto announce_status_tick = [this](std::uint32_t victim_id, std::uint32_t source_id, int applied,
 	                                         bool killed)
 	{
-		broadcast_spell_hit(make_status_tick_hit(victim_id, source_id, applied, killed));
+		// NOTHING AT ALL FOR A TICK THAT TOOK NOTHING - status_tick_announcement is where that rule lives, so the
+		// self-test pins the function this line actually calls.
+		if (const std::optional<hb::shared::net::spell_hit> hit =
+		        status_tick_announcement(victim_id, source_id, applied, killed))
+		{
+			broadcast_spell_hit(*hit);
+		}
 	};
 
 	// ONE LINE PER TICK THAT CAME DUE, whether it took health or not - and the "or not" is the point. A
@@ -12289,11 +12455,14 @@ void world_runtime::tick_status_effects(double now)
 	// something is actually afflicted.
 	const auto note_tick = [](const char* kind, std::uint32_t victim_id, std::string_view status_name,
 	                          int rolled, double magic_scale, int applied, int hp_before, int hp_after,
-	                          bool killed)
+	                          bool killed, const status_source& source)
 	{
-		log::debug("status tick: {} {} '{}' rolled {} magic x{:.2f} paid {} hp {}->{}{}{}", kind, victim_id,
+		// THE CHAIN OF COMMAND ON EVERY TICK (spells.md 4.74): which caster, spell, cast and field this status came
+		// from, so a tick line alone walks it back to the field and the cast that placed it.
+		log::debug("status tick: {} {} '{}' rolled {} magic x{:.2f} paid {} hp {}->{}{}{} [{}]", kind, victim_id,
 		           status_name, rolled, magic_scale, applied, hp_before, hp_after,
-		           applied == 0 && magic_scale <= 0.0 ? " NULLIFIED" : "", killed ? " KILLED" : "");
+		           applied == 0 && magic_scale <= 0.0 ? " NULLIFIED" : "", killed ? " KILLED" : "",
+		           describe_status_source(source));
 	};
 
 	const auto sweep = [&](std::vector<active_status>& statuses, std::uint32_t object_id, auto&& damage)
@@ -12343,15 +12512,18 @@ void world_runtime::tick_status_effects(double now)
 		std::optional<double> magic_scale;
 		for (active_status& live : statuses)
 		{
-			// periodic ticks. The model is POISON (spell_effects.md sect. 7): roll [1, magnitude] and floor
-			// the victim at damage_floor_hp so the status's own ticks never kill. Nothing seeded today is
-			// periodic - Blizzard's freeze has no tick - so this is written to the documented model and is
-			// unreachable until a poison ships.
-			if (live.tick_interval <= 0.0 || live.next_tick_at <= 0.0 || now < live.next_tick_at)
+			// PERIODIC TICKS (spell_effects.md sect. 7): roll [status_tick_roll_min, magnitude], then floor the victim
+			// at the status's damage_floor_hp. POISON AND BURN ARE BOTH LIVE AND DIFFER EXACTLY THERE: poison's floor
+			// is 1, so its own ticks bring a body to 1 hp and never past it (user, 2026-09-10: "Poison should not
+			// kill entities"), while burn's is 0 and its ticks kill. The floor is the status's, never this sweep's.
+			//
+			// NOTHING ABOUT THE CARRIER IS ASKED HERE, and that is pinned (self_test_status_tick_sweep_rules): a
+			// creature chasing, fleeing or mid-step ticks exactly as one standing still. "A chasing NPC's poison
+			// stopped" was the 1-hp floor paying 0 - the live log showed the ticks never stopped.
+			if (!status_tick_comes_due(live, now))
 			{
 				continue;
 			}
-			live.next_tick_at = now + live.tick_interval;
 			if (live.magnitude > 0)
 			{
 				const status_effect_definition* def = m_spells.status_of(live.status_effect_id);
@@ -12360,9 +12532,9 @@ void world_runtime::tick_status_effects(double now)
 					magic_scale =
 						status_protection_scale(statuses, hb::shared::game::magic_pass_aspects());
 				}
-				const int rolled = m_roll.range(1, live.magnitude);
+				const int rolled = m_roll.range(hb::shared::game::status_tick_roll_min, live.magnitude);
 				due.push_back({rolled, protection_scaled_damage(rolled, *magic_scale),
-				               def != nullptr ? def->damage_floor_hp : 0, live.source_id,
+				               def != nullptr ? def->damage_floor_hp : 0, live.source,
 				               def != nullptr ? std::string_view(def->internal_name)
 				                              : std::string_view("(unknown)")});
 			}
@@ -12402,18 +12574,9 @@ void world_runtime::tick_status_effects(double now)
 		sweep(session.statuses, session.entity.id(),
 		      [&](const due_tick& tick, double magic_scale)
 		      {
-			      // damage_floor_hp = 1 is poison's rule: its own ticks bring the victim to that floor and
-			      // never past it. The source carries the applier's ID but NO session pointer - the credit
-			      // is real, the experience is not, and the applier may well have logged out.
-			      //
-			      // THE FLOOR APPLIES TO THE WARDED AMOUNT, not the roll - tick.amount is already what the
-			      // victim's magic protection left of it, so "never take them below the floor" is asked about
-			      // the damage that is actually going to be taken. A nullified tick is 0 here and the floor
-			      // term simply has nothing to clamp.
-			      const int applied = tick.floor_hp > 0
-			                              ? std::min(tick.amount,
-			                                         std::max(0, session.current_hp - tick.floor_hp))
-			                              : tick.amount;
+			      // THE FLOOR IS ASKED OF THE WARDED AMOUNT (status_tick_payable): tick.amount is already what the
+			      // victim's magic protection left of the roll.
+			      const int applied = status_tick_payable(tick.amount, tick.floor_hp, session.current_hp);
 			      // READ BEFORE THE HEALTH CALL, both of them: a kill retires the body, so the id and the
 			      // pool-before are taken while the session is unambiguously the victim. Reading the pool
 			      // back AFTER is safe for the reason the beat resolver states - kill_player only MARKS
@@ -12424,41 +12587,61 @@ void world_runtime::tick_status_effects(double now)
 			      bool killed = false;
 			      if (applied > 0)
 			      {
-				      killed = apply_health_delta(session, -applied, health_source{nullptr, tick.source_id},
+				      // --- A PLAYER A TICK KILLS IS JUDGED EXACTLY AS ONE THE SPELL KILLS (spells.md 4.74) ---
+				      //
+				      // THE SOURCE'S LIVE SESSION, looked up fresh by id the way the field tick looks up its
+				      // caster. This used to be health_source{nullptr, ...} for every victim, and a null session is
+				      // not a detail when the victim is a PLAYER: apply_health_delta records PvP aggression and
+				      // judges a murder only through source.player, so a burn that killed a same-faction player
+				      // branded nobody - while the Mass Fire Strike that lit it, or a Fire Wall's own strike, would
+				      // have. The spell path's own rule is that a splash kill is still a kill and must still be
+				      // judged, and a tick is that same kill arriving a few seconds later.
+				      //
+				      // WHAT IT DOES NOT CHANGE. A source who has logged out resolves to nothing and the kill goes
+				      // unbranded, which is the consequence the field tick already documents (branding an absent
+				      // player would be a write to their stored record). Object ids are never reused, so a stale
+				      // source cannot resolve to somebody else. A player burning in their OWN fire is still judged
+				      // by nobody: the id is their own, and apply_health_delta's self_inflicted test refuses both
+				      // the aggression mark and the judgement. And a CREATURE victim, below, still takes no
+				      // session, so a status kill still grants no experience (the user's ruling).
+				      killed = apply_health_delta(session, -applied,
+				                                  health_source{find_session(tick.source.caster_id),
+				                                                tick.source.caster_id},
 				                                  nullptr, now);
-				      // AFTER the health call, never before: apply_health_delta pushes the bar and (on a
-				      // kill) retires the body, and the wire order every other damage site uses is bar
-				      // first, number second.
-				      announce_status_tick(victim_id, tick.source_id, applied, killed);
 			      }
-			      note_tick("player", victim_id, tick.status_name, tick.rolled, magic_scale, applied,
-			                hp_before, session.current_hp, killed);
+			      // AFTER the health call, never before: apply_health_delta pushes the bar and (on a kill) retires
+			      // the body, and the wire order every other damage site uses is bar first, number second.
+			      announce_status_tick(victim_id, tick.source.caster_id, applied, killed);
+			      note_tick("player", victim_id, tick.status_name, tick.rolled, magic_scale, applied, hp_before,
+			                session.current_hp, killed, tick.source);
 		      });
 	}
 	for (npc& subject : m_npcs)
 	{
-		if (subject.dead)
+		// creature_takes_status_ticks is the whole eligibility test, and it asks nothing about movement
+		if (!creature_takes_status_ticks(subject))
 		{
 			continue;
 		}
 		sweep(subject.statuses, subject.entity.id(),
 		      [&](const due_tick& tick, double magic_scale)
 		      {
-			      const int applied = tick.floor_hp > 0
-			                              ? std::min(tick.amount,
-			                                         std::max(0, subject.current_hp - tick.floor_hp))
-			                              : tick.amount;
+			      const int applied = status_tick_payable(tick.amount, tick.floor_hp, subject.current_hp);
 			      const std::uint32_t victim_id = subject.entity.id();
 			      const int hp_before = subject.current_hp;
 			      bool killed = false;
 			      if (applied > 0)
 			      {
-				      killed = apply_health_delta(subject, -applied, health_source{nullptr, tick.source_id},
+				      // NO SESSION FOR A CREATURE VICTIM, deliberately and unlike the player sweep above: on a
+				      // creature, source.player is what PAYS EXPERIENCE, and a status kill grants none (the user's
+				      // ruling). The id still reaches retaliation, so a creature a burn is killing turns on
+				      // whoever lit it.
+				      killed = apply_health_delta(subject, -applied, health_source{nullptr, tick.source.caster_id},
 				                                  nullptr, now);
-				      announce_status_tick(victim_id, tick.source_id, applied, killed);
 			      }
+			      announce_status_tick(victim_id, tick.source.caster_id, applied, killed);
 			      note_tick("npc", victim_id, tick.status_name, tick.rolled, magic_scale, applied, hp_before,
-			                subject.current_hp, killed);
+			                subject.current_hp, killed, tick.source);
 		      });
 	}
 }

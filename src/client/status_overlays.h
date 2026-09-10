@@ -124,11 +124,38 @@ enum class status_tint_model
 	// GRASS showing through, not an authored hue. That is why it must not be a tint: over stone the
 	// original read grey, and a colour of our own would make it look the same everywhere. The shadow
 	// goes with it (`casts_shadow`).
+	//
+	// AND IT IS THE ONLY MODEL THAT LAYERS WITH ANOTHER (design/plans/spells.md 4.76) - see
+	// status_body_layer below.
 	translucent
 };
 // A body drawn exactly as it always was: the default `body_alpha`, and the value that means "this record
 // does not make the entity translucent".
 inline constexpr std::uint8_t opaque_body_alpha = 255;
+
+// WHICH LAYER OF THE BODY a record resolves on - and there are exactly two, because exactly one status blends
+// (design/plans/spells.md 4.76; the user: "Invisbility is the only status that blends other status visuals").
+//
+//   treatment  every colour model - alpha, additive, replace, composite. ONE record wins, by priority, exactly
+//              as 4.53 built it: Berserk against Chilled, Poison against Burn, still one winner, because
+//              several treatments of a body's own pixels laid over one another read as none of them.
+//   veil       `translucent` alone, resolved APART and laid over whichever treatment won. It is the one model
+//              that touches no colour - only how much of the body is there, and its shadow - so it has no
+//              channel to fight a treatment over, and an invisible berserker can be both at once.
+//
+// THE MODEL DECIDES THE LAYER, NOT THE STATUS NAME. What makes Invisibility blendable is exactly that it is
+// colourless, and a client table keyed on a server content name is the fault the status key audit exists to
+// catch. Invisibility is the only `translucent` record in the catalogue, so this IS the ruling as it stands.
+// A second translucent record would layer too, competing with the first on priority - a decision to take on
+// purpose, so raise it before authoring one rather than discovering it.
+//
+// How the two meet at the draw is in_game_screen::resolve_status_body and the body draw: the treatment is
+// laid on first, and the veil dissolves the TREATED body as a whole.
+enum class status_body_layer
+{
+	treatment,
+	veil
+};
 
 // THE SHIMMER'S WAVEFORM, returned in -1..+1 and multiplied by an amplitude by whoever asked. It lives
 // here, as a free function on three bare numbers, because BOTH the record and the fade's copy of it need
@@ -179,9 +206,12 @@ inline constexpr std::uint8_t opaque_body_alpha = 255;
 //
 // IT IS AN EMITTER LIKE EVERY OTHER (light_controller.h), declared once per frame per treated body by
 // in_game_screen::gather_status_lights and drawn by the same pool loop as the lamps. It rides the treatment's
-// FADE, so it blooms on and ebbs off with the glow, and it belongs to the WINNING record only - an invisible
-// berserker throws no light, for the same reason it shows no glow. The flags it is declared with (no
-// shadows, depth-compared, not weather-dimmed, soft-edged) are fixed there, with the reasons.
+// FADE, so it blooms on and ebbs off with the glow, and it belongs to the record that wins ITS LAYER
+// (status_body_layer) - so an invisible berserker's pool shines, because Berserk still wins the treatment
+// layer under the veil (spells.md 4.76; before that ruling it did not). The veil does NOT dim it: the pool
+// lights the ground round the body rather than the body, and a dimmed pool would let the night bury the glow
+// again, which is the failure the light exists to fix. The flags it is declared with (no shadows,
+// depth-compared, not weather-dimmed, soft-edged) are fixed there, with the reasons.
 struct status_light
 {
 	bool enabled = false;
@@ -279,9 +309,12 @@ struct status_overlay
 	std::uint8_t shimmer_alpha = 0;
 	double shimmer_period_seconds = 0.0;
 	double shimmer_beat_ratio = 0.0;
-	// WHICH ONE WINS when an entity carries several overlaying statuses at once. They are NOT blended:
-	// N flat colours over one another average out to mud and read as neither status, so exactly one
-	// draws and it is the highest priority present. Ties resolve to whichever the server listed first,
+	// WHICH ONE WINS when an entity carries several overlaying statuses at once - WITHIN ONE LAYER
+	// (status_body_layer). They are NOT blended: N flat colours over one another average out to mud and
+	// read as neither status, so exactly one treatment draws and it is the highest priority present. The
+	// veil is the one exception and it is structural rather than a priority: a `translucent` record never
+	// competes with a treatment at all, so no priority can make Invisibility hide a Berserk glow or let a
+	// Berserk glow cancel Invisibility. Ties resolve to whichever the server listed first,
 	// which is stable within a tick and does not matter between two statuses an author gave equal
 	// weight. Authored as a field rather than derived from file order so an insertion cannot silently
 	// re-rank the whole catalogue.
@@ -363,6 +396,12 @@ struct status_overlay
 	{
 		return overlay.a != 0 || body_alpha < opaque_body_alpha || shimmer_alpha != 0 || offset_r != 0 ||
 		       offset_g != 0 || offset_b != 0 || !casts_shadow;
+	}
+
+	// WHICH LAYER THIS RECORD RESOLVES ON - see status_body_layer. The model alone decides it.
+	[[nodiscard]] status_body_layer layer() const
+	{
+		return model == status_tint_model::translucent ? status_body_layer::veil : status_body_layer::treatment;
 	}
 
 	// THE `replace` OFFSETS AT A GIVEN STRENGTH - the authored triple scaled by `overlay.a` (the record's

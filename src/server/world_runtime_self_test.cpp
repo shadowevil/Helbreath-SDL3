@@ -6,11 +6,13 @@
 #include "shared/util/self_test.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <initializer_list>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -2139,6 +2141,503 @@ bool world_runtime::self_test_chase_drop_reasons()
 	check(resolve_chase_drop(here, yes, yes, no) == chase_drop_reason::concealed &&
 	          resolve_chase_drop(here, yes, no, yes) == chase_drop_reason::concealed,
 	      "chase drop: concealment is reported ahead of either leash");
+
+	return check.ok();
+}
+
+bool world_runtime::self_test_outcome_magnitude_scaling()
+{
+	namespace game = hb::shared::game;
+	hb::shared::util::self_test_checks check;
+
+	// --- THE ROLL AND THE TOOLTIP ARE ONE FORMULA (spells.md 4.74) ---
+	//
+	// A tooltip that disagrees with the roll is invisible from inside the game: the book row is believed, and a
+	// heal that lands higher than it reads as a lucky roll. So every roll of a band goes through the server's own
+	// post-dice arithmetic, and the band a client would compute - from the row the cache ships, parsed back off
+	// the real codec, against the seven-stat array laid out the way the wire lays it out - must be exactly the
+	// lowest and the highest of them. Neither side is restated here; both are the functions the running code calls.
+	const auto band_matches_every_roll = [](const spell_outcome_def& outcome, const stat_block& caster)
+	{
+		int lowest = std::numeric_limits<int>::max();
+		int highest = std::numeric_limits<int>::min();
+		for (int rolled = outcome.magnitude_min; rolled <= outcome.magnitude_max; ++rolled)
+		{
+			const int paid = scaled_outcome_roll(outcome, caster, rolled);
+			lowest = std::min(lowest, paid);
+			highest = std::max(highest, paid);
+		}
+		hb::shared::net::spell_cache_row row;
+		row.tooltip_magnitude = magnitude_band_of(outcome);
+		const std::vector<hb::shared::net::spell_cache_row> parsed =
+			hb::shared::net::parse_spells_blob(hb::shared::net::serialize_spells_blob({row}));
+		if (parsed.size() != 1)
+		{
+			return false;
+		}
+		const std::array<int, game::primary_stat_count> wire_stats = primary_stats_of(caster);
+		const game::magnitude_band& shipped = parsed.front().tooltip_magnitude;
+		const game::magnitude_range quoted =
+			game::scaled_band(shipped, game::primary_stat_of(shipped.scale_stat, wire_stats));
+		return quoted.min == lowest && quoted.max == highest;
+	};
+
+	constexpr double spirit_heal_rate = 4.04545; // world.db 0113, Heal and Great Heal
+	constexpr double magic_rate_1999 = 0.33333;  // the 1999 MAG/3.3 every other scaled row carries
+	constexpr int spirit_200 = 200;
+	constexpr int great_heal_min = 12;
+	constexpr int great_heal_max = 32;
+	constexpr int great_heal_min_at_spirit_200 = 109;
+	constexpr int great_heal_max_at_spirit_200 = 291;
+	constexpr int heal_min = 4;
+	constexpr int heal_max = 12;
+	constexpr int heal_min_at_spirit_200 = 36;
+	constexpr int heal_max_at_spirit_200 = 109;
+
+	stat_block spirited;
+	spirited.spirit = spirit_200;
+	spell_outcome_def great_heal;
+	great_heal.kind = static_cast<int>(game::outcome_kind::heal);
+	great_heal.magnitude_min = great_heal_min;
+	great_heal.magnitude_max = great_heal_max;
+	great_heal.scale_stat = static_cast<int>(game::stat_code::spirit);
+	great_heal.scale_percent_per = spirit_heal_rate;
+	check(scaled_outcome_roll(great_heal, spirited, great_heal_min) == great_heal_min_at_spirit_200 &&
+	          scaled_outcome_roll(great_heal, spirited, great_heal_max) == great_heal_max_at_spirit_200,
+	      "magnitude: Great Heal at Spirit 200 pays 109 to 291, the figure world.db 0113's own table gives");
+	check(band_matches_every_roll(great_heal, spirited),
+	      "magnitude: Great Heal's tooltip band at Spirit 200 is exactly its lowest and highest roll");
+	spell_outcome_def heal = great_heal;
+	heal.magnitude_min = heal_min;
+	heal.magnitude_max = heal_max;
+	check(scaled_outcome_roll(heal, spirited, heal_min) == heal_min_at_spirit_200 &&
+	          scaled_outcome_roll(heal, spirited, heal_max) == heal_max_at_spirit_200,
+	      "magnitude: Heal at Spirit 200 pays 36 to 109, the same table's other column");
+	check(band_matches_every_roll(heal, spirited),
+	      "magnitude: Heal's tooltip band at Spirit 200 is exactly its lowest and highest roll");
+
+	// --- THE ORDER IS THE FORMULA: THE BONUS IS ADDED AFTER THE SCALING, AND NEVER SCALED ---
+	//
+	// A rate of 100% per point at one point doubles the roll, so a roll of 5 with a bonus of 3 pays 13. A bonus
+	// folded in before the scaling - the shape the tooltip used to ship - would make it 16.
+	constexpr double doubling_rate = 100.0;
+	constexpr int one_point = 1;
+	constexpr int roll_of_five = 5;
+	constexpr int doubled_roll = 10;
+	constexpr int bonus_of_three = 3;
+	constexpr int doubled_then_bonus = 13;
+	spell_outcome_def doubling;
+	doubling.magnitude_min = roll_of_five;
+	doubling.magnitude_max = roll_of_five;
+	doubling.magnitude_bonus = bonus_of_three;
+	doubling.scale_stat = static_cast<int>(game::stat_code::magic);
+	doubling.scale_percent_per = doubling_rate;
+	stat_block one_magic;
+	one_magic.magic = one_point;
+	check(scaled_outcome_roll(doubling, one_magic, roll_of_five) == doubled_then_bonus,
+	      "magnitude: the bonus is added AFTER the scaling and is never scaled itself");
+
+	// A FLOORED, BONUSED MAG ROW, at its floor and above it. At the floor nothing scales and the bonus still lands;
+	// above it every roll the band holds sits between the tooltip's two ends, and both ends are rolls.
+	constexpr int strike_min = 1;
+	constexpr int strike_max = 6;
+	constexpr int strike_bonus = 3;
+	constexpr int strike_floor = 10;
+	constexpr int magic_150 = 150;
+	spell_outcome_def strike;
+	strike.magnitude_min = strike_min;
+	strike.magnitude_max = strike_max;
+	strike.magnitude_bonus = strike_bonus;
+	strike.scale_stat = static_cast<int>(game::stat_code::magic);
+	strike.scale_floor = strike_floor;
+	strike.scale_percent_per = magic_rate_1999;
+	stat_block at_floor;
+	at_floor.magic = strike_floor;
+	check(scaled_outcome_roll(strike, at_floor, strike_max) == strike_max + strike_bonus,
+	      "magnitude: a stat AT the floor scales nothing, and the bonus still lands");
+	stat_block mage;
+	mage.magic = magic_150;
+	check(band_matches_every_roll(strike, mage),
+	      "magnitude: a floored, bonused MAG band's tooltip is exactly its lowest and highest roll");
+
+	// THE STAT THE ROW NAMES, AND NO OTHER. Spirit 200 does nothing for a MAG row; no stat and an unknown code
+	// scale nothing at all - the answer the server's roll always gave both.
+	check(scaled_outcome_roll(strike, spirited, strike_max) == strike_max + strike_bonus,
+	      "magnitude: a MAG row ignores every stat but MAG");
+	constexpr int unknown_stat_code = 99;
+	spell_outcome_def unscaled = strike;
+	unscaled.scale_stat = static_cast<int>(game::stat_code::none);
+	stat_block everything;
+	everything.strength = magic_150;
+	everything.vitality = magic_150;
+	everything.dexterity = magic_150;
+	everything.intelligence = magic_150;
+	everything.magic = magic_150;
+	everything.spirit = magic_150;
+	everything.agility = magic_150;
+	check(scaled_outcome_roll(unscaled, everything, strike_max) == strike_max + strike_bonus,
+	      "magnitude: a row naming no stat scales nothing");
+	unscaled.scale_stat = unknown_stat_code;
+	check(scaled_outcome_roll(unscaled, everything, strike_max) == strike_max + strike_bonus &&
+	          band_matches_every_roll(unscaled, everything),
+	      "magnitude: a stat code this build does not know scales nothing, on the roll and on the tooltip alike");
+
+	// EACH CODE READS ITS OWN STAT. Pinned for all seven because the canonical array (primary_stats_of) is now the
+	// one place the order is written, and a swap there would scale a Spirit row on Magic with no other check to
+	// notice - the roll and the tooltip would still agree with each other, both wrong.
+	const std::array<game::stat_code, game::primary_stat_count> codes = {
+		game::stat_code::strength,     game::stat_code::vitality, game::stat_code::dexterity,
+		game::stat_code::intelligence, game::stat_code::magic,    game::stat_code::spirit,
+		game::stat_code::agility};
+	bool every_code_reads_its_own_stat = true;
+	for (std::size_t lit = 0; lit < codes.size(); ++lit)
+	{
+		stat_block single;
+		const std::array<int*, game::primary_stat_count> slots = {
+			&single.strength, &single.vitality, &single.dexterity, &single.intelligence,
+			&single.magic,    &single.spirit,   &single.agility};
+		*slots[lit] = one_point;
+		spell_outcome_def probe = doubling;
+		probe.magnitude_bonus = 0;
+		for (std::size_t asked = 0; asked < codes.size(); ++asked)
+		{
+			probe.scale_stat = static_cast<int>(codes[asked]);
+			const int expected = asked == lit ? doubled_roll : roll_of_five;
+			if (scaled_outcome_roll(probe, single, roll_of_five) != expected)
+			{
+				every_code_reads_its_own_stat = false;
+			}
+		}
+	}
+	check(every_code_reads_its_own_stat, "magnitude: each of the seven stat codes scales on its own stat and no other");
+
+	return check.ok();
+}
+
+bool world_runtime::self_test_status_chain_of_command()
+{
+	hb::shared::util::self_test_checks check;
+
+	// --- FIELD SPELL -> CASTER -> WORLD -> STATUS, AND BACK (user, 2026-09-10; spells.md 4.74) ---
+	//
+	// Walked through the functions the field tick, apply_status and the status sweep actually call, in the order
+	// they call them: the field builds the status's source, apply_status lands it on the victim, the sweep finds it
+	// due and announces the tick. The assertion the user's report turns on is the one in capitals - the tick names
+	// the FIELD'S CASTER - because that id is how a caster's own client draws the damage they dealt through a field
+	// the world now owns. Everything else is the half that was missing: from the status end, which field, which
+	// cast and which spell.
+	constexpr std::uint32_t caster_id = 4401;
+	constexpr std::int64_t caster_character_id = 77;
+	constexpr std::uint32_t victim_id = 4402;
+	constexpr int fire_wall_spell_id = 38;
+	constexpr std::uint32_t placing_cast_id = 9150;
+	constexpr std::uint32_t wall_field_id = 612;
+	constexpr int burn_status_id = 7;
+	constexpr int burn_magnitude = 10;
+	constexpr int burn_paid = 7;
+	constexpr double placed_at = 500.0;
+	constexpr double burn_seconds = 8.0;
+	constexpr double tick_seconds = 1.0;
+	constexpr double half = 0.5;
+
+	ground_field wall;
+	wall.field_id = wall_field_id;
+	wall.caster_id = caster_id;
+	wall.caster_character_id = caster_character_id;
+	wall.cast_id = placing_cast_id;
+	wall.spell_id = fire_wall_spell_id;
+
+	const status_source from_field = field_status_source(wall);
+	check(from_field.caster_id == caster_id,
+	      "chain of command: a status a field applies is sourced to the FIELD'S CASTER, not to the field");
+	check(from_field.field_id == wall_field_id && from_field.cast_id == placing_cast_id &&
+	          from_field.spell_id == fire_wall_spell_id,
+	      "chain of command: it also names the field, the cast that placed it and the spell");
+
+	active_status burning = fresh_active_status(burn_status_id, burn_magnitude, placed_at + burn_seconds,
+	                                            tick_seconds, from_field, placed_at);
+	check(burning.source.caster_id == caster_id && burning.source.field_id == wall_field_id &&
+	          burning.source.cast_id == placing_cast_id && burning.source.spell_id == fire_wall_spell_id,
+	      "chain of command: the whole provenance lands on the live status unchanged");
+	check(!status_tick_comes_due(burning, placed_at + tick_seconds * half),
+	      "chain of command: the burn is not due half a tick after it lands");
+	check(status_tick_comes_due(burning, placed_at + tick_seconds),
+	      "chain of command: the burn comes due one tick after it lands");
+	const std::optional<hb::shared::net::spell_hit> tick =
+		status_tick_announcement(victim_id, burning.source.caster_id, burn_paid, false);
+	check(tick.has_value() && tick->caster_id == caster_id && tick->target_id == victim_id &&
+	          tick->amount == burn_paid,
+	      "chain of command: A FIELD-APPLIED STATUS'S TICK NAMES THE FIELD'S CASTER as caster_id - the id the "
+	      "caster's client draws the damage they dealt through the field by");
+
+	// A CAST APPLIES DIRECTLY, and its chain has no field in it.
+	constexpr std::uint32_t strike_cast_id = 9151;
+	constexpr int mass_fire_strike_spell_id = 16;
+	pending_cast strike;
+	strike.cast_id = strike_cast_id;
+	strike.caster_id = caster_id;
+	strike.spell.id = mass_fire_strike_spell_id;
+	const status_source from_cast = cast_status_source(strike);
+	check(from_cast.caster_id == caster_id && from_cast.spell_id == mass_fire_strike_spell_id &&
+	          from_cast.cast_id == strike_cast_id && from_cast.field_id == 0,
+	      "chain of command: a status a cast applies names the caster, the cast and the spell, and no field");
+
+	// AND THE LOG SAYS ALL OF IT, in one fixed shape a single pattern finds on any apply or tick line.
+	check(describe_status_source(from_field) == "caster 4401 spell 38 cast 9150 field 612",
+	      "chain of command: the log line names every link, so one line walks the chain back");
+
+	return check.ok();
+}
+
+bool world_runtime::self_test_status_tick_sweep_rules()
+{
+	hb::shared::util::self_test_checks check;
+
+	// --- A MOVING OR CHASING CREATURE KEEPS TAKING STATUS TICKS (user report, 2026-09-10) ---
+	//
+	// "A chasing NPC's poison stopped." The live log said otherwise: npc 536876553 ticked every second through its
+	// whole pursuit and paid 0 each time, at poison's 1-hp floor. So the finding is a floor that looks like a stop,
+	// and what is worth pinning is the ABSENCE of a movement gate: a creature chasing, and mid-step on every tick,
+	// must take exactly as many ticks as one standing still - through the two functions the sweep asks.
+	constexpr std::uint32_t caster_id = 4401;
+	constexpr int poison_spell_id = 31;
+	constexpr std::uint32_t poison_cast_id = 9152;
+	constexpr int poison_status_id = 6;
+	constexpr int venom = 12;
+	constexpr double start = 100.0;
+	constexpr double poison_seconds = 30.0;
+	constexpr double tick_seconds = 1.0;
+	constexpr int seconds_chased = 8;
+	constexpr std::int16_t start_tile = 10;
+
+	npc chaser;
+	chaser.state = npc::ai_state::chase;
+	chaser.target_id = caster_id;
+	chaser.entity.set_tile(start_tile, start_tile);
+	chaser.statuses.push_back(fresh_active_status(poison_status_id, venom, start + poison_seconds, tick_seconds,
+	                                              status_source{caster_id, poison_spell_id, poison_cast_id, 0},
+	                                              start));
+	npc still = chaser;
+	still.state = npc::ai_state::wander;
+	int chaser_ticks = 0;
+	int still_ticks = 0;
+	for (int second = 1; second <= seconds_chased; ++second)
+	{
+		const double now = start + second * tick_seconds;
+		// a fresh step on every tick, so the creature is mid-slide at the very moment each tick is asked about
+		chaser.entity.start_move(hb::shared::game::direction::east, true);
+		if (creature_takes_status_ticks(chaser))
+		{
+			for (active_status& live : chaser.statuses)
+			{
+				chaser_ticks += status_tick_comes_due(live, now) ? 1 : 0;
+			}
+		}
+		if (creature_takes_status_ticks(still))
+		{
+			for (active_status& live : still.statuses)
+			{
+				still_ticks += status_tick_comes_due(live, now) ? 1 : 0;
+			}
+		}
+	}
+	check(chaser.state == npc::ai_state::chase && chaser.entity.is_moving(),
+	      "status sweep: the creature under test really is chasing, and mid-step");
+	check(creature_takes_status_ticks(chaser),
+	      "status sweep: A CHASING, MID-STEP CREATURE TAKES STATUS TICKS - the sweep has no movement gate");
+	check(chaser_ticks == seconds_chased && chaser_ticks == still_ticks,
+	      "status sweep: a poisoned creature chasing for eight seconds ticks eight times, as often as one standing "
+	      "still");
+	npc returning = chaser;
+	returning.state = npc::ai_state::returning;
+	check(creature_takes_status_ticks(returning),
+	      "status sweep: a creature walking home after a lost chase ticks too");
+	npc corpse = chaser;
+	corpse.dead = true;
+	check(!creature_takes_status_ticks(corpse),
+	      "status sweep: a corpse takes none - kill_creature cleared its statuses with it");
+
+	// --- A TICK AT THE DAMAGE FLOOR PAYS 0 AND ANNOUNCES NOTHING ---
+	//
+	// Which is what made that working poison look stopped: a 0 draws no number over anybody, so from a client a
+	// floored tick and a missing tick are the same picture. The amount is already the WARDED amount, so a tick a
+	// ward nullified is the same silent 0.
+	constexpr std::uint32_t victim_id = 536876553;
+	constexpr int poison_floor_hp = 1;
+	constexpr int burn_floor_hp = 0;
+	constexpr int rolled = 7;
+	constexpr int at_floor_hp = 1;
+	constexpr int near_floor_hp = 5;
+	constexpr int healthy_hp = 20;
+	constexpr int dying_hp = 3;
+	const int floored = status_tick_payable(rolled, poison_floor_hp, at_floor_hp);
+	check(floored == 0, "status sweep: a poison tick on a body already at its 1-hp floor pays 0");
+	check(!status_tick_announcement(victim_id, caster_id, floored, false).has_value(),
+	      "status sweep: A TICK AT THE DAMAGE FLOOR PAYS 0 AND ANNOUNCES NOTHING");
+	check(status_tick_payable(rolled, poison_floor_hp, near_floor_hp) == near_floor_hp - poison_floor_hp,
+	      "status sweep: poison takes a body down TO its floor and stops there");
+	check(status_tick_payable(rolled, poison_floor_hp, healthy_hp) == rolled,
+	      "status sweep: above its floor a poison tick pays in full");
+	check(status_tick_payable(rolled, burn_floor_hp, dying_hp) == rolled,
+	      "status sweep: burn has no floor - a tick bigger than what is left pays in full, which kills");
+	check(status_tick_payable(0, poison_floor_hp, healthy_hp) == 0 &&
+	          !status_tick_announcement(victim_id, caster_id, 0, false).has_value(),
+	      "status sweep: a tick a ward nullified pays 0 and is just as silent");
+	const std::optional<hb::shared::net::spell_hit> killing =
+		status_tick_announcement(victim_id, caster_id, rolled, true);
+	check(killing.has_value() && killing->amount == rolled && killing->killed == 1 &&
+	          killing->caster_id == caster_id,
+	      "status sweep: a tick that took health says how much, names its source, and says when it killed");
+
+	return check.ok();
+}
+
+bool world_runtime::self_test_status_application_aggression()
+{
+	namespace game = hb::shared::game;
+	hb::shared::util::self_test_checks check;
+
+	// --- A HARMFUL STATUS IS AN ATTACK (user, 2026-09-10; spells.md 4.77) ---
+	//
+	// Asked whether poisoning, paralyzing or confusing a same-faction player - before any damage - should open the
+	// fight-back window a hit does: "Yes, a harmful status is an attack." Walked through what the resolvers call,
+	// in their order: the status's source from cast_status_source / field_status_source, the affliction bit from
+	// outcome_harms_subject, and the record from note_status_aggression - on real sessions - then read back through
+	// is_retaliating_against, the question judge_player_kill asks before it brands. The blow it mirrors goes
+	// through note_harm_aggression, which is the call apply_health_delta makes.
+	constexpr std::uint32_t caster_id = 4501;
+	constexpr std::uint32_t victim_id = 4502;
+	constexpr std::int64_t caster_character_id = 78;
+	constexpr int poison_spell_id = 31;         // world.db spells: poison
+	constexpr int poison_cloud_spell_id = 37;   // world.db spells: poison_cloud
+	constexpr int poison_status_id = 6;         // world.db status_effects: poison, an affliction
+	constexpr int defense_shield_status_id = 2; // world.db status_effects: defense_shield, a boon
+	constexpr std::uint32_t poison_cast_id = 9160;
+	constexpr std::uint32_t answer_cast_id = 9161;
+	constexpr std::uint32_t placing_cast_id = 9162;
+	constexpr std::uint32_t cloud_field_id = 614;
+	constexpr double cast_at = 700.0;
+	constexpr double answered_at = 705.0;
+	constexpr bool landed = true;
+	constexpr bool changed_nothing = false;
+	const double window = criminal_config{}.mutual_combat_window_seconds;
+
+	// a player of one faction, built the way accept_clients builds a session, with nothing connected
+	const auto aresden_player = [](std::uint32_t id)
+	{
+		client_session session{hb::shared::net::connection(hb::shared::net::tcp_socket{})};
+		session.entity.set_id(id);
+		session.entity.set_faction(game::faction::aresden);
+		return session;
+	};
+	// the resolvers' own classification, word for word
+	const auto affliction_of = [](const status_effect_definition& status)
+	{
+		return outcome_harms_subject(static_cast<int>(game::outcome_kind::apply_status), !status.positive);
+	};
+	// one mark, naming this aggressor, until this deadline - the whole of what the record holds
+	const auto holds_one_mark = [](const client_session& subject, std::uint32_t aggressor, double expires)
+	{
+		return subject.aggressors.size() == 1 && subject.aggressors.front().aggressor_id == aggressor &&
+		       subject.aggressors.front().expires_at_seconds == expires;
+	};
+	status_effect_definition poison;
+	poison.id = poison_status_id;
+	poison.internal_name = "poison";
+	poison.positive = false;
+	status_effect_definition defense_shield;
+	defense_shield.id = defense_shield_status_id;
+	defense_shield.internal_name = "defense_shield";
+	defense_shield.positive = true;
+
+	// --- THE CAST PATH ---
+	pending_cast poisoning;
+	poisoning.cast_id = poison_cast_id;
+	poisoning.caster_id = caster_id;
+	poisoning.spell.id = poison_spell_id;
+	const status_source from_cast = cast_status_source(poisoning);
+
+	client_session caster = aresden_player(caster_id);
+	client_session victim = aresden_player(victim_id);
+	check(caster.entity.get_faction() == victim.entity.get_faction() && affliction_of(poison) &&
+	          !affliction_of(defense_shield),
+	      "status aggression: the pair under test share a faction, poison is an affliction and a shield is not");
+	note_status_aggression(victim, &caster, from_cast, affliction_of(poison), landed, window, cast_at);
+	check(is_retaliating_against(victim, caster_id, cast_at),
+	      "status aggression: A HARMFUL STATUS APPLIED TO A SAME-FACTION PLAYER OPENS THE WINDOW - the victim may "
+	      "answer the caster with no brand");
+	check(!is_retaliating_against(caster, victim_id, cast_at),
+	      "status aggression: the window is one-sided - the caster earns no right to answer their own victim");
+	client_session struck = aresden_player(victim_id);
+	note_harm_aggression(struck, health_source{&caster, caster_id}, landed, window, cast_at);
+	check(holds_one_mark(victim, caster_id, cast_at + window) && holds_one_mark(struck, caster_id, cast_at + window),
+	      "status aggression: the mark a harmful status leaves is exactly the mark a blow from the same caster "
+	      "leaves");
+
+	client_session shielded = aresden_player(victim_id);
+	note_status_aggression(shielded, &caster, from_cast, affliction_of(defense_shield), landed, window, cast_at);
+	check(shielded.aggressors.empty(),
+	      "status aggression: A BENEFICIAL STATUS DOES NOT OPEN THE WINDOW - a ward on a same-faction player is no "
+	      "attack");
+
+	client_session self_poisoner = aresden_player(caster_id);
+	note_status_aggression(self_poisoner, &self_poisoner, from_cast, affliction_of(poison), landed, window, cast_at);
+	check(self_poisoner.aggressors.empty(),
+	      "status aggression: A SELF-APPLICATION DOES NOT OPEN THE WINDOW - a player who poisons themselves is not "
+	      "their own aggressor");
+
+	client_session already_poisoned = aresden_player(victim_id);
+	note_status_aggression(already_poisoned, &caster, from_cast, affliction_of(poison), changed_nothing, window,
+	                       cast_at);
+	check(already_poisoned.aggressors.empty(),
+	      "status aggression: a harmful status that changed nothing on its victim opens nothing, as a blow paying 0 "
+	      "does");
+
+	// ANSWERED IN KIND. The victim poisons the caster back inside the window: that is retaliation, so the victim's
+	// own exemption runs again from the answer and the caster, who threw the first punch, is given nothing.
+	client_session first_striker = aresden_player(caster_id);
+	client_session answerer = aresden_player(victim_id);
+	note_status_aggression(answerer, &first_striker, from_cast, affliction_of(poison), landed, window, cast_at);
+	pending_cast answering;
+	answering.cast_id = answer_cast_id;
+	answering.caster_id = victim_id;
+	answering.spell.id = poison_spell_id;
+	note_status_aggression(first_striker, &answerer, cast_status_source(answering), affliction_of(poison), landed,
+	                       window, answered_at);
+	check(first_striker.aggressors.empty() && holds_one_mark(answerer, caster_id, answered_at + window),
+	      "status aggression: answering with a harmful status is retaliation - it refreshes the victim's window and "
+	      "the first striker earns nothing");
+
+	// --- THE FIELD PATH ---
+	ground_field cloud;
+	cloud.field_id = cloud_field_id;
+	cloud.caster_id = caster_id;
+	cloud.caster_character_id = caster_character_id;
+	cloud.cast_id = placing_cast_id;
+	cloud.spell_id = poison_cloud_spell_id;
+	const status_source from_field = field_status_source(cloud);
+
+	client_session in_cloud = aresden_player(victim_id);
+	note_status_aggression(in_cloud, &caster, from_field, affliction_of(poison), landed, window, cast_at);
+	check(holds_one_mark(in_cloud, caster_id, cast_at + window) && holds_one_mark(victim, caster_id, cast_at + window),
+	      "status aggression: THE FIELD PATH BEHAVES LIKE THE CAST PATH - poison a field lays on a same-faction "
+	      "player marks the field's caster exactly as the cast did");
+
+	client_session shielded_in_cloud = aresden_player(victim_id);
+	client_session caster_in_own_cloud = aresden_player(caster_id);
+	note_status_aggression(shielded_in_cloud, &caster, from_field, affliction_of(defense_shield), landed, window,
+	                       cast_at);
+	note_status_aggression(caster_in_own_cloud, &caster_in_own_cloud, from_field, affliction_of(poison), landed,
+	                       window, cast_at);
+	check(shielded_in_cloud.aggressors.empty() && caster_in_own_cloud.aggressors.empty(),
+	      "status aggression: on the field path too, a beneficial status and the caster standing in their own field "
+	      "open nothing");
+
+	client_session left_in_cloud = aresden_player(victim_id);
+	note_status_aggression(left_in_cloud, nullptr, from_field, affliction_of(poison), landed, window, cast_at);
+	check(left_in_cloud.aggressors.empty(),
+	      "status aggression: an author with no live session - a field's logged-out caster, or a creature - marks "
+	      "nobody");
 
 	return check.ok();
 }

@@ -416,8 +416,9 @@ private:
 	// pending_cast - which abandons a schedule whose caster is gone, because "a null session cannot be
 	// judged for a murder". That cannot apply to a 30-second hazard: it would make disconnecting the way
 	// to cancel your own field, and would make a field vanish from under the feet of the people standing
-	// in it. The right precedent is tick_status_effects, which damages with health_source{nullptr,
-	// source_id} because "the applier may well have logged out". A FIELD IS A POISON THAT LIVES ON THE
+	// in it. The right precedent is tick_status_effects, whose ticks go on landing whether or not their applier
+	// is still connected: it looks the applier up fresh by id, and one who has logged out simply resolves to
+	// nothing, because "the applier may well have logged out". A FIELD IS A POISON THAT LIVES ON THE
 	// GROUND. Do not "fix" this into consistency with pending_cast.
 	struct ground_field
 	{
@@ -843,11 +844,33 @@ private:
 	// that lets the victim hit back without a brand. Suppressed when the striker is ITSELF retaliating
 	// inside a live mark, which is what keeps the exemption one-sided: if both sides earned a mark, the
 	// player who threw the first punch would be exempt too and "first attacker is the criminal" would mean
-	// nothing.
-	void note_pvp_aggression(client_session& victim, client_session& aggressor, double now);
+	// nothing. `window_seconds` is combat.criminal.mutual_combat_window_seconds, and 0 records nothing. STATIC,
+	// with the window handed in, so self_test_status_application_aggression drives the real record.
+	static void note_pvp_aggression(client_session& victim, client_session& aggressor, double window_seconds,
+	                                double now);
 	// Whether `subject` currently holds a live mark naming `aggressor_id` - i.e. that player struck them
 	// first and the window has not closed. Drops expired marks as it walks the list.
-	[[nodiscard]] bool is_retaliating_against(client_session& subject, std::uint32_t aggressor_id, double now);
+	[[nodiscard]] static bool is_retaliating_against(client_session& subject, std::uint32_t aggressor_id,
+	                                                 double now);
+	// IS THIS HARM THE VICTIM'S OWN DOING? Keyed on the causer's ID, never the session pointer, so it holds for a
+	// source with no live session (a status tick, a field whose caster is gone). The one definition
+	// apply_health_delta and the aggression record share.
+	[[nodiscard]] static bool harm_is_self_inflicted(const health_source& source, std::uint32_t victim_id);
+	// THE BLOW'S AGGRESSION RULE, whole: a harm from a source holding a live player session, that is not the
+	// victim's own doing, makes that player the victim's aggressor (note_pvp_aggression). `harmed` is whether
+	// anything was actually taken - a blow that pays 0 (peace stance, a no-damage zone, a resist, a ward) opens
+	// nothing. Faction is not a term: attack_permission_of refuses a forbidden harm before it lands, and past
+	// that gate the record is kept for any player-on-player harm.
+	static void note_harm_aggression(client_session& victim, const health_source& source, bool harmed,
+	                                 double window_seconds, double now);
+	// A HARMFUL STATUS IS AN ATTACK (user, 2026-09-10; spells.md 4.77). One status application to a PLAYER,
+	// judged by the blow's rule above and nothing of its own. The source is the status's recorded author (4.74's
+	// status_source) holding `author`, that author's live session or nullptr - exactly the health_source the
+	// damage row on the same resolver hands a player victim. `affliction` is outcome_harms_subject's answer for
+	// the row and `applied` is apply_status's: only an affliction that changed the victim harms them. Both
+	// status resolvers call this and nothing else, and only for a player victim.
+	static void note_status_aggression(client_session& victim, client_session* author, const status_source& source,
+	                                   bool affliction, bool applied, double window_seconds, double now);
 	// Judge one player-vs-player KILL and brand the killer if it was murder. The brand is decided here and
 	// nowhere else; every other site only reads criminal_count.
 	void judge_player_kill(client_session& killer, client_session& victim, double now);
@@ -1739,6 +1762,29 @@ public:
 	// oversight to a later reader with nothing to say otherwise. Pure: it builds the message and reads
 	// it back, no world and no victim.
 	[[nodiscard]] static bool self_test_status_tick_readout();
+	// THE ROLL AND THE TOOLTIP ARE ONE FORMULA (spells.md 4.74). Every roll of a band is driven through the
+	// server's post-dice arithmetic and compared with the band a client computes from the cache row, round-tripped
+	// through the real codec, against the stat array the server sends - plus Great Heal's and Heal's figures from
+	// world.db 0113's own table. A tooltip that disagrees with the roll is believed, not reported: a heal that
+	// lands higher than its row reads as a lucky roll.
+	[[nodiscard]] static bool self_test_outcome_magnitude_scaling();
+	// THE CHAIN OF COMMAND (spells.md 4.74): field -> caster -> status -> tick. A status a field applies names the
+	// FIELD'S CASTER, and its tick's spell_hit names that caster as caster_id - which is the whole of why a
+	// caster sees damage they dealt through a field the world now owns. Also pins that the status records the
+	// field, the placing cast and the spell, so the chain can be walked back from the status end.
+	[[nodiscard]] static bool self_test_status_chain_of_command();
+	// THE STATUS SWEEP'S TWO RULES THAT A PLAY SESSION MISREADS (spells.md 4.74). A chasing, mid-step creature
+	// keeps taking ticks - the user saw a chasing NPC's poison "stop" and the log showed the ticks never had, so
+	// nothing may ever add a movement gate. And a tick at the damage floor pays 0 and announces nothing, which is
+	// exactly what made that working poison look stopped; burn, with no floor, pays in full and can kill.
+	[[nodiscard]] static bool self_test_status_tick_sweep_rules();
+	// A HARMFUL STATUS IS AN ATTACK (spells.md 4.77), driven through the helpers apply_health_delta and both
+	// status resolvers call, on real sessions: a harmful status on a same-faction player opens the victim's
+	// window exactly as a blow does; a beneficial status, a self-application, a status that changed nothing and
+	// an author with no live session open nothing; answering with one is retaliation; and the field path marks
+	// as the cast path does. Every failure here is invisible in play until somebody is branded for killing the
+	// player who paralyzed them.
+	[[nodiscard]] static bool self_test_status_application_aggression();
 
 	// THE FOUR ACTION GATES' COMPOSITION (spells.md 4.50 items 15, 16, 19). Hold Person, Paralyze and
 	// Inhibition Casting are DATA on gates that already existed - the whole of their mechanics is which
@@ -2012,10 +2058,17 @@ private:
 	                               const spell_definition& spell, int splash_radius,
 	                               std::vector<hb::shared::game::tile_coord>& tiles,
 	                               std::vector<tile_source>& sources);
-	// Roll one outcome's payload for this caster: the flat range, scaled by the caster's scale_stat above
-	// scale_floor, plus the bonus AFTER the scaling (the bonus is a guaranteed floor the stat must not
-	// multiply - which is exactly why it is its own column).
+	// Roll one outcome's payload for this caster: the flat range, then hb::shared::game::scaled_magnitude - the
+	// caster's scale_stat above scale_floor, and the bonus AFTER the scaling. Only the dice are here; everything
+	// after them is shared with the client's tooltip, so the two cannot disagree (spells.md 4.74).
 	[[nodiscard]] int roll_outcome_magnitude(const spell_outcome_def& outcome, const stat_block& caster);
+	// One outcome row's magnitude as the shared formula takes it: the unit a spell cache row carries per band.
+	[[nodiscard]] static hb::shared::game::magnitude_band magnitude_band_of(const spell_outcome_def& outcome);
+	// EVERYTHING roll_outcome_magnitude DOES AFTER THE DICE, for one given roll. PURE and static, so
+	// self_test_outcome_magnitude_scaling can drive every roll of a band and compare it with the band a client
+	// computes from the cache row.
+	[[nodiscard]] static int scaled_outcome_roll(const spell_outcome_def& outcome, const stat_block& caster,
+	                                             int rolled);
 	// The entered player / live creature standing on this tile, or nullptr. The resolver's counterpart to
 	// tile_occupied, which answers only whether a tile is taken.
 	[[nodiscard]] client_session* player_at(const std::string& map_name, int x, int y);
@@ -2063,18 +2116,53 @@ private:
 	// THE spell_hit A PERIODIC STATUS TICK SENDS. Split out of tick_status_effects and made STATIC because
 	// three of its fields - cast_id, spell_id, element - are questions a tick genuinely has no answer to,
 	// and a deliberate 0 is indistinguishable from a forgotten one unless something pins it:
-	// self_test_status_tick_readout does. `applied` is the health actually taken (never the roll), and the
-	// caller only reaches here when that is above zero, so a floored tick draws nothing at all.
+	// self_test_status_tick_readout does. `applied` is the health actually taken (never the roll), and
+	// status_tick_announcement calls this only when that is above zero, so a floored tick draws nothing at all.
 	[[nodiscard]] static hb::shared::net::spell_hit make_status_tick_hit(std::uint32_t victim_id,
 	                                                                     std::uint32_t source_id,
 	                                                                     int applied, bool killed);
+
+	// WHETHER A TICK SAYS ANYTHING AT ALL: nothing when it took no health, make_status_tick_hit when it did. PURE
+	// and static, and the sweep calls nothing else to announce a tick - so self_test_status_tick_sweep_rules pins
+	// the rule the sweep runs: a tick at the damage floor pays 0 and draws nothing over anybody's head.
+	[[nodiscard]] static std::optional<hb::shared::net::spell_hit> status_tick_announcement(
+		std::uint32_t victim_id, std::uint32_t source_id, int applied, bool killed);
+	// WHAT A TICK OF `amount` TAKES from a body at `current_hp` under a status whose damage_floor_hp is
+	// `floor_hp`: all of it at floor 0 (burn - its ticks kill), and never past the floor above 0 (poison's 1,
+	// which never kills). `amount` is already what the victim's wards left of the roll. PURE and static, for the
+	// same test.
+	[[nodiscard]] static int status_tick_payable(int amount, int floor_hp, int current_hp);
+	// HAS THIS PERIODIC STATUS COME DUE? Advances its clock when it has. Handed the status and the time and
+	// NOTHING about who carries it, so no answer here can depend on whether the carrier is moving.
+	[[nodiscard]] static bool status_tick_comes_due(active_status& live, double now);
+	// DOES THIS CREATURE'S STATUS LIST TICK THIS SWEEP? Alive is the whole answer. It is a function rather than an
+	// inline `if (dead)` because the user reported that a chasing NPC's poison stopped, and the live log showed
+	// the ticks never had - they paid 0 at poison's 1-hp floor. The sweep has no movement gate, and
+	// self_test_status_tick_sweep_rules pins a chasing, mid-step creature here so that nothing ever adds one.
+	[[nodiscard]] static bool creature_takes_status_ticks(const npc& subject);
 
 	// --- statuses (design/plans/spell_effects.md sect. 7) ---
 	// Apply one status to a list, honouring its exclusive_group and its reapply_policy (refuse / refresh /
 	// overwrite / stack). Returns whether the list actually CHANGED, so the caller only broadcasts when
 	// something moved - a refused reapply is silent by design.
 	bool apply_status(std::vector<active_status>& statuses, const status_effect_definition& status,
-	                  int magnitude, int duration_ms, int tick_ms, std::uint32_t source_id, double now);
+	                  int magnitude, int duration_ms, int tick_ms, const status_source& source, double now);
+	// WHERE A STATUS A CAST APPLIES CAME FROM, and where one a FIELD'S TICK applies did (spells.md 4.74). PURE
+	// and static - self_test_status_chain_of_command drives both - and the two resolvers build what they hand
+	// apply_status with nothing else, so the chain the test walks is the chain the world records.
+	//
+	// A FIELD'S STATUS NAMES THE FIELD'S CASTER: the field is the applicator and the caster is the author, and
+	// the caster's client draws every tick by that id. The field, its placing cast and the spell ride beside it.
+	[[nodiscard]] static status_source cast_status_source(const pending_cast& pending);
+	[[nodiscard]] static status_source field_status_source(const ground_field& field);
+	// The chain as the log prints it - "caster 5 spell 37 cast 12 field 3", every link always present and 0
+	// meaning none - so one pattern finds a status's whole provenance on any apply or tick line.
+	[[nodiscard]] static std::string describe_status_source(const status_source& source);
+	// A NEWLY LANDED STATUS, exactly as apply_status adds one: the step that copies the provenance onto the live
+	// instance. PURE and static for the chain-of-command test.
+	[[nodiscard]] static active_status fresh_active_status(int status_effect_id, int magnitude, double expires_at,
+	                                                       double tick_seconds, const status_source& source,
+	                                                       double now);
 	// The live status ALREADY HOLDING this status's exclusive slot, or nullptr. A rival is a DIFFERENT
 	// status sharing the same non-zero exclusive_group - never the status itself, whose re-application is
 	// reapply_policy's business and not this one's (spells.md 4.46). One authority for the question, read

@@ -1,6 +1,7 @@
 #include "shared/net/protocol.h"
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 
 namespace hb::shared::net
@@ -1929,6 +1930,38 @@ npc_dialogue_cache parse_npc_dialogue_blob(std::span<const std::uint8_t> bytes)
 	return data;
 }
 
+namespace
+{
+
+// ONE hb::shared::game::magnitude_band, in the order protocol.h's spell_cache_row contract states: the three
+// i32 inputs, the stat as a u16, the floor as an i32, and the rate as the u64 BIT PATTERN of its double. The
+// bit_cast is the point - the value a client reads back is the exact double the server rolls with, where a
+// decimal or fixed-point form would round, and a tooltip one point off the roll is what the contract prevents.
+void write_magnitude_band(payload_writer& writer, const hb::shared::game::magnitude_band& band)
+{
+	writer.write_i32(band.magnitude_min);
+	writer.write_i32(band.magnitude_max);
+	writer.write_i32(band.magnitude_bonus);
+	writer.write_u16(static_cast<std::uint16_t>(band.scale_stat));
+	writer.write_i32(band.scale_floor);
+	writer.write_u64(std::bit_cast<std::uint64_t>(band.scale_percent_per));
+}
+
+[[nodiscard]] hb::shared::game::magnitude_band read_magnitude_band(payload_reader& reader)
+{
+	hb::shared::game::magnitude_band band;
+	band.magnitude_min = reader.read_i32();
+	band.magnitude_max = reader.read_i32();
+	band.magnitude_bonus = reader.read_i32();
+	// an unknown code is carried as-is: primary_stat_of answers 0 for it, which scales nothing
+	band.scale_stat = static_cast<hb::shared::game::stat_code>(reader.read_u16());
+	band.scale_floor = reader.read_i32();
+	band.scale_percent_per = std::bit_cast<double>(reader.read_u64());
+	return band;
+}
+
+} // namespace
+
 std::vector<std::uint8_t> serialize_spells_blob(const std::vector<spell_cache_row>& rows)
 {
 	payload_writer writer; // framing-free (hashed + stored, not a message)
@@ -1961,18 +1994,20 @@ std::vector<std::uint8_t> serialize_spells_blob(const std::vector<spell_cache_ro
 		writer.write_u16(row.line_width_tiles);
 		writer.write_u16(row.tick_count);
 		writer.write_u16(row.tick_interval_ms);
-		writer.write_i32(row.tooltip_damage_min);
-		writer.write_i32(row.tooltip_damage_max);
+		// THE TOOLTIP BANDS (protocol.h, spell_cache_row: the contract block). This tail was REWRITTEN on
+		// 2026-09-10, not appended to - four pre-computed numbers became four bands of authored inputs and a u16
+		// rider duration joined them. So the blob's hash moves, every client refetches on its next handshake,
+		// and the world server exe and the client exe must be redeployed TOGETHER: a live server writing one
+		// layout while a client parses the other runs the reader off the end, and parse_spells_blob answers {} -
+		// an empty spell book with no error anywhere (the failure serialize_status_effects_blob records from
+		// 2026-09-08).
+		write_magnitude_band(writer, row.tooltip_magnitude);
 		writer.write_u16(row.tooltip_status_ms);
-		// APPENDED, so every field above keeps the offset it had. The row grows by twelve bytes, so the
-		// blob's hash changes and every client refetches on its next handshake - which is the whole reason
-		// the world server exe and the client exe must be redeployed TOGETHER. A live server writing the
-		// narrow row while a fresh client parses the wide one runs the reader off the end, and
-		// parse_spells_blob answers {} - an empty spell book with no error anywhere (the exact failure
-		// serialize_status_effects_blob records from 2026-09-08).
+		write_magnitude_band(writer, row.tooltip_status_tick);
 		writer.write_u32(row.tooltip_field_duration_ms);
-		writer.write_i32(row.tooltip_field_damage_min);
-		writer.write_i32(row.tooltip_field_damage_max);
+		write_magnitude_band(writer, row.tooltip_field_magnitude);
+		writer.write_u16(row.tooltip_field_status_ms);
+		write_magnitude_band(writer, row.tooltip_field_status_tick);
 	}
 	return writer.take_bytes();
 }
@@ -2010,12 +2045,13 @@ std::vector<spell_cache_row> parse_spells_blob(std::span<const std::uint8_t> byt
 		row.line_width_tiles = reader.read_u16();
 		row.tick_count = reader.read_u16();
 		row.tick_interval_ms = reader.read_u16();
-		row.tooltip_damage_min = reader.read_i32();
-		row.tooltip_damage_max = reader.read_i32();
+		row.tooltip_magnitude = read_magnitude_band(reader);
 		row.tooltip_status_ms = reader.read_u16();
+		row.tooltip_status_tick = read_magnitude_band(reader);
 		row.tooltip_field_duration_ms = reader.read_u32();
-		row.tooltip_field_damage_min = reader.read_i32();
-		row.tooltip_field_damage_max = reader.read_i32();
+		row.tooltip_field_magnitude = read_magnitude_band(reader);
+		row.tooltip_field_status_ms = reader.read_u16();
+		row.tooltip_field_status_tick = read_magnitude_band(reader);
 		rows.push_back(std::move(row));
 	}
 	if (!reader.is_valid())

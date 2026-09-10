@@ -1,9 +1,11 @@
 #pragma once
 
 #include "shared/game/relationship.h"
+#include "shared/game/spell_magnitude.h"
 
 #include <nlohmann/json.hpp>
 
+#include <array>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -27,6 +29,16 @@ struct stat_block
 	int agility = 0;
 	int level = 1;
 };
+
+// THE SEVEN PRIMARY STATS IN CANONICAL ORDER - str, vit, dex, int, mag, spi, agi - and the ONE place a stat_block
+// is laid out as that array. The wire's seven-stat array is built from it (world_runtime.cpp, to_wire_stats), and
+// so is the stat every spell outcome scales on (world_runtime::scaled_outcome_roll) - which is what makes the
+// stats a client computes a tooltip band from the same stats the server rolls with (design/plans/spells.md 4.74).
+[[nodiscard]] inline std::array<int, hb::shared::game::primary_stat_count> primary_stats_of(const stat_block& stats)
+{
+	return {stats.strength, stats.vitality, stats.dexterity, stats.intelligence,
+	        stats.magic,    stats.spirit,   stats.agility};
+}
 
 // THE FORMULA VOCABULARY, IN ONE PLACE: which stat_block field a term key names, or nullopt when nothing
 // recognizes the key. `str vit dex int mag spi agi level` - the eight keys every data-driven formula in
