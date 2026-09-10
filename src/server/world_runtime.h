@@ -1611,6 +1611,14 @@ private:
 	// forward from wherever it stood, but never from further back than move_burst_steps floors behind
 	// real time, so idling banks an allowance of exactly that size and no more.
 	[[nodiscard]] static double advance_move_budget(double ready_at, double now, double floor_seconds);
+	// THE CAST GATE'S STAT BACKSTOP, as a pure verdict: which of the three requirements the character
+	// fails FIRST, or nullopt when all three are met. Extracted so the ORDER is a testable rule rather
+	// than the incidental shape of an if-chain - the wire carries one code, a character can fail more
+	// than one requirement at once, and which one they are told about is a decision (see the caller's
+	// gate 4 comment for why it is INT -> level -> SPI). Returns int_too_low / level_too_low /
+	// spirit_too_low. Pure: six integers, no session and no world.
+	[[nodiscard]] static std::optional<hb::shared::net::notice_code> stat_gate_notice(
+		int intelligence, int level, int spirit, int required_int, int required_level, int required_spirit);
 
 public:
 #ifdef DEF_CLAUDE_TESTING
@@ -1791,6 +1799,15 @@ public:
 	// the server can produce - raising the dead somewhere other than a town spawn - so a term quietly
 	// dropped here is a player standing up on the wrong map with no way to tell it happened wrongly.
 	[[nodiscard]] static bool self_test_resurrect_eligibility();
+	// THE CAST GATE'S STAT BACKSTOP AND ITS REPORTING ORDER (2026-09-09). The three requirements were
+	// tested together and answered with one code for months, so a character short on level or on SPI was
+	// told their INTELLIGENCE was too low - a fault that is invisible from the server (the cast is
+	// correctly refused, every time) and only ever shows up as a sentence a player reads and disbelieves.
+	// Resurrection is the live case and it is pinned by name here: INT 100 / SPI 200, cast by INT 200 /
+	// SPI 10, must say spirit_too_low. The ORDER is checked as hard as the verdicts, because it is the
+	// half a future edit is most likely to reshuffle without noticing: the wire carries ONE code, so the
+	// order IS the message whenever a character fails more than one requirement at once.
+	[[nodiscard]] static bool self_test_stat_gate_notice();
 	// CONFUSE LANGUAGE'S SCRAMBLER (spells.md 4.50 item 22). Everything pinned here is a property of the
 	// TRANSPORT, not of the gibberish: same length, spaces in place, lowercase ASCII only, and actually
 	// different from the input. The line has already passed the byte cap and the printable-ASCII gate by

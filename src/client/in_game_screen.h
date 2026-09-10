@@ -847,6 +847,13 @@ private:
 	// Local death: start the dying animation, freeze input, and drop any in-flight move/attack/pickup so the
 	// player holds still until revive. Idempotent (guards on m_player_dead).
 	void mark_local_player_dead();
+	// ...and its inverse: the server says WE are alive again. The local dead state follows the
+	// authoritative status, not the side effect of a teleport - a resurrection cast on our corpse stands us
+	// up WHERE WE FELL (no warp at all), so a client that only cleared the flag in apply_warp sat behind the
+	// "You have died" window while its own hp bar showed it alive. Stands the body up, closes that window
+	// and takes a standing resurrection offer with it. Idempotent (guards on m_player_dead); the warp-home
+	// Revive path still clears through apply_warp at the fade midpoint, and is deliberately untouched.
+	void mark_local_player_revived();
 
 	// --- combat / world audio (data-bound via sound_bindings) ---
 	// Plays a sound at an entity's tile centre, so the mixer pans and attenuates it against the

@@ -4372,8 +4372,14 @@ void in_game_screen::apply_cast_notice(hb::shared::net::notice_code code)
 	case hb::shared::net::notice_code::not_enough_mana:
 	case hb::shared::net::notice_code::spell_on_cooldown:
 	case hb::shared::net::notice_code::int_too_low:
+	case hb::shared::net::notice_code::level_too_low:
+	case hb::shared::net::notice_code::spirit_too_low:
 		// A REFUSED ARM. No wind-up was ever started and no spell_cast_begin was broadcast, so there is
 		// nothing to end - but the book lit a row the server never armed, and it has to stop saying so.
+		//
+		// The three stat codes (18/22/23) are ONE refusal split three ways for the WORDING alone: the
+		// same gate, at the same moment, having armed the same nothing. They must never drift apart
+		// here - what a stat shortfall does to the arm cannot depend on which stat it was.
 		disarm_spell();
 		break;
 	case hb::shared::net::notice_code::status_forbids:
@@ -7262,7 +7268,15 @@ void in_game_screen::show_notice(hb::shared::net::notice_code code)
 	case hb::shared::net::notice_code::cast_interrupted: id = "world.notice.cast_interrupted"; break;
 	case hb::shared::net::notice_code::cast_failed: id = "world.notice.cast_failed"; break;
 	case hb::shared::net::notice_code::magic_forbidden: id = "world.notice.magic_forbidden"; break;
+	// THE CAST GATE'S STAT BACKSTOP, THREE CODES SINCE 2026-09-09 (protocol.h 18 / 22 / 23). One gate
+	// tests INT, level and SPI and it answered all three with int_too_low, so the string had to stay
+	// vague enough to cover them ("you are not wise enough"). Resurrection (INT 100 / SPI 200) made that
+	// absurd rather than merely imprecise - a caster with INT 200 was told their intelligence was too
+	// low - so each requirement now carries its own code and its own line, and int_too_low's line
+	// NARROWED to INT alone. The server sends the first unmet one only, so exactly one of these prints.
 	case hb::shared::net::notice_code::int_too_low: id = "world.notice.int_too_low"; break;
+	case hb::shared::net::notice_code::level_too_low: id = "world.notice.level_too_low"; break;
+	case hb::shared::net::notice_code::spirit_too_low: id = "world.notice.spirit_too_low"; break;
 	case hb::shared::net::notice_code::already_protected: id = "world.notice.already_protected"; break;
 	// SAFE ATTACK MODE refused the cast (protocol.h notice_code 20). Only the attack-mode half of the
 	// rule arrives here: a field spell cast inside a no-damage zone is refused by the ordinary offensive
@@ -8445,6 +8459,26 @@ void in_game_screen::mark_local_player_dead()
 	// at the next login).
 	m_dialogs.open(dialog_id::revive);
 	hb::log::info("local player died - awaiting revive");
+}
+
+void in_game_screen::mark_local_player_revived()
+{
+	if (!m_player_dead)
+	{
+		return; // idempotent: a re-broadcast status and the warp path can both report the same revive
+	}
+	m_player_dead = false;
+	// stand the body back up. The dying one-shot holds its last frame and player::can_start refuses to leave
+	// it until it has finished - which it has, long before any resurrection can be cast on the corpse and
+	// answered. start_rest() rather than a forced peace stand: the combat stance decides the pose.
+	m_player.start_rest();
+	// the "You have died" window goes, and so does a standing resurrection offer. The server clears its own
+	// offer the moment the player stops being dead and says nothing about it (there is no "your offer is
+	// gone" message and there should not be), so this close is the only thing that takes a Yes/No off the
+	// screen of a player who is already back on their feet - the same pairing apply_warp makes.
+	m_dialogs.close(dialog_id::revive);
+	m_dialogs.close(dialog_id::resurrect_offer);
+	hb::log::info("local player revived in place - dead state cleared by the server's status");
 }
 
 //=============================================================================
@@ -10519,13 +10553,32 @@ void in_game_screen::poll_network()
 								subject->start_rest();
 							}
 						}
-						else if (is_self && now_dead)
+						else if (is_self && now_dead != m_player_dead)
 						{
-							// defensive, and death only: the local revive is a server WARP home, and
-							// apply_warp clears the dead state at the fade midpoint. Clearing it here would
-							// stand the body up before the screen went black - the exact glitch begin_warp
-							// exists to avoid.
-							mark_local_player_dead();
+							// OUR OWN LIVE/DEAD STATE, AND IT IS AUTHORITATIVE IN BOTH DIRECTIONS NOW.
+							// Death already was (the killing attack_event usually beats this here, and
+							// mark_local_player_dead is idempotent). Revival was NOT: it was inferred from
+							// the warp home, on the reasoning that the only way back up was the Revive
+							// button. Resurrection broke that - it stands the target up WHERE THEY FELL,
+							// with no warp at all - so the revived player kept the "You have died" window
+							// over an hp bar that showed them alive, with nothing left to clear it.
+							//
+							// The message needed no change: revive_player_in_place already broadcasts this
+							// status to the subject as well as to observers.
+							if (now_dead)
+							{
+								mark_local_player_dead();
+							}
+							else if (m_warp_fade == warp_fade::none)
+							{
+								// NOT DURING A WARP, and that is what keeps the Revive button's path
+								// exactly as it was: revive_player clears `dead`, warps, and only then
+								// broadcasts, so this status lands mid-fade. Standing the body up here
+								// would pop it upright before the screen went black - the glitch begin_warp
+								// exists to avoid - and apply_warp clears the flag at the midpoint anyway,
+								// so skipping it here loses nothing.
+								mark_local_player_revived();
+							}
 						}
 					}
 #ifdef DEF_CLAUDE_TESTING

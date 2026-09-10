@@ -1621,6 +1621,73 @@ bool world_runtime::self_test_resurrect_eligibility()
 	return check.ok();
 }
 
+bool world_runtime::self_test_stat_gate_notice()
+{
+	hb::shared::util::self_test_checks check;
+
+	using hb::shared::net::notice_code;
+
+	// RESURRECTION'S REAL NUMBERS (world.db 0102) and Botfighter's real stats, because this pair IS the
+	// bug: three requirements were answered with one code, so a caster with 200 INT was told their
+	// intelligence was insufficient when what they were short of was SPIRIT.
+	constexpr int resurrection_int = 100;
+	constexpr int resurrection_level = 0;
+	constexpr int resurrection_spirit = 200;
+	constexpr int caster_int = 200;
+	constexpr int caster_level = 30;
+	constexpr int caster_spirit = 10;
+
+	check(stat_gate_notice(caster_int, caster_level, caster_spirit, resurrection_int, resurrection_level,
+	                       resurrection_spirit) == notice_code::spirit_too_low,
+	      "stat gate: INT 200 / SPI 10 against Resurrection (INT 100 / SPI 200) says spirit_too_low");
+
+	// NOTHING UNMET IS NOT A NOTICE AT ALL. An empty verdict has to be distinguishable from int_too_low,
+	// which is the failure an optional exists to prevent and the one that would refuse every cast in the
+	// game while every log line still read "ok".
+	check(!stat_gate_notice(caster_int, caster_level, 200, resurrection_int, resurrection_level,
+	                        resurrection_spirit)
+	           .has_value(),
+	      "stat gate: every requirement met returns no notice");
+	check(!stat_gate_notice(0, 0, 0, 0, 0, 0).has_value(),
+	      "stat gate: an unrequired spell (0/0/0) is never refused, whatever the character");
+
+	// EACH TERM ALONE, so no requirement can be silently dropped from the chain. A dropped term fails in
+	// the direction of a PASS - the cast simply goes through - which no play session reports.
+	check(stat_gate_notice(9, 50, 50, 10, 0, 0) == notice_code::int_too_low,
+	      "stat gate: INT alone unmet says int_too_low");
+	check(stat_gate_notice(50, 9, 50, 0, 10, 0) == notice_code::level_too_low,
+	      "stat gate: level alone unmet says level_too_low");
+	check(stat_gate_notice(50, 50, 9, 0, 0, 10) == notice_code::spirit_too_low,
+	      "stat gate: spirit alone unmet says spirit_too_low");
+
+	// EXACTLY MEETING A REQUIREMENT PASSES IT. The gate is `<`, not `<=`: a character on precisely the
+	// authored number is qualified, and an off-by-one here locks the last point of every requirement
+	// behind a stat nobody can reach.
+	check(!stat_gate_notice(10, 10, 10, 10, 10, 10).has_value(),
+	      "stat gate: meeting a requirement exactly is meeting it");
+
+	// --- THE ORDER, which is the half a later edit is most likely to reshuffle. One code fits on the
+	//     wire, so when a character fails more than one requirement the order IS the message. ---
+	check(stat_gate_notice(9, 9, 9, 10, 10, 10) == notice_code::int_too_low,
+	      "stat gate order: all three unmet reports INT first");
+	check(stat_gate_notice(9, 9, 50, 10, 10, 0) == notice_code::int_too_low,
+	      "stat gate order: INT beats level");
+	check(stat_gate_notice(9, 50, 9, 10, 0, 10) == notice_code::int_too_low,
+	      "stat gate order: INT beats spirit (matches the spell book's own lock reason)");
+	check(stat_gate_notice(50, 9, 9, 0, 10, 10) == notice_code::level_too_low,
+	      "stat gate order: level beats spirit - a respec cannot reach level");
+
+	// THE THREE CODES ARE DISTINCT VALUES, pinned against the frozen wire numbers. int_too_low keeping 18
+	// is what makes the split additive: an older client that never heard of 22/23 still renders 18
+	// truthfully, because 18's meaning only ever narrowed.
+	check(static_cast<int>(notice_code::int_too_low) == 18 &&
+	          static_cast<int>(notice_code::level_too_low) == 22 &&
+	          static_cast<int>(notice_code::spirit_too_low) == 23,
+	      "stat gate: the three notice codes hold their frozen wire values 18 / 22 / 23");
+
+	return check.ok();
+}
+
 bool world_runtime::self_test_summon_follow_rule()
 {
 	hb::shared::util::self_test_checks check;

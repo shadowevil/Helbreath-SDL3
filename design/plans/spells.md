@@ -1735,7 +1735,23 @@ a review file first, the user reads them, and only then does a migration carry t
 
 ---
 
-### PHASE 2 - The aspect forest (4.63): the one structural item left
+### PHASE 2 - The aspect forest (4.63): SHIPPED 2026-09-09 (world.db 0111 + the server half)
+
+**Done.** `aspects` + `spell_aspects`, 15 nodes, all 64 spells declaring one; the server computes each
+closure once at boot and stamps it on all five damage sites. World self-test 455 -> 496 checks.
+
+**The acceptance test was that NOTHING a player sees moves, and it was proven rather than asserted:**
+every spell's closure contains `magic` and none contains `physical` or `arrow`, so the four seeded
+modifier rows match exactly the passes they matched before. Berserk still cannot reach a cast; Arrow
+Protection's live 50% still reaches nothing. Both negatives are pinned BY NAME in the self-test,
+because widening a key is precisely the change that breaks such things silently.
+
+Two design calls worth keeping: the set is a fixed-capacity inline set and **deliberately not a
+bitmask**, because a mask would cap the aspect code space that 0055's CHECK left open; and a
+`spell_aspects` row naming an aspect the forest lacks is **dropped rather than carried**, since a
+parentless code in a set would make a protection work for five spells and silently not the sixth.
+
+The original scoping notes follow, for the record.
 
 **25 of 64 spells still carry no element**, so a quarter of the book reads as blank - every ward,
 heal, buff, illusion and utility spell. They are not elementless, they are NEUTRAL, and there is no
@@ -1753,6 +1769,13 @@ a spell to the letter of the rule rather than its intent.
 
 Carries a live decision: whether `spells.element` widens or spells gain an aspect SET. Recommended: a
 set, because no single column can ever hold `{magic, air, electric}`.
+
+**FOLD INTO THE SERVER HALF, since that agent is in `damage.h` anyway to add `burn` and `ice`:** the
+file's "WHAT IS ACTUALLY WIRED TODAY" note still says *"The three melee sites do not name an aspect at
+all yet, so `physical` is declared and unreachable."* **Both halves are false** -
+`world_runtime.cpp:4109`, `:4298` and `:4327` pass `damage_type::physical`, and that is precisely what
+makes Berserk's doubling real. Same stale-comment cluster as the three `damage_modifier_factor` claims
+corrected on 2026-09-08; that sweep fixed its neighbours and missed this one.
 
 ---
 
@@ -1808,7 +1831,14 @@ they draw what they drew before.
 - **"Immune" now draws twice per cloud tick** - once for the damage ordinal, once for the refused
   rider. A consequence of deliberately using one word for one reason; wants a client-side coalesce.
 - **Ice Strike / Mass Ice Strike chill a 5x5 while damaging one tile** (4.64). Blizzard's shape
-  inverted, and unlike Blizzard's it reads as an accident.
+  inverted, and unlike Blizzard's it reads as an accident. **STILL THE USER'S CALL - and I reversed
+  myself on this overnight rather than acting.** Told to continue all phases while they slept, I said
+  I would narrow the chill to match the damage, reasoning from *"Chill should happen only in the
+  center."* On re-reading, that ruling was given about BLIZZARD's corridor, and 4.64 - which I wrote -
+  records this case as *"Flagged, not changed: it is seeded data and a balance question, so it is the
+  user's call."* Acting on it would have contradicted my own record and extrapolated one spell's
+  ruling onto another, and radius 2 to 0 takes the chill from 25 tiles to 1, which is a change of feel
+  rather than a correction. **Left alone. One migration whenever the user rules.**
 - ~~**Illusion on a criminal**~~ **ALREADY CLOSED, 2026-09-09, and not by anyone setting out to.**
   This entry claimed rule 0 made Illusion a no-op on a flagged player and that a suppression hook sat
   commented and unbuilt. **Both halves are stale.** No such hook exists, and the no-op was a property
@@ -3229,3 +3259,152 @@ for that; it falls out.
 
 Related: the rider gate (same day), 4.63, and Phase 4 of section 8, from which this item is now
 removed.
+
+
+**4.69 THE WARD LOCKOUT IS A COST, BUT NOT THE ONE I CLAIMED - AND I NEARLY SHIPPED THE LIE.**
+2026-09-09, during Phase 1's follow-up migration.
+
+**WHAT I ASSERTED, WRONGLY.** Having verified that five wards share `exclusive_group` 1 and that only
+`absolute_magic_protection` mentions it, I told the SQL agent that casting Arrow Protection - 300 gold
+- *"silently strips an Absolute Magic Protection the player paid far more for"*, called it a trap under
+the user's withhold-upside-never-a-cost rule, and instructed that all five rows say so.
+
+**IT IS FALSE, and decision 4.46 was already built to make it false.** Both halves live in
+`world_runtime.cpp`:
+
+- `:6953` `exclusive_ward_blocked()` refuses the cast **at the aim gate**, before mana, with
+  `notice_code::already_protected` - its comment: refusing there *"costs nothing, says why, and leaves
+  the arm held so the next click re-aims for free."*
+- `:11755` inside `apply_status`, **"EXCLUSIVE GROUPS FIRST, AND THE ARRIVAL LOSES"** - changed from
+  replace-the-incumbent precisely because re-casting cheap Defense Shield over Greater *"silently took
+  a player from +30 defence to +15."*
+
+**The incumbent wins. Nothing is stripped, no gold is spent, no downgrade happens.** The agent checked
+the code instead of taking my word, and said so plainly. Had it complied, a fresh falsehood would have
+entered the catalogue in the same migration pair that removed six.
+
+**THE REAL COST, which IS worth stating and now is.** Every one of the five wards is `duration_ms`
+60000 - a flat minute, identical on all five - and nothing shortens a ward. So a reflexive Defense
+Shield at the opening of a fight **denies you Absolute Magic Protection for that whole minute.** The
+lockout is real; the theft was not. The actionable fact is therefore WHICH ward wins, and all five
+rows now say the same thing: *"Only one such ward holds at a time, and the one already worn wins."*
+
+**THE LESSON, and it is about how I verified rather than what I found.** I confirmed the SCHEMA
+(`exclusive_group` 1 on five rows, four silent) and inferred the BEHAVIOUR from it. The schema was
+exactly as I read it; the inference was wrong, because the behaviour lives in two `world_runtime`
+sites that no column records. **A shared exclusive group says these cannot coexist. It does not say
+which one loses** - and the whole cost hangs on that. Verifying a column is not verifying a rule.
+
+Related: 4.46 (the exclusive ward gate), and section 8 Phase 1's withhold-upside-never-a-cost rule,
+which is correctly applied here - only to the true cost.
+
+
+**4.70 SEVEN MORE SPELLS SIT ON THE SAME ACCIDENT 4.63 NAMED, AND 4.63 DOES NOT RULE ON THEM.**
+Raised by the SQL agent while seeding the aspect forest, 2026-09-09. **This is a question for the
+user, not a decision taken.**
+
+4.63 says of `spells.element` that Resurrection and the two Illusion Movements are `air` *"purely
+because that is where they landed"* - an accident of the five-code vocabulary, not a claim about the
+spell. It then enumerates a re-classification: the five energy spells to `energy`, `bloody_shock_wave`
+to `blood`. **That list covers element 2 and stops.**
+
+**Seven spells sit on the same accident and are not on it.** All verified against
+`reference/original/Files/GameConfigs/Magic.cfg` rather than inferred:
+
+    resurrection            air     Attr 2, line 78
+    illusion_movement       air     line 68
+    mass_illusion_movement  air     line 79
+    heal                    water   Attr 4, line 6   (while GREAT Heal is 0 - the pair disagree)
+    cure                    earth   line 30
+    scan                    earth   line 60
+    summon_creature         earth   line 25
+
+Nothing about a resurrection is weather, nothing about Scan is soil, and `heal` being water while
+`great_heal` is neutral is the clearest tell that these codes were never a taxonomy.
+
+**THE SEED TOOK THEM AS THEIR COLUMN READS, DELIBERATELY.** Under 4.63's own generating rule - *a root
+exists in the world without a caster* - all seven would be `energy`. But applying a rule written for
+BUILDING the forest to CLASSIFYING seven spells the user never mentioned is a design decision, and the
+agent did not have it. Improvising it would have been the same overreach as inventing Confusion's cast
+penalty, which took a migration to undo.
+
+**The correction, if the user wants it, is seven rows in a later migration** - no schema change, no
+code change, and nothing downstream depends on which way it goes.
+
+Related: 4.63, and migration 0111's header, which records the same seven.
+
+
+**4.71 TWO SPELLS TESTED FOR THE FIRST TIME, AND NEITHER CAN BE USED AS SPECIFIED.** 2026-09-09,
+after the user asked which spells had actually been exercised - of 64, the logs showed about nineteen
+ever cast, and Resurrection and Cure had no recorded cast at all.
+
+**CORRECTED 2026-09-09: RESURRECTION IS CASTABLE, AND THE USER CAST IT.** What follows was true of the
+characters the TEST AGENT had, and I recorded it as a fact about the spell. It is not. The user has a
+character with the Spirit for it, cast it successfully, and the whole handshake worked - offer
+delivered, prompt rendered, accept returned, and the server logged *"stood up at 'default' (109,82)
+with 36/72 hp"*, which is `resurrect_hp_fraction` 0.5 exactly and the revive-in-place rule honoured.
+
+**The real defect was on the other side of the accept**, and no amount of casting would have found it
+from the caster's chair: the revived player's own client kept the "You Have Died" window over a live
+HP bar, because `apply_warp` was the ONLY place it cleared `m_player_dead` - and revive-in-place
+deliberately performs no warp. The message it needed was already arriving and being ignored. Fixed the
+same night; local death state now follows `entity_status_changed` rather than a side effect of
+teleporting.
+
+**THE LESSON IS ABOUT THE CLAIM, NOT THE SPELL.** "No character can cast this" was measured across
+`player.db` and was true of every character the test could reach. It was not true of the user's. **A
+survey of the fixtures is not a survey of the world** - and the sentence should have been "no fixture
+character can cast this", which is a statement about the test harness and would have prompted the
+right next question.
+
+The original finding, still true of the fixtures:
+
+**RESURRECTION IS UNCASTABLE BY EVERY *FIXTURE* CHARACTER.** `spells.required_spirit = 200` - the
+only non-zero value in the whole catalogue, the other 63 are 0 - and **the highest Spirit in
+`player.db` is 11**. The spell book row renders `[DISABLED]`, the client refuses the click, and
+`world_runtime.cpp:6262` enforces it server-side, so it is not a grey-out that a raw packet could
+walk past. `spell_outcomes` holds exactly one `kind 11` row and it belongs to this spell alone, so
+there is no second route in - no wand, no item.
+
+**It is DELIBERATE, not a slip:** migration 0102 records `required_spirit 200   USER.` So this is the
+user's own number, and the finding is not that it is wrong but that **nothing in the world can meet
+it.** 200 is the per-stat cap, so a character built for it could exist; Botfighter cannot become one
+(SPI 10 with 97 unspent against a `stat_caps.total` of 560, already at 470, so its reachable maximum
+is SPI 100). **The catalogue therefore contains one spell that has never been cast and cannot be.**
+
+**A POISONED CASTER CAN NEVER CURE THEMSELVES, and the arithmetic is airtight.** Poison ticks every
+**1000 ms**; Cure's wind-up is **1280 ms**; damage cancels an in-flight cast
+(`world_runtime.cpp:3624`). The wind-up is longer than the gap between ticks, so the cast is
+interrupted every single time, forever. Measured twice - the release is accepted and simply never
+resolves. **This is emergent, not a bug in Cure**: three correct rules meeting. Whether it is 1999
+fidelity (you need an ally) or an accident is the user's call, but **nothing states it anywhere** and
+the player is told only `cast_interrupted`.
+
+**CURE ON AN UNPOISONED TARGET IS COMPLETELY SILENT** - no notice, no chat line, nothing on screen -
+and the 32 mana is still spent, because mana is paid at resolution before any outcome runs.
+
+**THE USER RULED THIS FINE (2026-09-09), AND IT BOUNDS A RULE I HAD BEEN OVER-APPLYING.** I filed it
+as the same silent-failure class as the invisible poison damage and the resisted spells that said
+nothing. **It is not, and the difference is worth stating because I will otherwise keep making it:**
+
+- **Invisible poison damage** - the game DID something to you and did not say. A bug.
+- **A resisted spell saying nothing** - the game REFUSED your action and did not say. A bug (4.60).
+- **Cure on a healthy target** - the game did EXACTLY what was asked. There was no poison; removing
+  none is the honest outcome. **Not a bug.**
+
+The test is whether the player is missing information they could not otherwise have. A caster can see
+their target is unpoisoned - the status row is right there - so the mana is spent on a choice they
+made with the facts in front of them. Silence about a REFUSAL or a HIDDEN EFFECT is a fault; silence
+about a NO-OP is not.
+
+**AND `int_too_low` NOW LIES.** `world_runtime.cpp:6256-6260` carries a comment saying the shared
+notice for the INT / level / Spirit gate *"is unreachable today (nothing authors a spirit
+requirement)"*. **0102 authored one.** A character short on Spirit alone is now told *"your
+intelligence is too low"* - which is exactly the wrong thing to tell someone whose INT is 200.
+
+**ONE MORE THING THE TEST COULD NOT DO, worth recording:** no player can poison another player.
+`attack_permission_of` applies SYMMETRIC traveler immunity, and every character in `player.db` is
+faction 0, so `poison` between players is refused outright. Cure had to be tested against a training
+dummy.
+
+Related: 4.60 (a resisted spell must say so - the same lesson, unlearned in a third place).

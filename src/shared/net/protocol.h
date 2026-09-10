@@ -1988,7 +1988,10 @@ enum class notice_code : std::uint16_t
 	                        // spell_cast_cancelled is the whole story on a player cancel.
 	cast_failed = 16,       // the cast-success roll fizzled (costs no mana)
 	magic_forbidden = 17,   // an offensive spell inside a no-damage zone
-	int_too_low = 18,       // required_int / required_level no longer met (the cast-time backstop)
+	int_too_low = 18,       // required_int no longer met (the cast-time backstop). NARROWED to INT alone
+	                        // on 2026-09-09 - see level_too_low / spirit_too_low below. The VALUE is
+	                        // frozen and the meaning only ever got smaller, so an older client reading 18
+	                        // still says something true; that is what makes the split additive.
 	already_protected = 19, // ONE WARD AT A TIME (spells.md 4.46). Every entity this cast's ward could
 	                        // reach already carries a status from the same exclusive_group, so the cast
 	                        // would replace a live ward rather than add one - and replacing it is how a
@@ -2036,6 +2039,31 @@ enum class notice_code : std::uint16_t
 	                        //   none     - an attack or a pickup refusal; there is no cast to fix.
 	                        // Both server sites are exact about which state they leave behind, so the two
 	                        // can never disagree.
+	level_too_low = 22,  // THE CAST-TIME STAT BACKSTOP, SPLIT THREE WAYS (2026-09-09). The gate has always
+	spirit_too_low = 23, // tested three requirements - required_int, required_level, required_spirit - and
+	                     // answered all three with int_too_low, so a character short on level or on SPI was
+	                     // told their intelligence was insufficient. Resurrection (world.db 0102: INT 100,
+	                     // SPI 200) made that absurd rather than merely imprecise: a caster with INT 200 was
+	                     // told 200 INT was not enough.
+	                     //
+	                     // THREE CODES, NOT TWO, because two of the three lied. Fixing only SPI would have
+	                     // left `level` saying the same wrong thing for the first spell that gates on it.
+	                     //
+	                     // ADDITIVE, so no version negotiation: 18 keeps its number and only NARROWS (a
+	                     // client that has never heard of 22/23 still renders 18 truthfully), and a client
+	                     // that does not map 22/23 falls back to its unknown-code line rather than to a
+	                     // falsehood.
+	                     //
+	                     // NAMED FOR THE REQUIREMENT, and each names a stat the client can actually phrase -
+	                     // which is the bar already_protected sets a few values up: a code the client cannot
+	                     // turn into a useful sentence is worse than no code, because it ends up rendered as
+	                     // "something went wrong". These clear it easily (the spell book already prints the
+	                     // very same three numbers on the row), which is why they earn values where a
+	                     // generic "a requirement is unmet" would not have.
+	                     //
+	                     // ONLY THE FIRST UNMET ONE IS SENT, in the order INT -> level -> SPI. That order is
+	                     // chosen, not incidental; world_runtime's gate 4 carries the reasoning, and the
+	                     // spell book's lock reason must not pick a different one for the same character.
 };
 
 // Server -> client: a brief reason an action was rejected (drop onto a full tile, pickup with a full bag,
@@ -2263,8 +2291,8 @@ inline constexpr std::size_t max_active_statuses = 32;
 //
 // The server runs the gates that need NO aim, in this order (spells.md 6.1, gates 1-5): alive / entered /
 // not flinching / not gated by a status; the spell exists AND the character has learned it; cooldown;
-// required_int / required_level; mana. On success it arms the cast and broadcasts spell_cast_begin to
-// every observer.
+// required_int / required_level / required_spirit (each with its OWN notice code, first unmet one wins);
+// mana. On success it arms the cast and broadcasts spell_cast_begin to every observer.
 //
 // THE CASTER IS NOT ROOTED. It used to be: handle_move refused the step for the whole armed window, which
 // left a player who changed their mind stuck with no way out (spells.md 4.35b). A move request now

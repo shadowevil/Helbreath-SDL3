@@ -444,6 +444,14 @@ bool run_self_test(const map_service& maps, const spell_service& spells)
 	// The last assertion pins an ABSENCE: there is no faction term and there must not become one.
 	check(world_runtime::self_test_resurrect_eligibility(), "resurrection eligibility rule");
 
+	// THE CAST GATE'S STAT BACKSTOP AND THE ORDER IT REPORTS IN (2026-09-09). This is a self-test about a
+	// SENTENCE, which is unusual here and is the point: the gate always refused the right casts, so the
+	// server saw nothing wrong while it told players short on level or SPI that their intelligence was
+	// insufficient. Resurrection (INT 100 / SPI 200) turned that from imprecise into absurd - INT 200 was
+	// told 200 INT was not enough. The ORDER is pinned as hard as the verdicts because one code fits on
+	// the wire: when a character fails two requirements, the order is the whole of what they are told.
+	check(world_runtime::self_test_stat_gate_notice(), "spell cast stat gate notices and their order");
+
 	// THE SUMMON'S HEEL AND ITS LEASH ANCHOR (user, 2026-09-08). A pet that follows *approximately* right
 	// is the worst failure mode there is: a heel off by one reads as "it follows a bit close", and a path
 	// trimmed by the wrong number of steps leaves the follower trying to walk onto its owner's tile, where

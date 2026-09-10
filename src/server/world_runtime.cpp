@@ -1510,6 +1510,30 @@ double world_runtime::advance_move_budget(double ready_at, double now, double fl
 	return std::max(ready_at, now - floor_seconds * move_burst_steps) + floor_seconds;
 }
 
+std::optional<hb::shared::net::notice_code> world_runtime::stat_gate_notice(int intelligence, int level,
+                                                                           int spirit, int required_int,
+                                                                           int required_level,
+                                                                           int required_spirit)
+{
+	// ONE CODE FITS ON THE WIRE, so this returns the FIRST unmet requirement and the order is the whole
+	// content of the function. The reasoning for INT -> level -> SPI is at the caller (gate 4 of
+	// handle_spell_arm); what lives here is that the order is a rule with a name, driven by
+	// self_test_stat_gate_notice, rather than the accident of how an if-chain happened to be written.
+	if (intelligence < required_int)
+	{
+		return hb::shared::net::notice_code::int_too_low;
+	}
+	if (level < required_level)
+	{
+		return hb::shared::net::notice_code::level_too_low;
+	}
+	if (spirit < required_spirit)
+	{
+		return hb::shared::net::notice_code::spirit_too_low;
+	}
+	return std::nullopt;
+}
+
 void world_runtime::spend_move_budget(client_session& session, double now, double floor_seconds)
 {
 	session.move_ready_at_seconds = advance_move_budget(session.move_ready_at_seconds, now, floor_seconds);
@@ -6253,15 +6277,46 @@ void world_runtime::handle_spell_arm(client_session& session,
 	//    Magic.cfg's INT 0. Every row shipped so far reads 0 here, and so does an unmigrated world.db, so
 	//    adding the term moves nothing that exists today.
 	//
-	//    THE NOTICE STILL SAYS `int_too_low` FOR ALL THREE, and that is a KNOWN imprecision rather than an
-	//    accident: the code is frozen wire vocabulary named for INT, and a spirit-specific value is a
-	//    second wire change to agree with the client rather than something to take one-sidedly here. It is
-	//    unreachable today (nothing authors a spirit requirement) and it is in the report; the day
-	//    Resurrection is seeded, a character short on SPIRIT alone is told their intelligence is too low.
-	if (session.stats.intelligence < spell->required_int || session.stats.level < spell->required_level ||
-	    session.stats.spirit < spell->required_spirit)
+	//    THE NOTICE USED TO SAY `int_too_low` FOR ALL THREE, deferred on the grounds that a spirit-specific
+	//    value was a second wire change to agree with the client rather than something to take
+	//    one-sidedly, and unreachable while nothing authored a spirit requirement. THAT DEFERRAL IS OVER
+	//    (2026-09-09): world.db 0102 seeded Resurrection at INT 100 / SPI 200, so the predicted case went
+	//    live and read as absurd rather than merely imprecise - a caster with INT 200 was told their
+	//    intelligence was insufficient. The deferral's own condition was then met too: the split was taken
+	//    WITH the client, both halves in one change set.
+	//
+	//    THREE CODES, NOT TWO. Two of the three terms lied, so fixing only SPI would have left `level`
+	//    saying the same wrong thing for the first spell that gates on it. int_too_low keeps the value 18
+	//    and merely narrows to INT; level_too_low and spirit_too_low are additive, which is why this needs
+	//    no version negotiation on either side.
+	//
+	//    A CODE THE CLIENT CANNOT PHRASE USEFULLY IS WORSE THAN NO CODE - it lands as "something went
+	//    wrong" - and that reasoning is why the split is into three NAMED STATS rather than into one
+	//    generic "a requirement is unmet". Each of these three is a number the spell book already prints
+	//    on the row, so the client has a real sentence to say for every one of them.
+	//
+	//    ORDER: INT -> level -> SPI, and only the FIRST unmet one is reported. A character can fail more
+	//    than one at once and the wire carries a single code, so which one they hear is a choice:
+	//      - INT FIRST because the spell book's lock reason already picks INT first where INT and SPI are
+	//        both unmet, and the greyed row's tooltip and this notice answer the same question about the
+	//        same character - two surfaces disagreeing is worse than either answer alone.
+	//      - LEVEL BEFORE SPI because level is the one requirement a respec cannot reach. INT and SPI are
+	//        the same kind of answer ("move points"); level is "come back later". Naming a stat while a
+	//        level wall stands behind it sends the player to spend points that still will not let them
+	//        cast.
+	//    If the book ever greys on level too, it must use THIS order (it does not check level today - see
+	//    the report; latent while every seeded spell reads required_level 0).
+	const std::optional<hb::shared::net::notice_code> unmet =
+	    stat_gate_notice(session.stats.intelligence, session.stats.level, session.stats.spirit,
+	                     spell->required_int, spell->required_level, spell->required_spirit);
+	if (unmet.has_value())
 	{
-		send_action_notice(session, hb::shared::net::notice_code::int_too_low);
+		log::debug("cast refused: player {} fails a stat requirement for '{}' (notice {}) - "
+		           "int {}/{} level {}/{} spi {}/{}",
+		           session.entity.id(), spell->spell_name, static_cast<int>(*unmet),
+		           session.stats.intelligence, spell->required_int, session.stats.level,
+		           spell->required_level, session.stats.spirit, spell->required_spirit);
+		send_action_notice(session, *unmet);
 		return;
 	}
 
