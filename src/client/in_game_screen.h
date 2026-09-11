@@ -128,22 +128,12 @@ struct status_overlay_fade
 	// HOW SOLID THE BODY IS at level 1 (opaque_body_alpha = untouched). The drawn alpha is interpolated
 	// between opaque and this by `level`, so the translucency arrives and leaves on the colour's ramp.
 	std::uint8_t body_alpha = opaque_body_alpha;
-	// THE SHIMMER, copied from the winning record for the same reason the colour and the model are: the
-	// ebb outlives the status, and a shimmer that stopped the instant the record went away would freeze
-	// the body flat halfway through its dissolve - the one moment it is most obviously moving.
-	std::uint8_t shimmer_alpha = 0;
-	double shimmer_period_seconds = 0.0;
-	double shimmer_beat_ratio = 0.0;
-	// THE SHIMMER'S OWN CLOCK, in seconds since this treatment took the body. It is a FREE-RUNNING
-	// accumulator, not a deadline like `expires_at`, and the difference is deliberate: nothing depends on
-	// a shimmer being at a particular phase at a particular moment, so it costs a `+=` rather than a
-	// steady_clock read per entity per step, and a dropped frame loses a few milliseconds of a wave
-	// nobody is counting. (The fade's countdown could NOT be built this way - see `expires_at`.)
-	//
-	// It starts at 0 with the treatment and is cleared with it, so two bodies that went invisible at
-	// different moments shimmer out of step with each other for free. Two that went invisible in the same
-	// frame will move together, which is accepted: it needs no per-entity seed, and the case is rare.
-	double shimmer_phase_seconds = 0.0;
+	// THE RIPPLE (status_ripple), copied from the winning record for the same reason the colour and the model
+	// are: the ebb outlives the status, and a ripple dropped the instant the record went away would snap the
+	// body straight while it is still dissolving back. Only the veil's fade ever carries one - the loader
+	// refuses a ripple on any other model. It keeps no clock of its own: it waves on the ambient clock the
+	// trees sway on, phase-spread by entity id, so nothing here has to advance it.
+	status_ripple ripple;
 	// THE LIGHT the winning treatment throws (status_light), copied like everything else here so it ebbs out
 	// with the glow instead of going dark the instant the status leaves the list. gather_status_lights scales
 	// its intensity by `level`, which is what puts the light on the colour's own ramp.
@@ -459,11 +449,16 @@ private:
 		// it, so an invisible player who dies still fades out to nothing. Since 4.76 it is BOTH layers'
 		// alphas multiplied - the winning treatment's own (no record authors one today) and the veil's.
 		std::uint8_t status_body_alpha = opaque_body_alpha;
-		// THE VEIL'S SHARE OF THAT, alone - the translucency the Invisibility layer contributes, shimmer
-		// included. Carried apart because it is the one translucency that also scales the TREATMENT: the veil
-		// dissolves the treated body as a whole, where a treatment's own body_alpha deliberately does not
-		// (resolve_status_body, and the body draw). opaque_body_alpha on every entity with no veil.
+		// THE VEIL'S SHARE OF THAT, alone - the translucency the Invisibility layer contributes. Carried apart
+		// because it is the one translucency that also scales the TREATMENT: the veil dissolves the treated
+		// body as a whole, where a treatment's own body_alpha deliberately does not (resolve_status_body, and
+		// the body draw). opaque_body_alpha on every entity with no veil.
 		std::uint8_t status_veil_alpha = opaque_body_alpha;
+		// THE VEIL'S RIPPLE (spells.md 4.80), already resolved through its fade: `pixels` is the authored reach
+		// scaled by the veil's level, so a status arriving never waves a body that is still solid. Disabled on
+		// every renderable that is not an entity and on every entity with no rippling veil, which is the whole
+		// of the draw's test apart from the Graphics toggle, asked at the draw.
+		status_ripple status_veil_ripple;
 	};
 
 	// THE STATUS AURA: a looping ring under an entity for as long as the server says the status is on it
@@ -519,6 +514,10 @@ private:
 		// hue (Absolute Magic Protection borrows Magic Protection's ring). Resolved here rather than at
 		// the draw so the per-frame path does no map lookup and reads one optional either way.
 		std::optional<color> tint;
+		// HOW MUCH OF THE BODY IS THERE for this ring to belong to (spells.md 4.79): the veil's alpha, so an
+		// invisible body's rings fade with it exactly as its treatment does, times a retired corpse's fade.
+		// Opaque on every body carrying neither.
+		std::uint8_t alpha = opaque_body_alpha;
 	};
 	// One body's static electricity this frame (statuses.json "static"). Gathered in the same walk as the
 	// auras and drawn apart from them - after the light layer, not in the depth-sorted pass
@@ -528,6 +527,9 @@ private:
 		const hb::shared::game::entity* subject = nullptr;
 		bool is_player = false;            // which hit masks measure its height (see push_status_auras)
 		const static_spec* spec = nullptr; // into m_status_overlays, loaded once and never erased
+		// 0..1, the SAME fade the body's rings take (status_aura_draw::alpha), so an invisible body's sparks
+		// dissolve with it (spells.md 4.79). A corpse carries no static at all (push_status_auras).
+		double strength = 1.0;
 	};
 
 	// The sun/moon caster, which is not in the emitter list as a shadow source: the celestial pair are
@@ -569,9 +571,13 @@ private:
 	// (a ring goes UNDER the body at tie 0, a cloud OVER it at the air tie). `is_player` picks which set
 	// of hit masks the silhouette is measured from - a player put through the creature masks measures
 	// some other creature's art.
+	//
+	// `fade_alpha` is HOW MUCH OF THE BODY IS THERE - the veil's alpha times a retired corpse's fade - and it
+	// scales every ring and spark pushed for it (spells.md 4.79: "Fade status rings and sparks"). The status
+	// light is the one visual it does not reach, because the light is the ground's, not the body's.
 	void push_status_auras(const hb::shared::game::entity& subject, bool is_player,
 	                       std::span<const hb::shared::net::active_status_entry> statuses, int band,
-	                       std::vector<draw_item>& items);
+	                       std::uint8_t fade_alpha, std::vector<draw_item>& items);
 	// The aura's art, resolved once and memoized. nullptr when effects.json does not know the id - which
 	// is the same "show nothing rather than guess" answer an unresolved content id gets everywhere else.
 	[[nodiscard]] const status_aura_art* aura_art_of(const std::string& display_id,
@@ -591,11 +597,13 @@ private:
 	// winning treatment (Berserk, say) each hold a fade of their own. The cache lookup is what makes
 	// any of it resolvable: the wire carries a bare integer and nothing else can say what it is.
 	// `revision` is the entity's statuses_revision, which is how the countdown copy knows a fresh
-	// remaining_ms has arrived rather than continuing to age the one it had.
+	// remaining_ms has arrived rather than continuing to age the one it had. `dead` is the entity's corpse
+	// marker: on a dead body a layer whose status has left the set is dropped AT ONCE instead of ebbing, so a
+	// corpse shows only what the server's post-death set still carries (spells.md 4.79).
 	void advance_status_overlay(std::span<const hb::shared::net::active_status_entry> statuses,
 	                            std::uint32_t revision,
 	                            std::chrono::steady_clock::time_point received_at, status_body_layer layer,
-	                            status_overlay_fade& fade, double step_seconds) const;
+	                            bool dead, status_overlay_fade& fade, double step_seconds) const;
 	// The colour that fade paints RIGHT NOW - the held overlay with its alpha scaled by `level`. Alpha 0
 	// means "draw nothing", which is both "no status" and "the ebb has finished".
 	[[nodiscard]] static color status_tint_of(const status_overlay_fade& fade);

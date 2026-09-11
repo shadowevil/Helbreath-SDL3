@@ -3729,7 +3729,7 @@ bool world_runtime::apply_health_delta(client_session& victim, int delta, const 
 		//
 		// BROADCAST IMMEDIATELY rather than at the end, so the victim's icon bar and everyone else's view
 		// of their body lose the hold in the same message order the hp bar arrives in. If the blow turns
-		// out to be lethal, kill_player clears the set and broadcasts the empty list a moment later - both
+		// out to be lethal, kill_player sheds the set and broadcasts what survived a moment later - both
 		// messages carry the COMPLETE set, so the second simply supersedes the first and neither is wrong.
 		if (break_statuses_on_damage(victim.statuses, delta))
 		{
@@ -3846,7 +3846,7 @@ bool world_runtime::apply_health_delta(npc& victim, int delta, const health_sour
 	// entity" (spells.md 4.50 item 15), and a creature's statuses go through their own gates in the AI
 	// loop - so leaving this out would give a held creature an unbreakable hold while a held player's
 	// broke, from one column, with nothing on screen to say why. Broadcast before the health call so the
-	// order matches the player overload; a lethal blow's kill_creature clears and re-announces the set.
+	// order matches the player overload; a lethal blow's kill_creature sheds and re-announces the set.
 	if (harmful && break_statuses_on_damage(victim.statuses, delta))
 	{
 		// The creature half of the same line, so the two overloads are as symmetrical in the log as they
@@ -4477,9 +4477,19 @@ void world_runtime::kill_creature(npc& subject, double now)
 	// statuses die with the creature: a corpse must not keep an aura burning on every observer's screen
 	// while it plays out its death, and the reap that follows would remove the entity without ever having
 	// said the status was gone.
-	if (!subject.statuses.empty())
+	//
+	// EVERY STATUS EXCEPT ONE ITS CATALOG ROW FLAGS TO PERSIST (status_effects.persists_through_death, world.db
+	// 0116; spells.md 4.79). The same shed kill_player makes, through the same function, so a creature and a player
+	// can never disagree about what survives. Every creature death reaches it: a melee blow (a player's handle_attack
+	// or a creature's creature_attack_creature), a spell beat, a field tick and a status tick all apply their blow
+	// through apply_health_delta, which calls this on the kill. Broadcast only when the set CHANGED - the message is
+	// the complete set, and observers already hold one nothing was taken from.
+	const auto status_of = [this](int status_effect_id)
 	{
-		subject.statuses.clear();
+		return m_spells.status_of(status_effect_id);
+	};
+	if (shed_statuses_at_death(subject.statuses, status_of))
+	{
 		broadcast_status_effects(subject.entity.id(), subject.statuses, now);
 	}
 	// a dead NPC stops mid-sentence: force-end every conversation held with it
@@ -4683,14 +4693,28 @@ void world_runtime::kill_player(client_session& session, double now)
 	session.teleport_pending = false; // a pending teleport is void once dead
 	session.moving_streamed = false;  // no stop for the last step: the corpse holds the dying pose instead
 	// a corpse finishes no cast, and its statuses die with it. Both are cleared BEFORE the status broadcast
-	// below so one flush carries the death and the now-empty status set, rather than leaving a frozen
+	// below so one flush carries the death and the post-death status set, rather than leaving a frozen
 	// corpse burning an aura on every observer's screen. The cast's rune circle is retracted by the
 	// spell_cast_cancelled that cancel_cast broadcasts, and death KEEPS its notice - it is not something the
 	// player chose to do to their own cast (spells.md 4.35f).
+	//
+	// EVERY STATUS EXCEPT ONE ITS CATALOG ROW FLAGS TO PERSIST (status_effects.persists_through_death, world.db
+	// 0116; spells.md 4.79: "Except for statuses that may, in the future, persist through death"). The exception is
+	// DATA and no row sets it today, so a death still empties the set. What survives is what a revive stands up
+	// with: neither revive_player nor revive_player_in_place touches the list, both resolvers refuse to land a
+	// status on a corpse, and the sweep refuses a corpse its ticks (player_takes_status_ticks).
+	//
+	// THE ONE PLACE A PLAYER'S DEATH SHEDS STATUSES, and every death reaches it: a melee blow (a player's
+	// handle_attack or a creature's creature_attack), a spell beat, a field tick, a status tick and the debug
+	// kill all apply their blow through apply_health_delta, which calls this on the kill - and nothing else in the
+	// server marks a player dead.
 	cancel_cast(session, hb::shared::net::notice_code::cast_interrupted);
-	if (!session.statuses.empty())
+	const auto status_of = [this](int status_effect_id)
 	{
-		session.statuses.clear();
+		return m_spells.status_of(status_effect_id);
+	};
+	if (shed_statuses_at_death(session.statuses, status_of))
+	{
 		broadcast_status_effects(session.entity.id(), session.statuses, now);
 	}
 	session.entity.start_action(game::entity_action::dying);
@@ -6143,6 +6167,29 @@ bool world_runtime::break_statuses_on_attack(std::vector<active_status>& statuse
 	// breaks_on_damage's zero-delta reading, and the two are supposed to disagree about the same swing -
 	// a mimed punch frees nobody from a hold, and it still costs you your concealment.
 	return break_statuses_for(statuses, status_break_cause::attack);
+}
+
+bool world_runtime::status_survives_death(const status_effect_definition* definition)
+{
+	// ONLY A ROW THAT SAYS SO (status_effects.persists_through_death, world.db 0116; spells.md 4.79). The ruling is
+	// "death clears every status" with the exception written as data, so the burden of proof sits on the survivor.
+	//
+	// A STATUS WHOSE CATALOG ROW WENT AWAY DOES NOT SURVIVE, the deliberate opposite of break_statuses_for, which
+	// leaves such a status alone. Both defaults fail toward their column's zero: a break that guessed would DELETE a
+	// status on a content edit, and a death that guessed would KEEP one past the event the ruling says ends them all.
+	return definition != nullptr && definition->persists_through_death;
+}
+
+bool world_runtime::shed_statuses_at_death(std::vector<active_status>& statuses,
+                                           const std::function<const status_effect_definition*(int)>& status_of)
+{
+	// erase_if keeps the survivors in the order they were applied, so the set a death announces lists them as the
+	// set before it did, minus what went.
+	const std::size_t before = statuses.size();
+	std::erase_if(statuses,
+	              [&status_of](const active_status& live)
+	              { return !status_survives_death(status_of(live.status_effect_id)); });
+	return statuses.size() != before;
 }
 
 bool world_runtime::status_expired(double expires_at, double now)
@@ -9761,7 +9808,7 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 		// legitimately come out at zero. A floor would put back, in miniature, the all-or-nothing edge this
 		// decision exists to remove.
 		const auto paid = [&who](int rolled)
-		{ return static_cast<int>(std::lround(static_cast<double>(rolled) * who.share)); };
+		{ return graze_paid(rolled, who.share); };
 
 		// A RESTORE OR A GRANT IS NOT A GRAZE, and this is the rule that says so. The occupancy share exists
 		// because a damage corridor must not be dodgeable by timing a step onto a tile boundary; there is no
@@ -10288,8 +10335,12 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 			// remainder of zero the spell touched this target with nothing at all, and a spell that did
 			// nothing cannot leave a rider behind. One boundary, not a curve - between the two, nothing
 			// changes.
-			const int magnitude =
+			const int scaled_magnitude =
 				outcome.magnitude_max > 0 ? paid(roll_outcome_magnitude(outcome, pending.caster_stats)) : 0;
+			// AND FLOORED WHERE THE ROW AUTHORS ONE (spells.md 4.78; the SQL agent's finding): the graze may
+			// cut a status's magnitude but never to 0, which never ticks and - poison and burn overwrite on
+			// reapply - would zero a live status the target already carried. landed_status_magnitude says why.
+			const int magnitude = landed_status_magnitude(outcome.magnitude_max, scaled_magnitude);
 			const int tick_ms = outcome.tick_ms > 0 ? outcome.tick_ms : status->default_tick_ms;
 			// READ BEFORE, so the record can name WHICH refusal this was. The two are different findings
 			// and were reported with one string: an exclusive-slot refusal means the target is already
@@ -11765,9 +11816,13 @@ void world_runtime::apply_field_cell_tick(const ground_field& field, const groun
 						// would invent a mechanic no row asked for. Only the boundary is different - at a
 						// remainder of zero the tick did nothing at all to this victim, and a tick that did
 						// nothing leaves no rider.
-						const int magnitude = outcome.magnitude_max > 0
-						                          ? roll_outcome_magnitude(outcome, field.caster_stats)
-						                          : 0;
+						const int rolled_magnitude =
+							outcome.magnitude_max > 0 ? roll_outcome_magnitude(outcome, field.caster_stats) : 0;
+						// THE SAME LANDING FLOOR AS THE CAST PATH (spells.md 4.78). No graze reaches a field's
+						// magnitude and every row seeded today rolls above 0, so this changes nothing a field lands
+						// now; it holds the rule on both resolvers, so a row authoring a magnitude_min of 0 cannot bring
+						// the overwrite bug back here.
+						const int magnitude = landed_status_magnitude(outcome.magnitude_max, rolled_magnitude);
 						const int tick_ms = outcome.tick_ms > 0 ? outcome.tick_ms : status->default_tick_ms;
 						// THE CHAIN OF COMMAND (spells.md 4.74). The status names the FIELD'S CASTER as its
 						// source, so every tick it pays is drawn by the caster's client as damage they dealt;
@@ -11967,7 +12022,7 @@ bool world_runtime::apply_status(std::vector<active_status>& statuses,
 	// would be swept on the next poll. See active_status::expires_at.
 	const double expires_at = duration_ms > 0 ? now + static_cast<double>(duration_ms) / milliseconds_per_second
 	                                          : status_indefinite_expiry;
-	const double status_tick_seconds = tick_ms > 0 ? static_cast<double>(tick_ms) / milliseconds_per_second : 0.0;
+	const double status_tick_seconds = status_tick_seconds_of(tick_ms);
 	const auto found = std::find_if(statuses.begin(), statuses.end(), [&status](const active_status& live)
 	                                { return live.status_effect_id == status.id; });
 	if (found == statuses.end())
@@ -12007,13 +12062,11 @@ bool world_runtime::apply_status(std::vector<active_status>& statuses,
 		// put a clock on it, and an indefinite one over a timed one really does lift the clock off. That is
 		// why this branch does NOT ask expiry_outlasts: doing so would quietly turn overwrite into refresh
 		// for exactly the rows that most need the difference (poison is the overwrite row).
-		found->magnitude = magnitude;
-		found->expires_at = expires_at;
-		found->tick_interval = status_tick_seconds;
-		found->next_tick_at = status_tick_seconds > 0.0 ? now + status_tick_seconds : 0.0;
-		// THE ARRIVAL'S PROVENANCE WITH IT (spells.md 4.74): after an overwrite the status on the victim IS the
-		// arrival, so the chain has to name the arrival's field and spell as well as its caster.
-		found->source = source;
+		//
+		// THE STEP ITSELF IS overwrite_active_status, where the self-test can reach it. The magnitude it writes has
+		// already been through landed_status_magnitude in both resolvers, so an overwrite can weaken a live status but
+		// can no longer set one to 0 (spells.md 4.78).
+		overwrite_active_status(*found, magnitude, expires_at, status_tick_seconds, source, now);
 		return true;
 	case game::reapply_policy::stack:
 		if (found->stacks < status.max_stacks)
@@ -12032,6 +12085,54 @@ bool world_runtime::apply_status(std::vector<active_status>& statuses,
 	return changed;
 }
 
+double world_runtime::status_tick_seconds_of(int tick_ms)
+{
+	// A ROW'S INTEGER MILLISECONDS TO WORLD-LOOP SECONDS, and 0 or less is "not periodic". This is the expression
+	// apply_status always used; it is named so the wire's inverse below is pinned against it rather than a copy.
+	return tick_ms > 0 ? static_cast<double>(tick_ms) / milliseconds_per_second : 0.0;
+}
+
+std::uint32_t world_runtime::status_tick_wire_ms(double tick_seconds)
+{
+	// ROUNDED TO NEAREST, NEVER TRUNCATED (spells.md 4.78). The seconds came from an integer divided by
+	// milliseconds_per_second, and most such quotients have no exact double - multiplied back, one can land a hair
+	// under the integer it came from, which a truncating cast would send one millisecond short (measured: 372 of the
+	// intervals from 1 ms to a minute, the first at 1001 ms). Rounding recovers the authored value exactly on every
+	// interval self_test_status_effects_wire sweeps. Not periodic stays 0, and the clamp is only the u32's edge.
+	if (tick_seconds <= 0.0)
+	{
+		return 0;
+	}
+	return static_cast<std::uint32_t>(std::clamp<long long>(std::llround(tick_seconds * milliseconds_per_second), 0,
+	                                                         std::numeric_limits<std::uint32_t>::max()));
+}
+
+int world_runtime::graze_paid(int rolled, double share)
+{
+	// NEAREST, WITH NO FLOOR - the beat resolver's graze, moved here unchanged so a test can reach it. A beat catching
+	// 5% of a body deals 5%, and a 5% share of a small roll can honestly come out at 0; a floor here would put back,
+	// in miniature, the all-or-nothing edge the occupancy share exists to remove. A STATUS's magnitude is the one
+	// exception, and it is floored after this, in landed_status_magnitude - never in here.
+	return static_cast<int>(std::lround(static_cast<double>(rolled) * share));
+}
+
+int world_runtime::landed_status_magnitude(int authored_max, int scaled)
+{
+	// A ROW THAT AUTHORS A MAGNITUDE NEVER LANDS ONE BELOW THE SMALLEST A TICK CAN ROLL (the SQL agent's finding while
+	// writing world.db 0115; spells.md 4.78). A 0 is not a weak status but a broken one: it never ticks, its tooltip
+	// band cannot bind, and because poison and burn OVERWRITE on reapply, a 0 landing on a body already afflicted set
+	// the live status to 0 for the rest of its duration - a glancing second cast cured the first. The graze stands
+	// everywhere above the floor.
+	//
+	// A ROW THAT AUTHORS NONE STAYS AT 0: that 0 is the wire's "none", and flooring it would invent a magnitude no row
+	// asked for.
+	if (authored_max <= 0)
+	{
+		return 0;
+	}
+	return std::max(hb::shared::game::status_tick_roll_min, scaled);
+}
+
 active_status world_runtime::fresh_active_status(int status_effect_id, int magnitude, double expires_at,
                                                  double tick_seconds, const status_source& source, double now)
 {
@@ -12044,6 +12145,18 @@ active_status world_runtime::fresh_active_status(int status_effect_id, int magni
 	fresh.next_tick_at = tick_seconds > 0.0 ? now + tick_seconds : 0.0;
 	fresh.source = source;
 	return fresh;
+}
+
+void world_runtime::overwrite_active_status(active_status& live, int magnitude, double expires_at, double tick_seconds,
+                                            const status_source& source, double now)
+{
+	live.magnitude = magnitude;
+	live.expires_at = expires_at;
+	live.tick_interval = tick_seconds;
+	live.next_tick_at = tick_seconds > 0.0 ? now + tick_seconds : 0.0;
+	// THE ARRIVAL'S PROVENANCE WITH IT (spells.md 4.74): after an overwrite the status on the victim IS the
+	// arrival, so the chain has to name the arrival's field and spell as well as its caster.
+	live.source = source;
 }
 
 status_source world_runtime::cast_status_source(const pending_cast& pending)
@@ -12284,6 +12397,15 @@ hb::shared::net::entity_status_effects world_runtime::build_status_effects(
 		                             : std::max(0.0, live.expires_at - now) * milliseconds_per_second;
 		entry.remaining_ms = static_cast<std::uint64_t>(remaining);
 		entry.stacks = static_cast<std::uint8_t>(std::clamp(live.stacks, 1, max_wire_stacks));
+		// --- WHAT A TICKING STATUS TICKS FOR (spells.md 4.78) ---
+		//
+		// THE LIVE MAGNITUDE, never the catalogue's: it is the number each tick rolls against, fixed when the status
+		// landed - already scaled by its applier's stat - and one poison lands at 12 while another lands at 18, which
+		// is the whole reason it rides per entry. 0 is the contract's "none".
+		entry.magnitude = static_cast<std::int32_t>(live.magnitude);
+		// THE INTERVAL IN WHOLE MILLISECONDS, through status_tick_wire_ms - the exact inverse of the conversion
+		// apply_status made, so the wire states the tick_ms the row authored. 0 is the contract's "not periodic".
+		entry.tick_ms = status_tick_wire_ms(live.tick_interval);
 		message.statuses.push_back(entry);
 	}
 	return message;
@@ -12364,10 +12486,18 @@ bool world_runtime::status_tick_comes_due(active_status& live, double now)
 
 bool world_runtime::creature_takes_status_ticks(const npc& subject)
 {
-	// ALIVE IS THE WHOLE TEST. kill_creature clears a corpse's statuses; every living state - wandering, chasing,
-	// returning, following, mid-step, flinching - ticks exactly the same. The declaration says why a movement gate
-	// must never be added here.
+	// ALIVE IS THE WHOLE TEST. kill_creature sheds a corpse's statuses, and one that survives the death takes no tick
+	// on the body; every living state - wandering, chasing, returning, following, mid-step, flinching - ticks exactly
+	// the same. The declaration says why a movement gate must never be added here.
 	return !subject.dead;
+}
+
+bool world_runtime::player_takes_status_ticks(const client_session& session)
+{
+	// THE PLAYER HALF OF THE SAME TEST, and alive is the whole of it too (spells.md 4.79). The player sweep never
+	// needed one while a death emptied every list; a status that persists through death leaves a corpse carrying it,
+	// and a tick paid to a body at 0 hp is a second kill.
+	return !session.dead;
 }
 
 void world_runtime::tick_status_effects(double now)
@@ -12376,8 +12506,8 @@ void world_runtime::tick_status_effects(double now)
 	// the common case. This replaces the original's global DEF_DELAYEVENTTYPE_MAGICRELEASE event list,
 	// which had to be scanned end to end to find one target's statuses.
 	// one due tick, gathered during the walk and applied AFTER it. The separation is not tidiness: a tick
-	// that kills runs kill_player / kill_creature, which CLEAR the victim's status vector and broadcast the
-	// empty set - and doing that while a range-for is walking that same vector invalidates the iterator.
+	// that kills runs kill_player / kill_creature, which SHED the victim's status vector and broadcast what
+	// survived - and doing that while a range-for is walking that same vector invalidates the iterator.
 	// That case is live, not hypothetical: burn has no damage_floor_hp (world.db 0088), and since 0113 Fire Wall and
 	// Fire Field apply it as well as Mass Fire Strike and Meteor Strike - so a burn tick really does kill, after the
 	// victim has stepped out of the fire, and its own caster included.
@@ -12465,7 +12595,12 @@ void world_runtime::tick_status_effects(double now)
 		           describe_status_source(source));
 	};
 
-	const auto sweep = [&](std::vector<active_status>& statuses, std::uint32_t object_id, auto&& damage)
+	// takes_ticks IS THE CARRIER'S OWN GATE (player_takes_status_ticks / creature_takes_status_ticks) and damage
+	// ANSWERS WHETHER ITS TICK KILLED. Both arrived with spells.md 4.79 and for one reason: a status can now outlive
+	// its carrier's death, so an emptied list is no longer the sign of a kill, and a surviving periodic status must
+	// not go on striking the body.
+	const auto sweep = [&](std::vector<active_status>& statuses, std::uint32_t object_id, bool takes_ticks,
+	                       auto&& damage)
 	{
 		if (statuses.empty())
 		{
@@ -12524,6 +12659,15 @@ void world_runtime::tick_status_effects(double now)
 			{
 				continue;
 			}
+			// A CORPSE TAKES NO TICK, AND ITS CLOCK KEEPS RUNNING (spells.md 4.79). The clock moved one line up whether
+			// or not the carrier lives, so a periodic status that survived its carrier's death resumes on its own
+			// cadence when the body stands up rather than firing a backlog tick the instant it does. Paying it instead
+			// would strike a body at 0 hp, which apply_health_delta reads as a kill: a second death on one corpse,
+			// judged and decayed a second time.
+			if (!takes_ticks)
+			{
+				continue;
+			}
 			if (live.magnitude > 0)
 			{
 				const status_effect_definition* def = m_spells.status_of(live.status_effect_id);
@@ -12544,10 +12688,15 @@ void world_runtime::tick_status_effects(double now)
 			// THE REMAINDER IS HANDED DOWN rather than recomputed, so the number the log prints is the same
 			// one the amount was scaled by. It is always set here - `due` is only ever pushed to after it is
 			// filled - and value_or keeps that a fact rather than an assumption.
-			damage(tick, magic_scale.value_or(1.0));
-			if (statuses.empty())
+			if (damage(tick, magic_scale.value_or(1.0)))
 			{
-				return; // the tick killed the victim; the death already cleared and announced the set
+				// THE TICK KILLED THE VICTIM, and the death has already shed the list and announced what survived. The
+				// rest of the due ticks were gathered from a living body and are not paid to the corpse, and the expiry
+				// below waits for the next sweep, which walks the corpse's survivors with the tick gate shut. This used
+				// to ask statuses.empty(), the same question only while a death emptied every list: a status that
+				// persists through death (spells.md 4.79) leaves it non-empty, and the next due tick would have struck
+				// the corpse.
+				return;
 			}
 		}
 		const std::size_t before = statuses.size();
@@ -12571,7 +12720,7 @@ void world_runtime::tick_status_effects(double now)
 		{
 			continue;
 		}
-		sweep(session.statuses, session.entity.id(),
+		sweep(session.statuses, session.entity.id(), player_takes_status_ticks(session),
 		      [&](const due_tick& tick, double magic_scale)
 		      {
 			      // THE FLOOR IS ASKED OF THE WARDED AMOUNT (status_tick_payable): tick.amount is already what the
@@ -12614,16 +12763,15 @@ void world_runtime::tick_status_effects(double now)
 			      announce_status_tick(victim_id, tick.source.caster_id, applied, killed);
 			      note_tick("player", victim_id, tick.status_name, tick.rolled, magic_scale, applied, hp_before,
 			                session.current_hp, killed, tick.source);
+			      return killed;
 		      });
 	}
 	for (npc& subject : m_npcs)
 	{
-		// creature_takes_status_ticks is the whole eligibility test, and it asks nothing about movement
-		if (!creature_takes_status_ticks(subject))
-		{
-			continue;
-		}
-		sweep(subject.statuses, subject.entity.id(),
+		// creature_takes_status_ticks is the whole TICK eligibility test, and it asks nothing about movement. It gates
+		// the ticks and not the walk (spells.md 4.79): a corpse's list is empty unless a status survived the death, and
+		// a survivor keeps its clock and expires on it while the corpse lingers, exactly as a player corpse's does.
+		sweep(subject.statuses, subject.entity.id(), creature_takes_status_ticks(subject),
 		      [&](const due_tick& tick, double magic_scale)
 		      {
 			      const int applied = status_tick_payable(tick.amount, tick.floor_hp, subject.current_hp);
@@ -12642,6 +12790,7 @@ void world_runtime::tick_status_effects(double now)
 			      announce_status_tick(victim_id, tick.source.caster_id, applied, killed);
 			      note_tick("npc", victim_id, tick.status_name, tick.rolled, magic_scale, applied, hp_before,
 			                subject.current_hp, killed, tick.source);
+			      return killed;
 		      });
 	}
 }
@@ -15070,9 +15219,9 @@ int world_runtime::run(double run_seconds)
 			//      of ONE line in apply_status, and the day a status seeds its first tick at `now` (an
 			//      instant-damage poison), fields-first would double it. Ordering it here costs nothing
 			//      and does not depend on that line staying as it is.
-			//   3. RE-ENTRANCY. A field tick that kills runs kill_player / kill_creature, which CLEAR the
+			//   3. RE-ENTRANCY. A field tick that kills runs kill_player / kill_creature, which SHED the
 			//      victim's status vector. Running the status sweep first means it is never walking a
-			//      vector a field is about to empty.
+			//      vector a field is about to shed.
 			//
 			// It is on the 20 Hz sim tick rather than the 2 ms poll because a field's cadence is a full
 			// second (spell_outcomes.tick_ms), so 50 ms of sampling jitter is 5% of one interval and

@@ -370,6 +370,21 @@ bool run_self_test(const map_service& maps, const spell_service& spells)
 	// a blow does, on the cast path and the field path alike, so the victim may answer the caster without a brand.
 	check(world_runtime::self_test_status_application_aggression(), "status aggression: a harmful status is an attack");
 
+	// A TICKING STATUS'S STRENGTH RIDES THE WIRE (spells.md 4.78): the applied magnitude and the tick interval reach
+	// active_status_entry from the live status, the interval's rounding recovers every authored millisecond, and the
+	// message round-trips at nineteen bytes an entry. The client's wave binds {tick_min} / {tick_max} from these two.
+	check(world_runtime::self_test_status_effects_wire(), "status wire: a ticking status carries its magnitude and cadence");
+
+	// DEATH SHEDS EVERY STATUS NOT FLAGGED TO PERSIST (spells.md 4.79): through the function both kills call, on each
+	// death path by name, with the broadcast that follows round-tripped to exactly the survivors, a corpse refusing
+	// their ticks, and a body that stands up holding them.
+	check(world_runtime::self_test_death_sheds_statuses(), "death sheds every status not flagged to persist through death");
+
+	// A STATUS THAT AUTHORS A MAGNITUDE NEVER LANDS BELOW 1 (spells.md 4.78; found by the SQL agent writing 0115): a
+	// sliver of a cast grazed a Burn to 0, which never ticks, binds no tooltip band, and - through the overwrite -
+	// zeroed a poison or burn the target already carried.
+	check(world_runtime::self_test_status_magnitude_floor(), "status magnitude floor: a sliver never lands a status at 0");
+
 	// THE FOUR ACTION GATES' COMPOSITION. Hold Person, Paralyze and Inhibition Casting (spells.md 4.50
 	// items 15, 16, 19) are entirely DATA on gates that already existed, so the only thing code can get
 	// wrong about them is the fold - and a fold that lost a gate would read in play as "paralyze lets you

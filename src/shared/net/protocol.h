@@ -2601,19 +2601,45 @@ struct spell_learned
 };
 
 // One live status on an entity, as the client needs it: which status, how long it has left, how many
-// stacks. remaining_ms is a DISPLAY HINT for an icon countdown ring - never a timer that decides
-// anything. The server's next entity_status_effects is the truth, and the client must not drop a status
-// on its own when its countdown reaches zero; it holds the last known state until told otherwise.
+// stacks, and - for a status that ticks - how hard and how often. remaining_ms is a DISPLAY HINT for an
+// icon countdown ring - never a timer that decides anything. The server's next entity_status_effects is the
+// truth, and the client must not drop a status on its own when its countdown reaches zero; it holds the last
+// known state until told otherwise.
 //
 // remaining_ms is 64-BIT (user, 2026-09-06; design/plans/spells.md 4.41). It was a u16, which saturates
 // at 65535 ms, so any status past ~65 s reported a countdown that was simply WRONG and did so silently -
 // and the first 60 s aura sat one authored tweak away from that edge. Nothing about the field's meaning
 // changed: it is still a hint, still recomputed server-side on every broadcast, still never a timer.
+//
+// --- magnitude AND tick_ms: WHAT A TICKING STATUS TICKS FOR (design/plans/spells.md 4.78) ---
+//
+// APPENDED AFTER stacks, in this order, by the contract the PM set before either side was written. Poison and
+// Burn told their victim how long was left and never how hard they bite, and no description can say it: the
+// strength belongs to the INSTANCE, not the catalogue row - Poison lands at 12 and Cloud Kill at 18, each scaled
+// by its own caster. So it rides per entry, beside the other per-instance numbers.
+//
+//   magnitude  THE APPLIED MAGNITUDE, exactly as the server holds it on the live status: already stat-scaled
+//              when it landed and, on the cast path, already cut by the target's tile coverage - never
+//              re-derived from the catalogue. A row that authors a magnitude never lands below 1, so 0 always
+//              means the status carries none.
+//   tick_ms    THE TICK INTERVAL in whole milliseconds, rounded to nearest from the live status's interval,
+//              which recovers exactly the tick_ms the applying row (or the status's default_tick_ms) authored.
+//              0 means NOT PERIODIC.
+//
+// A tick rolls [1, magnitude] (hb::shared::game::status_tick_roll_min), so a band describing it binds only when
+// BOTH fields are above 0: a ward carries a clock and no tick, and a magnitude with no interval never takes a
+// point of health. The band is the one BEFORE the victim's wards, which act at tick time - the entry describes the
+// status, not what a ward will leave of it.
+//
+// DISPLAY HINTS, exactly as remaining_ms is. Nothing client-side may roll, predict or schedule a tick from these
+// two; the server's spell_hit for each tick that took health is the truth.
 struct active_status_entry
 {
 	std::uint16_t status_effect_id = 0; // world.db status_effects(id)
 	std::uint64_t remaining_ms = 0;     // milliseconds left; no saturation at any reachable duration
 	std::uint8_t stacks = 1;
+	std::int32_t magnitude = 0;         // applied and stat-scaled; 0 = none (spells.md 4.78)
+	std::uint32_t tick_ms = 0;          // tick interval; 0 = not periodic (spells.md 4.78)
 };
 
 // Server -> everyone who can see the entity: its status set changed. An EXPLICIT LIST, not a bitfield,
@@ -2628,7 +2654,7 @@ struct entity_status_effects
 	static constexpr message_id id = message_id::entity_status_effects;
 
 	std::uint32_t object_id = 0;
-	std::vector<active_status_entry> statuses; // u16 count, then each (<= max_active_statuses)
+	std::vector<active_status_entry> statuses; // u16 count, then 19 bytes each (<= max_active_statuses)
 
 	[[nodiscard]] message serialize() const;
 	[[nodiscard]] static std::optional<entity_status_effects> deserialize(const message& received);

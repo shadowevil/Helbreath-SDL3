@@ -236,9 +236,9 @@ public:
 	// draw the PREMULTIPLIED glow (make_glow_premultiplied) with this, never the additive one.
 	//
 	// NO CALLER TODAY, and neither has draw_tinted_scaled_screen below. Every live light pool draws with
-	// draw_tinted_scaled_additive, and the Graphics toggle meant to choose between this and screen
-	// (graphics_settings::light_screen_blend) is still saved and still shown but read by nothing on the
-	// draw path. Both blends are kept DORMANT on purpose, as the accumulation model the lighting field may
+	// draw_tinted_scaled_additive. The Graphics toggle that was meant to choose between this and screen
+	// ("light_screen_blend") read nothing on the draw path and was removed (design/plans/spells.md 4.79).
+	// Both blends are kept DORMANT on purpose, as the accumulation model the lighting field may
 	// yet merge with (in_game_screen.cpp render(), the note where the light layer ends) - a missing caller
 	// here is not a licence to delete them.
 	virtual void draw_tinted_scaled_max(const texture& source_texture, const rect& source, float dest_x,

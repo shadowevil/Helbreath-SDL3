@@ -268,19 +268,21 @@ constexpr std::array<entry, 13> graphics_entries{{
 	 },
 	 live_graphics},
 
-	// the light pass reads the flag while it merges the pools, so nothing renderer-side re-applies -
-	// the re-apply here is what also persists the choice, exactly as the hand-written branch did
-	{setting_id::light_screen_blend, kind::toggle, "settings.row_light_screen_blend",
-	 "settings.hint_light_screen_blend", section_quality,
-	 [](const settings_bundle& values) { return setting_value::from_bool(values.graphics.light_screen_blend); },
-	 [](settings_bundle& values, setting_value chosen) { values.graphics.light_screen_blend = chosen.as_bool(); },
-	 live_graphics},
-
-	// same shape: the world draw reads the flag every frame
+	// the world draw reads the flag every frame, so nothing renderer-side re-applies - the re-apply here is
+	// what persists the choice
 	{setting_id::tree_sway, kind::toggle, "settings.row_tree_sway", "settings.hint_tree_sway",
 	 section_quality,
 	 [](const settings_bundle& values) { return setting_value::from_bool(values.graphics.tree_sway); },
 	 [](settings_bundle& values, setting_value chosen) { values.graphics.tree_sway = chosen.as_bool(); },
+	 live_graphics},
+
+	// BESIDE TREE SWAY, and the same shape (design/plans/spells.md 4.80): the body draw reads the flag every
+	// frame. It turns an invisible body's RIPPLE on and off and nothing else - the translucency is the
+	// status's, so an unticked box still draws an invisible ally faint and steady.
+	{setting_id::invisibility_ripple, kind::toggle, "settings.row_invisibility_ripple",
+	 "settings.hint_invisibility_ripple", section_quality,
+	 [](const settings_bundle& values) { return setting_value::from_bool(values.graphics.invisibility_ripple); },
+	 [](settings_bundle& values, setting_value chosen) { values.graphics.invisibility_ripple = chosen.as_bool(); },
 	 live_graphics},
 
 	// The floating damage numbers' face: ticked = the decorative script (the 1999 look), unticked = the

@@ -1,6 +1,7 @@
 #include "world_runtime.h"
 
 #include "shared/game/spell.h"
+#include "shared/game/spell_magnitude.h"
 #include "shared/net/protocol.h"
 #include "shared/util/log.h"
 #include "shared/util/self_test.h"
@@ -11,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <functional>
 #include <initializer_list>
 #include <limits>
 #include <optional>
@@ -2455,7 +2457,7 @@ bool world_runtime::self_test_status_tick_sweep_rules()
 	npc corpse = chaser;
 	corpse.dead = true;
 	check(!creature_takes_status_ticks(corpse),
-	      "status sweep: a corpse takes none - kill_creature cleared its statuses with it");
+	      "status sweep: a corpse takes none - kill_creature shed its statuses, and a survivor takes no tick on the body");
 
 	// --- A TICK AT THE DAMAGE FLOOR PAYS 0 AND ANNOUNCES NOTHING ---
 	//
@@ -2638,6 +2640,392 @@ bool world_runtime::self_test_status_application_aggression()
 	check(left_in_cloud.aggressors.empty(),
 	      "status aggression: an author with no live session - a field's logged-out caster, or a creature - marks "
 	      "nobody");
+
+	return check.ok();
+}
+
+bool world_runtime::self_test_status_effects_wire()
+{
+	hb::shared::util::self_test_checks check;
+
+	// --- A TICKING STATUS'S TOOLTIP STATES WHAT IT TICKS FOR (user, 2026-09-10; spells.md 4.78) ---
+	//
+	// "We should probably add it, if it is needed." Poison and Burn told their victim how long was left and never
+	// how hard they bite: active_status_entry carried the id, the countdown and the stacks, and the strength belongs
+	// to the INSTANCE - one poison lands at 12 and another at 18, each scaled by its own caster. Every entry below
+	// comes out of build_status_effects, the builder broadcast_status_effects and stream_to both send, and goes
+	// through the real serialize and parse, so a field that compiled and never moved fails here rather than as a
+	// status tooltip printing its tokens raw.
+	constexpr std::uint32_t object_id = 536876601;
+	constexpr double now = 400.0;
+	constexpr int defense_shield_status_id = 2; // world.db status_effects: defense_shield, a ward with no tick
+	constexpr int poison_status_id = 6;         // world.db status_effects: poison, default_tick_ms 1000
+	constexpr int burn_status_id = 7;           // world.db status_effects: burn, default_tick_ms 1000
+	constexpr int wide_status_id = 9001;        // no world.db row: an entry for the field widths alone
+	constexpr int poison_magnitude = 12;        // Poison's own applied roll (world.db 0115, section 1)
+	constexpr int burn_magnitude = 10;          // Fire Wall's burn
+	constexpr int wide_magnitude = 70000;       // wider than a u16, so a narrowed writer or reader shows
+	constexpr int poison_tick_ms = 1000;
+	constexpr int uneven_tick_ms = 1001;        // the first interval a truncating cast sends one millisecond short
+	constexpr int wide_tick_ms = 90000;         // wider than a u16 as well
+	constexpr int burn_stacks = 3;              // stacks ahead of the appended fields, so a misaligned read shows
+	constexpr double seconds_left = 8.0;
+	constexpr double shield_seconds_left = 60.0;
+	constexpr std::uint64_t ms_left = 8000;
+	constexpr std::size_t message_header_bytes = 8; // u16 message id, u32 object id, u16 count
+	constexpr std::size_t entry_bytes = 19;         // u16 id, u64 remaining_ms, u8 stacks, i32 magnitude, u32 tick_ms
+	constexpr int longest_swept_tick_ms = 60000;    // every authored interval up to a minute
+	constexpr double negative_interval_seconds = -1.0;
+	const status_source nobody{};
+	const auto as_wire_ms = [](int milliseconds)
+	{
+		return static_cast<std::uint32_t>(milliseconds);
+	};
+
+	// --- THE INTERVAL'S TWO UNITS ARE EXACT INVERSES ON EVERY AUTHORED VALUE ---
+	//
+	// apply_status turns a row's integer tick_ms into world-loop seconds and build_status_effects turns those
+	// seconds back into the milliseconds the wire carries. Swept rather than sampled: measured 2026-09-10, a
+	// truncating cast sends 372 of the intervals from 1 ms to a minute one millisecond short, the first at 1001 ms,
+	// and nobody would think to pick those.
+	bool every_interval_recovers = true;
+	for (int authored = 1; authored <= longest_swept_tick_ms && every_interval_recovers; ++authored)
+	{
+		every_interval_recovers = status_tick_wire_ms(status_tick_seconds_of(authored)) == as_wire_ms(authored);
+	}
+	check(every_interval_recovers,
+	      "status wire: every authored tick interval from 1 ms to a minute reaches the wire as the milliseconds it "
+	      "was authored in - rounded to nearest, never truncated one short");
+	check(status_tick_seconds_of(0) == 0.0 && status_tick_wire_ms(0.0) == 0u &&
+	          status_tick_wire_ms(negative_interval_seconds) == 0u,
+	      "status wire: no interval is 0 in both units, and a negative interval reports not periodic rather than "
+	      "wrapping");
+
+	// --- BUILT FROM THE LIVE STATUS ---
+	std::vector<active_status> live;
+	live.push_back(fresh_active_status(poison_status_id, poison_magnitude, now + seconds_left,
+	                                   status_tick_seconds_of(poison_tick_ms), nobody, now));
+	live.push_back(fresh_active_status(burn_status_id, burn_magnitude, now + seconds_left,
+	                                   status_tick_seconds_of(uneven_tick_ms), nobody, now));
+	live.back().stacks = burn_stacks;
+	live.push_back(fresh_active_status(defense_shield_status_id, 0, now + shield_seconds_left,
+	                                   status_tick_seconds_of(0), nobody, now));
+	live.push_back(fresh_active_status(wide_status_id, wide_magnitude, now + seconds_left,
+	                                   status_tick_seconds_of(wide_tick_ms), nobody, now));
+	const hb::shared::net::entity_status_effects built = build_status_effects(object_id, live, now);
+	const bool complete = built.statuses.size() == live.size();
+	check(complete, "status wire: every live status becomes one entry");
+	check(complete && built.statuses[0].magnitude == poison_magnitude &&
+	          built.statuses[0].tick_ms == as_wire_ms(poison_tick_ms),
+	      "status wire: a POISON entry carries its applied magnitude and its 1000 ms tick");
+	check(complete && built.statuses[1].magnitude == burn_magnitude &&
+	          built.statuses[1].tick_ms == as_wire_ms(uneven_tick_ms) && built.statuses[1].stacks == burn_stacks &&
+	          built.statuses[1].remaining_ms == ms_left,
+	      "status wire: a 1001 ms tick reports 1001, not the 1000 a truncation would - and the countdown and stacks "
+	      "ahead of the new fields are untouched");
+	check(complete && built.statuses[2].magnitude == 0 && built.statuses[2].tick_ms == 0u,
+	      "status wire: a NON-PERIODIC status reports 0 / 0 - no magnitude, not periodic - so no tick band binds");
+	check(complete && built.statuses[3].magnitude == wide_magnitude &&
+	          built.statuses[3].tick_ms == as_wire_ms(wide_tick_ms),
+	      "status wire: a magnitude and a tick wider than a u16 are carried whole");
+
+	// --- THROUGH THE REAL CODEC ---
+	const hb::shared::net::message sent = built.serialize();
+	check(sent.payload.size() == message_header_bytes + entry_bytes * built.statuses.size(),
+	      "status wire: NINETEEN BYTES AN ENTRY - the id, the countdown, the stacks, then the magnitude and the "
+	      "tick, and nothing else");
+	const std::optional<hb::shared::net::entity_status_effects> parsed =
+		hb::shared::net::entity_status_effects::deserialize(sent);
+	bool round_trips = parsed.has_value() && parsed->object_id == object_id &&
+	                   parsed->statuses.size() == built.statuses.size();
+	for (std::size_t i = 0; round_trips && i < built.statuses.size(); ++i)
+	{
+		const hb::shared::net::active_status_entry& wrote = built.statuses[i];
+		const hb::shared::net::active_status_entry& came_back = parsed->statuses[i];
+		round_trips = wrote.status_effect_id == came_back.status_effect_id &&
+		              wrote.remaining_ms == came_back.remaining_ms && wrote.stacks == came_back.stacks &&
+		              wrote.magnitude == came_back.magnitude && wrote.tick_ms == came_back.tick_ms;
+	}
+	check(round_trips,
+	      "status wire: ROUND TRIP - every field of every entry, the ticking ones and the 0 / 0 ward alike, parses "
+	      "back exactly as it was built");
+	const hb::shared::net::message nothing_on_them = build_status_effects(object_id, {}, now).serialize();
+	const std::optional<hb::shared::net::entity_status_effects> parsed_empty =
+		hb::shared::net::entity_status_effects::deserialize(nothing_on_them);
+	check(nothing_on_them.payload.size() == message_header_bytes && parsed_empty.has_value() &&
+	          parsed_empty->statuses.empty(),
+	      "status wire: an empty set is still the header alone and still parses as nothing on them - how an expiry, "
+	      "and a death that left nothing, are announced");
+
+	return check.ok();
+}
+
+bool world_runtime::self_test_status_magnitude_floor()
+{
+	hb::shared::util::self_test_checks check;
+
+	// --- A STATUS THAT AUTHORS A MAGNITUDE NEVER LANDS BELOW 1 (the SQL agent's finding, 2026-09-10; spells.md 4.78) ---
+	//
+	// Found while world.db 0115 was being written. On the CAST path a status's magnitude is grazed by the share of the
+	// target standing on the struck tile, with no floor - the floor the graze refuses damage on purpose - so a sliver
+	// of a Burn landed at 0. A 0 never ticks, and under 4.78 its tooltip band cannot bind. Worse, poison and burn
+	// OVERWRITE on reapply, so a 0 landing on a target already afflicted set the live status to 0 for the rest of its
+	// duration: a glancing second cast cured the first. Driven through the functions the resolvers call - the graze,
+	// the landing floor, and the overwrite step apply_status takes.
+	constexpr std::uint32_t first_caster_id = 4701;
+	constexpr std::uint32_t second_caster_id = 4702;
+	constexpr int poison_status_id = 6;      // world.db status_effects: poison, reapply_policy overwrite
+	constexpr int burn_magnitude = 10;       // every burn source's roll (world.db 0115, section 1)
+	constexpr int poison_magnitude = 12;     // Poison's roll
+	constexpr int cloud_kill_magnitude = 18; // Cloud Kill's and Mass Poison's
+	constexpr double sliver_share = 0.02;    // a body barely on the tile: 10 x 0.02 and 12 x 0.02 both round to 0
+	constexpr double half_share = 0.5;
+	constexpr int half_a_burn = 5;
+	constexpr int tick_ms = 1000;
+	constexpr double now = 1200.0;
+	constexpr double poison_seconds = 8.0;
+	const status_source first_caster{first_caster_id, 0, 0, 0};
+	const status_source second_caster{second_caster_id, 0, 0, 0};
+
+	check(graze_paid(burn_magnitude, sliver_share) == 0,
+	      "status floor: the defect is real - a 2% share of a magnitude-10 roll grazes to 0, as the graze rightly does "
+	      "to damage");
+	check(landed_status_magnitude(burn_magnitude, graze_paid(burn_magnitude, sliver_share)) ==
+	          hb::shared::game::status_tick_roll_min,
+	      "status floor: A SLIVER-SHARE CAST OF A MAGNITUDE-10 BURN LANDS AT 1, NOT 0");
+	check(landed_status_magnitude(burn_magnitude, graze_paid(burn_magnitude, half_share)) == half_a_burn,
+	      "status floor: above the floor the graze stands - half a body on the tile lands half a Burn of 10");
+	check(landed_status_magnitude(0, 0) == 0,
+	      "status floor: a status whose row authors no magnitude still lands at 0 - the floor is for a row that "
+	      "authors one");
+
+	active_status poisoned = fresh_active_status(poison_status_id, cloud_kill_magnitude, now + poison_seconds,
+	                                             status_tick_seconds_of(tick_ms), first_caster, now);
+	overwrite_active_status(poisoned,
+	                        landed_status_magnitude(poison_magnitude, graze_paid(poison_magnitude, sliver_share)),
+	                        now + poison_seconds, status_tick_seconds_of(tick_ms), second_caster, now);
+	check(graze_paid(poison_magnitude, sliver_share) == 0 &&
+	          poisoned.magnitude == hb::shared::game::status_tick_roll_min && poisoned.tick_interval > 0.0,
+	      "status floor: A SLIVER LANDING ON A LIVE MAGNITUDE-18 POISON DOES NOT ZERO IT - the overwrite leaves a "
+	      "poison of 1 that still ticks, where it used to leave 0");
+
+	return check.ok();
+}
+
+bool world_runtime::self_test_death_sheds_statuses()
+{
+	hb::shared::util::self_test_checks check;
+
+	// --- DEATH CLEARS EVERY STATUS, EXCEPT ONE FLAGGED TO PERSIST (user, 2026-09-10; spells.md 4.79) ---
+	//
+	// "Yes statuses should all clear on death", and the same day: "Except for statuses that may, in the future,
+	// persist through death." The exception is status_effects.persists_through_death (world.db 0116) and no row
+	// sets it today, so the two flagged rows below are synthetic - the first use the column was landed ahead of.
+	//
+	// WHAT IS DRIVEN IS WHAT THE KILLS CALL: kill_player and kill_creature shed through shed_statuses_at_death with
+	// the catalog handed in as a lookup, and this hands the same function a lookup over the rows below. WHAT IS NOT
+	// DRIVEN was verified by reading, and is said here so nobody takes these checks for more than they are: the two
+	// kill functions are the only code that marks anything dead; every path named below reaches one of them through
+	// apply_health_delta; neither revive touches the status list; and both resolvers refuse a status to a corpse.
+	constexpr std::uint32_t player_id = 4601;
+	constexpr std::uint32_t creature_id = 536876700;
+	constexpr std::uint32_t caster_id = 4602;
+	constexpr int defense_shield_status_id = 2;  // world.db status_effects: defense_shield, a ward
+	constexpr int poison_status_id = 6;          // world.db status_effects: poison, periodic
+	constexpr int lasting_mark_status_id = 9101; // no world.db row: a PERIODIC status flagged to persist
+	constexpr int lasting_ward_status_id = 9102; // no world.db row: a ward flagged to persist
+	constexpr int vanished_status_id = 9103;     // no row at all: a status whose catalog row went away
+	constexpr int poison_magnitude = 12;
+	constexpr int lasting_mark_magnitude = 5;
+	constexpr int tick_ms = 1000;
+	constexpr double now = 900.0;
+	constexpr double poison_seconds = 8.0;
+	constexpr double shield_seconds = 60.0;
+	constexpr double lasting_seconds = 300.0;
+	constexpr int revived_hp = 40;
+	constexpr std::size_t flagged_in_the_list = 2;
+	constexpr std::size_t one_survivor = 1;
+	const status_source from_caster{caster_id, 0, 0, 0};
+
+	status_effect_definition shield;
+	shield.id = defense_shield_status_id;
+	shield.internal_name = "defense_shield";
+	shield.positive = true;
+	status_effect_definition poison;
+	poison.id = poison_status_id;
+	poison.internal_name = "poison";
+	poison.default_tick_ms = tick_ms;
+	status_effect_definition lasting_mark;
+	lasting_mark.id = lasting_mark_status_id;
+	lasting_mark.internal_name = "lasting_mark";
+	lasting_mark.default_tick_ms = tick_ms;
+	lasting_mark.persists_through_death = true;
+	status_effect_definition lasting_ward;
+	lasting_ward.id = lasting_ward_status_id;
+	lasting_ward.internal_name = "lasting_ward";
+	lasting_ward.positive = true;
+	lasting_ward.persists_through_death = true;
+	const std::array catalog{&shield, &poison, &lasting_mark, &lasting_ward};
+	const std::function<const status_effect_definition*(int)> status_of =
+		[&catalog](int status_effect_id) -> const status_effect_definition*
+	{
+		for (const status_effect_definition* row : catalog)
+		{
+			if (row->id == status_effect_id)
+			{
+				return row;
+			}
+		}
+		return nullptr; // the catalog holds no such row - the vanished status's case
+	};
+
+	// the list a victim carries at its death: two that die with it, one whose catalog row went away, and the two
+	// flagged survivors - interleaved, so the shed has to keep the survivors in order rather than find them in front
+	const auto afflict = [&](std::vector<active_status>& statuses)
+	{
+		statuses.clear();
+		statuses.push_back(fresh_active_status(poison_status_id, poison_magnitude, now + poison_seconds,
+		                                       status_tick_seconds_of(tick_ms), from_caster, now));
+		statuses.push_back(fresh_active_status(lasting_mark_status_id, lasting_mark_magnitude,
+		                                       now + lasting_seconds, status_tick_seconds_of(tick_ms), from_caster,
+		                                       now));
+		statuses.push_back(fresh_active_status(defense_shield_status_id, 0, now + shield_seconds,
+		                                       status_tick_seconds_of(0), from_caster, now));
+		statuses.push_back(fresh_active_status(vanished_status_id, 0, now + shield_seconds,
+		                                       status_tick_seconds_of(0), from_caster, now));
+		statuses.push_back(fresh_active_status(lasting_ward_status_id, 0, status_indefinite_expiry,
+		                                       status_tick_seconds_of(0), from_caster, now));
+	};
+	const auto holds_only_the_flagged = [&](const std::vector<active_status>& statuses)
+	{
+		return statuses.size() == flagged_in_the_list && statuses[0].status_effect_id == lasting_mark_status_id &&
+		       statuses[1].status_effect_id == lasting_ward_status_id;
+	};
+
+	// --- THE RULE ---
+	check(!status_survives_death(&poison) && !status_survives_death(&shield),
+	      "death: a status whose row leaves persists_through_death at 0 does not survive - every row seeded today");
+	check(status_survives_death(&lasting_mark) && status_survives_death(&lasting_ward),
+	      "death: A STATUS FLAGGED persists_through_death SURVIVES, periodic or not");
+	check(!status_survives_death(status_of(vanished_status_id)),
+	      "death: a status whose catalog row went away does not survive - death clears whatever it cannot prove "
+	      "exempt");
+
+	// --- EVERY DEATH PATH, BY NAME ---
+	//
+	// Each hands its blow to apply_health_delta, which runs kill_player or kill_creature on the kill, and the kill
+	// sheds the victim's own list through the function driven here. A player's list and a creature's are different
+	// vectors on different types, so each path is driven on the kind of victim it kills. The debug kill has no
+	// creature half: only a player can ask to die.
+	struct death_path
+	{
+		bool creature = false;
+		const char* what = "";
+	};
+	const std::array paths{
+		death_path{false, "death: MELEE on a player (handle_attack, creature_attack -> apply_health_delta -> "
+		                  "kill_player) sheds the unflagged statuses and keeps both flagged ones in order"},
+		death_path{true, "death: MELEE on a creature (handle_attack, creature_attack_creature -> "
+		                 "apply_health_delta -> kill_creature) sheds the unflagged statuses and keeps both flagged "
+		                 "ones in order"},
+		death_path{false, "death: a SPELL BEAT on a player (apply_spell_beat -> apply_health_delta -> kill_player) "
+		                  "sheds the unflagged statuses and keeps both flagged ones in order"},
+		death_path{true, "death: a SPELL BEAT on a creature (apply_spell_beat -> apply_health_delta -> "
+		                 "kill_creature) sheds the unflagged statuses and keeps both flagged ones in order"},
+		death_path{false, "death: a FIELD TICK on a player (apply_field_cell_tick -> apply_health_delta -> "
+		                  "kill_player) sheds the unflagged statuses and keeps both flagged ones in order"},
+		death_path{true, "death: a FIELD TICK on a creature (apply_field_cell_tick -> apply_health_delta -> "
+		                 "kill_creature) sheds the unflagged statuses and keeps both flagged ones in order"},
+		death_path{false, "death: a STATUS TICK on a player (tick_status_effects -> apply_health_delta -> "
+		                  "kill_player) sheds the unflagged statuses and keeps both flagged ones in order"},
+		death_path{true, "death: a STATUS TICK on a creature (tick_status_effects -> apply_health_delta -> "
+		                 "kill_creature) sheds the unflagged statuses and keeps both flagged ones in order"},
+		death_path{false, "death: the DEBUG KILL (handle_debug_kill -> apply_health_delta -> kill_player) sheds the "
+		                  "unflagged statuses and keeps both flagged ones in order"},
+	};
+	for (const death_path& path : paths)
+	{
+		client_session victim_player{hb::shared::net::connection(hb::shared::net::tcp_socket{})};
+		npc victim_creature;
+		std::vector<active_status>& statuses = path.creature ? victim_creature.statuses : victim_player.statuses;
+		afflict(statuses);
+		const bool changed = shed_statuses_at_death(statuses, status_of);
+		check(changed && holds_only_the_flagged(statuses), path.what);
+	}
+
+	// --- THE BROADCAST AFTER A DEATH CARRIES EXACTLY THE SURVIVING SET ---
+	//
+	// The kills announce through broadcast_status_effects, which serializes build_status_effects over the list the
+	// shed left - so that is the message built and parsed back here.
+	client_session fallen{hb::shared::net::connection(hb::shared::net::tcp_socket{})};
+	fallen.entity.set_id(player_id);
+	afflict(fallen.statuses);
+	const bool fallen_changed = shed_statuses_at_death(fallen.statuses, status_of);
+	const std::optional<hb::shared::net::entity_status_effects> announced =
+		hb::shared::net::entity_status_effects::deserialize(
+			build_status_effects(player_id, fallen.statuses, now).serialize());
+	check(fallen_changed && holds_only_the_flagged(fallen.statuses) && announced.has_value() &&
+	          announced->object_id == player_id && announced->statuses.size() == flagged_in_the_list &&
+	          announced->statuses[0].status_effect_id == lasting_mark_status_id &&
+	          announced->statuses[0].magnitude == lasting_mark_magnitude &&
+	          announced->statuses[0].tick_ms == static_cast<std::uint32_t>(tick_ms) &&
+	          announced->statuses[1].status_effect_id == lasting_ward_status_id &&
+	          announced->statuses[1].remaining_ms == 0u,
+	      "death: THE BROADCAST AFTER A DEATH CARRIES EXACTLY THE SURVIVING SET - parsed back, the two flagged "
+	      "statuses and nothing else, the periodic one still stating its magnitude and tick and the indefinite one "
+	      "no clock");
+
+	std::vector<active_status> ordinary;
+	ordinary.push_back(fresh_active_status(poison_status_id, poison_magnitude, now + poison_seconds,
+	                                       status_tick_seconds_of(tick_ms), from_caster, now));
+	ordinary.push_back(fresh_active_status(defense_shield_status_id, 0, now + shield_seconds,
+	                                       status_tick_seconds_of(0), from_caster, now));
+	const bool ordinary_changed = shed_statuses_at_death(ordinary, status_of);
+	const std::optional<hb::shared::net::entity_status_effects> announced_empty =
+		hb::shared::net::entity_status_effects::deserialize(
+			build_status_effects(creature_id, ordinary, now).serialize());
+	check(ordinary_changed && ordinary.empty() && announced_empty.has_value() && announced_empty->statuses.empty(),
+	      "death: with nothing flagged - every row seeded today - a death empties the set and announces the empty "
+	      "list, which is what a client drops every body visual on");
+
+	std::vector<active_status> bare;
+	std::vector<active_status> only_flagged;
+	only_flagged.push_back(fresh_active_status(lasting_ward_status_id, 0, status_indefinite_expiry,
+	                                           status_tick_seconds_of(0), from_caster, now));
+	check(!shed_statuses_at_death(bare, status_of) && !shed_statuses_at_death(only_flagged, status_of) &&
+	          only_flagged.size() == one_survivor,
+	      "death: a death that sheds nothing reports no change - a bare body and one holding only survivors announce "
+	      "nothing their observers do not already hold");
+
+	// --- A CORPSE TAKES NO TICK FROM A SURVIVOR, AND ITS CLOCK RUNS ON ---
+	fallen.dead = true;
+	fallen.current_hp = 0;
+	npc carcass;
+	carcass.dead = true;
+	check(!player_takes_status_ticks(fallen) && !creature_takes_status_ticks(carcass),
+	      "death: A CORPSE TAKES NO TICK from a status that survived its death, player or creature - a tick paid at 0 "
+	      "hp would read as a second kill");
+	bool clock_runs = false;
+	if (!fallen.statuses.empty())
+	{
+		active_status& mark = fallen.statuses.front();
+		const double due_at = mark.next_tick_at;
+		clock_runs = status_tick_comes_due(mark, due_at) && mark.next_tick_at > due_at;
+	}
+	check(clock_runs,
+	      "death: the survivor's tick still comes due on the corpse and its clock moves on - the sweep refuses the "
+	      "payment, not the schedule");
+
+	// --- A REVIVE STARTS FROM THAT SET ---
+	//
+	// revive_player (the Revive button: full hp at the home spawn) and revive_player_in_place (a resurrection, where
+	// the body fell) both clear the dead flag and set the pool, and neither touches the list. Neither can run without
+	// a world, so the body is stood up here the way they stand it up, and the list is what is asserted.
+	fallen.dead = false;
+	fallen.current_hp = revived_hp;
+	check(holds_only_the_flagged(fallen.statuses) && player_takes_status_ticks(fallen),
+	      "death: A REVIVE STARTS FROM THAT SET - the body stands up holding exactly the survivors, and their ticks "
+	      "resume (the two revives touch no status: read, not driven)");
 
 	return check.ok();
 }

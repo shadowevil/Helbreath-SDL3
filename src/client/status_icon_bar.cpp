@@ -10,7 +10,8 @@
 #include "tooltip_style.h"
 #include "ui_colors.h" // status_pie_veil - the countdown wedge's shade
 
-#include "shared/game/localization.h" // the 'status_effect.<entity>.<field>' key shape
+#include "shared/game/localization.h"   // the 'status_effect.<entity>.<field>' key shape
+#include "shared/game/spell_magnitude.h" // status_tick_roll_min - the low end of every tick's roll
 #include "shared/util/log.h"
 
 #include <algorithm>
@@ -501,6 +502,21 @@ std::vector<std::pair<std::string, std::string>> status_icon_bar::description_va
 	// author writing {magic_protection_pct} gets the number they mean.
 	values.emplace_back("magic_protection_pct", std::to_string(row->magic_protection_pct));
 	values.emplace_back("stacks", std::to_string(static_cast<int>(which.entry.stacks)));
+	// THE TICK BAND, {tick_min} and {tick_max} (design/plans/spells.md 4.78). A tick rolls
+	// [status_tick_roll_min, magnitude], and the strength belongs to the INSTANCE rather than the catalogue
+	// row - Poison lands at 12 and Cloud Kill at 18 under the one status, each scaled by its own caster - which
+	// is why it rides the wire entry beside `remaining` and `stacks` instead of the cache row.
+	//
+	// BOTH FIELDS ABOVE 0, OR NEITHER TOKEN BINDS. A ward carries a clock and no tick, and a magnitude with no
+	// interval never takes a point of health, so a band under either would describe damage that never lands.
+	// Unbound, the tokens render verbatim - the visible gap the raw-interim rule asks for, where "1 to 0" would
+	// be a quiet lie. It is the band BEFORE the victim's wards, which act at tick time: the tooltip describes
+	// the status, not what a ward will leave of it.
+	if (which.entry.magnitude > 0 && which.entry.tick_ms > 0)
+	{
+		values.emplace_back("tick_min", std::to_string(hb::shared::game::status_tick_roll_min));
+		values.emplace_back("tick_max", std::to_string(which.entry.magnitude));
+	}
 	// DELIBERATELY ABSENT: {arrow_protection_pct}, which Arrow Protection's authored description asks for
 	// and which this client CANNOT answer. world.db 0078 moved every protection into
 	// status_effect_damage_modifiers keyed by (status_effect_id, damage_type), and the cache blob was

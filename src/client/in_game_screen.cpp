@@ -64,6 +64,7 @@
 #include <format>
 #include <iterator> // make_move_iterator: composing the agent widget report out of two ordered halves
 #include <limits>
+#include <numbers>
 #include <optional>
 #include <span>
 #include <string>
@@ -514,6 +515,19 @@ constexpr double attack_impact_fraction = 0.45;
 // corpse fade-out: once the server retires a slain creature (entity_vanished), its body fades over this
 // long instead of popping. The server holds the corpse for combat.corpse_linger_seconds before that.
 constexpr double corpse_fade_seconds = 0.5;
+
+// HOW MUCH OF A CORPSE IS LEFT, as an alpha: opaque until the server retires the body (fade_elapsed < 0), then
+// down to nothing over corpse_fade_seconds. ONE definition, because the body, its rings and its light all fade
+// on it and must never disagree about how far a dissolving corpse has gone (spells.md 4.79).
+[[nodiscard]] std::uint8_t corpse_alpha_of(double fade_elapsed)
+{
+	if (fade_elapsed < 0.0)
+	{
+		return entity_opaque_alpha;
+	}
+	return static_cast<std::uint8_t>(std::lround(
+		(1.0 - std::clamp(fade_elapsed / corpse_fade_seconds, 0.0, 1.0)) * entity_opaque_alpha));
+}
 
 // --- movement reconciliation (a rejected step) ---
 // How far a correction may be GLIDED rather than snapped, in tiles (Chebyshev, from where the player is
@@ -1224,21 +1238,95 @@ constexpr double tree_sway_speed_b = 1.47;
 constexpr double tree_sway_weight_a = 0.62;
 constexpr double tree_sway_weight_b = 0.38;
 constexpr double tree_sway_trunk_exponent = 2.0; // amplitude ~ height_fraction^2: trunk pinned
+// the second wave's phase runs this much faster than the first's, so the pair never share a crest for long
+constexpr double tree_sway_phase_ratio_b = 1.7;
 // One tree's ambient-life phase, seeded from its tile position: two multipliers spread neighbouring
 // trees so their sway - and the fireflies orbiting them - never move in lockstep.
 constexpr double tree_phase_per_tile_x = 13.7;
 constexpr double tree_phase_per_tile_y = 7.3;
 
-// The sideways shear at a given art row (art-local y, 0 = the frame's top).
-[[nodiscard]] double tree_sway_offset(double art_y, double frame_height, double time, double phase)
+// THE SWAY'S SHAPE - how far the bands move and how that varies up the art. The trees and an invisible body
+// (design/plans/spells.md 4.80) are two shapes over ONE mechanism: the same thin bands at whole-pixel offsets,
+// the same two non-harmonic waves above, and band_sway_offset below evaluating both. Nothing about a wave is
+// duplicated for the second subject; only these four numbers differ.
+struct band_sway
 {
+	double max_pixels = 0.0;   // the peak shift, where the profile is 1 and both waves crest together
+	double pin_exponent = 0.0; // reach ~ height_fraction^exponent: 2 pins a trunk, 0 moves every band alike
+	double speed = 1.0;        // a multiple of the two wave rates (1 = the trees' own pace)
+	double waves = 0.0;        // wavelengths the phase travels across the art's height (0 = one phase, a bend)
+};
+// THE TREES, exactly as they swayed before the shape was lifted out: trunk pinned, one phase, their own pace.
+// speed 1 and waves 0 reduce band_sway_offset to the old per-tree formula term for term, so no tree pixel moves.
+constexpr band_sway tree_sway_shape{tree_sway_max_pixels, tree_sway_trunk_exponent, 1.0, 0.0};
+
+// AN INVISIBLE BODY'S RIPPLE (spells.md 4.80) - the same mechanism in a body's shape. Its reach, pace and
+// wavelength count are the status's data (statuses.json "ripple", status_ripple); what stays here is what a
+// BODY is, which no status gets to change.
+//
+// NO PIN. A body has no trunk, and a trunk-pinned curve would hold the feet still and wave only the head, so
+// every band of a body reaches alike and the ripple's phase travels instead (status_ripple).
+constexpr double body_ripple_pin_exponent = 0.0;
+// Thinner than a crown's bands: a body is a fraction of a tree's height and the ripple's phase TRAVELS over
+// it, so its offset changes faster per row than a crown's single bend. At the authored reach and wavelength,
+// six rows keep neighbouring bands within a pixel of each other, which is what makes the steps read as a bend.
+constexpr int body_ripple_band_pixels = 6;
+// Spreads bodies that went invisible together, as tile position spreads trees, so neighbouring ids never sit
+// at the same point of the cycle.
+constexpr double body_ripple_phase_per_id = 2.39;
+// How far past its band the lowest band's clip runs down, the highest's runs up, and every band's runs across.
+// The bands are measured off the silhouette, but a boot below the anchor or a weapon raised over the head is
+// still art that has to land in SOME band - a row outside every band would simply vanish.
+constexpr int body_ripple_clip_reach = 4096;
+
+// The sideways shift at a given art row (art-local y, 0 = the art's top).
+[[nodiscard]] double band_sway_offset(const band_sway& shape, double art_y, double frame_height, double time,
+                                      double phase)
+{
+	constexpr double two_pi = 2.0 * std::numbers::pi;
 	const double height_fraction =
 		frame_height > 0.0 ? std::clamp(1.0 - art_y / frame_height, 0.0, 1.0) : 0.0;
-	const double amplitude =
-		tree_sway_max_pixels * std::pow(height_fraction, tree_sway_trunk_exponent);
-	const double wave = tree_sway_weight_a * std::sin(time * tree_sway_speed_a + phase)
-	    + tree_sway_weight_b * std::sin(time * tree_sway_speed_b + phase * 1.7);
+	const double amplitude = shape.max_pixels * std::pow(height_fraction, shape.pin_exponent);
+	// the phase THIS band sits at: the art's own, less how far up the art the wave has had to travel to reach
+	// it - subtracted, so the crest CLIMBS as time runs. waves 0 leaves exactly the one phase a tree has.
+	const double band_phase = phase - two_pi * shape.waves * height_fraction;
+	const double wave_time = time * shape.speed;
+	const double wave = tree_sway_weight_a * std::sin(wave_time * tree_sway_speed_a + band_phase)
+	    + tree_sway_weight_b * std::sin(wave_time * tree_sway_speed_b + band_phase * tree_sway_phase_ratio_b);
 	return amplitude * wave;
+}
+
+// THE BODY'S BAND DRAW (spells.md 4.80). The trees' bands, cut by a CLIP instead of by the source rect, because
+// a body is not one sheet: it is the body, every worn piece and any treatment stamped over them, and a
+// source-rect band of each layer would need every layer to agree on where its rows are. Clipping the whole
+// composite to one band and drawing it at that band's offset lands exactly the pixels a band of one flattened
+// sprite would. It costs one composite draw per band - about fifteen for a player-sized body - and only while a
+// body ripples.
+//
+// THE BANDS ARE COUNTED UP FROM THE FOOT, so a walk cycle that bobs the head never moves a band edge - only the
+// height the wave is measured over, which shifts an offset by a fraction of a pixel. The lowest band's clip runs
+// on down and the highest's on up (body_ripple_clip_reach), so no row of any layer falls outside every band.
+template <typename draw_at_x>
+void draw_body_in_bands(renderer& target, const band_sway& shape, int foot_x, int foot_y, double body_height,
+                        double time, double phase, const draw_at_x& draw)
+{
+	const int band_count =
+		std::max(1, static_cast<int>(std::ceil(body_height / static_cast<double>(body_ripple_band_pixels))));
+	const double art_top = static_cast<double>(foot_y) - body_height;
+	for (int band = 0; band < band_count; ++band)
+	{
+		const int band_bottom = foot_y - band * body_ripple_band_pixels;
+		const int band_top = band_bottom - body_ripple_band_pixels;
+		const int clip_top = band == band_count - 1 ? band_top - body_ripple_clip_reach : band_top;
+		const int clip_bottom = band == 0 ? band_bottom + body_ripple_clip_reach : band_bottom;
+		const double band_center = (band_top + band_bottom) / 2.0;
+		const int offset = static_cast<int>(
+			std::lround(band_sway_offset(shape, band_center - art_top, body_height, time, phase)));
+		target.push_clip(rect{foot_x - body_ripple_clip_reach, clip_top, 2 * body_ripple_clip_reach,
+		                      clip_bottom - clip_top});
+		draw(foot_x + offset);
+		target.pop_clip();
+	}
 }
 
 // Fireflies: the drawn form of one bug - a bright head with a 1px trail of its own recent positions
@@ -1892,7 +1980,7 @@ void in_game_screen::draw_swaying_tree(renderer& target, sprite& sheet, std::siz
 			std::min(band_top + tree_sway_band_pixels, static_cast<int>(frame.height));
 		const double band_center = (band_top + band_bottom) / 2.0;
 		const int offset = static_cast<int>(
-			std::lround(tree_sway_offset(band_center, frame.height, time, phase)));
+			std::lround(band_sway_offset(tree_sway_shape, band_center, frame.height, time, phase)));
 		sheet.draw_region_tinted(target, frame_index,
 		                         rect{0, band_top, frame.width, band_bottom - band_top},
 		                         base_x + offset, base_y + band_top, color{255, 255, 255, 255});
@@ -2196,10 +2284,15 @@ void in_game_screen::gather_status_lights(double extra_seconds)
 	// Phase-shifted by entity id, as the lamps are by position, so two berserkers side by side do not breathe
 	// in unison.
 	constexpr double flicker_phase_per_id = 0.37;
-	const auto push_status_light = [&](const game::entity& subject, const status_overlay_fade& fade)
+	//
+	// A RETIRED CORPSE'S FADE DOES REACH IT (spells.md 4.79). The veil must not dim the pool - that light is the
+	// ground's - but a body dissolving away takes its light with it, or the last thing on the tile would be a
+	// pool round nothing. It matters only for a status that survives death, and none does today.
+	const auto push_status_light = [&](const game::entity& subject, const status_overlay_fade& fade,
+	                                   std::uint8_t corpse_alpha)
 	{
 		const status_light& light = fade.light;
-		if (!light.enabled || fade.level <= 0.0f)
+		if (!light.enabled || fade.level <= 0.0f || corpse_alpha == 0)
 		{
 			return;
 		}
@@ -2214,7 +2307,8 @@ void in_game_screen::gather_status_lights(double extra_seconds)
 		emitter.radius = light.radius;
 		emitter.radius_y = light.radius_y;
 		emitter.tint = light.tint;
-		emitter.intensity = static_cast<float>(light.intensity * static_cast<double>(fade.level));
+		emitter.intensity = static_cast<float>(light.intensity * static_cast<double>(fade.level) *
+		                                       (static_cast<double>(corpse_alpha) / entity_opaque_alpha));
 		if (light.flicker > 0.0)
 		{
 			// BRIGHTNESS ONLY - light_emitter::flicker_scale, never `intensity`, exactly as the lamps do it
@@ -2232,12 +2326,14 @@ void in_game_screen::gather_status_lights(double extra_seconds)
 	{
 		if (remote.second.sim != nullptr)
 		{
-			push_status_light(*remote.second.sim, remote.second.status_fade);
-			push_status_light(*remote.second.sim, remote.second.status_veil_fade);
+			const std::uint8_t corpse_alpha = corpse_alpha_of(remote.second.fade_elapsed);
+			push_status_light(*remote.second.sim, remote.second.status_fade, corpse_alpha);
+			push_status_light(*remote.second.sim, remote.second.status_veil_fade, corpse_alpha);
 		}
 	}
-	push_status_light(m_player, m_player_status_fade);
-	push_status_light(m_player, m_player_status_veil_fade);
+	// the local body is never a retired corpse - it holds its dying pose until the revive warp
+	push_status_light(m_player, m_player_status_fade, entity_opaque_alpha);
+	push_status_light(m_player, m_player_status_veil_fade, entity_opaque_alpha);
 }
 
 void in_game_screen::gather_firefly_lights(double extra_seconds)
@@ -2430,11 +2526,17 @@ void in_game_screen::build_draw_items(double extra_seconds)
 		{
 			continue;
 		}
+		// HOW MUCH OF THE BODY IS THERE for its rings and sparks (spells.md 4.79): the veil's alpha, exactly as the
+		// veil scales the body's treatment, times a retired corpse's fade
+		const std::uint8_t fade_alpha = static_cast<std::uint8_t>(
+			(static_cast<int>(status_body_alpha_of(remote.second.status_veil_fade)) *
+			 static_cast<int>(corpse_alpha_of(remote.second.fade_elapsed))) /
+			static_cast<int>(entity_opaque_alpha));
 		push_status_auras(*remote.second.sim, !remote.second.is_creature, remote.second.statuses,
-		                  remote.second.dead ? corpse_draw_band : live_draw_band, items);
+		                  remote.second.dead ? corpse_draw_band : live_draw_band, fade_alpha, items);
 	}
-	push_status_auras(m_player, true, m_player_statuses,
-	                  m_player_dead ? corpse_draw_band : live_draw_band, items);
+	push_status_auras(m_player, true, m_player_statuses, m_player_dead ? corpse_draw_band : live_draw_band,
+	                  status_body_alpha_of(m_player_status_veil_fade), items);
 	// ground items: only the TOP (highest z) item per tile is drawn; the rest are buried under it. tie 0
 	// (like a ground decal) so an entity (tie 1) on the same tile stands in front of it.
 	std::unordered_map<std::uint32_t, const ground_item*> ground_tops; // packed (x<<16|y) -> top item
@@ -2718,7 +2820,7 @@ const in_game_screen::status_aura_art* in_game_screen::aura_art_of(const std::st
 
 void in_game_screen::push_status_auras(const hb::shared::game::entity& subject, bool is_player,
                                        std::span<const hb::shared::net::active_status_entry> statuses,
-                                       int band, std::vector<draw_item>& items)
+                                       int band, std::uint8_t fade_alpha, std::vector<draw_item>& items)
 {
 	for (const hb::shared::net::active_status_entry& live : statuses)
 	{
@@ -2740,7 +2842,8 @@ void in_game_screen::push_status_auras(const hb::shared::game::entity& subject, 
 		// (draw_status_statics). A corpse carries none; a body that has stopped moving has stopped crackling.
 		if (authored != nullptr && authored->has_static && band != corpse_draw_band)
 		{
-			m_status_statics.push_back(status_static_draw{&subject, is_player, &authored->static_charge});
+			m_status_statics.push_back(status_static_draw{&subject, is_player, &authored->static_charge,
+			                                              static_cast<double>(fade_alpha) / entity_opaque_alpha});
 		}
 		// THE SERVER'S SHEET WINS AND THE CLIENT'S ONLY FILLS A BLANK - see status_overlay::aura_effect.
 		// `status_effects.display_id` stays authoritative: an authored sheet is consulted ONLY where that
@@ -2804,14 +2907,14 @@ void in_game_screen::push_status_auras(const hb::shared::game::entity& subject, 
 		{
 			tint = authored->aura_tint;
 		}
-		m_status_auras.push_back(status_aura_draw{&subject, art, key, offset_y, tint});
+		m_status_auras.push_back(status_aura_draw{&subject, art, key, offset_y, tint, fade_alpha});
 	}
 }
 
 void in_game_screen::draw_status_aura(renderer& target, const draw_item& item, double extra_seconds)
 {
 	const status_aura_draw& aura = m_status_auras[static_cast<std::size_t>(item.aura_index)];
-	if (aura.subject == nullptr || aura.art == nullptr)
+	if (aura.subject == nullptr || aura.art == nullptr || aura.alpha == 0)
 	{
 		return;
 	}
@@ -2832,8 +2935,10 @@ void in_game_screen::draw_status_aura(renderer& target, const draw_item& item, d
 	// The authored colour-mod rides as draw_frame's own tint_override - the same argument a spell layer
 	// uses to tint a shared effect, which is exactly this case: two wards, one ring, told apart by hue.
 	// An unset optional is "the sheet's own colour", so every other aura takes the untouched path.
+	// AT THE BODY'S OWN FADE (status_aura_draw::alpha, spells.md 4.79): an invisible body's ring dissolves with
+	// the body instead of standing at full strength round a figure the eye can barely find.
 	m_effects.draw_frame(target, m_camera, aura.effect_id, frame, center.x + aura.art->center_offset_x,
-	                     center.y + aura.offset_y, aura.art->blend, aura.tint);
+	                     center.y + aura.offset_y, aura.art->blend, aura.tint, aura.alpha);
 }
 
 //=============================================================================
@@ -2860,11 +2965,10 @@ void in_game_screen::draw_status_statics(renderer& target, double extra_seconds,
 	// A floor on the measured height, for art the hit masks cannot resolve - silhouette_top then returns a
 	// safe default that can sit at the foot, and static over a body with no height would draw nothing at all.
 	constexpr double min_body_height = tile_pixels;
-	constexpr double full_strength = 1.0;
 	const double seconds = m_status_aura_seconds + extra_seconds;
 	for (const status_static_draw& crackle : m_status_statics)
 	{
-		if (crackle.subject == nullptr || crackle.spec == nullptr)
+		if (crackle.subject == nullptr || crackle.spec == nullptr || crackle.strength <= 0.0)
 		{
 			continue;
 		}
@@ -2879,7 +2983,7 @@ void in_game_screen::draw_status_statics(renderer& target, double extra_seconds,
 			&& target.begin_depth_lit(
 				static_cast<float>(depth_row_biased(foot.y / tile_pixels, depth_view_tile_y)), pool_depth_softness);
 		m_static_electricity.draw(target, m_camera, *crackle.spec, foot, body_height, crackle.subject->id(),
-		                          seconds, full_strength);
+		                          seconds, crackle.strength);
 		if (depth_lit)
 		{
 			target.end_depth_lit();
@@ -2896,15 +3000,15 @@ void in_game_screen::draw_status_statics(renderer& target, double extra_seconds,
 // cast over their armour.
 //
 // ONE PATH, A HANDFUL OF KNOBS. A record in statuses.json authors a DRAW MODEL, its numbers, a body
-// alpha and a shimmer, and every treatment built so far is a point in that space rather than its own
+// alpha and a ripple, and every treatment built so far is a point in that space rather than its own
 // mechanism (status_overlays.h has the models; this note is stale the moment it disagrees with them):
 //
 //   chilled / poisoned      `replace`, opaque body      an affliction the body has GONE, by per-channel
 //   inhibited / holds                                   offsets applied to its own pixels
 //   berserk                 `composite`, opaque body    a power-up glowing out of the armour, the art's
 //                                                       own light added back over itself
-//   invisible               `translucent`, FAINT body   no colour at all - a body drawn at 120/255 with
-//                                                       a shimmer riding that alpha, and no shadow
+//   invisible               `translucent`, FAINT body   no colour at all - a body held steady at 120/255,
+//                                                       its rows rippling (4.80), and no shadow
 //
 // TWO LAYERS, AND ONLY ONE OF THEM BLENDS (spells.md 4.76; status_overlays.h, status_body_layer). The first
 // four resolve ONE winner by priority, exactly as 4.53 built it - Berserk against Chilled is still one look.
@@ -2916,12 +3020,13 @@ void in_game_screen::draw_status_statics(renderer& target, double extra_seconds,
 // HOW THE VEIL MEETS A TREATMENT: IT DISSOLVES THE TREATED BODY AS A WHOLE. The body is drawn at the veil's
 // alpha and the treatment is scaled by the SAME alpha - the self-composite's added sheen, the `replace`
 // offsets, a flat colour - so on screen it is ground * (1 - a) + a * (treated body): the berserk look at
-// exactly the faintness Invisibility gives any body, shimmer included. The alternative, a sheen left at
+// exactly the faintness Invisibility gives any body. The alternative, a sheen left at
 // full over a faint body, adds the armour's own highlights straight on to the ground - an invisible
 // berserker would read almost as solid as a visible one, and stacking a buff would quietly undo the
 // translucency the user signed off at 120. The status LIGHT is the deliberate exception and stays at full:
 // it lights the ground round the body rather than the body, and at night it is what keeps the faint glow
-// readable. (A treatment's OWN body_alpha, which no record authors today, still does not scale its own
+// readable. The body's RINGS AND SPARKS are no exception (4.79): they are the body's, and fade with it too.
+// (A treatment's OWN body_alpha, which no record authors today, still does not scale its own
 // treatment - see the body draw. Only the veil does.)
 //
 // TWO ADDITIONS RIDE A RECORD WITHOUT BEING A MODEL. A LIGHT (berserk) is declared as an emitter by
@@ -2948,14 +3053,9 @@ void in_game_screen::draw_status_statics(renderer& target, double extra_seconds,
 
 void in_game_screen::advance_status_overlay(
 	std::span<const hb::shared::net::active_status_entry> statuses, std::uint32_t revision,
-	std::chrono::steady_clock::time_point received_at, status_body_layer layer, status_overlay_fade& fade,
-	double step_seconds) const
+	std::chrono::steady_clock::time_point received_at, status_body_layer layer, bool dead,
+	status_overlay_fade& fade, double step_seconds) const
 {
-	// THE SHIMMER'S CLOCK, advanced before anything else and for every entity, held or not. It is a free
-	// accumulator rather than a deadline (see status_overlay_fade::shimmer_phase_seconds) - a body with no
-	// treatment resets the whole struct at the bottom of this function, which zeroes it again, so an
-	// entity that never carries a status pays one add.
-	fade.shimmer_phase_seconds += step_seconds;
 	const status_overlay* winner = nullptr;
 	const hb::shared::net::active_status_entry* winning_entry = nullptr;
 	for (const hb::shared::net::active_status_entry& live : statuses)
@@ -3007,12 +3107,9 @@ void in_game_screen::advance_status_overlay(
 		fade.offset_b = winner->offset_b;
 		fade.casts_shadow = winner->casts_shadow;
 		fade.body_alpha = winner->body_alpha;
-		// AND ITS SHIMMER. The PHASE is deliberately not touched on a swap, exactly as `level` is not: two
-		// treatments handing over should change how far the body swings, not jump it to a new point in the
-		// cycle, which would read as a hitch at the moment of the swap.
-		fade.shimmer_alpha = winner->shimmer_alpha;
-		fade.shimmer_period_seconds = winner->shimmer_period_seconds;
-		fade.shimmer_beat_ratio = winner->shimmer_beat_ratio;
+		// AND ITS RIPPLE (spells.md 4.80). It carries no phase to disturb on a swap - it waves on the ambient
+		// clock - so a veil handing over changes how far the rows move and never jumps them to a new point.
+		fade.ripple = winner->ripple;
 		// AND ITS LIGHT, for the same reason: it is part of the look, and it has to outlive the status so the
 		// pool ebbs with the glow rather than going out under it.
 		fade.light = winner->light;
@@ -3060,9 +3157,14 @@ void in_game_screen::advance_status_overlay(
 	const double level = static_cast<double>(fade.level);
 	fade.level = static_cast<float>(std::clamp(
 		level + std::clamp(target - level, -step, step), 0.0, 1.0));
-	if (fade.level <= 0.0f && winner == nullptr)
+	// A DEAD BODY SHOWS ONLY WHAT IT WAS SENT (spells.md 4.79: "statuses should all clear on death"). The server
+	// sheds every status at death except one flagged to persist, and announces the set that survives - so on a
+	// corpse a layer whose status has left that set is dropped HERE, at once, rather than ebbing: no tint, veil,
+	// ripple or light is left standing on a body through a fade the server never asked for. A status that
+	// survived is still in the set, still wins, and draws as it did; nothing here needs to know which ones may.
+	if (winner == nullptr && (dead || fade.level <= 0.0f))
 	{
-		fade = status_overlay_fade{}; // fully ebbed and nothing on the entity: back to "never had one"
+		fade = status_overlay_fade{}; // ebbed out, or on a corpse, with nothing on the entity: "never had one"
 	}
 }
 
@@ -3097,39 +3199,22 @@ void in_game_screen::status_offsets_of(const status_overlay_fade& fade, int& out
 
 std::uint8_t in_game_screen::status_body_alpha_of(const status_overlay_fade& fade)
 {
-	// THE SHIMMER IS PART OF THE TEST, not only of the arithmetic: a record can author a shimmer without
-	// authoring any translucency at all (an opaque body breathing), and an early-out that looked only at
-	// body_alpha would drop it. Both are still gated on `level`, because at level 0 there is no treatment
-	// on the body and nothing to modulate.
-	const bool translucent = fade.body_alpha < opaque_body_alpha;
-	const bool shimmering = fade.shimmer_alpha != 0;
-	if ((!translucent && !shimmering) || fade.level <= 0.0f)
+	if (fade.body_alpha >= opaque_body_alpha || fade.level <= 0.0f)
 	{
 		return opaque_body_alpha;
 	}
 	// OPAQUE EASED TOWARD THE AUTHORED VALUE by the fade level - level 0 is a solid body, level 1 the
 	// authored translucency. It rides the SAME ramp the colour does rather than a second one, so a status
 	// arriving dissolves the body in step with its glow blooming on; two clocks would let one finish
-	// first and the body would flicker solid under a half-faded shimmer.
-	double faded = static_cast<double>(opaque_body_alpha) -
-	               static_cast<double>(opaque_body_alpha - fade.body_alpha) *
-	                   static_cast<double>(fade.level);
-	if (shimmering)
-	{
-		// THE SWING IS CENTRED ON THAT VALUE, added rather than clamped to either side of it - see
-		// status_overlay::shimmer_alpha for why the mean has to stay exactly where the authored alpha put
-		// it. It is scaled by `level` for the same reason the translucency is: a treatment arriving must
-		// not wobble a body that is still solid, and the two growing together is what makes the arrival
-		// read as one event.
-		faded += static_cast<double>(fade.shimmer_alpha) * static_cast<double>(fade.level) *
-		         status_shimmer_swing(fade.shimmer_phase_seconds, fade.shimmer_period_seconds,
-		                              fade.shimmer_beat_ratio);
-	}
-	// The clamp is a backstop for an authored amplitude that reaches an end of the range, not the shape of
-	// the effect - status_overlays.cpp caps the amplitude at half the alpha range precisely so a sensible
-	// record never sits against it.
-	return static_cast<std::uint8_t>(std::lround(
-		std::clamp(faded, 0.0, static_cast<double>(opaque_body_alpha))));
+	// first and the body would flicker solid under a half-faded glow.
+	//
+	// AND THEN IT HOLDS (spells.md 4.80: "Invisibility should be a steady fade"). Nothing modulates it once the
+	// fade has landed. The alpha shimmer that rode this value read as the body fading in and out however it was
+	// tuned; the shimmer is now a ripple of the body's rows (status_ripple), and visibility never moves.
+	const double faded = static_cast<double>(opaque_body_alpha) -
+	                     static_cast<double>(opaque_body_alpha - fade.body_alpha) * static_cast<double>(fade.level);
+	return static_cast<std::uint8_t>(
+		std::lround(std::clamp(faded, 0.0, static_cast<double>(opaque_body_alpha))));
 }
 
 void in_game_screen::resolve_status_body(draw_item& item, const status_overlay_fade& treatment,
@@ -3150,6 +3235,10 @@ void in_game_screen::resolve_status_body(draw_item& item, const status_overlay_f
 	item.status_body_alpha = static_cast<std::uint8_t>(
 		(static_cast<int>(status_body_alpha_of(treatment)) * static_cast<int>(item.status_veil_alpha)) /
 		static_cast<int>(opaque_body_alpha));
+	// THE VEIL'S RIPPLE, grown in on the veil's own level (spells.md 4.80), so it waves a body only as far as the
+	// body has dissolved. Level 0 leaves a reach of 0, which is disabled.
+	item.status_veil_ripple = veil.ripple;
+	item.status_veil_ripple.pixels = veil.ripple.pixels * veil.level;
 }
 
 //=============================================================================
@@ -3235,14 +3324,8 @@ void in_game_screen::advance_status_preview(status_overlay_fade& fade, double st
 	fade.offset_b = m_agent_preview_overlay->offset_b;
 	fade.casts_shadow = m_agent_preview_overlay->casts_shadow;
 	fade.body_alpha = m_agent_preview_overlay->body_alpha;
-	fade.shimmer_alpha = m_agent_preview_overlay->shimmer_alpha;
-	fade.shimmer_period_seconds = m_agent_preview_overlay->shimmer_period_seconds;
-	fade.shimmer_beat_ratio = m_agent_preview_overlay->shimmer_beat_ratio;
+	fade.ripple = m_agent_preview_overlay->ripple;
 	fade.light = m_agent_preview_overlay->light;
-	// THE SHIMMER'S CLOCK RUNS HERE TOO. This function stands in for advance_status_overlay entirely
-	// while a preview is latched, so a phase advanced only there would leave a previewed shimmer frozen -
-	// and a preview that does not move is exactly the evidence the bridge command exists to produce.
-	fade.shimmer_phase_seconds += step_seconds;
 	fade.priority = m_agent_preview_overlay->priority;
 	fade.fade_in_seconds = m_agent_preview_overlay->fade_in_seconds;
 	fade.fade_out_seconds = m_agent_preview_overlay->fade_out_seconds;
@@ -3298,12 +3381,11 @@ bool in_game_screen::agent_preview_status(std::string_view internal_name)
 		break;
 	}
 	hb::log::info("status preview '{}': {} rgba({},{},{},{}) offset({},{},{}) body_alpha {} shadow {} "
-	              "shimmer +-{} @ {:.0f} ms beat {:.2f}",
+	              "ripple {:.2f} px x{:.2f} over {:.2f} wave(s)",
 	              m_agent_preview_status_name, model_name, authored->overlay.r, authored->overlay.g,
 	              authored->overlay.b, authored->overlay.a, authored->offset_r, authored->offset_g,
-	              authored->offset_b, authored->body_alpha, authored->casts_shadow,
-	              authored->shimmer_alpha, authored->shimmer_period_seconds * milliseconds_per_second,
-	              authored->shimmer_beat_ratio);
+	              authored->offset_b, authored->body_alpha, authored->casts_shadow, authored->ripple.pixels,
+	              authored->ripple.speed, authored->ripple.waves);
 	return true;
 }
 #endif
@@ -3822,11 +3904,7 @@ void in_game_screen::draw_world_sprites(renderer& target, double extra_seconds)
 			// retired them - and did it at full opacity, because player_renderer had no draw_with_alpha
 			// and the base discarded the alpha. Both halves now run the same three passes, and the alpha
 			// is the only difference between them.
-			const std::uint8_t corpse_alpha =
-				item.fade_elapsed >= 0.0
-					? static_cast<std::uint8_t>(std::lround(
-						  (1.0 - std::clamp(item.fade_elapsed / corpse_fade_seconds, 0.0, 1.0)) * 255.0))
-					: entity_opaque_alpha;
+			const std::uint8_t corpse_alpha = corpse_alpha_of(item.fade_elapsed);
 			// THE STATUS TRANSLUCENCY FOLDS INTO THE BODY'S ALPHA, and MULTIPLIES with the corpse fade
 			// rather than replacing it (spells.md 4.50 item 20). Two independent reasons for a body to be
 			// less than solid - a status half-dissolving it and a corpse dissolving away - compose, so an
@@ -3854,7 +3932,7 @@ void in_game_screen::draw_world_sprites(renderer& target, double extra_seconds)
 			// dissolves the TREATED body, so the sheen, the offsets and a flat colour all fade with the body they
 			// sit on. An invisible berserker reads as a berserker at Invisibility's faintness rather than as a
 			// full-strength glow standing on the ground with a ghost inside it, which would let a buff undo the
-			// translucency the user signed off. The shimmer rides along, because the veil's alpha carries it.
+			// translucency the user signed off.
 			//
 			// IT IS NOT SCALED BY A TREATMENT'S OWN TRANSLUCENCY, and the two are kept apart on purpose: a
 			// record authors "how faint the body is" and "how strongly it is treated" as two independent
@@ -3878,81 +3956,111 @@ void in_game_screen::draw_world_sprites(renderer& target, double extra_seconds)
 			const int offset_b = fade_offset(item.status_offset_b);
 			const bool self_composite =
 				tint.a > 0 && item.status_tint_mode == status_tint_model::composite;
-			// under-body layer (a back-facing cape) draws between the shadow and the body so the body
-			// then occludes it; the rest of the gear draws over the body just below.
-			if (!worn.empty())
+			// THE BODY, EVERY PASS OF IT, AT A GIVEN X - the under-gear, the body or its self-composite, the gear
+			// over it and the footprint stamps. Gathered into one call so the ripple (spells.md 4.80) can draw the
+			// whole composite once per band at that band's offset, while a body with no ripple draws it once at its
+			// own x exactly as before. The treatment rides inside it on purpose: a stamped tint left outside would
+			// stand still over rows that had moved.
+			const auto draw_body_at = [&](const int body_x)
 			{
-				draw_player_equipment_under(*item.entity, worn, screen_x, screen_y, alpha,
-				                            self_composite ? &tint : nullptr);
-			}
-			if (self_composite)
+				// under-body layer (a back-facing cape) draws between the shadow and the body so the body
+				// then occludes it; the rest of the gear draws over the body just below.
+				if (!worn.empty())
+				{
+					draw_player_equipment_under(*item.entity, worn, body_x, screen_y, alpha,
+					                            self_composite ? &tint : nullptr);
+				}
+				if (self_composite)
+				{
+					compositor.draw_self_composite(*item.entity, body_x, screen_y, alpha, tint);
+				}
+				else if (alpha == entity_opaque_alpha)
+				{
+					compositor.draw(*item.entity, body_x, screen_y);
+				}
+				else
+				{
+					compositor.draw_with_alpha(*item.entity, body_x, screen_y, alpha);
+				}
+				if (!worn.empty())
+				{
+					draw_player_equipment(*item.entity, worn, body_x, screen_y, alpha,
+					                      self_composite ? &tint : nullptr);
+				}
+				// THE FOOTPRINT MODELS, last, over the finished entity. All three stamp the same white
+				// coverage bake - body plus every worn piece - and differ only in how the stamp meets the
+				// pixels under it. Outside the worn test on purpose: a creature wears nothing separable and
+				// must still be treated, and the silhouette call takes the worn span as its "does gear count"
+				// flag rather than requiring it.
+				//
+				// `replace` IS TWO STAMPS, NOT ONE, and that is the whole of 1999's PutSpriteRGB: a signed
+				// per-channel offset is an ADD of the channels it pushes up and a SUBTRACT of the ones it pulls
+				// down, and neither pass touches a channel the other one owns. Frozen's (-50, -15, +10) is
+				// therefore a subtract of (50, 15, 0) and an add of (0, 0, 10) - red and green taken OUT of the
+				// body, a little blue put in. The clamping at both ends is the model's artefact and is left to
+				// happen: crushing every dark red texel to nothing is exactly what flattens a held or frozen
+				// body into stone, and it is why this model and not `composite` belongs on an affliction.
+				//
+				// Unlike the composite pass these need no interleaving. A constant per channel does not care
+				// what art is underneath it, so one stamp over the finished entity gives the same pixels as
+				// stamping each layer as it is drawn - and the footprint bake already covers the gear.
+				if (item.status_tint_mode == status_tint_model::replace)
+				{
+					if (offset_r > 0 || offset_g > 0 || offset_b > 0)
+					{
+						compositor.draw_silhouette(
+							*item.entity, worn, body_x, screen_y,
+							color{static_cast<std::uint8_t>(std::max(0, offset_r)),
+						          static_cast<std::uint8_t>(std::max(0, offset_g)),
+						          static_cast<std::uint8_t>(std::max(0, offset_b)), entity_opaque_alpha},
+							tint_blend::additive);
+					}
+					if (offset_r < 0 || offset_g < 0 || offset_b < 0)
+					{
+						compositor.draw_silhouette(
+							*item.entity, worn, body_x, screen_y,
+							color{static_cast<std::uint8_t>(std::max(0, -offset_r)),
+						          static_cast<std::uint8_t>(std::max(0, -offset_g)),
+						          static_cast<std::uint8_t>(std::max(0, -offset_b)), entity_opaque_alpha},
+							tint_blend::subtractive);
+					}
+				}
+				// THE TWO FLAT MODELS. Nothing in the catalogue ships on either any more - every record is on
+				// one of the three 1999 models - and they are kept working anyway, because a record may want a
+				// flat colour and one authored before the others existed must keep the pixels it had.
+				//
+				// `translucent` falls through both tests and draws nothing here, which is the point of it: it
+				// authors no colour, and the whole of its treatment is the body alpha above and the shadow it
+				// does not cast.
+				else if (tint.a > 0 && !self_composite)
+				{
+					compositor.draw_silhouette(*item.entity, worn, body_x, screen_y, tint,
+					                           item.status_tint_mode == status_tint_model::additive
+					                               ? tint_blend::additive
+					                               : tint_blend::alpha);
+				}
+			};
+			// THE RIPPLE, only where the veil carries one AND the Graphics toggle allows it (spells.md 4.80: "The
+			// on/off switch turns the ripple on/off"). Off, the same body draws once, steady and translucent - the
+			// toggle never touches the translucency, which is the status's. Everyone who can see the body sees the
+			// ripple: the veil rides the status set the server streams to every viewer allowed the body at all, and
+			// an enemy is never sent an invisible body.
+			if (m_context.graphics.invisibility_ripple && item.status_veil_ripple.enabled())
 			{
-				compositor.draw_self_composite(*item.entity, screen_x, screen_y, alpha, tint);
-			}
-			else if (alpha == entity_opaque_alpha)
-			{
-				compositor.draw(*item.entity, screen_x, screen_y);
+				const band_sway ripple_shape{item.status_veil_ripple.pixels, body_ripple_pin_exponent,
+				                             item.status_veil_ripple.speed, item.status_veil_ripple.waves};
+				// measured off the current animation frame, as the statics are, with the same one-tile floor for
+				// art the hit masks cannot resolve
+				const double body_height = std::max(
+					static_cast<double>(tile_pixels),
+					-static_cast<double>(m_hitmask.silhouette_top(*item.entity, !item.is_creature)));
+				draw_body_in_bands(target, ripple_shape, screen_x, screen_y, body_height,
+				                   m_ambient_life_seconds + extra_seconds,
+				                   static_cast<double>(item.entity->id()) * body_ripple_phase_per_id, draw_body_at);
 			}
 			else
 			{
-				compositor.draw_with_alpha(*item.entity, screen_x, screen_y, alpha);
-			}
-			if (!worn.empty())
-			{
-				draw_player_equipment(*item.entity, worn, screen_x, screen_y, alpha,
-				                      self_composite ? &tint : nullptr);
-			}
-			// THE FOOTPRINT MODELS, last, over the finished entity. All three stamp the same white
-			// coverage bake - body plus every worn piece - and differ only in how the stamp meets the
-			// pixels under it. Outside the worn test on purpose: a creature wears nothing separable and
-			// must still be treated, and the silhouette call takes the worn span as its "does gear count"
-			// flag rather than requiring it.
-			//
-			// `replace` IS TWO STAMPS, NOT ONE, and that is the whole of 1999's PutSpriteRGB: a signed
-			// per-channel offset is an ADD of the channels it pushes up and a SUBTRACT of the ones it pulls
-			// down, and neither pass touches a channel the other one owns. Frozen's (-50, -15, +10) is
-			// therefore a subtract of (50, 15, 0) and an add of (0, 0, 10) - red and green taken OUT of the
-			// body, a little blue put in. The clamping at both ends is the model's artefact and is left to
-			// happen: crushing every dark red texel to nothing is exactly what flattens a held or frozen
-			// body into stone, and it is why this model and not `composite` belongs on an affliction.
-			//
-			// Unlike the composite pass these need no interleaving. A constant per channel does not care
-			// what art is underneath it, so one stamp over the finished entity gives the same pixels as
-			// stamping each layer as it is drawn - and the footprint bake already covers the gear.
-			if (item.status_tint_mode == status_tint_model::replace)
-			{
-				if (offset_r > 0 || offset_g > 0 || offset_b > 0)
-				{
-					compositor.draw_silhouette(
-						*item.entity, worn, screen_x, screen_y,
-						color{static_cast<std::uint8_t>(std::max(0, offset_r)),
-					          static_cast<std::uint8_t>(std::max(0, offset_g)),
-					          static_cast<std::uint8_t>(std::max(0, offset_b)), entity_opaque_alpha},
-						tint_blend::additive);
-				}
-				if (offset_r < 0 || offset_g < 0 || offset_b < 0)
-				{
-					compositor.draw_silhouette(
-						*item.entity, worn, screen_x, screen_y,
-						color{static_cast<std::uint8_t>(std::max(0, -offset_r)),
-					          static_cast<std::uint8_t>(std::max(0, -offset_g)),
-					          static_cast<std::uint8_t>(std::max(0, -offset_b)), entity_opaque_alpha},
-						tint_blend::subtractive);
-				}
-			}
-			// THE TWO FLAT MODELS. Nothing in the catalogue ships on either any more - every record is on
-			// one of the three 1999 models - and they are kept working anyway, because a record may want a
-			// flat colour and one authored before the others existed must keep the pixels it had.
-			//
-			// `translucent` falls through both tests and draws nothing here, which is the point of it: it
-			// authors no colour, and the whole of its treatment is the body alpha above and the shadow it
-			// does not cast.
-			else if (tint.a > 0 && !self_composite)
-			{
-				compositor.draw_silhouette(*item.entity, worn, screen_x, screen_y, tint,
-				                           item.status_tint_mode == status_tint_model::additive
-				                               ? tint_blend::additive
-				                               : tint_blend::alpha);
+				draw_body_at(screen_x);
 			}
 		}
 	}
@@ -10250,10 +10358,10 @@ void in_game_screen::update(double step_seconds)
 	{
 		// ONE CALL PER LAYER (status_body_layer, spells.md 4.76): the winning treatment, then the veil over it
 		advance_status_overlay(remote.second.statuses, remote.second.statuses_revision,
-		                       remote.second.statuses_received_at, status_body_layer::treatment,
+		                       remote.second.statuses_received_at, status_body_layer::treatment, remote.second.dead,
 		                       remote.second.status_fade, step_seconds);
 		advance_status_overlay(remote.second.statuses, remote.second.statuses_revision,
-		                       remote.second.statuses_received_at, status_body_layer::veil,
+		                       remote.second.statuses_received_at, status_body_layer::veil, remote.second.dead,
 		                       remote.second.status_veil_fade, step_seconds);
 	}
 	// THE AGENT PREVIEW REPLACES the local body's own resolution while one is held, and only the local
@@ -10277,7 +10385,7 @@ void in_game_screen::update(double step_seconds)
 		}
 #endif
 		advance_status_overlay(m_player_statuses, m_player_statuses_revision, m_player_statuses_received_at,
-		                       layer, fade, step_seconds);
+		                       layer, m_player_dead, fade, step_seconds);
 	}
 	// count down the brief "Shadows: <mode>" label shown after the 'o' toggle
 	if (m_shadow_label_seconds > 0.0)
@@ -12222,9 +12330,10 @@ void in_game_screen::render(renderer& target)
 			// lights in the world that is not part of the 1 field"), and came back as declared emitters - and every
 			// pool draws ADDITIVELY (draw_tinted_scaled_additive).
 			// THE SCREEN AND MAX BLENDS ARE DORMANT: draw_tinted_scaled_screen and draw_tinted_scaled_max have no
-			// caller, and graphics_settings::light_screen_blend - still saved, and still a Graphics row - is read by
-			// nothing on this path. They are kept, not deleted, as the accumulation model the field may yet merge
-			// with. begin/end_light_merge is NOT dormant: it is the per-lamp shadow scope in the loop above. (Until
+			// caller. The "light screen blend" Graphics row meant to choose between them read nothing on this path
+			// and was removed (design/plans/spells.md 4.79). They are kept, not deleted, as the accumulation model
+			// the field may yet merge with. begin/end_light_merge is NOT dormant: it is the per-lamp shadow scope in
+			// the loop above. (Until
 			// 2026-09-10 this note said the field held only the sun, the moon and the focus light.)
 			target.end_light_layer();
 			// STATIC ELECTRICITY, over the lit frame and before the over-expose layer opens. A spark has to be

@@ -402,6 +402,26 @@ bool spell_service::load(hb::shared::db::database& world)
 					             column);
 				}
 			}
+			// --- persists_through_death: AN ERROR, NOT A WARNING (world.db 0116; spells.md 4.79) ---
+			//
+			// Kept out of the list above on purpose. That list says "inert until migrated" at warning level, and this
+			// is the column the death rule reads its one exception from. Its absence degrades to exactly the ruling -
+			// every status clears on death, which is also what every row seeded before 0116 says - so nothing breaks;
+			// but a server newer than its data is not a state to run in, and the 0112 gate set the precedent for
+			// saying so as an error that names both schema numbers.
+			if (record.find("persists_through_death") == record.end())
+			{
+				int schema = 0;
+				for (const hb::shared::db::applied_migration& step : world.migration_history())
+				{
+					schema = std::max(schema, step.version);
+				}
+				log::error("spells: world.db is at schema {} and status_effects has no 'persists_through_death' "
+				           "column - this server needs world.db {} (design/plans/spells.md 4.79). Running "
+				           "DEGRADED: every status is treated as not persisting, so a death clears every status - "
+				           "the ruling's own default, and what every row seeded before {} says anyway",
+				           schema, persists_through_death_world_schema, persists_through_death_world_schema);
+			}
 		}
 		status_effect_definition status;
 		status.id = static_cast<int>(cell_int(record, "id"));
@@ -426,6 +446,9 @@ bool spell_service::load(hb::shared::db::database& world)
 		// behaviour and so the safe direction - the same argument breaks_on_damage makes.
 		status.breaks_on_cast = cell_int(record, "breaks_on_cast") != 0;
 		status.breaks_on_attack = cell_int(record, "breaks_on_attack") != 0;
+		// world.db 0116 (spells.md 4.79). An absent column reads 0 = "does not persist", which is the ruling itself -
+		// death clears every status - and the first-row check above has already said so as an error.
+		status.persists_through_death = cell_int(record, "persists_through_death") != 0;
 		// world.db 0101 - the system-spell columns (spells.md 4.50 items 20, 22, 27). Every one of them
 		// reads as its default on an unmigrated world, and every default is the pre-migration behaviour:
 		// no jumble, nobody hidden, nobody reversed. cell_int on an absent column yields 0, which is the

@@ -1232,7 +1232,8 @@ private:
 	void broadcast_attack(const hb::shared::net::attack_event& event);
 	// Mark a creature dead at `now`: clear its AI/path and stamp dead_since so the dying linger can elapse
 	// before reap_dead_creatures retires it. The dying animation itself is driven on clients by the killed
-	// flag of the attack_event that dropped it.
+	// flag of the attack_event that dropped it. Sheds every status its catalog row does not flag to persist through
+	// death (shed_statuses_at_death) and announces the set when that changed it.
 	void kill_creature(npc& subject, double now);
 	// The experience a kill of THIS instance is worth: map the instance's rolled difficulty (effective hp,
 	// scaled by its template's average dps) into the template's authored [experience_min, experience_max]
@@ -1259,7 +1260,9 @@ private:
 	// Kill a player: mark the session dead (immovable, cannot act), zero its hp, and switch its authoritative
 	// pose to the dying animation. NO warp - the body stays in place until the player triggers a revive (or a
 	// disconnect/next-login auto-revives). The killing blow's attack_event (killed = 1) drives the dying
-	// animation on observers; the caller has already pushed the player's hp bar to 0.
+	// animation on observers; the caller has already pushed the player's hp bar to 0. Cancels any cast and sheds
+	// every status not flagged to persist through death (shed_statuses_at_death), announcing the set when that
+	// changed it - the set a revive stands up with.
 	void kill_player(client_session& session, double now);
 	// The home-town destination a revive sends a player to: the faction-home map's initial spawn point
 	// (Aresden -> 'aresden', Elvine -> 'elvine', traveler/other -> the starting map), falling back to the
@@ -1785,6 +1788,22 @@ public:
 	// as the cast path does. Every failure here is invisible in play until somebody is branded for killing the
 	// player who paralyzed them.
 	[[nodiscard]] static bool self_test_status_application_aggression();
+	// A TICKING STATUS'S STRENGTH RIDES THE WIRE (spells.md 4.78). The interval's two conversions are swept for an
+	// exact round trip over every authored value to a minute; build_status_effects fills magnitude and tick_ms from
+	// the live status; and the message round-trips through the real serialize and parse - a non-periodic 0 / 0 entry
+	// beside the ticking ones, fields wider than a u16, at the agreed nineteen bytes an entry. A field that only
+	// compiled would read as a status tooltip printing its tokens raw.
+	[[nodiscard]] static bool self_test_status_effects_wire();
+	// DEATH SHEDS EVERY STATUS NOT FLAGGED TO PERSIST (spells.md 4.79), through the function kill_player and
+	// kill_creature call: a non-persisting status goes, on a player and on a creature, on each death path by name; a
+	// flagged status survives; the set broadcast after the death, round-tripped, is exactly the survivors; a corpse
+	// refuses a survivor's tick while its clock runs; and a body that stands up starts from that set.
+	[[nodiscard]] static bool self_test_death_sheds_statuses();
+	// A STATUS THAT AUTHORS A MAGNITUDE NEVER LANDS BELOW 1 (spells.md 4.78; the SQL agent's finding). A sliver-share
+	// cast of a magnitude-10 Burn lands at 1 rather than 0, the graze still stands above the floor, a row authoring no
+	// magnitude still lands at 0, and a sliver landing on a live magnitude-18 Poison leaves it ticking at 1 instead of
+	// zeroing it through the overwrite.
+	[[nodiscard]] static bool self_test_status_magnitude_floor();
 
 	// THE FOUR ACTION GATES' COMPOSITION (spells.md 4.50 items 15, 16, 19). Hold Person, Paralyze and
 	// Inhibition Casting are DATA on gates that already existed - the whole of their mechanics is which
@@ -2140,6 +2159,11 @@ private:
 	// the ticks never had - they paid 0 at poison's 1-hp floor. The sweep has no movement gate, and
 	// self_test_status_tick_sweep_rules pins a chasing, mid-step creature here so that nothing ever adds one.
 	[[nodiscard]] static bool creature_takes_status_ticks(const npc& subject);
+	// THE PLAYER'S TWIN (spells.md 4.79): alive is the whole answer here too. Needed once a status could outlive its
+	// carrier's death - a corpse holding a surviving periodic status would otherwise be struck at 0 hp, which
+	// apply_health_delta reads as a second kill. Neither gate stops the sweep walking the list: a corpse's survivors
+	// keep their clocks and expire on them, and only the ticks are refused.
+	[[nodiscard]] static bool player_takes_status_ticks(const client_session& session);
 
 	// --- statuses (design/plans/spell_effects.md sect. 7) ---
 	// Apply one status to a list, honouring its exclusive_group and its reapply_policy (refuse / refresh /
@@ -2158,6 +2182,25 @@ private:
 	// The chain as the log prints it - "caster 5 spell 37 cast 12 field 3", every link always present and 0
 	// meaning none - so one pattern finds a status's whole provenance on any apply or tick line.
 	[[nodiscard]] static std::string describe_status_source(const status_source& source);
+	// A TICK INTERVAL IN THE TWO UNITS IT LIVES IN (spells.md 4.78): the integer milliseconds a row authors and the
+	// world-loop seconds a live status counts in. apply_status converts one way and build_status_effects the other,
+	// and the pair must be exact inverses on every authored value or the wire would state a tick the row never said.
+	// Both read 0 as not periodic. PURE and static so self_test_status_effects_wire sweeps the round trip.
+	[[nodiscard]] static double status_tick_seconds_of(int tick_ms);
+	[[nodiscard]] static std::uint32_t status_tick_wire_ms(double tick_seconds);
+	// THE BEAT'S GRAZE: a roll scaled by the share of the body on the struck tile, rounded to nearest with NO floor -
+	// a sliver of a small roll honestly pays 0. The one arithmetic the beat resolver's paid lambda runs, PURE and
+	// static so self_test_status_magnitude_floor can show the 0 the floor below exists for.
+	[[nodiscard]] static int graze_paid(int rolled, double share);
+	// WHAT A STATUS'S MAGNITUDE LANDS AT (spells.md 4.78; the SQL agent's finding, 2026-09-10): a row that authors one
+	// (authored_max above 0) never lands below status_tick_roll_min, whatever the graze left, and a row that authors
+	// none lands at 0. Both resolvers call it before apply_status. PURE and static for the same test.
+	[[nodiscard]] static int landed_status_magnitude(int authored_max, int scaled);
+	// AN OVERWRITE REAPPLY, exactly as apply_status performs one: the arrival's magnitude, clock, cadence and
+	// provenance replace the live instance's, and its stacks stay. PURE and static so self_test_status_magnitude_floor
+	// lands a sliver on a live poison through the step that actually does it.
+	static void overwrite_active_status(active_status& live, int magnitude, double expires_at, double tick_seconds,
+	                                    const status_source& source, double now);
 	// A NEWLY LANDED STATUS, exactly as apply_status adds one: the step that copies the provenance onto the live
 	// instance. PURE and static for the chain-of-command test.
 	[[nodiscard]] static active_status fresh_active_status(int status_effect_id, int magnitude, double expires_at,
@@ -2186,7 +2229,8 @@ private:
 	// Build the entity_status_effects message for one entity's live set (the COMPLETE set, never a delta).
 	// Split out of broadcast_status_effects because stream_to needs the SAME message addressed to ONE
 	// observer: a broadcast fires only when the set CHANGES, so without this an observer who walks into
-	// range twenty seconds into a sixty-second shield would see nothing at all until it expired.
+	// range twenty seconds into a sixty-second shield would see nothing at all until it expired. Each entry
+	// carries the live magnitude and the tick interval in whole milliseconds (spells.md 4.78).
 	[[nodiscard]] static hb::shared::net::entity_status_effects build_status_effects(
 		std::uint32_t object_id, const std::vector<active_status>& statuses, double now);
 	// Tell every observer that knows this entity what is on it NOW - the COMPLETE current set, never a
@@ -2421,6 +2465,25 @@ private:
 	// where the swing is committed (last_attack_seconds is stamped), below every validation gate, so a
 	// refused swing breaks nothing and a peace-stance one - which still swings - breaks it.
 	bool break_statuses_on_attack(std::vector<active_status>& statuses) const;
+
+	// --- A STATUS THAT OUTLIVES ITS CARRIER'S DEATH (spells.md 4.79; world.db 0116) ---
+	//
+	// DEATH CLEARS EVERY STATUS, and the one exception is DATA: a row whose persists_through_death is 1 survives. It
+	// is not a fourth break cause beside the three above - a death is not something the carrier does, or has done to
+	// it, that a status reacts to; it is the end of every status, and the column is a row's way out of that.
+	//
+	// Does this catalog row survive its carrier's death? Only one that says so. An unknown row (nullptr) does NOT,
+	// the opposite of break_statuses_for's reading, and both fail toward their column's zero. PURE and static so
+	// self_test_death_sheds_statuses drives it.
+	[[nodiscard]] static bool status_survives_death(const status_effect_definition* definition);
+	// THE SHED ITSELF: drop every live status that does not survive death, keeping the survivors in their order,
+	// and answer whether the list CHANGED - so the caller broadcasts only when something went, and does so through
+	// broadcast_status_effects, where the concealment reconcile hangs. Called from exactly two places, kill_player
+	// and kill_creature, which every death in the world reaches through apply_health_delta. STATIC, with the catalog
+	// handed in as a lookup, so the self-test drives the function the kills call rather than a copy of it.
+	[[nodiscard]] static bool shed_statuses_at_death(
+		std::vector<active_status>& statuses,
+		const std::function<const status_effect_definition*(int)>& status_of);
 
 	// --- INDEFINITE STATUSES: expires_at 0.0 means "until something ends it" (user, 2026-09-08) ---
 	//

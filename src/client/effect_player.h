@@ -280,10 +280,13 @@ public:
 	// spell builds projectiles/impacts from. Silent no-op if the effect isn't loaded. frame_index is
 	// absolute into the sheet (a directional effect picks dir * frames_per_direction + step); it is clamped
 	// into range. tint_override replaces the effect's own sprite colour-mod (a spell layer's per-spell
-	// tint over a shared effect; nullopt = the effect's own).
+	// tint over a shared effect; nullopt = the effect's own). `alpha` fades the whole blit - a status ring on a
+	// body that is itself dissolving (design/plans/spells.md 4.79) - and stays opaque_alpha, untouched, for
+	// every caller that does not ask.
+	static constexpr std::uint8_t opaque_alpha = 255;
 	void draw_frame(renderer& target, const camera& view, std::string_view id, int frame_index,
 	                double world_x, double world_y, blend_mode blend,
-	                const std::optional<color>& tint_override = {}) const;
+	                const std::optional<color>& tint_override = {}, std::uint8_t alpha = opaque_alpha) const;
 
 private:
 	struct effect_def
@@ -400,10 +403,11 @@ private:
 
 	// Draw a single frame of a loaded effect at a world position with a blend (the shared blit both the
 	// preview instances and the spell primitive route through). frame_index is clamped into the sheet.
-	// tint_override replaces the def's sprite colour-mod for this draw (nullopt = the def's own).
+	// tint_override replaces the def's sprite colour-mod for this draw (nullopt = the def's own); alpha fades
+	// the blit (draw_frame).
 	void draw_one(renderer& target, const camera& view, const loaded_effect& art, int frame_index,
 	              double world_x, double world_y, blend_mode blend,
-	              const std::optional<color>& tint_override = {}) const;
+	              const std::optional<color>& tint_override = {}, std::uint8_t alpha = opaque_alpha) const;
 
 	// The absolute sheet frame a live instance shows right now (its loop position, or the held last frame
 	// for a one-shot). Shared by the sprite blit and the shadow blit so they never disagree.

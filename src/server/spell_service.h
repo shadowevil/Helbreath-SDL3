@@ -686,6 +686,12 @@ struct aspect_node
 	int parent_id = 0;
 };
 
+// THE world.db SCHEMA THAT CARRIES status_effects.persists_through_death (spells.md 4.79). Below it the column is
+// absent and every status reads as not persisting - the ruling's own default, death clears every status - and
+// spell_service::load says so as an error with both numbers, the way the damage model's gate names
+// damage_model_world_schema.
+inline constexpr int persists_through_death_world_schema = 116;
+
 // One entry of the status catalog (world.db status_effects). The GATE columns are the design move: a row
 // that only combines them is DATA and needs no code - blocks_move + blocks_cast IS Paralyze, a bare
 // speed_modifier_factor of 0.667 IS the 1999 Frozen, tick + damage_floor_hp IS Poison. Only a gate not
@@ -749,6 +755,18 @@ struct status_effect_definition
 	// than the damage. That is the deliberate opposite of breaks_on_damage, which reads a zero delta as
 	// "nothing was taken" - the two columns answer different questions about the same swing.
 	bool breaks_on_attack = false;
+	// SURVIVES ITS CARRIER'S DEATH (world.db 0116; spells.md 4.79). The ruling is "death clears every status", and
+	// this is its one exception, written as data rather than as a list in code - the user, the same day: "Except
+	// for statuses that may, in the future, persist through death." Vocabulary ahead of its first use: no row sets
+	// it today, exactly as 0096 landed breaks_on_damage.
+	//
+	// READ AT ONE PLACE, world_runtime::status_survives_death, through the shed kill_player and kill_creature both
+	// run. A survivor stays in the set the death broadcasts, keeps its clock on the corpse, takes no tick there, and
+	// is what a revive stands up with. It does NOT survive a logout: no live status is persisted at all.
+	//
+	// FALSE IS THE SAFE DEFAULT and is what a world.db below 0116 reads, which is the ruling itself - every status
+	// clears. The loader still says so as an ERROR when the column is missing (persists_through_death_world_schema).
+	bool persists_through_death = false;
 	// --- THE SYSTEM-SPELL COLUMNS (world.db 0101; spells.md 4.50 items 20, 22, 27) ---
 	//
 	// EACH ONE IS A GATE ON A SYSTEM THAT ALREADY EXISTS, which is the whole reason they are columns rather

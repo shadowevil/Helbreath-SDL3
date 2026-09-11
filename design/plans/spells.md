@@ -3842,3 +3842,53 @@ recorded here because it came out of the same finding.
 
 **Built by:** the wave that also builds 4.78 - the server (death clears statuses on every path), then the
 client (visuals clear at death, rings and sparks fade under the veil, the toggle removed).
+
+**4.80 INVISIBILITY SHIMMERS THE WAY THE TREES SWAY, AND IT HAS ITS OWN TOGGLE.** User, 2026-09-10, testing
+4.76's retuned shimmer:
+
+> "Invisibility fades in and out instead of shimmering. Basically doing what the tree's do to look like they
+> are moving. Obviously we will want a toggle for this. The current fading in and out needs to be replaced
+> with this ask."
+
+**REPLACES THE ALPHA SHIMMER** (2026-09-08, retuned under 4.76). An alpha modulation reads as the body fading
+in and out, however it is tuned - 4.76 made it visible and in doing so made it exactly what the user did not
+want. Visibility never changes now: the invisible body holds a steady `body_alpha` (120, the value the user
+signed off).
+
+**THE SHIMMER IS A SPATIAL RIPPLE, BUILT ON THE TREE SWAY.** `tree_sway_offset` (`in_game_screen.cpp`) shifts
+thin horizontal bands of the art sideways by two non-harmonic waves, so whole-pixel steps stack into a bend,
+with the trunk pinned by a height curve. Invisibility reuses that mechanism rather than copying it, shaped for
+a body instead of a crown: a tree's trunk-pinned curve would leave the feet still and wave the head, and the
+body's shape is the client's call to make and report. The band draw already exists for the trees and is the
+user's own reference, so this is that effect applied to a second subject, not new client-side slicing.
+
+**THE USER'S OWN SUMMARY, the same day:** *"Invisibility should be a steady fade. The shimmer is the ripple
+effect tree's have. The on/off switch turns the ripple on/off."* So there are three separate things: the
+steady translucency (always, with the status's ordinary fade in and out as it lands and ends), the ripple
+(the shimmer), and a switch that governs the ripple alone.
+
+**A GRAPHICS TOGGLE, BESIDE "TREE SWAY"**, on by default and persisted exactly as `tree_sway` is. It turns
+the ripple on and off and nothing else. Off, the invisible body draws steady and translucent with no ripple. Tuning lives in `statuses.json` where the status
+presentation is data, and in named constants beside the tree sway's otherwise.
+
+**Built by:** the client, in the wave that builds 4.78 and 4.79.
+
+**4.81 A RE-CAST KEEPS THE STRONGEST AND THE LONGEST.** User, 2026-09-10, asked what re-casting Poison or Burn
+on someone who already carries it should do: *"Keep the strongest and the longest."*
+
+**WHAT WAS WRONG.** Both statuses use the `overwrite` reapply policy, which replaces magnitude, expiry, tick
+interval and source outright (the server agent's reading, 4.78/4.79 wave). So a weak or grazing cast could
+replace a strong poison, and a short one could cut a long one short: a re-cast worked as a pseudo-cure,
+cheaper than Cure itself. The 4.78 magnitude floor stopped a graze zeroing a status; it did not stop it
+weakening one.
+
+**THE RULING.** A re-cast of Poison or Burn leaves the victim with the HIGHER of the two magnitudes and the
+LONGER of the two remaining times. A re-cast can only ever make the status worse for the victim, never
+lighten it.
+
+**AS DATA, NOT A SPECIAL CASE.** This is a reapply policy of its own, seeded on Poison and Burn, not a change
+to what `overwrite` means - the wards and holds that also overwrite are not part of the ruling, and
+re-meaning an existing code would change them silently. Whether the source and tick interval follow the
+stronger application or the newer one is for the server to state and the user to see.
+
+**Built by:** the server (the policy) and SQL (seeding it), in the wave after the 4.78-4.80 deploy.

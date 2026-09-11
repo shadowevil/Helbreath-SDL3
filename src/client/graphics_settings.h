@@ -228,12 +228,13 @@ struct graphics_settings
 	// the trees' gentle canopy sway. Purely cosmetic, but ambient motion can be annoying or
 	// disorienting for some players, so it is a real Graphics toggle; off = trees draw static.
 	bool tree_sway = true;
-	// how overlapping light POOLS merge in the light layer. On (the default) SCREENS them together -
-	// dst + src*(1 - dst) - so two adjacent pools read about 1.5x brighter and fuse into one shape while
-	// staying bounded, which is what a real overlap looks like. Off restores the classic MAX merge, where
-	// an overlap is never brighter than the brighter of the two pools and the shapes just union. This
-	// exists so the two can be put side by side at night, which is the only way to judge the change.
-	bool light_screen_blend = true;
+	// the RIPPLE an invisible body's rows move in (design/plans/spells.md 4.80) - the trees' sway put to a second
+	// subject. Ambient motion again, so a real Graphics toggle beside tree_sway, on by default. It governs the
+	// ripple and NOTHING ELSE: off, an invisible body is still drawn steady and translucent, because the
+	// translucency belongs to the status and never to a setting.
+	// (The "light_screen_blend" toggle that sat here was removed by spells.md 4.79: it was saved, loaded and
+	// shown while nothing read it. A client.json still carrying the key loads cleanly - it is simply not read.)
+	bool invisibility_ripple = true;
 	// user scale of the in-game action bar, applied at render time (the sanctioned draw-scale exception).
 	float action_bar_scale = default_action_bar_scale;
 	// user scale of the in-game dialog windows, applied at render time (the same draw-scale exception);

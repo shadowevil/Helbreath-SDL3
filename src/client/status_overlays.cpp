@@ -8,6 +8,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <format>
 #include <numbers>
@@ -91,29 +92,20 @@ constexpr int max_channel_offset = 255;
 constexpr int min_body_alpha = 0;
 constexpr int max_body_alpha = 255;
 
-// THE SHIMMER'S AUTHORED RANGES - see status_overlay::shimmer_alpha.
-//
-// The amplitude's ceiling is HALF the alpha range rather than the whole of it, and that is a real limit
-// rather than a formality: the swing is centred on the authored body_alpha, so an amplitude past 127
-// cannot be reached at either end without clamping, and a shimmer that spends part of its cycle flat
-// against a clamp is a stutter rather than a wave. Out of range is reported and dropped, exactly as
-// body_alpha and the offsets are, for the same reason - clamping a typo hides it behind a value that
-// looks deliberate.
-constexpr int min_shimmer_alpha = 0;
-constexpr int max_shimmer_alpha = 127;
-// The period's floor is a tenth of a second, well above the frame time but far below anything anyone
-// would author: under it a body is not shimmering, it is STROBING, and "one that makes it flicker
-// distractingly is worse than none" is the constraint this whole feature lives inside. The ceiling of a
-// minute is only there so a mistyped value cannot silently produce a shimmer nobody will ever see move.
-constexpr double min_shimmer_ms = 100.0;
-constexpr double max_shimmer_ms = 60000.0;
-constexpr double default_shimmer_ms = 1500.0;
-// The beat wave's period as a multiple of the primary's. 0 = a single wave, which is why the floor here
-// is checked only for a NON-ZERO value. Below 1.05 the two waves are so close that their envelope takes
-// minutes to turn over - indistinguishable from a single wave, but at half the amplitude, which is a
-// confusing thing to author by accident. Above 8 the second wave is a slow drift rather than a beat.
-constexpr double min_shimmer_beat = 1.05;
-constexpr double max_shimmer_beat = 8.0;
+// THE "ripple" BLOCK'S AUTHORED RANGES (status_ripple). Out of range is reported and the key keeps its default,
+// the policy every block here follows. The reach's floor is where a band first rounds to a shift at all: under
+// half a pixel no offset ever leaves zero, and a ripple that never moves is a typo worth naming. Its ceiling is a
+// fifth of a body's width, past which the rows tear apart rather than ripple, and the wavelength count stops
+// where a body's bands would be a coarse share of every wave.
+constexpr float min_ripple_pixels = 0.5f;
+constexpr float max_ripple_pixels = 8.0f;
+constexpr float min_ripple_speed = 0.1f;
+constexpr float max_ripple_speed = 10.0f;
+constexpr float max_ripple_waves = 4.0f;
+// THE ALPHA SHIMMER'S KEYS, retired by spells.md 4.80 in favour of the ripple. Named at boot when a record still
+// authors one rather than skipped in silence: an author who writes one expects the body to pulse, and would
+// otherwise go looking for a draw fault that is not there.
+constexpr std::array<const char*, 3> retired_shimmer_keys = {"shimmer_alpha", "shimmer_ms", "shimmer_beat"};
 
 // An "overlay" is authored as [r, g, b, a]; alpha is required rather than defaulted, because it is the
 // strength knob and a silent 255 would flatten the entity to a solid cutout.
@@ -310,6 +302,23 @@ void read_rgb(const nlohmann::json& block, const char* key, color& out, std::str
 	return spec.intensity > 0;
 }
 
+// THE "ripple" BLOCK - see status_ripple. `pixels` is REQUIRED: a ripple with no reach is not a default anyone
+// meant, and supplying one would author a ripple nobody asked for. An unusable block leaves the ripple disabled.
+[[nodiscard]] status_ripple read_ripple(const nlohmann::json& block, std::string_view name)
+{
+	constexpr std::string_view group = "ripple";
+	status_ripple ripple;
+	if (!block.is_object() || block.find("pixels") == block.end())
+	{
+		log::warning("statuses: '{}' authors a ripple without a 'pixels' reach - ignored", name);
+		return ripple;
+	}
+	read_ranged(block, "pixels", min_ripple_pixels, max_ripple_pixels, ripple.pixels, name, group);
+	read_ranged(block, "speed", min_ripple_speed, max_ripple_speed, ripple.speed, name, group);
+	read_ranged(block, "waves", 0.0f, max_ripple_waves, ripple.waves, name, group);
+	return ripple;
+}
+
 } // namespace
 
 bool status_overlays::load(asset_archives& archives)
@@ -431,42 +440,27 @@ bool status_overlays::load(asset_archives& archives)
 		{
 			entry.body_alpha = static_cast<std::uint8_t>(authored_body_alpha);
 		}
-		// THE SHIMMER, three authored numbers and no code (status_overlay::shimmer_alpha). Absent on every
-		// record but invisibility's, and absent means a flat body - amplitude 0 is read as "no shimmer" by
-		// the draw, so nothing has to say so twice.
-		const int authored_shimmer_alpha = record.value("shimmer_alpha", 0);
-		if (authored_shimmer_alpha < min_shimmer_alpha || authored_shimmer_alpha > max_shimmer_alpha)
+		// THE RIPPLE (status_ripple, spells.md 4.80), which replaced the alpha shimmer. ONLY THE VEIL RIPPLES: a
+		// ripple moves the rows of the body it is drawn on, so a treatment that rippled beneath a veil that also
+		// did would need two ripples composed on one body - a decision nobody has taken. Refused by name at boot
+		// rather than drawn some way nobody chose.
+		if (const auto ripple_found = record.find("ripple"); ripple_found != record.end())
 		{
-			log::warning("statuses: '{}' authors shimmer_alpha {} outside {}-{} - shimmer dropped", name,
-			             authored_shimmer_alpha, min_shimmer_alpha, max_shimmer_alpha);
+			entry.ripple = read_ripple(*ripple_found, name);
+			if (entry.ripple.enabled() && entry.model != status_tint_model::translucent)
+			{
+				log::warning("statuses: '{}' authors a ripple on a '{}' record - only a '{}' veil ripples, ignored",
+				             name, spelling_of(entry.model), blend_translucent);
+				entry.ripple = status_ripple{};
+			}
 		}
-		else
+		for (const char* retired : retired_shimmer_keys)
 		{
-			entry.shimmer_alpha = static_cast<std::uint8_t>(authored_shimmer_alpha);
-		}
-		const double authored_shimmer_ms = record.value("shimmer_ms", default_shimmer_ms);
-		if (authored_shimmer_ms < min_shimmer_ms || authored_shimmer_ms > max_shimmer_ms)
-		{
-			log::warning("statuses: '{}' authors shimmer_ms {:.0f} outside {:.0f}-{:.0f} - shimmer dropped",
-			             name, authored_shimmer_ms, min_shimmer_ms, max_shimmer_ms);
-			entry.shimmer_alpha = 0;
-		}
-		else
-		{
-			entry.shimmer_period_seconds = authored_shimmer_ms / milliseconds_per_second;
-		}
-		// 0 IS A VALID VALUE and means a single wave, so it is tested apart from the range rather than
-		// inside it - a record that wants a clean countable pulse authors nothing here and gets one.
-		const double authored_shimmer_beat = record.value("shimmer_beat", 0.0);
-		if (authored_shimmer_beat != 0.0 &&
-		    (authored_shimmer_beat < min_shimmer_beat || authored_shimmer_beat > max_shimmer_beat))
-		{
-			log::warning("statuses: '{}' authors shimmer_beat {:.2f} outside {:.2f}-{:.2f} - single wave",
-			             name, authored_shimmer_beat, min_shimmer_beat, max_shimmer_beat);
-		}
-		else
-		{
-			entry.shimmer_beat_ratio = authored_shimmer_beat;
+			if (record.find(retired) != record.end())
+			{
+				log::warning("statuses: '{}' authors '{}', retired with the alpha shimmer (spells.md 4.80) - ignored",
+				             name, retired);
+			}
 		}
 		const std::string anchor = record.value("aura_anchor", std::string{anchor_ground});
 		if (anchor == anchor_overhead)
@@ -562,14 +556,13 @@ bool status_overlays::load(asset_archives& archives)
 			entry.has_aura_tint ? std::format(" tint({},{},{})", entry.aura_tint.r, entry.aura_tint.g,
 			                                  entry.aura_tint.b)
 			                    : std::string{};
-		// The shimmer prints only when there IS one, so the line stays readable for the eight records
-		// that author none - and so a record that was MEANT to shimmer and lost its numbers to a range
-		// warning is visibly missing it here rather than reading as a zero somebody typed.
-		const std::string shimmer_text =
-			entry.shimmer_alpha != 0
-				? std::format(" shimmer +-{} @ {:.0f} ms beat {:.2f}", entry.shimmer_alpha,
-			                  entry.shimmer_period_seconds * milliseconds_per_second,
-			                  entry.shimmer_beat_ratio)
+		// The ripple prints only when there IS one, so the line stays readable for the records that author
+		// none - and so a record that was MEANT to ripple and lost its reach to a range warning is visibly
+		// missing it here rather than reading as a zero somebody typed.
+		const std::string ripple_text =
+			entry.ripple.enabled()
+				? std::format(" ripple {:.2f} px x{:.2f} over {:.2f} wave(s)", entry.ripple.pixels,
+			                  entry.ripple.speed, entry.ripple.waves)
 				: std::string{};
 		// The client-authored sheet prints only when there IS one, so the line stays as it was for every
 		// status whose aura arrives on the wire - and so a record that was MEANT to name a sheet and lost
@@ -577,7 +570,7 @@ bool status_overlays::load(asset_archives& archives)
 		// one fault neither this loader nor the draw path can otherwise see.
 		const std::string aura_effect_text =
 			entry.aura_effect.empty() ? std::string{} : std::format(" sheet '{}'", entry.aura_effect);
-		// The light and the static print only when authored, for the same reason the sheet and the shimmer
+		// The light and the static print only when authored, for the same reason the sheet and the ripple
 		// do: a record that was MEANT to carry one and lost it to a range warning is visibly missing it here.
 		const std::string light_text =
 			entry.light.enabled
@@ -599,7 +592,7 @@ bool status_overlays::load(asset_archives& archives)
 		           entry.overlay.a, entry.offset_r, entry.offset_g, entry.offset_b, entry.body_alpha,
 		           entry.casts_shadow, entry.priority, entry.fade_in_seconds * milliseconds_per_second,
 		           entry.fade_out_seconds * milliseconds_per_second, spelling_of(entry.aura_anchor),
-		           aura_effect_text, tint_text, shimmer_text, light_text, static_text);
+		           aura_effect_text, tint_text, ripple_text, light_text, static_text);
 	}
 	log::info("statuses: loaded {} status presentation record(s)", m_overlays.size());
 	return true;

@@ -597,7 +597,7 @@ void effect_player::update(double step_seconds)
 
 void effect_player::draw_one(renderer& target, const camera& view, const loaded_effect& art, int frame_index,
                              double world_x, double world_y, blend_mode blend,
-                             const std::optional<color>& tint_override) const
+                             const std::optional<color>& tint_override, std::uint8_t alpha) const
 {
 	if (art.tex == nullptr || art.frames.empty())
 	{
@@ -606,7 +606,9 @@ void effect_player::draw_one(renderer& target, const camera& view, const loaded_
 	// the sprite colour-mod: a caller's per-draw override, else the effect's own (white for almost every
 	// effect = unchanged; green for a poison recolour)
 	const color base = tint_override.value_or(art.tint);
-	const color full{base.r, base.g, base.b, 255};
+	// THE COLOUR-MOD'S ALPHA IS THE CALLER'S FADE, never the tint's: a tint authors a hue, and an alpha carried
+	// in through it would fade every draw of that effect everywhere. Opaque unless a caller asks (draw_frame).
+	const color full{base.r, base.g, base.b, alpha};
 	const int total = static_cast<int>(art.frames.size());
 	const int index = std::clamp(frame_index, 0, total - 1);
 	const hb::shared::sprite_sheet::sprite_frame& f = art.frames[static_cast<std::size_t>(index)];
@@ -1146,14 +1148,14 @@ bool effect_player::frame_extent_x(std::string_view id, int frame_start, int fra
 
 void effect_player::draw_frame(renderer& target, const camera& view, std::string_view id, int frame_index,
                                double world_x, double world_y, blend_mode blend,
-                               const std::optional<color>& tint_override) const
+                               const std::optional<color>& tint_override, std::uint8_t alpha) const
 {
 	const auto it = m_art.find(std::string(id));
 	if (it == m_art.end())
 	{
 		return; // not preloaded - the spell must preload the effects it composes
 	}
-	draw_one(target, view, it->second, frame_index, world_x, world_y, blend, tint_override);
+	draw_one(target, view, it->second, frame_index, world_x, world_y, blend, tint_override, alpha);
 }
 
 } // namespace hb::client

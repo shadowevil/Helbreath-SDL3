@@ -641,9 +641,9 @@ case the user wants otherwise.
 **Reaching the client: an explicit list, not a bitfield.**
 
 ```
-entity_status_changed {           // server -> client, broadcast to observers
+entity_status_effects {           // server -> client, broadcast to observers (protocol.h is the contract)
     object_id,
-    status_effects: [ { status_effect_id: u16, stacks: u8, remaining_ms: u32 } ]
+    status_effects: [ { status_effect_id: u16, remaining_ms: u64, stacks: u8, magnitude: i32, tick_ms: u32 } ]
 }
 ```
 

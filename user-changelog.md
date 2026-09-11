@@ -38,6 +38,7 @@
 - **Berserk shows at night.** Its orange glow is brighter and warmer, and a berserker now gives off a faint warm light of their own, so the fury reads in the dark as well as by day.
 - **Electrocuted crackles with real lightning.** Small branching yellow sparks dance off the body, by day and by night, instead of a ring at the feet.
 - A player killed by someone else's burn now counts as killed by whoever set them alight, so the murder rules apply exactly as they would to the spell itself.
+- A glow, a light or an aura no longer lingers on a body after death; it goes the moment the body falls.
 
 **Added**
 - Spells are real - the fire, lightning and ice families, the healing and stamina spells, Create Food, Poison and Cure, Tremor, Cancellation, and four protections.
@@ -86,7 +87,7 @@
 - **Status effects now look the way the original's did.** Each one is drawn the way 1999 drew it rather than all of them sharing one colour wash - a held body flattens, a frozen one goes cold by having the red drained out of it, and Berserk's glow is the character's own art lit up rather than paint laid over it.
 - **Invisibility carries no colour at all**, as in the original - the pale hue is the ground showing through you - and an invisible body casts no shadow.
 - Earth Shock Wave travels as a single wave along the ground instead of three lines at once, and moves half again as fast.
-- **Invisibility no longer runs out.** It holds until you cast, attack, take damage, are revealed by Detect Invisibility, or are dispelled - and it now actually turns you translucent, with a slow shimmer over it.
+- **Invisibility no longer runs out.** It holds until you cast, attack, take damage, are revealed by Detect Invisibility, or are dispelled - and it now actually turns you translucent, with a gentle ripple running through you.
 - **The status icons are sharper.** They were stored far larger than they are ever drawn, which sounds safe and is not: the renderer samples only a few pixels of a shrunken image, so most of the detail was thrown away every frame. They are now stored close to the size they appear at.
 - The action bar's maximum scale is 150% rather than 200%.
 - **Spell and status descriptions are shorter**, and their numbers come from the game itself, so they no longer go stale when a spell is rebalanced.
@@ -99,5 +100,11 @@
 - Poison, the poison clouds, and the fire spells and fields now say in their descriptions how hard they hit each second and for how long.
 - **Invisible allies still show what is on them.** A friend who is invisible and berserk, chilled or electrocuted still shows it to you and your side. Enemies still see nothing at all.
 - **Poisoning, paralyzing or confusing a player is an attack.** It lets them fight back against you without being branded, exactly as striking them would.
+- **Poison and Burn say how hard they bite.** Hover the icon and it states the damage each second, worked out from whoever cast it.
+- **Invisibility is a steady fade with a ripple through it**, rather than pulsing in and out. A new "Invisibility ripple" setting beside Tree sway turns the ripple off.
+- On an invisible ally, status rings and sparks fade with the body.
+
+**Removed**
+- The "Blended light" Graphics setting, which did nothing.
 
 Summary: magic is playable end to end - all sixty-four spells cast, cost mana, damage, heal and ward in five elements, and are visible to everyone nearby, with fields that burn whoever stands in them and statuses you can see on a body. Around it: resurrection, pets, tooltips that tell the truth, and a long tail of fixes to casting, movement and readouts. (2026-09-10)

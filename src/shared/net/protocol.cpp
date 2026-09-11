@@ -1471,6 +1471,10 @@ std::optional<spell_learned> spell_learned::deserialize(const message& received)
 	});
 }
 
+// ONE ENTRY IS NINETEEN BYTES, in this order: u16 status_effect_id, u64 remaining_ms, u8 stacks, i32 magnitude,
+// u32 tick_ms. The last two were APPENDED by design/plans/spells.md 4.78, agreed with the client before either
+// side was written. Reader order matches writer order top to bottom; a reader of the old eleven-byte layout walks
+// off its entries' boundaries, which is why both sides move in one change set.
 message entity_status_effects::serialize() const
 {
 	payload_writer writer(id);
@@ -1482,6 +1486,8 @@ message entity_status_effects::serialize() const
 		writer.write_u16(statuses[i].status_effect_id);
 		writer.write_u64(statuses[i].remaining_ms);
 		writer.write_u8(statuses[i].stacks);
+		writer.write_i32(statuses[i].magnitude);
+		writer.write_u32(statuses[i].tick_ms);
 	}
 	return writer.take();
 }
@@ -1499,6 +1505,8 @@ std::optional<entity_status_effects> entity_status_effects::deserialize(const me
 			entry.status_effect_id = reader.read_u16();
 			entry.remaining_ms = reader.read_u64();
 			entry.stacks = reader.read_u8();
+			entry.magnitude = reader.read_i32();
+			entry.tick_ms = reader.read_u32();
 			value.statuses.push_back(entry);
 		}
 	});

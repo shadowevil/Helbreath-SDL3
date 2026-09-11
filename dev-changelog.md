@@ -58,6 +58,8 @@
 - world.db 0112 refuses to apply, and rolls back, if any `status_effect_damage_modifiers` row still keys a retired aspect code - that table has no foreign key to catch it.
 - world.db 0113: burn riders (outcomes 240, 241) on the Fire Wall and Fire Field payloads (sets 41, 42), matching Mass Fire Strike's rider but aimed at the field cell's own tile (`target_tile`, radius 0), so a 3x3 field burns 3x3 (spells.md 4.74).
 - world.db 0114's guard refuses the file if a rider-bearing description is missing its rider tokens or carries one that cannot bind, or if a rider does not tick at 1000 ms.
+- world.db 0115: `status_effect.poison.description` and `status_effect.burn.description` quote `{tick_min}` to `{tick_max}` per second, guarded so neither token can land where it cannot bind (spells.md 4.78; requires the status-magnitude client).
+- world.db 0116: `status_effects.persists_through_death` (`INTEGER NOT NULL DEFAULT 0`, `CHECK IN (0, 1)`), 0 on all 18 rows, so what survives a death is data rather than a list in code (spells.md 4.79).
 
 **Changed**
 - Ice Strike, Mass Ice Strike and Mass Magic Missile became real multi-strike volleys (0073): every projectile the player sees is now a hit that happened, where before a shower of art applied a single roll.
@@ -102,6 +104,7 @@
 - world.db 0113: enUS descriptions of fire_wall, fire_field, poison_cloud and cloud_kill rewritten; the clouds no longer quote a field damage band, and the fire fields state that they set victims burning.
 - world.db 0114 adds `{status_tick_min}`/`{status_tick_max}` and `{status_duration}` to the Poison, Mass Poison, Mass Fire Strike and Meteor Strike descriptions, replacing Mass Poison's "over the same {status_duration}" comparison with its own band (requires the tooltip-band client).
 - world.db 0114 adds `{field_status_tick_min}`/`{field_status_tick_max}` and `{field_status_duration}` to the Poison Cloud, Cloud Kill, Fire Wall and Fire Field descriptions, which become three sentences.
+- world.db 0115: Burn's status description drops "has taken hold" to match Poison's "takes X to Y a second"; its "will not stop short" sentence is unchanged, so Poison still never kills and Burn still can.
 
 **Removed**
 - world.db 0108 retires two unread columns (`localization.date_updated`, `archetype_presets.lang_id`) and drops eight explicit indexes no query this project emits could choose, with every row's payload unchanged.
@@ -163,6 +166,8 @@
 - A wholly-inert field tick sends no `immune` readout, instead of two a second (one for the damage ordinal, one for the refused rider); a single cast still reports it once.
 - A status tick that damaged a player carried no session, so it never recorded PvP aggression or judged a kill; it now resolves its source's session exactly as the field tick does, so a burn kill of a same-faction player brands its caster, while a creature victim still grants no experience (spells.md 4.77).
 - Stale comments corrected: the field tick's Poison Cloud ordinals, both "nothing seeded is periodic" notes, the tick's element note, and what `spell_cache_row.element` tints (the number uses `spell_hit.element`).
+- A status whose row authors a magnitude never lands below 1 on either resolver, so a sliver cast can no longer zero a live poison or burn.
+- A killing status tick stops the sweep on the kill itself, so a status surviving the death can never strike the corpse again.
 
 **Added**
 - Per-aspect protection and damage modifiers read from a child table, composing by multiplied remainders so two protections can never reach immunity by accident.
@@ -233,9 +238,12 @@
 - The spell cache row carries four magnitude bands - raw min/max, bonus, `scale_stat`, `scale_floor` and the exact bits of `scale_percent_per` - so the client computes every tooltip range from the viewer's own stats.
 - Rider tooltip bands and tokens: `{status_tick_min}`/`{status_tick_max}` for a spell's own ticking rider, and `{field_status_duration}` plus `{field_status_tick_min}`/`{field_status_tick_max}` for a field payload's first rider.
 - Every live status records its `status_source` (caster, spell, cast, field), printed on apply and tick log lines, so 4.74's chain of command can be walked back from the status.
-- Self-tests pinning magnitude scaling through a real serialize/parse (Great Heal 109-291 at Spirit 200), a field-applied tick naming the field's caster, a chasing mid-step creature ticking like a standing one, and a floored tick paying 0 silently; the world self-test is 657 checks, 0 FAIL, with 4.77's aggression checks.
+- Self-tests pinning magnitude scaling through a real serialize/parse (Great Heal 109-291 at Spirit 200), a field-applied tick naming the field's caster, a chasing mid-step creature ticking like a standing one, and a floored tick paying 0 silently; the world self-test is 693 checks, 0 FAIL, with 4.77's aggression checks and 4.78/4.79's wire and death checks.
 - A harmful status (an affliction per `outcome_harms_subject`) landing on a player records PvP aggression exactly as a blow does, on the spell beat resolver and the ground-field tick, so the victim may retaliate against the caster without a brand; a resisted, immune or no-op application marks nothing (spells.md 4.77).
 - `self_test_status_application_aggression` pins the rule on real sessions through the resolvers' own helpers.
+- `active_status_entry` appends `int32 magnitude` and `uint32 tick_ms` (19 bytes an entry), filled by `build_status_effects` from the live status with the interval rounded to the nearest millisecond (spells.md 4.78).
+- The status loader reads `status_effects.persists_through_death`, logging an error naming the schema when it is missing (requires world.db 0116).
+- Self-tests `self_test_status_effects_wire`, `self_test_status_magnitude_floor` and `self_test_death_sheds_statuses`.
 
 **Changed**
 - A corridor outcome honours `radius` as a per-step splash, unioned with the 1999 plus rather than added to it, since a corridor's duplicate tiles are applied rather than de-duplicated.
@@ -297,6 +305,9 @@
 - `loginserver/accounts.cpp` names the two printable-ASCII password bounds and spells the session-proof digest as the shared `password::sha256_digest` instead of `std::array<std::uint8_t, 32>` in four places.
 - The spell cache blob is rewritten from `tick_interval_ms` onward and requires the matching client; the status sweep is split into pure helpers with no behaviour change.
 - The blow's aggression rule moves out of `apply_health_delta` into `note_harm_aggression` / `harm_is_self_inflicted`, shared with the new `note_status_aggression`; `note_pvp_aggression` and `is_retaliating_against` are static and take the mutual-combat window as a parameter.
+- `kill_player` and `kill_creature` shed statuses through `shed_statuses_at_death`, keeping any flagged to persist and broadcasting only when the set changed (spells.md 4.79).
+- The status sweep gates ticks on `player_takes_status_ticks` / `creature_takes_status_ticks`, so a corpse's surviving statuses expire on their clocks but never tick.
+- The overwrite step and the beat's graze move into the pure statics `overwrite_active_status` and `graze_paid`, with behaviour unchanged.
 
 **Removed**
 - `spell_arm_aim_window_ms` (2000 ms) and `cast_expire_seconds`: an armed cast lasts until it is cast or cancelled rather than decaying, with a comment at the constant's old site recording that a channeled spell would bound itself by its own channel duration and that nothing is channeled today.
@@ -359,6 +370,8 @@
 - Berserk reads at night: a `statuses.json` record can declare a `"light"` (colour, radius, intensity, lift, flicker) that follows the body's status fade and draws as a normal radial light inside the light layer, so every observer sees it and it adds nothing in daylight.
 - Electrocuted reads by day and by night: its static draws after the light layer's multiply and before the over-expose layer, depth-tested at the body's row where the renderer supports it.
 - Light-layer comments in `renderer.h`, `sdl_renderer.cpp` and `in_game_screen.cpp` no longer claim that light pools screen- or max-merge; they draw additively.
+- Status tints, the invisibility veil and a status light no longer linger on a corpse through a client-side ebb; a dead body drops a layer the moment its status leaves the set (spells.md 4.79).
+- The invisible record in `statuses.json` no longer claims the status has no icon.
 
 **Added**
 - A status icon row above the action bar: one plate per active status, positives left and negatives right, each side half the bar, wrapping upward and scaling with the bar.
@@ -417,7 +430,7 @@
 - `spell_player`'s four cast entry points log a one-shot warning per unknown display id instead of returning silently.
 - `cast_beat` journal events carry `instances`, the sprites a beat actually laid. That number is what hid the multiplication: the server log said ten beats, the screen showed two hundred sprites, and no row on either side reported the two hundred.
 - `audit_status_key_bindings()` warns by name on any authored body treatment or icon binding matching no cached status, once per content-cache rebuild. Proven non-vacuous by pushing a bogus key, capturing the warning, and restoring the archive byte-for-byte.
-- A shimmer on Invisibility: an alpha modulation on the translucent model, two waves at 1500 ms and a 1.37 beat, **centred** on `body_alpha` so the mean visibility is exactly the value that survived tuning - a ceiling-clamped shimmer would only ever dim below a number that was already the floor.
+- Invisibility shimmers as a RIPPLE, not an alpha modulation: the translucent body holds a steady `body_alpha`, and the shimmer is the tree-sway band ripple (spells.md 4.80; the 2026-09-08 alpha shimmer and its 4.76 retune are removed).
 - The `invisible` status is bound to its own icon symbol, so it no longer draws the backing plate alone.
 - Inhibition Casting's status symbol, baked into `sprites/status_icons/00` at frame 9 and bound to `inhibited`, which until now drew its backing plate alone.
 - Safe attack mode reads off the HUD stance button via the previously unused `hud_stance_safe` frame - amber between peace grey and combat red, so the three faces are one danger scale.
@@ -438,6 +451,11 @@
 - The `statuses.json` loader range-checks the `"light"` and `"static"` blocks, and refuses with a boot warning a light on a record that has no body tint.
 - Spell tooltips compute every stat-scaled range from the viewer's current stats through `shared/game/spell_magnitude.h`, binding `{status_tick_*}`, `{field_status_duration}` and `{field_status_tick_*}` alongside the now-scaled `{damage_*}` and `{field_damage_*}` (spells.md 4.74; requires the matching server and world.db 0114).
 - `status_body_layer`: the colourless `translucent` model resolves on its own veil fade over the winning treatment, so an invisible character keeps Berserk's glow and light and any tint - the one blend 4.76 allows; every other pairing still resolves one winner.
+- The status tooltip binds `{tick_min}` and `{tick_max}` when a wire entry carries both a magnitude and a tick interval, so Poison and Burn state their per-tick band (spells.md 4.78; requires the matching server and world.db 0115).
+- The invisibility ripple: the tree sway's band mechanism takes a per-subject shape, and a rippling body draws its whole composite once per foot-anchored 6 px band under a clip, the wave climbing from feet to head (spells.md 4.80).
+- `statuses.json` gains a `"ripple"` block (`pixels`, `speed`, `waves`), accepted only on a `translucent` record; invisibility authors 2.0 / 3.0 / 1.0.
+- The Graphics toggle "Invisibility ripple" (`invisibility_ripple`, on by default) beside Tree sway, gating the ripple alone.
+- `effect_player::draw_frame` takes an optional alpha, defaulting to opaque, so the veil can fade auras.
 
 **Changed**
 - A stated footprint REPLACES the authored shape with a world-axis rectangle rather than scaling it: the disk case is elliptical (y squashed 2:1), and no such ellipse covers a square box without spilling about twice outside it - containing a 5x5 would need radius 5.59 and draw 11 tiles wide.
@@ -495,9 +513,10 @@
 - Berserk's self-composite colour `[255,158,67,150]` -> `[255,132,38,190]` (brighter, redder), plus a warm body light `[255,140,50]` at intensity 0.7 (halved from 1.4 after a night test: the pool had been clipping at its core), 90x130 px lifted 42 px, flicker 0.12 over 700 ms.
 - `spell_player::beam_spec`'s style fields live in a shared `bolt_style`; `spells.json` keys are unchanged.
 - The spell book re-binds its tooltips on world entry and whenever `stats_updated` changes an attribute, so a spent stat point moves the next hover.
-- The veil's alpha, shimmer included, scales the treatment's sheen, offsets and flat colour; the status light stays at full because it lights the ground around the body, not the body.
-- Invisibility's shimmer in `statuses.json` is retuned from `shimmer_alpha` 22 / `shimmer_ms` 1500 to 44 / 800 at an unchanged mean body alpha of 120: a one-second glance now moves a median 69 alpha steps, against 8 before (spells.md 4.76).
+- The veil's alpha scales the treatment's sheen, offsets and flat colour, and since 4.79 its auras and Electrocuted's static; the Berserk light pool stays at full because it lights the ground around the body, not the body.
+- An invisible body's alpha holds steady at `body_alpha` once its fade lands; the alpha shimmer 4.76 retuned is gone (spells.md 4.80).
 - The agent bridge's `preview_status` replaces only the previewed record's own layer.
+- A retired corpse's fade scales its status light and rings through one shared `corpse_alpha_of`, which the body draw also uses.
 
 **Removed**
 - `"name"` from all 66 `data/spells.json` entries and from `spell_player::spell_entry` / `spell_def`.
@@ -512,6 +531,8 @@
 - Electrocuted's `spark_ring_shock` aura and its blue charge tint (the effect block itself is still declared in `effects.json`, now unused).
 - `spell_player`'s own `build_bolt_path`, `draw_bolt_path`, `mix_color` and `segment_normal`, superseded by `bolt_geometry`.
 - The client's reads of `tooltip_damage_min/max` and `tooltip_field_damage_min/max`.
+- The alpha shimmer (`status_shimmer_swing`, the `shimmer_*` keys and fields, the fade's phase clock); a record still authoring those keys is warned at boot and ignored.
+- The "Blended light" Graphics row: `light_screen_blend`'s field, load, save, settings row, enum value and both `lang.json` keys; an old config carrying the key loads cleanly and drops it on the next save.
 
 ### Project
 
@@ -525,6 +546,7 @@
 - `mailbox.py` surfaces mail addressed to a guid that no longer holds the role, which had stranded six messages, three of them stop-priority.
 - `.claude/agents/test.md` states `build/screenshots/` as a 20MB hard cap rather than a threshold to prune at, matching `CLAUDE.md`.
 - `claude_docs/environment.md`: building a single `.vcxproj` needs `/p:SolutionDir=<repo>\` or MSBuild fails with MSB4019; the doc showed only the `.slnx` command.
+- `design/plans/spell_effects.md` names the status message `entity_status_effects` with its real entry layout, and the lighting decision and plan docs record that the "Blended light" setting was removed while its blends stay dormant.
 
 **Added**
 - `src/tools/scripts/mailbox.py`: a pull-based agent mailbox, with every agent definition telling its agent to poll its own inbox between tool calls. `SendMessage` is blocked in the desktop app by both a spawn flag and a `PreToolUse` hook, so a running agent was previously unreachable. It caught three things in one session, including a frozen contract whose message ids collided with live shipping messages.
@@ -536,7 +558,7 @@
 - `age_ms` selects the stage - 0 plays the opening, non-zero joins the repeating stage mid-cycle - so streaming into view of a burning field does not replay its ignition.
 - `design/plans/cleanup_backlog.md`: the 2026-09-08 whole-project review's open findings, indexed from the decisions ledger.
 - `design/plans/completed/shop-dialog.md`, recovered from a gitignored tree - eight source comments cited it and durability is documented nowhere else.
-- `design/plans/spells.md` decisions 4.64-4.77, including the damage-type model 4.73b (Physical with Melee and Arrow; Magic, Fire, Ice, Earth and Lightning under a hidden `elemental` group), with 4.73a marked superseded, and 4.74: a field is the applicator and the status the damage, poison keeps its 1-HP floor, Spirit drives healing, and tooltips show the reader's own range; 4.75 keeps resist and immunity words neutral; 4.76 lets invisibility alone blend other status visuals and requires a visible shimmer; 4.77 makes a harmful status an attack.
+- `design/plans/spells.md` decisions 4.64-4.81, including the damage-type model 4.73b (Physical with Melee and Arrow; Magic, Fire, Ice, Earth and Lightning under a hidden `elemental` group), with 4.73a marked superseded, and 4.74: a field is the applicator and the status the damage, poison keeps its 1-HP floor, Spirit drives healing, and tooltips show the reader's own range; 4.75 keeps resist and immunity words neutral; 4.76 lets invisibility alone blend other status visuals and requires a visible shimmer; 4.77 makes a harmful status an attack; 4.78 lets a ticking status's tooltip state its band; 4.79 clears statuses at death unless flagged to persist; 4.80 makes invisibility a steady fade with a tree-style ripple; 4.81 makes a re-cast keep the strongest and the longest.
 - Scratch rule (user, 2026-09-10): every agent keeps throwaway files in gitignored `working/.claude-working/<role>/` and deletes them before reporting, including the working directory of anything it launches - in all four `.claude/agents/*.md`, `claude_docs/team_workflow.md` (lifecycle steps 4 and 5) and `CLAUDE.md`.
 
 **Changed**

@@ -157,42 +157,43 @@ enum class status_body_layer
 	veil
 };
 
-// THE SHIMMER'S WAVEFORM, returned in -1..+1 and multiplied by an amplitude by whoever asked. It lives
-// here, as a free function on three bare numbers, because BOTH the record and the fade's copy of it need
-// it and neither owns the other - the same reason `scaled_offsets` sits on the record rather than at the
-// draw. One definition means a body cannot shimmer to one shape while it is held and another while it
-// ebbs.
+// THE RIPPLE - an invisible body's rows shifted sideways by the tree sway's own waves (design/plans/spells.md
+// 4.80). The user, testing the alpha shimmer this replaced: "Invisibility should be a steady fade. The shimmer is
+// the ripple effect tree's have. The on/off switch turns the ripple on/off."
 //
-// TWO SINES, NOT ONE, when a beat ratio is authored. A single sine is a METRONOME: the eye locks on to
-// its period within two cycles and what should read as light catching a half-there body reads as a
-// pulsing marker. Adding a second wave at an incommensurate period gives an envelope that wanders and
-// never quite repeats - measured at the authored 1500 ms / 1.37, the pair realigns only every 5.6 s -
-// which is what makes it read as shimmer rather than as a blink. The two are weighted EQUALLY, so the
-// amplitude the caller passes is still the exact peak-to-centre swing; it is simply reached rarely (the
-// typical excursion is about half of it), and that under-driving is deliberate - it is the difference
-// between a body that mostly sits at its authored alpha and one that is always moving.
+// IT MOVES PIXELS, NEVER VISIBILITY. The alpha shimmer before it modulated body_alpha around its authored centre,
+// and however it was tuned it read as the body fading in and out: strong enough to see was exactly strong enough
+// to read as a fade. A ripple leaves body_alpha steady at the value the user signed off and moves the figure's
+// rows instead, so what the eye catches is motion THROUGH a faint body rather than the body coming and going.
 //
-// A ratio of 0 means "one wave", and that is a real choice rather than a disabled feature: a treatment
-// that wants a clean, countable pulse - a heartbeat, a charge cycle - should have one.
-[[nodiscard]] inline double status_shimmer_swing(double phase_seconds, double period_seconds,
-                                                 double beat_ratio)
+// IT IS THE TREE SWAY'S MECHANISM ON A SECOND SUBJECT, not a copy of it. in_game_screen.cpp's band_sway_offset
+// evaluates both: the thin bands at whole-pixel offsets and the two non-harmonic waves are the trees', and only
+// the SHAPE differs. A crown is pinned at its trunk, so its reach grows with height and the whole crown bends at
+// one phase; a body has no trunk, and a trunk-pinned curve would hold the feet still and wave only the head. So
+// every band of a body reaches alike and the phase TRAVELS - the rows bend into a wave that climbs from the feet
+// to the head. On a tree that travelling wave was a fault (it read as a scan band); on a half-there body it is
+// the shimmer.
+//
+//   pixels  the PEAK sideways shift in art pixels, reached only when both waves crest together. 0 = no ripple,
+//           which is every record but one.
+//   speed   a multiple of the tree sway's own wave rates (1 = the trees' pace).
+//   waves   how many wavelengths span the body, feet to head. 0 is a single phase - the body bending as one,
+//           which slides rather than ripples.
+//
+// IT RIDES THE VEIL'S FADE, so it grows in as the body dissolves and a status arriving never waves a body that is
+// still solid; the Graphics toggle (graphics_settings::invisibility_ripple) turns it off without touching the
+// translucency.
+struct status_ripple
 {
-	constexpr double two_pi = 2.0 * std::numbers::pi;
-	// A floor of one frame at 60 fps on the period, for the same reason the fades have one: the period is
-	// a divisor, and an authored 0 would divide by nothing. The loader already clamps, and this guards the
-	// fade's copy, which can be seeded from anywhere.
-	constexpr double min_shimmer_period_seconds = 1.0 / 60.0;
-	// Equal weights, so the sum's peak is exactly 1 and `shimmer_alpha` keeps meaning "the peak swing".
-	constexpr double beat_weight = 0.5;
-	const double period = std::max(min_shimmer_period_seconds, period_seconds);
-	const double primary = std::sin(two_pi * phase_seconds / period);
-	if (beat_ratio <= 0.0)
+	float pixels = 0.0f;
+	float speed = 1.0f;
+	float waves = 1.0f;
+
+	[[nodiscard]] bool enabled() const
 	{
-		return primary;
+		return pixels > 0.0f;
 	}
-	const double beat = std::sin(two_pi * phase_seconds / (period * beat_ratio));
-	return beat_weight * (primary + beat);
-}
+};
 
 // THE LIGHT A BODY TREATMENT THROWS - a record's "light" block (user, 2026-09-10, confirming that the light
 // layer swallows Berserk at night: "It might be wise to actually add a light source to the berserk effect so
@@ -278,37 +279,11 @@ struct status_overlay
 	// THE FADE RAMPS IT TOO, from 255 down to the authored value, so a body dissolves rather than
 	// blinking out - the same `level` the colour rides, for the same reason.
 	std::uint8_t body_alpha = opaque_body_alpha;
-	// THE SHIMMER - a periodic modulation of `body_alpha`, and the whole of it (user, 2026-09-08: "I would
-	// also like to add a shimmering effect to it"). It is NOT a sixth draw model and deliberately so: a
-	// shimmer is a thing that HAPPENS to a treatment over time, not a different way of laying one on, so
-	// making it a model would have forced every future combination to be its own model. It rides on the
-	// one number the `translucent` model already has, which is why it needs no new draw, no new pass and
-	// no new bake - `status_body_alpha_of` returns a different answer each frame and everything
-	// downstream is untouched.
-	//
-	// THIS IS AN ADDITION, NOT A RESTORATION, and it is worth saying plainly next to the numbers: 1999's
-	// invisibility is a flat `PutTransSprite` (Game.cpp:8623) with no colour and no animation at all. The
-	// shimmer is ours.
-	//
-	//   shimmer_alpha  the PEAK swing in alpha steps, either side of the authored `body_alpha`. 0 is the
-	//                  default and means "no shimmer", which is every record but one.
-	//   period         the primary wave's period.
-	//   beat_ratio     the second wave's period as a MULTIPLE of the first, or 0 for a single wave. See
-	//                  status_shimmer_swing for why two waves and not one.
-	//
-	// THE AUTHORED ALPHA STAYS THE CENTRE, not a floor and not a ceiling, and that is the constraint the
-	// amplitude lives inside. Invisibility's `body_alpha` is 120 because 96 was rejected outright ("the
-	// Invisibility is slightly too much transparency. Makes it super hard to see the player") - so a
-	// shimmer clamped ABOVE 120 would make an invisible player easier to see than the spell allows, and
-	// one clamped BELOW it would quietly re-darken past the value that was accepted. Centred, the MEAN
-	// visibility is exactly the accepted number and only the instant-by-instant reading moves. That
-	// invariance is the argument; keep it if the amplitude is ever retuned.
-	//
-	// IT RIDES THE FADE LEVEL like everything else here, so a status arriving does not wobble a body that
-	// is still solid - the swing grows with the translucency it is modulating.
-	std::uint8_t shimmer_alpha = 0;
-	double shimmer_period_seconds = 0.0;
-	double shimmer_beat_ratio = 0.0;
+	// THE RIPPLE - see status_ripple. Only a `translucent` record may author one (the loader refuses it on any
+	// other model). It replaces the alpha shimmer that rode `body_alpha` from 2026-09-08 until spells.md 4.80:
+	// that modulation read as the body fading in and out however it was tuned, so the body now holds its alpha
+	// steady and its rows move instead.
+	status_ripple ripple;
 	// WHICH ONE WINS when an entity carries several overlaying statuses at once - WITHIN ONE LAYER
 	// (status_body_layer). They are NOT blended: N flat colours over one another average out to mud and
 	// read as neither status, so exactly one treatment draws and it is the highest priority present. The
@@ -387,14 +362,14 @@ struct status_overlay
 	static_spec static_charge;
 
 	// DOES THIS RECORD TOUCH THE ENTITY'S OWN PIXELS AT ALL? Any one of the five counts on its own: a
-	// colour to lay over it, an offset to shift it by, a translucency to draw it at, a shimmer to move
-	// that translucency, or a shadow to take away. It is one predicate rather than five tests spelled out
+	// colour to lay over it, an offset to shift it by, a translucency to draw it at, a ripple to move
+	// its rows, or a shadow to take away. It is one predicate rather than five tests spelled out
 	// at each of the sites that need it, because they are all the same claim - "this status changes how
 	// the body reads" - and a site that checked only the colour would drop every `replace` and every
 	// `translucent` record in the file.
 	[[nodiscard]] bool treats_body() const
 	{
-		return overlay.a != 0 || body_alpha < opaque_body_alpha || shimmer_alpha != 0 || offset_r != 0 ||
+		return overlay.a != 0 || body_alpha < opaque_body_alpha || ripple.enabled() || offset_r != 0 ||
 		       offset_g != 0 || offset_b != 0 || !casts_shadow;
 	}
 
