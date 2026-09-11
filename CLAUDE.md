@@ -26,10 +26,11 @@ damage, plus an index of what to read and when. Everything else lives one pointe
 
 ## git, backups, and the changelogs (user rules, binding)
 
-- **Git: local commits are allowed; PUSHING is the user's alone** (granted 2026-09-03). Stage and
+- **Git: local commits are allowed; pushes and pull requests ONLY when the user asks in chat**
+  (granted 2026-09-03, widened 2026-09-11). Stage and
   commit locally whenever it is sensible - a coherent, verified change set, never a half-finished one
-  and never while a sub-agent is still editing. **NEVER push, pull, reset --hard, force, or rewrite
-  history**, and never commit on `master`: branch first. **New branches are named `dev-##-<specific name>`**
+  and never while a sub-agent is still editing. **Never push or open a PR on your own initiative, and
+  NEVER pull, reset --hard, force, or rewrite history**, and never commit on `master`: branch first. **New branches are named `dev-##-<specific name>`**
   (user rule, 2026-09-11) - a two-digit sequence number, NOT a version, since each component versions itself
   (e.g. the next after the spells branch is `dev-05-<name>`). Existing branches keep their names. The commit message is assembled from
   `user-changelog.md`, which is **NOT cleared by the commit** - it keeps accumulating across the

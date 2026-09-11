@@ -122,6 +122,13 @@ clients driven from one MCP server.
    reply text. Once a second exists, replies gain a `[c2]` tag and screenshots gain a `_c2` filename
    suffix.
 
+**Discovery attaches to ANY client on 8791-8798 - including the user's.** A Debug client the user is
+playing listens on 8791, so `discover` registers it as `c1` and makes it the default; on 2026-09-10 a
+sound-verification run connected to the user's running client exactly this way. **Never register, drive
+or rediscover a client you did not launch**: start your own on a distinct `--agent-bridge-port`, register
+it BY NAME, and pass that `client` on every call. Two clients also share `bin/client/client.log` - starting
+a second truncates it under the first - so do not run a test client while the user's is open.
+
 **`hb_batch` across clients is a SEQUENCE, not a simultaneous action.** The batch's own `client` is
 the default for its steps and a step may name a different one, but steps still run strictly in order,
 one at a time. A batch spanning clients cannot be atomic and does not try to be.

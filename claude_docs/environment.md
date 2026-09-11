@@ -122,6 +122,12 @@ exe is locked. Track the PIDs you launch yourself and stop only those - never a 
 startup force-kills any rival supervisor plus any running `worldserver`/`loginserver` - including a
 session the user is mid-test on. Check whether they are already up before starting your own.
 
+**The supervisor does not survive the session.** It runs as a background task of the Claude session, so
+a session restart or a Windows reboot takes it and both servers down - it happened on 2026-09-11 after a
+forced overnight update. There is deliberately NO Windows autostart (user rule, 2026-09-11): the PM checks
+`bin/server/supervisor.pid` and the server processes at the start of every session and restarts the
+supervisor itself, warming up single-threaded first if a migration is pending.
+
 ## 4. Verifying a change
 
 There is no test project. What exists instead - each stands up isolated DBs under `build/` and exits

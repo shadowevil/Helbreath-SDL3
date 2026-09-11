@@ -51,7 +51,13 @@ The PM alone:
   game where the change is visible;
 - applies a release change ONLY when the user decides one as a new version branch is cut - a
   version branch keeps its version for its whole life, and the number is the user's decision, not
-  the PM's or an agent's (`claude_docs/versioning/`).
+  the PM's or an agent's (`claude_docs/versioning/`);
+- keeps the dev servers up. The supervisor is a background task of the session, so a session restart
+  or a Windows reboot takes it down; at the start of every session, and after any interruption, the
+  PM checks and restarts `dev_servers.ps1` itself - never an OS autostart (user rule, 2026-09-11;
+  `environment.md` sect. 3);
+- polls its OWN inbox (`mailbox.py check --as pm`) during every wave. Agents write to the PM
+  mid-task and nothing pushes the message; an unread one has already left a decision unmade twice.
 
 ## Dispatching
 
@@ -77,6 +83,10 @@ The PM alone:
 - Agents do not spawn agents. Only the PM dispatches.
 - The PM gives each agent the whole contract it needs up front - column names, packet layout,
   migration numbers - so the agent is not left guessing at a boundary it cannot cross.
+- **Pick each agent's model by the job, and keep briefs token conscious** (user rule, 2026-09-11).
+  Sonnet 5 for contained, well-scoped work with a concrete lead and a narrow write set; Opus 5 where
+  the reasoning is genuinely hard - a vague lead, an earlier attempt that failed, or a contract change
+  across areas. Set the `Agent` tool's `model`, and state the choice and its reason when dispatching.
 
 Mechanically: dispatch with the `Agent` tool and `subagent_type` set to `sql`, `server`, `client`
 or `test`. A fresh `Agent` call starts that agent over with nothing. Independent agents go out as
@@ -229,8 +239,8 @@ entry itself. Format and rules: `claude_docs/changelog_format.md`.
 6. PM writes `user-changelog.md` and `dev-changelog.md` - MERGING into the branch's living entry
    when one is already there, which after the first change on a branch it always is.
 7. The PM may commit locally once the change set is coherent and verified - never mid-agent, never
-   a half-finished tree, never on `master`. **Pushing remains the user's alone** (granted
-   2026-09-03), as does any history rewrite. Agents never touch git at all. **The commit does NOT
+   a half-finished tree, never on `master`. **Pushes and pull requests happen ONLY when the user asks
+   in chat** (2026-09-11) - never on the PM's own initiative - and no history is ever rewritten. Agents never touch git at all. **The commit does NOT
    clear the changelogs** (user rule, 2026-09-05) - they are cleared only when a new branch is cut,
    so the entry accumulates across the branch and is complete by the time it is PR'd.
 8. After the user confirms, PM purges the backup set. The changelogs stay as they are.
